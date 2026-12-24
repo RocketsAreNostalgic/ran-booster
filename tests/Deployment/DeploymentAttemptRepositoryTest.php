@@ -2302,6 +2302,42 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertStringNotContainsString( 'deployment_settled_by', implode( ' ', array_map( 'strval', $write['args'] ) ) );
 	}
 
+	public function test_reconcile_confirmed_stopped_logs_peak_memory_only_for_runner_throw(): void {
+		$directory = sys_get_temp_dir() . '/ran-reconcile-log-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => time() );
+		$capture->start();
+		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		try {
+			$runner_attempt   = $this->manual( 'runner-stop' );
+			$operator_attempt = $this->manual( 'operator-stop' );
+			$this->repository->reconcile_confirmed_stopped( $runner_attempt->get_id(), runner_throw: true );
+			$this->repository->reconcile_confirmed_stopped( $operator_attempt->get_id() );
+
+			$lines = array_values(
+				array_filter(
+					array_column( $capture->snapshot()['entries'], 'line' ),
+					static fn ( string $line ): bool => str_contains( $line, 'attempt reconciled as stopped' )
+				)
+			);
+			self::assertCount( 2, $lines );
+			self::assertSame( 1, preg_match( '/"package_slug":"runner-stop"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines[0] ), $lines[0] );
+			self::assertStringContainsString( '"package_slug":"operator-stop"', $lines[1] );
+			self::assertStringNotContainsString( 'peak_memory_mb', $lines[1] );
+		} finally {
+			\RAN\Logging\BoosterLogger::configure_capture( null );
+			foreach ( array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock' ) as $file ) {
+				if ( is_file( $directory . $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+					unlink( $directory . $file );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $directory );
+		}
+	}
+
 	public function test_pre_fence_reconciliation_fails_the_running_attempt(): void {
 		$running = $this->manual( 'example' );
 		$result  = $this->repository->reconcile_confirmed_stopped( $running->get_id() );

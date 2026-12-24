@@ -156,12 +156,13 @@ confirmed unavailable providers remain ordinary mismatches. Other callers stay t
 The failed refinement transaction writes no terminal outcome, Activity completion
 or refusal fact. Under #842, the coordinator then settles the stopped runner in a
 fresh transaction: `worker_stopped` before the fence, or `interrupted` after it,
-with `deployment_settled_by: runner_throw`. Its finished log follows commit.
-If that settlement also fails, the attempt remains running without a finished log.
-A healthy retry through the coordinator is a new attempt, not replay of a settled row.
+with `deployment_settled_by: runner_throw`. Its terminal `attempt reconciled as stopped`
+repository log follows commit. If that settlement also fails, the attempt remains
+running without a terminal log. A healthy retry through the coordinator is a new
+attempt, not replay of a settled row.
 The completion and optional Activity fact `branch_refusal: target_is_working_copy`
-commit together. The existing repository completion log receives that singleton
-only after commit. The coordinator's separate completion log remains generic.
+commit together. The repository's single `attempt finished` log receives that
+singleton only after commit, alongside `peak_memory_mb`.
 
 Manual failure feedback, the background notice and Activity list/detail use one
 fixed Core sentence from exact retained, correlated Core install/update evidence.

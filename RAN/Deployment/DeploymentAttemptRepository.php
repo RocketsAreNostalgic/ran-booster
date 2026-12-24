@@ -1138,10 +1138,9 @@ final class DeploymentAttemptRepository {
 			BoosterLogger::log(
 				'attempt reconciled as stopped',
 				$attempt->log_context() + array(
-					'transition'     => 'running->' . $outcome->get_state()->value,
-					'outcome_code'   => $outcome->get_code(),
-					'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ),
-				)
+					'transition'   => 'running->' . $outcome->get_state()->value,
+					'outcome_code' => $outcome->get_code(),
+				) + ( $runner_throw ? array( 'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ) ) : array() )
 			);
 		}
 		$this->log_drained_attempts( $drained );

@@ -19,8 +19,6 @@ use Throwable;
  */
 final class PackageInstalledAction {
 
-	public const HOOK = 'ran_booster_package_installed';
-
 	private const TRIGGERS = array( 'manual', 'push', 'update', 'switch' );
 
 	/**

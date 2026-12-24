@@ -46,11 +46,11 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$storage        = $this->storage();
 		$package        = $this->package( 'example/example.php' );
 		$opaque_locator = 'RocketsAreNostalgic/%2Fexample<tag>';
-		$repository     = new ManagedRepository( 'gh', $opaque_locator, '000123456789', 'release', false, 'credential-one' );
+		$repository     = new ManagedRepository( 'gh', $opaque_locator, '000123456789', 'main', false, 'credential-one' );
 		$package->set_repository( $repository );
 		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 
-		self::assertSame( PackageMutationStatus::CHANGED, $storage->store_for_test( $package )->get_status() );
+		self::assertSame( PackageMutationStatus::CHANGED, $storage->adopt_for_test( $package )->get_status() );
 		self::assertSame( 'gh', $wpdb->inserts[0][1]['provider'] );
 		self::assertSame( 'branch', $wpdb->inserts[0][1]['source'] );
 		self::assertSame( 1, $wpdb->inserts[0][1]['source_revision'] );
@@ -59,9 +59,19 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( '000123456789', $wpdb->inserts[0][1]['provider_repository_id'], 'Stable IDs must remain opaque strings.' );
 
 		$opaque_provider_id = '000123456789';
-		$package->set_repository( new ManagedRepository( 'gh', $opaque_locator, $opaque_provider_id, 'release', false, 'credential-one' ) );
+		$edit_result        = $storage->edit_for_test(
+			'example/example.php',
+			array(
+				'repository'               => new ManagedRepository( 'gh', $opaque_locator, $opaque_provider_id, 'release', false, 'credential-one' ),
+				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
+				'subdirectory'             => null,
+				'expected_source'          => PackageSource::BRANCH->value,
+				'expected_source_revision' => 1,
+				'expected_adoption_token'  => \RAN\AdoptionIdentity::of( $package ),
+			)
+		);
 
-		self::assertSame( PackageMutationStatus::CHANGED, $storage->store_for_test( $package )->get_status() );
+		self::assertSame( PackageMutationStatus::CHANGED, $edit_result->get_status() );
 		self::assertSame( 'gh', $wpdb->updates[0][1]['provider'] );
 		self::assertSame( 'branch', $wpdb->updates[0][1]['source'] );
 		self::assertSame( 2, $wpdb->updates[0][1]['source_revision'] );
@@ -89,7 +99,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$storage = $this->storage();
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ) );
-		$storage->store_for_test( $package );
+		$storage->adopt_for_test( $package );
 		$row = $wpdb->rows[0];
 
 		foreach ( array( false, 0, '0', ' 0 ', true, 1, '1', ' 1 ' ) as $value ) {
@@ -173,7 +183,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		}
 	}
 
-	public function test_ordinary_store_cannot_overwrite_arelease_managed_row(): void {
+	public function test_adoption_and_branch_edit_cannot_overwrite_arelease_managed_row(): void {
 		global $wpdb;
 
 		$wpdb->rows[] = array(
@@ -196,12 +206,33 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ) );
 
-		$result = $this->storage()->store_for_test( $package );
+		$adopt_result = $this->storage()->adopt_for_test( $package );
+		self::assertSame( PackageMutationStatus::CONFLICT, $adopt_result->get_status() );
+		self::assertSame( 'ran_booster_storage_adoption_conflict', $adopt_result->get_diagnostic_id() );
 
-		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
-		self::assertSame( 'ran_booster_storage_source_conflict', $result->get_diagnostic_id() );
-		self::assertSame( array(), $wpdb->updates );
+		$non_branch = $this->package( 'other/other.php' );
+		$non_branch->set_repository( new ManagedRepository( 'gh', 'owner/other', 'other-id', 'main' ) );
+		$non_branch->set_source( PackageSource::RELEASE_ASSET, 1 );
+		$source_result = $this->storage()->adopt_for_test( $non_branch );
+		self::assertSame( PackageMutationStatus::CONFLICT, $source_result->get_status() );
+		self::assertSame( 'ran_booster_storage_source_conflict', $source_result->get_diagnostic_id() );
+
+		$edit_result = $this->storage()->edit_for_test(
+			'example/example.php',
+			array(
+				'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ),
+				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
+				'subdirectory'             => null,
+				'expected_source'          => PackageSource::BRANCH->value,
+				'expected_source_revision' => 4,
+				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'],
+			)
+		);
+		self::assertSame( PackageMutationStatus::CONFLICT, $edit_result->get_status() );
+		self::assertSame( 'ran_booster_storage_verification_conflict', $edit_result->get_diagnostic_id() );
+		self::assertSame( array(), $wpdb->inserts );
 		self::assertSame( PackageSource::RELEASE_ASSET->value, $wpdb->rows[0]['source'] );
+		self::assertSame( 4, $wpdb->rows[0]['source_revision'] );
 	}
 
 	public function test_release_managed_edit_preserves_its_source_while_changing_access_and_policy(): void {
@@ -611,7 +642,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 				$package = $this->package( 'example/example.php' );
 				$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '001:opaque', 'main' ) );
 				$wpdb->rows = array();
-				self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+				self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 				$token = \RAN\AdoptionIdentity::of( $package );
 				self::assertIsString( $token );
 				$wpdb->rows[0]['source']          = $source;
@@ -646,7 +677,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 				self::assertSame( 'historical-untouched', $wpdb->stored_rows()[0]['adoption_token'] );
 				$replacement = $this->package( 'example/example.php' );
 				$replacement->set_repository( new ManagedRepository( 'gh', 'owner/example', '001:opaque', 'main' ) );
-				self::assertTrue( $storage->store_for_test( $replacement )->is_successful() );
+				self::assertTrue( $storage->adopt_for_test( $replacement )->is_successful() );
 				self::assertNotSame( $token, \RAN\AdoptionIdentity::of( $replacement ) );
 			}
 		}
@@ -656,19 +687,16 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		global $wpdb;
 		$storage = $this->storage();
 		self::assertNull( $storage->native_recovery_record( 'example/example.php' ) );
-		self::assertNull( $storage->native_recovery_record( 'example/example.php', true ) );
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
-		self::assertSame( $storage->recovery_record( 'example/example.php' ), $storage->native_recovery_record( 'example/example.php', true ) );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
+		self::assertSame( $storage->recovery_record( 'example/example.php' ), $storage->native_recovery_record( 'example/example.php' ) );
 		$wpdb->rows[0]['adoption_token'] = 'invalid';
-		foreach ( array( false, true ) as $locked ) {
-			try {
-				$storage->native_recovery_record( 'example/example.php', $locked );
-				self::fail( 'Malformed management was interpreted as absence.' );
-			} catch ( PackageStorageFailure $failure ) {
-				self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
-			}
+		try {
+			$storage->native_recovery_record( 'example/example.php' );
+			self::fail( 'Malformed management was interpreted as absence.' );
+		} catch ( PackageStorageFailure $failure ) {
+			self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
 		}
 	}
 
@@ -680,21 +708,27 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			self::assertNull( $storage->native_recovery_record( 'target/main.php' ) );
 			$package = $this->package( $sibling );
 			$package->set_repository( new ManagedRepository( 'bb', 'owner/example', '123', 'main' ) );
-			self::assertTrue( $storage->store_for_test( $package )->is_successful() );
-			foreach ( array( false, true ) as $locked ) {
-				try {
-					$storage->native_recovery_record( 'target/main.php', $locked );
-					self::fail( 'Unreviewed sibling management was interpreted as absence.' );
-				} catch ( PackageStorageFailure ) {
-					self::assertCount( 1, $wpdb->stored_rows() );
-				}
-			}
-			self::assertNull( $storage->native_recovery_record( 'target-other/main.php', true ) );
-			$exact = $this->package( 'target/main.php' );
-			$exact->set_repository( new ManagedRepository( 'gh', 'owner/exact', '456', 'main' ) );
-			self::assertTrue( $storage->store_for_test( $exact )->is_successful() );
+			self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 			try {
-				$storage->native_recovery_record( 'target/main.php', true );
+				$storage->native_recovery_record( 'target/main.php' );
+				self::fail( 'Unreviewed sibling management was interpreted as absence.' );
+			} catch ( PackageStorageFailure ) {
+				self::assertCount( 1, $wpdb->stored_rows() );
+			}
+			self::assertNull( $storage->native_recovery_record( 'target-other/main.php' ) );
+			// Seed a legacy/corrupt state where both a sibling and the exact row exist simultaneously.
+			$wpdb->rows[] = PackageStorageTestRepository::stored_row(
+				array(
+					'id'                     => 2,
+					'package'                => 'target/main.php',
+					'repository'             => 'owner/exact',
+					'provider'               => 'gh',
+					'provider_repository_id' => '456',
+					'adoption_token'         => \RAN\AdoptionIdentity::create( 'gh', '456' ),
+				)
+			);
+			try {
+				$storage->native_recovery_record( 'target/main.php' );
 				self::fail( 'The exact row concealed ambiguous sibling management.' );
 			} catch ( PackageStorageFailure ) {
 				self::assertCount( 2, $wpdb->stored_rows() );
@@ -702,47 +736,12 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		}
 	}
 
-	public function test_native_recovery_inventory_with_executor_skips_storage_checks_and_wpdb_calls(): void {
-		global $wpdb;
-		$storage = $this->storage();
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
-
-		$storage->require_recovery_ready();
-
-		$wpdb->rows = array();
-		$executed   = array();
-		$row        = (object) array(
-			'id'                     => '1',
-			'package'                => 'example/example.php',
-			'package_type'           => '1',
-			'type'                   => '1',
-			'adoption_token'         => \RAN\AdoptionIdentity::of( $package ),
-			'source'                 => 'branch',
-			'provider'               => 'gh',
-			'provider_repository_id' => '123',
-		);
-		// Inject a failing Database to prove $execute bypasses require_recovery_storage() inside the transaction.
+	public function test_native_recovery_inventory_fails_closed_when_storage_is_unready(): void {
 		$GLOBALS['ran_booster_storage_test_options'][ Database::VERSION_OPTION ] = 'stale';
 		$unready_storage = new PackageStorageTestRepository( new Database() );
-		$record          = $unready_storage->native_recovery_record(
-			'example/example.php',
-			true,
-			static function ( string $query, array $arguments, string $mode ) use ( &$executed, $row ): array {
-				$executed[] = array( $query, $arguments, $mode );
-				return array( $row );
-			}
-		);
-		self::assertIsArray( $record );
-		self::assertSame( 'example/example.php', $record['package'] );
-		self::assertCount( 1, $executed );
-		self::assertSame( 'SELECT p.*, p.package_type AS type FROM %i p WHERE package_type = %d FOR UPDATE', $executed[0][0] );
-		self::assertSame( array( ran_booster_table_name(), 1 ), $executed[0][1] );
-		self::assertSame( 'results', $executed[0][2] );
 
 		$this->expectException( PackageStorageFailure::class );
-		$unready_storage->require_recovery_ready();
+		$unready_storage->native_recovery_record( 'example/example.php' );
 	}
 
 	public function test_recovery_rejects_changed_confirmation_and_guard_failure_without_deletion(): void {
@@ -750,7 +749,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$storage = $this->storage();
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		$snapshot                = $storage->recovery_record( 'example/example.php' );
 		$wpdb->rows[0]['branch'] = 'changed';
 		$result                  = $storage->recover_unlink(
@@ -787,7 +786,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$identifier = 'example/example.php';
 		$package    = $this->package( $identifier );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		$snapshot      = $storage->recovery_record( $identifier );
 		$rows          = $wpdb->stored_rows();
 		$prefix        = $wpdb->prefix;
@@ -828,7 +827,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$identifier = 'example/example.php';
 		$package    = $this->package( $identifier );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		$snapshot      = $storage->recovery_record( $identifier );
 		$rows          = $wpdb->stored_rows();
 		$original      = new StorageTestMysqli( $wpdb );
@@ -873,7 +872,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			$storage                      = $this->storage();
 			$package                      = $this->package( 'example/example.php' );
 			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-			self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+			self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 			$snapshot      = $storage->recovery_record( 'example/example.php' );
 			$wpdb->queries = array();
 			$wpdb->deletes = array();
@@ -914,7 +913,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$storage = $this->storage();
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		foreach ( array( null, '', 'gh:123:bad', \RAN\AdoptionIdentity::create( 'gh', '456' ) ) as $token ) {
 			$wpdb->rows[0]['adoption_token'] = $token;
 			try {
@@ -927,15 +926,17 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		}
 	}
 
-	public function test_repository_replacement_cannot_edit_or_store_with_old_lifetime(): void {
+	public function test_repository_replacement_cannot_adopt_or_edit_with_old_lifetime(): void {
 		global $wpdb;
 		$storage = $this->storage();
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		$token = \RAN\AdoptionIdentity::of( $package );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/replacement', '456', 'main' ) );
-		self::assertFalse( $storage->store_for_test( $package )->is_successful() );
+		$adopt_conflict = $storage->adopt_for_test( $package );
+		self::assertSame( PackageMutationStatus::CONFLICT, $adopt_conflict->get_status() );
+		self::assertSame( 'ran_booster_storage_adoption_conflict', $adopt_conflict->get_diagnostic_id() );
 		$result = $storage->edit_for_test(
 			'example/example.php',
 			array(
@@ -946,9 +947,17 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 				'expected_adoption_token'  => $token,
 			)
 		);
-		self::assertFalse( $result->is_successful() );
+		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
+		self::assertSame( 'ran_booster_storage_source_conflict', $result->get_diagnostic_id() );
 		self::assertSame( '123', $wpdb->stored_rows()[0]['provider_repository_id'] );
 		self::assertSame( $token, $wpdb->stored_rows()[0]['adoption_token'] );
+
+		// A package still carrying a stale adoption token cannot be re-adopted even after the row is removed.
+		$wpdb->rows         = array();
+		$stale_token_result = $storage->adopt_for_test( $package );
+		self::assertSame( PackageMutationStatus::CONFLICT, $stale_token_result->get_status() );
+		self::assertSame( 'ran_booster_storage_adoption_conflict', $stale_token_result->get_diagnostic_id() );
+		self::assertSame( array(), $wpdb->stored_rows() );
 	}
 
 	public function test_recovery_delete_and_readback_failures_rollback_without_success(): void {
@@ -961,7 +970,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			$wpdb->delete_result                   = null;
 			$wpdb->query_failure_contains          = null;
 			$wpdb->successful_reads_before_failure = null;
-			self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+			self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 			$snapshot = $storage->recovery_record( 'example/example.php' );
 			if ( 'delete' === $failure ) {
 				$wpdb->delete_result = false;
@@ -984,7 +993,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$storage = $this->storage();
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		foreach ( array( 'case', 'duplicate' ) as $failure ) {
 			$row = (object) $wpdb->rows[0];
 			if ( 'case' === $failure ) {
@@ -1034,7 +1043,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$identifier = 'example/example.php';
 		$package    = $this->package( $identifier );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		$snapshot                 = $storage->recovery_record( $identifier );
 		$storage                  = new PackageStorageTestRepository( new Database() );
 		$rows                     = $connection->stored_rows();
@@ -1069,7 +1078,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$storage = new PackageStorageTestRepository( new Database() );
 		$package = $this->package( 'example/example.php' );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->store_for_test( $package )->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		$snapshot = $storage->recovery_record( 'example/example.php' );
 		unset( $wpdb->schema_tables[ ran_booster_table_name() ]['indexes']['package_type'] );
 		foreach ( array( false, true ) as $delete ) {

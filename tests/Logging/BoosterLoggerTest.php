@@ -21,6 +21,8 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\Storage\DatabaseCompatibilityFailure;
+use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 use RuntimeException;
@@ -118,6 +120,85 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertStringNotContainsString( 'sentinel-raw-exception-secret', $line );
 		self::assertStringNotContainsString( 'ignored-generic-reference', $line );
 		self::assertStringNotContainsString( __FILE__, $line );
+	}
+
+	public function test_database_failures_emit_their_closed_reason_and_drop_unlisted_values(): void {
+		$compatibility_reasons = array(
+			'capability_probe_failed',
+			'database_drop_in',
+			'database_unavailable',
+			'innodb_unavailable',
+			'unknown_server',
+			'unsupported_version',
+		);
+		$lifecycle_reasons     = array(
+			'incompatible_schema',
+			'malformed_schema_version',
+			'newer_schema',
+			'schema_identity_failed',
+			'schema_operation_failed',
+			'schema_read_failed',
+			'schema_verification_failed',
+			'unknown_schema_version',
+			'unsupported_old_schema',
+			'version_verification_failed',
+			'version_write_failed',
+			'wrong_storage_engine',
+		);
+
+		foreach ( $compatibility_reasons as $reason ) {
+			BoosterLogger::log_exception(
+				'plugin activation database unsupported',
+				new DatabaseCompatibilityFailure( $reason ),
+				array( 'step' => 'plugin_activation' )
+			);
+			self::assertSame(
+				'[ran-booster] plugin activation database unsupported {"step":"plugin_activation","exception_class":"RAN\\\\Storage\\\\DatabaseCompatibilityFailure","exception_code":"0","reason":"' . $reason . '"}',
+				$this->last_line()
+			);
+		}
+
+		foreach ( $lifecycle_reasons as $reason ) {
+			BoosterLogger::log_exception(
+				'plugin activation database unsupported',
+				new DatabaseLifecycleFailure( $reason ),
+				array( 'step' => 'plugin_activation' )
+			);
+			self::assertSame(
+				'[ran-booster] plugin activation database unsupported {"step":"plugin_activation","exception_class":"RAN\\\\Storage\\\\DatabaseLifecycleFailure","exception_code":"0","reason":"' . $reason . '"}',
+				$this->last_line()
+			);
+		}
+
+		// Explicit caller-provided reasons are preserved.
+		BoosterLogger::log_exception(
+			'plugin activation database unsupported',
+			new DatabaseCompatibilityFailure( 'unsupported_version' ),
+			array(
+				'step'   => 'plugin_activation',
+				'reason' => 'unsupported',
+			)
+		);
+		self::assertStringContainsString( '"reason":"unsupported"', $this->last_line() );
+
+		// Unlisted or sensitive reason strings never leak into logged context.
+		foreach (
+			array(
+				new DatabaseCompatibilityFailure( 'ghp_secret123456789012345678901234' ),
+				new DatabaseCompatibilityFailure( '/var/www/site/wp-config.php' ),
+				new DatabaseLifecycleFailure( 'unlisted_lifecycle_reason' ),
+				new DatabaseLifecycleFailure( 'https://user:pass@example.test/db' ),
+			) as $unsafe_exception
+		) {
+			BoosterLogger::log_exception(
+				'plugin activation database unsupported',
+				$unsafe_exception,
+				array( 'step' => 'plugin_activation' )
+			);
+			$line = $this->last_line();
+			self::assertStringNotContainsString( '"reason"', $line );
+			self::assertStringNotContainsString( $unsafe_exception->reason(), $line );
+		}
 	}
 
 	public function test_provider_failure_logs_class_code_and_only_the_closed_reason_and_typed_numbers(): void {

@@ -16,7 +16,6 @@ use RuntimeException;
  */
 final class SecretsStorageUnavailable extends RuntimeException {
 
-	public const DIAGNOSTIC_ID                = 'local_secret_store_unavailable';
 	public const REASON_GENERIC               = 'storage_unavailable';
 	public const REASON_KEY_MISSING           = 'storage_key_missing';
 	public const REASON_FILE_MISSING          = 'storage_file_missing';
@@ -56,10 +55,6 @@ final class SecretsStorageUnavailable extends RuntimeException {
 			? $cause_code
 			: null;
 		parent::__construct( $message );
-	}
-
-	public function get_diagnostic_id(): string {
-		return self::DIAGNOSTIC_ID;
 	}
 
 	public function reason(): string {

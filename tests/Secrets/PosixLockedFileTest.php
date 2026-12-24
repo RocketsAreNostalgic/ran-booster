@@ -64,7 +64,7 @@ final class PosixLockedFileTest extends TestCase {
 			$secrets->assert_managed_storage_ready();
 			self::fail( 'SecretsFile must reject every non-canonical path.' );
 		} catch ( SecretsStorageUnavailable $failure ) {
-			self::assertSame( SecretsStorageUnavailable::DIAGNOSTIC_ID, $failure->get_diagnostic_id() );
+			self::assertNotSame( '', $failure->reason() );
 		}
 	}
 

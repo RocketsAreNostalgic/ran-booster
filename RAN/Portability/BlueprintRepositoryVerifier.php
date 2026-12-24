@@ -50,13 +50,6 @@ final class BlueprintRepositoryVerifier {
 		$this->clock = null === $clock ? null : $clock( ... );
 	}
 
-	/** Returns the provider's canonical HTTPS repository base URL when registered. */
-	public function repository_url_base( string $provider ): ?string {
-		$metadata = $this->providers->metadata()[ $provider ] ?? null;
-
-		return null !== $metadata ? $metadata->repository_url_base : null;
-	}
-
 	/** Resolve a repository's canonical HTTPS web URL respecting RepositoryWebUrlResolver with no fallback. */
 	public function resolve_repository_web_url(
 		string $provider,

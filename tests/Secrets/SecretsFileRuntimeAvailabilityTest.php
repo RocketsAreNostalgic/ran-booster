@@ -1186,7 +1186,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			};
 			self::fail( 'Managed secret use must fail closed when the runtime is unsupported.' );
 		} catch ( SecretsStorageUnavailable $failure ) {
-			self::assertSame( 'local_secret_store_unavailable', $failure->get_diagnostic_id() );
+			self::assertSame( SecretsStorageUnavailable::REASON_GENERIC, $failure->reason() );
 			self::assertStringContainsString( 'Sodium extension is missing', $failure->getMessage() );
 			self::assertStringNotContainsString( 'secret-canary', $failure->getMessage() );
 			self::assertStringNotContainsString( '/srv/', $failure->getMessage() );

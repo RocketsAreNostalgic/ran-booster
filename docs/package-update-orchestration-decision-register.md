@@ -25,7 +25,8 @@ proposals may link here, but this register must remain self-contained.
   correctness, compatibility, security, or maintainability boundary.
 - Treat production lines and concept count as separate, restricted budgets.
   Deleting tests and documentation does not offset production growth, and
-  deletion in one repository does not justify an abstraction in another.
+  deletion in one repository does not justify an abstraction in another, except
+  for the paired whole-product reduction described below.
 - A positive Core delta or new Core service, DTO, registry, facade, public seam
   or persistent field requires the owner's approval before implementation,
   supported by a current Core-owned invariant, rejected smaller alternatives
@@ -41,7 +42,8 @@ proposals may link here, but this register must remain self-contained.
   license conflicting operator semantics for identical cross-cutting failures
   (locks, archive cleanup, diagnostic codes). Apply exact-delta enforcement at
   implementation and merge—never to block lightweight scope spikes or
-  single-pair prototypes—and retire seams promptly once their consumer-removal
+  single-pair prototypes. This does not replace the pre-implementation owner
+  approval required above. Retire seams promptly once their consumer-removal
   trigger is met.
 
 ## Current decisions

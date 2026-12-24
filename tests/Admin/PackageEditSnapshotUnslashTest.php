@@ -1,4 +1,9 @@
 <?php
+/**
+ * Verifies browser-submitted expected_* snapshot fields are unslashed exactly once at the HTTP/admin boundary.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -13,53 +18,17 @@ require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
-use RAN\Admin\PackageAdminController;
-use RAN\Admin\PackagePagePresenter;
-use RAN\PackageRepositoryRequestResolver;
-use RAN\Admin\ProviderSettingsPresenter;
-use RAN\AdoptionIdentity;
-use RAN\Booster;
-use RAN\Dashboard;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Dispatcher;
-use RAN\ManagedRepository;
-use RAN\Package;
-use RAN\PackageOperation;
-use RAN\PackageOperationService;
-use RAN\PackageRemoval\PackageRemovalGateway;
-use RAN\PackageRemoval\PackageRemovalService;
-use RAN\PackageSource;
-use RAN\Plugin;
-use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\PreparedArchive;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnosticRequest;
-use RAN\RepositoryProvider\ProviderDiagnostics;
-use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryDescriptor;
-use RAN\RepositoryProvider\RepositoryLookupRequest;
-use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\Admin\{ManagedPackageWebhookAuthorityResolver, PackageAdminController, PackagePagePresenter, ProviderSettingsPresenter};
+use RAN\{AdoptionIdentity, Booster, Dashboard, Dispatcher, ManagedRepository, Package, PackageOperation, PackageOperationService, PackageRepositoryRequestResolver, PackageSource, Plugin, Theme};
+use RAN\Deployment\{DeploymentCoordinator, DeploymentOutcome, DeploymentPolicy};
+use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
+use RAN\RepositoryProvider\{PreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider};
 use RAN\Secrets\SecretsFile;
-use RAN\Storage\Database;
-use RAN\Storage\PackageMutationResult;
-use RAN\Storage\PackageStorageOperation;
-use RAN\Storage\PluginNotFound;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\ThemeNotFound;
-use RAN\Storage\ThemeRepository;
+use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, PackageStorageOperation, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeNotFound, ThemeRepository};
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
-use RAN\Theme;
-use RAN\Troubleshooting\TroubleshootingService;
+use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\WordPress\WordPressUpdaterLock;
 
-/**
- * Verifies browser-submitted expected_* snapshot fields are unslashed exactly once at the HTTP/admin boundary (#1502).
- */
 final class PackageEditSnapshotUnslashTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -127,26 +96,9 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 		DeploymentPolicy $initial_policy,
 		DeploymentPolicy $target_policy
 	): void {
-		$package = $this->stored_package( $type, $repository_id, $branch, $initial_policy );
-		$harness = $this->harness( $type, $package );
-
-		$raw_form = array_merge(
-			array(
-				'action'                                   => 'edit-' . $type,
-				'plugin' === $type ? 'file' : 'stylesheet' => (string) $package->get_identifier(),
-				'provider'                                 => 'gh',
-				'repository'                               => 'owner/example',
-				'provider_repository_id'                   => $repository_id,
-				'provider_repository_identity_source'      => 'stored',
-				'branch'                                   => $branch,
-				'subdirectory'                             => '',
-				'credential_id'                            => '',
-				'private'                                  => '0',
-				'deployment_policy'                        => $target_policy->value,
-			),
-			PackagePagePresenter::expected_package_fields( $package )
-		);
-
+		$package              = $this->stored_package( $type, $repository_id, $branch, $initial_policy );
+		$harness              = $this->harness( $package );
+		$raw_form             = $this->edit_form_input( $type, $package, $target_policy, array( 'action' => 'edit-' . $type ) );
 		$_POST['ran_booster'] = self::wp_magic_quotes_slash( $raw_form );
 
 		$redirect = $this->dispatch_capturing_redirect( $harness['dispatcher'] );
@@ -164,18 +116,9 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 	/** @return array<string, array{string, array<string, string>}> */
 	public static function genuine_conflict_cases(): array {
 		return array(
-			'changed stored branch'        => array(
-				'branch',
-				array( 'expected_branch' => "release/'stale'\"v0" ),
-			),
-			'changed stored repository id' => array(
-				'provider_repository_id',
-				array( 'expected_provider_repository_id' => "opaque\\other'99\"" ),
-			),
-			'changed source revision'      => array(
-				'source_revision',
-				array( 'expected_source_revision' => '99' ),
-			),
+			'changed stored branch'        => array( 'branch', array( 'expected_branch' => "release/'stale'\"v0" ) ),
+			'changed stored repository id' => array( 'provider_repository_id', array( 'expected_provider_repository_id' => "opaque\\other'99\"" ) ),
+			'changed source revision'      => array( 'source_revision', array( 'expected_source_revision' => '99' ) ),
 		);
 	}
 
@@ -185,29 +128,9 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 		string $label,
 		array $stale_overrides
 	): void {
-		$repository_id = "opaque\\id'42\"<1>";
-		$branch        = "release/'quoted'\"v1";
-		$package       = $this->stored_package( 'plugin', $repository_id, $branch, DeploymentPolicy::DISABLED );
-		$harness       = $this->harness( 'plugin', $package );
-
-		$raw_form = array_merge(
-			array(
-				'action'                              => 'edit-plugin',
-				'file'                                => (string) $package->get_identifier(),
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example',
-				'provider_repository_id'              => $repository_id,
-				'provider_repository_identity_source' => 'stored',
-				'branch'                              => $branch,
-				'subdirectory'                        => '',
-				'credential_id'                       => '',
-				'private'                             => '0',
-				'deployment_policy'                   => DeploymentPolicy::MANUAL->value,
-			),
-			PackagePagePresenter::expected_package_fields( $package ),
-			$stale_overrides
-		);
-
+		$package              = $this->stored_package( 'plugin', "opaque\\id'42\"<1>", "release/'quoted'\"v1", DeploymentPolicy::DISABLED );
+		$harness              = $this->harness( $package );
+		$raw_form             = $this->edit_form_input( 'plugin', $package, DeploymentPolicy::MANUAL, array( 'action' => 'edit-plugin' ) + $stale_overrides );
 		$_POST['ran_booster'] = self::wp_magic_quotes_slash( $raw_form );
 
 		$redirect = $this->dispatch_capturing_redirect( $harness['dispatcher'] );
@@ -223,7 +146,7 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 		$repository_id = "opaque\\id'42\"<1>";
 		$branch        = "release/'quoted'\"v1";
 		$package       = $this->stored_package( 'plugin', $repository_id, $branch, DeploymentPolicy::MANUAL );
-		$harness       = $this->harness( 'plugin', $package );
+		$harness       = $this->harness( $package );
 
 		$raw_form = array_merge(
 			array(
@@ -245,40 +168,32 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 		self::assertTrue( $harness['coordinator']->last_command->has_expected_package() );
 	}
 
-	public function test_programmatic_unslashed_edit_does_not_double_unslash_literal_backslashes(): void {
-		foreach ( array( "opaque\\id'42", "opaque\\\\id'42\"<1>" ) as $repository_id ) {
-			$branch  = "release/'quoted'\"v1";
-			$package = $this->stored_package( 'plugin', $repository_id, $branch, DeploymentPolicy::DISABLED );
-			$harness = $this->harness( 'plugin', $package );
+	/** @return array<string, array{string}> */
+	public static function programmatic_repository_ids(): array {
+		return array(
+			'single backslash and quote' => array( "opaque\\id'42" ),
+			'double backslash and tags'  => array( "opaque\\\\id'42\"<1>" ),
+		);
+	}
 
-			$unslashed_input = array_merge(
-				array(
-					'file'                                => (string) $package->get_identifier(),
-					'provider'                            => 'gh',
-					'repository'                          => 'owner/example',
-					'provider_repository_id'              => $repository_id,
-					'provider_repository_identity_source' => 'resolved',
-					'branch'                              => $branch,
-					'subdirectory'                        => '',
-					'credential_id'                       => '',
-					'private'                             => '0',
-					'deployment_policy'                   => DeploymentPolicy::MANUAL->value,
-				),
-				PackagePagePresenter::expected_package_fields( $package )
-			);
+	#[DataProvider( 'programmatic_repository_ids' )]
+	public function test_programmatic_unslashed_edit_does_not_double_unslash_literal_backslashes( string $repository_id ): void {
+		$branch          = "release/'quoted'\"v1";
+		$package         = $this->stored_package( 'plugin', $repository_id, $branch, DeploymentPolicy::DISABLED );
+		$harness         = $this->harness( $package );
+		$unslashed_input = $this->edit_form_input( 'plugin', $package, DeploymentPolicy::MANUAL, array( 'provider_repository_identity_source' => 'resolved' ) );
 
-			$operation = PackageOperation::from_input( 'edit-plugin', $unslashed_input );
-			self::assertSame( $repository_id, $operation->provider_repository_id, $repository_id );
-			self::assertSame( $repository_id, $operation->expected_package['provider_repository_id'] ?? null, $repository_id );
-			self::assertSame( $branch, $operation->expected_package['branch'] ?? null, $repository_id );
+		$operation = PackageOperation::from_input( 'edit-plugin', $unslashed_input );
+		self::assertSame( $repository_id, $operation->provider_repository_id, $repository_id );
+		self::assertSame( $repository_id, $operation->expected_package['provider_repository_id'] ?? null, $repository_id );
+		self::assertSame( $branch, $operation->expected_package['branch'] ?? null, $repository_id );
 
-			$redirect = $harness['dashboard']->post_package_operation( 'edit-plugin', $unslashed_input );
-			self::assertIsString( $redirect, $repository_id );
-			self::assertSame( 1, $harness['edit_calls'](), $repository_id );
-			self::assertSame( $repository_id, $package->get_provider_repository_id(), $repository_id );
-			self::assertSame( $branch, $package->get_branch(), $repository_id );
-			self::assertSame( DeploymentPolicy::MANUAL, $package->get_deployment_policy(), $repository_id );
-		}
+		$redirect = $harness['dashboard']->post_package_operation( 'edit-plugin', $unslashed_input );
+		self::assertIsString( $redirect, $repository_id );
+		self::assertSame( 1, $harness['edit_calls'](), $repository_id );
+		self::assertSame( $repository_id, $package->get_provider_repository_id(), $repository_id );
+		self::assertSame( $branch, $package->get_branch(), $repository_id );
+		self::assertSame( DeploymentPolicy::MANUAL, $package->get_deployment_policy(), $repository_id );
 	}
 
 	/**
@@ -288,12 +203,36 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 	 * @return array<string, mixed>
 	 */
 	private static function wp_magic_quotes_slash( array $input ): array {
-		$slashed = array();
-		foreach ( $input as $key => $value ) {
-			$slashed[ $key ] = is_string( $value ) ? addslashes( $value ) : $value;
-		}
+		return array_map( static fn ( mixed $value ): mixed => is_string( $value ) ? addslashes( $value ) : $value, $input );
+	}
 
-		return $slashed;
+	/**
+	 * @param 'plugin'|'theme'      $type
+	 * @param array<string, string> $overrides
+	 * @return array<string, string>
+	 */
+	private function edit_form_input(
+		string $type,
+		Package $package,
+		DeploymentPolicy $target_policy,
+		array $overrides = array()
+	): array {
+		return array_merge(
+			array(
+				'plugin' === $type ? 'file' : 'stylesheet' => (string) $package->get_identifier(),
+				'provider'                                 => 'gh',
+				'repository'                               => 'owner/example',
+				'provider_repository_id'                   => (string) $package->get_provider_repository_id(),
+				'provider_repository_identity_source'      => 'stored',
+				'branch'                                   => (string) $package->get_branch(),
+				'subdirectory'                             => '',
+				'credential_id'                            => '',
+				'private'                                  => '0',
+				'deployment_policy'                        => $target_policy->value,
+			),
+			PackagePagePresenter::expected_package_fields( $package ),
+			$overrides
+		);
 	}
 
 	/** @param 'plugin'|'theme' $type */
@@ -308,11 +247,7 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 			: $this->stored_theme( $repository_id, $branch, $policy );
 	}
 
-	private function stored_plugin(
-		string $repository_id,
-		string $branch,
-		DeploymentPolicy $policy
-	): Plugin {
+	private function stored_plugin( string $repository_id, string $branch, DeploymentPolicy $policy ): Plugin {
 		$package = Plugin::from_wp_array(
 			'example/example.php',
 			array(
@@ -334,12 +269,14 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 		return $package;
 	}
 
-	private function stored_theme(
-		string $repository_id,
-		string $branch,
-		DeploymentPolicy $policy
-	): Theme {
-		$package = new SnapshotUnslashTheme( 'example' );
+	private function stored_theme( string $repository_id, string $branch, DeploymentPolicy $policy ): Theme {
+		$package = new class( 'example' ) extends Theme {
+			public function __construct( string $stylesheet = '' ) {
+				$this->stylesheet = $stylesheet;
+				$this->name       = 'Example Theme';
+				$this->version    = '1.0.0';
+			}
+		};
 		$this->configure_stored_package( $package, $repository_id, $branch, $policy );
 
 		return $package;
@@ -359,79 +296,146 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 	}
 
 	/**
-	 * @param 'plugin'|'theme' $type
+	 * @param array<string, mixed> $input
+	 */
+	private static function apply_package_edit( Plugin|Theme $package, array $input ): PackageMutationResult {
+		if ( $input['repository'] instanceof ManagedRepository ) {
+			$package->set_repository( $input['repository'] );
+		}
+		if ( is_string( $input['deployment_policy'] ?? null ) ) {
+			$package->set_deployment_policy( DeploymentPolicy::from_database( $input['deployment_policy'] ) );
+		}
+		$package->set_subdirectory( is_string( $input['subdirectory'] ?? null ) ? $input['subdirectory'] : null );
+		$package->set_source( $package->get_source(), $package->get_source_revision() + 1 );
+
+		return PackageMutationResult::changed( PackageStorageOperation::UPDATE );
+	}
+
+	/**
 	 * @return array{
-	 *     dispatcher: SnapshotUnslashDispatcher,
+	 *     dispatcher: Dispatcher,
 	 *     dashboard: Dashboard,
 	 *     coordinator: SnapshotUnslashCoordinator,
 	 *     edit_calls: \Closure(): int
 	 * }
 	 */
-	private function harness( string $type, Package $package ): array {
+	private function harness( Package $package ): array {
 		$plugin = $package instanceof Plugin ? $package : $this->stored_plugin( 'R_other', 'main', DeploymentPolicy::MANUAL );
 		$theme  = $package instanceof Theme ? $package : $this->stored_theme( 'R_other', 'main', DeploymentPolicy::MANUAL );
 
-		$plugins     = new SnapshotUnslashPluginRepository( $plugin );
-		$themes      = new SnapshotUnslashThemeRepository( $theme );
+		$edit_calls = 0;
+		$apply_edit = static function ( Plugin|Theme $target, array $input ) use ( &$edit_calls ): PackageMutationResult {
+			++$edit_calls;
+
+			return self::apply_package_edit( $target, $input );
+		};
+
+		$plugins = new class( $plugin, $apply_edit ) extends PluginRepository {
+			/** @param \Closure(Plugin|Theme, array<string, mixed>): PackageMutationResult $apply_edit */
+			public function __construct( private Plugin $package, private \Closure $apply_edit ) {
+			}
+
+			public function booster_plugin_from_file( $file ): Plugin {
+				if ( $file !== $this->package->get_identifier() ) {
+					throw new PluginNotFound( (string) $file );
+				}
+
+				return $this->package;
+			}
+
+			/** @param array<string, mixed> $input */
+			public function edit_plugin( $file, $input ): PackageMutationResult {
+				unset( $file );
+
+				return ( $this->apply_edit )( $this->package, $input );
+			}
+		};
+
+		$themes = new class( $theme, $apply_edit ) extends ThemeRepository {
+			/** @param \Closure(Plugin|Theme, array<string, mixed>): PackageMutationResult $apply_edit */
+			public function __construct( private Theme $package, private \Closure $apply_edit ) {
+			}
+
+			public function booster_theme_from_stylesheet( $stylesheet ): Theme {
+				if ( $stylesheet !== $this->package->get_identifier() ) {
+					throw new ThemeNotFound( (string) $stylesheet );
+				}
+
+				return $this->package;
+			}
+
+			/** @param array<string, mixed> $input */
+			public function edit_theme( $stylesheet, $input ): PackageMutationResult {
+				unset( $stylesheet );
+
+				return ( $this->apply_edit )( $this->package, $input );
+			}
+		};
+
 		$coordinator = new SnapshotUnslashCoordinator();
-		$lock        = new SnapshotUnslashUpdaterLock();
-		$provider    = new SnapshotUnslashProvider( (string) $package->get_provider_repository_id(), (string) $package->get_branch() );
-		$providers   = new ProviderRegistry( array( $provider ) );
+		$lock        = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'acquire' )->willReturn( 'snapshot-unslash-lock' );
+		$lock->method( 'release' )->willReturnCallback( static fn ( string $token ): bool => 'snapshot-unslash-lock' === $token );
 
-		$removals      = new PackageRemovalService(
-			$plugins,
-			$themes,
-			$this->createMock( PackageRemovalGateway::class ),
-			null,
-			$lock
+		$repository_id = (string) $package->get_provider_repository_id();
+		$branch        = (string) $package->get_branch();
+		$provider      = $this->createStub( RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
+				ProviderCode::parse( 'gh' ),
+				$request->locator,
+				'example',
+				$repository_id,
+				false,
+				$branch,
+				$request->credential_id
+			)
 		);
-		$database_stub = $this->createStub( Database::class );
-		$service       = new PackageOperationService(
-			$plugins,
-			$themes,
-			$coordinator,
-			$removals,
-			$lock,
-			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $database_stub )
-		);
+		$archive = $this->createStub( PreparedArchive::class );
+		$archive->method( 'get_url' )->willReturn( 'https://example.test/archive.zip' );
+		$archive->method( 'get_resolved_ref' )->willReturn( 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' );
+		$provider->method( 'prepare_archive' )->willReturn( $archive );
+		$providers = new ProviderRegistry( array( $provider ) );
 
-		$controller = new PackageAdminController(
-			operations: $service,
-			repositories: new PackageRepositoryRequestResolver( $providers ),
-			plugins: $plugins,
-			themes: $themes,
-			providers: $providers
-		);
-
-		$dashboard = new Dashboard(
+		$removals   = new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $lock );
+		$service    = new PackageOperationService( $plugins, $themes, $coordinator, $removals, $lock, new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ) );
+		$controller = new PackageAdminController( operations: $service, repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers );
+		$secrets    = new SecretsFile( '/path/that/does/not/exist.php', array() );
+		$dashboard  = new Dashboard(
 			new Database(),
 			$plugins,
 			new Booster(),
 			$themes,
-			( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
+			new ProviderSettingsPresenter( $providers, $secrets, new CredentialUsageReader() ),
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers ),
 			package_operations: $service
 		);
 
-		$secrets    = ( new \ReflectionClass( SecretsFile::class ) )->newInstanceWithoutConstructor();
-		$dispatcher = new SnapshotUnslashDispatcher(
+		$dispatcher = new class(
 			$dashboard,
 			$providers,
 			$secrets,
 			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
 			$controller,
 			$lock
-		);
+		) extends Dispatcher {
+			protected function redirect_to( string $url ): never {
+				throw new SnapshotUnslashRedirect( $url );
+			}
+		};
 
 		return array(
 			'dispatcher'  => $dispatcher,
 			'dashboard'   => $dashboard,
 			'coordinator' => $coordinator,
-			'edit_calls'  => static fn (): int => 'plugin' === $type ? $plugins->edit_calls : $themes->edit_calls,
+			'edit_calls'  => static function () use ( &$edit_calls ): int {
+				return $edit_calls;
+			},
 		);
 	}
 
-	private function dispatch_capturing_redirect( SnapshotUnslashDispatcher $dispatcher ): ?string {
+	private function dispatch_capturing_redirect( Dispatcher $dispatcher ): ?string {
 		try {
 			$dispatcher->dispatch_post_requests();
 		} catch ( SnapshotUnslashRedirect $redirect ) {
@@ -442,26 +446,10 @@ final class PackageEditSnapshotUnslashTest extends TestCase {
 	}
 }
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused dispatcher spy belongs to this test.
-final class SnapshotUnslashDispatcher extends Dispatcher {
-	protected function redirect_to( string $url ): never {
-		throw new SnapshotUnslashRedirect( $url );
-	}
-}
-
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused redirect sentinel belongs to this test.
 final class SnapshotUnslashRedirect extends \RuntimeException {
 	public function __construct( public readonly string $url ) {
 		parent::__construct( 'Redirected.' );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused theme double belongs to this test.
-final class SnapshotUnslashTheme extends Theme {
-	public function __construct( string $stylesheet = '' ) {
-		$this->stylesheet = $stylesheet;
-		$this->name       = 'Example Theme';
-		$this->version    = '1.0.0';
 	}
 }
 
@@ -481,145 +469,5 @@ final class SnapshotUnslashCoordinator extends DeploymentCoordinator {
 			'correlation_id' => str_repeat( 'a', 32 ),
 			'outcome_code'   => DeploymentOutcome::CODE_DEPLOYED,
 		);
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused plugin repository double belongs to this test.
-final class SnapshotUnslashPluginRepository extends PluginRepository {
-	public int $edit_calls = 0;
-
-	public function __construct( public Plugin $package ) {
-	}
-
-	public function booster_plugin_from_file( $file ): Plugin {
-		if ( $file !== $this->package->get_identifier() ) {
-			throw new PluginNotFound( (string) $file );
-		}
-
-		return $this->package;
-	}
-
-	/** @param array<string, mixed> $input */
-	public function edit_plugin( $file, $input ): PackageMutationResult {
-		unset( $file );
-		++$this->edit_calls;
-		if ( $input['repository'] instanceof ManagedRepository ) {
-			$this->package->set_repository( $input['repository'] );
-		}
-		if ( is_string( $input['deployment_policy'] ?? null ) ) {
-			$this->package->set_deployment_policy( DeploymentPolicy::from_database( $input['deployment_policy'] ) );
-		}
-		$this->package->set_subdirectory( is_string( $input['subdirectory'] ?? null ) ? $input['subdirectory'] : null );
-		$this->package->set_source( $this->package->get_source(), $this->package->get_source_revision() + 1 );
-
-		return PackageMutationResult::changed( PackageStorageOperation::UPDATE );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused theme repository double belongs to this test.
-final class SnapshotUnslashThemeRepository extends ThemeRepository {
-	public int $edit_calls = 0;
-
-	public function __construct( public Theme $package ) {
-	}
-
-	public function booster_theme_from_stylesheet( $stylesheet ): Theme {
-		if ( $stylesheet !== $this->package->get_identifier() ) {
-			throw new ThemeNotFound( (string) $stylesheet );
-		}
-
-		return $this->package;
-	}
-
-	/** @param array<string, mixed> $input */
-	public function edit_theme( $stylesheet, $input ): PackageMutationResult {
-		unset( $stylesheet );
-		++$this->edit_calls;
-		if ( $input['repository'] instanceof ManagedRepository ) {
-			$this->package->set_repository( $input['repository'] );
-		}
-		if ( is_string( $input['deployment_policy'] ?? null ) ) {
-			$this->package->set_deployment_policy( DeploymentPolicy::from_database( $input['deployment_policy'] ) );
-		}
-		$this->package->set_subdirectory( is_string( $input['subdirectory'] ?? null ) ? $input['subdirectory'] : null );
-		$this->package->set_source( $this->package->get_source(), $this->package->get_source_revision() + 1 );
-
-		return PackageMutationResult::changed( PackageStorageOperation::UPDATE );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused lock double belongs to this test.
-final class SnapshotUnslashUpdaterLock extends WordPressUpdaterLock {
-	public function __construct() {
-	}
-
-	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
-		unset( $owner_operation );
-
-		return 'snapshot-unslash-lock';
-	}
-
-	public function release( string $token ): bool {
-		return 'snapshot-unslash-lock' === $token;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused provider double belongs to this test.
-final class SnapshotUnslashProvider implements RepositoryProvider {
-	public function __construct(
-		private string $provider_repository_id,
-		private string $default_branch
-	) {
-	}
-
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata(
-			ProviderCode::parse( 'gh' ),
-			'GitHub',
-			'https://github.com/',
-			'Owner'
-		);
-	}
-
-	public function get_provider_diagnostics(): ProviderDiagnostics {
-		return new class() implements ProviderDiagnostics {
-			public function diagnose( ProviderDiagnosticRequest $request ): array {
-				unset( $request );
-
-				return array();
-			}
-		};
-	}
-
-	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-		return new RepositoryDescriptor(
-			ProviderCode::parse( 'gh' ),
-			$request->locator,
-			'example',
-			$this->provider_repository_id,
-			false,
-			$this->default_branch,
-			$request->credential_id
-		);
-	}
-
-	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-		unset( $request );
-
-		return new class() implements PreparedArchive {
-			public function get_url(): string {
-				return 'https://example.test/archive.zip';
-			}
-
-			public function get_resolved_ref(): string {
-				return 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
-			}
-
-			public function verify_current_head(): void {
-			}
-
-			public function cleanup(): void {
-			}
-		};
 	}
 }

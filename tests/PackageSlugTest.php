@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace RAN\Tests;
 
 use PHPUnit\Framework\TestCase;
-use ReflectionClass;
 use RAN\Plugin;
 use RAN\Theme;
+use WP_Theme;
+
+require_once __DIR__ . '/Support/WpThemeStub.php';
 
 final class PackageSlugTest extends TestCase {
 
@@ -42,18 +44,10 @@ final class PackageSlugTest extends TestCase {
 	}
 
 	private function plugin( string $file ): Plugin {
-		$reflection = new ReflectionClass( Plugin::class );
-		$plugin     = $reflection->newInstanceWithoutConstructor();
-		$reflection->getProperty( 'file' )->setValue( $plugin, $file );
-
-		return $plugin;
+		return Plugin::from_wp_array( $file, array() );
 	}
 
 	private function theme( string $stylesheet ): Theme {
-		$reflection = new ReflectionClass( Theme::class );
-		$theme      = $reflection->newInstanceWithoutConstructor();
-		$reflection->getProperty( 'stylesheet' )->setValue( $theme, $stylesheet );
-
-		return $theme;
+		return Theme::from_wp_theme_object( new WP_Theme( $stylesheet ) );
 	}
 }

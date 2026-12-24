@@ -6,7 +6,6 @@ namespace RAN\Tests\Logging;
 
 // Direct local filesystem operations inspect the bounded temporary capture under test.
 
-
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -17,6 +16,8 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
+use RAN\RepositoryProvider\ProviderDiagnosticResult;
+use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
@@ -24,8 +25,9 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
+use RAN\Secrets\SecretsFile;
+use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
-use ReflectionClass;
 use Throwable;
 
 final class GitHubDiagnosticsLoggingTest extends TestCase {
@@ -93,17 +95,30 @@ final class GitHubDiagnosticsLoggingTest extends TestCase {
 				throw $failure;
 			}
 		);
-		if ( $credential ) {
-			$results = ( new GitHubDiagnostics( $browser ) )->diagnose( new ProviderDiagnosticRequest( $provider_input ) );
-			$result  = $results[0];
-		} else {
-			$results = ( new GitHubDiagnostics( $browser ) )->diagnose( new ProviderDiagnosticRequest( null, $provider_input ) );
-			$result  = $results[1];
-		}
+		$diagnostics = new class( new GitHubDiagnostics( $browser ) ) implements ProviderDiagnostics {
+			/** @var list<ProviderDiagnosticResult> */
+			public array $results = array();
+
+			public function __construct( private readonly GitHubDiagnostics $inner ) {
+			}
+
+			public function diagnose( ProviderDiagnosticRequest $request ): array {
+				$this->results = $this->inner->diagnose( $request );
+
+				return $this->results;
+			}
+		};
+		$provider    = new EscapingDiagnosticProvider( $diagnostics );
+		$service     = new TroubleshootingService( $this->passing_local_service(), new ProviderRegistry( array( $provider ) ) );
+
+		$service->diagnose(
+			'gh',
+			$credential ? $provider_input : null,
+			$credential ? null : $provider_input
+		);
+
+		$result = $diagnostics->results[ $credential ? 0 : 1 ];
 		self::assertSame( $failure, $result->failure );
-		$service = ( new ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor();
-		$method  = new \ReflectionMethod( TroubleshootingService::class, 'record_provider_failure' );
-		$method->invoke( $service, $result, ProviderCode::parse( 'gh' ), 'provider_diagnostics' );
 
 		$line = $this->capture->snapshot()['entries'][0]['line'];
 		self::assertSame(
@@ -122,54 +137,8 @@ final class GitHubDiagnosticsLoggingTest extends TestCase {
 
 	#[DataProvider( 'escaping_failures' )]
 	public function test_escaping_provider_failure_is_logged_only_at_the_core_boundary( bool $readiness, string $step ): void {
-		$failure  = new LogicException( self::SECRET_CANARY, 75 );
-		$provider = new EscapingDiagnosticProvider( $failure, $readiness );
-		$local    = new class() extends \RAN\Troubleshooting\LocalTroubleshootingService {
-			public function __construct() {
-			}
-
-			public function diagnose(): array {
-				$results = array();
-				for ( $index = 1; $index <= 5; ++$index ) {
-					$results[] = new \RAN\RepositoryProvider\ProviderDiagnosticResult(
-						\RAN\RepositoryProvider\ProviderDiagnosticResult::PASSED,
-						'local.fixture.' . $index,
-						'Local fixture passed.',
-						'No action is required.'
-					);
-				}
-
-				return array(
-					'results' => $results,
-					'partial' => false,
-				);
-			}
-		};
-		$payload  = ( new TroubleshootingService( $local, new ProviderRegistry( array( $provider ) ) ) )->diagnose( 'gh', null, null );
-
-		self::assertSame( 'provider_unavailable', $payload['partial_reason'] );
-		$line = $this->capture->snapshot()['entries'][0]['line'];
-		self::assertSame(
-			'[ran-booster] provider diagnostic operation failed {"provider":"gh","step":"' . $step . '","exception_class":"LogicException","exception_code":"75"}',
-			$line
-		);
-		self::assertStringNotContainsString( self::SECRET_CANARY, $line );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class EscapingDiagnosticProvider implements RepositoryProvider, WebhookNormalizer {
-	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
-
-	public function __construct( private Throwable $failure, private bool $fail_readiness ) {
-	}
-
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Fixture', 'https://example.test/', 'Owner' );
-	}
-
-	public function get_provider_diagnostics(): \RAN\RepositoryProvider\ProviderDiagnostics {
-		return new class( $this->failure, $this->fail_readiness ) implements \RAN\RepositoryProvider\ProviderDiagnostics {
+		$failure     = new LogicException( self::SECRET_CANARY, 75 );
+		$diagnostics = new class( $failure, $readiness ) implements ProviderDiagnostics {
 			public function __construct( private Throwable $failure, private bool $fail_readiness ) {
 			}
 
@@ -182,6 +151,56 @@ final class EscapingDiagnosticProvider implements RepositoryProvider, WebhookNor
 				return array();
 			}
 		};
+		$provider    = new EscapingDiagnosticProvider( $diagnostics, $readiness ? $failure : null );
+		$payload     = ( new TroubleshootingService( $this->passing_local_service(), new ProviderRegistry( array( $provider ) ) ) )->diagnose( 'gh', null, null );
+
+		self::assertSame( 'provider_unavailable', $payload['partial_reason'] );
+		$line = $this->capture->snapshot()['entries'][0]['line'];
+		self::assertSame(
+			'[ran-booster] provider diagnostic operation failed {"provider":"gh","step":"' . $step . '","exception_class":"LogicException","exception_code":"75"}',
+			$line
+		);
+		self::assertStringNotContainsString( self::SECRET_CANARY, $line );
+	}
+
+	private function passing_local_service(): LocalTroubleshootingService {
+		return new class( new SecretsFile( null, array() ) ) extends LocalTroubleshootingService {
+			public function diagnose(): array {
+				$results = array();
+				for ( $index = 1; $index <= 5; ++$index ) {
+					$results[] = new ProviderDiagnosticResult(
+						ProviderDiagnosticResult::PASSED,
+						'local.fixture.' . $index,
+						'Local fixture passed.',
+						'No action is required.'
+					);
+				}
+
+				return array(
+					'results' => $results,
+					'partial' => false,
+				);
+			}
+		};
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
+final class EscapingDiagnosticProvider implements RepositoryProvider, WebhookNormalizer {
+	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
+
+	public function __construct(
+		private ProviderDiagnostics $diagnostics,
+		private ?Throwable $readiness_failure = null
+	) {
+	}
+
+	public function get_metadata(): ProviderMetadata {
+		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Fixture', 'https://example.test/', 'Owner' );
+	}
+
+	public function get_provider_diagnostics(): ProviderDiagnostics {
+		return $this->diagnostics;
 	}
 
 	public function get_webhook_policy(): ProviderWebhookPolicy {
@@ -219,8 +238,17 @@ final class EscapingDiagnosticProvider implements RepositoryProvider, WebhookNor
 		};
 	}
 
-	public function diagnose_webhook_readiness(): \RAN\RepositoryProvider\ProviderDiagnosticResult {
-		throw $this->failure;
+	public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+		if ( null !== $this->readiness_failure ) {
+			throw $this->readiness_failure;
+		}
+
+		return new ProviderDiagnosticResult(
+			ProviderDiagnosticResult::PASSED,
+			'gh.webhook.ready',
+			'Fixture webhook readiness passed.',
+			'No action is required.'
+		);
 	}
 
 	public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {

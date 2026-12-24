@@ -43,7 +43,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/AddOn/NativePortabilityFacadeTest.php',
 		'tests/AddOn/NativeProspectiveReleaseFacadeTest.php',
 		'tests/Admin/CredentialEditorFallbackTest.php',
-		'tests/Admin/CredentialProfileInteractionDispatcherTest.php',
 		'tests/Admin/EncodedPackageIdentifierTest.php',
 		'tests/Admin/ExtensionInstallerArchiveTest.php',
 		'tests/Admin/InstallSubfolderValidationTest.php',

@@ -85,43 +85,15 @@ class LocalTroubleshootingService {
 	}
 
 	/**
+	 * Run local runtime, filesystem, destination, journal, and worker diagnostics.
+	 *
 	 * @return array{results: list<ProviderDiagnosticResult>, partial: bool}
 	 */
 	public function diagnose(): array {
 		$runtime = $this->runtime_result();
-		if ( $this->is_multisite() ) {
-			return array(
-				'results' => array( $runtime ),
-				'partial' => true,
-			);
-		}
-		if ( null !== $this->database && ! $this->database->is_supported() ) {
-			return array(
-				'results' => array(
-					$runtime,
-					self::diagnostic_result(
-						ProviderDiagnosticResult::FAILED,
-						'local.database.unsupported',
-						__( 'The database does not meet Booster storage requirements.', 'ran-booster' ),
-						DatabaseCompatibilityFailure::translated_requirement()
-					),
-				),
-				'partial' => true,
-			);
-		}
-		if ( null !== $this->database && ! $this->database->is_ready() ) {
-			return array(
-				'results' => array(
-					$runtime,
-					self::diagnostic_result(
-						ProviderDiagnosticResult::FAILED,
-						'local.database.schema_unavailable',
-						__( 'Booster database storage is not ready.', 'ran-booster' ),
-						DatabaseLifecycleFailure::translated_requirement()
-					),
-				),
-				'partial' => true,
-			);
+		$blocked = $this->blocked_diagnostic_result( $runtime );
+		if ( null !== $blocked ) {
+			return $blocked;
 		}
 
 		$snapshot  = $this->deployment_snapshot();
@@ -379,27 +351,51 @@ class LocalTroubleshootingService {
 	 */
 	public function diagnose_for_support_report(): array {
 		$runtime = $this->runtime_result();
+		$blocked = $this->blocked_diagnostic_result( $runtime );
+		if ( null !== $blocked ) {
+			return $blocked;
+		}
+
+		return array(
+			'results' => array( $runtime, $this->filesystem_result(), $this->destination_result() ),
+			'partial' => false,
+		);
+	}
+
+	/**
+	 * Return a partial diagnostic payload when multisite or database preconditions block deeper checks.
+	 *
+	 * @return array{results: list<ProviderDiagnosticResult>, partial: bool}|null
+	 */
+	private function blocked_diagnostic_result( ProviderDiagnosticResult $runtime ): ?array {
 		if ( $this->is_multisite() ) {
 			return array(
 				'results' => array( $runtime ),
 				'partial' => true,
 			);
 		}
-		if ( null !== $this->database && ! $this->database->is_supported() ) {
-			return array(
-				'results' => array( $runtime, self::diagnostic_result( ProviderDiagnosticResult::FAILED, 'local.database.unsupported', __( 'The database does not meet Booster storage requirements.', 'ran-booster' ), DatabaseCompatibilityFailure::translated_requirement() ) ),
-				'partial' => true,
-			);
+		if ( null === $this->database ) {
+			return null;
 		}
-		if ( null !== $this->database && ! $this->database->is_ready() ) {
-			return array(
-				'results' => array( $runtime, self::diagnostic_result( ProviderDiagnosticResult::FAILED, 'local.database.schema_unavailable', __( 'Booster database storage is not ready.', 'ran-booster' ), DatabaseLifecycleFailure::translated_requirement() ) ),
-				'partial' => true,
-			);
-		}
-		return array(
-			'results' => array( $runtime, $this->filesystem_result(), $this->destination_result() ),
-			'partial' => false,
+		$failure = match ( true ) {
+			! $this->database->is_supported() => self::diagnostic_result(
+				ProviderDiagnosticResult::FAILED,
+				'local.database.unsupported',
+				__( 'The database does not meet Booster storage requirements.', 'ran-booster' ),
+				DatabaseCompatibilityFailure::translated_requirement()
+			),
+			! $this->database->is_ready() => self::diagnostic_result(
+				ProviderDiagnosticResult::FAILED,
+				'local.database.schema_unavailable',
+				__( 'Booster database storage is not ready.', 'ran-booster' ),
+				DatabaseLifecycleFailure::translated_requirement()
+			),
+			default => null,
+		};
+
+		return null === $failure ? null : array(
+			'results' => array( $runtime, $failure ),
+			'partial' => true,
 		);
 	}
 

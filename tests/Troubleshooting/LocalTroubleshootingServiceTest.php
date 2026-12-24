@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for LocalTroubleshootingService local diagnostics and support-report checks.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -298,6 +303,55 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertSame( DatabaseLifecycleFailure::REQUIREMENT, $payload['results'][1]->remediation );
 		self::assertSame( 0, $service->filesystem_reads );
 		self::assertSame( 0, $service->deployment_snapshot_reads );
+	}
+
+	public function test_support_report_skips_journal_and_worker_inspection_and_preserves_blocked_prologues(): void {
+		$service = $this->service();
+		$payload = $service->diagnose_for_support_report();
+
+		self::assertFalse( $payload['partial'] );
+		self::assertSame(
+			array( 'local.runtime.ready', 'local.filesystem.ready', 'local.destinations.ready' ),
+			$this->codes( $payload['results'] )
+		);
+		self::assertSame( 0, $service->deployment_snapshot_reads );
+		self::assertSame( 0, $service->worker_inspection_reads );
+
+		$multisite            = $this->service();
+		$multisite->multisite = true;
+		$multisite_payload    = $multisite->diagnose_for_support_report();
+		self::assertTrue( $multisite_payload['partial'] );
+		self::assertSame( array( 'local.runtime.multisite_unsupported' ), $this->codes( $multisite_payload['results'] ) );
+		self::assertSame( 0, $multisite->filesystem_reads );
+
+		$unsupported_db = $this->createStub( Database::class );
+		$unsupported_db->method( 'is_supported' )->willReturn( false );
+		$unsupported         = new LocalTroubleshootingServiceFixture(
+			new SecretsFile( $this->secrets_directory . '/secrets.json', array() ),
+			$this->temporary_directory,
+			$this->plugin_directory,
+			$this->theme_directory,
+			database: $unsupported_db
+		);
+		$unsupported_payload = $unsupported->diagnose_for_support_report();
+		self::assertTrue( $unsupported_payload['partial'] );
+		self::assertSame( array( 'local.runtime.ready', 'local.database.unsupported' ), $this->codes( $unsupported_payload['results'] ) );
+		self::assertSame( 0, $unsupported->filesystem_reads );
+
+		$unready_db = $this->createStub( Database::class );
+		$unready_db->method( 'is_supported' )->willReturn( true );
+		$unready_db->method( 'is_ready' )->willReturn( false );
+		$unready         = new LocalTroubleshootingServiceFixture(
+			new SecretsFile( $this->secrets_directory . '/secrets.json', array() ),
+			$this->temporary_directory,
+			$this->plugin_directory,
+			$this->theme_directory,
+			database: $unready_db
+		);
+		$unready_payload = $unready->diagnose_for_support_report();
+		self::assertTrue( $unready_payload['partial'] );
+		self::assertSame( array( 'local.runtime.ready', 'local.database.schema_unavailable' ), $this->codes( $unready_payload['results'] ) );
+		self::assertSame( 0, $unready->filesystem_reads );
 	}
 
 	public function test_reports_an_unsupported_runtime_without_hiding_other_local_rows(): void {

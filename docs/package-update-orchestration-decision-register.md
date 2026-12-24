@@ -25,11 +25,26 @@ proposals may link here, but this register must remain self-contained.
   correctness, compatibility, security, or maintainability boundary.
 - Treat production lines and concept count as separate, restricted budgets.
   Deleting tests and documentation does not offset production growth, and
-  deletion in one repository does not justify an abstraction in another.
+  deletion in one repository does not justify an abstraction in another, except
+  for the paired whole-product reduction described below.
 - A positive Core delta or new Core service, DTO, registry, facade, public seam
   or persistent field requires the owner's approval before implementation,
   supported by a current Core-owned invariant, rejected smaller alternatives
   and an exact projected delta.
+- Evaluate concept-count discipline on **net** concrete types, seams, and
+  whole-product (`Core + Updaters`) production NCLOC (`PU-021`). A small
+  `@internal` helper is admissible as net subtraction only when callers call it
+  directly, call-stack depth does not grow, no 1-to-1 forwarding or
+  test-preservation wrapper remains, and no mutating callbacks or mode flags are
+  needed to bridge divergent policies. A cross-repo primitive addition `+X` is
+  admissible when paired with a named Core deletion `-Y` (`Y > X`) at
+  whole-product scale. Separate execution engines (`PU-001`, `PU-009`) do not
+  license conflicting operator semantics for identical cross-cutting failures
+  (locks, archive cleanup, diagnostic codes). Apply exact-delta enforcement at
+  implementation and merge—never to block lightweight scope spikes or
+  single-pair prototypes. This does not replace the pre-implementation owner
+  approval required above. Retire seams promptly once their consumer-removal
+  trigger is met.
 
 ## Current decisions
 

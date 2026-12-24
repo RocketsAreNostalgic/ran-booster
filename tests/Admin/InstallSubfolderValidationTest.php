@@ -18,20 +18,21 @@ use RAN\Admin\Component\NoticeIcon;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
-use RAN\PackageRepositoryRequestResolver;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnosticRequest;
-use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -40,16 +41,20 @@ use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryPathInspector;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageReader;
+use RAN\Storage\Database;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\Theme;
+use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
 use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
 use RAN\WordPress\WordPressUpdaterLock;
-use ReflectionClassConstant;
 use ZipArchive;
 
 final class InstallSubfolderValidationTest extends TestCase {
@@ -88,39 +93,17 @@ final class InstallSubfolderValidationTest extends TestCase {
 			'gh' => 0,
 			'bb' => 0,
 		);
-		$diagnostics        = new class() implements ProviderDiagnostics {
-			/** @return list<ProviderDiagnosticResult> */
-			public function diagnose( ProviderDiagnosticRequest $request ): array {
-				unset( $request );
+		$diagnostics        = $this->createStub( ProviderDiagnostics::class );
+		$diagnostics->method( 'diagnose' )->willReturn( array() );
+		$prepared = $this->createStub( PreparedArchive::class );
+		$prepared->method( 'get_url' )->willReturn( 'https://example.test/archive.zip' );
+		$prepared->method( 'get_resolved_ref' )->willReturn( str_repeat( 'a', 40 ) );
 
-				return array();
-			}
-		};
-		$prepared_archive   = static function (): PreparedArchive {
-			return new class() implements PreparedArchive {
-				public function get_url(): string {
-					return 'https://example.test/archive.zip';
-				}
-
-				public function get_resolved_ref(): string {
-					return str_repeat( 'a', 40 );
-				}
-
-				public function verify_current_head(): void {
-				}
-
-				public function cleanup(): void {
-				}
-			};
-		};
-		$inspecting         = new class( $diagnostics, $prepared_archive, $path_inspect_calls, $prepare_calls ) implements RepositoryProvider, RepositoryPathInspector {
-			/**
-			 * @param \Closure(): PreparedArchive $prepared_archive
-			 * @param array<string, int>          $prepare_calls
-			 */
+		$inspecting = new class( $diagnostics, $prepared, $path_inspect_calls, $prepare_calls ) implements RepositoryProvider, RepositoryPathInspector {
+			/** @param array<string, int> $prepare_calls */
 			public function __construct(
 				private readonly ProviderDiagnostics $diagnostics,
-				private readonly \Closure $prepared_archive,
+				private readonly PreparedArchive $prepared,
 				private int &$path_inspect_calls,
 				private array &$prepare_calls
 			) {
@@ -135,22 +118,14 @@ final class InstallSubfolderValidationTest extends TestCase {
 			}
 
 			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				return new RepositoryDescriptor(
-					ProviderCode::parse( 'gh' ),
-					$request->locator,
-					'example-repo',
-					'42',
-					false,
-					'main',
-					null
-				);
+				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, 'example-repo', '42', false, 'main', null );
 			}
 
 			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
 				unset( $request );
 				++$this->prepare_calls['gh'];
 
-				return ( $this->prepared_archive )();
+				return $this->prepared;
 			}
 
 			public function repository_path_exists( RepositoryReference $repository, string $ref, string $path ): bool {
@@ -160,45 +135,28 @@ final class InstallSubfolderValidationTest extends TestCase {
 				return false;
 			}
 		};
-		$minimal            = new class( $diagnostics, $prepared_archive, $prepare_calls ) implements RepositoryProvider {
-			/**
-			 * @param \Closure(): PreparedArchive $prepared_archive
-			 * @param array<string, int>          $prepare_calls
-			 */
-			public function __construct(
-				private readonly ProviderDiagnostics $diagnostics,
-				private readonly \Closure $prepared_archive,
-				private array &$prepare_calls
-			) {
-			}
 
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' );
-			}
+		$minimal = $this->createStub( RepositoryProvider::class );
+		$minimal->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' ) );
+		$minimal->method( 'get_provider_diagnostics' )->willReturn( $diagnostics );
+		$minimal->method( 'resolve_repository' )->willReturnCallback(
+			static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
+				ProviderCode::parse( 'bb' ),
+				$request->locator,
+				'example-repo',
+				'99',
+				false,
+				'main',
+				null
+			)
+		);
+		$minimal->method( 'prepare_archive' )->willReturnCallback(
+			static function () use ( $prepared, &$prepare_calls ): PreparedArchive {
+				++$prepare_calls['bb'];
 
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				return $this->diagnostics;
+				return $prepared;
 			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				return new RepositoryDescriptor(
-					ProviderCode::parse( 'bb' ),
-					$request->locator,
-					'example-repo',
-					'99',
-					false,
-					'main',
-					null
-				);
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				unset( $request );
-				++$this->prepare_calls['bb'];
-
-				return ( $this->prepared_archive )();
-			}
-		};
+		);
 
 		foreach ( array(
 			'gh' => $inspecting,
@@ -270,26 +228,12 @@ final class InstallSubfolderValidationTest extends TestCase {
 		string $subdirectory,
 		array $entries
 	): void {
-		$zip        = $this->create_zip( $entries );
-		$state      = $this->coordinator_state();
-		$controller = $this->controller_for( $this->validating_coordinator( $zip, $state ) );
-		$dashboard  = $this->stub_dashboard();
-		$messages   = array();
+		$run = $this->run_install( $type, $subdirectory, 'main', $entries );
 
-		$redirect = $controller->perform(
-			$dashboard,
-			'install-' . $type,
-			$this->install_request( $type, $subdirectory, 'main' ),
-			array(),
-			static function ( mixed $message ) use ( &$messages ): void {
-				$messages[] = $message;
-			}
-		);
-
-		self::assertIsString( $redirect );
-		self::assertSame( 1, $state['downloads'] );
-		self::assertSame( 1, $state['installed_count'] );
-		self::assertSame( array(), $messages );
+		self::assertIsString( $run['result'] );
+		self::assertSame( 1, $run['state']['downloads'] );
+		self::assertSame( 1, $run['state']['installed_count'] );
+		self::assertSame( array(), $run['messages'] );
 		$presenter = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
 		self::assertNull( $presenter->take_install_subdirectory_error() );
 	}
@@ -393,28 +337,14 @@ final class InstallSubfolderValidationTest extends TestCase {
 		string $expected_outcome_code,
 		string $expected_message
 	): void {
-		$zip        = $this->create_zip( $entries );
-		$state      = $this->coordinator_state();
-		$controller = $this->controller_for( $this->validating_coordinator( $zip, $state ) );
-		$dashboard  = $this->stub_dashboard();
-		$messages   = array();
+		$run = $this->run_install( $type, $subdirectory, $branch, $entries );
 
-		$result = $controller->perform(
-			$dashboard,
-			'install-' . $type,
-			$this->install_request( $type, $subdirectory, $branch ),
-			array(),
-			static function ( mixed $message ) use ( &$messages ): void {
-				$messages[] = $message;
-			}
-		);
-
-		self::assertFalse( $result );
+		self::assertFalse( $run['result'] );
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
-		self::assertSame( 1, $state['downloads'] );
-		self::assertSame( 0, $state['installed_count'] );
-		self::assertSame( $expected_outcome_code, $state['last_outcome_code'] );
-		self::assertSame( array(), $messages );
+		self::assertSame( 1, $run['state']['downloads'] );
+		self::assertSame( 0, $run['state']['installed_count'] );
+		self::assertSame( $expected_outcome_code, $run['state']['last_outcome_code'] );
+		self::assertSame( array(), $run['messages'] );
 
 		$html = $this->render_create_form( $type, $subdirectory, $branch );
 
@@ -473,55 +403,27 @@ final class InstallSubfolderValidationTest extends TestCase {
 		array $entries,
 		string $expected
 	): void {
-		$state      = $this->coordinator_state();
-		$controller = $this->controller_for( $this->validating_coordinator( $this->create_zip( $entries ), $state ) );
-		$messages   = array();
+		$run = $this->run_install( $type, $subdirectory, 'main', $entries );
 
-		$result = $controller->perform(
-			$this->stub_dashboard(),
-			'install-' . $type,
-			$this->install_request( $type, $subdirectory, 'main' ),
-			array(),
-			static function ( mixed $message ) use ( &$messages ): void {
-				$messages[] = $message;
-			}
-		);
-
-		self::assertFalse( $result );
-		self::assertSame( 0, $state['installed_count'] );
-		self::assertSame( DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH, $state['last_outcome_code'] );
+		self::assertFalse( $run['result'] );
+		self::assertSame( 0, $run['state']['installed_count'] );
+		self::assertSame( DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH, $run['state']['last_outcome_code'] );
 		self::assertNull( ( 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme() )->take_install_subdirectory_error() );
-		self::assertCount( 1, $messages );
-		self::assertIsArray( $messages[0] );
-		self::assertSame( 'ran_booster_deployment_failed', $messages[0]['code'] ?? null );
-		self::assertIsString( $messages[0]['message'] ?? null );
-		self::assertStringStartsWith( $expected . ' Activity ID: <code>', $messages[0]['message'] );
-		self::assertStringNotContainsString( 'has no ' . $type . ' header', $messages[0]['message'] );
+		self::assertCount( 1, $run['messages'] );
+		self::assertIsArray( $run['messages'][0] );
+		self::assertSame( 'ran_booster_deployment_failed', $run['messages'][0]['code'] ?? null );
+		self::assertIsString( $run['messages'][0]['message'] ?? null );
+		self::assertStringStartsWith( $expected . ' Activity ID: <code>', $run['messages'][0]['message'] );
+		self::assertStringNotContainsString( 'has no ' . $type . ' header', $run['messages'][0]['message'] );
 	}
 
 	public function test_typed_path_and_branch_with_html_characters_are_safely_escaped(): void {
 		$path   = 'plugins/<script>alert("x")</script>&\'quote/my-plugin';
 		$branch = 'feat/<tag>&"main\'';
-		$zip    = $this->create_zip(
-			array(
-				'repo-main/README.md' => "Readme\n",
-			)
-		);
+		$run    = $this->run_install( 'plugin', $path, $branch, array( 'repo-main/README.md' => "Readme\n" ) );
 
-		$state      = $this->coordinator_state();
-		$controller = $this->controller_for( $this->validating_coordinator( $zip, $state ) );
-		$dashboard  = $this->stub_dashboard();
-
-		$result = $controller->perform(
-			$dashboard,
-			'install-plugin',
-			$this->install_request( 'plugin', $path, $branch ),
-			array(),
-			static function (): void {}
-		);
-
-		self::assertFalse( $result );
-		self::assertSame( 0, $state['installed_count'] );
+		self::assertFalse( $run['result'] );
+		self::assertSame( 0, $run['state']['installed_count'] );
 
 		$html = $this->render_subdirectory_field( 'plugin', $path, 'create' );
 
@@ -549,11 +451,10 @@ final class InstallSubfolderValidationTest extends TestCase {
 		$zip        = $this->create_zip( array( 'repo-main/README.md' => "Readme\n" ) );
 		$state      = $this->coordinator_state();
 		$controller = $this->controller_for( $this->validating_coordinator( $zip, $state, 'plugins/missing' ) );
-		$dashboard  = $this->stub_dashboard();
 		$messages   = array();
 
 		$result = $controller->perform(
-			$dashboard,
+			$this->dashboard(),
 			'update-plugin',
 			array(
 				'action'                          => 'update-plugin',
@@ -604,39 +505,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 	}
 
 	public function test_initial_create_form_renders_two_column_install_summary_and_gated_source_cards(): void {
-		$package_view              = PackagePagePresenter::plugin();
-		$explicit_provider         = false;
-		$open_repository_picker    = false;
-		$package_provider_settings = array(
-			'default_provider' => 'gh',
-			'providers'        => array(
-				array(
-					'code'                       => 'gh',
-					'label'                      => 'GitHub',
-					'owner_label'                => 'Owner',
-					'repository_url_base'        => 'https://github.com/',
-					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
-					'available'                  => true,
-					'browse'                     => true,
-					'credentialed_public_browse' => false,
-					'provider_default_public_lookup_profile' => false,
-					'deploy'                     => true,
-					'webhooks'                   => true,
-					'default_credential_id'      => '',
-					'public_lookup'              => null,
-					'credential_profiles'        => array(),
-				),
-			),
-		);
-		$package_source            = array(
-			'choices'           => $package_view->get_source_choice_defaults( 'https://example.test/wp-admin/admin.php', false, 'create' ),
-			'advanced_sections' => array(),
-			'advanced_summary'  => 'Branch · repository default',
-		);
-
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-		$html = (string) ob_get_clean();
+		$html = $this->render_create_form( 'plugin' );
 
 		self::assertStringContainsString( 'data-ran-booster-repository-found="0"', $html );
 		self::assertStringContainsString( '<h3 id="ran-booster-package-configuration-heading" class="ran-booster-section__title">Repository</h3>', $html );
@@ -669,6 +538,43 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertIsInt( $branch_pos );
 		self::assertIsInt( $releases_pos );
 		self::assertLessThan( $releases_pos, $branch_pos );
+	}
+
+	/**
+	 * @param array<string, string> $entries
+	 * @return array{result: mixed, state: array{downloads: int, installed_count: int, last_outcome_code: string|null}, messages: list<mixed>}
+	 */
+	private function run_install( string $type, string $subdirectory, string $branch, array $entries ): array {
+		$zip        = $this->create_zip( $entries );
+		$state      = $this->coordinator_state();
+		$controller = $this->controller_for( $this->validating_coordinator( $zip, $state ) );
+		$messages   = array();
+
+		$result = $controller->perform(
+			$this->dashboard(),
+			'install-' . $type,
+			array(
+				'action'                              => 'install-' . $type,
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/example-repo',
+				'provider_repository_id'              => '42',
+				'provider_repository_identity_source' => 'resolved',
+				'branch'                              => $branch,
+				'subdirectory'                        => $subdirectory,
+				'package_slug'                        => 'example-repo',
+				'deployment_policy'                   => 'manual',
+			),
+			array(),
+			static function ( mixed $message ) use ( &$messages ): void {
+				$messages[] = $message;
+			}
+		);
+
+		return array(
+			'result'   => $result,
+			'state'    => $state,
+			'messages' => $messages,
+		);
 	}
 
 	/** @return array{downloads: int, installed_count: int, last_outcome_code: string|null} */
@@ -709,13 +615,11 @@ final class InstallSubfolderValidationTest extends TestCase {
 					$subdirectory,
 					'update' === $operation->operation ? $operation->identifier : null
 				);
-				$outcomes     = ( new ReflectionClassConstant( BranchArchiveTransfer::class, 'VALIDATOR_OUTCOMES' ) )->getValue();
-				$map          = is_array( $outcomes ) ? $outcomes : array();
 
 				try {
 					$validator->validate( $this->zip_path, $declaration, 'update' === $operation->operation ? $operation->identifier : null, 10 * 1024 * 1024, 50 * 1024 * 1024, '7.0', '8.2' );
 				} catch ( ReasonedFailure $failure ) {
-					$code                             = is_string( $map[ $failure->getCode() ] ?? null ) ? $map[ $failure->getCode() ] : DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
+					$code                             = BranchArchiveTransfer::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
 					$this->state['last_outcome_code'] = $code;
 
 					return array(
@@ -737,23 +641,8 @@ final class InstallSubfolderValidationTest extends TestCase {
 		};
 	}
 
-	/** @return array<string, mixed> */
-	private function install_request( string $type, string $subdirectory, string $branch ): array {
-		return array(
-			'action'                              => 'install-' . $type,
-			'provider'                            => 'gh',
-			'repository'                          => 'owner/example-repo',
-			'provider_repository_id'              => '42',
-			'provider_repository_identity_source' => 'resolved',
-			'branch'                              => $branch,
-			'subdirectory'                        => $subdirectory,
-			'package_slug'                        => 'example-repo',
-			'deployment_policy'                   => 'manual',
-		);
-	}
-
 	private function controller_for( DeploymentCoordinator $coordinator ): PackageAdminController {
-		$plugin    = Plugin::from_wp_array(
+		$plugin   = Plugin::from_wp_array(
 			'example-plugin/example-plugin.php',
 			array(
 				'Name'        => 'Example Plugin',
@@ -769,13 +658,14 @@ final class InstallSubfolderValidationTest extends TestCase {
 				'AuthorName'  => '',
 			)
 		);
-		$theme     = new class( 'example-theme' ) extends Theme {
+		$theme    = new class( 'example-theme' ) extends Theme {
 			public function __construct( string $stylesheet = 'example-theme' ) {
 				$this->stylesheet = $stylesheet;
 			}
 		};
-		$plugins   = new class( $plugin ) extends PluginRepository {
+		$plugins  = new class( $plugin ) extends PluginRepository {
 			public function __construct( private readonly Plugin $plugin ) {
+				parent::__construct();
 			}
 
 			public function from_slug( string $slug ): Plugin {
@@ -792,8 +682,9 @@ final class InstallSubfolderValidationTest extends TestCase {
 				throw new PluginNotFound( 'Missing' );
 			}
 		};
-		$themes    = new class( $theme ) extends ThemeRepository {
+		$themes   = new class( $theme ) extends ThemeRepository {
 			public function __construct( private readonly Theme $theme ) {
+				parent::__construct();
 			}
 
 			public function from_slug( string $slug ): Theme {
@@ -810,42 +701,43 @@ final class InstallSubfolderValidationTest extends TestCase {
 				throw new ThemeNotFound( 'Missing' );
 			}
 		};
-		$lock      = new class() extends WordPressUpdaterLock {
-			public function __construct() {
-			}
-		};
-		$removals  = ( new \ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor();
-		$service   = new PackageOperationService(
-			$plugins,
-			$themes,
-			$coordinator,
-			$removals,
-			$lock
-		);
-		$presenter = new DeploymentAdminPresenter();
+		$lock     = new WordPressUpdaterLock();
+		$removals = new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $lock );
+		$service  = new PackageOperationService( $plugins, $themes, $coordinator, $removals, $lock );
 
 		return new PackageAdminController(
 			operations: $service,
 			plugins: $plugins,
 			themes: $themes,
-			deployments: $presenter
+			deployments: new DeploymentAdminPresenter()
 		);
 	}
 
-	private function stub_dashboard(): Dashboard {
-		return new class() extends Dashboard {
-			public function __construct() {}
-		};
+	private function dashboard(): Dashboard {
+		$secrets  = new SecretsFile( null, array() );
+		$registry = new ProviderRegistry( array() );
+
+		return new Dashboard(
+			new Database(),
+			new PluginRepository(),
+			new Booster(),
+			new ThemeRepository(),
+			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
+		);
 	}
 
-	private function render_create_form( string $type, string $subdirectory, string $branch ): string {
-		$_POST['ran_booster']      = array(
-			'action'       => 'install-' . $type,
-			'provider'     => 'gh',
-			'repository'   => 'owner/example-repo',
-			'branch'       => $branch,
-			'subdirectory' => $subdirectory,
-		);
+	private function render_create_form( string $type, ?string $subdirectory = null, ?string $branch = null ): string {
+		$has_submission = null !== $subdirectory && null !== $branch;
+		if ( $has_submission ) {
+			$_POST['ran_booster'] = array(
+				'action'       => 'install-' . $type,
+				'provider'     => 'gh',
+				'repository'   => 'owner/example-repo',
+				'branch'       => $branch,
+				'subdirectory' => $subdirectory,
+			);
+		}
 		$package_view              = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
 		$explicit_provider         = false;
 		$open_repository_picker    = false;
@@ -871,9 +763,11 @@ final class InstallSubfolderValidationTest extends TestCase {
 			),
 		);
 		$package_source            = array(
-			'choices'           => $package_view->get_source_choice_defaults( 'https://example.test/wp-admin/admin.php' ),
+			'choices'           => $has_submission
+				? $package_view->get_source_choice_defaults( 'https://example.test/wp-admin/admin.php' )
+				: $package_view->get_source_choice_defaults( 'https://example.test/wp-admin/admin.php', false, 'create' ),
 			'advanced_sections' => array(),
-			'advanced_summary'  => 'Branch · main',
+			'advanced_summary'  => $has_submission ? 'Branch · main' : 'Branch · repository default',
 		);
 
 		ob_start();

@@ -522,7 +522,6 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				'code'                 => 'release_available',
 				'offered_version'      => '2.0.0',
 				'last_check'           => 1_700_000_000,
-				'next_check'           => 1_700_003_600,
 				'installed_version'    => '1.0.0',
 				'version_relationship' => 'newer',
 			)

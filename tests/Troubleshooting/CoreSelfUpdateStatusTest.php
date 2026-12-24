@@ -36,7 +36,6 @@ final class CoreSelfUpdateStatusTest extends TestCase {
 					offered_version: '1.2.4',
 					version_relationship: 'newer',
 					last_check: 1_700_000_000,
-					next_check: 1_700_000_900,
 					failure_code: 'neutral_target_unavailable'
 				);
 			}
@@ -51,7 +50,7 @@ final class CoreSelfUpdateStatusTest extends TestCase {
 		self::assertSame( 'disabled', $status['effective_mode'] );
 		self::assertSame( 'active', $status['updater_state'] );
 		self::assertSame( 'neutral_target_unavailable', $status['updater_code'] );
-		self::assertSame( 1_700_000_900, $status['next_check'] );
+		self::assertArrayNotHasKey( 'next_check', $status );
 		self::assertNull( $status['offered_version'] );
 		self::assertSame( 1_700_000_000, $status['last_check'] );
 

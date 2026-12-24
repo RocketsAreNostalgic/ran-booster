@@ -39,7 +39,6 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 		public string $offered_version = '',
 		public string $version_relationship = '',
 		public ?int $last_check = null,
-		public ?int $next_check = null,
 		public string $failure_code = '',
 		public string $candidate_code = '',
 		public string $candidate_release_tag = '',
@@ -50,7 +49,6 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 		if ( ! in_array( $version_relationship, self::RELATIONSHIPS, true )
 			|| ! self::valid_version( $offered_version )
 			|| ! self::valid_time( $last_check )
-			|| ! self::valid_time( $next_check )
 			|| ! self::valid_code( $failure_code )
 			|| ! self::valid_code( $candidate_code )
 			|| ! self::valid_text( $candidate_release_tag, 100 )
@@ -138,7 +136,6 @@ final readonly class RepositoryReleaseNativeTargetStatus {
 				self::broker_version( $status['offered_version'] ),
 				self::broker_relationship( $status['relationship'] ),
 				is_int( $status['last_check'] ) && 0 < $status['last_check'] ? $status['last_check'] : null,
-				null,
 				self::broker_code( $status['failure_code'] ),
 				...$candidate
 			);

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Bounded passive Core self-update status projector for Troubleshooting surfaces.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -8,7 +13,6 @@ use Closure;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 use RAN\WordPress\CoreSelfUpdateCheck;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use Throwable;
 
 /**
@@ -60,7 +64,6 @@ final class CoreSelfUpdateStatus {
 				'updater_code'          => '' === ( $updater_diagnostics['code'] ?? '' ) ? null : $updater_diagnostics['code'],
 				'offered_version'       => $this->safe_version( $updater_diagnostics['offered_version'] ?? null ),
 				'last_check'            => $updater_diagnostics['last_check'] ?? null,
-				'next_check'            => $updater_diagnostics['next_check'] ?? null,
 				'last_successful_check' => $check_diagnostics['last_successful_check'],
 				'last_check_outcome'    => $check_diagnostics['last_outcome'],
 				'last_check_code'       => $check_diagnostics['last_code'],
@@ -91,7 +94,7 @@ final class CoreSelfUpdateStatus {
 		}
 	}
 
-	/** @return array{state?:string,code?:string,offered_version?:string,last_check?:?int,next_check?:?int} */
+	/** @return array{state?:string,code?:string,offered_version?:string,last_check?:?int} */
 	private function target_diagnostics( CoreSelfUpdatePolicy $policy ): array {
 		if ( null === $this->target ) {
 			return $policy->allows_native_discovery()
@@ -116,14 +119,9 @@ final class CoreSelfUpdateStatus {
 
 		return array(
 			'state'           => $status->active ? 'active' : 'inactive',
-
 			'code'            => $status->failure_code,
-
 			'offered_version' => $offered,
-
 			'last_check'      => $status->last_check,
-
-			'next_check'      => $status->next_check,
 		);
 	}
 

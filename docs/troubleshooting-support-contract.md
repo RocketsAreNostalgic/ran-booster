@@ -89,8 +89,8 @@ matching successful operator check; later failure/skip does not erase it.
 listed below; arbitrary bounded strings remain Unknown. `check_cooldown_until`
 is positive Unix UTC completion plus 300 seconds, possibly already past; it
 does not promise another check. Missing/invalid fields are unavailable. All new
-timestamps are capped at 253402300799. Existing target `last_check`/`next_check`
-remain separate and never substitute for successful operator-check evidence.
+timestamps are capped at 253402300799. Existing target `last_check`
+remains separate and never substitutes for successful operator-check evidence.
 
 Exported check codes: native_discovery_disabled, refresh_rejected,
 orchestration_failed, check_not_observed, check_succeeded, check_rejected,

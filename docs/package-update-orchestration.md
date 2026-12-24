@@ -895,7 +895,7 @@ When investigating a published release:
 
 1. Check the package source and source revision.
 2. Read Booster's release status for the installed version, offered version,
-   last check, next check, channel, and failure code.
+   last check, channel, and failure code.
 3. Use **Check releases** to force discovery without mutation.
 4. For Update failures, inspect the native WordPress update result and updater
    diagnostic. A repository-identity failure means the live GitHub repository

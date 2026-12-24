@@ -459,9 +459,6 @@ final class FakeProtocol13ReleaseBridge {
 			'offered_version'           => '' !== $status->offered_version ? $status->offered_version : null,
 			'relationship'              => '' !== $status->version_relationship ? $status->version_relationship : null,
 		);
-		if ( null !== $status->next_check ) {
-			$native['next_check'] = $status->next_check;
-		}
 
 		return array(
 			'state'                => 'active',

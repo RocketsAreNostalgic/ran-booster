@@ -51,7 +51,6 @@ final class TroubleshootingServiceTest extends TestCase {
 			'effective_mode' => 'disabled',
 			'reason'         => 'source_installation',
 			'last_check'     => 0,
-			'next_check'     => 1,
 			'marker_version' => '1.0.0-beta.1',
 		);
 		$payload                   = $service->with_installation_context( $form );
@@ -60,6 +59,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( $form['core_self_update'], $payload['core_self_update'] );
 		self::assertArrayNotHasKey( 'GitHub provider', $payload['installation_details'] );
 		self::assertSame( '1970-01-01T00:00:00+00:00', $payload['installation_details']['Core updates']['Last check (UTC)'] );
+		self::assertArrayNotHasKey( 'Next check (UTC)', $payload['installation_details']['Core updates'] );
 		foreach ( $payload['installation_details'] as $heading => $rows ) {
 			self::assertStringContainsString( "\n" . $heading . "\n", $payload['report'] );
 			foreach ( $rows as $label => $value ) {
@@ -183,14 +183,13 @@ final class TroubleshootingServiceTest extends TestCase {
 			'last_check_outcome'    => 'failed',
 			'last_check_code'       => 'check_failed',
 			'check_cooldown_until'  => 1700000300,
-			'next_check'            => 1700001000,
 		);
 		$rows                     = $service->with_installation_context( $form )['installation_details']['Core updates'];
 		self::assertSame( gmdate( 'c', 1699999000 ), $rows['Last successful operator check (UTC)'] );
 		self::assertSame( 'failed', $rows['Last operator check outcome'] );
 		self::assertSame( 'check_failed', $rows['Last operator check code'] );
 		self::assertSame( gmdate( 'c', 1700000300 ), $rows['Operator check cooldown until (UTC)'] );
-		self::assertSame( gmdate( 'c', 1700001000 ), $rows['Next check (UTC)'] );
+		self::assertArrayNotHasKey( 'Next check (UTC)', $rows );
 		foreach ( array( 'success', 'skipped', 'unknown', 'rejected' ) as $outcome ) {
 			$form['core_self_update']['last_check_outcome'] = $outcome;
 			self::assertSame( $outcome, $service->with_installation_context( $form )['installation_details']['Core updates']['Last operator check outcome'] );
@@ -220,7 +219,6 @@ final class TroubleshootingServiceTest extends TestCase {
 			$form['core_self_update']  = array(
 				'reason'     => $unsafe,
 				'last_check' => '123456',
-				'next_check' => -1,
 				'secret'     => 'core-secret-canary',
 			);
 			$form['providers']['gh']   = 'Authorization: Bearer Canary12345678';

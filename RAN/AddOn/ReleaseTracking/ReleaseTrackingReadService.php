@@ -261,7 +261,7 @@ final readonly class ReleaseTrackingReadService {
 				&& '' !== $latest_version
 				&& ( null === $preflight || $preflight->ready() ),
 			$this->diagnostic_time( $target_status?->last_check ),
-			$this->diagnostic_time( $target_status?->next_check ),
+			'',
 			$failure_code,
 			$configuration?->channel() ?? 'stable',
 			$target_status->candidate_provider_release_id ?? ''

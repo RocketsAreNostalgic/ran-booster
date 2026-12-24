@@ -57,7 +57,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 	public function test_observed_success_then_missing_observation_preserves_success_through_public_projections(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- The exact Core configuration constant is required to exercise its enabled policy projection.
 		define( CoreSelfUpdatePolicy::CONFIGURATION, 'enabled' );
-		$target  = $this->target( 1700000000, 1700000900 );
+		$target  = $this->target( 1700000000 );
 		$success = new CoreSelfUpdateCheck(
 			$target,
 			static fn (): bool => true,
@@ -96,7 +96,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		self::assertSame( 'unknown', $details['last_check_outcome'] );
 		self::assertSame( 'check_not_observed', $details['last_check_code'] );
 		self::assertSame( 1700000000, $details['last_check'] );
-		self::assertSame( 1700000900, $details['next_check'] );
+		self::assertArrayNotHasKey( 'next_check', $details );
 
 		[$payload, $report] = $this->projections( $status );
 		self::assertSame( '1.0.0-beta.41', $payload['core_self_update']['installed_version'] );
@@ -106,7 +106,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		self::assertSame( gmdate( 'c', 1000 ), $payload['installation_details']['Core updates']['Last successful operator check (UTC)'] );
 		self::assertSame( 'unknown', $payload['installation_details']['Core updates']['Last operator check outcome'] );
 		self::assertSame( gmdate( 'c', 1700000000 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check'] );
-		self::assertSame( gmdate( 'c', 1700000900 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['next_check'] );
+		self::assertArrayNotHasKey( 'next_check', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'] );
 		self::assertSame( gmdate( 'c', 1000 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_successful_check'] );
 		self::assertSame( 'check_not_observed', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check_code'] );
 	}
@@ -114,7 +114,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 	public function test_skipped_active_claim_and_past_cooldown_keep_operator_and_target_state_distinct(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- The exact Core configuration constant is required to exercise its enabled policy projection.
 		define( CoreSelfUpdatePolicy::CONFIGURATION, 'enabled' );
-		$target  = $this->target( 1700000100, 1700001900 );
+		$target  = $this->target( 1700000100 );
 		$skipped = new CoreSelfUpdateCheck( $target, static fn (): bool => false, 'ran-booster/ran-booster.php', 'stable', static function (): void {}, static fn (): int => 1000 );
 		self::assertSame(
 			array(
@@ -124,7 +124,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 			$skipped->check()
 		);
 		[$disabled_payload, $disabled_report] = $this->projections( new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $skipped ) );
-		$this->assert_missing_operator_observation( $disabled_payload, $disabled_report, 1700001900 );
+		$this->assert_missing_operator_observation( $disabled_payload, $disabled_report, 1700000100 );
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Seed the Core-check shim with its exact serialized option representation.
 		$GLOBALS['ran_booster_core_check_options'][ CoreSelfUpdateCheck::OPTION_NAME ] = serialize(
@@ -142,7 +142,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 			$active->check()
 		);
 		[$active_payload, $active_report] = $this->projections( new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $active ) );
-		$this->assert_missing_operator_observation( $active_payload, $active_report, 1700001900 );
+		$this->assert_missing_operator_observation( $active_payload, $active_report, 1700000100 );
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Seed the expired cooldown through the Core-check shim's persisted option representation.
 		$GLOBALS['ran_booster_core_check_options'][ CoreSelfUpdateCheck::OPTION_NAME ] = serialize(
@@ -170,9 +170,11 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		[$payload, $report] = $this->projections( $status );
 		self::assertSame( 'failed', $payload['core_self_update']['last_check_outcome'] );
 		self::assertSame( 'bounded_unreviewed_code', $payload['core_self_update']['last_check_code'] );
-		self::assertSame( gmdate( 'c', 1700001900 ), $payload['installation_details']['Core updates']['Next check (UTC)'] );
+		self::assertSame( gmdate( 'c', 1700000100 ), $payload['installation_details']['Core updates']['Last check (UTC)'] );
+		self::assertArrayNotHasKey( 'Next check (UTC)', $payload['installation_details']['Core updates'] );
 		self::assertSame( 'bounded_unreviewed_code', $payload['installation_details']['Core updates']['Last operator check code'] );
-		self::assertSame( gmdate( 'c', 1700001900 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['next_check'] );
+		self::assertSame( gmdate( 'c', 1700000100 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check'] );
+		self::assertArrayNotHasKey( 'next_check', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'] );
 		self::assertSame( 'Unknown', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check_code'] );
 	}
 
@@ -188,7 +190,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		foreach ( $cases as list( $status, $reason, $validation_code, $expected_outcome, $expected_code, $records_success ) ) {
 			$GLOBALS['ran_booster_core_check_options'] = array();
 			$now                                      += 400;
-			$target                                    = $this->target( 1700000100, 1700001900 );
+			$target                                    = $this->target( 1700000100 );
 			$check                                     = new CoreSelfUpdateCheck(
 				$target,
 				static fn (): bool => true,
@@ -235,12 +237,12 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 	}
 
 	/** @return RepositoryReleaseNativeTarget&object{refreshes:int} */
-	private function target( int $last_check, int $next_check ): RepositoryReleaseNativeTarget {
-		return new class( $last_check, $next_check ) implements RepositoryReleaseNativeTarget {
+	private function target( int $last_check ): RepositoryReleaseNativeTarget {
+		return new class( $last_check ) implements RepositoryReleaseNativeTarget {
 
 			public int $refreshes = 0;
 
-			public function __construct( private readonly int $last_check, private readonly int $next_check ) {
+			public function __construct( private readonly int $last_check ) {
 			}
 
 			public function matches_check_source( string $runtime_provider, string $repository_identity, string $channel ): bool {
@@ -254,7 +256,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 			}
 
 			public function status(): RepositoryReleaseNativeTargetStatus {
-				return new RepositoryReleaseNativeTargetStatus( true, '1.0.0-beta.42', 'newer', $this->last_check, $this->next_check );
+				return new RepositoryReleaseNativeTargetStatus( true, '1.0.0-beta.42', 'newer', $this->last_check );
 			}
 
 			public function refresh(): bool {
@@ -270,11 +272,12 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 	}
 
 	/** @param array<string,mixed> $payload */
-	private function assert_missing_operator_observation( array $payload, string $report, int $target_next_check ): void {
+	private function assert_missing_operator_observation( array $payload, string $report, int $target_last_check ): void {
 		foreach ( array( 'last_successful_check', 'last_check_outcome', 'last_check_code', 'check_cooldown_until' ) as $key ) {
 			self::assertNull( $payload['core_self_update'][ $key ] );
 		}
-		self::assertSame( gmdate( 'c', $target_next_check ), $payload['installation_details']['Core updates']['Next check (UTC)'] );
+		self::assertSame( gmdate( 'c', $target_last_check ), $payload['installation_details']['Core updates']['Last check (UTC)'] );
+		self::assertArrayNotHasKey( 'Next check (UTC)', $payload['installation_details']['Core updates'] );
 		foreach ( array( 'last_successful_check', 'last_check_outcome', 'last_check_code', 'check_cooldown_until' ) as $key ) {
 			self::assertSame( 'Unknown', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'][ $key ] );
 		}

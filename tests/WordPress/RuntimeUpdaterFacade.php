@@ -104,7 +104,6 @@ final class RuntimeUpdaterFacade implements RepositoryReleaseNativeTarget {
 			is_string( $diagnostics['offered_version'] ?? null ) ? $diagnostics['offered_version'] : '',
 			is_string( $diagnostics['version_relationship'] ?? null ) ? $diagnostics['version_relationship'] : '',
 			is_int( $diagnostics['last_check'] ?? null ) ? $diagnostics['last_check'] : null,
-			is_int( $diagnostics['next_check'] ?? null ) ? $diagnostics['next_check'] : null,
 			in_array( $state, array( 'error', 'failed' ), true ) && is_string( $diagnostics['code'] ?? null ) ? $diagnostics['code'] : '',
 			is_string( $validation['code'] ?? null ) ? $validation['code'] : '',
 			is_string( $validation['release_tag'] ?? null ) ? $validation['release_tag'] : '',

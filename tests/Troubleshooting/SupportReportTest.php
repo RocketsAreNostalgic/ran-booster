@@ -85,7 +85,6 @@ final class SupportReportTest extends TestCase {
 		$core   = array(
 			'reason'                => 'preference_disabled',
 			'last_check'            => 1700000000,
-			'next_check'            => 1700001000,
 			'last_successful_check' => 1699999000,
 			'last_check_outcome'    => 'failed',
 			'last_check_code'       => 'check_failed',
@@ -98,7 +97,8 @@ final class SupportReportTest extends TestCase {
 		self::assertSame( 'failed', $lines['last_check_outcome'] );
 		self::assertSame( 'check_failed', $lines['last_check_code'] );
 		self::assertSame( gmdate( 'c', 1700000300 ), $lines['check_cooldown_until'] );
-		self::assertSame( gmdate( 'c', 1700001000 ), $lines['next_check'] );
+		self::assertSame( gmdate( 'c', 1700000000 ), $lines['last_check'] );
+		self::assertArrayNotHasKey( 'next_check', $lines );
 		foreach ( array( 'download_digest_mismatch', 'download_size_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) as $code ) {
 			$core['updater_code'] = $code;
 			self::assertSame( $code, $method->invoke( null, $core )['updater_code'] );

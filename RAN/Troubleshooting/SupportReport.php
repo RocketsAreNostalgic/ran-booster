@@ -944,10 +944,8 @@ final class SupportReport {
 		}
 		$lines['marker_commit'] = self::hex( $core['marker_commit'] ?? null, 40 );
 		$lines['updater_code']  = self::choice( $core['updater_code'] ?? null, self::UPDATER_CODES );
-		foreach ( array( 'last_check', 'next_check' ) as $key ) {
-			$value         = $core[ $key ] ?? null;
-			$lines[ $key ] = ( is_int( $value ) && $value > 0 && $value <= 253402300799 ? gmdate( 'c', $value ) : 'Unknown; no new check performed' );
-		}
+		$last_check             = $core['last_check'] ?? null;
+		$lines['last_check']    = ( is_int( $last_check ) && $last_check > 0 && $last_check <= 253402300799 ? gmdate( 'c', $last_check ) : 'Unknown; no new check performed' );
 		foreach ( array( 'last_successful_check', 'check_cooldown_until' ) as $key ) {
 			$value         = $core[ $key ] ?? null;
 			$lines[ $key ] = ( is_int( $value ) && $value > 0 && $value <= 253402300799 ? gmdate( 'c', $value ) : 'Unknown' );

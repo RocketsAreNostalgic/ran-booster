@@ -133,12 +133,8 @@ final class ManagedReleaseNativeTarget implements RepositoryReleaseNativeTarget 
 		}
 
 		try {
-			$extracted = self::extract_next_check( $this->updater->status() );
-			if ( ! $extracted['valid'] ) {
-				return new RepositoryReleaseNativeTargetStatus( false, failure_code: 'github_updater_status_unavailable' );
-			}
 			$status = RepositoryReleaseNativeTargetStatus::from_broker_status(
-				$extracted['outer'],
+				$this->updater->status(),
 				$this->candidate_code( ... )
 			);
 		} catch ( LogicException ) {
@@ -172,8 +168,7 @@ final class ManagedReleaseNativeTarget implements RepositoryReleaseNativeTarget 
 				? new RepositoryReleaseNativeTargetStatus( false, failure_code: $failure_code )
 				: $status;
 		}
-		$next_check = $extracted['next_check'];
-		if ( $failure_code === $status->failure_code && $next_check === $status->next_check ) {
+		if ( $failure_code === $status->failure_code ) {
 			return $status;
 		}
 
@@ -182,7 +177,6 @@ final class ManagedReleaseNativeTarget implements RepositoryReleaseNativeTarget 
 			$status->offered_version,
 			$status->version_relationship,
 			$status->last_check,
-			$next_check,
 			$failure_code,
 			$status->candidate_code,
 			$status->candidate_release_tag,
@@ -246,36 +240,6 @@ final class ManagedReleaseNativeTarget implements RepositoryReleaseNativeTarget 
 		$last_check = $outer['native']['last_check'] ?? null;
 
 		return is_int( $last_check ) && 0 < $last_check ? $last_check : null;
-	}
-
-	/**
-	 * Validate and extract an optional positive Unix `next_check` timestamp before Core's 11-key broker check.
-	 *
-	 * @return array{valid: bool, outer: mixed, next_check: ?int}
-	 */
-	private static function extract_next_check( mixed $outer ): array {
-		if ( ! is_array( $outer ) || ! is_array( $outer['native'] ?? null ) || ! array_key_exists( 'next_check', $outer['native'] ) ) {
-			return array(
-				'valid'      => true,
-				'outer'      => $outer,
-				'next_check' => null,
-			);
-		}
-		$value = $outer['native']['next_check'];
-		if ( null !== $value && ( ! is_int( $value ) || 0 >= $value ) ) {
-			return array(
-				'valid'      => false,
-				'outer'      => $outer,
-				'next_check' => null,
-			);
-		}
-		unset( $outer['native']['next_check'] );
-
-		return array(
-			'valid'      => true,
-			'outer'      => $outer,
-			'next_check' => $value,
-		);
 	}
 
 	/** Drop any broker failure code that fails shared identifier screening rather than redacting it. */

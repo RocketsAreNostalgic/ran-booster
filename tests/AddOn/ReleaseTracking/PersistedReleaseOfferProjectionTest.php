@@ -98,7 +98,7 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		$cases     = array(
 			'native failure'    => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, new RepositoryReleaseNativeTargetStatus( true, failure_code: 'github_updater_check_failed' ) ),
 			'registrar failure' => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, $unchecked, registrar_failure: 'release_target_unavailable' ),
-			'preflight blocked' => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, new RepositoryReleaseNativeTargetStatus( true, '', '', null, null, '', 'package_header_missing', 'v3.1.0', '3.1.0' ) ),
+			'preflight blocked' => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, new RepositoryReleaseNativeTargetStatus( true, '', '', null, '', 'package_header_missing', 'v3.1.0', '3.1.0' ) ),
 			'inactive target'   => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, new RepositoryReleaseNativeTargetStatus( false ) ),
 			'no target'         => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, null ),
 			'ineligible'        => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, $unchecked, eligible: false ),

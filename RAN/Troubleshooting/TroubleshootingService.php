@@ -306,13 +306,8 @@ final class TroubleshootingService {
 		foreach ( $core_fields as $key => $field ) {
 			$sections[ __( 'Core updates', 'ran-booster' ) ][ $field[0] ] = $this->installation_value( $core[ $key ] ?? null, $field[1] );
 		}
-		foreach ( array(
-			'last_check' => __( 'Last check (UTC)', 'ran-booster' ),
-			'next_check' => __( 'Next check (UTC)', 'ran-booster' ),
-		) as $key => $label ) {
-			$timestamp = $core[ $key ] ?? null;
-			$sections[ __( 'Core updates', 'ran-booster' ) ][ $label ] = is_int( $timestamp ) && $timestamp >= 0 && $timestamp <= 253402300799 ? gmdate( 'c', $timestamp ) : __( 'Unavailable', 'ran-booster' );
-		}
+		$last_check = $core['last_check'] ?? null;
+		$sections[ __( 'Core updates', 'ran-booster' ) ][ __( 'Last check (UTC)', 'ran-booster' ) ] = is_int( $last_check ) && $last_check >= 0 && $last_check <= 253402300799 ? gmdate( 'c', $last_check ) : __( 'Unavailable', 'ran-booster' );
 		foreach ( array(
 			'last_successful_check' => __( 'Last successful operator check (UTC)', 'ran-booster' ),
 			'check_cooldown_until'  => __( 'Operator check cooldown until (UTC)', 'ran-booster' ),

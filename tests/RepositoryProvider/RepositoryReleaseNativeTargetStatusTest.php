@@ -20,7 +20,6 @@ final class RepositoryReleaseNativeTargetStatusTest extends TestCase {
 		self::assertSame( '', $empty->offered_version );
 		self::assertSame( '', $empty->version_relationship );
 		self::assertNull( $empty->last_check );
-		self::assertNull( $empty->next_check );
 		self::assertSame( '', $empty->failure_code );
 		self::assertSame( '', $empty->candidate_code );
 		self::assertSame( '', $empty->candidate_provider_release_id );

@@ -91,7 +91,6 @@ final class ProviderContractsTest extends TestCase {
 			'2.0.0',
 			'newer',
 			1_700_000_000,
-			1_700_003_600,
 			'',
 			'release_identity_verified',
 			'v2.0.0',
@@ -101,7 +100,7 @@ final class ProviderContractsTest extends TestCase {
 		);
 		self::assertTrue( $status->active );
 		self::assertSame(
-			array( 'active', 'offered_version', 'version_relationship', 'last_check', 'next_check', 'failure_code', 'candidate_code', 'candidate_release_tag', 'candidate_release_version', 'candidate_package_header_version', 'candidate_provider_release_id' ),
+			array( 'active', 'offered_version', 'version_relationship', 'last_check', 'failure_code', 'candidate_code', 'candidate_release_tag', 'candidate_release_version', 'candidate_package_header_version', 'candidate_provider_release_id' ),
 			array_map(
 				static fn ( \ReflectionProperty $property ): string => $property->name,
 				( new \ReflectionClass( RepositoryReleaseNativeTargetStatus::class ) )->getProperties( \ReflectionProperty::IS_PUBLIC )
@@ -124,7 +123,6 @@ final class ProviderContractsTest extends TestCase {
 			'2.0.0',
 			'newer',
 			1_700_000_000,
-			1_700_003_600,
 			'',
 			$candidate_code,
 			$candidate_release_tag,

@@ -42,7 +42,6 @@ final class CodeHealthRatchetTest extends TestCase {
 	private const TEST_CONSTRUCTOR_BYPASS_ALLOWLIST = array(
 		'tests/AddOn/NativePortabilityFacadeTest.php',
 		'tests/AddOn/NativeProspectiveReleaseFacadeTest.php',
-		'tests/Admin/CredentialEditorFallbackTest.php',
 		'tests/Admin/EncodedPackageIdentifierTest.php',
 		'tests/Admin/ExtensionInstallerArchiveTest.php',
 		'tests/Admin/InstallSubfolderValidationTest.php',
@@ -50,7 +49,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Admin/PackageAdminControllerBranchToolsTest.php',
 		'tests/Admin/PackageAdminControllerDispatcherTest.php',
 		'tests/Admin/PackageBranchChangeSaveTest.php',
-		'tests/Admin/PackageEditSnapshotUnslashTest.php',
 		'tests/Admin/ProviderTrustNoticeTest.php',
 		'tests/Admin/UpdaterLockOwnerNoticeTest.php',
 		'tests/Deployment/AdmittedBranchHostAdapterCapacityTest.php',
@@ -62,7 +60,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Logging/DashboardNoticeLoggingTest.php',
 		'tests/Logging/GitHubDiagnosticsLoggingTest.php',
 		'tests/PackageMagicReadTest.php',
-		'tests/PackageRemovalServiceTest.php',
 		'tests/PackageSlugTest.php',
 		'tests/Portability/EncryptedStoreBlueprintIntegrationTest.php',
 		'tests/Portability/PublicLookupApplyTest.php',

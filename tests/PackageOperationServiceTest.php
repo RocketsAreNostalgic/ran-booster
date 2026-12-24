@@ -10,18 +10,25 @@ declare(strict_types=1);
 namespace RAN\Tests;
 
 use InvalidArgumentException;
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\PackageOperation;
+use RAN\PackageOperationService;
 use RAN\PackageRepositoryChangeRejected;
 use RAN\PackageSource;
-use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PackageMutationResult;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Tests\PackageOperation\OperationCoordinator;
 use RAN\Tests\PackageOperation\OperationPluginRepository;
@@ -30,8 +37,11 @@ use RAN\Tests\PackageOperation\OperationThemeRepository;
 use RAN\Tests\PackageOperation\OperationUpdaterLock;
 use RAN\Tests\PackageOperation\PackageOperationServiceTestCase;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
-use RAN\Theme;
+use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
+use RAN\WordPress\ManagedReleaseConfiguration;
+use RuntimeException;
+use Throwable;
 
 final class PackageOperationServiceTest extends PackageOperationServiceTestCase {
 	/** @return list<array{string, bool}> */
@@ -55,6 +65,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		self::assertSame( 'example/Main.php', $command->expected_identifier );
 		self::assertNull( $command->identifier );
 		self::assertSame( 'example', PackageOperation::from_input( 'install-theme', $this->input( 'install-theme', array( 'expected_identifier' => 'example' ) ) )->expected_identifier );
+
 		foreach ( array(
 			array( 'install-plugin', array( 'expected_identifier' => 'other/main.php' ), false ),
 			array( 'install-plugin', array( 'expected_identifier' => 'example' ), false ),
@@ -64,12 +75,12 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			array( 'update-plugin', array( 'expected_identifier' => 'example/main.php' ), false ),
 			array( 'install-plugin', array( 'expected_identifier' => array( 'example/main.php' ) ), false ),
 		) as [$action, $input, $connect_existing] ) {
-			try {
-				PackageOperation::from_input( $action, $this->input( $action, $input ), $connect_existing );
-				self::fail( 'An invalid initial identity must refuse.' );
-			} catch ( \InvalidArgumentException $failure ) {
-				self::assertNotSame( '', $failure->getMessage() );
-			}
+			$failure = $this->assert_throws(
+				InvalidArgumentException::class,
+				fn (): PackageOperation => PackageOperation::from_input( $action, $this->input( $action, $input ), $connect_existing ),
+				'An invalid initial identity must refuse.'
+			);
+			self::assertNotSame( '', $failure->getMessage() );
 		}
 	}
 
@@ -110,9 +121,8 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 
 	#[DataProvider( 'conflicting_branch_operations' )]
 	public function test_branch_admission_refuses_another_release_owner_before_writing( string $action ): void {
-		$plugins = new OperationPluginRepository( $this->plugin() );
-		$themes  = new OperationThemeRepository( new OperationTheme( 'example' ) );
-		$themes->package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+		$plugins          = new OperationPluginRepository( $this->plugin() );
+		$themes           = new OperationThemeRepository( $this->managed_theme() );
 		$database         = new RepositorySourceGuardDatabase();
 		$database->rows[] = (object) array(
 			'type'                   => 2,
@@ -122,18 +132,19 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			'provider_repository_id' => 'R_example',
 		);
 		$lock             = new OperationUpdaterLock();
-		$service          = $this->service( $plugins, $themes, new OperationCoordinator(), $lock, $database );
-		try {
-			$service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) );
-			self::fail( 'The destination Release owner must prevent adoption or reassignment.' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertStringContainsString( 'release-owner', $failure->getMessage() );
-			self::assertNull( $plugins->stored );
-			self::assertNull( $themes->stored );
-			self::assertSame( array(), $plugins->edited );
-			self::assertSame( array(), $themes->edited );
-			self::assertSame( array( 'acquire', 'release:fixture-lock' ), $lock->events );
-		}
+		$service          = $this->operation_service( $plugins, $themes, lock: $lock, database: $database );
+
+		$failure = $this->assert_throws(
+			RuntimeException::class,
+			fn (): array => $service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) ),
+			'The destination Release owner must prevent adoption or reassignment.'
+		);
+		self::assertStringContainsString( 'release-owner', $failure->getMessage() );
+		self::assertNull( $plugins->stored );
+		self::assertNull( $themes->stored );
+		self::assertSame( array(), $plugins->edited );
+		self::assertSame( array(), $themes->edited );
+		self::assertSame( array( 'acquire', 'release:fixture-lock' ), $lock->events );
 	}
 
 	/** @return iterable<string, array{PackageSource, DeploymentPolicy, DeploymentPolicy, bool}> */
@@ -165,7 +176,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$plugin = $this->plugin();
 		$plugin->set_source( $source, 1 );
 		$plugin->set_deployment_policy( $before );
-		$service = $this->service( new OperationPluginRepository( $plugin ), new OperationThemeRepository( new OperationTheme( 'example' ) ), new OperationCoordinator() );
+		$service = $this->operation_service( new OperationPluginRepository( $plugin ) );
 
 		$edit = PackageOperation::from_input(
 			'edit-plugin',
@@ -188,46 +199,35 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		self::assertSame( '1.0.0', $stored->checked['example/example.php'] );
 	}
 
-	public function test_link_edit_and_unlink_use_the_explicit_repositories(): void {
-		$plugin      = $this->plugin();
-		$plugins     = new OperationPluginRepository( $plugin );
-		$themes      = new OperationThemeRepository( new OperationTheme( 'example' ) );
-		$coordinator = new OperationCoordinator();
-		$service     = $this->service( $plugins, $themes, $coordinator );
-
-		$link = PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true );
-		self::assertSame( 'linked', $service->execute( $link )['status'] );
-		self::assertSame( 'owner/example', (string) $plugins->stored?->get_repository() );
-
-		$edit = PackageOperation::from_input( 'edit-plugin', $this->input( 'edit-plugin' ) );
-		self::assertSame( 'edited', $service->execute( $edit )['status'] );
-		self::assertSame( 'R_example', $plugins->edited['provider_repository_id'] );
-		self::assertSame( PackageSource::BRANCH->value, $plugins->edited['expected_source'] );
-		self::assertSame( 1, $plugins->edited['expected_source_revision'] );
-
-		$unlink = PackageOperation::from_input( 'unlink-plugin', $this->input( 'unlink-plugin' ) );
-		self::assertSame( 'unlinked', $service->execute( $unlink )['status'] );
-		self::assertSame( 'example/example.php', $plugins->unlinked );
-		self::assertSame( 0, $coordinator->calls );
+	/** @return array<string, array{string, string}> */
+	public static function package_lifecycle_types(): array {
+		return array(
+			'plugin' => array( 'plugin', 'example/example.php' ),
+			'theme'  => array( 'theme', 'example' ),
+		);
 	}
 
-	public function test_theme_link_edit_and_unlink_use_the_explicit_repositories(): void {
+	#[DataProvider( 'package_lifecycle_types' )]
+	public function test_link_edit_and_unlink_use_the_explicit_repositories( string $type, string $identifier ): void {
 		$plugins     = new OperationPluginRepository( $this->plugin() );
 		$themes      = new OperationThemeRepository( new OperationTheme( 'example' ) );
 		$coordinator = new OperationCoordinator();
 		$service     = $this->service( $plugins, $themes, $coordinator );
+		$repository  = 'plugin' === $type ? $plugins : $themes;
 
-		$link = PackageOperation::from_input( 'install-theme', $this->input( 'install-theme' ), true );
+		$link = PackageOperation::from_input( 'install-' . $type, $this->input( 'install-' . $type ), true );
 		self::assertSame( 'linked', $service->execute( $link )['status'] );
-		self::assertSame( 'owner/example', (string) $themes->stored?->get_repository() );
+		self::assertSame( 'owner/example', (string) $repository->stored?->get_repository() );
 
-		$edit = PackageOperation::from_input( 'edit-theme', $this->input( 'edit-theme' ) );
+		$edit = PackageOperation::from_input( 'edit-' . $type, $this->input( 'edit-' . $type ) );
 		self::assertSame( 'edited', $service->execute( $edit )['status'] );
-		self::assertSame( 'R_example', $themes->edited['provider_repository_id'] );
+		self::assertSame( 'R_example', $repository->edited['provider_repository_id'] );
+		self::assertSame( PackageSource::BRANCH->value, $repository->edited['expected_source'] );
+		self::assertSame( 1, $repository->edited['expected_source_revision'] );
 
-		$unlink = PackageOperation::from_input( 'unlink-theme', $this->input( 'unlink-theme' ) );
+		$unlink = PackageOperation::from_input( 'unlink-' . $type, $this->input( 'unlink-' . $type ) );
 		self::assertSame( 'unlinked', $service->execute( $unlink )['status'] );
-		self::assertSame( 'example', $themes->unlinked );
+		self::assertSame( $identifier, $repository->unlinked );
 		self::assertSame( 0, $coordinator->calls );
 	}
 
@@ -243,38 +243,23 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			'ran_booster_storage_adoption_conflict',
 			'Booster found existing package management data. No package changes were made.'
 		);
-		$service                       = $this->service( $plugins, new OperationThemeRepository( new OperationTheme( 'example' ) ), new OperationCoordinator() );
-		$dashboard                     = new Dashboard(
-			new Database(),
-			$plugins,
-			new Booster(),
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
-			null,
-			null,
-			$service
-		);
+		$service                       = $this->operation_service( $plugins );
+		$dashboard                     = $this->dashboard_for( $plugins, service: $service );
 
 		self::assertSame(
 			'already-managed',
 			$service->execute( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true ) )['status']
 		);
 
-		$redirect = $dashboard->post_package_operation(
+		$query = $this->post_redirect_query(
+			$dashboard,
 			'install-plugin',
-			$this->input(
-				'install-plugin',
-				array(
-					'connect_verified'  => 'example/example.php',
-					'connect_existing'  => true,
-					'deployment_policy' => DeploymentPolicy::DISABLED->value,
-				)
+			array(
+				'connect_verified'  => 'example/example.php',
+				'connect_existing'  => true,
+				'deployment_policy' => DeploymentPolicy::DISABLED->value,
 			)
 		);
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
 		self::assertSame( 'ran-booster-plugins', $query['page'] );
 		self::assertSame( 'already-managed', $query['ran_booster_result'] );
 		self::assertSame( 'example/example.php', $query['ran_booster_package'] );
@@ -286,8 +271,13 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 				'ran-booster-package-success|plugin|already-managed|example/example.php'
 			)
 		);
-		$_GET   = $query;
-		$notice = $this->invoke_package_success_notice( $dashboard, 'plugin' );
+		$previous_get = $_GET;
+		$_GET         = $query;
+		try {
+			$notice = $this->invoke_package_success_notice( $dashboard, 'plugin' );
+		} finally {
+			$_GET = $previous_get;
+		}
 		self::assertSame(
 			array(
 				'operation'  => 'already-managed',
@@ -308,38 +298,22 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			'ran_booster_storage_adoption_conflict',
 			'Booster found existing package management data. No package changes were made.'
 		);
-		$service                  = $this->service(
-			$plugins,
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			new OperationCoordinator()
-		);
+		$service                  = $this->operation_service( $plugins );
 
-		try {
-			$service->execute(
-				PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true )
-			);
-			self::fail( 'A mismatched managed package must not be reported as linked.' );
-		} catch ( \RAN\Storage\PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_adoption_conflict', $failure->get_diagnostic_id() );
-		}
+		$failure = $this->assert_throws(
+			PackageStorageFailure::class,
+			fn (): array => $service->execute( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true ) ),
+			'A mismatched managed package must not be reported as linked.'
+		);
+		self::assertSame( 'ran_booster_storage_adoption_conflict', $failure->get_diagnostic_id() );
 	}
 
 	public function test_link_and_edit_use_the_shared_updater_lock(): void {
-		$plugins = new OperationPluginRepository( $this->plugin() );
 		$lock    = new OperationUpdaterLock();
-		$service = $this->service(
-			$plugins,
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			new OperationCoordinator(),
-			$lock
-		);
+		$service = $this->operation_service( lock: $lock );
 
-		$service->execute(
-			PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true )
-		);
-		$service->execute(
-			PackageOperation::from_input( 'edit-plugin', $this->input( 'edit-plugin' ) )
-		);
+		$service->execute( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true ) );
+		$service->execute( PackageOperation::from_input( 'edit-plugin', $this->input( 'edit-plugin' ) ) );
 
 		self::assertSame(
 			array( 'acquire', 'release:fixture-lock', 'acquire', 'release:fixture-lock' ),
@@ -360,50 +334,44 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$plugins         = new OperationPluginRepository( $this->plugin() );
 		$lock            = new OperationUpdaterLock();
 		$lock->available = false;
-		$service         = $this->service(
-			$plugins,
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			new OperationCoordinator(),
-			$lock
-		);
+		$service         = $this->operation_service( $plugins, lock: $lock );
 
-		try {
-			$service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) );
-			self::fail( 'Lock contention must reject the package mutation.' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 'Another package operation is in progress.', $failure->getMessage() );
-			self::assertNull( $plugins->stored );
-			self::assertSame( array(), $plugins->edited );
-		}
+		$failure = $this->assert_throws(
+			RuntimeException::class,
+			fn (): array => $service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) ),
+			'Lock contention must reject the package mutation.'
+		);
+		self::assertSame( 'Another package operation is in progress.', $failure->getMessage() );
+		self::assertNull( $plugins->stored );
+		self::assertSame( array(), $plugins->edited );
 	}
 
 	public function test_repository_replacement_requires_a_new_adoption_before_any_write(): void {
 		$plugins = new OperationPluginRepository( $this->plugin() );
-		$service = $this->service( $plugins, new OperationThemeRepository( new OperationTheme( 'example' ) ), new OperationCoordinator() );
+		$service = $this->operation_service( $plugins );
 		foreach (
 			array(
 				'different repository id' => array( 'gh', 'R_other' ),
 				'different provider'      => array( 'bb', 'R_example' ),
 			) as $case => [$provider, $repository_id]
 		) {
-			try {
-				$service->execute(
-					PackageOperation::from_input(
-						'edit-plugin',
-						$this->input(
-							'edit-plugin',
-							array(
-								'provider'               => $provider,
-								'provider_repository_id' => $repository_id,
-							)
-						)
+			$operation = PackageOperation::from_input(
+				'edit-plugin',
+				$this->input(
+					'edit-plugin',
+					array(
+						'provider'               => $provider,
+						'provider_repository_id' => $repository_id,
 					)
-				);
-				self::fail( 'A repository replacement must not edit the current adoption: ' . $case );
-			} catch ( PackageRepositoryChangeRejected $failure ) {
-				self::assertStringContainsString( 'Stop managing', $failure->getMessage(), $case );
-				self::assertSame( array(), $plugins->edited, $case );
-			}
+				)
+			);
+			$failure   = $this->assert_throws(
+				PackageRepositoryChangeRejected::class,
+				static fn (): array => $service->execute( $operation ),
+				'A repository replacement must not edit the current adoption: ' . $case
+			);
+			self::assertStringContainsString( 'Stop managing', $failure->getMessage(), $case );
+			self::assertSame( array(), $plugins->edited, $case );
 		}
 	}
 
@@ -417,93 +385,58 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 
 	#[DataProvider( 'edit_actions' )]
 	public function test_edit_rejects_missing_malformed_and_stale_expected_snapshots_before_writing( string $action ): void {
-		foreach (
-			array(
-				'missing'            => static function ( array $input ): array {
-					unset( $input['expected_repository'] );
-					return $input;
-				},
-				'malformed'          => static function ( array $input ): array {
-					$input['expected_source_revision'] = '01';
-					return $input;
-				},
-				'missing_lifetime'   => static function ( array $input ): array {
-					unset( $input['expected_adoption_token'] );
-					return $input;
-				},
-				'malformed_lifetime' => static function ( array $input ): array {
-					$input['expected_adoption_token'] = 'gh:R_example:broken';
-					return $input;
-				},
-				'departed_lifetime'  => static function ( array $input ): array {
-					$input['expected_adoption_token'] = 'gh:R_example:22222222-2222-4222-8222-222222222222';
-					return $input;
-				},
-				'stale'              => static function ( array $input ): array {
-					$input['expected_branch'] = 'older-branch';
-					return $input;
-				},
-			) as $case => $change
-		) {
-			$package = 'edit-plugin' === $action ? $this->plugin() : new OperationTheme( 'example' );
-			if ( $package instanceof Theme ) {
-				$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+		$cases = array(
+			'missing'            => array( 'expected_repository', null ),
+			'malformed'          => array( 'expected_source_revision', '01' ),
+			'missing_lifetime'   => array( 'expected_adoption_token', null ),
+			'malformed_lifetime' => array( 'expected_adoption_token', 'gh:R_example:broken' ),
+			'departed_lifetime'  => array( 'expected_adoption_token', 'gh:R_example:22222222-2222-4222-8222-222222222222' ),
+			'stale'              => array( 'expected_branch', 'older-branch' ),
+		);
+		foreach ( $cases as $case => [$field, $value] ) {
+			$input = $this->input( $action );
+			if ( null === $value ) {
+				unset( $input[ $field ] );
+			} else {
+				$input[ $field ] = $value;
 			}
-			$plugins = new OperationPluginRepository( $this->plugin() );
-			$themes  = new OperationThemeRepository( $package instanceof Theme ? $package : new OperationTheme( 'example' ) );
-			if ( $package instanceof Plugin ) {
-				$plugins = new OperationPluginRepository( $package );
-			}
-			$service = $this->service( $plugins, $themes, new OperationCoordinator() );
-			$result  = $service->execute( PackageOperation::from_input( $action, $change( $this->input( $action ) ) ) );
+			$plugins          = new OperationPluginRepository( $this->plugin() );
+			$themes           = new OperationThemeRepository( $this->managed_theme() );
+			$result           = $this->operation_service( $plugins, $themes )->execute( PackageOperation::from_input( $action, $input ) );
+			$expected_package = 'edit-plugin' === $action ? $plugins->package : $themes->package;
 
 			self::assertSame( 'conflict', $result['status'], $case );
 			self::assertTrue( array_key_exists( 'package', $result ) );
-			self::assertSame( $package, $result['package'], $case );
+			self::assertSame( $expected_package, $result['package'], $case );
 			self::assertSame( array(), 'edit-plugin' === $action ? $plugins->edited : $themes->edited, $case );
 		}
 	}
 
 	#[DataProvider( 'edit_actions' )]
 	public function test_edit_returns_adistinct_authoritative_repository_reread( string $action ): void {
-		$plugin_original = $this->plugin();
-		$plugin_fresh    = $this->plugin();
-		$theme_original  = new OperationTheme( 'example' );
-		$theme_original->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-		$theme_fresh = new OperationTheme( 'example' );
-		$theme_fresh->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-		$plugins                       = new OperationPluginRepository( $plugin_original );
-		$themes                        = new OperationThemeRepository( $theme_original );
-		$plugins->fresh_after_mutation = $plugin_fresh;
-		$themes->fresh_after_mutation  = $theme_fresh;
+		$plugins                       = new OperationPluginRepository( $this->plugin() );
+		$themes                        = new OperationThemeRepository( $this->managed_theme() );
+		$plugins->fresh_after_mutation = $this->plugin();
+		$themes->fresh_after_mutation  = $this->managed_theme();
 
-		$result = $this->service( $plugins, $themes, new OperationCoordinator() )
+		$result     = $this->operation_service( $plugins, $themes )
 			->execute( PackageOperation::from_input( $action, $this->input( $action ) ) );
+		$repository = 'edit-plugin' === $action ? $plugins : $themes;
 
-		$original = 'edit-plugin' === $action ? $plugin_original : $theme_original;
-		$fresh    = 'edit-plugin' === $action ? $plugin_fresh : $theme_fresh;
 		self::assertSame( 'edited', $result['status'] );
 		self::assertTrue( array_key_exists( 'package', $result ) );
-		self::assertSame( $fresh, $result['package'] );
-		self::assertNotSame( $original, $result['package'] );
+		self::assertSame( $repository->fresh_after_mutation, $result['package'] );
+		self::assertNotSame( $repository->package, $result['package'] );
 	}
 
 	public function test_updater_lock_release_failure_does_not_report_link_success(): void {
-		$plugins          = new OperationPluginRepository( $this->plugin() );
 		$lock             = new OperationUpdaterLock();
 		$lock->releasable = false;
-		$service          = $this->service(
-			$plugins,
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			new OperationCoordinator(),
-			$lock
-		);
+		$service          = $this->operation_service( lock: $lock );
 
-		$this->expectException( \RuntimeException::class );
+		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'The package operation lock could not be released.' );
-		$service->execute(
-			PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true )
-		);
+		$service->execute( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true ) );
 	}
 
 	public function test_release_managed_package_retains_its_repository_identity_while_updating_access_and_policy(): void {
@@ -511,11 +444,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/release', 'R_release', 'stable', true, 'old-access' ) );
 		$plugin->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$plugins = new OperationPluginRepository( $plugin );
-		$service = $this->service(
-			$plugins,
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			new OperationCoordinator()
-		);
+		$service = $this->operation_service( $plugins );
 
 		$input = $this->input(
 			'edit-plugin',
@@ -527,16 +456,12 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 				'subdirectory'                    => 'forged/subdirectory',
 				'credential_id'                   => 'new-access',
 				'deployment_policy'               => DeploymentPolicy::AUTOMATIC->value,
-				'expected_provider'               => 'gh',
 				'expected_provider_repository_id' => 'R_release',
 				'expected_adoption_token'         => 'gh:R_release:11111111-1111-4111-8111-111111111111',
 				'expected_repository'             => 'owner/release',
 				'expected_branch'                 => 'stable',
 				'expected_credential_id'          => 'old-access',
-				'expected_subdirectory'           => '',
 				'expected_private'                => '1',
-				'expected_package_slug'           => 'example',
-				'expected_deployment_policy'      => DeploymentPolicy::MANUAL->value,
 				'expected_source'                 => PackageSource::RELEASE_ASSET->value,
 				'expected_source_revision'        => 2,
 			)
@@ -574,12 +499,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$plugin = $this->plugin();
 		$plugin->set_subdirectory( 'packages/example' );
 		$plugin->set_source( PackageSource::RELEASE_ASSET, 2 );
-		$plugins = new OperationPluginRepository( $plugin );
-		$service = $this->service(
-			$plugins,
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			new OperationCoordinator()
-		);
+		$service = $this->operation_service( new OperationPluginRepository( $plugin ) );
 		$input   = $this->input(
 			'edit-plugin',
 			array(
@@ -589,7 +509,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			)
 		);
 
-		$this->expectException( \RuntimeException::class );
+		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'must return to Branch first' );
 		$service->execute( PackageOperation::from_input( 'edit-plugin', $input ) );
 	}
@@ -620,22 +540,9 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 				$themes->installed = false;
 			}
 		}
-		$service   = $this->service( $plugins, $themes, new OperationCoordinator() );
-		$dashboard = new Dashboard(
-			new Database(),
-			$plugins,
-			new Booster(),
-			$themes,
-			( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
-			null,
-			null,
-			$service
-		);
+		$dashboard = $this->dashboard_for( $plugins, $themes );
 
-		$redirect = $dashboard->post_package_operation( $action, $this->input( $action ) );
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
+		$query = $this->post_redirect_query( $dashboard, $action );
 		self::assertSame( $page, $query['page'] );
 		self::assertSame( $result, $query['ran_booster_result'] );
 		self::assertSame( $identifier, $query['ran_booster_package'] );
@@ -681,40 +588,27 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 	): void {
 		$type   = 'unlink-plugin' === $action ? 'plugin' : 'theme';
 		$plugin = $this->plugin();
-		$theme  = new OperationTheme( 'example' );
 		if ( 'plugin' === $type ) {
 			$plugin->set_repository( new ManagedRepository( $stored_provider, $stored_repository, 'R_example', 'main' ) );
 			$plugin->set_subdirectory( $stored_subdirectory );
+			$theme = new OperationTheme( 'example' );
 		} else {
-			$theme->set_repository( new ManagedRepository( $stored_provider, $stored_repository, 'R_example', 'main' ) );
-			$theme->set_subdirectory( $stored_subdirectory );
+			$theme = $this->managed_theme( $stored_provider, $stored_repository, $stored_subdirectory );
 		}
 		$plugins   = new OperationPluginRepository( $plugin );
 		$themes    = new OperationThemeRepository( $theme );
-		$service   = $this->service( $plugins, $themes, new OperationCoordinator() );
-		$dashboard = new Dashboard(
-			new Database(),
-			$plugins,
-			new Booster(),
-			$themes,
-			( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
-			null,
-			null,
-			$service
-		);
+		$dashboard = $this->dashboard_for( $plugins, $themes );
 
-		$previous_capabilities                    = $GLOBALS['ran_booster_test_capabilities'] ?? null;
-		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'         => true,
-			'update_' . $type . 's'  => true,
-			'install_' . $type . 's' => true,
-		);
-		try {
-			// Tampered POST values for provider/repository/subdirectory must be ignored in favour of stored DB record.
-			$redirect = $dashboard->post_package_operation(
-				$action,
-				$this->input(
+		$this->with_capabilities(
+			array(
+				'manage_options'         => true,
+				'update_' . $type . 's'  => true,
+				'install_' . $type . 's' => true,
+			),
+			function () use ( $dashboard, $action, $expected_page, $identifier, $stored_provider, $stored_repository, $stored_subdirectory, $type, $plugins, $themes ): void {
+				// Tampered POST values for provider/repository/subdirectory must be ignored in favour of stored DB record.
+				$query = $this->post_redirect_query(
+					$dashboard,
 					$action,
 					array(
 						'readopt'      => '1',
@@ -722,146 +616,83 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 						'repository'   => 'evil/tampered',
 						'subdirectory' => 'evil/sub',
 					)
-				)
-			);
-			self::assertIsString( $redirect );
-			$query = $this->redirect_query( $redirect );
-			self::assertSame( $expected_page, $query['page'] );
-			self::assertSame( 'unlink', $query['ran_booster_result'] );
-			self::assertSame( $identifier, $query['ran_booster_package'] );
-			self::assertSame( $identifier, $query['connect'] );
-			self::assertSame( $stored_provider, $query['provider'] );
-			self::assertSame( $stored_repository, $query['repository'] );
-			if ( null !== $stored_subdirectory ) {
-				self::assertSame( $stored_subdirectory, $query['subdirectory'] );
-			} else {
-				self::assertArrayNotHasKey( 'subdirectory', $query );
+				);
+				self::assertSame( $expected_page, $query['page'] );
+				self::assertSame( 'unlink', $query['ran_booster_result'] );
+				self::assertSame( $identifier, $query['ran_booster_package'] );
+				self::assertSame( $identifier, $query['connect'] );
+				self::assertSame( $stored_provider, $query['provider'] );
+				self::assertSame( $stored_repository, $query['repository'] );
+				if ( null !== $stored_subdirectory ) {
+					self::assertSame( $stored_subdirectory, $query['subdirectory'] );
+				} else {
+					self::assertArrayNotHasKey( 'subdirectory', $query );
+				}
+				self::assertSame(
+					1,
+					\wp_verify_nonce(
+						$query['_ran_booster_notice_nonce'],
+						'ran-booster-package-success|' . $type . '|unlink|' . $identifier
+					)
+				);
+				// Files remain installed on disk after stop-managing.
+				self::assertTrue( 'plugin' === $type ? $plugins->installed : $themes->installed );
 			}
-			self::assertSame(
-				1,
-				\wp_verify_nonce(
-					$query['_ran_booster_notice_nonce'],
-					'ran-booster-package-success|' . $type . '|unlink|' . $identifier
-				)
-			);
-			// Files remain installed on disk after stop-managing.
-			self::assertTrue( 'plugin' === $type ? $plugins->installed : $themes->installed );
-		} finally {
-			if ( null === $previous_capabilities ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
-			}
-		}
+		);
 	}
 
-	public function test_unlink_with_readopt_falls_back_to_index_without_install_capability_or_on_delete(): void {
-		$previous_capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
-		try {
-			// Missing install_plugins: unlink succeeds but redirects to normal list index without prefill.
-			$plugins   = new OperationPluginRepository( $this->plugin() );
-			$themes    = new OperationThemeRepository( new OperationTheme( 'example' ) );
-			$dashboard = new Dashboard(
-				new Database(),
-				$plugins,
-				new Booster(),
-				$themes,
-				( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-				( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
-				null,
-				null,
-				$this->service( $plugins, $themes, new OperationCoordinator() )
-			);
+	/** @return array<string, array{string, bool, bool}> */
+	public static function readopt_fallback_cases(): array {
+		return array(
+			'missing install capability falls back to index' => array( 'unlink-plugin', true, false ),
+			'delete ignores readopt even with install capability' => array( 'unlink-delete-plugin', false, true ),
+		);
+	}
 
-			$GLOBALS['ran_booster_test_capabilities'] = array(
+	#[DataProvider( 'readopt_fallback_cases' )]
+	public function test_unlink_with_readopt_falls_back_to_index_without_install_capability_or_on_delete(
+		string $action,
+		bool $installed,
+		bool $can_install
+	): void {
+		$plugins            = new OperationPluginRepository( $this->plugin() );
+		$plugins->installed = $installed;
+		$dashboard          = $this->dashboard_for( $plugins );
+
+		$this->with_capabilities(
+			array(
 				'manage_options'  => true,
 				'update_plugins'  => true,
-				'install_plugins' => false,
-			);
-			$redirect                                 = $dashboard->post_package_operation(
-				'unlink-plugin',
-				$this->input( 'unlink-plugin', array( 'readopt' => '1' ) )
-			);
-			self::assertIsString( $redirect );
-			$query = $this->redirect_query( $redirect );
-			self::assertSame( 'ran-booster-plugins', $query['page'] );
-			self::assertArrayNotHasKey( 'connect', $query );
-			self::assertArrayNotHasKey( 'repository', $query );
-
-			// Delete action with readopt=1 never redirects to the install form even with all capabilities.
-			$plugins_del                              = new OperationPluginRepository( $this->plugin() );
-			$plugins_del->installed                   = false;
-			$dashboard_del                            = new Dashboard(
-				new Database(),
-				$plugins_del,
-				new Booster(),
-				$themes,
-				( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-				( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
-				null,
-				null,
-				$this->service( $plugins_del, $themes, new OperationCoordinator() )
-			);
-			$GLOBALS['ran_booster_test_capabilities'] = array(
-				'manage_options'  => true,
-				'update_plugins'  => true,
-				'install_plugins' => true,
-			);
-			$delete_redirect                          = $dashboard_del->post_package_operation(
-				'unlink-delete-plugin',
-				$this->input( 'unlink-delete-plugin', array( 'readopt' => '1' ) )
-			);
-			self::assertIsString( $delete_redirect );
-			$delete_query = $this->redirect_query( $delete_redirect );
-			self::assertSame( 'ran-booster-plugins', $delete_query['page'] );
-			self::assertArrayNotHasKey( 'connect', $delete_query );
-		} finally {
-			if ( null === $previous_capabilities ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+				'install_plugins' => $can_install,
+			),
+			function () use ( $dashboard, $action ): void {
+				$query = $this->post_redirect_query( $dashboard, $action, array( 'readopt' => '1' ) );
+				self::assertSame( 'ran-booster-plugins', $query['page'] );
+				self::assertArrayNotHasKey( 'connect', $query );
+				self::assertArrayNotHasKey( 'repository', $query );
 			}
-		}
+		);
 	}
 
 	public function test_a_saved_package_that_cannot_be_reinstalled_is_an_update_failure(): void {
 		$plugins = new OperationPluginRepository( $this->plugin() );
-		$themes  = new OperationThemeRepository( new OperationTheme( 'example' ) );
 		// The saved package reads back under another adoption, so Save and reinstall cannot reinstall it.
 		$plugins->fresh_after_mutation = $this->plugin( 'example/example.php', 'R_other' );
-		$dashboard                     = new Dashboard(
-			new Database(),
-			$plugins,
-			new Booster(),
-			$themes,
-			( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
-			null,
-			null,
-			$this->service( $plugins, $themes, new OperationCoordinator() )
-		);
+		$dashboard                     = $this->dashboard_for( $plugins );
 
-		self::assertFalse( $dashboard->post_package_operation( 'edit-plugin', $this->input( 'edit-plugin', array( 'reinstall_after_save' => '1' ) ) ) );
-		self::assertSame( 'ran_booster_manual_action_failed', $dashboard->messages[1]['code'] );
-		self::assertSame( 'package_update_failed', $dashboard->messages[1]['feedback'] );
-		unset( $GLOBALS['ran_booster_test_status_header'] );
+		try {
+			self::assertFalse( $dashboard->post_package_operation( 'edit-plugin', $this->input( 'edit-plugin', array( 'reinstall_after_save' => '1' ) ) ) );
+			self::assertSame( 'ran_booster_manual_action_failed', $dashboard->messages[1]['code'] );
+			self::assertSame( 'package_update_failed', $dashboard->messages[1]['feedback'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_status_header'] );
+		}
 	}
 
 	public function test_dashboard_redacts_unexpected_operation_failures(): void {
 		$plugins                 = new OperationPluginRepository( $this->plugin() );
-		$plugins->unlink_failure = new \RuntimeException( 'secret-canary-token' );
-		$themes                  = new OperationThemeRepository( new OperationTheme( 'example' ) );
-		$dashboard               = new Dashboard(
-			new Database(),
-			$plugins,
-			new Booster(),
-			$themes,
-			( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor(),
-			( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor(),
-			null,
-			null,
-			$this->service( $plugins, $themes, new OperationCoordinator() )
-		);
+		$plugins->unlink_failure = new RuntimeException( 'secret-canary-token' );
+		$dashboard               = $this->dashboard_for( $plugins );
 
 		self::assertFalse( $dashboard->post_package_operation( 'unlink-plugin', $this->input( 'unlink-plugin' ) ) );
 		self::assertCount( 1, $dashboard->messages );
@@ -874,17 +705,15 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$directory = sys_get_temp_dir() . '/ran-op-log-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
 		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/secrets.json' );
+		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
 		$capture->start();
-		\RAN\Logging\BoosterLogger::configure_capture( $capture );
+		BoosterLogger::configure_capture( $capture );
 		try {
-			$plugin                     = $this->plugin();
-			$plugins                    = new OperationPluginRepository( $plugin );
+			$plugins                    = new OperationPluginRepository( $this->plugin() );
 			$plugins->management_record = true;
-			$themes                     = new OperationThemeRepository( new OperationTheme( 'example' ) );
 			$lock                       = new OperationUpdaterLock();
 			$lock->available            = false;
-			$service                    = $this->service( $plugins, $themes, new OperationCoordinator(), $lock );
+			$service                    = $this->operation_service( $plugins, lock: $lock );
 			$operation                  = PackageOperation::for_package_install(
 				'plugin',
 				'gh',
@@ -904,13 +733,11 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			$connected = $service->connect( $operation, 'example/example.php', static fn (): bool => true );
 			self::assertSame( 'already-managed', $connected['status'] );
 
-			$refused = false;
-			try {
-				$service->adopt_release( $operation, new \RAN\WordPress\ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true );
-			} catch ( \RuntimeException ) {
-				$refused = true;
-			}
-			self::assertTrue( $refused );
+			$this->assert_throws(
+				RuntimeException::class,
+				static fn (): array => $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true ),
+				'Lock contention must refuse release adoption.'
+			);
 
 			$lines = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
 			self::assertStringContainsString( '"operation":"package_connect"', $lines );
@@ -919,13 +746,109 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			self::assertStringContainsString( '"outcome_code":"lock_unavailable"', $lines );
 			self::assertStringNotContainsString( 'Fixture lock unavailable', $lines );
 		} finally {
-			\RAN\Logging\BoosterLogger::configure_capture( null );
+			BoosterLogger::configure_capture( null );
 			foreach ( (array) glob( $directory . '/*' ) as $file ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
 				unlink( (string) $file );
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
 			rmdir( $directory );
+		}
+	}
+
+	private function operation_service(
+		?OperationPluginRepository $plugins = null,
+		?OperationThemeRepository $themes = null,
+		?OperationUpdaterLock $lock = null,
+		?RepositorySourceGuardDatabase $database = null
+	): PackageOperationService {
+		return $this->service(
+			$plugins ?? new OperationPluginRepository( $this->plugin() ),
+			$themes ?? new OperationThemeRepository( new OperationTheme( 'example' ) ),
+			new OperationCoordinator(),
+			$lock,
+			$database
+		);
+	}
+
+	private function dashboard_for(
+		OperationPluginRepository $plugins,
+		?OperationThemeRepository $themes = null,
+		?PackageOperationService $service = null
+	): Dashboard {
+		$themes  ??= new OperationThemeRepository( new OperationTheme( 'example' ) );
+		$service ??= $this->service( $plugins, $themes, new OperationCoordinator() );
+		$secrets   = new SecretsFile( null, array() );
+		$providers = new ProviderRegistry( array() );
+
+		return new Dashboard(
+			new Database(),
+			$plugins,
+			new Booster(),
+			$themes,
+			new ProviderSettingsPresenter( $providers, $secrets, new CredentialUsageReader() ),
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers ),
+			null,
+			null,
+			$service
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, string>
+	 */
+	private function post_redirect_query( Dashboard $dashboard, string $action, array $overrides = array() ): array {
+		$redirect = $dashboard->post_package_operation( $action, $this->input( $action, $overrides ) );
+		self::assertIsString( $redirect );
+
+		return $this->redirect_query( $redirect );
+	}
+
+	private function managed_theme( string $provider = 'gh', string $repository = 'owner/example', ?string $subdirectory = null ): OperationTheme {
+		$theme = new OperationTheme( 'example' );
+		$theme->set_repository( new ManagedRepository( $provider, $repository, 'R_example', 'main' ) );
+		if ( null !== $subdirectory ) {
+			$theme->set_subdirectory( $subdirectory );
+		}
+
+		return $theme;
+	}
+
+	/**
+	 * @template T of Throwable
+	 * @param class-string<T> $expected_class
+	 * @return T
+	 */
+	private function assert_throws( string $expected_class, callable $action, string $message = '' ): Throwable {
+		$caught = null;
+		try {
+			$action();
+		} catch ( AssertionFailedError $assertion_failure ) {
+			throw $assertion_failure;
+		} catch ( Throwable $throwable ) {
+			if ( ! $throwable instanceof $expected_class ) {
+				throw $throwable;
+			}
+			$caught = $throwable;
+		}
+
+		self::assertInstanceOf( $expected_class, $caught, '' !== $message ? $message : "Expected {$expected_class} to be thrown." );
+		return $caught;
+	}
+
+	/** @param array<string, bool> $capabilities */
+	private function with_capabilities( array $capabilities, callable $callback ): void {
+		$previous_capabilities                    = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+		try {
+			$callback();
+		} finally {
+			if ( null === $previous_capabilities ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous_capabilities;
+			}
 		}
 	}
 }

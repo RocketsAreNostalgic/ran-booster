@@ -62,7 +62,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Logging/DashboardNoticeLoggingTest.php',
 		'tests/Logging/GitHubDiagnosticsLoggingTest.php',
 		'tests/PackageMagicReadTest.php',
-		'tests/PackageOperationServiceTest.php',
 		'tests/PackageRemovalServiceTest.php',
 		'tests/PackageSlugTest.php',
 		'tests/Portability/EncryptedStoreBlueprintIntegrationTest.php',

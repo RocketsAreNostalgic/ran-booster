@@ -337,6 +337,11 @@ final class SettingsStorageViewTest extends TestCase {
 		if ( ! $expect_warning ) {
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-cli-cron-warning])' ) );
+			if ( 'storage_needs_attention' === $status ) {
+				$manual_text = trim( (string) $xpath->evaluate( 'string(//div[contains(@class,"ran-booster-onboarding__storage-manual")])' ) );
+				self::assertStringContainsString( 'A server cron job that runs wp-cron.php directly with PHP will refuse a getenv() path when PHP has no document root', $manual_text );
+				self::assertStringContainsString( 'before any require, computed definition, or custom PHP', $manual_text );
+			}
 			return;
 		}
 
@@ -346,11 +351,13 @@ final class SettingsStorageViewTest extends TestCase {
 		);
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-popover-content]//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
 		$warning_text = trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-storage-cli-cron-warning"])' ) );
-		self::assertStringContainsString( 'WP-CLI and server cron jobs will refuse this storage path', $warning_text );
+		self::assertStringContainsString( 'Some server cron jobs will refuse this storage path', $warning_text );
 		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $warning_text );
-		self::assertStringContainsString( 'plain text', $warning_text );
 		self::assertStringContainsString( 'wp-config.php', $warning_text );
-		self::assertStringContainsString( 'above any require', $warning_text );
+		self::assertStringContainsString( 'wp-cron.php', $warning_text );
+		self::assertStringContainsString( 'plain text', $warning_text );
+		self::assertStringContainsString( 'before any require, computed definition, or custom PHP', $warning_text );
+		self::assertStringNotContainsString( 'WP-CLI', $warning_text );
 		self::assertStringNotContainsString( 'canary-cli-cron', $warning_text );
 
 		// Ensure no duplicate id attributes exist anywhere in the rendered card (including alongside the pre-deletion warning).

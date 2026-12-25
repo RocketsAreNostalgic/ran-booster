@@ -603,7 +603,19 @@ unset( $chapter );
 if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_secrets_dir ) ) {
 	define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $ran_booster_secrets_dir );
 }</code></pre>
-				<p><?php esc_html_e( 'A computed definition (such as getenv()) or one placed after a require works only in web requests with a server document root; WP-CLI and server cron jobs refuse it unless RAN_BOOSTER_ENCRYPTED_SECRETS_DIR is written as plain text in wp-config.php above any require.', 'ran-booster' ); ?></p>
+				<p>
+					<?php
+					echo wp_kses(
+						sprintf(
+							/* translators: 1: require keyword, 2: wp-cron.php filename. */
+							esc_html__( 'Booster accepts a path set this way, or after a %1$s, computed definition, or custom PHP, only when PHP knows the site’s document root. A server cron job that runs %2$s directly with PHP doesn’t, so it will refuse the path. If you use one, write the path as plain text before any %1$s, computed definition, or custom PHP instead.', 'ran-booster' ),
+							'<code>require</code>',
+							'<code>wp-cron.php</code>'
+						),
+						array( 'code' => array() )
+					);
+					?>
+				</p>
 				<p><?php esc_html_e( 'If credentials already exist, move or restore ran-booster-store.json, ran-booster-store.json.lock and the matching database key together. Do not create an empty secrets file or copy only the encrypted file. When a Booster-managed path is configured and either the file or database key is permanently unavailable, the protected Settings storage section can offer an explicit typed reset after Booster verifies the remaining filesystem material and private path; when no storage path constant is configured on a copied or staging site, Settings instead offers an explicit typed database-key reset (RESET DATABASE KEY) that removes only the database encryption key option without checking or changing any files on disk, discarding unrecoverable credentials and webhook secrets before fresh isolated storage can be initialized.', 'ran-booster' ); ?></p>
 				<h4><?php esc_html_e( 'Moving credentials between sites', 'ran-booster' ); ?></h4>
 				<p><?php esc_html_e( 'A plugin ZIP export or a database-only site migration cannot recreate the encrypted store. Transporter, described above, is the supported way to move selected repository credentials: it protects them inside the Transporter Blueprint ZIP, confirms repository identity and access on the target, and re-encrypts them with the target site’s key. Installing or connecting a package associates the imported credential with that package. Credential-only recovery for an already-managed package imports the credential under a new target-local ID but deliberately leaves the package’s saved credential selection unchanged; assign the recovered credential through the package settings if needed. Constants, webhook secrets and credentials already saved on the target are never exported. When Transporter is not the right fit, add credentials directly through the Git provider settings screens on the target site, or use the supported deployment constants instead.', 'ran-booster' ); ?></p>

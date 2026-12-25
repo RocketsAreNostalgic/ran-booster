@@ -781,7 +781,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	}
 
 	/** @return iterable<string, array{string}> */
-	public static function unknown_provenance_cli_cron_cases(): iterable {
+	public static function unknown_provenance_direct_php_cron_cases(): iterable {
 		yield 'getenv bridge' => array(
 			"<?php\n\$dir = getenv( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' );\nif ( is_string( \$dir ) && '' !== trim( \$dir ) ) {\n\tdefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', \$dir );\n}\n",
 		);
@@ -790,8 +790,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		);
 	}
 
-	#[DataProvider( 'unknown_provenance_cli_cron_cases' )]
-	public function test_unknown_provenance_definition_works_with_document_root_and_refuses_cli_or_cron_without_one( string $config_template ): void {
+	#[DataProvider( 'unknown_provenance_direct_php_cron_cases' )]
+	public function test_unknown_provenance_definition_works_with_document_root_and_refuses_direct_php_cron_without_one( string $config_template ): void {
 		$private = $this->root . '/unknown-provenance';
 		$this->make_dir( $private );
 		$this->write_file(
@@ -801,7 +801,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 		$provisioner = $this->provisioner( $private . '/ran-booster-store.json' );
 
-		// Browser request with DOCUMENT_ROOT accepts the path with unknown provenance.
+		// Processes with DOCUMENT_ROOT accept the path with unknown provenance.
 		$provisioner->document_root_missing = false;
 		self::assert_result(
 			$provisioner->status(),
@@ -809,16 +809,16 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			path_source: SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN
 		);
 
-		// WP-CLI or server cron without DOCUMENT_ROOT fails closed with automatic_context_unavailable.
+		// A direct-PHP server cron job without DOCUMENT_ROOT fails closed with automatic_context_unavailable.
 		$provisioner->document_root_missing = true;
-		$cli_status                         = $provisioner->status();
+		$cron_status                        = $provisioner->status();
 		self::assert_result(
-			$cli_status,
+			$cron_status,
 			SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
 			'configured_path_unsafe',
 			SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN
 		);
-		self::assertSame( 'automatic_context_unavailable', $cli_status->diagnostic_details()['rule_code'] ?? null );
+		self::assertSame( 'automatic_context_unavailable', $cron_status->diagnostic_details()['rule_code'] ?? null );
 	}
 
 	#[RunInSeparateProcess]

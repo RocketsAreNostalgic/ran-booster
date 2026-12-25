@@ -378,7 +378,7 @@ test('no Booster stylesheet uses invalid relative combinators inside :is() or :w
 test('legacy .ran-booster-validity-indicator class stays retired from 25-admin-primitives.css', () => {
 	assert.doesNotMatch(
 		primitives,
-		/\.ran-booster-validity-indicator\b/,
+		/\.ran-booster-validity-indicator/,
 		'Validity indicators must use the extracted .ran-wp-ui-validity-indicator styles rather than reintroducing .ran-booster-validity-indicator.'
 	);
 });

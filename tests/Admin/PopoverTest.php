@@ -63,8 +63,16 @@ final class PopoverTest extends TestCase {
 	public function test_migrated_views_keep_msgids_and_leave_decision_copy_visible(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$moved = array(
-			'settings-storage.php' => array(
+		$debug_capture_cases = array(
+			array(
+				'msgid'       => 'Booster events also go to PHP’s error log when %1$s and %2$s are enabled. The capture holds Booster events only, not PHP errors.',
+				'rendered'    => 'Booster events also go to PHP’s error log when WP_DEBUG and WP_DEBUG_LOG are enabled. The capture holds Booster events only, not PHP errors.',
+				'translation' => 'Translated log popover for %1$s and %2$s.',
+				'expected'    => 'Translated log popover for WP_DEBUG and WP_DEBUG_LOG.',
+			),
+		);
+		$moved               = array(
+			'settings-storage.php'         => array(
 				'render' => fn (): string => $this->render_storage_view(
 					array(
 						'status'        => 'setup_available',
@@ -88,7 +96,7 @@ final class PopoverTest extends TestCase {
 					),
 				),
 			),
-			'settings-general.php' => array(
+			'settings-general.php'         => array(
 				'render' => fn (): string => $this->render_general_numeric_view( 10 * 1048576 ),
 				'cases'  => array(
 					array(
@@ -99,18 +107,15 @@ final class PopoverTest extends TestCase {
 					),
 				),
 			),
-			'debug-capture.php'    => array(
-				'render' => fn (): string => $this->render_debug_capture_view(),
-				'cases'  => array(
-					array(
-						'msgid'       => 'Booster events also go to PHP’s error log when %1$s and %2$s are enabled. The capture holds Booster events only, not PHP errors.',
-						'rendered'    => 'Booster events also go to PHP’s error log when WP_DEBUG and WP_DEBUG_LOG are enabled. The capture holds Booster events only, not PHP errors.',
-						'translation' => 'Translated log popover for %1$s and %2$s.',
-						'expected'    => 'Translated log popover for WP_DEBUG and WP_DEBUG_LOG.',
-					),
-				),
+			'debug-capture.php (inactive)' => array(
+				'render' => fn (): string => $this->render_debug_capture_view( 'inactive' ),
+				'cases'  => $debug_capture_cases,
 			),
-			'portability.php'      => array(
+			'debug-capture.php (retained)' => array(
+				'render' => fn (): string => $this->render_debug_capture_view( 'retained' ),
+				'cases'  => $debug_capture_cases,
+			),
+			'portability.php'              => array(
 				'render' => fn (): string => $this->render_portability_view(),
 				'cases'  => array(
 					array(
@@ -121,13 +126,16 @@ final class PopoverTest extends TestCase {
 			),
 		);
 
+		$count_occurrences = static fn ( array $texts, string $needle ): int => array_sum(
+			array_map( static fn ( string $text ): int => substr_count( $text, $needle ), $texts )
+		);
+
 		foreach ( $moved as $view => $spec ) {
 			[ $popovers, $outside ] = $this->partition_popover_text( $spec['render']() );
 			$translations           = array();
 			foreach ( $spec['cases'] as $case ) {
 				$rendered = $case['rendered'] ?? $case['msgid'];
-				$matches  = array_filter( $popovers, static fn ( string $text ): bool => str_contains( $text, $rendered ) );
-				self::assertCount( 1, $matches, $view . ' renders moved copy once inside a popover: ' . $case['msgid'] );
+				self::assertSame( 1, $count_occurrences( $popovers, $rendered ), $view . ' renders moved copy once inside a popover: ' . $case['msgid'] );
 				self::assertStringNotContainsString( $rendered, $outside, $view . ' does not duplicate moved copy outside popover: ' . $case['msgid'] );
 				$translations[ $case['msgid'] ] = $case['translation'];
 			}
@@ -141,8 +149,7 @@ final class PopoverTest extends TestCase {
 
 			foreach ( $spec['cases'] as $case ) {
 				$expected = $case['expected'] ?? $case['translation'];
-				$matches  = array_filter( $translated_popovers, static fn ( string $text ): bool => str_contains( $text, $expected ) );
-				self::assertCount( 1, $matches, $view . ' translates moved msgid via ran-booster domain: ' . $case['msgid'] );
+				self::assertSame( 1, $count_occurrences( $translated_popovers, $expected ), $view . ' translates moved msgid via ran-booster domain: ' . $case['msgid'] );
 				self::assertStringNotContainsString( $expected, $translated_outside, $view . ' keeps translated moved copy inside popover: ' . $case['msgid'] );
 			}
 		}
@@ -199,8 +206,15 @@ final class PopoverTest extends TestCase {
 					'The report is not transmitted or logged;',
 				),
 			),
-			'debug-capture.php'                  => array(
-				'html'    => $this->render_debug_capture_view(),
+			'debug-capture.php (inactive)'       => array(
+				'html'    => $this->render_debug_capture_view( 'inactive' ),
+				'strings' => array(
+					'Starting a new capture replaces any retained capture.',
+					'Turn off debugging when done. Review the log privately before sharing it.',
+				),
+			),
+			'debug-capture.php (retained)'       => array(
+				'html'    => $this->render_debug_capture_view( 'retained' ),
 				'strings' => array(
 					'Starting a new capture replaces any retained capture.',
 					'Turn off debugging when done. Review the log privately before sharing it.',
@@ -336,8 +350,8 @@ final class PopoverTest extends TestCase {
 		return (string) ob_get_clean();
 	}
 
-	private function render_debug_capture_view(): string {
-		$debug_capture = array( 'state' => 'inactive' );
+	private function render_debug_capture_view( string $state = 'inactive' ): string {
+		$debug_capture = array( 'state' => $state );
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/debug-capture.php';

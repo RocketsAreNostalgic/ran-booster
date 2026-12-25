@@ -531,20 +531,28 @@ final class PortabilityMigrationHooksTest extends TestCase {
 	}
 
 	public function test_modes_beginning_with_a_segment_of_cores_own_ids_are_reserved(): void {
-		[ $portability_html ] = $this->render( array() );
-		$review_html          = $this->render_review_fixture();
+		$portability_html = $this->render_portability_id_fixture();
 
+		$ids      = array();
 		$segments = array();
-		foreach ( array( $portability_html, $review_html ) as $rendered_html ) {
-			$id_nodes = $this->xpath( $rendered_html )->query( '//*[@id]' );
-			self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
-			foreach ( $id_nodes as $node ) {
-				self::assertInstanceOf( \DOMElement::class, $node );
-				$id = $node->getAttribute( 'id' );
-				if ( str_starts_with( $id, 'ran-booster-portability-' ) ) {
-					$segments[] = explode( '-', substr( $id, strlen( 'ran-booster-portability-' ) ) )[0];
-				}
+		$id_nodes = $this->xpath( $portability_html )->query( '//*[@id]' );
+		self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
+		foreach ( $id_nodes as $node ) {
+			self::assertInstanceOf( \DOMElement::class, $node );
+			$id = $node->getAttribute( 'id' );
+			if ( str_starts_with( $id, 'ran-booster-portability-' ) ) {
+				$ids[]      = $id;
+				$segments[] = explode( '-', substr( $id, strlen( 'ran-booster-portability-' ) ) )[0];
 			}
+		}
+		foreach ( array(
+			'ran-booster-portability-export-credential-0-0',
+			'ran-booster-portability-export-package-0',
+			'ran-booster-portability-import-apply-file',
+			'ran-booster-portability-import-apply-password',
+			'ran-booster-portability-credential-lookup-storage-1',
+		) as $conditional_id ) {
+			self::assertContains( $conditional_id, $ids );
 		}
 		$segments = array_values( array_unique( $segments ) );
 		sort( $segments );
@@ -567,6 +575,43 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		}
 	}
 
+	private function render_portability_id_fixture(): string {
+		$portability_native_review_html             = $this->render_review_fixture();
+		$portability_export_rows                    = array(
+			array(
+				'type'       => 'plugin',
+				'identifier' => 'example/example.php',
+				'name'       => 'Example Plugin',
+			),
+		);
+		$portability_export_unavailable             = false;
+		$portability_export_credential_groups       = array(
+			array(
+				'code'        => 'gh',
+				'label'       => 'GitHub',
+				'credentials' => array(
+					array(
+						'id'        => 'cred-1',
+						'label'     => 'Deployment token',
+						'available' => true,
+					),
+					array(
+						'id'        => 'cred-2',
+						'label'     => 'Config token',
+						'available' => false,
+						'reason'    => 'configuration',
+					),
+				),
+			),
+		);
+		$portability_export_credentials_unavailable = false;
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability.php';
+
+		return (string) ob_get_clean();
+	}
+
 	private function render_review_fixture(): string {
 		$choice                      = array(
 			array(
@@ -586,13 +631,14 @@ final class PortabilityMigrationHooksTest extends TestCase {
 				'target_choices'    => $choice,
 			),
 			array(
-				'ordinal'           => 1,
-				'role'              => 'lookup',
-				'provider'          => 'gh',
-				'provider_label'    => 'GitHub',
-				'label'             => 'Public lookup token',
-				'decision_required' => true,
-				'target_choices'    => $choice,
+				'ordinal'            => 1,
+				'role'               => 'lookup',
+				'provider'           => 'gh',
+				'provider_label'     => 'GitHub',
+				'label'              => 'Public lookup token',
+				'decision_required'  => true,
+				'import_unavailable' => true,
+				'target_choices'     => $choice,
 			),
 		);
 		$portability_review_rows     = array(

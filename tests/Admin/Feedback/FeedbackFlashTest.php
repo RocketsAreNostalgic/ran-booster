@@ -433,6 +433,27 @@ final class FeedbackFlashTest extends TestCase {
 		);
 		FeedbackFlash::enqueue( 'release_check_current' );
 
+		$flash_reads                                    = 0;
+		$GLOBALS['ran_booster_feedback_test']['frozen'] = array(
+			1 => /** @extends \ArrayObject<string, mixed> */ new class( self::KEY, $flash_reads ) extends \ArrayObject {
+				public function __construct(
+					private readonly string $target_key,
+					private int &$reads
+				) {
+					parent::__construct();
+				}
+
+				// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayObject requires this exact interface method name.
+				public function offsetExists( mixed $key ): bool {
+					if ( $this->target_key === $key ) {
+						++$this->reads;
+					}
+
+					return false;
+				}
+			},
+		);
+
 		$view           = 'notices';
 		$messages       = array();
 		$tabs           = array();
@@ -453,6 +474,7 @@ final class FeedbackFlashTest extends TestCase {
 			ob_end_clean();
 		}
 
+		self::assertSame( 1, $flash_reads );
 		self::assertSame( 1, substr_count( $html, 'Queued shell notice.' ) );
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-feedback' ) );
 		self::assertSame( 1, substr_count( $html, 'data-feedback-key="release_check_current"' ) );
@@ -462,6 +484,7 @@ final class FeedbackFlashTest extends TestCase {
 		self::assertIsInt( $flash_pos );
 		self::assertGreaterThan( $notice_pos, $flash_pos );
 		self::assertSame( '', $this->render() );
+		self::assertSame( 2, $flash_reads );
 
 		$root    = dirname( __DIR__, 3 );
 		$callers = array();

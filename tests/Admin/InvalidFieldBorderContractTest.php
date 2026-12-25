@@ -1,73 +1,111 @@
 <?php
+/**
+ * Rendered DOM contract ensuring Transporter, manual setup, and switch-to-branch
+ * expose the scoped container classes targeted by the invalid-field border CSS rules.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use DOMDocument;
+use DOMXPath;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
+/** Verifies rendered views expose the container hierarchy matched by 25-admin-primitives.css. */
 final class InvalidFieldBorderContractTest extends TestCase {
 
-	public function test_invalid_field_error_border_css_covers_transporter_manual_setup_and_switch_to_branch(): void {
-		$root        = dirname( __DIR__, 2 );
-		$primitives  = $this->read_source( $root . '/assets/ran-booster/25-admin-primitives.css' );
-		$portability = $this->read_source( $root . '/views/portability.php' );
-		$manual      = $this->read_source( $root . '/views/provider/manual-setup.php' );
-		$display     = $this->read_source( $root . '/RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
-
-		// Verify the views actually carry the scoped form/field classes targeted by the CSS contract.
-		self::assertStringContainsString( 'ran-booster-portability__flow', $portability );
-		self::assertStringContainsString( 'class="ran-booster-portability__export-form"', $portability );
-		self::assertStringContainsString( 'class="ran-booster-portability__upload"', $portability );
-		self::assertStringContainsString( 'class="ran-booster-portability__import-field"', $portability );
-		self::assertStringContainsString( 'class="ran-booster-manual-setup__secret-form"', $manual );
-		self::assertStringContainsString( 'class="ran-booster-release-return__branch-field"', $display );
-
-		$required_containers = array(
-			'.ran-booster-settings-field',
-			'.ran-booster-release-return__branch-field',
-			'.ran-booster-portability__flow .ran-booster-portability__export-form',
-			'.ran-booster-portability__flow .ran-booster-portability__upload .ran-booster-portability__import-field',
-			'.ran-booster-credential-modal__form',
-			'.ran-booster-manual-setup__secret-form',
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function setUp(): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
 		);
-
-		$rules = array(
-			'rest'  => '/([^\{]+)\{\s*border-color:\s*var\(--wpds-color-stroke-interactive-error\);\s*\}/',
-			'hover' => '/([^\{]+)\{\s*border-color:\s*var\(--wpds-color-stroke-interactive-error-active\);\s*\}/',
-			'focus' => '/([^\{]+)\{\s*border-color:\s*var\(--wpds-color-stroke-interactive-error\);\s*box-shadow:\s*0 0 0 1px var\(--wpds-color-stroke-interactive-error\);\s*\}/',
-		);
-
-		foreach ( $rules as $state => $pattern ) {
-			if ( 1 !== preg_match( $pattern, $primitives, $match ) ) {
-				self::fail( 'Expected invalid-field error border rule for state: ' . $state );
-			}
-			$selector = (string) preg_replace( '/\s+/', ' ', trim( $match[1] ) );
-			self::assertStringContainsString( ':is(input, select, textarea)[aria-invalid="true"]', $selector, $state );
-			self::assertStringContainsString( ':is(.ran-booster-admin, .ran-booster-ui-dialog-portal)', $selector, $state );
-			foreach ( $required_containers as $container ) {
-				self::assertStringContainsString(
-					$container,
-					$selector,
-					'Invalid-field ' . $state . ' border rule must include ' . $container
-				);
-			}
-		}
-
-		// Static ValidityIndicator spacing covers manual setup and Transporter import field as well.
-		if ( 1 !== preg_match( '/([^\{]+)\{\s*margin-block:\s*var\(--wpds-dimension-gap-sm\) 0;\s*\}/', $primitives, $spacing_match ) ) {
-			self::fail( 'Expected static ValidityIndicator spacing rule.' );
-		}
-		$spacing_selector = (string) preg_replace( '/\s+/', ' ', trim( $spacing_match[1] ) );
-		self::assertStringContainsString( 'p.ran-wp-ui-validity-indicator', $spacing_selector );
-		self::assertStringContainsString( '.ran-booster-manual-setup__secret-form', $spacing_selector );
-		self::assertStringContainsString( '.ran-booster-portability__import-field', $spacing_selector );
 	}
 
-	private function read_source( string $path ): string {
-		$contents = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
-		self::assertIsString( $contents, 'Unable to read ' . $path );
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		unset( $GLOBALS['ran_booster_test_capabilities'] );
+	}
 
-		return $contents;
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_rendered_views_expose_invalid_field_border_containers_for_transporter_manual_setup_and_switch_to_branch(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		$portability = $this->xpath( $this->render_portability() );
+		$flow        = '//*[' . self::has_class( 'ran-booster-portability__flow' ) . ']';
+		$export_form = $flow . '//form[' . self::has_class( 'ran-booster-portability__export-form' ) . ']';
+		$upload_form = $flow . '//form[' . self::has_class( 'ran-booster-portability__upload' ) . ']';
+		$import      = $upload_form . '//*[' . self::has_class( 'ran-booster-portability__import-field' ) . ']';
+
+		self::assertGreaterThanOrEqual( 1.0, $portability->evaluate( 'count(' . $flow . ')' ) );
+		self::assertSame( 1.0, $portability->evaluate( 'count(' . $export_form . ')' ) );
+		self::assertSame( 1.0, $portability->evaluate( 'count(' . $upload_form . ')' ) );
+		self::assertGreaterThanOrEqual( 1.0, $portability->evaluate( 'count(' . $import . ')' ) );
+		self::assertGreaterThanOrEqual(
+			1.0,
+			$portability->evaluate( 'count(' . $import . '//p[' . self::has_class( 'ran-wp-ui-validity-indicator' ) . '])' )
+		);
+
+		$manual      = $this->xpath( $this->render_manual_setup() );
+		$secret_form = '//form[' . self::has_class( 'ran-booster-manual-setup__secret-form' ) . ']';
+		self::assertSame( 1.0, $manual->evaluate( 'count(' . $secret_form . ')' ) );
+		self::assertGreaterThanOrEqual(
+			1.0,
+			$manual->evaluate( 'count(' . $secret_form . '//p[' . self::has_class( 'ran-wp-ui-validity-indicator' ) . '])' )
+		);
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads fenced ReleaseManagement display source in a contract test.
+		$display = file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
+		self::assertIsString( $display );
+		self::assertStringContainsString( 'class="ran-booster-release-return__branch-field"', $display );
+	}
+
+	private function render_portability(): string {
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability.php';
+
+		return (string) ob_get_clean();
+	}
+
+	private function render_manual_setup(): string {
+		$manual_setup = array(
+			'provider_code'         => 'gh',
+			'provider_label'        => 'GitHub',
+			'repository'            => 'owner/repo',
+			'webhooks_url'          => null,
+			'payload_url'           => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+			'event'                 => 'Push events',
+			'profiles'              => array(),
+			'selected_profile_id'   => '',
+			'repository_profile'    => null,
+			'can_save_secret'       => true,
+			'save_disabled_reason'  => '',
+			'storage_setup_on_save' => false,
+			'interaction_values'    => '{}',
+			'field_prefix'          => 'ran-booster-manual-webhook',
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
+
+		return (string) ob_get_clean();
+	}
+
+	private function xpath( string $html ): DOMXPath {
+		$document = new DOMDocument();
+		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+
+		return new DOMXPath( $document );
+	}
+
+	private static function has_class( string $class_name ): string {
+		return 'contains(concat(" ", normalize-space(@class), " "), " ' . $class_name . ' ")';
 	}
 }

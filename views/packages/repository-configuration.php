@@ -8,11 +8,11 @@
  * @var list<array<string, mixed>> $provider_options
  * @var array<string, mixed> $selected_provider_option
  * @var string|null $package_source_mode
- * @var array{choices: list<array{identifier: string, name: string, eligible: bool, reason: string, provider: string, repository: string, suggest_provider: string, suggest_repository: string, working_copy: string}>, managed: list<array{provider: string, repository_id: string, repository: string, subdirectory: string, name: string, url: string}>}|null $connect_data
+ * @var array{choices: list<array{identifier: string, name: string, eligible: bool, reason: string, provider: string, repository: string, suggest_provider: string, suggest_repository: string, working_copy: string, wordpress_org?: bool}>, managed: list<array{provider: string, repository_id: string, repository: string, subdirectory: string, name: string, url: string}>}|null $connect_data
  * @var string|null $connect_type_label
  * @var string|null $connect_docs_url
  * @var string|null $selected_connect
- * @var array{identifier: string, name: string, eligible: bool, reason: string, provider: string, repository: string, suggest_provider: string, suggest_repository: string, working_copy: string}|null $selected_connect_choice
+ * @var array{identifier: string, name: string, eligible: bool, reason: string, provider: string, repository: string, suggest_provider: string, suggest_repository: string, working_copy: string, wordpress_org?: bool}|null $selected_connect_choice
  * @var string|null $connect_working_copy
  */
 
@@ -50,9 +50,11 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 					$selected_connect_choice = isset( $selected_connect_choice ) && is_array( $selected_connect_choice ) ? $selected_connect_choice : null;
 					$connect_working_copy    = isset( $connect_working_copy ) && is_string( $connect_working_copy ) ? $connect_working_copy : '';
 					$connect_reasons         = array(
-						'managed'     => __( 'already managed', 'ran-booster' ),
-						'booster'     => __( 'Booster itself', 'ran-booster' ),
-						'single_file' => __( 'single file', 'ran-booster' ),
+						'managed'          => __( 'already managed', 'ran-booster' ),
+						'booster'          => __( 'Booster itself', 'ran-booster' ),
+						'single_file'      => __( 'single file', 'ran-booster' ),
+						'wordpress_org'    => __( 'Updated by WordPress.org', 'ran-booster' ),
+						'external_updater' => __( 'Gets updates another way', 'ran-booster' ),
 					);
 					$connectable             = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => $choice['eligible'] ) );
 					$not_connectable         = array_values( array_filter( $connect_data['choices'], static fn ( array $choice ): bool => ! $choice['eligible'] ) );
@@ -65,7 +67,7 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 								<optgroup label="<?php esc_attr_e( 'Can be connected', 'ran-booster' ); ?>">
 									<?php foreach ( $connectable as $connect_choice ) { ?>
 										<?php $escaped_connect_identifier = htmlspecialchars( $connect_choice['identifier'], ENT_QUOTES, 'UTF-8', true ); ?>
-										<option value="<?php echo $escaped_connect_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?>" data-provider="<?php echo esc_attr( $connect_choice['provider'] ); ?>" data-repository="<?php echo esc_attr( $connect_choice['repository'] ); ?>" data-suggest-provider="<?php echo esc_attr( $connect_choice['suggest_provider'] ); ?>" data-suggest-repository="<?php echo esc_attr( $connect_choice['suggest_repository'] ); ?>" data-working-copy="<?php echo esc_attr( $connect_choice['working_copy'] ); ?>" <?php selected( $selected_connect, $connect_choice['identifier'] ); ?>><?php echo esc_html( $connect_choice['name'] ); ?></option>
+										<option value="<?php echo $escaped_connect_identifier; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Double-encoded with htmlspecialchars() so literal entity-like plugin filenames such as a&amp;b.php cannot alias to a&b.php. ?>" data-provider="<?php echo esc_attr( $connect_choice['provider'] ); ?>" data-repository="<?php echo esc_attr( $connect_choice['repository'] ); ?>" data-suggest-provider="<?php echo esc_attr( $connect_choice['suggest_provider'] ); ?>" data-suggest-repository="<?php echo esc_attr( $connect_choice['suggest_repository'] ); ?>" data-working-copy="<?php echo esc_attr( $connect_choice['working_copy'] ); ?>" data-wordpress-org="<?php echo ! empty( $connect_choice['wordpress_org'] ) ? '1' : ''; ?>" <?php selected( $selected_connect, $connect_choice['identifier'] ); ?>><?php echo esc_html( $connect_choice['name'] ); ?></option>
 									<?php } ?>
 								</optgroup>
 							<?php } ?>
@@ -106,6 +108,28 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 								),
 							)
 						);
+						$connect_wordpress_org = is_array( $selected_connect_choice ) && ! empty( $selected_connect_choice['wordpress_org'] );
+						$connect_wporg_base    = 'theme' === $connect_type_label
+							? __( 'Connect this theme on Branch. Releases can’t connect a WordPress.org theme. WordPress.org updates pause while Booster manages it. If you stop managing it or deactivate Booster, Booster stops pausing them — if the installed package is still eligible on WordPress.org, updates can return and replace the branch copy.', 'ran-booster' )
+							: __( 'Connect this plugin on Branch. Releases can’t connect a WordPress.org plugin. WordPress.org updates pause while Booster manages it. If you stop managing it or deactivate Booster, Booster stops pausing them — if the installed package is still eligible on WordPress.org, updates can return and replace the branch copy.', 'ran-booster' );
+						$connect_wporg_exec    = 'theme' === $connect_type_label
+							? __( 'If the theme is active, replacing its files runs the branch code immediately.', 'ran-booster' )
+							: __( 'If the plugin is active, replacing its files runs the branch code immediately.', 'ran-booster' );
+						$connect_wporg_link    = '' !== $connect_docs_url ? ' <a href="' . esc_url( $connect_docs_url ) . '">' . esc_html__( 'Learn more about connecting packages.', 'ran-booster' ) . '</a>' : '';
+						\RAN\Admin\Component\AdminNotice::print(
+							'warning',
+							'<p><span data-ran-booster-connect-wordpress-org-base>' . esc_html( $connect_wporg_base ) . '</span><span data-ran-booster-connect-wordpress-org-exec' . ( '' !== $connect_working_copy ? ' hidden' : '' ) . '> ' . esc_html( $connect_wporg_exec ) . '</span>' . $connect_wporg_link . '</p>',
+							array(
+								'id'         => 'ran-booster-connect-wordpress-org',
+								'attributes' => array(
+									'data-ran-booster-connect-wordpress-org-notice' => true,
+									'hidden' => ! $connect_wordpress_org,
+								),
+							)
+						);
+						if ( ! $connect_wordpress_org && array() !== array_filter( $connectable, static fn ( array $choice ): bool => ! empty( $choice['wordpress_org'] ) ) ) {
+							echo '<noscript>' . \RAN\Admin\Component\AdminNotice::markup( 'warning', '<p>' . esc_html( $connect_wporg_base ) . ' ' . esc_html( $connect_wporg_exec ) . $connect_wporg_link . '</p>', array( 'attributes' => array( 'data-ran-booster-connect-wordpress-org-no-js-notice' => true ) ) ) . '</noscript>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- AdminNotice::markup() escapes wrapper and all inner parts are escaped above.
+						}
 						?>
 					</div>
 				<?php } ?>

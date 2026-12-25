@@ -277,3 +277,90 @@ test('postHtmxFragment parses via DOMParser, checks markers, and strips script n
 	);
 	assert.equal(rejected.root, null);
 });
+
+test('initConnectSelect toggles WordPress.org warning and exec copy on change without page-load announcements or option mutation', () => {
+	const spoken = [];
+	const initConnectSelect = loadFunction('initConnectSelect', {
+		connectMode,
+		connectLookupMatch,
+		__: (t) => t,
+		_x: (t) => t,
+		sprintf: (f, ...a) =>
+			f.replace(/%(?:\d+\$)?s/g, () => String(a.shift() ?? '')),
+		Event,
+		window: { ranBoosterAnnounce: (...args) => spoken.push(args) },
+	});
+	const opt = (value, textContent, a = {}) => ({
+		value,
+		textContent,
+		disabled: false,
+		getAttribute: (k) => a[k] ?? '',
+	});
+	const none = opt('', 'None');
+	const wporg = opt('akismet/akismet.php', 'Akismet', {
+		'data-wordpress-org': '1',
+	});
+	const regular = opt('custom/custom.php', 'Custom');
+	const wporgWc = opt('akismet-wc/akismet.php', 'Akismet WC', {
+		'data-working-copy': '.git',
+		'data-wordpress-org': '1',
+	});
+	let onChange;
+	const select = {
+		value: wporg.value,
+		selectedOptions: [wporg],
+		querySelectorAll: () => [none, wporg, regular, wporgWc],
+		addEventListener: (e, h) => e === 'change' && (onChange = h),
+	};
+	const exec = { hidden: true, textContent: ' Exec.' };
+	const working = { hidden: true };
+	const notice = {
+		hidden: true,
+		textContent: 'Base. Exec.',
+		querySelector: (s) =>
+			s.includes('exec') ? exec : { textContent: 'Base.' },
+	};
+	const els = {
+		'[data-ran-booster-connect-select]': select,
+		'[data-ran-booster-connect]': {
+			getAttribute: (k) => (k.endsWith('type') ? 'plugin' : '[]'),
+		},
+		'[data-ran-booster-connect-wordpress-org-notice]': notice,
+		'[data-ran-booster-connect-working-copy-notice]': working,
+		'[data-ran-booster-connect-working-copy-text]': { textContent: '' },
+	};
+	const form = {
+		ownerDocument: {},
+		querySelector: (s) => els[s] ?? null,
+		querySelectorAll: () => [],
+		addEventListener: () => {},
+		getAttribute: () => null,
+		removeAttribute: () => {},
+	};
+
+	const state = (o) => [
+		notice.hidden,
+		exec.hidden,
+		working.hidden,
+		o.textContent,
+		spoken.length,
+	];
+	const pick = (o) => {
+		select.value = o.value;
+		select.selectedOptions = [o];
+		onChange();
+	};
+	initConnectSelect(form, new AbortController().signal, { lookup: () => {} });
+	assert.deepEqual(state(wporg), [false, false, true, 'Akismet', 0]);
+	pick(regular);
+	assert.deepEqual(state(regular), [true, true, true, 'Custom', 0]);
+	pick(wporg);
+	assert.deepEqual(state(wporg), [false, false, true, 'Akismet', 1]);
+	assert.deepEqual(spoken[0].slice(0, 2), ['Base. Exec.', 'polite']);
+	pick(regular);
+	pick(wporgWc);
+	assert.deepEqual(state(wporgWc), [false, true, false, 'Akismet WC', 2]);
+	assert.equal(spoken[1][0], 'Base.');
+	pick(none);
+	assert.deepEqual(state(none), [true, true, true, 'None', 2]);
+});

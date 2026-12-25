@@ -1623,6 +1623,12 @@
 		const workingText = form.querySelector(
 			'[data-ran-booster-connect-working-copy-text]'
 		);
+		const wpOrgNotice = form.querySelector(
+			'[data-ran-booster-connect-wordpress-org-notice]'
+		);
+		const wpOrgExec = wpOrgNotice?.querySelector?.(
+			'[data-ran-booster-connect-wordpress-org-exec]'
+		);
 		const confirm = form.querySelector(
 			'[data-ran-booster-connect-confirm]'
 		);
@@ -2134,6 +2140,30 @@
 						),
 						type,
 						option.getAttribute('data-working-copy')
+					);
+				}
+			}
+			if (wpOrgNotice) {
+				const show =
+					mode !== '' &&
+					option?.getAttribute?.('data-wordpress-org') === '1';
+				const showExec = show && mode !== 'working';
+				const wasHidden = wpOrgNotice.hidden;
+				wpOrgNotice.hidden = !show;
+				if (wpOrgExec) {
+					wpOrgExec.hidden = !showExec;
+				}
+				if (fromUser && wasHidden && show) {
+					const base =
+						wpOrgNotice.querySelector?.(
+							'[data-ran-booster-connect-wordpress-org-base]'
+						)?.textContent || wpOrgNotice.textContent;
+					window?.ranBoosterAnnounce?.(
+						showExec && wpOrgExec
+							? base + wpOrgExec.textContent
+							: base,
+						'polite',
+						wpOrgNotice
 					);
 				}
 			}

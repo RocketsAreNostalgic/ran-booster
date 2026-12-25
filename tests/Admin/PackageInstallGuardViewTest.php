@@ -73,6 +73,66 @@ final class PackageInstallGuardViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-connect"', $allowed );
 	}
 
+	/** @return array<string, array{'plugin'|'theme', string, string, string}> */
+	public static function wporg_connect_view_provider(): array {
+		return array(
+			'plugin' => array( 'plugin', 'akismet/akismet.php', 'akismet-wc/akismet.php', 'Akismet' ),
+			'theme'  => array( 'theme', 'twentytwentyfive', 'twentytwentyfive-wc', 'Twenty Twenty-Five' ),
+		);
+	}
+
+	#[DataProvider( 'wporg_connect_view_provider' )]
+	public function test_wordpress_org_connect_renders_clean_option_text_warnings_no_js_fallback_and_reasons( string $type, string $id, string $wc_id, string $name ): void {
+		$package_view              = 'theme' === $type ? PackagePagePresenter::theme() : PackagePagePresenter::plugin();
+		$package_provider_settings = $this->provider_settings();
+		$explicit_provider         = false;
+		$open_repository_picker    = false;
+		$base_choice               = self::json_row( '{"eligible":true,"reason":"","provider":"","repository":"","suggest_provider":"","suggest_repository":"","working_copy":"","wordpress_org":false}' );
+		$connect_choices           = array_combine(
+			array( 'choices', 'managed' ),
+			array(
+				array(
+					array_replace( $base_choice, array_combine( array( 'identifier', 'name', 'wordpress_org' ), array( $id, $name, true ) ) ),
+					array_replace( $base_choice, array_combine( array( 'identifier', 'name', 'working_copy', 'wordpress_org' ), array( $wc_id, $name . ' WC', '.git', true ) ) ),
+					array_replace( $base_choice, array_combine( array( 'identifier', 'name', 'eligible', 'reason' ), array( 'paused-wporg', 'Paused Directory Package', false, 'wordpress_org' ) ) ),
+					array_replace( $base_choice, array_combine( array( 'identifier', 'name', 'eligible', 'reason' ), array( 'rival-pkg', 'Rival Updater Package', false, 'external_updater' ) ) ),
+				),
+				array(),
+			)
+		);
+		$expected_base             = 'theme' === $type
+			? 'Connect this theme on Branch. Releases can’t connect a WordPress.org theme. WordPress.org updates pause while Booster manages it. If you stop managing it or deactivate Booster, Booster stops pausing them — if the installed package is still eligible on WordPress.org, updates can return and replace the branch copy.'
+			: 'Connect this plugin on Branch. Releases can’t connect a WordPress.org plugin. WordPress.org updates pause while Booster manages it. If you stop managing it or deactivate Booster, Booster stops pausing them — if the installed package is still eligible on WordPress.org, updates can return and replace the branch copy.';
+		$expected_exec             = 'theme' === $type ? 'If the theme is active, replacing its files runs the branch code immediately.' : 'If the plugin is active, replacing its files runs the branch code immediately.';
+
+		// 1. Initial render: clean <option> text, hidden dynamic warning, visible <noscript> fallback, explicit disabled reasons.
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$initial = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<option value="' . preg_quote( $id, '/' ) . '"[^>]* data-wordpress-org="1"[^>]*>' . preg_quote( $name, '/' ) . '<\/option>/', $initial );
+		self::assertMatchesRegularExpression( '/id="ran-booster-connect-wordpress-org"[^>]*data-ran-booster-connect-wordpress-org-notice[^>]*hidden/', $initial );
+		self::assertStringContainsString( $expected_base, $initial );
+		self::assertStringContainsString( $expected_exec, $initial );
+		self::assertStringContainsString( 'tab=documentation#ran-booster-connecting-packages">Learn more about connecting packages.</a>', $initial );
+		self::assertStringContainsString( '<noscript>', $initial );
+		self::assertStringContainsString( 'data-ran-booster-connect-wordpress-org-no-js-notice', $initial );
+		self::assertStringNotContainsString( 'role="alert"', substr( $initial, (int) strpos( $initial, 'id="ran-booster-connect-wordpress-org"' ), 300 ) );
+		self::assertStringContainsString( '<option value="" disabled>Paused Directory Package (Updated by WordPress.org)</option>', $initial );
+		self::assertStringContainsString( '<option value="" disabled>Rival Updater Package (Gets updates another way)</option>', $initial );
+
+		// 2. No-JS retry: normal WP.org shows dynamic warning + exec sentence; working copy hides exec sentence; both omit <noscript> duplicate.
+		foreach ( array( array( $id, $name, false ), array( $wc_id, $name . ' WC', true ) ) as [ $selected_id, $selected_name, $exec_hidden ] ) {
+			$_POST = array( 'ran_booster' => array_combine( array( 'action', 'connect', 'provider', 'repository' ), array( $package_view->get_action( 'install' ), $selected_id, 'gh', 'owner/repo' ) ) );
+			ob_start();
+			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+			$retry = (string) ob_get_clean();
+			self::assertMatchesRegularExpression( '/<option value="' . preg_quote( $selected_id, '/' ) . '"[^>]* data-wordpress-org="1"[^>]* selected="selected">' . preg_quote( $selected_name, '/' ) . '<\/option>/', $retry );
+			self::assertMatchesRegularExpression( '/id="ran-booster-connect-wordpress-org"(?![^>]*\bhidden\b)[^>]*data-ran-booster-connect-wordpress-org-notice/', $retry );
+			self::assertSame( $exec_hidden, preg_match( '/<span data-ran-booster-connect-wordpress-org-exec hidden>/', $retry ) === 1 );
+			self::assertStringNotContainsString( 'data-ran-booster-connect-wordpress-org-no-js-notice', $retry );
+		}
+	}
+
 	public function test_third_party_provider_trust_notice_renders_visibly_hidden_when_mixed_and_omitted_on_edit(): void {
 		$third_party = self::provider_choice(
 			array(

@@ -1298,7 +1298,7 @@ final class PackageAdminController {
 		}
 		unset( $request['connect'], $request['connect_older_commit'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
 		$facts   = PackageConnectionEligibility::connect_facts( $type, $identifier );
-		$named   = null !== $facts ? $this->connection( $type, $identifier, $facts ) : null;
+		$named   = null !== $facts ? $this->connection( $type, $identifier, $facts, true ) : null;
 		$refusal = null;
 		if ( null === $facts || null === $named ) {
 			$refusal = 'plugin' === $type
@@ -1337,7 +1337,7 @@ final class PackageAdminController {
 				return false;
 			}
 			$facts = PackageConnectionEligibility::connect_facts( $type, $identifier, true );
-			$named = null !== $facts ? $this->connection( $type, $identifier, $facts ) : null;
+			$named = null !== $facts ? $this->connection( $type, $identifier, $facts, true ) : null;
 
 			return null !== $named
 				&& $this->names_requested_repository(
@@ -1352,20 +1352,29 @@ final class PackageAdminController {
 
 	/**
 	 * @param array{update_uri: string, version: ?string, working_copy: bool} $facts
-	 * @return array{provider: string, repository: string}|null
+	 * @return array{provider: string, repository: string, wordpress_org: bool}|null
 	 */
-	private function connection( string $type, string $identifier, array $facts ): ?array {
+	private function connection( string $type, string $identifier, array $facts, bool $fresh = false ): ?array {
 		$providers = null === $this->providers ? array() : array_values( $this->providers->metadata() );
+		$transient = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		if ( $fresh && function_exists( 'wp_cache_delete' ) && ! ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) ) {
+			$multisite = function_exists( 'is_multisite' ) && is_multisite();
+			$prefix    = $multisite ? ( function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1 ) . ':' : '';
+			$group     = $multisite ? 'site-options' : 'options';
+			foreach ( $multisite ? array( '_site_transient_' . $transient, 'notoptions' ) : array( '_site_transient_' . $transient, 'alloptions', 'notoptions' ) as $key ) {
+				wp_cache_delete( $prefix . $key, $group );
+			}
+		}
 
-		return ( new PackageConnectionEligibility( $providers, get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) )
-			->connection( $identifier, $facts['update_uri'], $facts['version'] );
+		return ( new PackageConnectionEligibility( $providers, get_site_transient( $transient ) ) )
+			->branch_connection( $identifier, $facts['update_uri'], $facts['version'], ! PackageSourceGate::pauses( PackageSource::BRANCH, fresh: $fresh ) );
 	}
 
 	/**
 	 * An `Update URI` that names a repository must name the requested one; an empty URI names none.
 	 *
-	 * @param array{provider: string, repository: string} $named
-	 * @param array<string, mixed>                        $request
+	 * @param array{provider: string, repository: string, wordpress_org?: bool} $named
+	 * @param array<string, mixed>                                              $request
 	 */
 	private function names_requested_repository( array $named, array $request ): bool {
 		if ( '' === $named['repository'] ) {

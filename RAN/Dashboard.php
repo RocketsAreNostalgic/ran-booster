@@ -1376,7 +1376,7 @@ class Dashboard {
 	 * The install form's "Connect an installed plugin/theme" choices (#1424) and the managed
 	 * repositories its lookup recognises (#1473), or null where Connect is unavailable.
 	 *
-	 * @return array{choices: list<array{identifier: string, name: string, eligible: bool, reason: string, provider: string, repository: string, suggest_provider: string, suggest_repository: string, working_copy: string}>, managed: list<array{provider: string, repository_id: string, repository: string, subdirectory: string, name: string, url: string}>}|null
+	 * @return array{choices: list<array{identifier: string, name: string, eligible: bool, reason: string, provider: string, repository: string, suggest_provider: string, suggest_repository: string, working_copy: string, wordpress_org: bool}>, managed: list<array{provider: string, repository_id: string, repository: string, subdirectory: string, name: string, url: string}>}|null
 	 */
 	private function connect_choices( PackagePagePresenter $package_view ): ?array {
 		$type = $package_view->get_type();
@@ -1392,7 +1392,8 @@ class Dashboard {
 		} catch ( Throwable ) {
 			return null;
 		}
-		$eligibility = new PackageConnectionEligibility( $providers, function_exists( 'get_site_transient' ) ? get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) : false );
+		$branch_sources_allowed = ! PackageSourceGate::pauses( PackageSource::BRANCH );
+		$eligibility            = new PackageConnectionEligibility( $providers, function_exists( 'get_site_transient' ) ? get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) : false );
 		// A Plugin URI or Theme URI is only a suggestion; with no update record it is read like an Update URI.
 		$suggestions = new PackageConnectionEligibility( $providers, null );
 		$choices     = array();
@@ -1403,9 +1404,13 @@ class Dashboard {
 				'plugin' === $type && ! str_contains( $identifier, '/' ) => 'single_file',
 				default => '',
 			};
-			$connection = '' === $reason && PackageConnectionEligibility::is_supported_identifier( $type, $identifier )
-				? $eligibility->connection( $identifier, $headers['update_uri'], $headers['version'] )
+			$supported  = '' === $reason && PackageConnectionEligibility::is_supported_identifier( $type, $identifier );
+			$connection = $supported
+				? $eligibility->branch_connection( $identifier, $headers['update_uri'], $headers['version'], $branch_sources_allowed )
 				: null;
+			if ( $supported && null === $connection ) {
+				$reason = $eligibility->branch_ineligible_reason( $identifier, $headers['update_uri'] );
+			}
 			$suggestion = null !== $connection && '' === $connection['repository'] && '' !== trim( $headers['uri'] )
 				? $suggestions->connection( $identifier, $headers['uri'] )
 				: null;
@@ -1431,6 +1436,7 @@ class Dashboard {
 				'suggest_provider'   => $suggestion['provider'] ?? '',
 				'suggest_repository' => $suggestion['repository'] ?? '',
 				'working_copy'       => $marker,
+				'wordpress_org'      => null !== $connection && $connection['wordpress_org'],
 			);
 		}
 		usort( $choices, static fn ( array $a, array $b ): int => strnatcasecmp( $a['name'], $b['name'] ) );

@@ -18,13 +18,15 @@ use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 
 /**
- * Decides whether an installed, unmanaged package may offer "Connect to Booster" (#959).
+ * Decides whether an installed, unmanaged package may connect to Booster (#959, #2331).
  *
  * The caller has already excluded managed packages, Booster itself and packages
- * outside their own folder. This applies the agreed update-ownership rule from
- * the package's `Update URI` header and WordPress's update record, with no
- * domain list: only active providers' own repository URL bases are recognised.
- * Themes reuse it with `update_themes` and the theme header (#892).
+ * outside their own folder. Strict `connection()` applies the update-ownership rule
+ * for Releases and native Plugins/Themes row links, recognising only active providers'
+ * own repository URL bases. Branch-only `branch_connection()`, `branch_ineligible_reason()`,
+ * and `is_wordpress_org_listed()` additionally admit positively verified WordPress.org
+ * packages (empty `Update URI`) when branch sources are allowed. Themes reuse it with
+ * `update_themes` and the theme header (#892).
  */
 final class PackageConnectionEligibility {
 
@@ -184,7 +186,66 @@ final class PackageConnectionEligibility {
 		return $this->provider_repository( $update_uri );
 	}
 
-	/** Any plugin listed in WordPress's update record (response or no_update) never gets Connect. */
+	/**
+	 * Branch-only Connect eligibility (#2331). Keeps connection() strict for Releases and
+	 * Plugins/Themes row links while admitting WordPress.org packages on Branch when allowed.
+	 *
+	 * @param string      $identifier             Installed package identifier (plugin basename or theme stylesheet).
+	 * @param string      $update_uri             Installed package `Update URI` header.
+	 * @param string|null $installed_version      Installed package `Version` header string (may be empty if header omitted), or null when unavailable.
+	 * @param bool        $branch_sources_allowed Whether PackageSourceGate currently allows branch sources.
+	 * @return array{provider: string, repository: string, wordpress_org: bool}|null
+	 */
+	public function branch_connection( string $identifier, string $update_uri, ?string $installed_version = null, bool $branch_sources_allowed = true ): ?array {
+		$connection = $this->connection( $identifier, $update_uri, $installed_version );
+		if ( null !== $connection ) {
+			return $connection + array( 'wordpress_org' => false );
+		}
+
+		return $branch_sources_allowed && '' === trim( $update_uri ) && $this->is_wordpress_org_listed( $identifier )
+			? array(
+				'provider'      => '',
+				'repository'    => '',
+				'wordpress_org' => true,
+			)
+			: null;
+	}
+
+	/**
+	 * Short reason key when branch_connection() refuses a supported, unmanaged package.
+	 *
+	 * @return ''|'wordpress_org'|'external_updater'
+	 */
+	public function branch_ineligible_reason( string $identifier, string $update_uri ): string {
+		return match ( true ) {
+			$this->is_wordpress_org_listed( $identifier ) => 'wordpress_org',
+			$this->listed( $identifier ) || '' !== trim( $update_uri ) => 'external_updater',
+			default => '',
+		};
+	}
+
+	/**
+	 * Whether WordPress's update record positively identifies this package as updated by WordPress.org.
+	 *
+	 * Supports both `update_plugins` (object entries) and `update_themes` (array entries) across
+	 * `response` and `no_update`, failing closed if any entry names a non-WordPress.org updater.
+	 */
+	public function is_wordpress_org_listed( string $identifier ): bool {
+		$found = false;
+		foreach ( array( 'response', 'no_update' ) as $list ) {
+			$entries = is_object( $this->update_record ) ? ( $this->update_record->{$list} ?? null ) : null;
+			if ( is_array( $entries ) && array_key_exists( $identifier, $entries ) ) {
+				if ( ! self::is_wordpress_org_entry( $entries[ $identifier ] ) ) {
+					return false;
+				}
+				$found = true;
+			}
+		}
+
+		return $found;
+	}
+
+	/** Whether the package appears in WordPress's update record (`response` or `no_update`), blocking `connection()` and flagging external updaters. */
 	private function listed( string $identifier ): bool {
 		if ( ! is_object( $this->update_record ) ) {
 			return false;
@@ -197,6 +258,36 @@ final class PackageConnectionEligibility {
 		}
 
 		return false;
+	}
+
+	/** Positively verify one `update_plugins` object or `update_themes` array entry belongs to WordPress.org. */
+	private static function is_wordpress_org_entry( mixed $entry ): bool {
+		if ( ! is_array( $entry ) && ! is_object( $entry ) ) {
+			return false;
+		}
+		$matched = false;
+		foreach ( array( 'id', 'url', 'package' ) as $field ) {
+			$value = is_array( $entry ) ? ( $entry[ $field ] ?? null ) : ( $entry->{$field} ?? null );
+			if ( null === $value || ( is_string( $value ) && '' === trim( $value ) ) ) {
+				continue;
+			}
+			if ( ! is_string( $value ) || ( 'id' === $field ? 1 !== preg_match( '/\Aw\.org\/(?:plugins|themes)\/[A-Za-z0-9._-]+\z/iD', trim( $value ) ) : ! self::is_wordpress_org_url( trim( $value ) ) ) ) {
+				return false;
+			}
+			$matched = true;
+		}
+
+		return $matched;
+	}
+
+	private static function is_wordpress_org_url( string $url ): bool {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Matches provider_repository() host normalisation outside WordPress's URL wrappers.
+		$parts = parse_url( $url );
+
+		return is_array( $parts )
+			&& in_array( strtolower( $parts['scheme'] ?? '' ), array( 'https', 'http' ), true )
+			&& ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) && ! isset( $parts['port'] )
+			&& in_array( strtolower( $parts['host'] ?? '' ), array( 'wordpress.org', 'downloads.wordpress.org' ), true );
 	}
 
 	/**

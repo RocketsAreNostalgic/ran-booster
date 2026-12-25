@@ -276,6 +276,66 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		self::assertNull( $eligibility->connection( 'third-party', 'https://vendor.example/theme-updates', '1.0' ) );
 	}
 
+	/** @return array<string, array{0: string, 1: string, 2: bool, 3: bool, 4: string}> */
+	public static function wordpress_org_entry_matrix(): array {
+		return array(
+			'plugin response object'      => array( 'response', '{"id":"w.org/plugins/akismet","url":"https://wordpress.org/plugins/akismet/","package":"https://downloads.wordpress.org/plugin/akismet.5.4.zip"}', true, true, 'wordpress_org' ),
+			'plugin no_update object'     => array( 'no_update', '{"id":"w.org/plugins/classic-editor","url":"http://wordpress.org/plugins/classic-editor/","package":""}', true, true, 'wordpress_org' ),
+			'theme response array'        => array( 'response', '{"theme":"twentytwentyfour","url":"https://wordpress.org/themes/twentytwentyfour/","package":"https://downloads.wordpress.org/theme/twentytwentyfour.1.2.zip"}', false, true, 'wordpress_org' ),
+			'theme no_update array'       => array( 'no_update', '{"theme":"twentytwentyfive","url":"https://wordpress.org/themes/twentytwentyfive/","package":""}', false, true, 'wordpress_org' ),
+			'theme id-only array'         => array( 'no_update', '{"id":"w.org/themes/id-only-theme"}', false, true, 'wordpress_org' ),
+			'rival plugin object'         => array( 'response', '{"id":"https://vendor.example/p","url":"https://vendor.example/p/","package":"https://cdn.vendor.example/p.zip"}', true, false, 'external_updater' ),
+			'rival theme array'           => array( 'response', '{"theme":"pro","url":"https://vendor.example/t/","package":"https://vendor.example/t.zip"}', false, false, 'external_updater' ),
+			'hybrid wporg id + rival zip' => array( 'response', '{"id":"w.org/plugins/hybrid","url":"https://wordpress.org/plugins/hybrid/","package":"https://vendor.example/hybrid.zip"}', true, false, 'external_updater' ),
+			'hybrid theme array'          => array( 'response', '{"url":"https://wordpress.org/themes/h/","package":"https://vendor.example/h.zip"}', false, false, 'external_updater' ),
+			'lookalike host'              => array( 'response', '{"url":"https://wordpress.org.example/plugins/fake/","package":"https://downloads.wordpress.org.example/fake.zip"}', true, false, 'external_updater' ),
+			'non-http scheme'             => array( 'response', '{"url":"ftp://wordpress.org/plugins/akismet/"}', true, false, 'external_updater' ),
+			'url with userinfo'           => array( 'response', '{"url":"https://user@wordpress.org/plugins/akismet/"}', true, false, 'external_updater' ),
+			'url with password'           => array( 'response', '{"url":"https://user:pass@wordpress.org/plugins/akismet/"}', true, false, 'external_updater' ),
+			'url with port'               => array( 'response', '{"url":"https://wordpress.org:8443/plugins/akismet/"}', true, false, 'external_updater' ),
+			'version-only object stub'    => array( 'response', '{"new_version":"2.0"}', true, false, 'external_updater' ),
+			'version-only array stub'     => array( 'response', '{"new_version":"2.0"}', false, false, 'external_updater' ),
+			'non-string url field'        => array( 'response', '{"url":123}', true, false, 'external_updater' ),
+		);
+	}
+
+	#[DataProvider( 'wordpress_org_entry_matrix' )]
+	public function test_branch_connection_classifies_wordpress_org_vs_rival_entries_while_keeping_connection_strict( string $bucket, string $entry_json, bool $as_object, bool $is_wporg, string $reason ): void {
+		$id          = 'pkg/pkg.php';
+		$entry       = json_decode( $entry_json, ! $as_object, 512, JSON_THROW_ON_ERROR );
+		$record      = (object) array_merge( array_combine( array( 'last_checked', 'checked', 'response', 'no_update' ), array( 1764806400, array( $id => '1.0' ), array(), array() ) ), array( $bucket => array( $id => $entry ) ) );
+		$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
+		$wporg_match = array_combine( array( 'provider', 'repository', 'wordpress_org' ), array( '', '', true ) );
+
+		self::assertNull( $eligibility->connection( $id, '', '1.0' ) );
+		self::assertSame( $is_wporg, $eligibility->is_wordpress_org_listed( $id ) );
+		self::assertSame( $is_wporg ? $wporg_match : null, $eligibility->branch_connection( $id, '', '1.0', true ) );
+		self::assertSame( $is_wporg ? $wporg_match : null, $eligibility->branch_connection( $id, '   ', '1.0', true ) );
+		self::assertNull( $eligibility->branch_connection( $id, '', '1.0', false ) );
+		self::assertSame( $reason, $eligibility->branch_ineligible_reason( $id, '' ) );
+		foreach ( array( 'false', 'https://wordpress.org/plugins/akismet/', 'https://github.com/owner/repo' ) as $uri ) {
+			self::assertNull( $eligibility->branch_connection( $id, $uri, '1.0', true ) );
+		}
+	}
+
+	public function test_branch_connection_rejects_conflicting_buckets_and_preserves_unlisted_rules(): void {
+		$conflict = new PackageConnectionEligibility(
+			array( self::github() ),
+			self::record(
+				array( 'c/c.php' => (object) array( 'url' => 'https://vendor.example/c' ) ),
+				array( 'c/c.php' => (object) array_combine( array( 'id', 'url' ), array( 'w.org/plugins/c', 'https://wordpress.org/plugins/c/' ) ) ),
+				array( 'hand-built/hand-built.php' => '1.0.0' )
+			)
+		);
+		self::assertFalse( $conflict->is_wordpress_org_listed( 'c/c.php' ) );
+		self::assertNull( $conflict->branch_connection( 'c/c.php', '', '1.0', true ) );
+		self::assertSame( 'external_updater', $conflict->branch_ineligible_reason( 'c/c.php', '' ) );
+		self::assertSame( array_combine( array( 'provider', 'repository', 'wordpress_org' ), array( '', '', false ) ), $conflict->branch_connection( 'hand-built/hand-built.php', '', '1.0.0', false ) );
+		self::assertSame( 'external_updater', $conflict->branch_ineligible_reason( 'u/u.php', 'https://vendor.example/u' ) );
+		self::assertSame( 'external_updater', $conflict->branch_ineligible_reason( 'u/u.php', 'https://wordpress.org/plugins/u/' ) );
+		self::assertSame( '', $conflict->branch_ineligible_reason( 'unchecked/unchecked.php', '' ) );
+	}
+
 	/** @return array{provider: string, repository: string} */
 	private static function match( string $provider, string $repository ): array {
 		return array(

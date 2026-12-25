@@ -382,3 +382,76 @@ test('legacy .ran-booster-validity-indicator class stays retired from 25-admin-p
 		'Validity indicators must use the extracted .ran-wp-ui-validity-indicator styles rather than reintroducing .ran-booster-validity-indicator.'
 	);
 });
+
+test('invalid-field error border and static ValidityIndicator spacing cover Transporter, manual setup, and switch-to-branch', () => {
+	const requiredContainers = [
+		'.ran-booster-settings-field',
+		'.ran-booster-release-return__branch-field',
+		'.ran-booster-portability__flow .ran-booster-portability__export-form',
+		'.ran-booster-portability__flow .ran-booster-portability__upload .ran-booster-portability__import-field',
+		'.ran-booster-credential-modal__form',
+		'.ran-booster-manual-setup__secret-form',
+	];
+
+	const rules = {
+		rest: /([^{]+)\{\s*border-color:\s*var\(--wpds-color-stroke-interactive-error\);\s*\}/,
+		hover: /([^{]+)\{\s*border-color:\s*var\(--wpds-color-stroke-interactive-error-active\);\s*\}/,
+		focus: /([^{]+)\{\s*border-color:\s*var\(--wpds-color-stroke-interactive-error\);\s*box-shadow:\s*0 0 0 1px var\(--wpds-color-stroke-interactive-error\);\s*\}/,
+	};
+
+	for (const [state, pattern] of Object.entries(rules)) {
+		const match = primitives.match(pattern);
+		assert.ok(
+			match,
+			`Expected invalid-field error border rule for state: ${state}`
+		);
+		const selector = match[1].trim().replace(/\s+/g, ' ');
+		const statePseudo = state === 'rest' ? '' : `:${state}`;
+		assert.ok(
+			selector.includes(
+				`:is(input, select, textarea)[aria-invalid="true"]${statePseudo}`
+			),
+			`Invalid-field ${state} border rule must target :is(input, select, textarea)[aria-invalid="true"]${statePseudo}`
+		);
+		assert.strictEqual(
+			selector.includes(':hover'),
+			state === 'hover',
+			`Invalid-field ${state} border rule must ${state === 'hover' ? 'include' : 'exclude'} :hover`
+		);
+		assert.strictEqual(
+			selector.includes(':focus'),
+			state === 'focus',
+			`Invalid-field ${state} border rule must ${state === 'focus' ? 'include' : 'exclude'} :focus`
+		);
+		assert.ok(
+			selector.includes(
+				':is(.ran-booster-admin, .ran-booster-ui-dialog-portal)'
+			),
+			`Invalid-field ${state} border rule must cover admin and dialog portal scopes`
+		);
+		for (const container of requiredContainers) {
+			assert.ok(
+				selector.includes(container),
+				`Invalid-field ${state} border rule must include ${container}`
+			);
+		}
+	}
+
+	const spacingMatch = primitives.match(
+		/([^{]+)\{\s*margin-block:\s*var\(--wpds-dimension-gap-sm\) 0;\s*\}/
+	);
+	assert.ok(spacingMatch, 'Expected static ValidityIndicator spacing rule.');
+	const spacingSelector = spacingMatch[1].trim().replace(/\s+/g, ' ');
+	assert.ok(
+		spacingSelector.includes('p.ran-wp-ui-validity-indicator'),
+		'ValidityIndicator spacing rule must target p.ran-wp-ui-validity-indicator'
+	);
+	assert.ok(
+		spacingSelector.includes('.ran-booster-manual-setup__secret-form'),
+		'ValidityIndicator spacing rule must cover .ran-booster-manual-setup__secret-form'
+	);
+	assert.ok(
+		spacingSelector.includes('.ran-booster-portability__import-field'),
+		'ValidityIndicator spacing rule must cover .ran-booster-portability__import-field'
+	);
+});

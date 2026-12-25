@@ -140,7 +140,12 @@ final class DocumentationViewTest extends TestCase {
 		$this->extract_unique_ids( $xpath );
 	}
 
-	public function test_every_booster_printed_id_except_migrator_fallback_is_reserved_against_addons(): void {
+	/**
+	 * Verifies every anchor printed directly by views/documentation.php (excluding
+	 * the intentional ran-booster-wp-pusher-migration fallback; filter-contributed
+	 * Booster guides are outside this view's direct anchors) is reserved against add-ons.
+	 */
+	public function test_every_direct_documentation_view_id_except_migrator_fallback_is_reserved_against_addons(): void {
 		$providers      = $this->provider_documentation();
 		$baseline_html  = $this->render_view( $providers );
 		$baseline_xpath = $this->create_xpath( $baseline_html );
@@ -148,7 +153,7 @@ final class DocumentationViewTest extends TestCase {
 
 		self::assertContains( 'ran-booster-wp-pusher-migration', $baseline_ids );
 
-		$booster_reserved_ids = array_values(
+		$direct_view_reserved_ids = array_values(
 			array_filter(
 				$baseline_ids,
 				static fn ( string $id ): bool => 'ran-booster-wp-pusher-migration' !== $id
@@ -172,12 +177,12 @@ final class DocumentationViewTest extends TestCase {
 				'ran-booster-about',
 			) as $expected_id
 		) {
-			self::assertContains( $expected_id, $booster_reserved_ids, 'Expected Booster-printed ID missing from baseline: ' . $expected_id );
+			self::assertContains( $expected_id, $direct_view_reserved_ids, 'Expected direct Documentation view ID missing from baseline: ' . $expected_id );
 		}
 
-		$hijack_callback = static function ( string $source ) use ( $booster_reserved_ids ): callable {
-			return static function ( array $sections ) use ( $booster_reserved_ids, $source ): array {
-				foreach ( $booster_reserved_ids as $id ) {
+		$hijack_callback = static function ( string $source ) use ( $direct_view_reserved_ids ): callable {
+			return static function ( array $sections ) use ( $direct_view_reserved_ids, $source ): array {
+				foreach ( $direct_view_reserved_ids as $id ) {
 					$sections[] = array(
 						'id'      => $id,
 						'summary' => 'INJECTED_ADDON_MARKER summary ' . $source . ' ' . $id,

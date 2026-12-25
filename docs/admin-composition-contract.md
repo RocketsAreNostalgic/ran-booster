@@ -2805,9 +2805,10 @@ Each appended section supplies a stable `id`, plain-text `summary`, string or
 callable `content`, and optional Boolean `open`. Core owns the disclosure
 markup and includes every valid rendered section in the page's On this page
 index. IDs must be unique across the whole Documentation page; the first valid
-section owns an ID and a later contribution using it is not rendered.
-Documentation content must not contain forms, nonces, AJAX or REST handlers,
-remote calls, asset enqueueing, settings or deployment operations.
+section owns an ID and a later contribution using it is not rendered. A section
+that uses one of Core's own page anchors is not rendered either. Documentation
+content must not contain forms, nonces, AJAX or REST handlers, remote calls,
+asset enqueueing, settings or deployment operations.
 
 Core validates every section, captures callable content, sanitizes it with the
 normal `wp_kses_post()` allowlist minus the `id` attribute and renders it only

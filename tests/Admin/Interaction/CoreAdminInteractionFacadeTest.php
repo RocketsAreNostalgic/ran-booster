@@ -14,7 +14,6 @@ use function RAN\Admin\Interaction\wp_make_link_relative;
 require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
 
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -31,8 +30,8 @@ use RAN\Admin\Interaction\SignedAdminInteractionFlow;
 use RAN\Admin\Interaction\SignedAdminInteractionRequest;
 use RAN\Admin\Interaction\TransporterRowAdminInteractionFacade;
 use RAN\Admin\ProviderProfileAdminController;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\HtmxResponseCapture;
-use Throwable;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
@@ -44,6 +43,8 @@ require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 #[CoversClass( SignedAdminInteractionFlow::class )]
 #[CoversClass( SignedAdminInteractionRequest::class )]
 final class CoreAdminInteractionFacadeTest extends TestCase {
+
+	use AssertsExceptions;
 
 	private const string FALLBACK                  = 'The result details are not available. Check the page or Activity for the current state.';
 	private const string CANONICAL_URL             = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101#ran-booster-repository-webhook-management-operation-heading';
@@ -201,8 +202,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 				self::assert_throws(
 					InvalidArgumentException::class,
 					static fn () => 'key' === $method ? $target->key( $invalid ) : $target->selector( $invalid ),
-					'Transporter migration targets require a Core-derived row instance.',
-					'Expected an invalid migration instance to be rejected.'
+					'Expected an invalid migration instance to be rejected.',
+					'Transporter migration targets require a Core-derived row instance.'
 				);
 			}
 		}
@@ -891,8 +892,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			self::assert_throws(
 				InvalidArgumentException::class,
 				static fn () => $facade->is_enhanced_request( $rejected ),
-				'Administration interaction return URL must use the canonical WordPress administration route.',
-				$rejection_message
+				$rejection_message,
+				'Administration interaction return URL must use the canonical WordPress administration route.'
 			);
 		}
 	}
@@ -934,8 +935,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			self::assert_throws(
 				InvalidArgumentException::class,
 				fn () => $facade->render_form_attributes( $this->transporter_request( $invalid_url ) ),
-				'Administration interaction return URL must identify the canonical Transporter tab.',
-				'Expected invalid Transporter route to be rejected: ' . $invalid_url
+				'Expected invalid Transporter route to be rejected: ' . $invalid_url,
+				'Administration interaction return URL must identify the canonical Transporter tab.'
 			);
 		}
 	}
@@ -1032,11 +1033,12 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	}
 
 	private function redirect_for( AdminInteractionOutcome $outcome ): string {
-		$this->redirects = array();
-		$facade          = $this->facade();
-		$this->capture_termination( static fn () => $facade->respond( $outcome ) );
+		$facade  = $this->facade();
+		$capture = HtmxResponseCapture::capture( static fn () => $facade->respond( $outcome ) );
+		self::assertTrue( $capture->terminated, 'The facade response must terminate the request.' );
+		self::assertCount( 1, $capture->redirects );
 
-		return $this->redirects[0];
+		return $capture->redirects[0];
 	}
 
 	/** Runs the pending-feedback hook against a redirect URL and returns what the notices print. */
@@ -1095,34 +1097,5 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$_GET = $parsed;
 
 		return $parsed;
-	}
-
-	/**
-	 * Assert that a callable throws the expected exception and optionally matches its message.
-	 *
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 */
-	private static function assert_throws(
-		string $expected_class,
-		callable $callback,
-		?string $expected_message = null,
-		string $failure_message = ''
-	): void {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, $failure_message );
-		if ( null !== $expected_message ) {
-			self::assertSame( $expected_message, $caught->getMessage(), $failure_message );
-		}
 	}
 }

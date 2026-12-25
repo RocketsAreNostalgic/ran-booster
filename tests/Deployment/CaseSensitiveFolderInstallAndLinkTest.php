@@ -10,18 +10,18 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 use DateTimeImmutable;
-use PHPUnit\Framework\{AssertionFailedError, TestCase};
 use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunTestsInSeparateProcesses};
+use PHPUnit\Framework\TestCase;
 use RAN\{Package, PackageOperation, PackageOperationService, PackageSource};
 use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentStorageFailure};
 use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\{Database, PackageStorageFailure, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\Storage\StorageTestWpdb;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-use Throwable;
 
 /**
  * Regression proofs for issue #1512 across all three case-sensitive folder gaps
@@ -30,6 +30,8 @@ use Throwable;
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
+
+	use AssertsExceptions;
 
 	private string $base;
 
@@ -337,28 +339,6 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		self::assertSame( 'already-managed', $result['status'], $message );
 		self::assertInstanceOf( Package::class, $result['package'] ?? null, $message );
 		self::assertSame( $expected_id, $result['package']->get_identifier(), $message );
-	}
-
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $message ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, $message );
-
-		return $caught;
 	}
 
 	private function remove_directory( string $directory ): void {

@@ -16,7 +16,6 @@ require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
 
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -43,13 +42,15 @@ use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 use SensitiveParameter;
-use Throwable;
 use WP_Error;
 
 final class BulkPackageActionServiceTest extends TestCase {
+
+	use AssertsExceptions;
 
 	private WordPressUpdaterLock $updater_lock;
 
@@ -444,11 +445,11 @@ final class BulkPackageActionServiceTest extends TestCase {
 		array $identifiers,
 		string $expected_message
 	): void {
-		$this->assert_throws(
+		$failure = self::assert_throws_exact(
 			InvalidArgumentException::class,
-			static fn (): BulkPackageAction => self::bulk_action( $operation, $identifiers, $package_type ),
-			$expected_message
+			static fn (): BulkPackageAction => self::bulk_action( $operation, $identifiers, $package_type )
 		);
+		self::assertStringContainsString( $expected_message, $failure->getMessage() );
 	}
 
 	/** @return iterable<string, array{string, int}> */
@@ -466,11 +467,11 @@ final class BulkPackageActionServiceTest extends TestCase {
 		$rejected = array_map( static fn ( int $index ): string => "package-$index/package-$index.php", range( 1, $limit + 1 ) );
 
 		self::assertCount( $limit, self::bulk_action( $operation, $accepted )->identifiers );
-		$this->assert_throws(
+		$failure = self::assert_throws_exact(
 			InvalidArgumentException::class,
-			static fn (): BulkPackageAction => self::bulk_action( $operation, $rejected ),
-			'Select a supported number of managed packages.'
+			static fn (): BulkPackageAction => self::bulk_action( $operation, $rejected )
 		);
+		self::assertStringContainsString( 'Select a supported number of managed packages.', $failure->getMessage() );
 	}
 
 	public function test_bracketed_plugin_and_theme_identifiers_survive_form_parsing(): void {
@@ -501,11 +502,11 @@ final class BulkPackageActionServiceTest extends TestCase {
 			array( 'ran_booster[adoption_tokens][' . $identifier . ']' => $token ),
 			array( 'ran_booster[adoption_tokens][' . hash( 'sha256', $identifier ) . '][injected]' => $token ),
 		) as $fields ) {
-			$this->assert_throws(
+			$failure = self::assert_throws_exact(
 				InvalidArgumentException::class,
-				fn (): BulkPackageAction => $this->parsed_form_action( 'plugin', $identifier, $fields ),
-				'Refresh the managed package selection.'
+				fn (): BulkPackageAction => $this->parsed_form_action( 'plugin', $identifier, $fields )
 			);
+			self::assertStringContainsString( 'Refresh the managed package selection.', $failure->getMessage() );
 		}
 	}
 
@@ -901,13 +902,13 @@ final class BulkPackageActionServiceTest extends TestCase {
 			// Policy drift on a stored credential preserves current RuntimeException propagation.
 			$drift_policies = new ProviderSecretPolicyCatalog();
 			$drift_policies->register( ProviderCode::parse( 'fixture' ), self::bulk_credential_policy( true ), null );
-			$failure = $this->assert_throws(
+			$failure = self::assert_throws_exact(
 				RuntimeException::class,
 				static fn () => $make_service( array(), $drift_policies )->execute(
 					self::bulk_action( 'policy-manual', array( 'stored/stored.php' ) )
-				),
-				'Provider credential material could not be validated.'
+				)
 			);
+			self::assertStringContainsString( 'Provider credential material could not be validated.', $failure->getMessage() );
 			self::assertNotInstanceOf( BulkPackageActionFailure::class, $failure );
 		} finally {
 			InMemorySiteKeyStore::reset( $path );
@@ -924,39 +925,9 @@ final class BulkPackageActionServiceTest extends TestCase {
 		}
 	}
 
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private function assert_throws(
-		string $expected_class,
-		callable $callback,
-		?string $expected_message_fragment = null
-	): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught );
-		self::assertSame( $expected_class, $caught::class );
-		if ( null !== $expected_message_fragment ) {
-			self::assertStringContainsString( $expected_message_fragment, $caught->getMessage() );
-		}
-
-		return $caught;
-	}
-
 	/** @param callable(): mixed $callback */
 	private function assert_bulk_failure( callable $callback, string $expected_reason ): void {
-		$failure = $this->assert_throws( BulkPackageActionFailure::class, $callback );
+		$failure = self::assert_throws_exact( BulkPackageActionFailure::class, $callback );
 		self::assertSame( $expected_reason, $failure->reason );
 	}
 

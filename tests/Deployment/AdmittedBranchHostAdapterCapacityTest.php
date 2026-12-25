@@ -11,16 +11,18 @@ namespace RAN\Tests\Deployment;
 
 require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 
-use PHPUnit\Framework\{AssertionFailedError, TestCase};
+use PHPUnit\Framework\TestCase;
 use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentOutcome};
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WPBranchUpdater\V1\Archive\{ArchiveOffer, PreparedArchive};
 use RAN\WPBranchUpdater\V1\Runtime\{AdmittedBranchStageFailure, BranchDeploymentDeclaration};
 use RuntimeException;
-use Throwable;
 use ZipArchive;
 
 /** Verifies AdmittedBranchHostAdapter expanded-byte capacity checks without constructor bypasses. */
 final class AdmittedBranchHostAdapterCapacityTest extends TestCase {
+	use AssertsExceptions;
+
 	/** @var list<string> */
 	private array $directories = array();
 	/** @var list<string> */
@@ -125,28 +127,6 @@ final class AdmittedBranchHostAdapterCapacityTest extends TestCase {
 		} finally {
 			$artifact->cleanup();
 		}
-	}
-
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $message ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, $message );
-
-		return $caught;
 	}
 
 	private function ensure_directory( string $path ): void {

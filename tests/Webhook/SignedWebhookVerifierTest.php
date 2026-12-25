@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Webhook;
 
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -26,12 +25,15 @@ use RAN\RepositoryProvider\WebhookRequest;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\AtomicStorage;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\OptionsLeaseDatabase;
 use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
 use Throwable;
 
 final class SignedWebhookVerifierTest extends TestCase {
+
+	use AssertsExceptions;
 
 	private const string SECRET          = 'signed-webhook-verifier-secret-0001';
 	private const string CONSTANT_SECRET = 'signed-webhook-verifier-secret-constant';
@@ -303,16 +305,16 @@ final class SignedWebhookVerifierTest extends TestCase {
 	}
 
 	public function test_header_and_body_budgets_reject_before_verification(): void {
-		$this->assert_throws(
+		self::assert_throws_exact(
 			InvalidArgumentException::class,
 			static fn () => new WebhookRequest( ProviderCode::parse( 'gl' ), '{}', array( 'Private-Token' => 'glpat-canary' ), array( 'private-token' ) ),
-			'Webhook header policy is invalid.'
+			expected_message: 'Webhook header policy is invalid.'
 		);
 
 		$at_limit = new WebhookRequest( ProviderCode::parse( 'gh' ), str_repeat( 'x', 524288 ), array(), array() );
 		self::assertSame( 524288, strlen( $at_limit->get_body() ) );
 
-		$rejected = $this->assert_throws(
+		$rejected = self::assert_throws_exact(
 			WebhookRejected::class,
 			static fn () => new WebhookRequest( ProviderCode::parse( 'gh' ), str_repeat( 'x', 524289 ), array(), array() )
 		);
@@ -694,13 +696,13 @@ final class SignedWebhookVerifierTest extends TestCase {
 		// Database write failure fails closed with DeploymentStorageFailure rather than silently bypassing replay protection.
 		$second_request                     = $this->signed_standard_request( 'msg_durable_02' );
 		$this->replay_database->fail_writes = true;
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $verifier->verify( $second_request, $policy ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $verifier->verify( $second_request, $policy ) );
 		$this->replay_database->fail_writes = false;
 		$this->replay_database->last_error  = '';
 
 		// Missing $wpdb also fails closed.
 		unset( $GLOBALS['wpdb'] );
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $verifier->verify( $second_request, $policy ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $verifier->verify( $second_request, $policy ) );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the isolated wp_options CAS lease database double after the missing-wpdb check.
 		$GLOBALS['wpdb'] = $this->replay_database;
 	}
@@ -1123,39 +1125,9 @@ final class SignedWebhookVerifierTest extends TestCase {
 		);
 	}
 
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private function assert_throws(
-		string $expected_class,
-		callable $callback,
-		?string $expected_message = null
-	): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught );
-		self::assertSame( $expected_class, $caught::class );
-		if ( null !== $expected_message ) {
-			self::assertSame( $expected_message, $caught->getMessage() );
-		}
-
-		return $caught;
-	}
-
 	/** @param callable(): mixed $callback */
 	private function assert_authentication_failed( callable $callback, string $reason ): void {
-		$exception = $this->assert_throws( WebhookRejected::class, $callback, 'Webhook authentication failed.' );
+		$exception = self::assert_throws_exact( WebhookRejected::class, $callback, expected_message: 'Webhook authentication failed.' );
 		self::assertSame( 401, $exception->get_status_code() );
 		self::assertSame( $reason, $exception->get_reason() );
 	}

@@ -16,7 +16,6 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\{AdoptionIdentity, Booster, Dashboard, ManagedRepository, PackageOperation, PackageRepositoryRequestResolver, PackageSource, Plugin};
@@ -27,11 +26,12 @@ use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\{CredentialUsageReader, Database, PluginNotFound, PluginRepository, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, InertWebhookPolicy, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\BuildsStubDashboard;
+use RAN\Tests\Support\{AssertsExceptions, BuildsStubDashboard};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RuntimeException;
 
 final class PackageAdminControllerBranchToolsTest extends TestCase {
+	use AssertsExceptions;
 	use BuildsStubDashboard;
 
 	private const DEFAULT_COMMIT      = 'abcdef1234567890abcdef1234567890abcdef12';
@@ -249,28 +249,6 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/fields/branch.php';
 		return (string) ob_get_clean();
-	}
-
-	/**
-	 * Assert that `$callback` throws an exact `$expected_class` exception without swallowing PHPUnit failures.
-	 *
-	 * @param class-string<\Throwable> $expected_class
-	 * @param callable(): mixed        $callback
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $expected_message ): void {
-		try {
-			$callback();
-		} catch ( \Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			self::assertSame( $expected_class, $failure::class );
-			self::assertSame( $expected_message, $failure->getMessage() );
-
-			return;
-		}
-
-		self::fail( 'Expected ' . $expected_class . ' to be thrown.' );
 	}
 
 	/**
@@ -1126,9 +1104,10 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 		ob_start();
 		try {
-			self::assert_throws(
+			self::assert_throws_exact(
 				RuntimeException::class,
 				static fn () => $controller->handle_lookup_branch(),
+				'Expected ' . RuntimeException::class . ' to be thrown.',
 				'ran_booster_test_wp_die'
 			);
 		} finally {

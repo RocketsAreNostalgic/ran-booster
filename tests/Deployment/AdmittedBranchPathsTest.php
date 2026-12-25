@@ -12,23 +12,24 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 
 use DateTimeImmutable;
-use PHPUnit\Framework\{AssertionFailedError, TestCase};
 use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunTestsInSeparateProcesses};
+use PHPUnit\Framework\TestCase;
 use RAN\{ManagedRepository, PackageSource, Plugin, Theme};
 use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttemptRepository, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, PackageMutationGuard, ReleaseArtifactCleanupFailure, ReleaseArtifactCustodian};
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
-use RAN\Tests\Support\{RepositorySourceGuardDatabase, TestReleaseArtifactCustody};
+use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase, TestReleaseArtifactCustody};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\{AdmittedBranchStageFailure, BranchDeploymentDeclaration};
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
-use Throwable;
 
 /** Theme roots, exact managed identity and archive temp paths (#1188). */
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class AdmittedBranchPathsTest extends TestCase {
+	use AssertsExceptions;
+
 	private string $base;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -314,28 +315,6 @@ final class AdmittedBranchPathsTest extends TestCase {
 
 	private static function token_for( string $slug ): string {
 		return 'bb:R_' . $slug . ':11111111-1111-4111-8111-111111111111';
-	}
-
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $message ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, $message );
-
-		return $caught;
 	}
 }
 

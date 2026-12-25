@@ -35,6 +35,7 @@ use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Storage\StorageTestWpdb;
+use RAN\Tests\Support\AssertsExceptions;
 use RuntimeException;
 use Throwable;
 use wpdb;
@@ -47,6 +48,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Contract, transaction, and hard-stop fence tests for deployment-attempt persistence. */
 final class DeploymentAttemptRepositoryTest extends TestCase {
+	use AssertsExceptions;
+
 	private const string ATTEMPTS_TABLE = 'wp_ran_booster_deployment_attempts';
 	private const string ACTIVITY_TABLE = 'wp_ran_booster_activity';
 	private const string DEFAULT_TIME   = '2026-07-19 00:00:00 UTC';
@@ -91,7 +94,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$this->reconnect_on_query( 'COMMIT' );
 			}
 			if ( null !== $commit_failure ) {
-				$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( $code ) ) );
+				self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( $code ) ) );
 				self::assertSame( array(), $heard );
 				// Retrying after an unconfirmed commit announces the outcome once, never the earlier write.
 				$this->database->fail_commit = false;
@@ -117,11 +120,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$store = new ActivityStore( $other, self::ACTIVITY_TABLE );
 				self::assertTrue( $store->complete_by_correlation( str_repeat( 'c', 32 ), 'succeeded', 'no_candidates' ) );
 				self::assertTrue( $store->complete_by_correlation( str_repeat( 'd', 32 ), 'succeeded', 'no_candidates' ) );
-				$this->assert_throws( DomainException::class, static fn () => $store->settle_transaction( true ) );
+				self::assert_throws_exact( DomainException::class, static fn () => $store->settle_transaction( true ) );
 				$events->append( 'caller' );
 
 				$this->database->fail_commit = true;
-				$failure                     = $this->assert_throws(
+				$failure                     = self::assert_throws_exact(
 					DeploymentStorageFailure::class,
 					fn () => $this->repository->finish( $running->get_id(), DeploymentOutcome::from_code( 'deployed' ) )
 				);
@@ -131,7 +134,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$events->append( 'storage failure' );
 
 				// The still-queued outcome fires when Booster next announces; the rolled-back one never does.
-				$this->assert_throws( DomainException::class, static fn () => ActivityStore::announce_held() );
+				self::assert_throws_exact( DomainException::class, static fn () => ActivityStore::announce_held() );
 				$events->append( 'caller' );
 			},
 			array( 'listener c', 'caller', 'storage failure', 'listener d', 'caller' )
@@ -143,7 +146,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			array( array( self::activity_release_check_row( str_repeat( 'c', 32 ) ) ) ),
 			function ( DeploymentAttempt $running, ActivityConnection $other, ArrayObject $events ): void {
 				$this->database->fail_commit = true;
-				$failure                     = $this->assert_throws(
+				$failure                     = self::assert_throws_exact(
 					DeploymentStorageFailure::class,
 					fn () => ActivityStore::announce_after(
 						function () use ( $other, $running ): void {
@@ -159,7 +162,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$events->append( 'storage failure' );
 
 				// The earlier outcome stayed queued and fires at Booster's next announcement.
-				$this->assert_throws( DomainException::class, static fn () => ActivityStore::announce_held() );
+				self::assert_throws_exact( DomainException::class, static fn () => ActivityStore::announce_held() );
 				$events->append( 'caller' );
 			},
 			array( 'storage failure', 'listener c', 'caller' )
@@ -346,7 +349,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			random_bytes: $this->deterministic_random_bytes(),
 			activity: new ActivityStore( $this->database, self::ACTIVITY_TABLE )
 		);
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
 		self::assertSame( array(), $this->database->rows );
 		self::assertContains( 'ROLLBACK', $this->database->queries );
 	}
@@ -414,10 +417,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$this->repository->finish( $attempt->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED ) );
 		}
 		$queries = $this->database->queries;
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->package_activity_summary( 'plugin', str_repeat( 'A', 192 ), $token ),
-			DeploymentStorageFailure::invalid_record()->getMessage()
+			expected_message: DeploymentStorageFailure::invalid_record()->getMessage()
 		);
 		self::assertSame( $queries, $this->recorded_queries() );
 	}
@@ -457,7 +460,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			fn () => $this->repository->record_resolved_ref( 1, $token ),
 		) as $write ) {
 			$queries = $this->recorded_queries();
-			$this->assert_throws( DeploymentStorageFailure::class, $write, DeploymentStorageFailure::invalid_record()->getMessage() );
+			self::assert_throws_exact( DeploymentStorageFailure::class, $write, expected_message: DeploymentStorageFailure::invalid_record()->getMessage() );
 			self::assertSame( $queries, $this->recorded_queries() );
 		}
 	}
@@ -536,7 +539,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_protected_rows_exhaust_capacity_without_mutation(): void {
 		$this->seed_attempts( array_fill( 0, 200, DeploymentState::QUEUED->value ) );
 		$before  = $this->database->rows;
-		$failure = $this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( 'new-attempt' ) );
+		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'new-attempt' ) );
 
 		self::assertTrue( $failure->is_capacity_exhausted() );
 		self::assertStringContainsString( 'Resolve queued, running, or needs-attention deployments', $failure->getMessage() );
@@ -669,7 +672,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$before                             = $this->database->rows;
 		$this->database->fail_insert_number = 2;
 
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->admit_manual_batch(
 				array(
@@ -695,7 +698,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->fail_query_contains = 'delete' === $failure ? 'DELETE FROM' : null;
 		$this->database->fail_commit         = 'commit' === $failure;
 
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( $failure . '-failure' ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( $failure . '-failure' ) );
 		self::assertSame( $before, $this->database->rows );
 		$this->assert_last_query_is_rollback();
 	}
@@ -742,7 +745,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_manual_admission_rejects_an_existing_active_package_attempt(): void {
 		$active  = $this->manual( 'example' );
-		$failure = $this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
+		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
 
 		self::assertSame( $active->get_correlation_id(), $failure->get_active_correlation_id() );
 		self::assertCount( 1, $this->database->rows );
@@ -751,7 +754,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_insert_and_readback_failures_fail_closed(): void {
 		$this->database->fail_insert = true;
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( 'insert-failure' ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'insert-failure' ) );
 		self::assertCount( 0, $this->database->rows );
 
 		$this->database->fail_insert          = false;
@@ -764,7 +767,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_manual_commit_failure_rolls_back_the_admission(): void {
 		$this->database->fail_commit = true;
 
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( 'commit-failure' ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'commit-failure' ) );
 		self::assertSame( array(), $this->database->rows );
 		$this->assert_last_query_is_rollback();
 	}
@@ -786,10 +789,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			? fn () => $this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'd', 64 ), array( $this->target( 'example' ) ) )
 			: fn () => $this->manual( $assert_inconsistent_and_rollback ? 'corrupt-insert' : 'example' );
 
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			$call,
-			$assert_inconsistent_and_rollback ? DeploymentStorageFailure::inconsistent()->getMessage() : null
+			expected_message: $assert_inconsistent_and_rollback ? DeploymentStorageFailure::inconsistent()->getMessage() : null
 		);
 		self::assertSame( array(), $this->database->rows );
 		if ( $assert_inconsistent_and_rollback ) {
@@ -890,7 +893,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			array( $this->manual_target( 'duplicate' ), $this->manual_target( 'duplicate' ) ),
 			array( $release_target ),
 		) as $invalid_targets ) {
-			$this->assert_throws(
+			self::assert_throws_exact(
 				DeploymentStorageFailure::class,
 				fn () => $this->repository->admit_manual_batch( $invalid_targets )
 			);
@@ -898,7 +901,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 
 		$this->database->fail_insert_number = 2;
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->admit_manual_batch( array( $this->manual_target( 'alpha' ), $this->manual_target( 'beta' ) ) )
 		);
@@ -909,7 +912,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_webhook_admission_fails_before_transaction_when_serializable_isolation_is_unavailable(): void {
 		$this->database->fail_query_contains = 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE';
 
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'd', 64 ), array( $this->target( 'example' ) ) )
 		);
@@ -944,7 +947,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_different_delivery_digest_rolls_back_without_adding_rows(): void {
 		$this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'd', 64 ), array( $this->target( 'existing' ) ) );
 
-		$failure = $this->assert_throws(
+		$failure = self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'e', 64 ), array( $this->target( 'new' ) ) )
 		);
@@ -956,7 +959,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_second_target_insert_failure_rolls_back_the_whole_batch(): void {
 		$this->database->fail_insert_number = 2;
 
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->admit_webhook_batch(
 				'gh',
@@ -971,10 +974,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_commit_failure_rolls_back_and_is_reported_distinctly(): void {
 		$this->database->fail_commit = true;
 
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->admit_webhook_batch( 'gh', 'delivery-1', str_repeat( 'd', 64 ), array( $this->target( 'example' ) ) ),
-			'Booster could not commit deployment state.'
+			expected_message: 'Booster could not commit deployment state.'
 		);
 		self::assertCount( 0, $this->database->rows );
 	}
@@ -991,11 +994,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$outcome          = DeploymentOutcome::from_code( DeploymentOutcome::CODE_DEPLOYED );
 
 		$this->reconnect_on_query( 'COMMIT' );
-		$this->assert_throws(
+		$failure = self::assert_throws_exact(
 			DeploymentStorageFailure::class,
-			fn () => $this->repository->finish( $running->get_id(), $outcome ),
-			expected_code: DeploymentStorageFailure::transaction_commit_failed()->getCode()
+			fn () => $this->repository->finish( $running->get_id(), $outcome )
 		);
+		self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
 		self::assertSame( 'running', $this->database->rows[0]['state'] );
 		self::assertNull( $this->database->rows[0]['finished_at'] );
 		self::assertSame( 'incomplete', $this->database->activity_rows[0]['status'] );
@@ -1010,11 +1013,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$running = $this->manual( 'example' );
 		$this->reconnect_on_query( 'UPDATE `wp_ran_booster_deployment_attempts`', prefix: true );
 
-		$this->assert_throws(
+		$failure = self::assert_throws_exact(
 			DeploymentStorageFailure::class,
-			fn () => $this->repository->record_resolved_ref( $running->get_id(), str_repeat( 'a', 40 ) ),
-			expected_code: DeploymentStorageFailure::transaction_commit_failed()->getCode()
+			fn () => $this->repository->record_resolved_ref( $running->get_id(), str_repeat( 'a', 40 ) )
 		);
+		self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
 		self::assertSame( str_repeat( 'a', 40 ), $this->database->rows[0]['resolved_ref'] );
 	}
 
@@ -1030,11 +1033,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			);
 			$this->reconnect_on_query( $setup_query );
 
-			$this->assert_throws(
+			$failure = self::assert_throws_exact(
 				DeploymentStorageFailure::class,
-				fn () => $this->manual( 'example' ),
-				expected_code: DeploymentStorageFailure::unavailable()->getCode()
+				fn () => $this->manual( 'example' )
 			);
+			self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
 			self::assertSame( array(), $this->database->rows );
 			self::assertSame( array(), $this->database->activity_rows );
 			self::assertContains( 'ROLLBACK', $this->database->queries );
@@ -1049,15 +1052,15 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_failed_session_checks_do_not_return_success(): void {
 		$this->database->fail_query_contains = 'SET @ran_booster_deployment_session';
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
 		self::assertNotContains( 'START TRANSACTION', $this->database->queries );
 
 		$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
-		$this->assert_throws(
+		$failure                             = self::assert_throws_exact(
 			DeploymentStorageFailure::class,
-			fn () => $this->manual( 'example' ),
-			expected_code: DeploymentStorageFailure::unavailable()->getCode()
+			fn () => $this->manual( 'example' )
 		);
+		self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
 		self::assertContains( 'ROLLBACK', $this->database->queries );
 		self::assertNotContains( 'COMMIT', $this->database->queries );
 		self::assertCount( 0, $this->database->rows );
@@ -1070,11 +1073,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
 			}
 		};
-		$this->assert_throws(
+		$failure                             = self::assert_throws_exact(
 			DeploymentStorageFailure::class,
-			fn () => $this->manual( 'example' ),
-			expected_code: DeploymentStorageFailure::transaction_commit_failed()->getCode()
+			fn () => $this->manual( 'example' )
 		);
+		self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
 		self::assertNotContains( 'ROLLBACK', $this->database->queries );
 		self::assertCount( 1, $this->database->rows );
 	}
@@ -1088,11 +1091,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$this->database->query_failure       = new RuntimeException( 'rollback failed' );
 			}
 		};
-		$this->assert_throws(
+		$failure                             = self::assert_throws_exact(
 			DeploymentStorageFailure::class,
-			fn () => $this->manual( 'example' ),
-			expected_code: DeploymentStorageFailure::unavailable()->getCode()
+			fn () => $this->manual( 'example' )
 		);
+		self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode() );
 		self::assertCount( 0, $this->database->rows );
 
 		$this->database->fail_query_contains = null;
@@ -1413,7 +1416,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			fn () => $this->repository->resolve_needs_attention( 999999, str_repeat( 'a', 32 ), 7 ),
 		) as $missing_call ) {
 			$this->database->queries = array();
-			$this->assert_throws( DeploymentStorageFailure::class, $missing_call );
+			self::assert_throws_exact( DeploymentStorageFailure::class, $missing_call );
 			self::assertNotContains( 'START TRANSACTION', $this->recorded_queries() );
 		}
 
@@ -1428,7 +1431,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			}
 		};
 		try {
-			$this->assert_throws(
+			self::assert_throws_exact(
 				DeploymentStorageFailure::class,
 				fn () => $this->repository->finish( $raced_running->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_INTERRUPTED ) )
 			);
@@ -1536,10 +1539,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		// 3. Exhausting all 4 pre-commit deadlock attempts fails closed.
 		$this->database->queries                    = array();
 		$this->database->deadlock_inserts_remaining = 4;
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->webhook( 'deadlock-exhausted', 'delivery-deadlock-exhausted' ),
-			DeploymentStorageFailure::unavailable()->getMessage()
+			expected_message: DeploymentStorageFailure::unavailable()->getMessage()
 		);
 		self::assertSame( 4, $this->query_count( 'START TRANSACTION' ) );
 		self::assertSame( 4, $this->query_count( 'ROLLBACK' ) );
@@ -1553,10 +1556,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			}
 		};
 		try {
-			$this->assert_throws(
+			self::assert_throws_exact(
 				DeploymentStorageFailure::class,
 				fn () => $this->webhook( 'commit-no-retry', 'delivery-commit-no-retry' ),
-				DeploymentStorageFailure::transaction_commit_failed()->getMessage()
+				expected_message: DeploymentStorageFailure::transaction_commit_failed()->getMessage()
 			);
 			self::assertSame( 1, $this->query_count( 'START TRANSACTION' ) );
 			self::assertSame( 1, $this->query_count( 'COMMIT' ) );
@@ -1571,7 +1574,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->fail_insert = true;
 		$this->database->last_error  = "Duplicate entry 'delivery-1213' for key 'delivery'";
 		try {
-			$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->webhook( 'non-deadlock', 'delivery-1213' ) );
+			self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->webhook( 'non-deadlock', 'delivery-1213' ) );
 			self::assertSame( 1, $this->query_count( 'START TRANSACTION' ) );
 		} finally {
 			$this->database->fail_insert = false;
@@ -1583,7 +1586,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->fail_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
 		$this->database->query_failure       = new RuntimeException( "Duplicate entry 'delivery-1213' for key 'delivery'" );
 		try {
-			$exception = $this->assert_throws( RuntimeException::class, fn () => $this->repository->claim_next() );
+			$exception = self::assert_throws_exact( RuntimeException::class, fn () => $this->repository->claim_next() );
 			self::assertStringContainsString( 'delivery-1213', $exception->getMessage() );
 			self::assertSame( 1, $this->query_count( 'START TRANSACTION' ) );
 		} finally {
@@ -1731,7 +1734,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->webhook( 'example' );
 		$this->database->zero_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
 
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->repository->claim_next() );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->claim_next() );
 		self::assertSame( 'queued', $this->database->rows[0]['state'] );
 		$this->assert_last_query_is_rollback();
 	}
@@ -1781,7 +1784,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->fail_reads          = 'read' === $change;
 		$outcome                             = DeploymentOutcome::from_code( 'success' === $change ? 'deployed' : 'policy_blocked' );
 		if ( in_array( $change, array( 'commit', 'activity', 'write', 'owner', 'read', 'correlation' ), true ) ) {
-			$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation ) );
+			self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation ) );
 			self::assertSame( 'owner' === $change ? 'failed' : 'running', $this->database->rows[0]['state'] );
 		} else {
 			$terminal = $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation );
@@ -1831,7 +1834,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$observation                         = 'unobserved' === $scenario ? null : $running;
 			$expects_failure                     = in_array( $scenario, array( 'commit', 'activity' ), true );
 			if ( $expects_failure ) {
-				$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation ) );
+				self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation ) );
 				self::assertSame( 'running', $this->database->rows[0]['state'] );
 			} else {
 				$terminal = $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation );
@@ -1957,7 +1960,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->repository->mark_mutation_started( $running->get_id() );
 		$attention = $this->repository->reconcile_confirmed_stopped( $running->get_id() );
 
-		$failure = $this->assert_throws( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
+		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
 		self::assertSame( $attention->safe_data()['id'], $failure->get_active_attempt()['id'] ?? null );
 		self::assertSame( 'needs_attention', $failure->get_active_attempt()['state'] ?? null );
 
@@ -1982,7 +1985,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->repository->mark_mutation_started( $running->get_id() );
 		$attention = $this->repository->reconcile_confirmed_stopped( $running->get_id() );
 
-		$this->assert_throws(
+		self::assert_throws_exact(
 			DeploymentStorageFailure::class,
 			fn () => $this->repository->resolve_needs_attention( $attention->get_id(), str_repeat( 'f', 32 ), 7 )
 		);
@@ -2016,7 +2019,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->tamper_update_column = 'finished_at';
 		$this->database->tamper_update_value  = '2026-07-19 00:00:01';
 
-		$this->assert_throws( DeploymentStorageFailure::class, fn () => $this->repository->reconcile_confirmed_stopped( $running->get_id() ) );
+		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->reconcile_confirmed_stopped( $running->get_id() ) );
 		self::assertSame( DeploymentState::RUNNING, $this->repository->find_exact( $running->get_id() )?->get_state() );
 	}
 
@@ -2115,7 +2118,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$webhook                               = $this->target( 'example' );
 		$this->database->management['example'] = 'gh:R_example:22222222-2222-4222-8222-222222222222';
 
-		$failure = $this->assert_throws(
+		$failure = self::assert_throws_exact(
 			$expected_exception,
 			fn () => match ( $path ) {
 				'manual' => $this->repository->admit_and_claim_manual( 'update', 'plugin', 'gh', 'R_example', $target['request'], 'main', 'branch', 1 ),
@@ -2577,46 +2580,12 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private function assert_throws(
-		string $expected_class,
-		callable $callback,
-		?string $expected_message = null,
-		?int $expected_code = null
-	): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught );
-		self::assertSame( $expected_class, $caught::class );
-		if ( null !== $expected_message ) {
-			self::assertSame( $expected_message, $caught->getMessage() );
-		}
-		if ( null !== $expected_code ) {
-			self::assertSame( $expected_code, $caught->getCode() );
-		}
-
-		return $caught;
-	}
-
 	private function assert_blocked_by_unsupported_database( string $slug ): void {
 		foreach ( array(
 			fn () => $this->repository->recent_history(),
 			fn () => $this->manual( $slug ),
 		) as $operation ) {
-			$failure = $this->assert_throws( DeploymentStorageFailure::class, $operation );
+			$failure = self::assert_throws_exact( DeploymentStorageFailure::class, $operation );
 			self::assertTrue( $failure->is_database_unsupported() );
 		}
 

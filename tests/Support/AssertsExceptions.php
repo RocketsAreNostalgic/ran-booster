@@ -19,7 +19,7 @@ trait AssertsExceptions {
 	 * @param callable(): mixed $callback
 	 * @return T
 	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $failure_message, ?string $expected_message = null ): Throwable {
+	private static function assert_throws( string $expected_class, callable $callback, string $failure_message = '', ?string $expected_message = null ): Throwable {
 		$caught = null;
 		try {
 			$callback();
@@ -31,6 +31,24 @@ trait AssertsExceptions {
 		}
 
 		Assert::assertInstanceOf( $expected_class, $caught, $failure_message );
+		if ( null !== $expected_message ) {
+			Assert::assertSame( $expected_message, $caught->getMessage(), $failure_message );
+		}
+
+		return $caught;
+	}
+
+	/**
+	 * Assert that a callable throws the exact expected exception class (not a subclass) and return it.
+	 *
+	 * @template T of Throwable
+	 * @param class-string<T>   $expected_class
+	 * @param callable(): mixed $callback
+	 * @return T
+	 */
+	private static function assert_throws_exact( string $expected_class, callable $callback, string $failure_message = '', ?string $expected_message = null ): Throwable {
+		$caught = self::assert_throws( $expected_class, $callback, $failure_message );
+		Assert::assertSame( $expected_class, $caught::class, $failure_message );
 		if ( null !== $expected_message ) {
 			Assert::assertSame( $expected_message, $caught->getMessage(), $failure_message );
 		}

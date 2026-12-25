@@ -7,7 +7,6 @@ namespace RAN\Tests\Secrets;
 // Test doubles stay local to this focused persistence test and base64 inspects the defined key encoding.
 // Native files model one atomic database option across forked processes.
 
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -16,12 +15,15 @@ use PHPUnit\Framework\TestCase;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
+use RAN\Tests\Support\AssertsExceptions;
 use RuntimeException;
 use Throwable;
 
 /** Contracts for site-key storage, atomic creation, autoload/format hardening, wpdb scrubbing, and fail-closed custody. */
 #[CoversClass( SiteKeyStore::class )]
 final class SiteKeyStoreTest extends TestCase {
+
+	use AssertsExceptions;
 
 	public const string KEY     = '12345678901234567890123456789012';
 	private const string WINNER = 'abcdefghijklmnopqrstuvwxyzABCDEF';
@@ -33,27 +35,6 @@ final class SiteKeyStoreTest extends TestCase {
 
 	private static function canonical_serialized( #[\SensitiveParameter] string $raw_key ): string {
 		return 'a:1:{s:3:"key";s:44:"' . self::encode_key( $raw_key ) . '";}';
-	}
-
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $failure_message ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-		self::assertInstanceOf( $expected_class, $caught, $failure_message );
-
-		return $caught;
 	}
 
 	private static function create_temp_directory( string $prefix ): string {

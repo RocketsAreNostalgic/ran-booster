@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Portability;
 
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
@@ -64,6 +63,7 @@ use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Activity\InMemoryActivityConnection;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
@@ -93,6 +93,9 @@ require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contrac
  * Verifies Transporter blueprint review, apply, credential transfer, release tracking, and activity recording.
  */
 final class PortabilityApplicationServiceTest extends TestCase {
+
+	use AssertsExceptions;
+
 	private const FAKE_ARCHIVE_BYTES = 'fake-protocol-13-archive';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -752,7 +755,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		self::assertSame( TargetPackageAction::ADOPT, $item->action );
 
 		if ( 'revoked' === $mode ) {
-			$failure = $this->assert_throws(
+			$failure = self::assert_throws(
 				RuntimeException::class,
 				static fn () => $service->apply( $blueprint, 0, 'adopt', array(), 'profile', true, true, null ),
 				'The final credential verification must refuse a revoked target profile.'
@@ -1264,10 +1267,10 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$failing_plugins->method( 'is_installed' )->willThrowException( PackageStorageFailure::write_failed() );
 			$storage_service = $this->service( $failing_plugins, $themes, $provider, activity: $activity );
 
-			$this->assert_throws( PackageStorageFailure::class, static fn () => $storage_service->apply( $blueprint, 0, 'adopt', array(), null, true, false, null ) );
+			self::assert_throws( PackageStorageFailure::class, static fn () => $storage_service->apply( $blueprint, 0, 'adopt', array(), null, true, false, null ) );
 			self::assertCount( 0, $connection->inserted );
 
-			$this->assert_throws( PackageStorageFailure::class, static fn () => $storage_service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null ) );
+			self::assert_throws( PackageStorageFailure::class, static fn () => $storage_service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null ) );
 			self::assertCount( 1, $connection->inserted );
 			self::assertSame( 'blueprint.apply', $connection->inserted[0]['operation'] );
 
@@ -1278,7 +1281,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$facade           = $this->prospective_facade( $release_provider, $reread_plugins, executor: $this->succeeding_executor( 'install_plugin', $state, expect_once: false ), activity: $activity );
 			$reread_service   = $this->service( $reread_plugins, $themes, $release_provider, prospective: $facade, store: $this->release_store_returning(), activity: $activity );
 
-			$this->assert_throws( RuntimeException::class, fn () => $this->apply_release_install( $reread_service, $this->release_review() ) );
+			self::assert_throws( RuntimeException::class, fn () => $this->apply_release_install( $reread_service, $this->release_review() ) );
 			self::assertCount( 3, $connection->inserted );
 			self::assertSame( 'package.install', $connection->inserted[1]['operation'] );
 			self::assertSame( 'blueprint.apply', $connection->inserted[2]['operation'] );
@@ -1291,7 +1294,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$refusal_service                                 = $this->service( $adopt_plugins, $themes, $provider, $this->operations( $adopt_plugins, $themes, activity: $activity ), activity: $activity );
 			$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array( WpPusherCoexistencePolicy::WP_PUSHER_PLUGIN );
 			try {
-				$this->assert_throws( RuntimeException::class, static fn () => $refusal_service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null ) );
+				self::assert_throws( RuntimeException::class, static fn () => $refusal_service->apply( $blueprint, 0, 'adopt', array(), null, true, true, null ) );
 			} finally {
 				$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array();
 			}
@@ -1312,7 +1315,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				secrets: new SecretsFile( null, array(), new ProviderSecretPolicyCatalog() ),
 				activity: $activity
 			);
-			$this->assert_throws(
+			self::assert_throws(
 				LocalSecretStoreUnavailable::class,
 				fn () => $cred_service->apply( $credential_bp, 0, 'managed', $this->credential_decisions(), null, false, false, null )
 			);
@@ -1550,29 +1553,6 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			array( 0 ),
 			array( 'acme-child' ),
 		);
-	}
-
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $action
-	 * @return T
-	 */
-	private function assert_throws( string $expected_class, callable $action, string $message = '' ): Throwable {
-		$caught = null;
-		try {
-			$action();
-		} catch ( AssertionFailedError $assertion_failure ) {
-			throw $assertion_failure;
-		} catch ( Throwable $throwable ) {
-			if ( ! $throwable instanceof $expected_class ) {
-				throw $throwable;
-			}
-			$caught = $throwable;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, '' !== $message ? $message : "Expected {$expected_class} to be thrown." );
-		return $caught;
 	}
 
 	/**

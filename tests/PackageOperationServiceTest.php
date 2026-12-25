@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Tests;
 
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
@@ -36,14 +35,16 @@ use RAN\Tests\PackageOperation\OperationTheme;
 use RAN\Tests\PackageOperation\OperationThemeRepository;
 use RAN\Tests\PackageOperation\OperationUpdaterLock;
 use RAN\Tests\PackageOperation\PackageOperationServiceTestCase;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RuntimeException;
-use Throwable;
 
 final class PackageOperationServiceTest extends PackageOperationServiceTestCase {
+	use AssertsExceptions;
+
 	/** @return list<array{string, bool}> */
 	public static function operation_matrix(): array {
 		return array(
@@ -75,7 +76,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			array( 'update-plugin', array( 'expected_identifier' => 'example/main.php' ), false ),
 			array( 'install-plugin', array( 'expected_identifier' => array( 'example/main.php' ) ), false ),
 		) as [$action, $input, $connect_existing] ) {
-			$failure = $this->assert_throws(
+			$failure = self::assert_throws(
 				InvalidArgumentException::class,
 				fn (): PackageOperation => PackageOperation::from_input( $action, $this->input( $action, $input ), $connect_existing ),
 				'An invalid initial identity must refuse.'
@@ -134,7 +135,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$lock             = new OperationUpdaterLock();
 		$service          = $this->operation_service( $plugins, $themes, lock: $lock, database: $database );
 
-		$failure = $this->assert_throws(
+		$failure = self::assert_throws(
 			RuntimeException::class,
 			fn (): array => $service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) ),
 			'The destination Release owner must prevent adoption or reassignment.'
@@ -300,7 +301,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		);
 		$service                  = $this->operation_service( $plugins );
 
-		$failure = $this->assert_throws(
+		$failure = self::assert_throws(
 			PackageStorageFailure::class,
 			fn (): array => $service->execute( PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true ) ),
 			'A mismatched managed package must not be reported as linked.'
@@ -336,7 +337,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$lock->available = false;
 		$service         = $this->operation_service( $plugins, lock: $lock );
 
-		$failure = $this->assert_throws(
+		$failure = self::assert_throws(
 			RuntimeException::class,
 			fn (): array => $service->execute( PackageOperation::from_input( $action, $this->input( $action ), str_starts_with( $action, 'install-' ) ) ),
 			'Lock contention must reject the package mutation.'
@@ -365,7 +366,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 					)
 				)
 			);
-			$failure   = $this->assert_throws(
+			$failure   = self::assert_throws(
 				PackageRepositoryChangeRejected::class,
 				static fn (): array => $service->execute( $operation ),
 				'A repository replacement must not edit the current adoption: ' . $case
@@ -733,7 +734,7 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			$connected = $service->connect( $operation, 'example/example.php', static fn (): bool => true );
 			self::assertSame( 'already-managed', $connected['status'] );
 
-			$this->assert_throws(
+			self::assert_throws(
 				RuntimeException::class,
 				static fn (): array => $service->adopt_release( $operation, new ManagedReleaseConfiguration( 'example', 'example.php' ), static fn (): bool => true ),
 				'Lock contention must refuse release adoption.'
@@ -813,28 +814,6 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		}
 
 		return $theme;
-	}
-
-	/**
-	 * @template T of Throwable
-	 * @param class-string<T> $expected_class
-	 * @return T
-	 */
-	private function assert_throws( string $expected_class, callable $action, string $message = '' ): Throwable {
-		$caught = null;
-		try {
-			$action();
-		} catch ( AssertionFailedError $assertion_failure ) {
-			throw $assertion_failure;
-		} catch ( Throwable $throwable ) {
-			if ( ! $throwable instanceof $expected_class ) {
-				throw $throwable;
-			}
-			$caught = $throwable;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, '' !== $message ? $message : "Expected {$expected_class} to be thrown." );
-		return $caught;
 	}
 
 	/** @param array<string, bool> $capabilities */

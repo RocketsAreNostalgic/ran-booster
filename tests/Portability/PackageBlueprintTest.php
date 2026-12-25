@@ -11,7 +11,6 @@ namespace RAN\Tests\Portability;
 
 use Closure;
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -19,6 +18,7 @@ use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintPackage;
 use RAN\Portability\PackageBlueprint;
 use RAN\Secrets\SecretsFile;
+use RAN\Tests\Support\AssertsExceptions;
 use RuntimeException;
 use Throwable;
 
@@ -26,6 +26,8 @@ use Throwable;
 #[CoversClass( BlueprintPackage::class )]
 #[CoversClass( BlueprintCredential::class )]
 final class PackageBlueprintTest extends TestCase {
+
+	use AssertsExceptions;
 
 	public function test_canonical_json_uses_the_exact_v2_schema_and_sorts_packages(): void {
 		$json = self::blueprint_json( array( self::package( 'theme', 'example-theme', 'Example Theme' ), self::package() ) );
@@ -66,7 +68,7 @@ final class PackageBlueprintTest extends TestCase {
 		$exception = self::assert_throws(
 			InvalidArgumentException::class,
 			static fn (): PackageBlueprint => PackageBlueprint::from_json( $json ),
-			'The portability blueprint is invalid.'
+			expected_message: 'The portability blueprint is invalid.'
 		);
 
 		self::assertNotContains( $unparsed_class, array_column( $exception->getTrace(), 'class' ) );
@@ -290,7 +292,7 @@ final class PackageBlueprintTest extends TestCase {
 		self::assert_throws(
 			InvalidArgumentException::class,
 			static fn (): PackageBlueprint => new PackageBlueprint( packages: $packages, credentials: $credentials ),
-			'The portability blueprint is invalid.'
+			expected_message: 'The portability blueprint is invalid.'
 		);
 	}
 
@@ -379,7 +381,7 @@ final class PackageBlueprintTest extends TestCase {
 		self::assert_throws(
 			RuntimeException::class,
 			static fn () => ( new SecretsFile( null, array() ) )->import_credentials_if_absent( $blueprint, $different ),
-			'The portability credential is not part of this blueprint.'
+			expected_message: 'The portability credential is not part of this blueprint.'
 		);
 	}
 
@@ -723,33 +725,6 @@ final class PackageBlueprintTest extends TestCase {
 		$json = self::blueprint_json( array( $package ) );
 		self::assertSame( $json, PackageBlueprint::from_json( $json )->canonical_json() );
 		self::assertStringContainsString( '"commit":null', $json );
-	}
-
-	/**
-	 * Asserts that $callback throws an instance of $expected_class and returns it.
-	 *
-	 * @template T of Throwable
-	 * @param class-string<T>  $expected_class
-	 * @param Closure(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, Closure $callback, ?string $expected_message = null ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught );
-		if ( null !== $expected_message ) {
-			self::assertSame( $expected_message, $caught->getMessage() );
-		}
-
-		return $caught;
 	}
 
 	/** @param Closure(): void $callback */

@@ -7,7 +7,6 @@ namespace RAN\Tests\Activity;
 use ArrayObject;
 use DomainException;
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,10 +25,10 @@ use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\Tests\Deployment\CredentialShapedRefTest;
 use RAN\Tests\RANBoosterTestCase;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RuntimeException;
 use stdClass;
-use Throwable;
 use wpdb;
 
 require_once __DIR__ . '/ActivityWordPressFunctions.php';
@@ -37,6 +36,7 @@ require_once __DIR__ . '/ActivityConnection.php';
 
 /** Storage, validation, announcement, retention, and projection contracts for ActivityStore. */
 final class ActivityStoreTest extends RANBoosterTestCase {
+	use AssertsExceptions;
 	use CapturesBoosterLog;
 
 	private ActivityConnection $connection;
@@ -612,13 +612,13 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 					}
 				);
 			},
-			'Listener 1.'
+			expected_message: 'Listener 1.'
 		);
 		// The first listener's own exception, with nothing chained from running the second one.
 		self::assertNull( $exception->getPrevious() );
 		self::assertSame( array( 'no_candidates' ), $calls->getArrayCopy() );
 
-		self::assert_throws( DomainException::class, static fn () => ActivityStore::announce_held(), 'Listener 2.' );
+		self::assert_throws( DomainException::class, static fn () => ActivityStore::announce_held(), expected_message: 'Listener 2.' );
 		self::assertSame( array( 'no_candidates', 'update_available' ), $calls->getArrayCopy() );
 	}
 
@@ -652,7 +652,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			self::assert_throws(
 				InvalidArgumentException::class,
 				fn () => ( new BoundActivityReporter( $this->store, 'gh', static fn (): ?array => null ) )->begin( new ActivityRequest( $operation ) ),
-				'The activity target or operation is invalid.'
+				expected_message: 'The activity target or operation is invalid.'
 			);
 		}
 		self::assertSame( array(), $this->connection->inserted );
@@ -1963,33 +1963,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		} finally {
 			$this->stop_log_capture();
 		}
-	}
-
-	/**
-	 * Asserts that $callback throws an instance of $expected_class and returns it.
-	 *
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, ?string $expected_message = null ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught );
-		if ( null !== $expected_message ) {
-			self::assertSame( $expected_message, $caught->getMessage() );
-		}
-
-		return $caught;
 	}
 
 	/** @param list<string> $needles */

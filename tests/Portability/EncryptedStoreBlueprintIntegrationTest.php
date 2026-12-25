@@ -13,7 +13,6 @@ namespace RAN\Tests\Portability;
 // Base64 is used only to prove that key material is absent from the envelope.
 
 use Error;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\CredentialPolicy as GitHubCredentialPolicy;
@@ -54,13 +53,15 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
-use Throwable;
 use ZipArchive;
 
 final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
+	use AssertsExceptions;
+
 	// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep the fixture token split so credential scanners do not treat it as a live PAT.
 	private const CLASSIC_TOKEN    = 'ghp_' . 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 	private const ARCHIVE_PASSWORD = 'correct-horse-battery-staple';
@@ -605,27 +606,6 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		);
 		self::assertSame( 'https://git.verified.example', $target_secrets->credential_material( 'selfhosted', $imported_ids[0] )['configuration']['instance_url'] ?? null );
 		self::assertSame( 'rotated-target-secret-canary', $target_secrets->credential_material( 'selfhosted', $imported_ids[0] )['secret'] ?? null );
-	}
-
-	/**
-	 * @template TException of Throwable
-	 * @param class-string<TException> $expected
-	 * @param callable(): mixed        $action
-	 * @return TException
-	 */
-	private static function assert_throws( string $expected, callable $action, string $message ): Throwable {
-		$caught = null;
-		try {
-			$action();
-		} catch ( AssertionFailedError $failure ) {
-			throw $failure;
-		} catch ( Throwable $exception ) {
-			$caught = $exception;
-		}
-
-		self::assertInstanceOf( $expected, $caught, $message );
-
-		return $caught;
 	}
 
 	/** @param list<BlueprintCredential> $credentials */

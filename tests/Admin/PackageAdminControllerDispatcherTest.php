@@ -19,9 +19,9 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/InMemoryPublicRepositoryLookupProfileStore.php';
 require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
-use PHPUnit\Framework\{AssertionFailedError, TestCase};
 use PHPUnit\Framework\Attributes\{DataProvider, PreserveGlobalState, RunInSeparateProcess, TestWith};
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
 use RAN\{AbstractPackage, Booster, Dashboard, Dispatcher, ManagedRepository, Package, PackageOperationService, PackageRepositoryRequestResolver, PackageSource};
 use RAN\Activity\ActivityStore;
 use RAN\Admin\{AdminTabRegistry, BulkPackageAction, BulkPackageResult, DeploymentAdminPresenter, ManagedPackageWebhookAuthorityResolver, PackageAdminController, PackagePagePresenter, ProviderSettingsPresenter, ProviderTabLinks, RepositoryPickerController};
@@ -36,7 +36,7 @@ use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, Package
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, ExternalFixtureProvider, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{BuildsStubDashboard, CapturesBoosterLog, HtmxResponseCapture, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\Support\{AssertsExceptions, BuildsStubDashboard, CapturesBoosterLog, HtmxResponseCapture, InMemoryPublicRepositoryLookupProfileStore};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\WordPress\WordPressUpdaterLock;
 use WP_Error;
@@ -45,6 +45,7 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class PackageAdminControllerDispatcherTest extends TestCase {
 
+	use AssertsExceptions;
 	use BuildsStubDashboard;
 	use CapturesBoosterLog;
 
@@ -1128,11 +1129,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	public function test_choosing_a_package_credential_needs_secret_authority( string $action, ?string $own, array $choice, bool $chooses ): void {
 		$_POST['_ran_booster_reinstall_nonce']    = 'test-nonce'; // The reinstall form carries its own nonce field.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		$this->assert_throws(
+		self::assert_permission_denied(
 			fn (): array => $this->manage_package_credential( $action, $own, $choice ),
-			\RuntimeException::class,
-			message_fragment: 'You do not have sufficient permissions',
-			label: 'manage_options=false for ' . $action
+			'manage_options=false for ' . $action
 		);
 		foreach ( array( 'activate_plugins', null ) as $missing ) {
 			$GLOBALS['ran_booster_test_capabilities']  = null === $missing ? array() : array( $missing => false );
@@ -1220,11 +1219,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			'install_plugins' => true,
 			'manage_options'  => false,
 		);
-		$this->assert_throws(
+		self::assert_permission_denied(
 			static fn (): bool|string => $controller->manage( $dashboard, 'install-plugin', $lookup_request, true ),
-			\RuntimeException::class,
-			message_fragment: 'You do not have sufficient permissions',
-			label: 'no-JS lookup without manage_options'
+			'no-JS lookup without manage_options'
 		);
 		self::assertSame( array(), $provider->requests );
 
@@ -1375,7 +1372,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
 			$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-package-edit-region';
 
-			$dispatch_redirect = fn ( string $label ) => $this->assert_throws( static fn () => $dispatcher->dispatch_post_requests(), \RuntimeException::class, exact_message: 'captured-redirect', label: $label );
+			$dispatch_redirect = static fn ( string $label ) => self::assert_throws_exact( \RuntimeException::class, static fn () => $dispatcher->dispatch_post_requests(), $label, 'captured-redirect' );
 
 			$dispatch_redirect( 'scoped package save redirect' );
 			self::assertNull( $dispatcher->captured_location );
@@ -1425,7 +1422,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			// Without JavaScript (no HTTP_HX_REQUEST), check_admin_referer() preserves native behaviour.
 			unset( $_SERVER['HTTP_HX_REQUEST'] );
 			$GLOBALS['ran_booster_test_nonce_valid'] = false;
-			$this->assert_throws( $edit, \RuntimeException::class, exact_message: 'Invalid nonce.', label: 'non-HTMX invalid nonce' );
+			self::assert_throws_exact( \RuntimeException::class, $edit, 'non-HTMX invalid nonce', 'Invalid nonce.' );
 			self::assertSame(
 				array( PackageAdminController::package_nonce_action( 'edit-plugin', $this->unchanged_edit_request()['file'] ) ),
 				$GLOBALS['ran_booster_test_nonce_checks']
@@ -1435,7 +1432,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			$_SERVER['HTTP_HX_REQUEST']               = 'true';
 			$GLOBALS['ran_booster_test_nonce_valid']  = true;
 			$GLOBALS['ran_booster_test_capabilities'] = array( 'update_plugins' => false );
-			$this->assert_throws( $edit, \RuntimeException::class, exact_message: 'You do not have sufficient permissions to access this page.', label: 'HTMX capability failure' );
+			self::assert_throws_exact( \RuntimeException::class, $edit, 'HTMX capability failure', 'You do not have sufficient permissions to access this page.' );
 		} finally {
 			$_SERVER = $previous_server;
 			unset( $_POST['_wpnonce'], $GLOBALS['ran_booster_test_capabilities'] );
@@ -1456,7 +1453,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		foreach ( array( 'install-plugin', 'install-theme', 'edit-plugin', 'edit-theme', 'update-plugin', 'update-theme', 'unlink-plugin', 'unlink-theme', 'unlink-delete-plugin', 'unlink-delete-theme', 'recover-plugin', 'recover-theme' ) as $action ) {
 			$GLOBALS['ran_booster_test_nonce_checks'] = array();
-			$this->assert_throws( static fn (): bool|string => $controller->manage( $dashboard, $action, array( 'action' => $action ), true ), \RuntimeException::class, message_fragment: 'You do not have sufficient permissions', label: $action );
+			self::assert_permission_denied( static fn (): bool|string => $controller->manage( $dashboard, $action, array( 'action' => $action ), true ), $action );
 			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'], $action );
 		}
 
@@ -1466,7 +1463,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		);
 		foreach ( array( 'bulk-plugin', 'bulk-theme' ) as $bulk_action ) {
 			$GLOBALS['ran_booster_test_nonce_checks'] = array();
-			$this->assert_throws( static fn (): ?string => $controller->manage_bulk( $dashboard, $bulk_action, $bulk_request, true ), \RuntimeException::class, message_fragment: 'You do not have sufficient permissions', label: $bulk_action );
+			self::assert_permission_denied( static fn (): ?string => $controller->manage_bulk( $dashboard, $bulk_action, $bulk_request, true ), $bulk_action );
 			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'], $bulk_action );
 		}
 	}
@@ -1556,31 +1553,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertSame( $expected_status, $GLOBALS['ran_booster_test_status_header'] );
 	}
 
-	/**
-	 * Assert that `$callback` throws an exact `$expected_class` exception without swallowing PHPUnit failures.
-	 *
-	 * @param callable(): mixed        $callback
-	 * @param class-string<\Throwable> $expected_class
-	 */
-	private function assert_throws( callable $callback, string $expected_class, ?string $exact_message = null, ?string $message_fragment = null, string $label = '' ): void {
-		try {
-			$callback();
-		} catch ( \Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			self::assertSame( $expected_class, $failure::class, $label );
-			if ( null !== $exact_message ) {
-				self::assertSame( $exact_message, $failure->getMessage(), $label );
-			}
-			if ( null !== $message_fragment ) {
-				self::assertStringContainsString( $message_fragment, $failure->getMessage(), $label );
-			}
-
-			return;
-		}
-
-		self::fail( '' !== $label ? 'Expected ' . $expected_class . ' for ' . $label . '.' : 'Expected ' . $expected_class . '.' );
+	/** @param callable(): mixed $callback */
+	private static function assert_permission_denied( callable $callback, string $label ): void {
+		$failure = self::assert_throws_exact( \RuntimeException::class, $callback, $label );
+		self::assertStringContainsString( 'You do not have sufficient permissions', $failure->getMessage(), $label );
 	}
 
 	/** Build a real PackageOperationService backed by the given coordinator and repositories. */
@@ -1669,11 +1645,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 		$result = null;
 		if ( 'capability' === $boundary ) {
-			$this->assert_throws(
+			self::assert_permission_denied(
 				static fn (): bool|string => $controller->manage( $dashboard, 'recover-' . $type, $request, true ),
-				\RuntimeException::class,
-				message_fragment: 'You do not have sufficient permissions',
-				label: $type . '-' . $boundary
+				$type . '-' . $boundary
 			);
 		} else {
 			$result = $controller->manage( $dashboard, 'recover-' . $type, $request, true );

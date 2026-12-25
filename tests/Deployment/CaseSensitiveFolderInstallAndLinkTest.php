@@ -1,37 +1,27 @@
 <?php
+/**
+ * Case-sensitive folder collision proofs for plugin and theme installs and links (#1512).
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Deployment;
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
-use PHPUnit\Framework\TestCase;
-use RAN\Deployment\AdmittedBranchHostAdapter;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\DeploymentStorageFailure;
-use RAN\Package;
-use RAN\PackageOperation;
-use RAN\PackageOperationService;
-use RAN\PackageRemoval\PackageRemovalService;
-use RAN\PackageSource;
+use PHPUnit\Framework\{AssertionFailedError, TestCase};
+use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunTestsInSeparateProcesses};
+use RAN\{Package, PackageOperation, PackageOperationService, PackageSource};
+use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentStorageFailure};
+use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Storage\Database;
-use RAN\Storage\PackageStorageFailure;
-use RAN\Storage\PluginNotFound;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\ThemeRepository;
+use RAN\Storage\{Database, PackageStorageFailure, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\Storage\StorageTestWpdb;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-use ReflectionClass;
+use Throwable;
 
 /**
  * Regression proofs for issue #1512 across all three case-sensitive folder gaps
@@ -95,13 +85,12 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		) as $type => [ $repository, $repository_id, $slug ] ) {
 			$adapter     = $this->install_adapter( $type, $repository, $repository_id, $slug );
 			$declaration = $adapter->declaration();
-
-			try {
-				$adapter->frozen_target( $declaration, false );
-				self::fail( 'Fresh install must refuse an unmanaged mixed-case destination: ' . $type );
-			} catch ( AdmittedBranchStageFailure $failure ) {
-				self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS, $failure->outcome_code, $type );
-			}
+			$failure     = self::assert_throws(
+				AdmittedBranchStageFailure::class,
+				static fn () => $adapter->frozen_target( $declaration, false ),
+				'Fresh install must refuse an unmanaged mixed-case destination: ' . $type
+			);
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS, $failure->outcome_code, $type );
 		}
 	}
 
@@ -110,28 +99,23 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		mkdir( $this->base . '/plugins/My-Plugin', 0700 );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Managed mixed-case theme folder on disk.
 		mkdir( $this->base . '/themes/My-Theme', 0700 );
-		$GLOBALS['ran_booster_cs_plugins'] = array(
-			'My-Plugin/main.php' => $this->plugin_headers( 'My Plugin' ),
-		);
-		$GLOBALS['ran_booster_cs_themes']  = array(
-			'My-Theme' => new \WP_Theme( 'My-Theme' ),
-		);
+		$GLOBALS['ran_booster_cs_plugins'] = array( 'My-Plugin/main.php' => $this->plugin_headers( 'My Plugin' ) );
+		$GLOBALS['ran_booster_cs_themes']  = array( 'My-Theme' => new \WP_Theme( 'My-Theme' ) );
 		$this->seed_managed_row( 1, 'My-Plugin/main.php', 'owner/My-Plugin', 'R_plugin' );
 		$this->seed_managed_row( 2, 'My-Theme', 'owner/My-Theme', 'R_theme' );
 
 		foreach ( array(
-			'plugin' => array( 'owner/My-Plugin', 'R_plugin', 'my-plugin', 'My-Plugin/main.php' ),
-			'theme'  => array( 'owner/My-Theme', 'R_theme', 'my-theme', 'My-Theme' ),
-		) as $type => [ $repository, $repository_id, $slug, $expected_id ] ) {
+			'plugin' => array( 'owner/My-Plugin', 'R_plugin', 'my-plugin', 'My-Plugin', 'My-Plugin/main.php' ),
+			'theme'  => array( 'owner/My-Theme', 'R_theme', 'my-theme', 'My-Theme', 'My-Theme' ),
+		) as $type => [ $repository, $repository_id, $slug, $input_slug, $expected_id ] ) {
 			$adapter     = $this->install_adapter( $type, $repository, $repository_id, $slug );
 			$declaration = $adapter->declaration();
-
-			try {
-				$adapter->frozen_target( $declaration, false );
-				self::fail( 'Matching managed mixed-case folder must report already_managed: ' . $type );
-			} catch ( AdmittedBranchStageFailure $failure ) {
-				self::assertSame( DeploymentOutcome::CODE_ALREADY_MANAGED, $failure->outcome_code, $type );
-			}
+			$failure     = self::assert_throws(
+				AdmittedBranchStageFailure::class,
+				static fn () => $adapter->frozen_target( $declaration, false ),
+				'Matching managed mixed-case folder must report already_managed: ' . $type
+			);
+			self::assertSame( DeploymentOutcome::CODE_ALREADY_MANAGED, $failure->outcome_code, $type );
 
 			$coordinator         = new CaseSensitiveTestCoordinator();
 			$coordinator->result = array(
@@ -139,14 +123,8 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 				'correlation_id' => str_repeat( 'a', 32 ),
 				'outcome_code'   => DeploymentOutcome::CODE_ALREADY_MANAGED,
 			);
-			$service             = $this->operation_service( $coordinator );
-			$result              = $service->execute(
-				PackageOperation::from_input( 'install-' . $type, $this->install_input( $repository, $repository_id, 'plugin' === $type ? 'My-Plugin' : 'My-Theme' ) )
-			);
-
-			self::assertSame( 'already-managed', $result['status'], $type );
-			self::assertInstanceOf( Package::class, $result['package'] ?? null, $type );
-			self::assertSame( $expected_id, $result['package']->get_identifier(), $type );
+			$result              = $this->execute_install( $this->operation_service( $coordinator ), 'install-' . $type, $repository, $repository_id, $input_slug );
+			self::assert_already_managed( $result, $expected_id, $type );
 		}
 	}
 
@@ -166,77 +144,29 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		/** @var \wpdb $wpdb */
 		$wpdb = $GLOBALS['wpdb'];
 
-		// Linking My-Plugin/other.php when my-plugin/main.php is managed must be refused.
-		try {
-			$service->execute(
-				PackageOperation::from_input(
-					'install-plugin',
-					$this->install_input(
-						'owner/My-Plugin',
-						'R_other_plugin',
-						'My-Plugin'
-					),
-					true,
-					'My-Plugin/other.php'
-				)
+		// Linking a second plugin or theme into a case-colliding managed folder must be refused.
+		foreach ( array(
+			array( 'install-plugin', 'owner/My-Plugin', 'R_other_plugin', 'My-Plugin', 'My-Plugin/other.php', 'Linking a second plugin into a case-colliding managed folder must be refused.' ),
+			array( 'install-theme', 'owner/My-Theme', 'R_other_theme', 'My-Theme', 'My-Theme', 'Linking a theme whose folder collides in case with a managed theme must be refused.' ),
+		) as [ $action, $repository, $repository_id, $slug, $target_id, $message ] ) {
+			$failure = self::assert_throws(
+				PackageStorageFailure::class,
+				fn () => $this->execute_install( $service, $action, $repository, $repository_id, $slug, true, $target_id ),
+				$message
 			);
-			self::fail( 'Linking a second plugin into a case-colliding managed folder must be refused.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_adoption_conflict', $failure->get_diagnostic_id() );
-		}
-
-		// Linking My-Theme when my-theme is managed must be refused.
-		try {
-			$service->execute(
-				PackageOperation::from_input(
-					'install-theme',
-					$this->install_input(
-						'owner/My-Theme',
-						'R_other_theme',
-						'My-Theme'
-					),
-					true,
-					'My-Theme'
-				)
-			);
-			self::fail( 'Linking a theme whose folder collides in case with a managed theme must be refused.' );
-		} catch ( PackageStorageFailure $failure ) {
 			self::assertSame( 'ran_booster_storage_adoption_conflict', $failure->get_diagnostic_id() );
 		}
 
 		self::assertCount( 2, $wpdb->rows );
 
 		// Idempotent repeat link of the exact same managed plugin and theme still reports already-managed.
-		$repeat_plugin = $service->execute(
-			PackageOperation::from_input(
-				'install-plugin',
-				$this->install_input(
-					'owner/my-plugin',
-					'R_plugin',
-					'my-plugin'
-				),
-				true,
-				'my-plugin/main.php'
-			)
-		);
-		$repeat_theme  = $service->execute(
-			PackageOperation::from_input(
-				'install-theme',
-				$this->install_input(
-					'owner/my-theme',
-					'R_theme',
-					'my-theme'
-				),
-				true,
-				'my-theme'
-			)
-		);
-		self::assertSame( 'already-managed', $repeat_plugin['status'] );
-		self::assertInstanceOf( Package::class, $repeat_plugin['package'] ?? null );
-		self::assertSame( 'my-plugin/main.php', $repeat_plugin['package']->get_identifier() );
-		self::assertSame( 'already-managed', $repeat_theme['status'] );
-		self::assertInstanceOf( Package::class, $repeat_theme['package'] ?? null );
-		self::assertSame( 'my-theme', $repeat_theme['package']->get_identifier() );
+		foreach ( array(
+			array( 'install-plugin', 'owner/my-plugin', 'R_plugin', 'my-plugin', 'my-plugin/main.php' ),
+			array( 'install-theme', 'owner/my-theme', 'R_theme', 'my-theme', 'my-theme' ),
+		) as [ $action, $repository, $repository_id, $slug, $expected_id ] ) {
+			$result = $this->execute_install( $service, $action, $repository, $repository_id, $slug, true, $expected_id );
+			self::assert_already_managed( $result, $expected_id );
+		}
 	}
 
 	public function test_repeat_install_of_managed_mixed_case_plugin_or_theme_reports_already_managed(): void {
@@ -244,63 +174,47 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 			'My-Plugin/a.php'    => $this->plugin_headers( 'Sibling Plugin' ),
 			'My-Plugin/main.php' => $this->plugin_headers( 'My Plugin' ),
 		);
-		$GLOBALS['ran_booster_cs_themes']  = array(
-			'My-Theme' => new \WP_Theme( 'My-Theme' ),
-		);
+		$GLOBALS['ran_booster_cs_themes']  = array( 'My-Theme' => new \WP_Theme( 'My-Theme' ) );
 		$this->seed_managed_row( 1, 'My-Plugin/main.php', 'owner/My-Plugin', 'R_plugin' );
 		$this->seed_managed_row( 2, 'My-Theme', 'owner/My-Theme', 'R_theme' );
 
 		// Confirm exact-spelling from_slug() contracts stay intact on case-sensitive hosts.
-		try {
-			( new PluginRepository() )->from_slug( 'my-plugin' );
-			self::fail( 'PluginRepository::from_slug() must remain exact-spelling.' );
-		} catch ( PluginNotFound ) {
-			$this->addToAssertionCount( 1 );
-		}
+		self::assert_throws(
+			PluginNotFound::class,
+			static fn () => ( new PluginRepository() )->from_slug( 'my-plugin' ),
+			'PluginRepository::from_slug() must remain exact-spelling.'
+		);
 
 		$coordinator          = new CaseSensitiveTestCoordinator();
 		$coordinator->failure = DeploymentStorageFailure::folder_managed();
 		$service              = $this->operation_service( $coordinator );
+		$same_repo_cases      = array(
+			array( 'install-plugin', 'owner/My-Plugin', 'R_plugin', 'My-Plugin', 'My-Plugin/main.php' ),
+			array( 'install-theme', 'owner/My-Theme', 'R_theme', 'My-Theme', 'My-Theme' ),
+		);
 
 		// Same repository repeat installs resolve to already-managed for both plugin (including shared folder) and theme.
-		$plugin_result = $service->execute(
-			PackageOperation::from_input( 'install-plugin', $this->install_input( 'owner/My-Plugin', 'R_plugin', 'My-Plugin' ) )
-		);
-		self::assertSame( 'already-managed', $plugin_result['status'] );
-		self::assertInstanceOf( Package::class, $plugin_result['package'] ?? null );
-		self::assertSame( 'My-Plugin/main.php', $plugin_result['package']->get_identifier() );
-
-		$theme_result = $service->execute(
-			PackageOperation::from_input( 'install-theme', $this->install_input( 'owner/My-Theme', 'R_theme', 'My-Theme' ) )
-		);
-		self::assertSame( 'already-managed', $theme_result['status'] );
-		self::assertInstanceOf( Package::class, $theme_result['package'] ?? null );
-		self::assertSame( 'My-Theme', $theme_result['package']->get_identifier() );
+		foreach ( $same_repo_cases as [ $action, $repository, $repository_id, $slug, $expected_id ] ) {
+			self::assert_already_managed( $this->execute_install( $service, $action, $repository, $repository_id, $slug ), $expected_id );
+		}
 
 		// Different repository repeat installs refuse with package_already_exists for both plugin and theme.
-		$other_plugin = $service->execute(
-			PackageOperation::from_input( 'install-plugin', $this->install_input( 'owner/other-plugin', 'R_other_plugin', 'My-Plugin' ) )
-		);
-		self::assertSame( 'failed', $other_plugin['status'] );
-		self::assertSame( 'package_already_exists', $other_plugin['outcome_code'] ?? null );
-
-		$other_theme = $service->execute(
-			PackageOperation::from_input( 'install-theme', $this->install_input( 'owner/other-theme', 'R_other_theme', 'My-Theme' ) )
-		);
-		self::assertSame( 'failed', $other_theme['status'] );
-		self::assertSame( 'package_already_exists', $other_theme['outcome_code'] ?? null );
+		foreach ( array(
+			array( 'install-plugin', 'owner/other-plugin', 'R_other_plugin', 'My-Plugin' ),
+			array( 'install-theme', 'owner/other-theme', 'R_other_theme', 'My-Theme' ),
+		) as [ $action, $repository, $repository_id, $slug ] ) {
+			$result = $this->execute_install( $service, $action, $repository, $repository_id, $slug );
+			self::assertSame( 'failed', $result['status'] );
+			self::assertSame( 'package_already_exists', $result['outcome_code'] ?? null );
+		}
 
 		// Missing files on disk still fall back to package_already_exists rather than claiming already-managed.
 		$GLOBALS['ran_booster_cs_plugins'] = array();
 		$GLOBALS['ran_booster_cs_themes']  = array();
-		$missing_plugin                    = $service->execute(
-			PackageOperation::from_input( 'install-plugin', $this->install_input( 'owner/My-Plugin', 'R_plugin', 'My-Plugin' ) )
-		);
-		$missing_theme                     = $service->execute(
-			PackageOperation::from_input( 'install-theme', $this->install_input( 'owner/My-Theme', 'R_theme', 'My-Theme' ) )
-		);
-		self::assertSame( 'package_already_exists', $missing_plugin['outcome_code'] ?? null );
-		self::assertSame( 'package_already_exists', $missing_theme['outcome_code'] ?? null );
+		foreach ( $same_repo_cases as [ $action, $repository, $repository_id, $slug ] ) {
+			$result = $this->execute_install( $service, $action, $repository, $repository_id, $slug );
+			self::assertSame( 'package_already_exists', $result['outcome_code'] ?? null );
+		}
 	}
 
 	private function install_adapter( string $type, string $repository, string $repository_id, string $slug ): AdmittedBranchHostAdapter {
@@ -331,19 +245,52 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 			new ProviderRegistry(),
 			new RepositorySourceGuard(),
 			new CaseSensitiveTestUpdaterLock(),
-			( new ReflectionClass( WordPressCorePackageExecutor::class ) )->newInstanceWithoutConstructor(),
+			new WordPressCorePackageExecutor(),
 			$this->base . '/maintenance'
 		);
 	}
 
 	private function operation_service( DeploymentCoordinator $coordinator ): PackageOperationService {
+		$plugins      = new PluginRepository();
+		$themes       = new ThemeRepository();
+		$updater_lock = new CaseSensitiveTestUpdaterLock();
+
 		return new PackageOperationService(
-			new PluginRepository(),
-			new ThemeRepository(),
+			$plugins,
+			$themes,
 			$coordinator,
-			( new ReflectionClass( PackageRemovalService::class ) )->newInstanceWithoutConstructor(),
-			new CaseSensitiveTestUpdaterLock(),
+			new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $updater_lock ),
+			$updater_lock,
 			new RepositorySourceGuard()
+		);
+	}
+
+	/** @return array<string, mixed> */
+	private function execute_install(
+		PackageOperationService $service,
+		string $action,
+		string $repository,
+		string $repository_id,
+		string $slug,
+		bool $connect_existing = false,
+		?string $link_identifier = null
+	): array {
+		return $service->execute(
+			PackageOperation::from_input(
+				$action,
+				array(
+					'provider'                            => 'gh',
+					'repository'                          => $repository,
+					'branch'                              => 'main',
+					'provider_repository_id'              => $repository_id,
+					'provider_repository_identity_source' => 'picker',
+					'package_slug'                        => $slug,
+					'deployment_policy'                   => DeploymentPolicy::MANUAL->value,
+					'private'                             => '0',
+				),
+				$connect_existing,
+				$link_identifier
+			)
 		);
 	}
 
@@ -368,26 +315,6 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 		);
 	}
 
-	/**
-	 * @param array<string, mixed> $overrides
-	 * @return array<string, mixed>
-	 */
-	private function install_input( string $repository, string $repository_id, string $slug, array $overrides = array() ): array {
-		return array_merge(
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => $repository,
-				'branch'                              => 'main',
-				'provider_repository_id'              => $repository_id,
-				'provider_repository_identity_source' => 'picker',
-				'package_slug'                        => $slug,
-				'deployment_policy'                   => DeploymentPolicy::MANUAL->value,
-				'private'                             => '0',
-			),
-			$overrides
-		);
-	}
-
 	/** @return array{Name:string,PluginURI:string,Version:string,Description:string,Author:string,AuthorURI:string,TextDomain:string,DomainPath:string,Network:bool,Title:string,AuthorName:string} */
 	private function plugin_headers( string $name ): array {
 		return array(
@@ -403,6 +330,35 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 			'Title'       => $name,
 			'AuthorName'  => 'Example',
 		);
+	}
+
+	/** @param array<string, mixed> $result */
+	private static function assert_already_managed( array $result, string $expected_id, string $message = '' ): void {
+		self::assertSame( 'already-managed', $result['status'], $message );
+		self::assertInstanceOf( Package::class, $result['package'] ?? null, $message );
+		self::assertSame( $expected_id, $result['package']->get_identifier(), $message );
+	}
+
+	/**
+	 * @template T of Throwable
+	 * @param class-string<T>   $expected_class
+	 * @param callable(): mixed $callback
+	 * @return T
+	 */
+	private static function assert_throws( string $expected_class, callable $callback, string $message ): Throwable {
+		$caught = null;
+		try {
+			$callback();
+		} catch ( Throwable $failure ) {
+			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
+				throw $failure;
+			}
+			$caught = $failure;
+		}
+
+		self::assertInstanceOf( $expected_class, $caught, $message );
+
+		return $caught;
 	}
 
 	private function remove_directory( string $directory ): void {

@@ -10,24 +10,19 @@ require_once dirname( __DIR__ ) . '/Support/WPError.php';
 
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GeneralSettingsAdminService;
-use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioningResult;
-use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
-use RAN\Troubleshooting\LocalTroubleshootingService;
-use RAN\Troubleshooting\TroubleshootingService;
+use RAN\Tests\Support\BuildsStubDashboard;
 use RuntimeException;
 use WP_Error;
 
 final class DashboardNoticeLoggingTest extends TestCase {
+	use BuildsStubDashboard;
 
 	private string $directory;
 	private TemporaryDebugCapture $capture;
@@ -143,20 +138,5 @@ final class DashboardNoticeLoggingTest extends TestCase {
 		self::assertStringContainsString( '"state":"storage_needs_attention"', $entries[0]['line'] );
 		self::assertStringNotContainsString( 'path-canary', $entries[0]['line'] );
 		self::assertStringNotContainsString( 'sentinel-storage-message', $entries[0]['line'] );
-	}
-
-	private function dashboard(): Dashboard {
-		$database = new Database();
-		$secrets  = new SecretsFile( null, array() );
-		$registry = new ProviderRegistry( array() );
-
-		return new Dashboard(
-			$database,
-			new PluginRepository( $database ),
-			new Booster(),
-			new ThemeRepository( $database ),
-			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
-			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
-		);
 	}
 }

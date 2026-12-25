@@ -5,25 +5,17 @@ declare(strict_types=1);
 namespace RAN\Tests\Troubleshooting;
 
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Booster;
-use RAN\Dashboard;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Secrets\SecretsFile;
-use RAN\Storage\CredentialUsageReader;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\BuildsStubDashboard;
 use RAN\Troubleshooting\InstallationFacts;
-use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\SupportReport;
-use RAN\Troubleshooting\TroubleshootingService;
 
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 
 final class ManualActionSupportReportTest extends TestCase {
+	use BuildsStubDashboard;
 
 	private string $directory;
 	private TemporaryDebugCapture $capture;
@@ -134,21 +126,6 @@ final class ManualActionSupportReportTest extends TestCase {
 		self::assertFileDoesNotExist( $this->directory . '/ran-booster-debug.php' );
 		self::assertFileDoesNotExist( $this->directory . '/ran-booster-debug.php.lock' );
 		self::assertStringNotContainsString( 'inactive-exception-canary', $report );
-	}
-
-	private function dashboard(): Dashboard {
-		$database = new Database();
-		$secrets  = new SecretsFile( null, array() );
-		$registry = new ProviderRegistry( array() );
-
-		return new Dashboard(
-			$database,
-			new PluginRepository( $database ),
-			new Booster(),
-			new ThemeRepository( $database ),
-			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
-			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
-		);
 	}
 
 	private function report(): string {

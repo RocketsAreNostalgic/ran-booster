@@ -103,6 +103,17 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   semantics (locks, archive cleanup, diagnostics) rather than letting paths drift into conflicting
   behavior. Enforce exact line-level deltas at implementation and merge—not to block lightweight
   scope spikes or single-pair prototypes—and actively retire any seam once its consumer is removed.
+  **Pre-implementation LoC budget gate:** Before coding any PR projected to exceed **`+100` net
+  production NCLOC** (or **`+400` net test NCLOC**), **any `perf` change exceeding `+50` net
+  production NCLOC**, or **any work that would exceed an already-approved feature budget**, stop
+  and obtain explicit maintainer sign-off with receipts: exact projected prod/test NCLOC delta, why
+  simplifying existing code cannot solve it, and — for `perf` — a measured before/after benchmark
+  on a representative production setup (e.g. warm OPcache, not cold-only micro-cases) proving the
+  gain justifies the complexity. Lightweight spikes and prototypes used to size the change or
+  gather these receipts are allowed before sign-off; do not open the implementation PR from them
+  until it is given. Once a feature's projected budget is approved, proceed without re-gating
+  unless implementation exceeds it. Adding `0` new concrete types never exempts net growth poured
+  into existing files.
 - **Secrets & disposable-site safety:** Never commit or print PATs, Bitbucket tokens, webhook
   secrets, the site-owned secrets sidecar, logs, `vendor`, or `node_modules`. Any change touching an
   auth header, token prefix, or secret-bearing field must satisfy the 4-layer Credential &

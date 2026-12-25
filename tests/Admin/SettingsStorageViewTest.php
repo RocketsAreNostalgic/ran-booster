@@ -291,6 +291,80 @@ final class SettingsStorageViewTest extends TestCase {
 		}
 	}
 
+	/** @return array<string, array{string, string, bool, bool}> */
+	public static function cli_cron_storage_path_warning_cases(): array {
+		return array(
+			'storage_healthy unknown'         => array( 'storage_healthy', 'unknown', true, true ),
+			'path_configured unknown'         => array( 'path_configured', 'unknown', true, true ),
+			'storage_healthy automatic'       => array( 'storage_healthy', 'automatic', false, false ),
+			'storage_healthy manual'          => array( 'storage_healthy', 'manual', false, false ),
+			'path_configured automatic'       => array( 'path_configured', 'automatic', false, true ),
+			'path_configured manual'          => array( 'path_configured', 'manual', false, true ),
+			'storage_needs_attention unknown' => array( 'storage_needs_attention', 'unknown', false, true ),
+			'manual_required unknown'         => array( 'manual_required', 'unknown', false, true ),
+		);
+	}
+
+	#[DataProvider( 'cli_cron_storage_path_warning_cases' )]
+	public function test_storage_view_warns_and_opens_card_for_unknown_provenance_working_paths(
+		string $status,
+		string $path_source,
+		bool $expect_warning,
+		bool $expect_card_open
+	): void {
+		$html  = $this->render_storage(
+			array(
+				'status'              => $status,
+				'reason_code'         => 'storage_needs_attention' === $status ? 'configured_path_unsafe' : '',
+				'message'             => 'Secure storage status.',
+				'candidate_path'      => '/private/canary-cli-cron/ran-booster-store.json',
+				'path_source'         => $path_source,
+				'can_provision'       => false,
+				'action_url'          => '/admin',
+				'manual_preflight'    => null,
+				'directory_commands'  => array(),
+				'config_alternatives' => null,
+				'recovery'            => null,
+			)
+		);
+		$xpath = $this->xpath( $html );
+
+		self::assertSame(
+			$expect_card_open ? 1.0 : 0.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' )
+		);
+
+		if ( ! $expect_warning ) {
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
+			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-cli-cron-warning])' ) );
+			return;
+		}
+
+		self::assertSame(
+			1.0,
+			$xpath->evaluate( 'count(//div[@id="ran-booster-storage-cli-cron-warning" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="warning" and @data-ran-booster-storage-cli-cron-warning and not(@role)])' )
+		);
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-popover-content]//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
+		$warning_text = trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-storage-cli-cron-warning"])' ) );
+		self::assertStringContainsString( 'WP-CLI and server cron jobs will refuse this storage path', $warning_text );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $warning_text );
+		self::assertStringContainsString( 'plain text', $warning_text );
+		self::assertStringContainsString( 'wp-config.php', $warning_text );
+		self::assertStringContainsString( 'above any require', $warning_text );
+		self::assertStringNotContainsString( 'canary-cli-cron', $warning_text );
+
+		// Ensure no duplicate id attributes exist anywhere in the rendered card (including alongside the pre-deletion warning).
+		$id_nodes = $xpath->query( '//*[@id]' );
+		self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
+		$seen_ids = array();
+		foreach ( $id_nodes as $node ) {
+			self::assertInstanceOf( \DOMElement::class, $node );
+			$id = $node->getAttribute( 'id' );
+			self::assertArrayNotHasKey( $id, $seen_ids, 'Duplicate id attribute rendered: ' . $id );
+			$seen_ids[ $id ] = true;
+		}
+	}
+
 	public function test_settings_view_links_unavailable_storage_status_only_for_authorized_admins(): void {
 		$render = static function ( array $capabilities ): string {
 			$GLOBALS['ran_booster_test_capabilities'] = $capabilities;

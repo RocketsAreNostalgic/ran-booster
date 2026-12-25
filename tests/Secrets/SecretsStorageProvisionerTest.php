@@ -339,11 +339,24 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			$provisioner->effective_uid_override = -1;
 			$result                              = $provisioner->status();
 
-			self::assertSame( 'storage_directory_unusable', $result->code() );
-			self::assertSame(
-				'Mode : répertoire, 0000 au lieu de 0700. Propriétaire PHP incorrect : répertoire. PHP ne peut pas lire : répertoire. PHP ne peut pas écrire : répertoire.',
-				$result->message()
+			$expected_issues = array(
+				'Mode : répertoire, 0000 au lieu de 0700.',
+				'Propriétaire PHP incorrect : répertoire.',
 			);
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Guard privilege-dependent 0000 read checks when PHPUnit runs as root.
+			if ( ! @is_readable( $directory ) ) {
+				$expected_issues[] = 'PHP ne peut pas lire : répertoire.';
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPress.PHP.NoSilencedErrors.Discouraged -- Guard privilege-dependent 0000 write checks when PHPUnit runs as root.
+			if ( ! @is_writable( $directory ) ) {
+				$expected_issues[] = 'PHP ne peut pas écrire : répertoire.';
+			}
+			if ( ! function_exists( 'posix_geteuid' ) || 0 !== posix_geteuid() ) {
+				self::assertCount( 4, $expected_issues );
+			}
+
+			self::assertSame( 'storage_directory_unusable', $result->code() );
+			self::assertSame( implode( ' ', $expected_issues ), $result->message() );
 			self::assertSame( 'ownership_mismatch', $result->diagnostic_details()['cause_code'] ?? null );
 			self::assertSame( 'directory', $result->diagnostic_details()['item'] ?? null );
 		} finally {
@@ -1485,7 +1498,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 	private function write_owned_config( string $store_path, bool $reset_config = false ): void {
 		if ( $reset_config ) {
-			$this->write_file( $this->config_path, self::DEFAULT_WP_CONFIG );
+			$this->write_file( $this->config_path, "<?php\n/* That's all, stop editing! Happy publishing. */\n" );
 		}
 		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $store_path );
 	}

@@ -44,7 +44,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/AddOn/NativeProspectiveReleaseFacadeTest.php',
 		'tests/Admin/InstallUpdateCheckTest.php',
 		'tests/Admin/PackageAdminControllerBranchToolsTest.php',
-		'tests/Admin/PackageAdminControllerDispatcherTest.php',
 		'tests/Admin/PackageBranchChangeSaveTest.php',
 		'tests/Admin/UpdaterLockOwnerNoticeTest.php',
 		'tests/Deployment/AdmittedBranchHostAdapterCapacityTest.php',

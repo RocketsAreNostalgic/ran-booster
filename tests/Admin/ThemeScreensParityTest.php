@@ -60,7 +60,7 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_plugin_row_admin_url_inputs']  = array();
 		$GLOBALS['ran_booster_plugin_row_transient_reads']   = array();
 		$GLOBALS['ran_booster_plugin_row_transients']        = array(
-			'update_themes' => (object) json_decode( '{"last_checked":1764806400,"checked":{"custom-theme":"1.0.0","no-version-theme":"","twentytwentyfive":"1.1","vendor-updated":"1.0"},"response":{"vendor-updated":{"new_version":"2.0"}},"no_update":{"twentytwentyfive":{"new_version":"1.1"}}}', true, 512, JSON_THROW_ON_ERROR ),
+			'update_themes' => (object) json_decode( '{"last_checked":1764806400,"checked":{"custom-theme":"1.0.0","no-version-theme":"","twentytwentyfive":"1.1","vendor-updated":"1.0"},"response":{"vendor-updated":{"theme":"vendor-updated","new_version":"2.0","url":"https://vendor.example/themes/vendor-updated/","package":"https://vendor.example/vendor-updated.zip"}},"no_update":{"twentytwentyfive":{"theme":"twentytwentyfive","new_version":"1.1","url":"https://wordpress.org/themes/twentytwentyfive/","package":""}}}', true, 512, JSON_THROW_ON_ERROR ),
 		);
 		$GLOBALS['ran_booster_plugin_row_reads']             = array();
 		$GLOBALS['ran_booster_wp_theme_stub_data']           = array();
@@ -182,6 +182,41 @@ final class ThemeScreensParityTest extends TestCase {
 		$_GET['connect']                             = 'my-theme';
 		$GLOBALS['ran_booster_plugin_row_multisite'] = true;
 		self::assertArrayNotHasKey( 'connect_identifier', $dashboard->get_themes_create()['data'] );
+
+		// Dashboard::connect_choices() admits WordPress.org themes on Branch when PackageSourceGate allows, and reports explicit reasons when paused or updated by a rival.
+		$GLOBALS['ran_booster_plugin_row_multisite'] = false;
+		$_GET                                        = array();
+		$this->register_installed_theme( 'twentytwentyfive', '1.1', '' );
+		$this->register_installed_theme( 'vendor-updated', '1.0', '' );
+		$this->register_installed_theme( 'third-party-theme', '1.0.0', 'https://vendor.example/updates' );
+		$index_by_id = static function ( array $choices ): array {
+			$indexed = array();
+			foreach ( $choices as $choice ) {
+				$indexed[ $choice['identifier'] ] = $choice;
+			}
+			return $indexed;
+		};
+
+		$allowed_choices = $index_by_id( $dashboard->get_themes_create()['data']['connect_choices']['choices'] ?? array() );
+		self::assertTrue( $allowed_choices['twentytwentyfive']['eligible'] );
+		self::assertTrue( $allowed_choices['twentytwentyfive']['wordpress_org'] );
+		self::assertSame( '', $allowed_choices['twentytwentyfive']['reason'] );
+		self::assertFalse( $allowed_choices['vendor-updated']['eligible'] );
+		self::assertSame( 'external_updater', $allowed_choices['vendor-updated']['reason'] );
+		self::assertFalse( $allowed_choices['third-party-theme']['eligible'] );
+		self::assertSame( 'external_updater', $allowed_choices['third-party-theme']['reason'] );
+
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
+		try {
+			$paused_choices = $index_by_id( $dashboard->get_themes_create()['data']['connect_choices']['choices'] ?? array() );
+			self::assertFalse( $paused_choices['twentytwentyfive']['eligible'] );
+			self::assertFalse( $paused_choices['twentytwentyfive']['wordpress_org'] );
+			self::assertSame( 'wordpress_org', $paused_choices['twentytwentyfive']['reason'] );
+			self::assertSame( 'external_updater', $paused_choices['vendor-updated']['reason'] );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
+		}
 	}
 
 	public function test_themes_screen_failure_notice_and_wordpress_state_semantics(): void {

@@ -45,10 +45,15 @@ function wp_die( string $message ): never { // phpcs:ignore WordPress.NamingConv
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Controlled test double in a separate test process.
 function get_site_transient( string $transient ): object {
+	$key = 'update_themes' === $transient ? 'theme_transient' : 'plugin_transient';
+	if ( is_object( $GLOBALS['ran_booster_connect_controller'][ $key ] ?? null ) ) {
+		return $GLOBALS['ran_booster_connect_controller'][ $key ];
+	}
+
 	return (object) array(
 		'last_checked' => 1700000000,
-		'response'     => array(),
-		'no_update'    => array(),
+		'response'     => $GLOBALS['ran_booster_connect_controller']['response'] ?? array(),
+		'no_update'    => $GLOBALS['ran_booster_connect_controller']['no_update'] ?? array(),
 		'checked'      => $GLOBALS['ran_booster_connect_controller']['checked'] ?? array(),
 	);
 }

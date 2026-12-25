@@ -12,13 +12,16 @@ use RAN\Admin\PackagePagePresenter;
 use RAN\PackageConnectionEligibility;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\Dashboard;
+use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\Package;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
@@ -31,7 +34,11 @@ use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
+use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
+use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
 use WP_Error;
+use ZipArchive;
 
 /**
  * Focused controller coverage for Branch Connect admission (#1424) and pinned older-build retry (#903).
@@ -71,6 +78,8 @@ final class PackageConnectControllerTest extends TestCase {
 			$GLOBALS['ran_booster_package_view_multisite'],
 			$GLOBALS['ran_booster_theme_repository_test_themes'],
 			$GLOBALS['ran_booster_theme_repository_test_installed'],
+			$GLOBALS['ran_booster_test_environment_type'],
+			$GLOBALS['ran_booster_test_home_url'],
 			$GLOBALS['wpdb']
 		);
 	}
@@ -812,6 +821,243 @@ final class PackageConnectControllerTest extends TestCase {
 			'That plugin or theme is already installed or managed. No package was overwritten.',
 			$colliding_theme_captured->get_error_message()
 		);
+	}
+
+	public function test_wordpress_org_branch_connect_enforces_source_gate_transient_drift_under_lock_and_main_file_match(): void {
+		$plugin_id = 'akismet/akismet.php';
+		$theme_id  = 'twentytwentyfive';
+
+		$GLOBALS['ran_booster_connect_controller']['plugins']          = array(
+			$plugin_id => array(
+				'Name'      => 'Akismet',
+				'Version'   => '5.0',
+				'UpdateURI' => '',
+			),
+		);
+		$GLOBALS['ran_booster_connect_controller']['plugin_transient'] = (object) array(
+			'last_checked' => 1700000000,
+			'checked'      => array( $plugin_id => '5.0' ),
+			'response'     => array(
+				$plugin_id => (object) array(
+					'id'          => 'w.org/plugins/akismet',
+					'plugin'      => $plugin_id,
+					'new_version' => '5.4',
+					'url'         => 'https://wordpress.org/plugins/akismet/',
+					'package'     => 'https://downloads.wordpress.org/plugin/akismet.5.4.zip',
+				),
+			),
+			'no_update'    => array(),
+		);
+		$GLOBALS['ran_booster_theme_repository_test_themes']           = array(
+			$theme_id => new class() {
+				public function exists(): bool {
+					return true;
+				}
+				public function errors(): false {
+					return false;
+				}
+				public function get( string $header ): string {
+					return match ( $header ) {
+						'Name'      => 'Twenty Twenty-Five',
+						'Version'   => '1.1',
+						'UpdateURI' => '',
+						default     => '',
+					};
+				}
+			},
+		);
+		$GLOBALS['ran_booster_connect_controller']['theme_transient']  = (object) array(
+			'last_checked' => 1700000000,
+			'checked'      => array( $theme_id => '1.1' ),
+			'response'     => array(),
+			'no_update'    => array(
+				$theme_id => array(
+					'theme'       => $theme_id,
+					'new_version' => '1.1',
+					'url'         => 'https://wordpress.org/themes/twentytwentyfive/',
+					'package'     => '',
+				),
+			),
+		);
+
+		// 1. With PackageSourceGate allowing branch sources (default localhost dev), admit_connect accepts both plugin and theme.
+		foreach ( array(
+			array( 'install-plugin', $plugin_id ),
+			array( 'install-theme', $theme_id ),
+		) as [ $action, $identifier ] ) {
+			$captured  = null;
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::never() )->method( 'add_message' );
+			$dashboard->expects( self::once() )
+				->method( 'post_package_operation' )
+				->with(
+					$action,
+					self::callback(
+						static function ( array $resolved ) use ( &$captured ): bool {
+							$captured = $resolved;
+							return true;
+						}
+					)
+				)
+				->willReturn( 'https://example.test/redirect' );
+
+			$result = $this->controller( str_repeat( 'a', 40 ) )->manage(
+				$dashboard,
+				$action,
+				array(
+					'connect'           => $identifier,
+					'provider'          => 'gh',
+					'repository'        => 'owner/example',
+					'branch'            => 'main',
+					'deployment_policy' => 'manual',
+					'confirm_replace'   => '1',
+				),
+				true
+			);
+			self::assertSame( 'https://example.test/redirect', $result, $action );
+			self::assertIsArray( $captured );
+			self::assertSame( $identifier, $captured['connect_verified'] ?? null, $action );
+		}
+
+		// 2. Capture connect_ready() under lock and verify it accepts the WordPress.org record, then refuses both rival transient drift and a paused source gate.
+		$ready_closure = null;
+		$coordinator   = new class( $ready_closure ) extends DeploymentCoordinator {
+			/** @param (\Closure(Package): bool)|null $captured */
+			public function __construct( private ?\Closure &$captured ) {}
+			public function execute_connect( PackageOperation $command, string $identifier, \Closure $ready ): array {
+				unset( $command, $identifier );
+				$this->captured = $ready;
+				return array(
+					'status'         => 'failed',
+					'correlation_id' => str_repeat( 'c', 32 ),
+					'outcome_code'   => DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED,
+				);
+			}
+		};
+		$plugins       = new class() extends PluginRepository {
+			public function __construct() {}
+			/** @phpstan-pure */
+			public function has_management_record( mixed $identifier ): bool {
+				unset( $identifier );
+				return false;
+			}
+		};
+		$controller    = $this->controller(
+			str_repeat( 'a', 40 ),
+			$this->operations_service( $plugins, $this->createStub( ThemeRepository::class ), $coordinator )
+		);
+		$controller->perform(
+			$this->createStub( Dashboard::class ),
+			'install-plugin',
+			array(
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/example',
+				'branch'                              => 'main',
+				'package_slug'                        => 'akismet',
+				'provider_repository_id'              => 'R_example',
+				'provider_repository_identity_source' => 'resolved',
+				'deployment_policy'                   => 'manual',
+				'connect_verified'                    => $plugin_id,
+			),
+			array(),
+			static function (): void {}
+		);
+		self::assertInstanceOf( \Closure::class, $ready_closure );
+
+		$plugin_package = new class( $plugin_id ) extends Plugin {
+			public function __construct( private readonly string $id = '' ) {}
+			public function get_identifier(): string {
+				return $this->id;
+			}
+		};
+		self::assertTrue( $ready_closure( $plugin_package ), 'WordPress.org transient is ready when branch sources are allowed.' );
+
+		// Transient mutates between form render and lock to a rival third-party updater -> connect_ready() refuses.
+		$GLOBALS['ran_booster_connect_controller']['plugin_transient']->response[ $plugin_id ] = (object) array(
+			'id'      => 'w.org/plugins/akismet',
+			'url'     => 'https://wordpress.org/plugins/akismet/',
+			'package' => 'https://vendor.example/akismet-pro.zip',
+		);
+		self::assertFalse( $ready_closure( $plugin_package ), 'Rival transient drift before lock must be refused.' );
+
+		// Restore positive WordPress.org transient, then pause PackageSourceGate -> both connect_ready() and admit_connect() refuse.
+		$GLOBALS['ran_booster_connect_controller']['plugin_transient']->response[ $plugin_id ] = (object) array(
+			'id'      => 'w.org/plugins/akismet',
+			'url'     => 'https://wordpress.org/plugins/akismet/',
+			'package' => 'https://downloads.wordpress.org/plugin/akismet.5.4.zip',
+		);
+		$GLOBALS['ran_booster_test_environment_type'] = 'production';
+		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
+		self::assertFalse( $ready_closure( $plugin_package ), 'Paused PackageSourceGate under lock must refuse.' );
+
+		$paused_error = null;
+		$paused_dash  = $this->createMock( Dashboard::class );
+		$paused_dash->expects( self::never() )->method( 'post_package_operation' );
+		$paused_dash->expects( self::once() )
+			->method( 'add_message' )
+			->with(
+				self::callback(
+					static function ( mixed $message ) use ( &$paused_error ): bool {
+						$paused_error = $message;
+						return $message instanceof WP_Error;
+					}
+				)
+			);
+		self::assertFalse(
+			$this->controller( str_repeat( 'a', 40 ) )->manage(
+				$paused_dash,
+				'install-plugin',
+				array(
+					'connect'           => $plugin_id,
+					'provider'          => 'gh',
+					'repository'        => 'owner/example',
+					'branch'            => 'main',
+					'deployment_policy' => 'manual',
+					'confirm_replace'   => '1',
+				),
+				true
+			)
+		);
+		self::assertSame( 400, $GLOBALS['ran_booster_connect_controller']['status'] );
+		self::assertInstanceOf( WP_Error::class, $paused_error );
+		self::assertSame( 'ran_booster_connect_refused', $paused_error->get_error_code() );
+
+		// 3. Main-file mismatch on a WordPress.org branch connect is still rejected by ArchiveValidator.
+		$zip_path = tempnam( sys_get_temp_dir(), 'ran-wporg-connect-' );
+		self::assertIsString( $zip_path );
+		try {
+			$zip = new ZipArchive();
+			self::assertTrue( true === $zip->open( $zip_path, ZipArchive::OVERWRITE ) );
+			$zip->addFromString( 'owner-akismet-abc1234/wrong-main.php', "<?php\n/**\n * Plugin Name: Akismet\n * Version: 5.5\n */\n" );
+			$zip->close();
+
+			$declaration = new BranchDeploymentDeclaration(
+				'1',
+				'plugin',
+				'akismet',
+				'owner/akismet',
+				'R_akismet',
+				'main',
+				null,
+				'update',
+				null,
+				$plugin_id
+			);
+			try {
+				( new ArchiveValidator() )->validate( $zip_path, $declaration, $plugin_id, 10 * 1024 * 1024, 50 * 1024 * 1024, '6.5', '8.3' );
+				self::fail( 'ArchiveValidator must reject a branch archive whose main plugin file does not match the connected WordPress.org plugin.' );
+			} catch ( ReasonedFailure $failure ) {
+				self::assertSame(
+					DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH,
+					BranchArchiveTransfer::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? null
+				);
+			}
+		} finally {
+			if ( is_file( $zip_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temp ZIP fixture.
+				unlink( $zip_path );
+			}
+		}
 	}
 
 	private function operations_service(

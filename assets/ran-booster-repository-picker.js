@@ -1623,6 +1623,9 @@
 		const workingText = form.querySelector(
 			'[data-ran-booster-connect-working-copy-text]'
 		);
+		const wordpressOrgNotice = form.querySelector(
+			'[data-ran-booster-connect-wordpress-org-notice]'
+		);
 		const confirm = form.querySelector(
 			'[data-ran-booster-connect-confirm]'
 		);
@@ -2134,6 +2137,20 @@
 						),
 						type,
 						option.getAttribute('data-working-copy')
+					);
+				}
+			}
+			if (wordpressOrgNotice) {
+				const show =
+					mode !== '' &&
+					option?.getAttribute?.('data-wordpress-org') === '1';
+				const wasHidden = wordpressOrgNotice.hidden;
+				wordpressOrgNotice.hidden = !show;
+				if (fromUser && wasHidden && show) {
+					window?.ranBoosterAnnounce?.(
+						wordpressOrgNotice.textContent,
+						'polite',
+						wordpressOrgNotice
 					);
 				}
 			}

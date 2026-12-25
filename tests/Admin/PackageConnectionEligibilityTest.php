@@ -276,6 +276,172 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		self::assertNull( $eligibility->connection( 'third-party', 'https://vendor.example/theme-updates', '1.0' ) );
 	}
 
+	public function test_branch_connection_admits_positive_wordpress_org_plugins_and_themes_while_keeping_connection_strict(): void {
+		$wporg_plugin_response = (object) array(
+			'id'          => 'w.org/plugins/akismet',
+			'slug'        => 'akismet',
+			'plugin'      => 'akismet/akismet.php',
+			'new_version' => '5.4',
+			'url'         => 'https://wordpress.org/plugins/akismet/',
+			'package'     => 'https://downloads.wordpress.org/plugin/akismet.5.4.zip',
+		);
+		$wporg_plugin_current  = (object) array(
+			'id'          => 'w.org/plugins/classic-editor',
+			'slug'        => 'classic-editor',
+			'plugin'      => 'classic-editor/classic-editor.php',
+			'new_version' => '1.6.7',
+			'url'         => 'https://wordpress.org/plugins/classic-editor/',
+			'package'     => '',
+		);
+		$rival_plugin          = (object) array(
+			'id'          => 'https://vendor.example/plugins/pro',
+			'new_version' => '2.0',
+			'url'         => 'https://vendor.example/plugins/pro/',
+			'package'     => 'https://cdn.vendor.example/pro-2.0.zip',
+		);
+		$hybrid_plugin         = (object) array(
+			'id'          => 'w.org/plugins/hybrid',
+			'new_version' => '2.0',
+			'url'         => 'https://wordpress.org/plugins/hybrid/',
+			'package'     => 'https://vendor.example/hybrid-pro.zip',
+		);
+		$lookalike_plugin      = (object) array(
+			'new_version' => '2.0',
+			'url'         => 'https://wordpress.org.example/plugins/fake/',
+			'package'     => 'https://downloads.wordpress.org.example/fake.zip',
+		);
+		$stub_plugin           = (object) array( 'new_version' => '2.0' );
+		$mixed_conflict_rival  = (object) array(
+			'url'     => 'https://vendor.example/conflict',
+			'package' => 'https://vendor.example/conflict.zip',
+		);
+		$mixed_conflict_wporg  = (object) array(
+			'id'  => 'w.org/plugins/conflict',
+			'url' => 'https://wordpress.org/plugins/conflict/',
+		);
+
+		$plugin_eligibility = new PackageConnectionEligibility(
+			array( self::github() ),
+			self::record(
+				array(
+					'akismet/akismet.php'     => $wporg_plugin_response,
+					'rival/rival.php'         => $rival_plugin,
+					'hybrid/hybrid.php'       => $hybrid_plugin,
+					'lookalike/lookalike.php' => $lookalike_plugin,
+					'stub/stub.php'           => $stub_plugin,
+					'conflict/conflict.php'   => $mixed_conflict_rival,
+				),
+				array(
+					'classic-editor/classic-editor.php' => $wporg_plugin_current,
+					'conflict/conflict.php'             => $mixed_conflict_wporg,
+				),
+				array(
+					'hand-built/hand-built.php' => '1.0.0',
+				)
+			)
+		);
+
+		$wporg_branch = array(
+			'provider'      => '',
+			'repository'    => '',
+			'wordpress_org' => true,
+		);
+
+		foreach ( array( 'akismet/akismet.php', 'classic-editor/classic-editor.php' ) as $wporg ) {
+			// connection() stays strictly null for Releases and Plugins/Themes row links.
+			self::assertNull( $plugin_eligibility->connection( $wporg, '', '1.0' ), $wporg . ' connection()' );
+			self::assertTrue( $plugin_eligibility->is_wordpress_org_listed( $wporg ), $wporg . ' is_wordpress_org_listed()' );
+			// branch_connection() admits only empty Update URI when branch sources are allowed.
+			self::assertSame( $wporg_branch, $plugin_eligibility->branch_connection( $wporg, '', '1.0', true ), $wporg . ' allowed' );
+			self::assertSame( $wporg_branch, $plugin_eligibility->branch_connection( $wporg, '   ', '1.0', true ), $wporg . ' whitespace URI' );
+			self::assertNull( $plugin_eligibility->branch_connection( $wporg, '', '1.0', false ), $wporg . ' paused' );
+			self::assertSame( 'wordpress_org', $plugin_eligibility->branch_ineligible_reason( $wporg, '' ), $wporg . ' paused reason' );
+			foreach ( array( 'false', 'https://wordpress.org/plugins/akismet/', 'https://github.com/owner/akismet', 'https://vendor.example/updates' ) as $non_empty_uri ) {
+				self::assertNull( $plugin_eligibility->branch_connection( $wporg, $non_empty_uri, '1.0', true ), $wporg . ' with ' . $non_empty_uri );
+			}
+		}
+
+		foreach ( array( 'rival/rival.php', 'hybrid/hybrid.php', 'lookalike/lookalike.php', 'stub/stub.php', 'conflict/conflict.php' ) as $rival ) {
+			self::assertFalse( $plugin_eligibility->is_wordpress_org_listed( $rival ), $rival );
+			self::assertNull( $plugin_eligibility->branch_connection( $rival, '', '1.0', true ), $rival );
+			self::assertSame( 'external_updater', $plugin_eligibility->branch_ineligible_reason( $rival, '' ), $rival );
+		}
+
+		self::assertSame(
+			array(
+				'provider'      => '',
+				'repository'    => '',
+				'wordpress_org' => false,
+			),
+			$plugin_eligibility->branch_connection( 'hand-built/hand-built.php', '', '1.0.0', false )
+		);
+		self::assertSame( 'external_updater', $plugin_eligibility->branch_ineligible_reason( 'unlisted/unlisted.php', 'https://vendor.example/updates' ) );
+		self::assertSame( 'external_updater', $plugin_eligibility->branch_ineligible_reason( 'unlisted/unlisted.php', 'https://wordpress.org/plugins/unlisted/' ) );
+		self::assertSame( '', $plugin_eligibility->branch_ineligible_reason( 'unchecked/unchecked.php', '' ) );
+
+		// WordPress Core update_themes entries are associative arrays (not objects) in both response and no_update.
+		$theme_eligibility = new PackageConnectionEligibility(
+			array( self::github() ),
+			(object) array(
+				'last_checked' => 1764806400,
+				'checked'      => array(
+					'twentytwentyfour' => '1.0',
+					'twentytwentyfive' => '1.1',
+					'vendor-theme'     => '1.0',
+					'hybrid-theme'     => '1.0',
+					'stub-theme'       => '1.0',
+				),
+				'response'     => array(
+					'twentytwentyfour' => array(
+						'theme'       => 'twentytwentyfour',
+						'new_version' => '1.2',
+						'url'         => 'https://wordpress.org/themes/twentytwentyfour/',
+						'package'     => 'https://downloads.wordpress.org/theme/twentytwentyfour.1.2.zip',
+					),
+					'vendor-theme'     => array(
+						'theme'       => 'vendor-theme',
+						'new_version' => '2.0',
+						'url'         => 'https://vendor.example/themes/vendor-theme/',
+						'package'     => 'https://vendor.example/vendor-theme.zip',
+					),
+					'hybrid-theme'     => array(
+						'theme'       => 'hybrid-theme',
+						'new_version' => '2.0',
+						'url'         => 'https://wordpress.org/themes/hybrid-theme/',
+						'package'     => 'https://vendor.example/hybrid-theme.zip',
+					),
+					'stub-theme'       => array( 'new_version' => '2.0' ),
+				),
+				'no_update'    => array(
+					'twentytwentyfive' => array(
+						'theme'       => 'twentytwentyfive',
+						'new_version' => '1.1',
+						'url'         => 'https://wordpress.org/themes/twentytwentyfive/',
+						'package'     => '',
+					),
+					'id-only-theme'    => array(
+						'id' => 'w.org/themes/id-only-theme',
+					),
+				),
+			)
+		);
+
+		foreach ( array( 'twentytwentyfour', 'twentytwentyfive', 'id-only-theme' ) as $wporg_theme ) {
+			self::assertNull( $theme_eligibility->connection( $wporg_theme, '', '1.0' ), $wporg_theme . ' connection()' );
+			self::assertTrue( $theme_eligibility->is_wordpress_org_listed( $wporg_theme ), $wporg_theme );
+			self::assertSame( $wporg_branch, $theme_eligibility->branch_connection( $wporg_theme, '', '1.0', true ), $wporg_theme );
+			self::assertNull( $theme_eligibility->branch_connection( $wporg_theme, '', '1.0', false ), $wporg_theme . ' paused' );
+			self::assertNull( $theme_eligibility->branch_connection( $wporg_theme, 'https://wordpress.org/themes/' . $wporg_theme . '/', '1.0', true ), $wporg_theme . ' non-empty URI' );
+			self::assertSame( 'wordpress_org', $theme_eligibility->branch_ineligible_reason( $wporg_theme, '' ), $wporg_theme );
+		}
+
+		foreach ( array( 'vendor-theme', 'hybrid-theme', 'stub-theme' ) as $rival_theme ) {
+			self::assertFalse( $theme_eligibility->is_wordpress_org_listed( $rival_theme ), $rival_theme );
+			self::assertNull( $theme_eligibility->branch_connection( $rival_theme, '', '1.0', true ), $rival_theme );
+			self::assertSame( 'external_updater', $theme_eligibility->branch_ineligible_reason( $rival_theme, '' ), $rival_theme );
+		}
+	}
+
 	/** @return array{provider: string, repository: string} */
 	private static function match( string $provider, string $repository ): array {
 		return array(

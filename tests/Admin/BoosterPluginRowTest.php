@@ -49,10 +49,33 @@ final class BoosterPluginRowTest extends TestCase {
 					'other/other.php'                   => '1.0.0',
 					'my-plugin/_bootstrap.php'          => '1.0.0',
 					'akismet/akismet.php'               => '5.0',
+					'wporg-update/wporg-update.php'     => '1.0',
 					'vendor-updated/vendor-updated.php' => '1.0',
 				),
-				'response'     => array( 'vendor-updated/vendor-updated.php' => (object) array() ),
-				'no_update'    => array( 'akismet/akismet.php' => (object) array() ),
+				'response'     => array(
+					'vendor-updated/vendor-updated.php' => (object) array(
+						'url'     => 'https://vendor.example/vendor-updated/',
+						'package' => 'https://vendor.example/vendor-updated.zip',
+					),
+					'wporg-update/wporg-update.php'     => (object) array(
+						'id'          => 'w.org/plugins/wporg-update',
+						'slug'        => 'wporg-update',
+						'plugin'      => 'wporg-update/wporg-update.php',
+						'new_version' => '1.1',
+						'url'         => 'https://wordpress.org/plugins/wporg-update/',
+						'package'     => 'https://downloads.wordpress.org/plugin/wporg-update.1.1.zip',
+					),
+				),
+				'no_update'    => array(
+					'akismet/akismet.php' => (object) array(
+						'id'          => 'w.org/plugins/akismet',
+						'slug'        => 'akismet',
+						'plugin'      => 'akismet/akismet.php',
+						'new_version' => '5.0',
+						'url'         => 'https://wordpress.org/plugins/akismet/',
+						'package'     => '',
+					),
+				),
 			),
 		);
 		$GLOBALS['ran_booster_plugin_row_reads']             = array();
@@ -198,7 +221,8 @@ final class BoosterPluginRowTest extends TestCase {
 
 		self::assertSame( array(), $this->row( 'newly-installed/newly-installed.php' ), 'A plugin absent from checked (e.g. failed HTTP check) gets no Rule 3 link.' );
 		self::assertSame( array(), $this->row( 'hand-built/hand-built.php', '', array(), 'plugin_action_links', 'all', '2.0.0' ), 'A stale checked version gets no Rule 3 link.' );
-		self::assertSame( array(), $this->row( 'akismet/akismet.php' ), 'Listed under no_update.' );
+		self::assertSame( array(), $this->row( 'akismet/akismet.php' ), 'Listed under WordPress.org no_update never gains a Plugins row Connect link.' );
+		self::assertSame( array(), $this->row( 'wporg-update/wporg-update.php' ), 'Listed under WordPress.org response never gains a Plugins row Connect link.' );
 		self::assertSame( array(), $this->row( 'akismet/akismet.php', 'false' ), 'Listed under no_update ignores Update URI: false.' );
 		self::assertSame( array(), $this->row( 'akismet/akismet.php', 'https://github.com/owner/akismet' ), 'Listed under no_update ignores matching provider Update URI.' );
 		self::assertSame( array(), $this->row( 'vendor-updated/vendor-updated.php' ), 'Listed under response.' );

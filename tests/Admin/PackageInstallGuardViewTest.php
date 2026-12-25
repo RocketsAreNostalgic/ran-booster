@@ -73,6 +73,92 @@ final class PackageInstallGuardViewTest extends TestCase {
 		self::assertStringContainsString( 'id="ran-booster-connect"', $allowed );
 	}
 
+	/** @return array<string, array{'plugin'|'theme', string, string}> */
+	public static function wporg_connect_view_provider(): array {
+		return array(
+			'plugin' => array( 'plugin', 'akismet/akismet.php', 'Akismet' ),
+			'theme'  => array( 'theme', 'twentytwentyfive', 'Twenty Twenty-Five' ),
+		);
+	}
+
+	#[DataProvider( 'wporg_connect_view_provider' )]
+	public function test_wordpress_org_connect_renders_clean_option_text_server_warning_on_no_js_retry_and_explicit_ineligible_reasons( string $type, string $identifier, string $name ): void {
+		$package_view              = 'theme' === $type ? PackagePagePresenter::theme() : PackagePagePresenter::plugin();
+		$package_provider_settings = $this->provider_settings();
+		$explicit_provider         = false;
+		$open_repository_picker    = false;
+		$connect_choices           = array(
+			'choices' => array(
+				array(
+					'identifier'         => $identifier,
+					'name'               => $name,
+					'eligible'           => true,
+					'reason'             => '',
+					'provider'           => '',
+					'repository'         => '',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+					'wordpress_org'      => true,
+				),
+				array(
+					'identifier'         => 'plugin' === $type ? 'paused-wporg/paused-wporg.php' : 'paused-wporg',
+					'name'               => 'Paused Directory Package',
+					'eligible'           => false,
+					'reason'             => 'wordpress_org',
+					'provider'           => '',
+					'repository'         => '',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+					'wordpress_org'      => false,
+				),
+				array(
+					'identifier'         => 'plugin' === $type ? 'rival/rival.php' : 'rival-theme',
+					'name'               => 'Rival Updater Package',
+					'eligible'           => false,
+					'reason'             => 'external_updater',
+					'provider'           => '',
+					'repository'         => '',
+					'suggest_provider'   => '',
+					'suggest_repository' => '',
+					'working_copy'       => '',
+					'wordpress_org'      => false,
+				),
+			),
+			'managed' => array(),
+		);
+		$expected_warning          = 'theme' === $type
+			? 'WordPress.org updates pause while Booster manages this theme. Deactivating Booster restores WordPress.org updates, including auto-updates. Connecting an active theme runs the branch code immediately.'
+			: 'WordPress.org updates pause while Booster manages this plugin. Deactivating Booster restores WordPress.org updates, including auto-updates. Connecting an active plugin runs the branch code immediately.';
+
+		// 1. Initial render: clean <option> text with data-wordpress-org="1", warning notice hidden, and explicit "Can't be connected" reasons.
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$initial = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<option value="' . preg_quote( $identifier, '/' ) . '"[^>]* data-wordpress-org="1"[^>]*>' . preg_quote( $name, '/' ) . '<\/option>/', $initial );
+		self::assertMatchesRegularExpression( '/id="ran-booster-connect-wordpress-org"[^>]*data-ran-booster-connect-wordpress-org-notice[^>]*hidden/', $initial );
+		self::assertStringContainsString( $expected_warning, $initial );
+		self::assertStringNotContainsString( 'role="alert"', substr( $initial, (int) strpos( $initial, 'id="ran-booster-connect-wordpress-org"' ), 300 ) );
+		self::assertStringContainsString( '<option value="" disabled>Paused Directory Package (Updated by WordPress.org)</option>', $initial );
+		self::assertStringContainsString( '<option value="" disabled>Rival Updater Package (Gets updates another way)</option>', $initial );
+
+		// 2. No-JS submit retry preserves the selected WordPress.org <option> and renders the warning notice visibly server-side.
+		$_POST = array(
+			'ran_booster' => array(
+				'action'     => $package_view->get_action( 'install' ),
+				'connect'    => $identifier,
+				'provider'   => 'gh',
+				'repository' => 'owner/repo',
+			),
+		);
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
+		$retry = (string) ob_get_clean();
+		self::assertMatchesRegularExpression( '/<option value="' . preg_quote( $identifier, '/' ) . '"[^>]* data-wordpress-org="1"[^>]* selected="selected">' . preg_quote( $name, '/' ) . '<\/option>/', $retry );
+		self::assertMatchesRegularExpression( '/id="ran-booster-connect-wordpress-org"(?![^>]*\bhidden\b)[^>]*data-ran-booster-connect-wordpress-org-notice/', $retry );
+	}
+
 	public function test_third_party_provider_trust_notice_renders_visibly_hidden_when_mixed_and_omitted_on_edit(): void {
 		$third_party = self::provider_choice(
 			array(

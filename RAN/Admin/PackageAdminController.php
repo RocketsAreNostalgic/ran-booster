@@ -1298,7 +1298,7 @@ final class PackageAdminController {
 		}
 		unset( $request['connect'], $request['connect_older_commit'], $request['expected_identifier'], $request['selected_commit'], $request['install_another'], $request['file'], $request['stylesheet'] );
 		$facts   = PackageConnectionEligibility::connect_facts( $type, $identifier );
-		$named   = null !== $facts ? $this->connection( $type, $identifier, $facts ) : null;
+		$named   = null !== $facts ? $this->connection( $type, $identifier, $facts, true ) : null;
 		$refusal = null;
 		if ( null === $facts || null === $named ) {
 			$refusal = 'plugin' === $type
@@ -1337,7 +1337,7 @@ final class PackageAdminController {
 				return false;
 			}
 			$facts = PackageConnectionEligibility::connect_facts( $type, $identifier, true );
-			$named = null !== $facts ? $this->connection( $type, $identifier, $facts ) : null;
+			$named = null !== $facts ? $this->connection( $type, $identifier, $facts, true ) : null;
 
 			return null !== $named
 				&& $this->names_requested_repository(
@@ -1352,20 +1352,20 @@ final class PackageAdminController {
 
 	/**
 	 * @param array{update_uri: string, version: ?string, working_copy: bool} $facts
-	 * @return array{provider: string, repository: string}|null
+	 * @return array{provider: string, repository: string, wordpress_org: bool}|null
 	 */
-	private function connection( string $type, string $identifier, array $facts ): ?array {
+	private function connection( string $type, string $identifier, array $facts, bool $fresh = false ): ?array {
 		$providers = null === $this->providers ? array() : array_values( $this->providers->metadata() );
 
 		return ( new PackageConnectionEligibility( $providers, get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) )
-			->connection( $identifier, $facts['update_uri'], $facts['version'] );
+			->branch_connection( $identifier, $facts['update_uri'], $facts['version'], ! PackageSourceGate::pauses( PackageSource::BRANCH, fresh: $fresh ) );
 	}
 
 	/**
 	 * An `Update URI` that names a repository must name the requested one; an empty URI names none.
 	 *
-	 * @param array{provider: string, repository: string} $named
-	 * @param array<string, mixed>                        $request
+	 * @param array{provider: string, repository: string, wordpress_org?: bool} $named
+	 * @param array<string, mixed>                                              $request
 	 */
 	private function names_requested_repository( array $named, array $request ): bool {
 		if ( '' === $named['repository'] ) {

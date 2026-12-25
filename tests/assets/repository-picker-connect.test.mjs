@@ -277,3 +277,120 @@ test('postHtmxFragment parses via DOMParser, checks markers, and strips script n
 	);
 	assert.equal(rejected.root, null);
 });
+
+test('initConnectSelect toggles the WordPress.org warning notice on select change without altering option text', () => {
+	const announcements = [];
+	const initConnectSelect = loadFunction('initConnectSelect', {
+		connectMode,
+		connectLookupMatch,
+		__: (text) => text,
+		_x: (text) => text,
+		sprintf: (format, ...args) => {
+			let index = 0;
+			return format.replace(/%(?:\d+\$)?s/g, () =>
+				String(args[index++] ?? '')
+			);
+		},
+		Event,
+		window: {
+			ranBoosterAnnounce: (message, politeness, host) =>
+				announcements.push({ message, politeness, host }),
+		},
+	});
+
+	const makeOption = (value, text, attrs = {}) => ({
+		value,
+		textContent: text,
+		disabled: false,
+		getAttribute: (name) => attrs[name] ?? '',
+	});
+	const noneOption = makeOption('', 'None');
+	const wporgOption = makeOption('akismet/akismet.php', 'Akismet', {
+		'data-wordpress-org': '1',
+	});
+	const regularOption = makeOption('custom/custom.php', 'Custom Plugin', {
+		'data-wordpress-org': '',
+	});
+	const wporgWorkingOption = makeOption(
+		'akismet-dev/akismet.php',
+		'Akismet Dev',
+		{
+			'data-working-copy': '.git',
+			'data-wordpress-org': '1',
+		}
+	);
+	const options = [
+		noneOption,
+		wporgOption,
+		regularOption,
+		wporgWorkingOption,
+	];
+
+	const listeners = new Map();
+	const select = {
+		value: '',
+		selectedOptions: [noneOption],
+		querySelectorAll: (selector) => (selector === 'option' ? options : []),
+		addEventListener: (name, handler) => listeners.set(name, handler),
+	};
+	const wrapper = {
+		getAttribute: (name) =>
+			name === 'data-ran-booster-connect-type' ? 'plugin' : '[]',
+	};
+	const wordpressOrgNotice = {
+		hidden: true,
+		textContent:
+			'WordPress.org updates pause while Booster manages this plugin.',
+	};
+	const workingNotice = { hidden: true };
+	const workingText = { textContent: '' };
+	const selectors = {
+		'[data-ran-booster-connect-select]': select,
+		'[data-ran-booster-connect]': wrapper,
+		'[data-ran-booster-connect-wordpress-org-notice]': wordpressOrgNotice,
+		'[data-ran-booster-connect-working-copy-notice]': workingNotice,
+		'[data-ran-booster-connect-working-copy-text]': workingText,
+	};
+	const form = {
+		ownerDocument: {},
+		querySelector: (selector) => selectors[selector] ?? null,
+		querySelectorAll: () => [],
+		addEventListener: () => {},
+		getAttribute: () => null,
+		removeAttribute: () => {},
+	};
+
+	initConnectSelect(form, new AbortController().signal, {
+		lookup: () => {},
+	});
+	assert.equal(wordpressOrgNotice.hidden, true);
+	assert.equal(workingNotice.hidden, true);
+	assert.equal(announcements.length, 0);
+
+	const choose = (opt) => {
+		select.value = opt.value;
+		select.selectedOptions = [opt];
+		listeners.get('change')();
+	};
+
+	choose(wporgOption);
+	assert.equal(wordpressOrgNotice.hidden, false);
+	assert.equal(workingNotice.hidden, true);
+	assert.equal(wporgOption.textContent, 'Akismet');
+	assert.equal(announcements.length, 1);
+	assert.equal(announcements[0].politeness, 'polite');
+	assert.equal(announcements[0].host, wordpressOrgNotice);
+
+	choose(regularOption);
+	assert.equal(wordpressOrgNotice.hidden, true);
+	assert.equal(regularOption.textContent, 'Custom Plugin');
+
+	choose(wporgWorkingOption);
+	assert.equal(wordpressOrgNotice.hidden, false);
+	assert.equal(workingNotice.hidden, false);
+	assert.equal(wporgWorkingOption.textContent, 'Akismet Dev');
+
+	choose(noneOption);
+	assert.equal(wordpressOrgNotice.hidden, true);
+	assert.equal(workingNotice.hidden, true);
+});

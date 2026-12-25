@@ -12,6 +12,7 @@ namespace RAN\Tests\Portability;
 // Native temporary files model two independent target sites.
 // Base64 is used only to prove that key material is absent from the envelope.
 
+use Error;
 use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -152,7 +153,11 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_package );
 
 		$deployments = $this->createStub( DeploymentCoordinator::class );
-		$deployments->method( 'execute_manual' )->willThrowException( new RuntimeException( 'Controlled deployment failure.' ) );
+		$deployments->method( 'execute_manual' )->willReturnOnConsecutiveCalls(
+			self::throwException( new RuntimeException( 'Controlled deployment failure.' ) ),
+			self::throwException( new RuntimeException( 'Controlled deployment failure.' ) ),
+			self::throwException( new Error( 'Controlled deployment failure.' ) )
+		);
 		$lock        = new WordPressUpdaterLock();
 		$operations  = new PackageOperationService(
 			$plugins,
@@ -216,6 +221,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertSame( 'transferred_available', $second['credential_state'] );
 		self::assertSame( 'failed', $retry['status'] );
 		self::assertSame( 'transferred_available', $retry['credential_state'] );
+		self::assertStringContainsString( 'could not apply this package', $retry['message'] );
 
 		$target_id = $target_secrets->import_credentials_if_absent( $imported, $credential )[0];
 		$material  = $target_secrets->credential_material( 'gh', $target_id );

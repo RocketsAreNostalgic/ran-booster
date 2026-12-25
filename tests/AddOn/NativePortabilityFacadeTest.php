@@ -293,15 +293,11 @@ final class NativePortabilityFacadeTest extends TestCase {
 	}
 
 	public function test_is_package_managed_reads_local_repositories_with_zero_network_calls_and_enforces_capability_and_storage_boundaries(): void {
-		$managed_plugin = null;
 		foreach ( array(
 			array( 'plugin', 'example/example.php', 'theme', 'example-theme' ),
 			array( 'theme', 'example-theme', 'plugin', 'example/example.php' ),
 		) as [ $type, $identifier, $other_type, $other_identifier ] ) {
 			$managed = $this->facade( true, true, type: $type );
-			if ( 'plugin' === $type ) {
-				$managed_plugin = $managed;
-			}
 			self::assertTrue( $managed->is_package_managed( $type, $identifier ) );
 			self::assertFalse( $managed->is_package_managed( $other_type, $other_identifier ) );
 			self::assertSame( array(), $this->provider->credential_ids ?? null );
@@ -310,7 +306,6 @@ final class NativePortabilityFacadeTest extends TestCase {
 			self::assertFalse( $unmanaged->is_package_managed( $type, $identifier ) );
 			self::assertSame( array(), $this->provider->credential_ids ?? null );
 		}
-		self::assertInstanceOf( NativePortabilityFacade::class, $managed_plugin );
 
 		// Unauthorized actors (custom and default manage_options) and Multisite fail closed with null.
 		self::assertNull( $this->facade( true, true, null, false )->is_package_managed( 'plugin', 'example/example.php' ) );
@@ -320,7 +315,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 		self::assertTrue( $this->facade( true, true, use_default_can_manage: true )->is_package_managed( 'plugin', 'example/example.php' ) );
 
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
-		self::assertNull( $managed_plugin->is_package_managed( 'plugin', 'example/example.php' ) );
+		self::assertNull( $this->facade( true, true, type: 'plugin' )->is_package_managed( 'plugin', 'example/example.php' ) );
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 
 		// Storage unavailability fails closed to null without leaking exceptions or logs.

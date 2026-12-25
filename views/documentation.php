@@ -59,10 +59,12 @@ $reserved_documentation_ids = array_fill_keys(
 		'ran-booster-file-protection',
 		'ran-booster-working-copies',
 		'ran-booster-credential-storage',
+		'ran-booster-manual-storage-override',
 		'ran-booster-installing-and-managing-packages',
 		'ran-booster-connecting-packages',
 		'ran-booster-package-requirements',
 		'ran-booster-release-requirements',
+		'ran-booster-automatic-release-updates',
 		'ran-booster-skipped-releases',
 		'ran-booster-release-runtime',
 		'ran-booster-deployment-recovery',
@@ -73,12 +75,20 @@ $reserved_documentation_ids = array_fill_keys(
 	true
 );
 
+$reserved_chapter_heading_ids = array(
+	'ran-booster-documentation-chapter-core'      => true,
+	'ran-booster-documentation-chapter-reference' => true,
+);
+
 foreach ( $provider_documentation as $provider_guide ) {
 	if ( isset( $provider_guide['code'] ) && is_string( $provider_guide['code'] ) && '' !== $provider_guide['code'] ) {
-		$reserved_documentation_ids[ 'ran-booster-documentation-provider-' . $provider_guide['code'] ] = true;
-		$reserved_documentation_ids[ 'ran-booster-documentation-webhook-' . $provider_guide['code'] ]  = true;
+		$reserved_documentation_ids[ 'ran-booster-documentation-provider-' . $provider_guide['code'] ]           = true;
+		$reserved_documentation_ids[ 'ran-booster-documentation-webhook-' . $provider_guide['code'] ]            = true;
+		$reserved_chapter_heading_ids[ 'ran-booster-documentation-chapter-provider-' . $provider_guide['code'] ] = true;
 	}
 }
+$reserved_documentation_ids += $reserved_chapter_heading_ids;
+
 $add_documentation_item = static function ( string $id, string $summary ) use ( &$documentation_index, &$documentation_ids ): bool {
 	if ( '' === $id || isset( $documentation_ids[ $id ] ) ) {
 		return false;
@@ -241,9 +251,11 @@ $heading_ids                      = $reserved_documentation_ids + $documentation
 foreach ( $chapters as $chapter_id => &$chapter ) {
 	$base       = 'ran-booster-documentation-chapter-' . $chapter_id;
 	$heading_id = $base;
-	$suffix     = 2;
-	while ( isset( $heading_ids[ $heading_id ] ) ) {
-		$heading_id = $base . '-' . ( $suffix++ );
+	if ( ! isset( $reserved_chapter_heading_ids[ $base ] ) ) {
+		$suffix = 2;
+		while ( isset( $heading_ids[ $heading_id ] ) ) {
+			$heading_id = $base . '-' . ( $suffix++ );
+		}
 	}
 	$heading_ids[ $heading_id ] = true;
 	$chapter['heading_id']      = $heading_id;

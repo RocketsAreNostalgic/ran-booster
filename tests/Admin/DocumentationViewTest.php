@@ -122,10 +122,8 @@ final class DocumentationViewTest extends TestCase {
 			return $sections;
 		};
 
-		$html     = $this->render_view( $this->provider_documentation() );
-		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
+		$html  = $this->render_view( $this->provider_documentation() );
+		$xpath = $this->create_xpath( $html );
 
 		// Only the first requested add-on disclosure opens, and no duplicate IDs exist anywhere in the DOM.
 		$open = $xpath->query( '//details[@name="ran-booster-documentation"][@open]' );
@@ -139,14 +137,100 @@ final class DocumentationViewTest extends TestCase {
 			self::assertStringNotContainsString( 'Hijack ' . $id, $html, $id );
 		}
 
-		$ids      = array();
-		$id_nodes = $xpath->query( '//*[@id]' );
-		self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
-		foreach ( $id_nodes as $node ) {
-			self::assertInstanceOf( \DOMElement::class, $node );
-			$id = $node->getAttribute( 'id' );
-			self::assertArrayNotHasKey( $id, $ids, 'Duplicate ID: ' . $id );
-			$ids[ $id ] = true;
+		$this->extract_unique_ids( $xpath );
+	}
+
+	/**
+	 * Verifies every anchor printed directly by views/documentation.php (excluding
+	 * the intentional ran-booster-wp-pusher-migration fallback; filter-contributed
+	 * Booster guides are outside this view's direct anchors) is reserved against add-ons.
+	 */
+	public function test_every_direct_documentation_view_id_except_migrator_fallback_is_reserved_against_addons(): void {
+		$providers      = $this->provider_documentation();
+		$baseline_html  = $this->render_view( $providers );
+		$baseline_xpath = $this->create_xpath( $baseline_html );
+		$baseline_ids   = $this->extract_unique_ids( $baseline_xpath );
+
+		self::assertContains( 'ran-booster-wp-pusher-migration', $baseline_ids );
+
+		$direct_view_reserved_ids = array_values(
+			array_filter(
+				$baseline_ids,
+				static fn ( string $id ): bool => 'ran-booster-wp-pusher-migration' !== $id
+			)
+		);
+
+		foreach (
+			array(
+				'ran-booster-documentation-heading',
+				'ran-booster-documentation-index-heading',
+				'ran-booster-manual-storage-override',
+				'ran-booster-automatic-release-updates',
+				'ran-booster-documentation-chapter-core',
+				'ran-booster-documentation-chapter-provider-gh',
+				'ran-booster-documentation-chapter-provider-bb',
+				'ran-booster-documentation-chapter-reference',
+				'ran-booster-documentation-provider-gh',
+				'ran-booster-documentation-provider-bb',
+				'ran-booster-documentation-webhook-gh',
+				'ran-booster-documentation-webhook-bb',
+				'ran-booster-about',
+			) as $expected_id
+		) {
+			self::assertContains( $expected_id, $direct_view_reserved_ids, 'Expected direct Documentation view ID missing from baseline: ' . $expected_id );
+		}
+
+		$hijack_callback = static function ( string $source ) use ( $direct_view_reserved_ids ): callable {
+			return static function ( array $sections ) use ( $direct_view_reserved_ids, $source ): array {
+				foreach ( $direct_view_reserved_ids as $id ) {
+					$sections[] = array(
+						'id'      => $id,
+						'summary' => 'INJECTED_ADDON_MARKER summary ' . $source . ' ' . $id,
+						'content' => '<p>INJECTED_ADDON_MARKER body ' . $source . ' ' . $id . '</p>',
+					);
+				}
+
+				return $sections;
+			};
+		};
+
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_gh'][] = $hijack_callback( 'provider_gh' );
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][]      = $hijack_callback( 'before_about' );
+
+		$attacked_html  = $this->render_view( $providers );
+		$attacked_xpath = $this->create_xpath( $attacked_html );
+		$attacked_ids   = $this->extract_unique_ids( $attacked_xpath );
+
+		self::assertStringNotContainsString( 'INJECTED_ADDON_MARKER', $attacked_html );
+		self::assertSame( $baseline_ids, $attacked_ids );
+
+		foreach (
+			array(
+				'ran-booster-documentation-chapter-core',
+				'ran-booster-documentation-chapter-provider-gh',
+				'ran-booster-documentation-chapter-provider-bb',
+				'ran-booster-documentation-chapter-reference',
+			) as $chapter_heading_id
+		) {
+			self::assertSame( 1.0, $attacked_xpath->evaluate( 'count(//*[@id="' . $chapter_heading_id . '"])' ) );
+			self::assertSame( 0.0, $attacked_xpath->evaluate( 'count(//*[@id="' . $chapter_heading_id . '-2"])' ) );
+		}
+
+		$labelled_nodes = $attacked_xpath->query( '//*[@aria-labelledby]' );
+		self::assertInstanceOf( \DOMNodeList::class, $labelled_nodes );
+		self::assertGreaterThan( 0, $labelled_nodes->length );
+		foreach ( $labelled_nodes as $labelled_node ) {
+			self::assertInstanceOf( \DOMElement::class, $labelled_node );
+			$target_id = $labelled_node->getAttribute( 'aria-labelledby' );
+			self::assertSame( 1.0, $attacked_xpath->evaluate( 'count(//*[@id="' . $target_id . '"])' ), 'Broken aria-labelledby target: ' . $target_id );
+		}
+
+		$focus_targets = $attacked_xpath->query( '//details[@id] | //h4[@id]' );
+		self::assertInstanceOf( \DOMNodeList::class, $focus_targets );
+		self::assertGreaterThan( 0, $focus_targets->length );
+		foreach ( $focus_targets as $focus_target ) {
+			self::assertInstanceOf( \DOMElement::class, $focus_target );
+			self::assertSame( '-1', $focus_target->getAttribute( 'tabindex' ), 'Missing tabindex="-1" on anchor target: ' . $focus_target->getAttribute( 'id' ) );
 		}
 	}
 
@@ -176,6 +260,12 @@ final class DocumentationViewTest extends TestCase {
 				'chapter' => 'fixture-first',
 			);
 			$sections[] = array(
+				'id'      => 'ran-booster-documentation-chapter-fixture-first',
+				'summary' => 'Custom chapter heading collision',
+				'content' => '<p>Collision article.</p>',
+				'chapter' => 'fixture-first',
+			);
+			$sections[] = array(
 				'id'      => 'fixture-fallback',
 				'summary' => 'Fallback article',
 				'content' => '<p>Fallback.</p>',
@@ -185,7 +275,11 @@ final class DocumentationViewTest extends TestCase {
 			return $sections;
 		};
 
-		$html = $this->render_view( $this->provider_documentation() );
+		$html  = $this->render_view( $this->provider_documentation() );
+		$xpath = $this->create_xpath( $html );
+		$this->extract_unique_ids( $xpath );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//h3[@id="ran-booster-documentation-chapter-fixture-first-2"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//details[@id="ran-booster-documentation-chapter-fixture-first"])' ) );
 		self::assertStringNotContainsString( '<chapter>', $html );
 		self::assertStringContainsString( 'First &lt;chapter&gt;', $html );
 		self::assertStringNotContainsString( 'Malformed title', $html );
@@ -285,10 +379,8 @@ final class DocumentationViewTest extends TestCase {
 			return $sections;
 		};
 
-		$html     = $this->render_view( $this->provider_documentation() );
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
+		$html  = $this->render_view( $this->provider_documentation() );
+		$xpath = $this->create_xpath( $html );
 
 		$summary_text = static function ( string $details_id ) use ( $xpath ): string {
 			return trim( (string) $xpath->evaluate( 'string(//details[@id="' . $details_id . '"]/summary)' ) );
@@ -358,6 +450,30 @@ final class DocumentationViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/documentation.php';
 
 		return (string) ob_get_clean();
+	}
+
+	private function create_xpath( string $html ): \DOMXPath {
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+
+		return new \DOMXPath( $document );
+	}
+
+	/** @return list<string> */
+	private function extract_unique_ids( \DOMXPath $xpath ): array {
+		$seen     = array();
+		$id_nodes = $xpath->query( '//*[@id]' );
+		self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
+
+		foreach ( $id_nodes as $node ) {
+			self::assertInstanceOf( \DOMElement::class, $node );
+			$id = $node->getAttribute( 'id' );
+			self::assertNotSame( '', $id );
+			self::assertArrayNotHasKey( $id, $seen, 'Duplicate ID: ' . $id );
+			$seen[ $id ] = true;
+		}
+
+		return array_keys( $seen );
 	}
 
 	/** @return list<array<string, mixed>> */

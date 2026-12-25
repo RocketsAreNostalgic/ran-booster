@@ -752,7 +752,7 @@ class SecretsStorageProvisioner {
 			// Fall through to the fixed pathless failure result.
 		}
 
-		return SecretsStorageProvisioningResult::storage_needs_attention( $current, $source, 'site_origin_confirm_failed', __( 'Booster could not update the recorded site address for this credential storage.', 'ran-booster' ) );
+		return SecretsStorageProvisioningResult::site_origin_confirm_failed( $current, $source, $status->site_origin_mismatch() );
 	}
 
 	public function adopt_recovery( string $token ): SecretsStorageProvisioningResult {

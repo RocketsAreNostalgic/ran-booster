@@ -225,7 +225,7 @@ final readonly class SettingsAdminController {
 					'step'          => $config['step'],
 				)
 			);
-			$result = SecretsStorageProvisioningResult::manual_required( $config['diagnostic_id'], $config['failure_text'] );
+			$result = SecretsStorageProvisioningResult::manual_required( $config['diagnostic_id'], $config['failure_text'], site_origin_mismatch: 'confirm-storage-site-origin' === $action );
 		}
 
 		$should_redirect = match ( $action ) {

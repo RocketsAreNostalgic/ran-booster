@@ -110,9 +110,10 @@ $has_storage_details    = in_array( $storage_status, array( 'path_configured', '
 $storage_cli_cron_risk  = in_array( $storage_status, array( 'storage_healthy', 'path_configured' ), true )
 	&& 'unknown' === $storage_path_source;
 
-$storage_site_origin_mismatch = null !== $secrets_storage && true === ( $secrets_storage['site_origin_mismatch'] ?? false );
-$storage_can_confirm_origin   = null !== $secrets_storage && true === ( $secrets_storage['can_confirm_site_origin'] ?? false );
-$storage_confirm_unavailable  = $storage_file_mods_disabled && $storage_site_origin_mismatch && ! $storage_can_confirm_origin;
+$storage_site_origin_mismatch     = null !== $secrets_storage && true === ( $secrets_storage['site_origin_mismatch'] ?? false );
+$storage_can_confirm_origin       = null !== $secrets_storage && true === ( $secrets_storage['can_confirm_site_origin'] ?? false );
+$storage_confirm_unavailable      = $storage_file_mods_disabled && $storage_site_origin_mismatch && ! $storage_can_confirm_origin;
+$storage_manual_override_docs_url = str_replace( '#ran-booster-credential-storage', '#ran-booster-manual-storage-override', $credential_storage_documentation_url );
 // The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route, server-cron path warning, site-address mismatch, or action failure, opens it.
 $has_storage_action_error             = is_array( $secrets_storage_error ?? null )
 	&& is_string( $secrets_storage_error['key'] ?? null )
@@ -540,31 +541,33 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 				</div>
 			<?php } ?>
 
-			<?php if ( $has_storage_details ) { ?>
-				<?php if ( $storage_site_origin_mismatch ) { ?>
-					<?php
-					$storage_origin_copy = \RAN\Admin\SecretsStorageSetupPresenter::site_origin_warning_copy();
-					\RAN\Admin\Component\AdminNotice::print(
-						'warning',
-						'<p>' . esc_html( $storage_origin_copy['body'] ) . '</p>',
-						array(
-							'id'         => 'ran-booster-storage-site-origin-warning',
-							'title'      => $storage_origin_copy['title'],
-							'attributes' => array( 'data-ran-booster-storage-site-origin-warning' => 'settings' ),
-						)
-					);
-					?>
-					<?php if ( $storage_can_confirm_origin ) { ?>
-						<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" data-ran-booster-submit-busy>
-							<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-confirm-storage-site-origin' ); ?>
-							<input type="hidden" name="ran_booster[action]" value="confirm-storage-site-origin">
-							<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" aria-describedby="ran-booster-storage-site-origin-warning" data-ran-booster-busy-label="<?php esc_attr_e( 'Confirming…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Confirming this site address for credential storage.', 'ran-booster' ); ?>"><?php esc_html_e( 'This is the same site', 'ran-booster' ); ?></button>
-							<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
-						</form>
-					<?php } elseif ( $storage_confirm_unavailable ) { ?>
-						<p class="ran-booster-onboarding__storage-actions"><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'This is the same site', 'ran-booster' ); ?></button></p>
-					<?php } ?>
+			<?php if ( $storage_site_origin_mismatch ) { ?>
+				<?php
+				$storage_origin_copy = \RAN\Admin\SecretsStorageSetupPresenter::site_origin_warning_copy();
+				\RAN\Admin\Component\AdminNotice::print(
+					'warning',
+					'<p>' . esc_html( $storage_origin_copy['body'] ) . '</p>',
+					array(
+						'id'         => 'ran-booster-storage-site-origin-warning',
+						'title'      => $storage_origin_copy['title'],
+						'actions'    => '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $storage_manual_override_docs_url ) . '">' . esc_html__( 'How to use a separate storage folder', 'ran-booster' ) . '</a>',
+						'attributes' => array( 'data-ran-booster-storage-site-origin-warning' => 'settings' ),
+					)
+				);
+				?>
+				<?php if ( $storage_can_confirm_origin ) { ?>
+					<form class="ran-booster-onboarding__storage-actions" method="post" action="<?php echo esc_url( $secrets_storage['action_url'] ); ?>" data-ran-booster-submit-busy>
+						<?php \RAN\Admin\Component\NonceField::print( 'ran-booster-confirm-storage-site-origin' ); ?>
+						<input type="hidden" name="ran_booster[action]" value="confirm-storage-site-origin">
+						<button type="submit" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" aria-describedby="ran-booster-storage-site-origin-warning" data-ran-booster-busy-label="<?php esc_attr_e( 'Confirming…', 'ran-booster' ); ?>" data-ran-booster-busy-message="<?php esc_attr_e( 'Confirming this site address for credential storage.', 'ran-booster' ); ?>"><?php esc_html_e( 'This storage belongs to this site', 'ran-booster' ); ?></button>
+						<span class="screen-reader-text" role="status" aria-live="polite" data-ran-booster-submit-busy-status></span>
+					</form>
+				<?php } elseif ( $storage_confirm_unavailable ) { ?>
+					<p class="ran-booster-onboarding__storage-actions"><button type="button" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary() ); ?>" disabled aria-disabled="true" aria-describedby="ran-booster-storage-file-mods-reason"><?php esc_html_e( 'This storage belongs to this site', 'ran-booster' ); ?></button></p>
 				<?php } ?>
+			<?php } ?>
+
+			<?php if ( $has_storage_details ) { ?>
 				<?php if ( $storage_cli_cron_risk ) { ?>
 					<?php
 					\RAN\Admin\Component\AdminNotice::print(
@@ -676,7 +679,7 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 			<p class="ran-booster-onboarding__storage-documentation">
 				<a href="<?php echo esc_url( $credential_storage_documentation_url ); ?>"><?php esc_html_e( 'Learn how Booster manages credentials and keys', 'ran-booster' ); ?></a>
 				<?php if ( 'setup_available' !== $storage_status ) { ?>
-					<span aria-hidden="true"> · </span><a href="<?php echo esc_url( str_replace( '#ran-booster-credential-storage', '#ran-booster-manual-storage-override', $credential_storage_documentation_url ) ); ?>"><?php esc_html_e( 'Manual storage override', 'ran-booster' ); ?></a>
+					<span aria-hidden="true"> · </span><a href="<?php echo esc_url( $storage_manual_override_docs_url ); ?>"><?php esc_html_e( 'Manual storage override', 'ran-booster' ); ?></a>
 				<?php } ?>
 			</p>
 		<?php

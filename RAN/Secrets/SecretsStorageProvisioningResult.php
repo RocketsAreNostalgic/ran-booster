@@ -73,6 +73,10 @@ final readonly class SecretsStorageProvisioningResult {
 		return new self( self::STORAGE_HEALTHY, 'site_origin_confirmed', __( 'Credential storage was confirmed for this site address.', 'ran-booster' ), $candidate_path, $path_source );
 	}
 
+	public static function site_origin_confirm_failed( string $candidate_path, string $path_source, bool $site_origin_mismatch = true ): self {
+		return new self( self::STORAGE_HEALTHY, 'site_origin_confirm_failed', __( 'Booster could not update the recorded site address for this credential storage.', 'ran-booster' ), $candidate_path, $path_source, array(), array(), $site_origin_mismatch );
+	}
+
 	public static function storage_reset( string $candidate_path, string $path_source ): self {
 		return new self(
 			self::PATH_CONFIGURED,
@@ -121,9 +125,10 @@ final readonly class SecretsStorageProvisioningResult {
 		string $code,
 		string $message,
 		?string $candidate_path = null,
-		array $discarded_candidates = array()
+		array $discarded_candidates = array(),
+		bool $site_origin_mismatch = false
 	): self {
-		return new self( self::MANUAL_REQUIRED, $code, $message, $candidate_path, null, $discarded_candidates );
+		return new self( self::MANUAL_REQUIRED, $code, $message, $candidate_path, null, $discarded_candidates, array(), $site_origin_mismatch );
 	}
 
 	public static function unsupported( string $code, string $message ): self {

@@ -112,11 +112,11 @@ class Booster {
 		}
 		add_action( 'wp_scheduled_delete', array( $this, 'prune_activity' ) );
 		add_action( 'wp_update_plugins', array( $this, 'refresh_advisories' ), 20, 0 );
+		add_filter( 'site_status_tests', array( $this, 'register_site_health_tests' ) );
 		if ( $is_admin_request ) {
 			add_action( 'admin_init', array( $this, 'register_plugin_action_links' ) );
 			add_action( 'admin_init', array( $this, 'register_theme_action_links' ) );
 			add_action( 'wp_dashboard_setup', array( $this, 'register_dashboard_widget' ) );
-			add_filter( 'site_status_tests', array( $this, 'register_site_health_tests' ) );
 			add_action( 'admin_init', $this->service_callback( 'RAN\Dispatcher', 'dispatch_post_requests' ) );
 			add_action(
 				'wp_ajax_' . \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
@@ -782,13 +782,13 @@ class Booster {
 			: '';
 
 		return array(
-			'label'       => $mismatch ? __( 'RAN Booster credentials were set up by another site address', 'ran-booster' ) : __( 'RAN Booster credential storage matches this site address', 'ran-booster' ),
+			'label'       => $mismatch ? __( 'RAN Booster credential storage is recorded for another site address', 'ran-booster' ) : __( 'RAN Booster credential storage matches this site address', 'ran-booster' ),
 			'status'      => $mismatch ? 'recommended' : 'good',
 			'badge'       => array(
 				'label' => __( 'Security', 'ran-booster' ),
 				'color' => 'blue',
 			),
-			'description' => '<p>' . esc_html( $mismatch ? $copy['title'] . ' ' . $copy['body'] : __( 'Credential storage is associated with this site address.', 'ran-booster' ) ) . '</p>',
+			'description' => '<p>' . esc_html( $mismatch ? $copy['title'] . '. ' . $copy['body'] : __( 'Credential storage is associated with this site address.', 'ran-booster' ) ) . '</p>',
 			'actions'     => $actions,
 			'test'        => 'ran_booster_storage_site_origin',
 		);

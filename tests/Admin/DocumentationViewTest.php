@@ -152,8 +152,8 @@ final class DocumentationViewTest extends TestCase {
 		$baseline_ids   = $this->extract_unique_ids( $baseline_xpath );
 
 		self::assertContains( 'ran-booster-wp-pusher-migration', $baseline_ids );
-		self::assertStringContainsString( 'This is the same site', $baseline_html );
-		self::assertStringContainsString( 'give it its own storage folder', $baseline_html );
+		self::assertStringContainsString( 'This storage belongs to this site', $baseline_html );
+		self::assertStringContainsString( 'give this site its own folder', $baseline_html );
 
 		$direct_view_reserved_ids = array_values(
 			array_filter(

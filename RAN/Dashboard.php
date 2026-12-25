@@ -492,14 +492,17 @@ class Dashboard {
 	public function set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult $result, ?string $failure_key = null ): void {
 		$this->secrets_storage_result = $result;
 		$this->storage_payload        = null;
-		$this->secrets_storage_error  = is_string( $failure_key ) && '' !== $failure_key && in_array(
-			$result->status(),
-			array(
-				SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
-				SecretsStorageProvisioningResult::MANUAL_REQUIRED,
-				SecretsStorageProvisioningResult::UNSUPPORTED,
-			),
-			true
+		$this->secrets_storage_error  = is_string( $failure_key ) && '' !== $failure_key && (
+			'site_origin_confirm_failed' === $result->code()
+			|| in_array(
+				$result->status(),
+				array(
+					SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
+					SecretsStorageProvisioningResult::MANUAL_REQUIRED,
+					SecretsStorageProvisioningResult::UNSUPPORTED,
+				),
+				true
+			)
 		)
 			? array(
 				'key'     => $failure_key,

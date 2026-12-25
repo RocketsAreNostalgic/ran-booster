@@ -190,8 +190,8 @@ final readonly class SecretsStorageSetupPresenter {
 	 */
 	public static function site_origin_warning_copy(): array {
 		return array(
-			'title' => __( 'These credentials were set up by another site address.', 'ran-booster' ),
-			'body'  => __( 'If this site is a copy, give it its own storage folder before you change credentials or delete Booster. If you changed this site’s address, confirm that it’s the same site.', 'ran-booster' ),
+			'title' => __( 'This credential storage is recorded for another site address', 'ran-booster' ),
+			'body'  => __( 'If another site uses the same storage folder, give this site its own before you change credentials or delete Booster. If this site already has its own folder, or its address changed, confirm that the storage belongs to this site.', 'ran-booster' ),
 		);
 	}
 

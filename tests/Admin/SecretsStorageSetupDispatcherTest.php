@@ -704,6 +704,16 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 			array( 'storage_site_origin_confirmed' ),
 			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
 		);
+
+		// A thrown confirmation failure still preserves site_origin_mismatch so the retry control stays visible.
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'set_secrets_storage_provisioning_result' )
+			->with(
+				self::callback( static fn ( SecretsStorageProvisioningResult $result ): bool => 'site_origin_confirm_failed' === $result->code() && $result->site_origin_mismatch() ),
+				'storage_site_origin_confirm_failed'
+			);
+		$this->dispatcher( $dashboard, new SetupActionProvisioner( $success, true ) )->dispatch_post_requests();
 	}
 
 	/** @param array<string, string> $extra_post */

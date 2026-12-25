@@ -41,8 +41,6 @@ final class CodeHealthRatchetTest extends TestCase {
 	 */
 	private const TEST_CONSTRUCTOR_BYPASS_ALLOWLIST = array(
 		'tests/AddOn/NativeProspectiveReleaseFacadeTest.php',
-		'tests/Admin/PackageAdminControllerBranchToolsTest.php',
-		'tests/Admin/PackageBranchChangeSaveTest.php',
 		'tests/Deployment/AdmittedBranchHostAdapterCapacityTest.php',
 		'tests/Deployment/AdmittedBranchPathsTest.php',
 		'tests/Deployment/CaseSensitiveFolderInstallAndLinkTest.php',

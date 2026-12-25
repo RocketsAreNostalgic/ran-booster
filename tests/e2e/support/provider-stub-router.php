@@ -291,6 +291,10 @@ return ( static function (): bool {
 	$fixture_id = is_string( $repo['full_name'] ?? null ) ? $repo['full_name'] : $full_name;
 
 	if ( '' === $sub_path || '/' === $sub_path ) {
+		$delay_ms = is_int( $repo['delay_ms'] ?? null ) ? $repo['delay_ms'] : 0;
+		if ( $delay_ms > 0 ) {
+			usleep( min( $delay_ms, 10000 ) * 1000 );
+		}
 		return $send_json( 200, $public_repo_payload( $repo ), 'repository', $fixture_id );
 	}
 
@@ -449,6 +453,20 @@ return ( static function (): bool {
 	if ( '/hooks' === $sub_path || 1 === preg_match( '#\A/hooks/([1-9][0-9]*)(/pings)?\z#', $sub_path, $hook_match ) ) {
 		if ( ! $has_auth_header ) {
 			return $send_json( 401, array( 'message' => 'Requires authentication' ), 'hooks_unauthenticated', $fixture_id );
+		}
+
+		$hooks_errors = is_array( $repo['hooks_errors'] ?? null ) ? $repo['hooks_errors'] : array();
+		$hook_err     = is_array( $hooks_errors[ $method ] ?? null )
+			? $hooks_errors[ $method ]
+			: ( is_array( $hooks_errors['*'] ?? null ) ? $hooks_errors['*'] : null );
+		if ( null !== $hook_err ) {
+			$err_status = is_int( $hook_err['status'] ?? null ) && $hook_err['status'] >= 400 && $hook_err['status'] <= 599
+				? $hook_err['status']
+				: 500;
+			$err_msg    = is_string( $hook_err['message'] ?? null ) && '' !== $hook_err['message']
+				? $hook_err['message']
+				: 'Stubbed webhook error';
+			return $send_json( $err_status, array( 'message' => $err_msg ), 'hooks_error_' . strtolower( $method ), $fixture_id );
 		}
 
 		$hooks_state_file = is_string( $manifest['hooks_state_file'] ?? null ) ? trim( $manifest['hooks_state_file'] ) : '';

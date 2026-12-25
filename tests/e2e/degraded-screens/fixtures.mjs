@@ -43,6 +43,7 @@ const ALLOWED_BRIDGE_CONSTANTS = new Set([
 	'RAN_BOOSTER_SELF_UPDATE_MODE',
 	'RAN_BOOSTER_GH_TOKEN',
 	'RAN_BOOSTER_GITHUB_TOKEN',
+	'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR',
 ]);
 
 /**
@@ -172,7 +173,7 @@ export function installDegradedConstantsBridge(runtime) {
 			`	$ran_e2e_ds_raw = file_get_contents( '${escapedPath}' );`,
 			`	$ran_e2e_ds_map = is_string( $ran_e2e_ds_raw ) ? json_decode( $ran_e2e_ds_raw, true ) : null;`,
 			`	if ( is_array( $ran_e2e_ds_map ) ) {`,
-			`		foreach ( array( 'DISALLOW_FILE_MODS', 'WP_ENVIRONMENT_TYPE', 'RAN_BOOSTER_SELF_UPDATE_MODE', 'RAN_BOOSTER_GH_TOKEN', 'RAN_BOOSTER_GITHUB_TOKEN' ) as $ran_e2e_ds_name ) {`,
+			`		foreach ( array( 'DISALLOW_FILE_MODS', 'WP_ENVIRONMENT_TYPE', 'RAN_BOOSTER_SELF_UPDATE_MODE', 'RAN_BOOSTER_GH_TOKEN', 'RAN_BOOSTER_GITHUB_TOKEN', 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) as $ran_e2e_ds_name ) {`,
 			`			if ( array_key_exists( $ran_e2e_ds_name, $ran_e2e_ds_map ) && ! defined( $ran_e2e_ds_name ) ) {`,
 			`				define( $ran_e2e_ds_name, $ran_e2e_ds_map[ $ran_e2e_ds_name ] );`,
 			`			}`,
@@ -765,6 +766,36 @@ export function cleanupTransporterAdoptVsFreshFixtures(runtime, handle) {
 	} else if (fs.existsSync(runtime.stubManifestPath)) {
 		fs.rmSync(runtime.stubManifestPath, { force: true });
 	}
+}
+
+/**
+ * Assert that all captured browser console errors match an expected negative
+ * HTTP status & admin endpoint pattern, clear them from `errors.consoleErrors`,
+ * and return the filtered count for `captureDegradedScenario`.
+ *
+ * @param {Object} errors          Tracker returned by `trackBrowserErrors`.
+ * @param {string} statusPattern   Regex alternation of expected HTTP statuses (e.g. `'400|401|422'`).
+ * @param {string} endpointPattern Regex fragment matching the expected wp-admin endpoint.
+ * @return {number} Count of filtered expected HTTP console entries.
+ */
+export function filterExpectedHttpConsoleErrors(
+	errors,
+	statusPattern,
+	endpointPattern
+) {
+	const loadRegex = new RegExp(
+		`Failed to load resource: the server responded with a status of (?:${statusPattern})`
+	);
+	const htmxRegex = new RegExp(
+		`Response Status Error Code (?:${statusPattern}) from .*${endpointPattern}`
+	);
+	const unexpected = errors.consoleErrors.filter(
+		(msg) => !loadRegex.test(msg) && !htmxRegex.test(msg)
+	);
+	expect(unexpected).toEqual([]);
+	const filteredCount = errors.consoleErrors.length;
+	errors.consoleErrors.length = 0;
+	return filteredCount;
 }
 
 /**

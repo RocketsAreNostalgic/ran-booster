@@ -69,7 +69,9 @@ import {
 	cleanupInvalidPackageInventoryRow,
 	cleanupOverflowPackageInventoryRows,
 	cleanupPluginFixtures,
+	corruptVerifiedStorageFile,
 	provisionStorageAndSecrets,
+	provisionUnknownSourceStorage,
 	removeInactiveMigratorExtension,
 	removeVerifiedStorageLeaf,
 	retargetToEmptySiblingStorageLeaf,
@@ -686,6 +688,115 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		assertZeroBlockedOutbound(runtime);
 	});
 
+	test('Category 2: unreadable encrypted storage file (distinct from missing DB key)', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const storageSnapshot = prepareCleanHarnessStorage(
+			runtime,
+			'ds-unreadable'
+		);
+		cleanupTasks.push([
+			'restore-harness-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+		const seeded = provisionStorageAndSecrets(runtime, {
+			credentials: [
+				{
+					label: 'E2E DS Unreadable Cred',
+					kind: 'fine-grained',
+					owner: 'e2e-fixtures',
+				},
+			],
+		});
+		corruptVerifiedStorageFile(runtime, seeded.configuredPath);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Settings');
+
+		const storageCard = page.locator('#ran-booster-storage');
+		await expect(storageCard).toBeVisible();
+		await expect(
+			storageCard.locator('[data-ran-booster-storage-status]')
+		).toHaveAttribute(
+			'data-ran-booster-storage-status',
+			'storage_needs_attention'
+		);
+		await expect(storageCard).toHaveAttribute(
+			'data-ran-booster-storage-reason',
+			'storage_authentication_failed'
+		);
+		await expect(storageCard).toContainText(
+			"The secrets file could not be authenticated with this site's database key."
+		);
+		await expect(
+			storageCard.getByRole('button', {
+				name: 'Reset credential storage',
+				exact: true,
+			})
+		).toHaveCount(0);
+
+		await captureDegradedScenario(page, {
+			id: 'cat2-storage-unreadable-file',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 2: direct-PHP server-cron storage path warning (#2236/#2335)', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const storage = provisionUnknownSourceStorage(runtime);
+		cleanupTasks.push([
+			'remove-unknown-source-leaf',
+			() => removeVerifiedStorageLeaf(runtime, storage.leafDir),
+		]);
+		cleanupTasks.push([
+			'clear-database-key',
+			() => clearDatabaseEncryptionKey(runtime),
+		]);
+		setDegradedConstants(constantsBridge, {
+			RAN_BOOSTER_ENCRYPTED_SECRETS_DIR: storage.leafDir,
+		});
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Settings');
+
+		const storageCard = page.locator('#ran-booster-storage');
+		await expect(storageCard).toBeVisible();
+		await expect(
+			storageCard.locator('[data-ran-booster-storage-status]')
+		).toHaveAttribute('data-ran-booster-storage-status', 'storage_healthy');
+		const cronWarning = storageCard.locator(
+			'#ran-booster-storage-cli-cron-warning'
+		);
+		await expect(cronWarning).toBeVisible();
+		await expect(cronWarning).toContainText('wp-cron.php');
+
+		await captureDegradedScenario(page, {
+			id: 'cat2-storage-cli-cron-warning',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
 	// -------------------------------------------------------------------------
 	// Category 4: Environment & coexistence locks
 	// -------------------------------------------------------------------------
@@ -1065,13 +1176,15 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 			.getByRole('row')
 			.filter({ hasText: DS_ADOPT_PLUGIN.name })
 			.first();
-		await expect(adoptRow).toContainText('Available to connect');
+		await expect(adoptRow).toContainText('Cannot connect');
+		await expect(adoptRow).toContainText(
+			'Connecting an existing plugin requires permission to install and update plugins on this site.'
+		);
 		const adoptCheckbox = adoptRow.getByRole('checkbox', {
 			name: 'Connect with Booster',
 		});
+		await expect(adoptCheckbox).toBeDisabled();
 		await expect(adoptCheckbox).not.toBeChecked();
-		await adoptCheckbox.check();
-		await expect(adoptCheckbox).toBeChecked();
 
 		const applyButton = importSection.getByRole('button', {
 			name: 'Apply selected changes',
@@ -1087,10 +1200,6 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 			'Package installed and managed by Booster with deployment disabled. Re-enable deployment deliberately when this site is ready.',
 			{ timeout: 25_000 }
 		);
-		await expect(applyResults).toContainText(
-			'You do not have permission to apply this package type.',
-			{ timeout: 25_000 }
-		);
 		await expect(
 			reviewTable
 				.getByRole('row')
@@ -1102,7 +1211,7 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 				.getByRole('row')
 				.filter({ hasText: DS_ADOPT_PLUGIN.name })
 				.first()
-		).toContainText('Available to connect');
+		).toContainText('Cannot connect');
 
 		await captureDegradedScenario(page, {
 			id: 'cat9-restricted-role-transporter-adopt-refusal',
@@ -1306,9 +1415,17 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		);
 		await navigateToBoosterSection(page, 'Extensions');
 
-		// Uninstalled compatible extension refuses installation without install_plugins.
+		// Without install_plugins, no Install action is offered (compatible entries render explicit permission copy;
+		// pre-release API-mismatched catalog entries render the version incompatibility notice).
 		await expect(
-			page.getByText('You do not have permission to install plugins.')
+			page.getByRole('button', { name: /^Install\b/ })
+		).toHaveCount(0);
+		await expect(
+			page
+				.getByText(
+					/You do not have permission to install plugins\.|requires a different version of Booster/i
+				)
+				.first()
 		).toBeVisible();
 		const uninstallAxe = await scanBoosterAccessibility(page, {
 			journey: 'DEGRADED',
@@ -1317,17 +1434,143 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		});
 		expect(uninstallAxe.violationCount).toBe(0);
 
-		// Seed compatible WP Pusher Migrator inactive on disk -> refuses activation without activate_plugins.
+		// Seed WP Pusher Migrator inactive on disk -> refuses activation without activate_plugins
+		// (or renders disabled Incompatible button when the pre-release catalog API version differs).
 		seedInactiveMigratorExtension(runtime);
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expect(
-			page.getByText(
-				'You do not have permission to activate this plugin.'
-			)
+			page.getByRole('button', { name: /^Activate\b/ })
+		).toHaveCount(0);
+		await expect(
+			page
+				.getByText(
+					/You do not have permission to activate this plugin\.|requires a different version of Booster/i
+				)
+				.first()
 		).toBeVisible();
 
 		await captureDegradedScenario(page, {
 			id: 'cat9-restricted-role-extensions-without-install-caps',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 9: restricted custom role without install_plugins / install_themes capabilities', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const priorMaxActivityId = readMaxActivityId({ runtime });
+		const roleSlug = 'ran_e2e_no_install';
+		const username = 'ran_e2e_no_install_user';
+		const noInstallUser = seedCustomRoleUser(
+			runtime,
+			roleSlug,
+			username,
+			{
+				read: true,
+				manage_options: true,
+				update_plugins: true,
+				update_themes: true,
+			},
+			'E2E Updater Without Install'
+		);
+		cleanupTasks.push([
+			'cleanup-no-install-user',
+			() => cleanupCustomRoleUser(runtime, roleSlug, username),
+		]);
+		const transporterFixtures =
+			seedTransporterAdoptVsFreshFixtures(runtime);
+		cleanupTasks.push([
+			'cleanup-transporter-fixtures',
+			() =>
+				cleanupTransporterAdoptVsFreshFixtures(
+					runtime,
+					transporterFixtures
+				),
+		]);
+		cleanupTasks.push([
+			'cleanup-portability-activity',
+			() =>
+				cleanupActivityRows(
+					priorMaxActivityId,
+					'portability.package_apply',
+					null,
+					{ runtime }
+				),
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsUser(
+			page,
+			noInstallUser.username,
+			noInstallUser.password,
+			runtime
+		);
+
+		// 1. Install Plugin and Install Theme surfaces withhold Connect controls without install_plugins / install_themes.
+		for (const [pageSlug, stateName] of [
+			['ran-booster-plugins-create', 'cat9-no-install-plugins-create'],
+			['ran-booster-themes-create', 'cat9-no-install-themes-create'],
+		]) {
+			await page.goto(
+				`${runtime.baseUrl}/wp-admin/admin.php?page=${pageSlug}`,
+				{ waitUntil: 'domcontentloaded' }
+			);
+			await expect(
+				page.locator('#ran-booster-package-create-heading')
+			).toBeVisible();
+			await expect(
+				page.locator('select[name="ran_booster[connect]"]')
+			).toHaveCount(0);
+			const axe = await scanBoosterAccessibility(page, {
+				journey: 'DEGRADED',
+				state: stateName,
+				media: 'default',
+			});
+			expect(axe.violationCount).toBe(0);
+		}
+
+		// 2. Transporter refuses fresh plugin installation without install_plugins.
+		await navigateToBoosterSection(page, 'Transporter');
+		await page.getByRole('button', { name: /Open a Blueprint/i }).click();
+		const importSection = page.getByRole('region', {
+			name: 'Open a Blueprint',
+		});
+		await importSection
+			.getByLabel('Blueprint ZIP (required)', { exact: true })
+			.setInputFiles(transporterFixtures.blueprintZipPath);
+		await importSection
+			.getByRole('button', { name: 'Review Blueprint', exact: true })
+			.click();
+		await expect(
+			importSection.getByText('Blueprint reviewed.')
+		).toBeVisible({ timeout: 15_000 });
+
+		const applyButton = importSection.getByRole('button', {
+			name: 'Apply selected changes',
+			exact: true,
+		});
+		await expect(applyButton).toBeEnabled();
+		await applyButton.click();
+
+		const applyResults = importSection.locator(
+			'[data-portability-apply-results]'
+		);
+		await expect(applyResults).toContainText(
+			'You do not have permission to apply this package type.',
+			{ timeout: 25_000 }
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat9-restricted-role-no-install-caps',
 			errors,
 			phpLogOffset,
 			runtime,

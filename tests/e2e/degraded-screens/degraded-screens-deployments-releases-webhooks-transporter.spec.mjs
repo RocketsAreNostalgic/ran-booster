@@ -47,6 +47,7 @@ import {
 } from './contact-sheet.mjs';
 import {
 	captureDegradedScenario,
+	filterExpectedHttpConsoleErrors,
 	installDegradedConstantsBridge,
 	removeDegradedConstantsBridge,
 	removeWpPusherFixtureDir,
@@ -67,6 +68,8 @@ import {
 	removeTemporaryMuPlugin,
 	seedDeploymentAttempt,
 	seedPluginFixtures,
+	seedWebhookUpsertProvenance,
+	seedWordPressOrgUpdateTransient,
 	writeDegradedStubManifest,
 } from './phase2-fixtures.mjs';
 
@@ -468,6 +471,27 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			media: 'default',
 		});
 		expect(failedDetailAxe.violationCount).toBe(0);
+
+		// Clear production pause while keeping the malformed add-on row filter active and verify
+		// Core's failure status badge survives on the Managed Plugins list row.
+		setDegradedConstants(constantsBridge, {});
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		const failedRow = page
+			.locator('.ran-booster-package-row--primary')
+			.filter({ hasText: 'E2E DS Paused Branch Plugin' })
+			.first();
+		await expect(failedRow).toBeVisible();
+		await expect(failedRow).toHaveAttribute('data-attempt-state', 'failed');
+		await expect(failedRow).toContainText(/Update failed|Failed/i);
+		const failedRowAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat5-failed-list-row-malformed-addon',
+			media: 'default',
+		});
+		expect(failedRowAxe.violationCount).toBe(0);
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
 		assertZeroBlockedOutbound(runtime);
@@ -561,6 +585,202 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 
 		await captureDegradedScenario(page, {
 			id: 'cat5-subfolder-install-and-working-copy-connect',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 5: subfolder install lookup when repository root is already managed', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const stubBackup = snapshotStubManifest(runtime);
+		const rootSlug = 'e2e-ds-sublook-root';
+		const monoRepo = 'e2e-fixtures/e2e-ds-sublook-mono';
+		const monoRepoId = '921515';
+		const subZip = createFixturePluginZip(runtime, {
+			zipFilename: 'e2e-ds-sublook-mono-main.zip',
+			slug: 'e2e-ds-sublook-addon',
+			name: 'E2E DS Sublook Addon',
+			rootDir: 'e2e-ds-sublook-mono-main/packages/addon',
+			entryPath:
+				'e2e-ds-sublook-mono-main/packages/addon/e2e-ds-sublook-addon.php',
+			updateUri: `https://github.com/${monoRepo}`,
+		});
+		cleanupTasks.push([
+			'remove-sublook-zip',
+			() => fs.rmSync(subZip.zipPath, { force: true }),
+		]);
+		cleanupTasks.push([
+			'restore-stub',
+			() => restoreStubManifest(runtime, stubBackup),
+		]);
+		seedPluginFixtures(runtime, [
+			{
+				slug: rootSlug,
+				name: 'E2E DS Sublook Root Plugin',
+				managed: true,
+				repo: monoRepo,
+				repoId: monoRepoId,
+			},
+		]);
+		cleanupTasks.push([
+			'cleanup-sublook-root',
+			() => cleanupPluginFixtures(runtime, [rootSlug]),
+		]);
+
+		writeDegradedStubManifest(runtime, {
+			[monoRepo]: {
+				id: Number(monoRepoId),
+				name: 'e2e-ds-sublook-mono',
+				full_name: monoRepo,
+				private: false,
+				default_branch: 'main',
+				html_url: `https://github.com/${monoRepo}`,
+				owner: { login: 'e2e-fixtures' },
+				branches: {
+					main: {
+						sha: 'c'.repeat(40),
+						zip_path: subZip.zipPath,
+						directories: ['packages/addon'],
+					},
+				},
+				releases: [],
+			},
+		});
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await page.locator('#ran-booster-repository-name').fill(monoRepo);
+		await page.locator('button[name="ran_booster[lookup]"]').click();
+
+		const lookupStatus = page.locator(
+			'#ran-booster-repository-lookup-status'
+		);
+		await expect(lookupStatus).toContainText(
+			'Already managed by Booster.',
+			{
+				timeout: 15_000,
+			}
+		);
+		await expect(
+			page.locator('[data-ran-booster-managed-match-link]')
+		).toBeVisible();
+		const subfolderLink = lookupStatus.locator(
+			'[data-ran-booster-managed-match-subfolder]'
+		);
+		await expect(subfolderLink).toBeVisible();
+
+		await captureDegradedScenario(page, {
+			id: 'cat5-subfolder-install-root-already-managed',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+
+		// Clicking the subfolder helper link opens Advanced and re-looking up a valid subdirectory unlocks install.
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await subfolderLink.click();
+		const subdirInput = page.locator(
+			'#ran-booster-repository-subdirectory'
+		);
+		await expect(subdirInput).toBeVisible();
+		await subdirInput.fill('packages/addon');
+		await page.locator('button[name="ran_booster[lookup]"]').click();
+		await expect(
+			page.locator('[data-ran-booster-install-submit="primary"]')
+		).toBeVisible({ timeout: 15_000 });
+		await expect(
+			page.locator('[data-ran-booster-install-submit="primary"]')
+		).toBeEnabled();
+		const unlockedAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat5-subfolder-install-unlocked',
+			media: 'default',
+		});
+		expect(unlockedAxe.violationCount).toBe(0);
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
+		errors.assertClean();
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 5: WordPress.org Branch-only connect warning (#2331/#2337)', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const slug = 'e2e-ds-wporg-connect';
+		const transientBackup = wpEval(
+			`echo base64_encode( serialize( get_site_transient( 'update_plugins' ) ) );`,
+			{},
+			{ runtime }
+		);
+		cleanupTasks.push([
+			'restore-update-plugins-transient',
+			() =>
+				wpEval(
+					`$raw = base64_decode( (string) getenv( 'E2E_DS_TR' ), true ); $val = false === $raw ? false : unserialize( $raw ); if ( false === $val ) { delete_site_transient( 'update_plugins' ); } else { set_site_transient( 'update_plugins', $val ); }`,
+					{ E2E_DS_TR: transientBackup },
+					{ runtime }
+				),
+		]);
+		seedPluginFixtures(runtime, [
+			{
+				slug,
+				name: 'E2E DS WordPress.org Plugin',
+				version: '1.0.0',
+				updateUri: '',
+				managed: false,
+			},
+		]);
+		cleanupTasks.push([
+			'cleanup-wporg-plugin',
+			() => cleanupPluginFixtures(runtime, [slug]),
+		]);
+		seedWordPressOrgUpdateTransient(runtime, slug, '1.0.0');
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		const connectSelect = page.locator(
+			'select[name="ran_booster[connect]"]'
+		);
+		await expect(connectSelect).toBeVisible();
+		await connectSelect.selectOption(`${slug}/${slug}.php`);
+
+		const wporgNotice = page.locator(
+			'[data-ran-booster-connect-wordpress-org-notice]'
+		);
+		await expect(wporgNotice).toBeVisible();
+		await expect(wporgNotice).toContainText(
+			'Connect this plugin on Branch. Releases can’t connect a WordPress.org plugin.'
+		);
+		await expect(wporgNotice).toContainText(
+			'WordPress.org updates pause while Booster manages it.'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat5-wordpress-org-branch-only-connect-warning',
 			errors,
 			phpLogOffset,
 			runtime,
@@ -849,6 +1069,8 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		await expect(releaseChannelSwitch).toBeVisible();
 
 		await page.setViewportSize(VIEWPORTS.mobile);
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await releaseChannelSwitch.scrollIntoViewIfNeeded();
 		await waitForPaintSettle(page);
 		await assertNoHorizontalOverflow(
 			page,
@@ -869,6 +1091,8 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 			width: 320,
 			height: VIEWPORTS.mobile.height,
 		});
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await releaseChannelSwitch.scrollIntoViewIfNeeded();
 		await waitForPaintSettle(page);
 		await assertNoHorizontalOverflow(
 			page,
@@ -1017,6 +1241,411 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 
 		await captureDegradedScenario(page, {
 			id: 'cat6-branch-to-releases-webhook-cleanup',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 6: non-immutable release warning on Automatic updates', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const stubBackup = snapshotStubManifest(runtime);
+		const slug = 'e2e-ds-nonimm-create';
+		const repo = `e2e-fixtures/${slug}`;
+		const repoId = '921611';
+		const relZip = createFixturePluginZip(runtime, {
+			zipFilename: `${slug}-1.2.0.zip`,
+			slug,
+			name: 'E2E DS Non-Immutable Create',
+			version: '1.2.0',
+			updateUri: `https://github.com/${repo}`,
+		});
+		cleanupTasks.push([
+			'remove-nonimm-create-zip',
+			() => fs.rmSync(relZip.zipPath, { force: true }),
+		]);
+		cleanupTasks.push([
+			'restore-stub',
+			() => restoreStubManifest(runtime, stubBackup),
+		]);
+
+		writeDegradedStubManifest(runtime, {
+			[repo]: {
+				id: Number(repoId),
+				name: slug,
+				full_name: repo,
+				private: false,
+				default_branch: 'main',
+				html_url: `https://github.com/${repo}`,
+				owner: { login: 'e2e-fixtures' },
+				branches: {
+					main: { sha: '6'.repeat(40), zip_path: relZip.zipPath },
+				},
+				releases: [
+					{
+						id: 631,
+						tag_name: 'v1.2.0',
+						commit_sha: '6'.repeat(40),
+						draft: false,
+						prerelease: false,
+						immutable: false,
+						published_at: '2026-12-05T00:00:00Z',
+						html_url: `https://github.com/${repo}/releases/tag/v1.2.0`,
+						assets: [
+							{
+								id: 6301,
+								name: path.basename(relZip.zipPath),
+								size: relZip.size,
+								state: 'uploaded',
+								digest: `sha256:${relZip.sha256}`,
+								browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/6301`,
+								file_path: relZip.zipPath,
+							},
+						],
+					},
+				],
+			},
+		});
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins-create`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await page.locator('#ran-booster-repository-name').fill(repo);
+		await page.locator('button[name="ran_booster[lookup]"]').click();
+		await expect(
+			page.locator('#ran-booster-repository-lookup-status')
+		).toContainText('Repository found.', { timeout: 15_000 });
+
+		// Select Releases update source and Automatic policy to trigger the non-immutable warning.
+		await page.getByRole('button', { name: 'Releases' }).click();
+		await expect(
+			page.locator('[data-ran-booster-install-summary]')
+		).toContainText('v1.2.0', { timeout: 15_000 });
+		await page
+			.locator('#ran-booster-deployment-policy')
+			.selectOption('automatic');
+
+		const warning = page.locator(
+			'[data-ran-booster-create-release-not-immutable-warning]'
+		);
+		await expect(warning).toBeVisible({ timeout: 15_000 });
+		await expect(warning).toContainText(/Automatic won't install/i);
+		await expect(
+			warning.locator(
+				'[data-ran-booster-create-release-not-immutable-action]'
+			)
+		).toBeVisible();
+
+		await captureDegradedScenario(page, {
+			id: 'cat6-non-immutable-release-warning',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 6: Go-back rollback confirmation dialog for older release', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const stubBackup = snapshotStubManifest(runtime);
+		const slug = 'e2e-ds-goback-rel';
+		const repo = `e2e-fixtures/${slug}`;
+		const repoId = '921612';
+
+		const olderStableZip = createFixturePluginZip(runtime, {
+			zipFilename: `${slug}-1.9.0.zip`,
+			slug,
+			name: 'E2E DS Go-Back Release',
+			version: '1.9.0',
+			updateUri: `https://github.com/${repo}`,
+		});
+		const previewZip = createFixturePluginZip(runtime, {
+			zipFilename: `${slug}-2.0.0-beta.1.zip`,
+			slug,
+			name: 'E2E DS Go-Back Release',
+			version: '2.0.0-beta.1',
+			updateUri: `https://github.com/${repo}`,
+		});
+		cleanupTasks.push([
+			'remove-goback-zips',
+			() => {
+				fs.rmSync(olderStableZip.zipPath, { force: true });
+				fs.rmSync(previewZip.zipPath, { force: true });
+			},
+		]);
+		cleanupTasks.push([
+			'restore-stub',
+			() => restoreStubManifest(runtime, stubBackup),
+		]);
+		seedPluginFixtures(runtime, [
+			{
+				slug,
+				name: 'E2E DS Go-Back Release',
+				version: '2.0.0-beta.1',
+				managed: true,
+				source: 'release_asset',
+				channel: 'stable',
+				policy: 'manual',
+				repo,
+				repoId,
+			},
+		]);
+		cleanupTasks.push([
+			'cleanup-goback-plugin',
+			() => cleanupPluginFixtures(runtime, [slug]),
+		]);
+
+		writeDegradedStubManifest(runtime, {
+			[repo]: {
+				id: Number(repoId),
+				name: slug,
+				full_name: repo,
+				private: false,
+				default_branch: 'main',
+				html_url: `https://github.com/${repo}`,
+				owner: { login: 'e2e-fixtures' },
+				branches: {
+					main: { sha: '7'.repeat(40), zip_path: previewZip.zipPath },
+				},
+				releases: [
+					{
+						id: 642,
+						tag_name: 'v2.0.0-beta.1',
+						commit_sha: '8'.repeat(40),
+						draft: false,
+						prerelease: true,
+						immutable: true,
+						published_at: '2026-12-05T00:00:00Z',
+						html_url: `https://github.com/${repo}/releases/tag/v2.0.0-beta.1`,
+						assets: [
+							{
+								id: 6402,
+								name: path.basename(previewZip.zipPath),
+								size: previewZip.size,
+								state: 'uploaded',
+								digest: `sha256:${previewZip.sha256}`,
+								browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/6402`,
+								file_path: previewZip.zipPath,
+							},
+						],
+					},
+					{
+						id: 641,
+						tag_name: 'v1.9.0',
+						commit_sha: '9'.repeat(40),
+						draft: false,
+						prerelease: false,
+						immutable: true,
+						published_at: '2026-11-20T00:00:00Z',
+						html_url: `https://github.com/${repo}/releases/tag/v1.9.0`,
+						assets: [
+							{
+								id: 6401,
+								name: path.basename(olderStableZip.zipPath),
+								size: olderStableZip.size,
+								state: 'uploaded',
+								digest: `sha256:${olderStableZip.sha256}`,
+								browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/6401`,
+								file_path: olderStableZip.zipPath,
+							},
+						],
+					},
+				],
+			},
+		});
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins&package=${encodeURIComponent(`${slug}/${slug}.php`)}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await expect(
+			page.locator('[data-ran-booster-release-track-go-back]')
+		).toContainText('To go back sooner, choose v1.9.0 below.', {
+			timeout: 15_000,
+		});
+
+		const reviewButton = page.getByRole('button', {
+			name: 'Review 1.9.0',
+			exact: true,
+		});
+		await expect(reviewButton).toBeVisible({ timeout: 15_000 });
+		await reviewButton.click();
+
+		const rollbackDialog = page.getByRole('dialog', {
+			name: /Downgrade to 1\.9\.0\?/i,
+		});
+		await expect(rollbackDialog).toBeVisible({ timeout: 20_000 });
+		await expect(rollbackDialog).toContainText(
+			'Installing the older release replaces the package files. Database changes will remain. Have a recent database backup ready.'
+		);
+		await expect(
+			rollbackDialog.getByLabel(
+				"I understand the database won't be rolled back."
+			)
+		).toBeVisible();
+
+		await captureDegradedScenario(page, {
+			id: 'cat6-goback-rollback-confirmation-dialog',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 6: Switch-to-Releases cooldown / kept check notice', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const stubBackup = snapshotStubManifest(runtime);
+		const switchOptions = snapshotOptions(
+			['ran_booster_switch_to_releases_check'],
+			{ runtime }
+		);
+		const slug = 'e2e-ds-switch-cool';
+		const repo = `e2e-fixtures/${slug}`;
+		const repoId = '921613';
+		const validZip = createFixturePluginZip(runtime, {
+			zipFilename: `${slug}-2.0.0.zip`,
+			slug,
+			name: 'E2E DS Switch Cooldown Plugin',
+			version: '2.0.0',
+			updateUri: `https://github.com/${repo}`,
+		});
+		cleanupTasks.push([
+			'remove-switch-cool-zip',
+			() => fs.rmSync(validZip.zipPath, { force: true }),
+		]);
+		cleanupTasks.push([
+			'restore-switch-options',
+			() => restoreOptions(switchOptions, { runtime }),
+		]);
+		cleanupTasks.push([
+			'restore-stub',
+			() => restoreStubManifest(runtime, stubBackup),
+		]);
+		seedPluginFixtures(runtime, [
+			{
+				slug,
+				name: 'E2E DS Switch Cooldown Plugin',
+				version: '1.0.0',
+				managed: true,
+				source: 'branch',
+				policy: 'manual',
+				repo,
+				repoId,
+			},
+		]);
+		cleanupTasks.push([
+			'cleanup-switch-cool-plugin',
+			() => cleanupPluginFixtures(runtime, [slug]),
+		]);
+
+		writeDegradedStubManifest(runtime, {
+			[repo]: {
+				id: Number(repoId),
+				name: slug,
+				full_name: repo,
+				private: false,
+				default_branch: 'main',
+				html_url: `https://github.com/${repo}`,
+				owner: { login: 'e2e-fixtures' },
+				branches: {
+					main: { sha: '5'.repeat(40), zip_path: validZip.zipPath },
+				},
+				releases: [
+					{
+						id: 651,
+						tag_name: 'v2.0.0',
+						commit_sha: '5'.repeat(40),
+						draft: false,
+						prerelease: false,
+						immutable: true,
+						published_at: '2026-12-05T00:00:00Z',
+						html_url: `https://github.com/${repo}/releases/tag/v2.0.0`,
+						assets: [
+							{
+								id: 6501,
+								name: path.basename(validZip.zipPath),
+								size: validZip.size,
+								state: 'uploaded',
+								digest: `sha256:${validZip.sha256}`,
+								browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/6501`,
+								file_path: validZip.zipPath,
+							},
+						],
+					},
+				],
+			},
+		});
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins&package=${encodeURIComponent(`${slug}/${slug}.php`)}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		const switchToggle = page
+			.getByRole('button', { name: /Switch to releases/i })
+			.or(page.locator('summary', { hasText: 'Switch to releases' }))
+			.first();
+		await expect(switchToggle).toBeVisible();
+		await switchToggle.click();
+
+		// First check populates the kept switch-to-releases record (if not already auto-checked on open);
+		// immediate Recheck hits cooldown_active.
+		const checkOrRecheck = page.getByRole('button', {
+			name: /^(Check|Recheck)$/,
+		});
+		await expect(checkOrRecheck).toBeVisible({ timeout: 20_000 });
+		if ((await checkOrRecheck.textContent())?.trim() === 'Check') {
+			await checkOrRecheck.click();
+		}
+		const recheckButton = page.getByRole('button', {
+			name: 'Recheck',
+			exact: true,
+		});
+		await expect(recheckButton).toBeVisible({ timeout: 20_000 });
+		await recheckButton.click();
+
+		const checkNotice = page.locator(
+			'[data-ran-booster-switch-check-notice]'
+		);
+		await expect(checkNotice).toBeVisible({ timeout: 15_000 });
+		await expect(checkNotice).toContainText(
+			'Checked just now. Showing the last check result.'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat6-stale-switch-to-releases-check',
 			errors,
 			phpLogOffset,
 			runtime,
@@ -1222,7 +1851,7 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		const slug = 'e2e-ds-wh-drift';
 		const repo = `e2e-fixtures/${slug}`;
 		const repoId = '921703';
-		const publicOrigin = 'https://webhook-ds.example.invalid';
+		const publicOrigin = 'https://webhook-ds.example.com';
 		const callbackUrl = `${publicOrigin}/wp-json/ran-booster/v1/webhooks/gh`;
 
 		cleanupTasks.push([
@@ -1353,6 +1982,236 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		assertZeroBlockedOutbound(runtime);
 	});
 
+	// Provision shared plugin, public-origin option, clean storage, credential,
+	// and optional Booster-created webhook secret fixtures for Category 7 error tests.
+	function provisionWebhookErrorScenario(
+		runtime,
+		{ slug, repoId, storageTag, pluginName, credentialLabel, webhooks = [] }
+	) {
+		const repo = `e2e-fixtures/${slug}`;
+		const stubBackup = snapshotStubManifest(runtime);
+		const optionSnapshots = snapshotOptions(
+			[
+				'ran_e2e_webhook_public_origin',
+				'ran_booster_assisted_hooks_installations',
+			],
+			{ runtime }
+		);
+		const storageSnapshot = prepareCleanHarnessStorage(runtime, storageTag);
+
+		cleanupTasks.push([
+			'restore-stub',
+			() => restoreStubManifest(runtime, stubBackup),
+		]);
+		cleanupTasks.push([
+			'restore-wh-options',
+			() => restoreOptions(optionSnapshots, { runtime }),
+		]);
+		cleanupTasks.push([
+			`cleanup-${slug}`,
+			() => cleanupPluginFixtures(runtime, [slug]),
+		]);
+		cleanupTasks.push([
+			'restore-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+
+		wpEval(
+			`update_option( 'ran_e2e_webhook_public_origin', (string) getenv( 'E2E_DS_WH_ORIGIN' ), false );`,
+			{ E2E_DS_WH_ORIGIN: 'https://webhook-ds.example.com' },
+			{ runtime }
+		);
+		seedPluginFixtures(runtime, [
+			{
+				slug,
+				name: pluginName,
+				managed: true,
+				source: 'branch',
+				policy: 'automatic',
+				repo,
+				repoId,
+			},
+		]);
+		const seeded = provisionStorageAndSecrets(runtime, {
+			credentials: [
+				{
+					label: credentialLabel,
+					kind: 'fine-grained',
+					owner: 'e2e-fixtures',
+				},
+			],
+			webhooks,
+		});
+
+		const writeHookErrorManifest = (status, message, branchSha = '8') => {
+			writeDegradedStubManifest(runtime, {
+				[repo]: {
+					id: Number(repoId),
+					name: slug,
+					full_name: repo,
+					private: false,
+					default_branch: 'main',
+					html_url: `https://github.com/${repo}`,
+					owner: { login: 'e2e-fixtures' },
+					branches: { main: { sha: branchSha.repeat(40) } },
+					releases: [],
+					hooks: [],
+					hooks_errors: {
+						POST: { status, message },
+					},
+				},
+			});
+		};
+
+		return { repo, seeded, writeHookErrorManifest };
+	}
+
+	test('Category 7: provider webhook setup failure notice (HTTP 403 denied)', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const slug = 'e2e-ds-wh-403';
+		const repoId = '921704';
+		const { seeded, writeHookErrorManifest } =
+			provisionWebhookErrorScenario(runtime, {
+				slug,
+				repoId,
+				storageTag: 'ds-cat7-403',
+				pluginName: 'E2E DS Webhook 403 Plugin',
+				credentialLabel: 'E2E Webhook 403 Cred',
+			});
+		writeHookErrorManifest(
+			403,
+			'Resource not accessible by personal access token'
+		);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=${encodeURIComponent(repoId)}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		await page
+			.locator('#repository-webhook-management-saved-credential')
+			.selectOption(seeded.credentialIds[0]);
+		const webhookSecretSelect = page.locator(
+			'#repository-webhook-management-webhook-profile'
+		);
+		if (await webhookSecretSelect.isVisible().catch(() => false)) {
+			await webhookSecretSelect.selectOption('create_repository_secret');
+		}
+		await page.getByRole('button', { name: 'Set up', exact: true }).click();
+
+		const webhookForm = page.locator('#repository-webhook-management-form');
+		await expect(webhookForm).toContainText(
+			'This fine-grained token needs the Webhooks permission (read and write) on this repository.',
+			{ timeout: 15_000 }
+		);
+		const filteredExpectedHttpErrors = filterExpectedHttpConsoleErrors(
+			errors,
+			'422',
+			'wp-admin\\/admin-post\\.php\\?action=ran_booster_repository_webhook_management_operation'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat7-webhook-setup-failure-http-403',
+			errors,
+			phpLogOffset,
+			runtime,
+			filteredExpectedHttpErrors,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 7: in-place Booster-created webhook secret replacement rollback & uncertain failure (#1814)', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const slug = 'e2e-ds-wh-1814';
+		const repoId = '921705';
+		const { seeded, writeHookErrorManifest } =
+			provisionWebhookErrorScenario(runtime, {
+				slug,
+				repoId,
+				storageTag: 'ds-cat7-1814',
+				pluginName: 'E2E DS Webhook Replace Plugin',
+				credentialLabel: 'E2E Webhook Replace Cred',
+				webhooks: [
+					{
+						label: 'E2E Booster Created Secret',
+						scope: 'repository',
+						target: `e2e-fixtures/${slug}`,
+						authorityId: repoId,
+						origin: 'assisted',
+					},
+				],
+			});
+		seedWebhookUpsertProvenance(runtime, repoId, seeded.webhookIds[0], 1);
+
+		// 1. Definite HTTP 403 fails cleanly and rolls back the in-place replaced Booster-created secret.
+		writeHookErrorManifest(403, 'Forbidden', '7');
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=${encodeURIComponent(repoId)}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		const submitSetup = async () => {
+			await page
+				.locator('#repository-webhook-management-saved-credential')
+				.selectOption(seeded.credentialIds[0]);
+			await page
+				.locator('#repository-webhook-management-webhook-profile')
+				.selectOption('create_repository_secret');
+			await page
+				.getByRole('button', { name: 'Set up', exact: true })
+				.click();
+		};
+
+		await submitSetup();
+		const webhookForm = page.locator('#repository-webhook-management-form');
+		await expect(webhookForm).toContainText(
+			'This fine-grained token needs the Webhooks permission (read and write) on this repository.',
+			{ timeout: 15_000 }
+		);
+
+		// 2. Uncertain HTTP 502 surfaces the ambiguous outcome notice without rolling back the new secret.
+		writeHookErrorManifest(502, 'Bad Gateway', '7');
+		await submitSetup();
+
+		await expect(webhookForm).toContainText(
+			/could not confirm|outcome|502|server error|Validate/i,
+			{ timeout: 15_000 }
+		);
+		const filteredExpectedHttpErrors = filterExpectedHttpConsoleErrors(
+			errors,
+			'422|502',
+			'wp-admin\\/admin-post\\.php\\?action=ran_booster_repository_webhook_management_operation'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat7-webhook-secret-replacement-ambiguous',
+			errors,
+			phpLogOffset,
+			runtime,
+			filteredExpectedHttpErrors,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
 	// -------------------------------------------------------------------------
 	// Category 8: Transporter & Migrator edge states
 	// -------------------------------------------------------------------------
@@ -1464,18 +2323,11 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 
 		// Negative Blueprint uploads intentionally return HTTP 400 from admin-ajax.php;
 		// assert zero page errors and zero unexpected console errors beyond those 400 responses.
-		const unexpectedBlueprintErrors = errors.consoleErrors.filter(
-			(msg) =>
-				!/Failed to load resource: the server responded with a status of 400/.test(
-					msg
-				) &&
-				!/Response Status Error Code 400 from .*wp-admin\/admin-ajax\.php/.test(
-					msg
-				)
+		const filteredExpectedHttpErrors = filterExpectedHttpConsoleErrors(
+			errors,
+			'400',
+			'wp-admin\\/admin-ajax\\.php'
 		);
-		expect(unexpectedBlueprintErrors).toEqual([]);
-		const filteredExpectedHttpErrors = errors.consoleErrors.length;
-		errors.consoleErrors.length = 0;
 
 		await captureDegradedScenario(page, {
 			id: 'cat8-transporter-wrong-password-and-corrupt-archive',
@@ -1877,6 +2729,122 @@ test.describe('Degraded Screens Suite — Categories 5, 6, 7, and 8', () => {
 		expect(coexistAxe.violationCount).toBe(0);
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 8: Transporter preview time-budget exhaustion notice (#1875)', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const stubBackup = snapshotStubManifest(runtime);
+		const slugA = 'e2e-ds-budget-a';
+		const slugB = 'e2e-ds-budget-b';
+		const blueprint = createBlueprintFixture(runtime, {
+			filename: 'e2e-ds-cat8-budget.zip',
+			packages: [
+				{
+					identifier: `${slugA}/${slugA}.php`,
+					displayName: 'E2E DS Budget First Plugin',
+					repo: `e2e-fixtures/${slugA}`,
+					repoId: '921831',
+					branch: 'main',
+				},
+				{
+					identifier: `${slugB}/${slugB}.php`,
+					displayName: 'E2E DS Budget Second Plugin',
+					repo: `e2e-fixtures/${slugB}`,
+					repoId: '921832',
+					branch: 'main',
+				},
+			],
+		});
+		cleanupTasks.push([
+			'remove-budget-blueprint',
+			() => fs.rmSync(blueprint.zipPath, { force: true }),
+		]);
+		cleanupTasks.push([
+			'restore-stub',
+			() => restoreStubManifest(runtime, stubBackup),
+		]);
+
+		// First repo lookup takes 8.2s so BlueprintRepositoryVerifier hits its 8.0s preview time budget before checking repo B.
+		writeDegradedStubManifest(runtime, {
+			[`e2e-fixtures/${slugA}`]: {
+				id: 921831,
+				name: slugA,
+				full_name: `e2e-fixtures/${slugA}`,
+				private: false,
+				default_branch: 'main',
+				html_url: `https://github.com/e2e-fixtures/${slugA}`,
+				owner: { login: 'e2e-fixtures' },
+				delay_ms: 8200,
+				branches: { main: { sha: 'a'.repeat(40) } },
+				releases: [],
+			},
+			[`e2e-fixtures/${slugB}`]: {
+				id: 921832,
+				name: slugB,
+				full_name: `e2e-fixtures/${slugB}`,
+				private: false,
+				default_branch: 'main',
+				html_url: `https://github.com/e2e-fixtures/${slugB}`,
+				owner: { login: 'e2e-fixtures' },
+				branches: { main: { sha: 'b'.repeat(40) } },
+				releases: [],
+			},
+		});
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await navigateToBoosterSection(page, 'Transporter');
+
+		await page.getByRole('button', { name: /Open a Blueprint/i }).click();
+		const importSection = page.getByRole('region', {
+			name: 'Open a Blueprint',
+		});
+		await importSection
+			.getByLabel('Blueprint ZIP (required)', { exact: true })
+			.setInputFiles(blueprint.zipPath);
+		await importSection
+			.getByRole('button', { name: 'Review Blueprint', exact: true })
+			.click();
+
+		await expect(
+			importSection.getByText('Blueprint reviewed.')
+		).toBeVisible({ timeout: 30_000 });
+
+		const reviewTable = importSection.getByRole('table', {
+			name: 'Packages in this import review',
+		});
+		await expect(
+			reviewTable
+				.getByRole('row')
+				.filter({ hasText: 'E2E DS Budget First Plugin' })
+				.first()
+		).toContainText('Ready to install');
+		const deferredRow = reviewTable
+			.getByRole('row')
+			.filter({ hasText: 'E2E DS Budget Second Plugin' })
+			.first();
+		await expect(deferredRow).toContainText('Blocked');
+		await expect(deferredRow).toContainText(
+			'Not checked: this preview reached its time budget. Review again before applying.'
+		);
+		await expect(
+			importSection.locator('input[data-portability-review-start]')
+		).toHaveValue('1');
+
+		await captureDegradedScenario(page, {
+			id: 'cat8-transporter-preview-budget-exhausted',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
 		assertZeroBlockedOutbound(runtime);
 	});
 });

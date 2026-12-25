@@ -38,6 +38,7 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
+	wpEval,
 } from '../helpers/session.mjs';
 import { readRuntimeState } from '../helpers/wp-env.mjs';
 import {
@@ -48,6 +49,7 @@ import {
 } from './contact-sheet.mjs';
 import {
 	captureDegradedScenario,
+	filterExpectedHttpConsoleErrors,
 	generateSyntheticGitHubToken,
 	installDegradedConstantsBridge,
 	removeDegradedConstantsBridge,
@@ -196,14 +198,18 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		await navigateToBoosterSection(page, 'Overview');
 
 		await expect(
-			page.getByText(
-				/GitHub is unavailable because more than one plugin provides it:/
-			)
+			page
+				.getByText(
+					/GitHub is unavailable because more than one plugin provides it:/
+				)
+				.first()
 		).toBeVisible();
 		await expect(
-			page.getByText(
-				/Provider "bb" is unavailable because more than one plugin provides it:/
-			)
+			page
+				.getByText(
+					/Provider "bb" is unavailable because more than one plugin provides it:/
+				)
+				.first()
 		).toBeVisible();
 
 		const overviewAxe = await scanBoosterAccessibility(page, {
@@ -435,6 +441,99 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset, runtime });
 		errors.assertClean();
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 1: external non-bundled provider trust notice in Overview & credential modal', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const optionsSnapshot = snapshotOptions(
+			['active_plugins', 'ran_booster_github_supplier_shown'],
+			{ runtime }
+		);
+		const storageSnapshot = prepareCleanHarnessStorage(
+			runtime,
+			'ds-cat1-trust'
+		);
+		const slug = 'e2e-ds-gh-external-trust';
+		cleanupTasks.push([
+			'remove-external-trust-dir',
+			() => removeFixturePluginDirs(runtime, [slug]),
+		]);
+		cleanupTasks.push([
+			'restore-external-trust-options',
+			() => restoreOptions(optionsSnapshot, { runtime }),
+		]);
+		cleanupTasks.push([
+			'restore-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+
+		provisionStorageAndSecrets(runtime);
+		seedProviderTestPlugins(runtime, [
+			{
+				slug,
+				name: 'E2E External GitHub Provider',
+				hookBody: `add_action( 'ran_booster_register_providers', static function ( RAN\\RepositoryProvider\\ProviderRegistry $r ): void { $r->supersede_github( static function ( RAN\\RepositoryProvider\\ProviderCredentialStore $c, RAN\\RepositoryProvider\\AuthenticatedWebhookDeliveryEvidenceReader $d, RAN\\RepositoryProvider\\ProviderRegistrationContext $x ): RAN\\RepositoryProvider\\RepositoryProvider { $inner = RAN\\BoosterGitHubProvider\\V1\\GitHubProvider::create( $c, $d, $x->operation_allowed( ... ), $x->maximum_artifact_bytes( ... ) ); return new class( $inner ) implements RAN\\RepositoryProvider\\RepositoryProvider, RAN\\RepositoryProvider\\ProviderCredentialPolicySupplier, RAN\\RepositoryProvider\\WebhookNormalizer { public function __construct( private RAN\\RepositoryProvider\\RepositoryProvider $inner ) {} public function get_metadata(): RAN\\RepositoryProvider\\ProviderMetadata { return $this->inner->get_metadata(); } public function get_provider_diagnostics(): RAN\\RepositoryProvider\\ProviderDiagnostics { return $this->inner->get_provider_diagnostics(); } public function resolve_repository( RAN\\RepositoryProvider\\RepositoryLookupRequest $request ): RAN\\RepositoryProvider\\RepositoryDescriptor { return $this->inner->resolve_repository( $request ); } public function prepare_archive( RAN\\RepositoryProvider\\ArchiveRequest $request ): RAN\\RepositoryProvider\\PreparedArchive { return $this->inner->prepare_archive( $request ); } public function get_credential_policy(): RAN\\RepositoryProvider\\ProviderCredentialPolicy { return $this->inner->get_credential_policy(); } public function get_webhook_policy(): RAN\\RepositoryProvider\\ProviderWebhookPolicy { return $this->inner->get_webhook_policy(); } public function diagnose_webhook_readiness(): RAN\\RepositoryProvider\\ProviderDiagnosticResult { return $this->inner->diagnose_webhook_readiness(); } public function normalize_webhook( RAN\\RepositoryProvider\\WebhookRequest $request ): RAN\\RepositoryProvider\\WebhookEnvelope { return $this->inner->normalize_webhook( $request ); } }; } ); } );`,
+			},
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		const overviewTrustNotice = page
+			.locator('[data-ran-booster-provider-trust-notice]')
+			.first();
+		await expect(overviewTrustNotice).toBeVisible();
+		await expect(overviewTrustNotice).toContainText(
+			'E2E External GitHub Provider'
+		);
+		await expect(overviewTrustNotice).toContainText(
+			'can read its saved credentials'
+		);
+		const overviewAxe = await scanBoosterAccessibility(page, {
+			journey: 'DEGRADED',
+			state: 'cat1-external-provider-trust-overview',
+			media: 'default',
+		});
+		expect(overviewAxe.violationCount).toBe(0);
+
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+		await page
+			.getByRole('link', { name: 'Add credential', exact: true })
+			.first()
+			.click();
+		const addDialog = page.getByRole('dialog', {
+			name: 'Add GitHub repository credential',
+		});
+		await expect(addDialog).toBeVisible();
+		const modalTrustNotice = addDialog.locator(
+			'[data-ran-booster-provider-trust-notice]'
+		);
+		await expect(modalTrustNotice).toBeVisible();
+		await expect(modalTrustNotice).toContainText(
+			'E2E External GitHub Provider'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat1-external-provider-trust-notice',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
 		assertZeroBlockedOutbound(runtime);
 	});
 
@@ -844,18 +943,11 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		await expect(typeChangeError).toContainText(/\S+/);
 
 		// Filter only expected HTTP 400/401/422 negative credential validation console entries.
-		const unexpectedErrors = errors.consoleErrors.filter(
-			(msg) =>
-				!/Failed to load resource: the server responded with a status of (?:400|401|422)/.test(
-					msg
-				) &&
-				!/Response Status Error Code (?:400|401|422) from .*wp-admin\/(?:admin-ajax|admin)\.php/.test(
-					msg
-				)
+		const filteredExpectedHttpErrors = filterExpectedHttpConsoleErrors(
+			errors,
+			'400|401|422',
+			'wp-admin\\/(?:admin-ajax|admin)\\.php'
 		);
-		expect(unexpectedErrors).toEqual([]);
-		const filteredExpectedHttpErrors = errors.consoleErrors.length;
-		errors.consoleErrors.length = 0;
 
 		await captureDegradedScenario(page, {
 			id: 'cat3-credential-validation-and-type-change-errors',
@@ -950,6 +1042,200 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 
 		await captureDegradedScenario(page, {
 			id: 'cat3-credential-delete-modal-with-dependents',
+			errors,
+			phpLogOffset,
+			runtime,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 3: public repository lookup stale profile warning & save error alert', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const optionSnapshots = snapshotOptions(
+			['ran_booster_public_repository_lookup_profiles'],
+			{ runtime }
+		);
+		const storageSnapshot = prepareCleanHarnessStorage(
+			runtime,
+			'ds-cat3-lookup'
+		);
+		cleanupTasks.push([
+			'restore-lookup-options',
+			() => restoreOptions(optionSnapshots, { runtime }),
+		]);
+		cleanupTasks.push([
+			'restore-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+
+		provisionStorageAndSecrets(runtime, {
+			credentials: [
+				{
+					label: 'E2E Available Lookup Cred',
+					kind: 'fine-grained',
+					owner: 'e2e-fixtures',
+				},
+			],
+		});
+		const missingProfileId = 'cred_stale_lookup_01';
+		wpEval(
+			`update_option( 'ran_booster_public_repository_lookup_profiles', array( 'gh' => (string) getenv( 'E2E_DS_LOOKUP_ID' ) ), false );`,
+			{ E2E_DS_LOOKUP_ID: missingProfileId },
+			{ runtime }
+		);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		const lookupRegion = page.locator(
+			'#ran-booster-public-lookup-profile-region'
+		);
+		await expect(lookupRegion).toBeVisible();
+		await expect(
+			lookupRegion.locator('#ran-booster-public-lookup-profile')
+		).toHaveValue(missingProfileId);
+		await expect(lookupRegion).toContainText(
+			'The configured public lookup profile is missing. Choose Anonymous or another saved profile, then save the preference.'
+		);
+
+		// Submit the stale missing profile ID to trigger the inline HTMX error alert.
+		await Promise.all([
+			page.waitForResponse(
+				(res) =>
+					res.request().method() === 'POST' &&
+					res.url().includes('wp-admin/') &&
+					res.status() >= 400
+			),
+			lookupRegion
+				.getByRole('button', { name: 'Save', exact: true })
+				.click(),
+		]);
+		const lookupError = lookupRegion.locator(
+			'#ran-booster-public-lookup-profile-error'
+		);
+		await expect(lookupError).toBeVisible({ timeout: 15_000 });
+		await expect(lookupError).toContainText(/\S+/);
+
+		const filteredExpectedHttpErrors = filterExpectedHttpConsoleErrors(
+			errors,
+			'400|404|422',
+			'wp-admin\\/(?:admin-ajax|admin)\\.php'
+		);
+
+		await captureDegradedScenario(page, {
+			id: 'cat3-public-lookup-stale-and-error-state',
+			errors,
+			phpLogOffset,
+			runtime,
+			filteredExpectedHttpErrors,
+		});
+		assertZeroBlockedOutbound(runtime);
+	});
+
+	test('Category 3: credential replacement (Swap consumers) dialog with active dependents', async ({
+		page,
+	}) => {
+		const runtime = readRuntimeState();
+		requireHarnessOwnedSite(runtime);
+
+		resetE2eLogs(runtime);
+		const optionSnapshots = snapshotOptions(
+			['ran_booster_public_repository_lookup_profiles'],
+			{ runtime }
+		);
+		const storageSnapshot = prepareCleanHarnessStorage(
+			runtime,
+			'ds-cat3-swap'
+		);
+		const depSlug = 'e2e-ds-swap-dependent';
+		cleanupTasks.push([
+			'cleanup-swap-dependent',
+			() => cleanupPluginFixtures(runtime, [depSlug]),
+		]);
+		cleanupTasks.push([
+			'restore-swap-options',
+			() => restoreOptions(optionSnapshots, { runtime }),
+		]);
+		cleanupTasks.push([
+			'restore-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+
+		const seeded = provisionStorageAndSecrets(runtime, {
+			credentials: [
+				{
+					label: 'E2E Swap Source Cred',
+					kind: 'fine-grained',
+					owner: 'e2e-fixtures',
+				},
+				{
+					label: 'E2E Swap Target Cred',
+					kind: 'fine-grained',
+					owner: 'e2e-fixtures',
+				},
+			],
+		});
+		const [sourceCredId] = seeded.credentialIds;
+		wpEval(
+			`update_option( 'ran_booster_public_repository_lookup_profiles', array( 'gh' => (string) getenv( 'E2E_DS_SWAP_SRC' ) ), false );`,
+			{ E2E_DS_SWAP_SRC: sourceCredId },
+			{ runtime }
+		);
+		seedPluginFixtures(runtime, [
+			{
+				slug: depSlug,
+				name: 'E2E Swap Dependent Plugin',
+				managed: true,
+				private: true,
+				repoId: '921321',
+				credentialId: sourceCredId,
+			},
+		]);
+
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset(runtime);
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+		await page.goto(
+			`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+
+		const swapTrigger = page
+			.locator('.ran-booster-open-swap-credential-modal')
+			.first();
+		await expect(swapTrigger).toBeVisible();
+		await swapTrigger.click();
+
+		const swapDialog = page.getByRole('dialog', {
+			name: 'Swap credential consumers',
+		});
+		await expect(swapDialog).toBeVisible({ timeout: 10_000 });
+		await expect(swapDialog).toContainText('E2E Swap Dependent Plugin');
+		const targetSelect = swapDialog.locator(
+			'#ran-booster-swap-access-replacement'
+		);
+		await expect(targetSelect).toContainText('E2E Swap Target Cred');
+		await targetSelect.selectOption(seeded.credentialIds[1]);
+		const transferCheckbox = swapDialog.locator(
+			'#ran-booster-swap-access-transfer-public-lookup'
+		);
+		await expect(transferCheckbox).toBeVisible();
+		await expect(transferCheckbox).toBeChecked();
+
+		await captureDegradedScenario(page, {
+			id: 'cat3-credential-swap-dialog-with-dependents',
 			errors,
 			phpLogOffset,
 			runtime,

@@ -394,6 +394,117 @@ test('provider-stub-router resolves /contents/{path} directories by both branch 
 	}
 });
 
+test('provider-stub-router honors method-scoped hooks_errors and bounded delay_ms without leaking secrets', async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ran-e2e-stub-errors-'));
+	const manifestPath = path.join(root, 'manifest.json');
+	const stubLogPath = path.join(root, 'stub.jsonl');
+	const serverLogPath = path.join(root, 'stub-server.log');
+	fs.writeFileSync(stubLogPath, '', 'utf8');
+
+	const canarySecret = 'hooks_error_secret_canary_5511';
+	fs.writeFileSync(
+		manifestPath,
+		JSON.stringify({
+			repositories: {
+				'e2e-fixtures/err-repo': {
+					id: 9904,
+					name: 'err-repo',
+					full_name: 'e2e-fixtures/err-repo',
+					delay_ms: 40,
+					hooks_errors: {
+						POST: {
+							status: 403,
+							message:
+								'Resource not accessible by personal access token',
+						},
+						PATCH: {
+							status: 502,
+							message: 'Bad Gateway',
+						},
+					},
+				},
+			},
+		}),
+		'utf8'
+	);
+
+	const port = await allocatePort();
+	const baseUrl = `http://127.0.0.1:${port}`;
+	const proc = await spawnProcessGroup(
+		resolvePhpBin(),
+		['-S', `127.0.0.1:${port}`, STUB_ROUTER_PATH],
+		{
+			cwd: root,
+			env: {
+				...process.env,
+				RAN_E2E_STUB_MANIFEST: manifestPath,
+				RAN_E2E_STUB_LOG: stubLogPath,
+			},
+			logFile: serverLogPath,
+		}
+	);
+
+	try {
+		await waitForStubReady(baseUrl);
+		const authHeaders = {
+			Authorization: 'Bearer synthetic-test-token',
+			'Content-Type': 'application/json',
+		};
+
+		const startedAt = Date.now();
+		const repoRes = await fetch(`${baseUrl}/repos/e2e-fixtures/err-repo`, {
+			headers: authHeaders,
+		});
+		const elapsedMs = Date.now() - startedAt;
+		assert.equal(repoRes.status, 200);
+		assert.ok(
+			elapsedMs >= 30,
+			`Expected delay_ms >= 30ms, got ${elapsedMs}`
+		);
+
+		const postRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/err-repo/hooks`,
+			{
+				method: 'POST',
+				headers: authHeaders,
+				body: JSON.stringify({
+					config: {
+						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+						secret: canarySecret,
+					},
+				}),
+			}
+		);
+		assert.equal(postRes.status, 403);
+		const postRaw = await postRes.text();
+		assert.equal(postRaw.includes(canarySecret), false);
+		assert.match(postRaw, /Resource not accessible/);
+
+		const patchRes = await fetch(
+			`${baseUrl}/repos/e2e-fixtures/err-repo/hooks/5001`,
+			{
+				method: 'PATCH',
+				headers: authHeaders,
+				body: JSON.stringify({
+					config: {
+						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
+						secret: canarySecret,
+					},
+				}),
+			}
+		);
+		assert.equal(patchRes.status, 502);
+		const patchRaw = await patchRes.text();
+		assert.equal(patchRaw.includes(canarySecret), false);
+
+		const stubLogRaw = fs.readFileSync(stubLogPath, 'utf8');
+		assert.equal(stubLogRaw.includes(canarySecret), false);
+	} finally {
+		await killProcessGroup(proc.pid, port);
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as https://<host>[:<port>] only', () => {
 	const root = fs.mkdtempSync(
 		path.join(os.tmpdir(), 'ran-e2e-origin-validate-')

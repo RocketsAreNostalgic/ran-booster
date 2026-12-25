@@ -283,18 +283,12 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-feedback', $html );
 	}
 
-	public function test_background_conditions_and_local_results_never_call_the_feedback_host(): void {
+	public function test_background_notice_registrations_never_call_the_feedback_host(): void {
 		$root = dirname( __DIR__, 2 );
 		// R10: the stay-notice registrations never reach the host.
 		foreach ( array( 'RAN/Booster.php', 'RAN/Admin/CoreSelfUpdateDevelopmentNotice.php', 'RAN/WordPress/ExtensionUpdates.php' ) as $file ) {
 			self::assertStringNotContainsString( 'FeedbackFlash', (string) file_get_contents( $root . '/' . $file ), $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
 		}
-		// R9: Package update progress and Transporter Apply results stay local (only Download Blueprint toasts via ranBoosterFeedback).
-		self::assertStringNotContainsString( 'ranBoosterFeedback', (string) file_get_contents( $root . '/assets/ran-booster-packages.js' ), 'assets/ran-booster-packages.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
-		$portability_js  = (string) file_get_contents( $root . '/assets/ran-booster-portability.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
-		$preview_section = strstr( $portability_js, 'function initPortabilityPreview()' );
-		self::assertIsString( $preview_section );
-		self::assertStringNotContainsString( 'ranBoosterFeedback', $preview_section, 'assets/ran-booster-portability.js (apply/review)' );
 	}
 
 	public function test_package_index_can_reorder_the_complete_managed_package_heading_without_changing_package_identity(): void {

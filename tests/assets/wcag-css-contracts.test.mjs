@@ -374,3 +374,11 @@ test('no Booster stylesheet uses invalid relative combinators inside :is() or :w
 		'Disabled native switch-disclosure <summary> must keep its explicit child combinator outside :is().'
 	);
 });
+
+test('legacy .ran-booster-validity-indicator class stays retired from 25-admin-primitives.css', () => {
+	assert.doesNotMatch(
+		primitives,
+		/\.ran-booster-validity-indicator/,
+		'Validity indicators must use the extracted .ran-wp-ui-validity-indicator styles rather than reintroducing .ran-booster-validity-indicator.'
+	);
+});

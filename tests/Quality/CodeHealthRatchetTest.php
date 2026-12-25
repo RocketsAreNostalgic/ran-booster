@@ -56,17 +56,11 @@ final class CodeHealthRatchetTest extends TestCase {
 	 */
 	private const ADMIN_UI_SOURCE_SCANNER_ALLOWLIST = array(
 		'tests/Admin/AdminAssetContractTestCase.php',
-		'tests/Admin/DocumentationViewTest.php',
 		'tests/Admin/ExternalLinkMarkerTest.php',
-		'tests/Admin/Feedback/FeedbackFlashTest.php',
 		'tests/Admin/HtmxRequestTimeoutContractTest.php',
-		'tests/Admin/InstallSubfolderValidationTest.php',
 		'tests/Admin/InvalidFieldBorderContractTest.php',
 		'tests/Admin/NonceFieldTest.php',
 		'tests/Admin/PackageBusyLabelContractTest.php',
-		'tests/Admin/PackageIndexNoticePlacementTest.php',
-		'tests/Admin/PopoverTest.php',
-		'tests/Admin/PortabilityMigrationHooksTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementControlsTest.php',
 		'tests/Admin/ReleaseManagement/ReleaseManagementProspectiveAdministrationTest.php',
 		'tests/Admin/StatusToneVocabularyTest.php',

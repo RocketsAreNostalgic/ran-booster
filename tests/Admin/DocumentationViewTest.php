@@ -30,7 +30,12 @@ final class DocumentationViewTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		$this->stop_log_capture();
-		unset( $GLOBALS['ran_booster_documentation_test_actions'], $GLOBALS['ran_booster_documentation_test_filters'], $GLOBALS['ran_booster_admin_view_filters'] );
+		unset(
+			$GLOBALS['ran_booster_documentation_test_actions'],
+			$GLOBALS['ran_booster_documentation_test_filters'],
+			$GLOBALS['ran_booster_admin_view_filters'],
+			$GLOBALS['ran_booster_admin_test_translations']
+		);
 	}
 
 	public function test_escapes_provider_text_sanitizes_addon_html_and_secures_external_links(): void {
@@ -252,14 +257,71 @@ final class DocumentationViewTest extends TestCase {
 	}
 
 	public function test_static_copy_uses_the_plugin_text_domain(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local fixture source is inspected without a WordPress runtime.
-		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/documentation.php' );
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
+			'Quick start'               => 'Demarrage rapide',
+			'%s credentials and access' => 'Identifiants et acces %s',
+			'About Booster'             => 'A propos de Booster',
+		);
 
-		self::assertStringContainsString( "esc_html_e( 'Quick start', 'ran-booster' )", $source );
-		self::assertStringContainsString( "__( '%s credentials and access', 'ran-booster' )", $source );
-		self::assertStringContainsString( "esc_html_e( 'About Booster', 'ran-booster' )", $source );
-		self::assertStringContainsString( 'ran_booster_documentation_sections_after_provider_', $source );
-		self::assertStringContainsString( 'ran_booster_documentation_sections_before_about', $source );
+		$fired_hooks = array();
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_gh'][] = static function ( array $sections ) use ( &$fired_hooks ): array {
+			$fired_hooks[] = 'ran_booster_documentation_sections_after_provider_gh';
+			$sections[]    = array(
+				'id'      => 'fixture-after-gh',
+				'summary' => 'After GitHub section',
+				'content' => '<p>Provider extension note.</p>',
+			);
+
+			return $sections;
+		};
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][]      = static function ( array $sections ) use ( &$fired_hooks ): array {
+			$fired_hooks[] = 'ran_booster_documentation_sections_before_about';
+			$sections[]    = array(
+				'id'      => 'fixture-before-about',
+				'summary' => 'Before About section',
+				'content' => '<p>Global extension note.</p>',
+			);
+
+			return $sections;
+		};
+
+		$html     = $this->render_view( $this->provider_documentation() );
+		$document = new \DOMDocument();
+		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+		$xpath = new \DOMXPath( $document );
+
+		$summary_text = static function ( string $details_id ) use ( $xpath ): string {
+			return trim( (string) $xpath->evaluate( 'string(//details[@id="' . $details_id . '"]/summary)' ) );
+		};
+
+		self::assertSame( 'Demarrage rapide', $summary_text( 'ran-booster-quick-start' ) );
+		self::assertStringNotContainsString( 'Quick start', $html );
+		self::assertSame( 'Identifiants et acces GitHub', $summary_text( 'ran-booster-documentation-provider-gh' ) );
+		self::assertSame( 'Identifiants et acces Bitbucket', $summary_text( 'ran-booster-documentation-provider-bb' ) );
+		self::assertStringNotContainsString( 'GitHub credentials and access', $html );
+		self::assertSame( 'A propos de Booster', $summary_text( 'ran-booster-about' ) );
+		self::assertStringNotContainsString( 'About Booster', $html );
+
+		self::assertSame(
+			array(
+				'ran_booster_documentation_sections_after_provider_gh',
+				'ran_booster_documentation_sections_before_about',
+			),
+			$fired_hooks
+		);
+
+		$positions = array(
+			strpos( $html, 'id="ran-booster-documentation-provider-gh"' ),
+			strpos( $html, 'id="fixture-after-gh"' ),
+			strpos( $html, 'id="fixture-before-about"' ),
+			strpos( $html, 'id="ran-booster-about"' ),
+		);
+		foreach ( $positions as $position ) {
+			self::assertIsInt( $position );
+		}
+		self::assertLessThan( $positions[1], $positions[0] );
+		self::assertLessThan( $positions[2], $positions[1] );
+		self::assertLessThan( $positions[3], $positions[2] );
 	}
 
 	/**

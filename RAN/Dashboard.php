@@ -492,14 +492,17 @@ class Dashboard {
 	public function set_secrets_storage_provisioning_result( SecretsStorageProvisioningResult $result, ?string $failure_key = null ): void {
 		$this->secrets_storage_result = $result;
 		$this->storage_payload        = null;
-		$this->secrets_storage_error  = is_string( $failure_key ) && '' !== $failure_key && in_array(
-			$result->status(),
-			array(
-				SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
-				SecretsStorageProvisioningResult::MANUAL_REQUIRED,
-				SecretsStorageProvisioningResult::UNSUPPORTED,
-			),
-			true
+		$this->secrets_storage_error  = is_string( $failure_key ) && '' !== $failure_key && (
+			'site_origin_confirm_failed' === $result->code()
+			|| in_array(
+				$result->status(),
+				array(
+					SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
+					SecretsStorageProvisioningResult::MANUAL_REQUIRED,
+					SecretsStorageProvisioningResult::UNSUPPORTED,
+				),
+				true
+			)
 		)
 			? array(
 				'key'     => $failure_key,
@@ -714,7 +717,7 @@ class Dashboard {
 		return $this->secrets_storage_result;
 	}
 
-	/** @return array{status:string,reason_code:string,message:string,url:string,file_mods_disabled:bool}|null */
+	/** @return array{status:string,reason_code:string,message:string,url:string,file_mods_disabled:bool,site_origin_mismatch:bool}|null */
 	public function storage_summary(): ?array {
 		return $this->general_settings_service()->storage_summary(
 			$this->storage_status(),

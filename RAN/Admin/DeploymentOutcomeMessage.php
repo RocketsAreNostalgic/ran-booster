@@ -229,7 +229,8 @@ final class DeploymentOutcomeMessage {
 			'storage_configured' => __( 'Encrypted credential storage created.', 'ran-booster' ),
 			'storage_adopted' => __( 'Encrypted credential storage recovered.', 'ran-booster' ),
 			'storage_reset' => __( 'Empty credential storage reset.', 'ran-booster' ),
-			'storage_reset_refused', 'storage_reset_failed', 'recovery_write_failed', 'provisioner_unavailable', 'provisioning_failed', 'storage_recovery_failed' => __( 'Secure storage operation did not complete.', 'ran-booster' ),
+			'storage_site_origin_confirmed' => __( 'Credential storage confirmed for this site address.', 'ran-booster' ),
+			'storage_reset_refused', 'storage_reset_failed', 'recovery_write_failed', 'provisioner_unavailable', 'provisioning_failed', 'storage_recovery_failed', 'site_origin_confirm_failed' => __( 'Secure storage operation did not complete.', 'ran-booster' ),
 			default => match ( $status ) {
 				'succeeded' => __( 'Check completed.', 'ran-booster' ),
 				'skipped' => __( 'Check skipped.', 'ran-booster' ),

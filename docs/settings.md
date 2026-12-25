@@ -229,6 +229,51 @@ key, authenticated decryption fails closed; if a full backup restores an earlier
 matching file-and-key pair, Booster cannot detect that rollback locally, which
 is why revoking retired tokens at the Git provider remains mandatory.
 
+### Warning when another site address uses the storage
+
+Authenticated credential, webhook, and Blueprint writes record the site's
+normalized address (`GeneralPreferenceStore::site_address()`, ignoring `http` vs
+`https`, a leading `www.`, and a trailing slash) as an optional `site_origin`
+field inside the encrypted schema-v2 payload without changing the outer AEAD
+envelope. Legacy files without `site_origin` open quietly as unrecorded, and
+read-only checks (Overview, Settings, Site Health, and credential reads) never
+modify the file. Ordinary credential writes never overwrite an existing
+mismatched `site_origin`.
+
+When a different site address opens healthy storage with a recorded
+`site_origin`, one shared read-only check surfaces a warning in Overview,
+Settings → Secure credential storage (auto-opening the card, linking to Manual
+storage override guidance, and replacing the generic pre-deletion reminder), and
+a single direct WordPress Site Health recommendation (registered for admin,
+AJAX, WP-CLI, REST, and scheduled WP-Cron Site Health checks), without blocking
+operations or exposing the other site's address in UI text, logs, or
+`SupportReport`. Resolve the warning in one of two ways:
+
+- If another site shares the same storage folder, give this site its own storage
+  folder before changing credentials or deleting Booster. If you copy the
+  encrypted file into that new folder, the recorded address comes along with it;
+  once this site is using its own folder, select **This storage belongs to this
+  site** in Settings → Secure credential storage to clear the warning.
+- If this site already has its own storage folder, or its address changed,
+  select **This storage belongs to this site** in Settings → Secure credential
+  storage to record the current address and clear the warning.
+
+What the check does not catch:
+
+- The first site to save a credential after updating is the one recorded; if
+  that site is a copy, the original site shows the warning and the copy does
+  not.
+- A copy that keeps the same site address is not detected.
+- If two sites still share one file, confirming on one clears the warning there
+  and causes the other site to show the warning.
+
+Older Booster version compatibility: once `site_origin` is written into a
+`schema_version: 2` secrets file, older Booster versions reject the file as
+containing unsupported fields (`The Booster secrets file contains unsupported
+fields.`). If staging and live share one folder and staging upgrades and saves
+first, live cannot read the shared credentials until live is also upgraded (no
+data is lost).
+
 ### Crash temporary files and automatic storage directories
 
 Stale `.ran-booster-<24-hex>` temporary files left behind by crashed writes are

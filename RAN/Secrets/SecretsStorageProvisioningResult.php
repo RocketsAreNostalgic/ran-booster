@@ -50,7 +50,8 @@ final readonly class SecretsStorageProvisioningResult {
 		private ?string $candidate_path,
 		private ?string $path_source = null,
 		private array $discarded_candidates = array(),
-		private array $diagnostic_details = array()
+		private array $diagnostic_details = array(),
+		private bool $site_origin_mismatch = false
 	) {
 	}
 
@@ -64,14 +65,16 @@ final readonly class SecretsStorageProvisioningResult {
 		);
 	}
 
-	public static function storage_healthy( string $candidate_path, string $path_source ): self {
-		return new self(
-			self::STORAGE_HEALTHY,
-			'storage_healthy',
-			__( 'Encrypted secrets storage is configured and authenticated.', 'ran-booster' ),
-			$candidate_path,
-			$path_source
-		);
+	public static function storage_healthy( string $candidate_path, string $path_source, bool $site_origin_mismatch = false ): self {
+		return new self( self::STORAGE_HEALTHY, 'storage_healthy', __( 'Encrypted secrets storage is configured and authenticated.', 'ran-booster' ), $candidate_path, $path_source, array(), array(), $site_origin_mismatch );
+	}
+
+	public static function site_origin_confirmed( string $candidate_path, string $path_source ): self {
+		return new self( self::STORAGE_HEALTHY, 'site_origin_confirmed', __( 'Credential storage was confirmed for this site address.', 'ran-booster' ), $candidate_path, $path_source );
+	}
+
+	public static function site_origin_confirm_failed( string $candidate_path, string $path_source, bool $site_origin_mismatch = true ): self {
+		return new self( self::STORAGE_HEALTHY, 'site_origin_confirm_failed', __( 'Booster could not update the recorded site address for this credential storage.', 'ran-booster' ), $candidate_path, $path_source, array(), array(), $site_origin_mismatch );
 	}
 
 	public static function storage_reset( string $candidate_path, string $path_source ): self {
@@ -122,9 +125,10 @@ final readonly class SecretsStorageProvisioningResult {
 		string $code,
 		string $message,
 		?string $candidate_path = null,
-		array $discarded_candidates = array()
+		array $discarded_candidates = array(),
+		bool $site_origin_mismatch = false
 	): self {
-		return new self( self::MANUAL_REQUIRED, $code, $message, $candidate_path, null, $discarded_candidates );
+		return new self( self::MANUAL_REQUIRED, $code, $message, $candidate_path, null, $discarded_candidates, array(), $site_origin_mismatch );
 	}
 
 	public static function unsupported( string $code, string $message ): self {
@@ -175,6 +179,10 @@ final readonly class SecretsStorageProvisioningResult {
 	 */
 	public function diagnostic_details(): array {
 		return $this->diagnostic_details;
+	}
+
+	public function site_origin_mismatch(): bool {
+		return $this->site_origin_mismatch;
 	}
 
 	public function has_configured_path(): bool {

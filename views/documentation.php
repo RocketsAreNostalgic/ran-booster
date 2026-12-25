@@ -590,6 +590,7 @@ unset( $chapter );
 					);
 					?>
 				</p>
+				<p><?php esc_html_e( 'Booster records this site’s normalized address inside the encrypted credentials file when credentials are saved or confirmed. If a different site address opens that file (for example after copying a live site to staging on the same server), Booster warns in Overview, Settings → Secure credential storage, and WordPress Site Health without showing the other site’s address or blocking operations. If another site shares the storage folder, give this site its own folder before changing credentials or deleting Booster; if this site already has its own folder (including after copying the encrypted file into a separate folder) or its address changed, open Settings → Secure credential storage and select This storage belongs to this site to record this site’s address and clear the warning. The check does not catch a copy that keeps the same site address, and the first site to save a credential after updating is the one recorded (if that is a copy, the original site shows the warning instead). If two sites still share one file, confirming on one clears the warning there and causes the other site to show it.', 'ran-booster' ); ?></p>
 
 				<p><?php esc_html_e( 'Each administrator can dismiss their own credential expiry reminders. A five-day snooze is available only when every credential in the reminder expires more than five days from now. A new or replaced expiry will warn you again. Acknowledging a deployment failure banner does not resolve the incident.', 'ran-booster' ); ?></p>
 

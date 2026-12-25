@@ -18,6 +18,7 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
+use RAN\Settings\GeneralPreferenceStore;
 use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
 
@@ -40,6 +41,7 @@ class SecretsFile {
 	public const SCHEMA_VERSION           = 2;
 	public const CREDENTIALS              = 'credentials';
 	public const WEBHOOKS                 = 'webhooks';
+	public const SITE_ORIGIN              = 'site_origin';
 	public const CONSTANT_PROFILE         = 'constant';
 	private const MATERIAL_TAG_LABEL      = 'ran-booster-credential-material-tag-v1';
 	private const MIN_SHARED_TOKEN_BYTES  = 32;
@@ -150,8 +152,26 @@ class SecretsFile {
 		$this->store->reset_orphaned_ciphertext_at( $expected_path );
 	}
 
-	public function has_healthy_managed_storage(): bool {
-		return $this->store->has_healthy_managed_storage();
+	/**
+	 * @param bool|null $site_origin_mismatch Set true only when a recorded site_origin differs from this site's normalized address.
+	 * @param-out bool  $site_origin_mismatch
+	 */
+	public function has_healthy_managed_storage( ?bool &$site_origin_mismatch = null ): bool {
+		return $this->store->has_healthy_managed_storage( $site_origin_mismatch );
+	}
+
+	/**
+	 * Record the current normalized site address in existing managed storage after explicit administrator confirmation.
+	 *
+	 * @throws SecretsStorageUnavailable When the current site address cannot be resolved or storage is unavailable.
+	 */
+	public function confirm_site_origin(): bool {
+		$origin = GeneralPreferenceStore::site_address();
+		if ( '' === $origin ) {
+			throw new SecretsStorageUnavailable( 'The current site address could not be determined.' );
+		}
+
+		return $this->store->confirm_site_origin( $origin );
 	}
 
 	/** Report whether a site encryption key already exists in the database without mutating storage. */
@@ -521,7 +541,8 @@ class SecretsFile {
 				$document[ self::CREDENTIALS ][ $provider_code ][ $id ] = $record;
 
 				return array( $document, true );
-			}
+			},
+			false
 		);
 	}
 
@@ -556,7 +577,8 @@ class SecretsFile {
 				unset( $records );
 
 				return array( $document, $removed, array() !== $removed );
-			}
+			},
+			false
 		);
 	}
 
@@ -805,8 +827,8 @@ class SecretsFile {
 	 * @param callable(SecretsDocument): array{0: SecretsDocument, 1: TResult, 2?: bool} $mutation Mutation callback.
 	 * @return TResult
 	 */
-	private function mutate( #[\SensitiveParameter] callable $mutation ): mixed {
-		return $this->store->mutate( $mutation );
+	private function mutate( #[\SensitiveParameter] callable $mutation, bool $record_site_origin_if_missing = true ): mixed {
+		return $this->store->mutate( $mutation, $record_site_origin_if_missing );
 	}
 
 	/** @return SecretsDocument */

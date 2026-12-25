@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Secrets;
 
+use RAN\Settings\GeneralPreferenceStore;
+
 // Native local filesystem operations are required to verify inode, lock and atomic-replacement semantics.
 
 /**
@@ -79,12 +81,42 @@ final class EncryptedSecretsStore {
 		$this->file_document();
 	}
 
-	public function has_healthy_managed_storage(): bool {
+	/**
+	 * Verify encrypted storage health under a shared read lock and optionally report site-origin mismatch.
+	 *
+	 * @param bool|null $site_origin_mismatch Set true only when a recorded site_origin differs from this site's normalized address.
+	 * @param-out bool  $site_origin_mismatch
+	 */
+	public function has_healthy_managed_storage( ?bool &$site_origin_mismatch = null ): bool {
+		$site_origin_mismatch = false;
 		$this->assert_available();
 		$this->assert_configured_location();
 
 		return $this->has_managed_material( false )
-			&& $this->inspect_locked_storage( LOCK_SH, false, false );
+			&& $this->inspect_locked_storage( LOCK_SH, false, false, $site_origin_mismatch );
+	}
+
+	/**
+	 * Record the current site address in an existing encrypted secrets file without creating new storage.
+	 */
+	public function confirm_site_origin( string $origin ): bool {
+		$this->assert_available();
+		$this->assert_configured_location();
+		if ( '' === $origin || ! $this->has_managed_material( false ) ) {
+			return false;
+		}
+
+		return $this->mutate(
+			function ( #[\SensitiveParameter] array $document ) use ( $origin ): array {
+				if ( ! $this->has_file() ) {
+					return array( $document, false, false );
+				}
+				$changed                              = ! isset( $document[ SecretsFile::SITE_ORIGIN ] ) || ! hash_equals( $document[ SecretsFile::SITE_ORIGIN ], $origin );
+				$document[ SecretsFile::SITE_ORIGIN ] = $origin;
+
+				return array( $document, true, $changed );
+			}
+		);
 	}
 
 	/** Report whether a site encryption key already exists in the database without repairing autoload. */
@@ -298,13 +330,13 @@ final class EncryptedSecretsStore {
 	 * @param callable(SecretsDocument): array{0: SecretsDocument, 1: TResult, 2?: bool} $mutation
 	 * @return TResult
 	 */
-	public function mutate( #[\SensitiveParameter] callable $mutation ): mixed {
+	public function mutate( #[\SensitiveParameter] callable $mutation, bool $record_site_origin_if_missing = false ): mixed {
 		$this->assert_configured_location();
 
 		return $this->with_lock(
 			LOCK_EX,
 			true,
-			function () use ( $mutation ): mixed {
+			function () use ( $mutation, $record_site_origin_if_missing ): mixed {
 				$key                     = $this->load_key();
 				$has_file                = $this->has_file();
 				$document                = $this->document_for_locked_state( $key, $has_file );
@@ -313,6 +345,12 @@ final class EncryptedSecretsStore {
 				$write                   = array_key_exists( 2, $mutation_result ) ? $mutation_result[2] : true;
 
 				if ( $write ) {
+					if ( $record_site_origin_if_missing && ! isset( $document[ SecretsFile::SITE_ORIGIN ] ) ) {
+						$origin = GeneralPreferenceStore::site_address();
+						if ( '' !== $origin ) {
+							$document[ SecretsFile::SITE_ORIGIN ] = $origin;
+						}
+					}
 					$document    = $this->documents->validate_canonical_document( $document );
 					$key_created = false;
 					if ( null === $key ) {
@@ -585,12 +623,18 @@ final class EncryptedSecretsStore {
 		);
 	}
 
-	/** @param LOCK_EX|LOCK_SH $operation */
-	private function inspect_locked_storage( int $operation, bool $repair_autoload, bool $repair_permissions ): bool {
+	/**
+	 * @param LOCK_EX|LOCK_SH $operation
+	 * @param bool|null       $site_origin_mismatch
+	 * @param-out bool        $site_origin_mismatch
+	 */
+	private function inspect_locked_storage( int $operation, bool $repair_autoload, bool $repair_permissions, ?bool &$site_origin_mismatch = null ): bool {
+		$site_origin_mismatch = false;
+
 		return $this->with_lock(
 			$operation,
 			false,
-			function () use ( $operation, $repair_autoload, $repair_permissions ): bool {
+			function () use ( $operation, $repair_autoload, $repair_permissions, &$site_origin_mismatch ): bool {
 				$key      = $this->load_key( $repair_autoload );
 				$has_file = $this->has_file();
 				if ( null === $key && ! $has_file ) {
@@ -605,8 +649,9 @@ final class EncryptedSecretsStore {
 					throw $this->incomplete_store( $has_file );
 				}
 
-				$changed = $repair_permissions ? $this->secure_existing_file() : true;
-				$this->read_encrypted_document( $key );
+				$changed              = $repair_permissions ? $this->secure_existing_file() : true;
+				$document             = $this->read_encrypted_document( $key );
+				$site_origin_mismatch = self::document_has_site_origin_mismatch( $document );
 				if ( LOCK_EX === $operation ) {
 					$this->sweep_configured_temporaries();
 				}
@@ -614,6 +659,18 @@ final class EncryptedSecretsStore {
 				return $changed;
 			}
 		);
+	}
+
+	/**
+	 * Compare any recorded site_origin against this site's normalized address without exposing the stored value.
+	 *
+	 * @param SecretsDocument $document
+	 */
+	private static function document_has_site_origin_mismatch( #[\SensitiveParameter] array $document ): bool {
+		$recorded = $document[ SecretsFile::SITE_ORIGIN ] ?? null;
+		$current  = is_string( $recorded ) && '' !== $recorded ? GeneralPreferenceStore::site_address() : '';
+
+		return '' !== $current && is_string( $recorded ) && ! hash_equals( $recorded, $current );
 	}
 
 	private function sweep_configured_temporaries( int $min_age_seconds = self::STALE_TEMP_TTL_SECONDS ): bool {

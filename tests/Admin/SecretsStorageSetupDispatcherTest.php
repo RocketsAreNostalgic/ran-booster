@@ -238,6 +238,7 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		yield 'create' => array( 'create-secure-storage', array() );
 		yield 'adopt' => array( 'adopt-secure-storage', array( 'recovery_token' => 'token' ) );
 		yield 'reset' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET' ) );
+		yield 'confirm site origin' => array( 'confirm-storage-site-origin', array() );
 	}
 
 	/** @param array<string,string> $fields */
@@ -605,6 +606,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		yield 'reset succeeded' => array( 'reset-empty-storage', array( 'reset_confirmation' => 'RESET EMPTY STORAGE' ), 'storage_reset', true, 'storage.reset', 'storage_reset', 'storage_reset' );
 		yield 'reset database key refused' => array( 'reset-database-key', array( 'reset_confirmation' => SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION ), 'storage_reset_refused', false, 'storage.reset', 'storage_reset_refused', 'storage_reset_refused' );
 		yield 'reset database key succeeded' => array( 'reset-database-key', array( 'reset_confirmation' => SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION ), 'storage_reset', true, 'storage.reset', 'storage_reset', 'storage_reset' );
+		yield 'confirm site origin failed' => array( 'confirm-storage-site-origin', array(), 'site_origin_confirm_failed', false, 'storage.confirm_origin', 'site_origin_confirm_failed', 'site_origin_confirm_failed' );
+		yield 'confirm site origin succeeded' => array( 'confirm-storage-site-origin', array(), 'site_origin_confirmed', true, 'storage.confirm_origin', 'storage_site_origin_confirmed', 'storage_site_origin_confirmed' );
 	}
 
 	public function test_reset_database_key_enforces_authority_nonce_file_mods_and_redirects_pathlessly(): void {
@@ -664,6 +667,55 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		);
 	}
 
+	public function test_confirm_storage_site_origin_enforces_authority_nonce_file_mods_and_redirects(): void {
+		$success = SecretsStorageProvisioningResult::site_origin_confirmed( '/private/canary/secrets.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC );
+		$_POST   = array( 'ran_booster' => array( 'action' => 'confirm-storage-site-origin' ) );
+
+		$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = false;
+		$denied = new SetupActionProvisioner( $success );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $denied )->dispatch_post_requests();
+			self::fail( 'Expected capability check to fail.' );
+		} catch ( \RuntimeException ) {
+			self::assertSame( 0, $denied->confirm_site_origin_calls );
+		}
+		unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
+
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$blocked = new SetupActionProvisioner( $success );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $blocked )->dispatch_post_requests();
+			self::fail( 'Expected DISALLOW_FILE_MODS check to fail.' );
+		} catch ( \RuntimeException ) {
+			self::assertSame( 0, $blocked->confirm_site_origin_calls );
+		}
+		unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+
+		$provisioner = new SetupActionProvisioner( $success );
+		try {
+			$this->dispatcher( $this->createStub( Dashboard::class ), $provisioner )->dispatch_post_requests();
+			self::fail( 'Expected successful confirmation to redirect.' );
+		} catch ( SetupActionRedirect $redirect ) {
+			self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage', $redirect->url );
+		}
+		self::assertSame( 1, $provisioner->confirm_site_origin_calls );
+		self::assertSame( array( 'ran-booster-confirm-storage-site-origin' ), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assertSame(
+			array( 'storage_site_origin_confirmed' ),
+			$GLOBALS['ran_booster_feedback_test']['meta'][1][ \RAN\Admin\Feedback\FeedbackFlash::USER_META_KEY ]['codes'] ?? null
+		);
+
+		// A thrown confirmation failure still preserves site_origin_mismatch so the retry control stays visible.
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::once() )
+			->method( 'set_secrets_storage_provisioning_result' )
+			->with(
+				self::callback( static fn ( SecretsStorageProvisioningResult $result ): bool => 'site_origin_confirm_failed' === $result->code() && $result->site_origin_mismatch() ),
+				'storage_site_origin_confirm_failed'
+			);
+		$this->dispatcher( $dashboard, new SetupActionProvisioner( $success, true ) )->dispatch_post_requests();
+	}
+
 	/** @param array<string, string> $extra_post */
 	#[DataProvider( 'storage_telemetry_cases' )]
 	public function test_secure_storage_actions_emit_secret_free_logs_and_activity(
@@ -678,6 +730,7 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 		$result = match ( $result_kind ) {
 			'pending_verification' => SecretsStorageProvisioningResult::pending_verification( '/private/canary/secrets.json' ),
 			'storage_reset' => SecretsStorageProvisioningResult::storage_reset( '/private/canary/secrets.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ),
+			'site_origin_confirmed' => SecretsStorageProvisioningResult::site_origin_confirmed( '/private/canary/secrets.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ),
 			default => SecretsStorageProvisioningResult::manual_required( $result_kind, 'Storage action refused.' ),
 		};
 		$request                                 = array( 'action' => $action ) + $extra_post;
@@ -759,7 +812,8 @@ final class SecretsStorageSetupDispatcherTest extends TestCase {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused action spies belong to this dispatcher test.
 final class SetupActionProvisioner extends SecretsStorageProvisioner {
-	public int $provision_calls = 0;
+	public int $provision_calls           = 0;
+	public int $confirm_site_origin_calls = 0;
 	/** @var list<string> */
 	public array $adopt_tokens = array();
 	/** @var list<string> */
@@ -802,6 +856,15 @@ final class SetupActionProvisioner extends SecretsStorageProvisioner {
 
 	public function reset_unconfigured_database_key( string $phrase ): SecretsStorageProvisioningResult {
 		$this->reset_database_key_confirmations[] = $phrase;
+		if ( $this->should_throw ) {
+			throw new \RuntimeException( 'Leaked path: /private/canary/secrets.json' );
+		}
+
+		return $this->result;
+	}
+
+	public function confirm_site_origin(): SecretsStorageProvisioningResult {
+		++$this->confirm_site_origin_calls;
 		if ( $this->should_throw ) {
 			throw new \RuntimeException( 'Leaked path: /private/canary/secrets.json' );
 		}

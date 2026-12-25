@@ -38,6 +38,7 @@ final readonly class SettingsAdminController {
 		'adopt-secure-storage',
 		'reset-empty-storage',
 		'reset-database-key',
+		'confirm-storage-site-origin',
 	);
 
 	/**
@@ -66,7 +67,7 @@ final readonly class SettingsAdminController {
 		match ( $action ) {
 			'save-general-settings', 'check-core-updates' => $this->general_settings_action( $action, $request, $is_htmx ),
 			'overview-presentation' => $this->overview_presentation( $request ),
-			'create-secure-storage', 'adopt-secure-storage', 'reset-empty-storage', 'reset-database-key' => $this->secure_storage_action( $action, $request ),
+			'create-secure-storage', 'adopt-secure-storage', 'reset-empty-storage', 'reset-database-key', 'confirm-storage-site-origin' => $this->secure_storage_action( $action, $request ),
 			default => null,
 		};
 	}
@@ -154,6 +155,21 @@ final readonly class SettingsAdminController {
 				'flash_code'       => 'storage_reset',
 				'fields'           => array( 'action', 'reset_confirmation' ),
 			),
+			'confirm-storage-site-origin' => array(
+				'denied'           => __( 'You do not have sufficient permissions to confirm Booster storage.', 'ran-booster' ),
+				'nonce'            => 'ran-booster-confirm-storage-site-origin',
+				'unavailable_text' => __( 'Confirming the credential storage site address is unavailable.', 'ran-booster' ),
+				'log_message'      => 'secrets storage site origin confirmation failed',
+				'diagnostic_id'    => 'site_origin_confirm_failed',
+				'activity_failure' => 'site_origin_confirm_failed',
+				'event'            => 'secrets_storage_site_origin_confirm_failed',
+				'operation'        => 'confirm_storage_site_origin',
+				'step'             => 'confirm_origin',
+				'failure_text'     => __( 'The credential storage site address could not be confirmed.', 'ran-booster' ),
+				'failure_key'      => 'storage_site_origin_confirm_failed',
+				'flash_code'       => 'storage_site_origin_confirmed',
+				'fields'           => array( 'action' ),
+			),
 			default => null,
 		};
 		if ( null === $config ) {
@@ -186,6 +202,8 @@ final readonly class SettingsAdminController {
 			} elseif ( 'adopt-secure-storage' === $action ) {
 				$token  = is_string( $unslashed['recovery_token'] ?? null ) ? sanitize_text_field( $unslashed['recovery_token'] ) : '';
 				$result = $this->secrets_storage->adopt_recovery( $token );
+			} elseif ( 'confirm-storage-site-origin' === $action ) {
+				$result = $this->secrets_storage->confirm_site_origin();
 			} else {
 				$confirmation = is_string( $unslashed['reset_confirmation'] ?? null ) ? $unslashed['reset_confirmation'] : '';
 				$result       = 'reset-empty-storage' === $action
@@ -207,13 +225,15 @@ final readonly class SettingsAdminController {
 					'step'          => $config['step'],
 				)
 			);
-			$result = SecretsStorageProvisioningResult::manual_required( $config['diagnostic_id'], $config['failure_text'] );
+			$result = SecretsStorageProvisioningResult::manual_required( $config['diagnostic_id'], $config['failure_text'], site_origin_mismatch: 'confirm-storage-site-origin' === $action );
 		}
 
-		$should_redirect = in_array( $action, array( 'reset-empty-storage', 'reset-database-key' ), true )
-			? 'storage_reset' === $result->code()
-			: $result->requires_next_request_verification();
-		$outcome_code    = $should_redirect
+		$should_redirect = match ( $action ) {
+			'reset-empty-storage', 'reset-database-key' => 'storage_reset' === $result->code(),
+			'confirm-storage-site-origin'               => 'site_origin_confirmed' === $result->code(),
+			default                                     => $result->requires_next_request_verification(),
+		};
+		$outcome_code = $should_redirect
 			? $config['flash_code']
 			: ( FailureText::identifier( $result->code() ) ?? $config['diagnostic_id'] );
 		if ( ! $threw ) {
@@ -324,6 +344,7 @@ final readonly class SettingsAdminController {
 			'create-secure-storage' => 'storage.provision',
 			'adopt-secure-storage'  => 'storage.adopt',
 			'reset-empty-storage', 'reset-database-key' => 'storage.reset',
+			'confirm-storage-site-origin' => 'storage.confirm_origin',
 			default                 => null,
 		};
 		if ( null === $operation ) {
@@ -345,6 +366,9 @@ final readonly class SettingsAdminController {
 				'reset-database-key'    => $succeeded
 					? __( 'Orphaned database encryption key reset.', 'ran-booster' )
 					: __( 'Database encryption key reset did not complete.', 'ran-booster' ),
+				'confirm-storage-site-origin' => $succeeded
+					? __( 'Credential storage confirmed for this site address.', 'ran-booster' )
+					: __( 'Credential storage site address confirmation did not complete.', 'ran-booster' ),
 				default                 => $succeeded
 					? __( 'Empty credential storage reset.', 'ran-booster' )
 					: __( 'Empty credential storage reset did not complete.', 'ran-booster' ),

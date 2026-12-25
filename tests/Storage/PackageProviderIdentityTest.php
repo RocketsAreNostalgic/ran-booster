@@ -9,22 +9,41 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
+use ArrayObject;
+use Closure;
+use InvalidArgumentException;
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AbstractPackage;
+use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Storage\Database;
+use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageMutationStatus;
 use RAN\Storage\PackageStorageFailure;
-use RuntimeException;
 use RAN\Tests\RANBoosterTestCase;
 use RAN\Tests\Support\PackageStorageTestRepository;
+use RuntimeException;
+use Throwable;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
+/** Contracts for package provider identity, source-revision CAS, hydration, and recovery unlinking. */
 final class PackageProviderIdentityTest extends RANBoosterTestCase {
+
+	private const string DEFAULT_PACKAGE = 'example/example.php';
+
+	/** @var list<string> */
+	private const array GUARD_ROLLBACK_QUERIES = array(
+		'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE',
+		'START TRANSACTION',
+		'SAVEPOINT ran_booster_recovery_guard',
+		'ROLLBACK',
+	);
 
 	private function install_fixture(): void {
 		$GLOBALS['ran_booster_storage_test_options'][ Database::VERSION_OPTION ] = false;
@@ -43,11 +62,11 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 	public function test_provider_identity_round_trips_through_insert_and_hydration(): void {
 		global $wpdb;
 
-		$storage        = $this->storage();
-		$package        = $this->package( 'example/example.php' );
-		$opaque_locator = 'RocketsAreNostalgic/%2Fexample<tag>';
-		$repository     = new ManagedRepository( 'gh', $opaque_locator, '000123456789', 'main', false, 'credential-one' );
-		$package->set_repository( $repository );
+		$storage            = $this->storage();
+		$package            = $this->package( self::DEFAULT_PACKAGE );
+		$opaque_locator     = 'RocketsAreNostalgic/%2Fexample<tag>';
+		$opaque_provider_id = '000123456789';
+		$package->set_repository( new ManagedRepository( 'gh', $opaque_locator, $opaque_provider_id, 'main', false, 'credential-one' ) );
 		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 
 		self::assertSame( PackageMutationStatus::CHANGED, $storage->adopt_for_test( $package )->get_status() );
@@ -56,18 +75,17 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( 1, $wpdb->inserts[0][1]['source_revision'] );
 		self::assertArrayNotHasKey( 'host', $wpdb->inserts[0][1] );
 		self::assertSame( $opaque_locator, $wpdb->inserts[0][1]['repository'] );
-		self::assertSame( '000123456789', $wpdb->inserts[0][1]['provider_repository_id'], 'Stable IDs must remain opaque strings.' );
+		self::assertSame( $opaque_provider_id, $wpdb->inserts[0][1]['provider_repository_id'], 'Stable IDs must remain opaque strings.' );
 
-		$opaque_provider_id = '000123456789';
-		$edit_result        = $storage->edit_for_test(
-			'example/example.php',
+		$edit_result = $storage->edit_for_test(
+			self::DEFAULT_PACKAGE,
 			array(
 				'repository'               => new ManagedRepository( 'gh', $opaque_locator, $opaque_provider_id, 'release', false, 'credential-one' ),
 				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
 				'subdirectory'             => null,
 				'expected_source'          => PackageSource::BRANCH->value,
 				'expected_source_revision' => 1,
-				'expected_adoption_token'  => \RAN\AdoptionIdentity::of( $package ),
+				'expected_adoption_token'  => AdoptionIdentity::of( $package ),
 			)
 		);
 
@@ -81,7 +99,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( $opaque_provider_id, $wpdb->updates[0][1]['provider_repository_id'] );
 
 		$wpdb->row = (object) $wpdb->rows[0];
-		$hydrated  = $storage->find_for_test( 'example/example.php' );
+		$hydrated  = $storage->find_for_test( self::DEFAULT_PACKAGE );
 
 		self::assertInstanceOf( ManagedRepository::class, $hydrated->get_repository() );
 		self::assertSame( 'gh', $hydrated->get_provider_code() );
@@ -97,113 +115,82 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		global $wpdb;
 
 		$storage = $this->storage();
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ) );
-		$storage->adopt_for_test( $package );
+		$this->adopt_managed_package( $storage, self::DEFAULT_PACKAGE, 'gh', 'repository-id' );
 		$row = $wpdb->rows[0];
 
 		foreach ( array( false, 0, '0', ' 0 ', true, 1, '1', ' 1 ' ) as $value ) {
 			$wpdb->row = (object) array_replace( $row, array( 'private' => $value ) );
-			self::assertSame( in_array( $value, array( true, 1, '1', ' 1 ' ), true ), $storage->find_for_test( 'example/example.php' )->is_private() );
+			self::assertSame( in_array( $value, array( true, 1, '1', ' 1 ' ), true ), $storage->find_for_test( self::DEFAULT_PACKAGE )->is_private() );
 		}
 
 		foreach ( array( array( 'private' => 2 ), array( 'private' => '255' ), array( 'private' => null ), array() ) as $privacy ) {
 			$without_privacy = $row;
 			unset( $without_privacy['private'] );
 			$wpdb->row = (object) array_merge( $without_privacy, $privacy );
-			try {
-				$storage->find_for_test( 'example/example.php' );
-				self::fail( 'Invalid stored privacy must not hydrate a managed package.' );
-			} catch ( PackageStorageFailure $failure ) {
-				self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
-			}
+
+			$failure = self::assert_throws(
+				PackageStorageFailure::class,
+				static fn () => $storage->find_for_test( self::DEFAULT_PACKAGE ),
+				'Invalid stored privacy must not hydrate a managed package.'
+			);
+			self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
 		}
 	}
 
 	public function test_release_source_and_revision_hydrate_without_branch_fallback(): void {
 		global $wpdb;
 
-		$wpdb->row = (object) array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'repository'             => 'owner/example',
-			'branch'                 => 'main',
-			'package_type'           => 1,
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::RELEASE_ASSET->value,
-			'source_revision'        => '7',
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 0,
-			'credential_id'          => null,
-			'subdirectory'           => null,
+		$wpdb->row = (object) PackageStorageTestRepository::stored_row(
+			array(
+				'deployment_policy' => DeploymentPolicy::MANUAL->value,
+				'source'            => PackageSource::RELEASE_ASSET->value,
+				'source_revision'   => '7',
+				'private'           => 0,
+			)
 		);
 
-		$package = $this->storage()->find_for_test( 'example/example.php' );
+		$package = $this->storage()->find_for_test( self::DEFAULT_PACKAGE );
 
 		self::assertSame( PackageSource::RELEASE_ASSET, $package->get_source() );
 		self::assertSame( 7, $package->get_source_revision() );
 	}
 
-	public function test_malformed_stored_source_state_fails_closed(): void {
+	#[TestWith( array( 'source', 'tag' ), 'unknown source' )]
+	#[TestWith( array( 'source_revision', 0 ), 'zero revision' )]
+	#[TestWith( array( 'source_revision', '01' ), 'leading-zero revision' )]
+	public function test_malformed_stored_source_state_fails_closed( string $column, int|string $value ): void {
 		global $wpdb;
 
-		$row = array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'repository'             => 'owner/example',
-			'branch'                 => 'main',
-			'package_type'           => 1,
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::BRANCH->value,
-			'source_revision'        => 1,
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 0,
-			'credential_id'          => null,
-			'subdirectory'           => null,
+		$wpdb->row = (object) PackageStorageTestRepository::stored_row(
+			array(
+				'deployment_policy' => DeploymentPolicy::MANUAL->value,
+				'source_revision'   => 1,
+				'private'           => 0,
+				$column             => $value,
+			)
 		);
 
-		foreach (
-			array(
-				array( 'source' => 'tag' ),
-				array( 'source_revision' => 0 ),
-				array( 'source_revision' => '01' ),
-			) as $invalid
-		) {
-			$wpdb->row = (object) array_merge( $row, $invalid );
-			try {
-				$this->storage()->find_for_test( 'example/example.php' );
-				self::fail( 'Expected malformed package source state to fail closed.' );
-			} catch ( \InvalidArgumentException $failure ) {
-				self::assertStringNotContainsString( (string) reset( $invalid ), $failure->getMessage() );
-			}
-		}
+		$failure = self::assert_throws(
+			InvalidArgumentException::class,
+			fn () => $this->storage()->find_for_test( self::DEFAULT_PACKAGE ),
+			'Expected malformed package source state to fail closed.'
+		);
+		self::assertStringNotContainsString( (string) $value, $failure->getMessage() );
 	}
 
 	public function test_adoption_and_branch_edit_cannot_overwrite_arelease_managed_row(): void {
 		global $wpdb;
 
-		$wpdb->rows[] = array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'repository'             => 'owner/example',
-			'branch'                 => 'main',
-			'package_type'           => 1,
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::RELEASE_ASSET->value,
-			'source_revision'        => 4,
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 0,
-			'credential_id'          => null,
-			'subdirectory'           => null,
+		$wpdb->rows[] = PackageStorageTestRepository::stored_row(
+			array(
+				'deployment_policy' => DeploymentPolicy::MANUAL->value,
+				'source'            => PackageSource::RELEASE_ASSET->value,
+				'source_revision'   => 4,
+				'private'           => 0,
+			)
 		);
 
-		$package = $this->package( 'example/example.php' );
+		$package = $this->package( self::DEFAULT_PACKAGE );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ) );
 
 		$adopt_result = $this->storage()->adopt_for_test( $package );
@@ -218,7 +205,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( 'ran_booster_storage_source_conflict', $source_result->get_diagnostic_id() );
 
 		$edit_result = $this->storage()->edit_for_test(
-			'example/example.php',
+			self::DEFAULT_PACKAGE,
 			array(
 				'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ),
 				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
@@ -238,36 +225,11 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 	public function test_release_managed_edit_preserves_its_source_while_changing_access_and_policy(): void {
 		global $wpdb;
 
-		$wpdb->rows[] = array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'package_type'           => 1,
-			'repository'             => 'owner/example',
-			'branch'                 => 'stable',
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 1,
-			'credential_id'          => 'old-access',
-			'subdirectory'           => null,
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::RELEASE_ASSET->value,
-			'source_revision'        => 4,
-		);
+		$wpdb->rows[] = $this->release_managed_row();
 
 		$result = $this->storage()->edit_for_test(
-			'example/example.php',
-			array(
-				'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'stable', true, 'new-access' ),
-				'branch'                   => 'stable',
-				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
-				'subdirectory'             => null,
-				'private'                  => true,
-				'credential_id'            => 'new-access',
-				'expected_source'          => PackageSource::RELEASE_ASSET->value,
-				'expected_source_revision' => 4,
-				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'] ?? null,
-			)
+			self::DEFAULT_PACKAGE,
+			$this->release_managed_edit_input( $wpdb->rows[0]['adoption_token'] )
 		);
 
 		self::assertSame( PackageMutationStatus::CHANGED, $result->get_status() );
@@ -303,7 +265,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$storage      = $this->storage();
 
 		foreach ( array( DeploymentPolicy::MANUAL, DeploymentPolicy::AUTOMATIC, DeploymentPolicy::AUTOMATIC ) as $policy ) {
-			$result = $storage->edit_for_test( 'example/example.php', $base_input + array( 'deployment_policy' => $policy->value ) );
+			$result = $storage->edit_for_test( self::DEFAULT_PACKAGE, $base_input + array( 'deployment_policy' => $policy->value ) );
 			self::assertTrue( $result->is_successful() );
 			self::assertSame( 4, $wpdb->rows[0]['source_revision'] );
 			self::assertSame( $policy->value, $wpdb->rows[0]['deployment_policy'] );
@@ -312,7 +274,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		// Optional expected_deployment_policy rejects a lockless rollback against a concurrent policy-only edit.
 		$updates_before_policy_conflict = count( $wpdb->updates );
 		$policy_conflict                = $storage->edit_for_test(
-			'example/example.php',
+			self::DEFAULT_PACKAGE,
 			$base_input + array(
 				'deployment_policy'          => DeploymentPolicy::MANUAL->value,
 				'expected_deployment_policy' => DeploymentPolicy::DISABLED->value,
@@ -324,7 +286,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 
 		// A stale expected_source_revision still conflicts once a non-policy edit advances the revision.
 		$wpdb->rows[0]['source_revision'] = '5';
-		$stale                            = $storage->edit_for_test( 'example/example.php', $base_input + array( 'deployment_policy' => DeploymentPolicy::MANUAL->value ) );
+		$stale                            = $storage->edit_for_test( self::DEFAULT_PACKAGE, $base_input + array( 'deployment_policy' => DeploymentPolicy::MANUAL->value ) );
 		self::assertSame( PackageMutationStatus::CONFLICT, $stale->get_status() );
 		self::assertSame( '5', $wpdb->rows[0]['source_revision'] );
 		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->rows[0]['deployment_policy'] );
@@ -351,7 +313,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$wpdb->rows[] = $row;
 
 		$result = $this->storage()->edit_for_test(
-			'example/example.php',
+			self::DEFAULT_PACKAGE,
 			array(
 				'repository'               => $repository,
 				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
@@ -369,32 +331,18 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 	public function test_release_managed_edit_accepts_legacy_empty_root_subdirectory(): void {
 		global $wpdb;
 
-		$wpdb->rows[] = array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'package_type'           => 1,
-			'repository'             => 'owner/example',
-			'branch'                 => 'stable',
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 1,
-			'credential_id'          => 'old-access',
-			'subdirectory'           => '',
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::RELEASE_ASSET->value,
-			'source_revision'        => 4,
-		);
+		$wpdb->rows[] = $this->release_managed_row( '' );
 
+		// Intentionally omit branch, private, and credential_id to verify they derive from the ManagedRepository.
 		$result = $this->storage()->edit_for_test(
-			'example/example.php',
+			self::DEFAULT_PACKAGE,
 			array(
 				'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'stable', true, 'new-access' ),
 				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
 				'subdirectory'             => null,
 				'expected_source'          => PackageSource::RELEASE_ASSET->value,
 				'expected_source_revision' => 4,
-				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'] ?? null,
+				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'],
 			)
 		);
 
@@ -405,39 +353,16 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertNull( $wpdb->rows[0]['subdirectory'] );
 	}
 
-	public function test_legacy_release_managed_edit_with_subdirectory_does_not_write(): void {
+	#[TestWith( array( 'packages/example' ), 'preserved subdirectory' )]
+	#[TestWith( array( null ), 'silently cleared subdirectory' )]
+	public function test_legacy_release_managed_edit_with_subdirectory_conflicts_without_writing( ?string $requested_subdirectory ): void {
 		global $wpdb;
 
-		$wpdb->rows[] = array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'package_type'           => 1,
-			'repository'             => 'owner/example',
-			'branch'                 => 'stable',
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 1,
-			'credential_id'          => 'old-access',
-			'subdirectory'           => 'packages/example',
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::RELEASE_ASSET->value,
-			'source_revision'        => 4,
-		);
+		$wpdb->rows[] = $this->release_managed_row( 'packages/example' );
 
 		$result = $this->storage()->edit_for_test(
-			'example/example.php',
-			array(
-				'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'stable', true, 'new-access' ),
-				'branch'                   => 'stable',
-				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
-				'subdirectory'             => 'packages/example',
-				'private'                  => true,
-				'credential_id'            => 'new-access',
-				'expected_source'          => PackageSource::RELEASE_ASSET->value,
-				'expected_source_revision' => 4,
-				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'] ?? null,
-			)
+			self::DEFAULT_PACKAGE,
+			$this->release_managed_edit_input( $wpdb->rows[0]['adoption_token'], $requested_subdirectory )
 		);
 
 		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
@@ -446,68 +371,23 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( 'packages/example', $wpdb->rows[0]['subdirectory'] );
 	}
 
-	public function test_legacy_release_managed_edit_cannot_silently_clear_its_subdirectory(): void {
-		global $wpdb;
-
-		$wpdb->rows[] = array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'package_type'           => 1,
-			'repository'             => 'owner/example',
-			'branch'                 => 'stable',
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 1,
-			'credential_id'          => 'old-access',
-			'subdirectory'           => 'packages/example',
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::RELEASE_ASSET->value,
-			'source_revision'        => 4,
-		);
-
-		$result = $this->storage()->edit_for_test(
-			'example/example.php',
-			array(
-				'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'stable', true, 'new-access' ),
-				'branch'                   => 'stable',
-				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
-				'subdirectory'             => null,
-				'private'                  => true,
-				'credential_id'            => 'new-access',
-				'expected_source'          => PackageSource::RELEASE_ASSET->value,
-				'expected_source_revision' => 4,
-				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'] ?? null,
-			)
-		);
-
-		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
-		self::assertSame( array(), $wpdb->updates );
-		self::assertSame( 'packages/example', $wpdb->rows[0]['subdirectory'] );
-	}
-
 	public function test_hydration_retains_an_unavailable_provider_without_falling_back_to_git_hub(): void {
 		global $wpdb;
 
-		$storage   = $this->storage();
-		$wpdb->row = (object) array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'repository'             => 'group/subgroup/package',
-			'branch'                 => 'main',
-			'package_type'           => 1,
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::BRANCH->value,
-			'source_revision'        => 1,
-			'provider'               => 'external-offline',
-			'provider_repository_id' => 'opaque-external-id',
-			'adoption_token'         => 'external-offline:opaque-external-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 1,
-			'credential_id'          => 'external-credential',
-			'subdirectory'           => null,
+		$wpdb->row = (object) PackageStorageTestRepository::stored_row(
+			array(
+				'repository'             => 'group/subgroup/package',
+				'deployment_policy'      => DeploymentPolicy::MANUAL->value,
+				'source_revision'        => 1,
+				'provider'               => 'external-offline',
+				'provider_repository_id' => 'opaque-external-id',
+				'adoption_token'         => 'external-offline:opaque-external-id:12345678-1234-4234-8234-123456789abc',
+				'private'                => 1,
+				'credential_id'          => 'external-credential',
+			)
 		);
 
-		$package = $storage->find_for_test( 'example/example.php' );
+		$package = $this->storage()->find_for_test( self::DEFAULT_PACKAGE );
 
 		self::assertSame( 'external-offline', $package->get_provider_code() );
 		self::assertSame( 'group/subgroup/package', (string) $package->get_repository() );
@@ -516,56 +396,37 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertTrue( $package->is_private() );
 	}
 
-	public function test_invalid_stored_provider_identity_fails_with_asafe_storage_error(): void {
+	#[TestWith( array( 'INVALID', PackageSource::BRANCH->value, 'INVALID' ), 'invalid provider code' )]
+	#[TestWith( array( 'gh', PackageSource::RELEASE_ASSET->value, 'owner/example' ), 'legacy release row without stable repository id' )]
+	public function test_invalid_stored_provider_identity_fails_closed_without_leaking_values(
+		string $provider,
+		string $source,
+		string $forbidden_fragment
+	): void {
 		global $wpdb;
 
+		// Intentionally omit id, package_type, and adoption_token to exercise legacy minimal stored rows.
 		$wpdb->row = (object) array(
-			'package'                => 'example/example.php',
+			'package'                => self::DEFAULT_PACKAGE,
 			'repository'             => 'owner/example',
 			'branch'                 => 'main',
-			'provider'               => 'INVALID',
+			'provider'               => $provider,
 			'provider_repository_id' => '',
 			'private'                => 0,
 			'credential_id'          => '',
 			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::BRANCH->value,
+			'source'                 => $source,
 			'source_revision'        => 1,
 			'subdirectory'           => null,
 		);
 
-		try {
-			$this->storage()->find_for_test( 'example/example.php' );
-			self::fail( 'Expected invalid stored provider identity to fail closed.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
-			self::assertStringNotContainsString( 'INVALID', $failure->getMessage() );
-		}
-	}
-
-	public function test_legacy_release_row_without_stable_repository_id_fails_closed(): void {
-		global $wpdb;
-
-		$wpdb->row = (object) array(
-			'package'                => 'example/example.php',
-			'repository'             => 'owner/example',
-			'branch'                 => 'main',
-			'provider'               => 'gh',
-			'provider_repository_id' => '',
-			'private'                => 0,
-			'credential_id'          => '',
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'source'                 => PackageSource::RELEASE_ASSET->value,
-			'source_revision'        => 1,
-			'subdirectory'           => null,
+		$failure = self::assert_throws(
+			PackageStorageFailure::class,
+			fn () => $this->storage()->find_for_test( self::DEFAULT_PACKAGE ),
+			'Expected invalid stored provider identity to fail closed.'
 		);
-
-		try {
-			$this->storage()->find_for_test( 'example/example.php' );
-			self::fail( 'Expected a legacy row without stable repository identity to fail closed.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
-			self::assertStringNotContainsString( 'owner/example', $failure->getMessage() );
-		}
+		self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
+		self::assertStringNotContainsString( $forbidden_fragment, $failure->getMessage() );
 	}
 
 	public function test_managed_repository_normalizes_empty_local_settings(): void {
@@ -578,9 +439,10 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 	public function test_edit_persists_explicit_provider_identity_and_rejects_missing_identity(): void {
 		global $wpdb;
 
-		$storage      = $this->storage();
+		$storage = $this->storage();
+		// Intentionally minimal row omitting optional columns to verify identity-only CAS updates.
 		$wpdb->rows[] = array(
-			'package'                => 'example/example.php',
+			'package'                => self::DEFAULT_PACKAGE,
 			'package_type'           => 1,
 			'provider'               => 'gh',
 			'provider_repository_id' => '{new-opaque-id}',
@@ -588,21 +450,24 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			'source'                 => 'branch',
 			'source_revision'        => 1,
 		);
-		$repository   = new ManagedRepository( 'gh', 'RocketsAreNostalgic/replacement', '{new-opaque-id}', 'main' );
+
+		$repository = new ManagedRepository( 'gh', 'RocketsAreNostalgic/replacement', '{new-opaque-id}', 'main' );
+		$base_input = array(
+			'branch'                  => 'main',
+			'deployment_policy'       => DeploymentPolicy::MANUAL->value,
+			'subdirectory'            => '',
+			'private'                 => '0',
+			'credential_id'           => '',
+			'expected_source'         => 'branch',
+			'expected_adoption_token' => $wpdb->rows[0]['adoption_token'],
+		);
 
 		$storage->edit_for_test(
-			'example/example.php',
-			array(
+			self::DEFAULT_PACKAGE,
+			$base_input + array(
 				'repository'               => $repository,
 				'type'                     => 'bb',
-				'branch'                   => 'main',
-				'deployment_policy'        => DeploymentPolicy::MANUAL->value,
-				'subdirectory'             => '',
-				'private'                  => '0',
-				'credential_id'            => '',
-				'expected_source'          => 'branch',
 				'expected_source_revision' => 1,
-				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'] ?? null,
 			)
 		);
 
@@ -613,19 +478,12 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( 1, $wpdb->updates[0][2]['source_revision'] );
 
 		$result = $storage->edit_for_test(
-			'example/example.php',
-			array(
+			self::DEFAULT_PACKAGE,
+			$base_input + array(
 				'repository'               => 'owner/manual',
 				'type'                     => 'gh',
 				'provider_repository_id'   => 'obsolete-alias-id',
-				'branch'                   => 'main',
-				'deployment_policy'        => DeploymentPolicy::MANUAL->value,
-				'subdirectory'             => '',
-				'private'                  => '0',
-				'credential_id'            => '',
-				'expected_source'          => 'branch',
 				'expected_source_revision' => 2,
-				'expected_adoption_token'  => $wpdb->rows[0]['adoption_token'] ?? null,
 			)
 		);
 
@@ -634,106 +492,110 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertCount( 1, $wpdb->updates );
 	}
 
-	public function test_recovery_removes_only_confirmed_record_and_readoption_changes_lifetime(): void {
+	#[TestWith( array( 1, 'branch' ), 'plugin branch' )]
+	#[TestWith( array( 1, 'release_asset' ), 'plugin release asset' )]
+	#[TestWith( array( 2, 'branch' ), 'theme branch' )]
+	#[TestWith( array( 2, 'release_asset' ), 'theme release asset' )]
+	public function test_recovery_removes_only_confirmed_record_and_readoption_changes_lifetime( int $type, string $source ): void {
 		global $wpdb;
-		foreach ( array( 1, 2 ) as $type ) {
-			foreach ( array( 'branch', 'release_asset' ) as $source ) {
-				$storage = $this->storage( $type );
-				$package = $this->package( 'example/example.php' );
-				$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '001:opaque', 'main' ) );
-				$wpdb->rows = array();
-				self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-				$token = \RAN\AdoptionIdentity::of( $package );
-				self::assertIsString( $token );
-				$wpdb->rows[0]['source']          = $source;
-				$wpdb->rows[0]['private']         = 'corrupt';
-				$wpdb->rows[0]['source_revision'] = 'corrupt';
-				$wpdb->rows[]                     = array(
-					'id'             => 2,
-					'package_type'   => $type,
-					'package'        => 'unrelated',
-					'adoption_token' => 'historical-untouched',
-				);
-				$before                           = $storage->recovery_record( 'example/example.php' );
-				self::assertStringContainsString( 'FROM `test_db`.`wp_ran_booster_packages`', (string) end( $wpdb->read_queries ) );
-				$guarded            = false;
-				$wpdb->read_queries = array();
-				$query_offset       = count( $wpdb->queries );
-				$result             = $storage->recover_unlink(
-					'example/example.php',
-					$token,
-					$before['digest'],
-					static function () use ( &$guarded, $wpdb ): void {
-						$guarded = true;
-						self::assertSame( 'SAVEPOINT ran_booster_recovery_guard', end( $wpdb->queries ) );
-					}
-				);
-				self::assertTrue( $guarded );
-				self::assertTrue( $result->is_successful() );
-				self::assertCount( 2, array_filter( $wpdb->read_queries, static fn ( string $query ): bool => str_contains( $query, 'FROM `test_db`.`wp_ran_booster_packages`' ) ) );
-				self::assertNotEmpty( array_filter( $wpdb->read_queries, static fn ( string $query ): bool => str_contains( $query, 'FROM `test_db`.`wp_ran_booster_packages`' ) && str_contains( $query, 'FOR UPDATE' ) ) );
-				self::assertNotEmpty( array_filter( array_slice( $wpdb->queries, $query_offset ), static fn ( string $query ): bool => str_starts_with( $query, 'DELETE FROM `test_db`.`wp_ran_booster_packages`' ) ) );
-				self::assertCount( 1, $wpdb->stored_rows() );
-				self::assertSame( 'historical-untouched', $wpdb->stored_rows()[0]['adoption_token'] );
-				$replacement = $this->package( 'example/example.php' );
-				$replacement->set_repository( new ManagedRepository( 'gh', 'owner/example', '001:opaque', 'main' ) );
-				self::assertTrue( $storage->adopt_for_test( $replacement )->is_successful() );
-				self::assertNotSame( $token, \RAN\AdoptionIdentity::of( $replacement ) );
+
+		$storage = $this->storage( $type );
+		$package = $this->adopt_managed_package( $storage, self::DEFAULT_PACKAGE, 'gh', '001:opaque' );
+		$token   = AdoptionIdentity::of( $package );
+		self::assertIsString( $token );
+
+		$wpdb->rows[0]['source']          = $source;
+		$wpdb->rows[0]['private']         = 'corrupt';
+		$wpdb->rows[0]['source_revision'] = 'corrupt';
+		$wpdb->rows[]                     = array(
+			'id'             => 2,
+			'package_type'   => $type,
+			'package'        => 'unrelated',
+			'adoption_token' => 'historical-untouched',
+		);
+
+		$table  = '`test_db`.`wp_ran_booster_packages`';
+		$before = $storage->recovery_record( self::DEFAULT_PACKAGE );
+		self::assertStringContainsString( 'FROM ' . $table, (string) end( $wpdb->read_queries ) );
+
+		$guarded            = false;
+		$wpdb->read_queries = array();
+		$query_offset       = count( $wpdb->queries );
+		$result             = $storage->recover_unlink(
+			self::DEFAULT_PACKAGE,
+			$token,
+			$before['digest'],
+			static function () use ( &$guarded, $wpdb ): void {
+				$guarded = true;
+				self::assertSame( 'SAVEPOINT ran_booster_recovery_guard', end( $wpdb->queries ) );
 			}
-		}
+		);
+
+		self::assertTrue( $guarded );
+		self::assertTrue( $result->is_successful() );
+		self::assertCount( 2, array_filter( $wpdb->read_queries, static fn ( string $query ): bool => str_contains( $query, 'FROM ' . $table ) ) );
+		self::assertNotEmpty( array_filter( $wpdb->read_queries, static fn ( string $query ): bool => str_contains( $query, 'FROM ' . $table ) && str_contains( $query, 'FOR UPDATE' ) ) );
+		self::assertNotEmpty( array_filter( array_slice( $wpdb->queries, $query_offset ), static fn ( string $query ): bool => str_starts_with( $query, 'DELETE FROM ' . $table ) ) );
+		self::assertCount( 1, $wpdb->stored_rows() );
+		self::assertSame( 'historical-untouched', $wpdb->stored_rows()[0]['adoption_token'] );
+
+		$replacement = $this->adopt_managed_package( $storage, self::DEFAULT_PACKAGE, 'gh', '001:opaque' );
+		self::assertNotSame( $token, AdoptionIdentity::of( $replacement ) );
 	}
 
 	public function test_native_recovery_inventory_distinguishes_absence_from_invalid_management(): void {
 		global $wpdb;
+
 		$storage = $this->storage();
-		self::assertNull( $storage->native_recovery_record( 'example/example.php' ) );
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		self::assertSame( $storage->recovery_record( 'example/example.php' ), $storage->native_recovery_record( 'example/example.php' ) );
+		self::assertNull( $storage->native_recovery_record( self::DEFAULT_PACKAGE ) );
+
+		$this->adopt_managed_package( $storage );
+		self::assertSame( $storage->recovery_record( self::DEFAULT_PACKAGE ), $storage->native_recovery_record( self::DEFAULT_PACKAGE ) );
+
 		$wpdb->rows[0]['adoption_token'] = 'invalid';
-		try {
-			$storage->native_recovery_record( 'example/example.php' );
-			self::fail( 'Malformed management was interpreted as absence.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
-		}
+		$failure                         = self::assert_throws(
+			PackageStorageFailure::class,
+			static fn () => $storage->native_recovery_record( self::DEFAULT_PACKAGE ),
+			'Malformed management was interpreted as absence.'
+		);
+		self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
 	}
 
-	public function test_native_recovery_refuses_initial_and_late_directory_siblings(): void {
+	#[TestWith( array( 'target/other.php' ), 'same-directory sibling' )]
+	#[TestWith( array( 'target/nested/other.php' ), 'nested sibling' )]
+	#[TestWith( array( 'TARGET/other.php' ), 'case-variant sibling' )]
+	public function test_native_recovery_refuses_initial_and_late_directory_siblings( string $sibling ): void {
 		global $wpdb;
-		foreach ( array( 'target/other.php', 'target/nested/other.php', 'TARGET/other.php' ) as $sibling ) {
-			$wpdb->rows = array();
-			$storage    = $this->storage();
-			self::assertNull( $storage->native_recovery_record( 'target/main.php' ) );
-			$package = $this->package( $sibling );
-			$package->set_repository( new ManagedRepository( 'bb', 'owner/example', '123', 'main' ) );
-			self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-			try {
-				$storage->native_recovery_record( 'target/main.php' );
-				self::fail( 'Unreviewed sibling management was interpreted as absence.' );
-			} catch ( PackageStorageFailure ) {
-				self::assertCount( 1, $wpdb->stored_rows() );
-			}
-			self::assertNull( $storage->native_recovery_record( 'target-other/main.php' ) );
-			// Seed a legacy/corrupt state where both a sibling and the exact row exist simultaneously.
-			$wpdb->rows[] = PackageStorageTestRepository::stored_row(
-				array(
-					'id'                     => 2,
-					'package'                => 'target/main.php',
-					'repository'             => 'owner/exact',
-					'provider'               => 'gh',
-					'provider_repository_id' => '456',
-					'adoption_token'         => \RAN\AdoptionIdentity::create( 'gh', '456' ),
-				)
-			);
-			try {
-				$storage->native_recovery_record( 'target/main.php' );
-				self::fail( 'The exact row concealed ambiguous sibling management.' );
-			} catch ( PackageStorageFailure ) {
-				self::assertCount( 2, $wpdb->stored_rows() );
-			}
-		}
+
+		$storage = $this->storage();
+		self::assertNull( $storage->native_recovery_record( 'target/main.php' ) );
+
+		$this->adopt_managed_package( $storage, $sibling, 'bb' );
+		self::assert_throws(
+			PackageStorageFailure::class,
+			static fn () => $storage->native_recovery_record( 'target/main.php' ),
+			'Unreviewed sibling management was interpreted as absence.'
+		);
+		self::assertCount( 1, $wpdb->stored_rows() );
+		self::assertNull( $storage->native_recovery_record( 'target-other/main.php' ) );
+
+		// Seed a legacy/corrupt state where both a sibling and the exact row exist simultaneously.
+		$wpdb->rows[] = PackageStorageTestRepository::stored_row(
+			array(
+				'id'                     => 2,
+				'package'                => 'target/main.php',
+				'repository'             => 'owner/exact',
+				'provider'               => 'gh',
+				'provider_repository_id' => '456',
+				'adoption_token'         => AdoptionIdentity::create( 'gh', '456' ),
+			)
+		);
+		self::assert_throws(
+			PackageStorageFailure::class,
+			static fn () => $storage->native_recovery_record( 'target/main.php' ),
+			'The exact row concealed ambiguous sibling management.'
+		);
+		self::assertCount( 2, $wpdb->stored_rows() );
 	}
 
 	public function test_native_recovery_inventory_fails_closed_when_storage_is_unready(): void {
@@ -741,61 +603,60 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$unready_storage = new PackageStorageTestRepository( new Database() );
 
 		$this->expectException( PackageStorageFailure::class );
-		$unready_storage->native_recovery_record( 'example/example.php' );
+		$unready_storage->native_recovery_record( self::DEFAULT_PACKAGE );
 	}
 
 	public function test_recovery_rejects_changed_confirmation_and_guard_failure_without_deletion(): void {
 		global $wpdb;
+
 		$storage = $this->storage();
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		$snapshot                = $storage->recovery_record( 'example/example.php' );
+		$this->adopt_managed_package( $storage );
+		$snapshot                = $storage->recovery_record( self::DEFAULT_PACKAGE );
 		$wpdb->rows[0]['branch'] = 'changed';
-		$result                  = $storage->recover_unlink(
-			'example/example.php',
-			$snapshot['adoption_token'],
-			$snapshot['digest'],
-			static function (): void {
-				self::fail( 'A stale confirmation must not reach the guard.' );
+
+		$guard_called = false;
+		$result       = $this->unlink_snapshot(
+			$storage,
+			$snapshot,
+			static function () use ( &$guard_called ): void {
+				$guard_called = true;
 			}
 		);
+		self::assertFalse( $guard_called, 'A stale confirmation must not reach the guard.' );
 		self::assertFalse( $result->is_successful() );
 		self::assertCount( 1, $wpdb->stored_rows() );
-		$snapshot = $storage->recovery_record( 'example/example.php' );
-		try {
-			$storage->recover_unlink(
-				'example/example.php',
-				$snapshot['adoption_token'],
-				$snapshot['digest'],
+
+		$snapshot = $storage->recovery_record( self::DEFAULT_PACKAGE );
+		self::assert_throws(
+			RuntimeException::class,
+			fn () => $this->unlink_snapshot(
+				$storage,
+				$snapshot,
 				static function (): void {
 					throw new RuntimeException( 'unresolved work' );
 				}
-			);
-			self::fail( 'Unresolved work must abort deletion.' );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'unresolved work', $failure->getMessage() );
-		}
+			),
+			'Unresolved work must abort deletion.',
+			'unresolved work'
+		);
 		self::assertCount( 1, $wpdb->stored_rows() );
 		self::assertSame( 'ROLLBACK', $wpdb->queries[ array_key_last( $wpdb->queries ) ] );
 	}
 
 	public function test_recovery_rolls_back_before_deleting_when_guard_changes_the_table_prefix(): void {
 		global $wpdb;
-		$storage    = $this->storage();
-		$identifier = 'example/example.php';
-		$package    = $this->package( $identifier );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		$snapshot      = $storage->recovery_record( $identifier );
+
+		$storage = $this->storage();
+		$this->adopt_managed_package( $storage );
+		$snapshot      = $storage->recovery_record( self::DEFAULT_PACKAGE );
 		$rows          = $wpdb->stored_rows();
 		$prefix        = $wpdb->prefix;
 		$wpdb->queries = array();
+
 		try {
-			$result = $storage->recover_unlink(
-				$identifier,
-				$snapshot['adoption_token'],
-				$snapshot['digest'],
+			$result = $this->unlink_snapshot(
+				$storage,
+				$snapshot,
 				static function () use ( $wpdb, $prefix ): void {
 					self::assertStringContainsString( 'FROM `test_db`.`' . $prefix . 'ran_booster_packages`', (string) end( $wpdb->read_queries ) );
 					$wpdb->prefix = 'other_';
@@ -805,30 +666,22 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		} finally {
 			$wpdb->prefix = $prefix;
 		}
+
 		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
-		self::assertSame( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION', 'SAVEPOINT ran_booster_recovery_guard', 'ROLLBACK' ), $wpdb->queries );
+		self::assertSame( self::GUARD_ROLLBACK_QUERIES, $wpdb->queries );
 		self::assertSame( array(), $wpdb->deletes );
 		self::assertSame( $rows, $wpdb->stored_rows() );
 	}
 
-	/** @return array<string, array{string}> */
-	public static function recovery_handle_change_provider(): array {
-		return array(
-			'during guard'   => array( 'guard' ),
-			'during commit'  => array( 'commit' ),
-			'commit failure' => array( 'failure' ),
-		);
-	}
-
-	#[DataProvider( 'recovery_handle_change_provider' )]
+	#[TestWith( array( 'guard' ), 'during guard' )]
+	#[TestWith( array( 'commit' ), 'during commit' )]
+	#[TestWith( array( 'failure' ), 'commit failure' )]
 	public function test_recovery_rejects_a_replaced_database_handle_or_failed_commit( string $phase ): void {
 		global $wpdb;
-		$storage    = $this->storage();
-		$identifier = 'example/example.php';
-		$package    = $this->package( $identifier );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		$snapshot      = $storage->recovery_record( $identifier );
+
+		$storage = $this->storage();
+		$this->adopt_managed_package( $storage );
+		$snapshot      = $storage->recovery_record( self::DEFAULT_PACKAGE );
 		$rows          = $wpdb->stored_rows();
 		$original      = new StorageTestMysqli( $wpdb );
 		$wpdb->dbh     = $original;
@@ -841,7 +694,9 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			$wpdb->before_commit = $swap;
 		}
 		$wpdb->fail_commit = 'failure' === $phase;
-		$result            = $storage->recover_unlink( $identifier, $snapshot['adoption_token'], $snapshot['digest'], 'guard' === $phase ? $swap : static function (): void {} );
+
+		$result = $this->unlink_snapshot( $storage, $snapshot, 'guard' === $phase ? $swap : null );
+
 		if ( 'failure' === $phase ) {
 			self::assertSame( $original, $wpdb->dbh );
 			self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
@@ -849,6 +704,7 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			self::assertSame( $rows, $wpdb->stored_rows() );
 			return;
 		}
+
 		self::assertSame( $replacement, $wpdb->dbh );
 		if ( 'commit' === $phase ) {
 			self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
@@ -856,89 +712,89 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 			self::assertSame( array( 'COMMIT', 'ROLLBACK' ), array_slice( $wpdb->queries, -2 ) );
 			return;
 		}
+
 		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
-		self::assertSame( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION', 'SAVEPOINT ran_booster_recovery_guard', 'ROLLBACK' ), $wpdb->queries );
+		self::assertSame( self::GUARD_ROLLBACK_QUERIES, $wpdb->queries );
 		self::assertSame( array(), $wpdb->deletes );
 		self::assertSame( $rows, $wpdb->stored_rows() );
 	}
 
-	public function test_recovery_refuses_database_drift_and_failed_guard_release(): void {
+	#[TestWith( array( 'before transaction' ), 'before transaction' )]
+	#[TestWith( array( 'during guard' ), 'during guard' )]
+	#[TestWith( array( 'release' ), 'failed savepoint release' )]
+	public function test_recovery_refuses_database_drift_and_failed_guard_release( string $phase ): void {
 		global $wpdb;
-		foreach ( array( 'before transaction', 'during guard', 'release' ) as $phase ) {
-			$wpdb->rows                   = array();
-			$wpdb->database_name          = 'test_db';
-			$wpdb->before_database_read   = null;
-			$wpdb->query_failure_contains = null;
-			$storage                      = $this->storage();
-			$package                      = $this->package( 'example/example.php' );
-			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-			self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-			$snapshot      = $storage->recovery_record( 'example/example.php' );
-			$wpdb->queries = array();
-			$wpdb->deletes = array();
-			if ( 'before transaction' === $phase ) {
-				$wpdb->before_database_read = static function () use ( $wpdb ): void {
-					$wpdb->database_name = 'other';
-				};
-			}
-			if ( 'release' === $phase ) {
-				$wpdb->query_failure_contains = 'RELEASE SAVEPOINT';
-			}
-			$result = $storage->recover_unlink(
-				'example/example.php',
-				$snapshot['adoption_token'],
-				$snapshot['digest'],
-				static function () use ( $wpdb, $phase ): void {
-					if ( 'during guard' === $phase ) {
-						$wpdb->database_name = 'other';
-					}
-				}
-			);
-			self::assertSame( 'before transaction' === $phase ? PackageMutationStatus::FAILED : PackageMutationStatus::CONFLICT, $result->get_status(), $phase );
-			self::assertSame( array(), $wpdb->deletes, $phase );
-			self::assertSame( array(), array_values( array_filter( $wpdb->queries, static fn ( string $query ): bool => str_starts_with( $query, 'DELETE ' ) ) ), $phase );
-			if ( 'before transaction' === $phase ) {
-				self::assertNotContains( 'START TRANSACTION', $wpdb->queries );
-			}
-			if ( 'release' === $phase ) {
-				self::assertContains( 'RELEASE SAVEPOINT ran_booster_recovery_guard', $wpdb->queries );
-			}
-			self::assertNotContains( 'COMMIT', $wpdb->queries, $phase );
-			self::assertCount( 1, $wpdb->stored_rows(), $phase );
+
+		$storage = $this->storage();
+		$this->adopt_managed_package( $storage );
+		$snapshot      = $storage->recovery_record( self::DEFAULT_PACKAGE );
+		$wpdb->queries = array();
+		$wpdb->deletes = array();
+
+		if ( 'before transaction' === $phase ) {
+			$wpdb->before_database_read = static function () use ( $wpdb ): void {
+				$wpdb->database_name = 'other';
+			};
 		}
+		if ( 'release' === $phase ) {
+			$wpdb->query_failure_contains = 'RELEASE SAVEPOINT';
+		}
+
+		$result = $this->unlink_snapshot(
+			$storage,
+			$snapshot,
+			static function () use ( $wpdb, $phase ): void {
+				if ( 'during guard' === $phase ) {
+					$wpdb->database_name = 'other';
+				}
+			}
+		);
+
+		self::assertSame( 'before transaction' === $phase ? PackageMutationStatus::FAILED : PackageMutationStatus::CONFLICT, $result->get_status(), $phase );
+		self::assertSame( array(), $wpdb->deletes, $phase );
+		self::assertSame( array(), array_values( array_filter( $wpdb->queries, static fn ( string $query ): bool => str_starts_with( $query, 'DELETE ' ) ) ), $phase );
+		if ( 'before transaction' === $phase ) {
+			self::assertNotContains( 'START TRANSACTION', $wpdb->queries );
+		}
+		if ( 'release' === $phase ) {
+			self::assertContains( 'RELEASE SAVEPOINT ran_booster_recovery_guard', $wpdb->queries );
+		}
+		self::assertNotContains( 'COMMIT', $wpdb->queries, $phase );
+		self::assertCount( 1, $wpdb->stored_rows(), $phase );
 	}
 
 	public function test_recovery_refuses_unknown_or_malformed_token_and_identity_disagreement(): void {
 		global $wpdb;
+
 		$storage = $this->storage();
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		foreach ( array( null, '', 'gh:123:bad', \RAN\AdoptionIdentity::create( 'gh', '456' ) ) as $token ) {
+		$this->adopt_managed_package( $storage );
+
+		foreach ( array( null, '', 'gh:123:bad', AdoptionIdentity::create( 'gh', '456' ) ) as $token ) {
 			$wpdb->rows[0]['adoption_token'] = $token;
-			try {
-				$storage->recovery_record( 'example/example.php' );
-				self::fail( 'Invalid lifetime must be explicitly refused.' );
-			} catch ( PackageStorageFailure $failure ) {
-				self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
-			}
+			$failure                         = self::assert_throws(
+				PackageStorageFailure::class,
+				static fn () => $storage->recovery_record( self::DEFAULT_PACKAGE ),
+				'Invalid lifetime must be explicitly refused.'
+			);
+			self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
 			self::assertSame( $token, $wpdb->stored_rows()[0]['adoption_token'] );
 		}
 	}
 
 	public function test_repository_replacement_cannot_adopt_or_edit_with_old_lifetime(): void {
 		global $wpdb;
+
 		$storage = $this->storage();
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		$token = \RAN\AdoptionIdentity::of( $package );
+		$package = $this->adopt_managed_package( $storage );
+		$token   = AdoptionIdentity::of( $package );
+
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/replacement', '456', 'main' ) );
 		$adopt_conflict = $storage->adopt_for_test( $package );
 		self::assertSame( PackageMutationStatus::CONFLICT, $adopt_conflict->get_status() );
 		self::assertSame( 'ran_booster_storage_adoption_conflict', $adopt_conflict->get_diagnostic_id() );
+
 		$result = $storage->edit_for_test(
-			'example/example.php',
+			self::DEFAULT_PACKAGE,
 			array(
 				'repository'               => $package->get_repository(),
 				'subdirectory'             => null,
@@ -960,73 +816,66 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		self::assertSame( array(), $wpdb->stored_rows() );
 	}
 
-	public function test_recovery_delete_and_readback_failures_rollback_without_success(): void {
+	#[TestWith( array( 'delete' ), 'delete failure' )]
+	#[TestWith( array( 'readback' ), 'readback failure' )]
+	#[TestWith( array( 'commit' ), 'commit failure' )]
+	public function test_recovery_delete_and_readback_failures_rollback_without_success( string $failure ): void {
 		global $wpdb;
-		foreach ( array( 'delete', 'readback', 'commit' ) as $failure ) {
-			$storage = $this->storage();
-			$package = $this->package( 'example/example.php' );
-			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-			$wpdb->rows                            = array();
-			$wpdb->delete_result                   = null;
-			$wpdb->query_failure_contains          = null;
-			$wpdb->successful_reads_before_failure = null;
-			self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-			$snapshot = $storage->recovery_record( 'example/example.php' );
-			if ( 'delete' === $failure ) {
-				$wpdb->delete_result = false;
-			} elseif ( 'readback' === $failure ) {
-				$wpdb->successful_reads_before_failure = 1;
-			} else {
-				$wpdb->query_failure_contains = 'COMMIT';
-			}
-			$result = $storage->recover_unlink( 'example/example.php', $snapshot['adoption_token'], $snapshot['digest'], static function (): void {} );
-			self::assertFalse( $result->is_successful() );
-			self::assertCount( 1, $wpdb->stored_rows() );
-			self::assertSame( $snapshot['adoption_token'], $wpdb->stored_rows()[0]['adoption_token'] );
-			self::assertSame( 'ROLLBACK', $wpdb->queries[ array_key_last( $wpdb->queries ) ] );
-			$wpdb->last_error = '';
+
+		$storage = $this->storage();
+		$this->adopt_managed_package( $storage );
+		$snapshot = $storage->recovery_record( self::DEFAULT_PACKAGE );
+
+		if ( 'delete' === $failure ) {
+			$wpdb->delete_result = false;
+		} elseif ( 'readback' === $failure ) {
+			$wpdb->successful_reads_before_failure = 1;
+		} else {
+			$wpdb->query_failure_contains = 'COMMIT';
 		}
+
+		$result = $this->unlink_snapshot( $storage, $snapshot );
+
+		self::assertFalse( $result->is_successful() );
+		self::assertCount( 1, $wpdb->stored_rows() );
+		self::assertSame( $snapshot['adoption_token'], $wpdb->stored_rows()[0]['adoption_token'] );
+		self::assertSame( 'ROLLBACK', $wpdb->queries[ array_key_last( $wpdb->queries ) ] );
 	}
 
-	public function test_recovery_rejects_collation_alias_and_duplicate_rows_without_interpreting_corruption(): void {
+	#[TestWith( array( 'case' ), 'case-variant collation alias' )]
+	#[TestWith( array( 'duplicate' ), 'duplicate rows' )]
+	public function test_recovery_rejects_collation_alias_and_duplicate_rows_without_interpreting_corruption( string $failure_mode ): void {
 		global $wpdb;
+
 		$storage = $this->storage();
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		foreach ( array( 'case', 'duplicate' ) as $failure ) {
-			$row = (object) $wpdb->rows[0];
-			if ( 'case' === $failure ) {
-				$row->package         = 'Example/example.php';
-				$wpdb->forced_results = array( $row );
-			} else {
-				$wpdb->forced_results = array( $row, clone $row );
-			}
-			try {
-				$storage->recovery_record( 'example/example.php' );
-				self::fail( 'An inexact target must not receive recovery confirmation.' );
-			} catch ( PackageStorageFailure $error ) {
-				self::assertSame( 'ran_booster_storage_duplicate_package', $error->get_diagnostic_id() );
-			}
+		$this->adopt_managed_package( $storage );
+
+		$row = (object) $wpdb->rows[0];
+		if ( 'case' === $failure_mode ) {
+			$row->package         = 'Example/example.php';
+			$wpdb->forced_results = array( $row );
+		} else {
+			$wpdb->forced_results = array( $row, clone $row );
 		}
+
+		$error = self::assert_throws(
+			PackageStorageFailure::class,
+			static fn () => $storage->recovery_record( self::DEFAULT_PACKAGE ),
+			'An inexact target must not receive recovery confirmation.'
+		);
+		self::assertSame( 'ran_booster_storage_duplicate_package', $error->get_diagnostic_id() );
 		self::assertCount( 1, $wpdb->stored_rows() );
 	}
 
-	/** @return array<string, array{string}> */
-	public static function recovery_prefix_change_queries(): array {
-		return array(
-			'capability probe' => array( 'SHOW ENGINES' ),
-			'schema read'      => array( 'SHOW INDEX FROM `test_db`.`wp_ran_booster_deployment_attempts`' ),
-		);
-	}
-
-	#[DataProvider( 'recovery_prefix_change_queries' )]
+	#[TestWith( array( 'SHOW ENGINES' ), 'capability probe' )]
+	#[TestWith( array( 'SHOW INDEX FROM `test_db`.`wp_ran_booster_deployment_attempts`' ), 'schema read' )]
 	public function test_recovery_refuses_prefix_change_during_admission_before_transaction( string $change_prefix_query ): void {
 		global $wpdb;
+
 		$this->install_fixture();
 		$connection                 = StorageTestWpdb::create();
-		$prefix_state               = new \ArrayObject( array( 'change' => false ) );
-		$connection->on_get_results = static function ( string $query, \Closure $fallback ) use ( $connection, $prefix_state, $change_prefix_query ): ?array {
+		$prefix_state               = new ArrayObject( array( 'change' => false ) );
+		$connection->on_get_results = static function ( string $query, Closure $fallback ) use ( $connection, $prefix_state, $change_prefix_query ): ?array {
 			$rows = $fallback( $query );
 			if ( (bool) $prefix_state['change'] && $change_prefix_query === $query ) {
 				$connection->prefix = 'other_';
@@ -1038,31 +887,22 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$connection->schema_tables['other_ran_booster_packages']            = $wpdb->schema_tables['wp_ran_booster_packages'];
 		$connection->schema_tables['other_ran_booster_deployment_attempts'] = $wpdb->schema_tables['wp_ran_booster_deployment_attempts'];
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Recovery must inspect the schema through the live fixture connection.
-		$wpdb       = $connection;
-		$storage    = new PackageStorageTestRepository( new Database() );
-		$identifier = 'example/example.php';
-		$package    = $this->package( $identifier );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		$snapshot                 = $storage->recovery_record( $identifier );
+		$wpdb    = $connection;
+		$storage = new PackageStorageTestRepository( new Database() );
+		$this->adopt_managed_package( $storage );
+		$snapshot                 = $storage->recovery_record( self::DEFAULT_PACKAGE );
 		$storage                  = new PackageStorageTestRepository( new Database() );
 		$rows                     = $connection->stored_rows();
 		$connection->queries      = array();
 		$connection->read_queries = array();
 		$prefix_state['change']   = true;
-		try {
-			$storage->recover_unlink(
-				$identifier,
-				$snapshot['adoption_token'],
-				$snapshot['digest'],
-				static function (): void {
-					self::fail( 'A changed prefix must never reach the recovery guard.' );
-				}
-			);
-			self::fail( 'Recovery admission must reject a changed prefix.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertTrue( $failure->is_database_unsupported() );
-		}
+
+		$this->assert_unlink_fails_before_guard(
+			$storage,
+			$snapshot,
+			'Recovery admission must reject a changed prefix.',
+			'A changed prefix must never reach the recovery guard.'
+		);
 		self::assertSame( 'other_', $connection->prefix );
 		if ( 'SHOW ENGINES' === $change_prefix_query ) {
 			self::assertSame( array( 'SELECT DATABASE() AS db_name', 'SHOW ENGINES' ), $connection->read_queries );
@@ -1074,34 +914,126 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 
 	public function test_unhealthy_schema_refuses_recovery_before_guard_or_deletion(): void {
 		global $wpdb;
+
 		$this->install_fixture();
 		$storage = new PackageStorageTestRepository( new Database() );
-		$package = $this->package( 'example/example.php' );
-		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '123', 'main' ) );
-		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
-		$snapshot = $storage->recovery_record( 'example/example.php' );
+		$this->adopt_managed_package( $storage );
+		$snapshot = $storage->recovery_record( self::DEFAULT_PACKAGE );
 		unset( $wpdb->schema_tables[ ran_booster_table_name() ]['indexes']['package_type'] );
-		foreach ( array( false, true ) as $delete ) {
-			try {
-				if ( $delete ) {
-					$storage->recover_unlink(
-						'example/example.php',
-						$snapshot['adoption_token'],
-						$snapshot['digest'],
-						static function (): void {
-							self::fail( 'Unhealthy storage must never reach the recovery guard.' );
-						}
-					);
-				} else {
-					$storage->recovery_record( 'example/example.php' );
-				}
-				self::fail( 'The unhealthy uniqueness contract must fail closed.' );
-			} catch ( PackageStorageFailure $failure ) {
-				self::assertTrue( $failure->is_database_unsupported() );
-			}
-		}
+
+		$read_failure = self::assert_throws(
+			PackageStorageFailure::class,
+			static fn () => $storage->recovery_record( self::DEFAULT_PACKAGE ),
+			'The unhealthy uniqueness contract must fail closed.'
+		);
+		self::assertTrue( $read_failure->is_database_unsupported() );
+
+		$this->assert_unlink_fails_before_guard(
+			$storage,
+			$snapshot,
+			'The unhealthy uniqueness contract must fail closed.',
+			'Unhealthy storage must never reach the recovery guard.'
+		);
 		self::assertCount( 1, $wpdb->stored_rows() );
 		self::assertArrayNotHasKey( 'package_type', $wpdb->schema_tables[ ran_booster_table_name() ]['indexes'] );
+	}
+
+	private function adopt_managed_package(
+		PackageStorageTestRepository $storage,
+		string $identifier = self::DEFAULT_PACKAGE,
+		string $provider = 'gh',
+		string $provider_repository_id = '123'
+	): Package {
+		$package = $this->package( $identifier );
+		$package->set_repository( new ManagedRepository( $provider, 'owner/example', $provider_repository_id, 'main' ) );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
+
+		return $package;
+	}
+
+	/** @return array<string, mixed> */
+	private function release_managed_row( ?string $subdirectory = null ): array {
+		return PackageStorageTestRepository::stored_row(
+			array(
+				'branch'            => 'stable',
+				'private'           => 1,
+				'credential_id'     => 'old-access',
+				'subdirectory'      => $subdirectory,
+				'deployment_policy' => DeploymentPolicy::MANUAL->value,
+				'source'            => PackageSource::RELEASE_ASSET->value,
+				'source_revision'   => 4,
+			)
+		);
+	}
+
+	/** @return array<string, mixed> */
+	private function release_managed_edit_input( mixed $adoption_token, ?string $subdirectory = null ): array {
+		return array(
+			'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'stable', true, 'new-access' ),
+			'branch'                   => 'stable',
+			'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
+			'subdirectory'             => $subdirectory,
+			'private'                  => true,
+			'credential_id'            => 'new-access',
+			'expected_source'          => PackageSource::RELEASE_ASSET->value,
+			'expected_source_revision' => 4,
+			'expected_adoption_token'  => $adoption_token,
+		);
+	}
+
+	/** @param array{adoption_token: string, digest: string, ...} $snapshot */
+	private function unlink_snapshot( PackageStorageTestRepository $storage, array $snapshot, ?callable $guard = null ): PackageMutationResult {
+		return $storage->recover_unlink( self::DEFAULT_PACKAGE, $snapshot['adoption_token'], $snapshot['digest'], $guard ?? static function (): void {} );
+	}
+
+	/** @param array{adoption_token: string, digest: string, ...} $snapshot */
+	private function assert_unlink_fails_before_guard(
+		PackageStorageTestRepository $storage,
+		array $snapshot,
+		string $exception_message,
+		string $guard_message
+	): void {
+		$guard_called = new ArrayObject( array( 'called' => false ) );
+		$failure      = self::assert_throws(
+			PackageStorageFailure::class,
+			fn () => $this->unlink_snapshot(
+				$storage,
+				$snapshot,
+				static function () use ( $guard_called ): void {
+					$guard_called['called'] = true;
+				}
+			),
+			$exception_message
+		);
+		self::assertTrue( $failure->is_database_unsupported() );
+		self::assertFalse( $guard_called['called'], $guard_message );
+	}
+
+	/**
+	 * Assert that a callable throws the expected exception and return it for follow-up assertions.
+	 *
+	 * @template T of Throwable
+	 * @param class-string<T>   $expected_class
+	 * @param callable(): mixed $callback
+	 * @return T
+	 */
+	private static function assert_throws( string $expected_class, callable $callback, string $failure_message, ?string $expected_message = null ): Throwable {
+		$caught = null;
+		try {
+			$callback();
+		} catch ( Throwable $failure ) {
+			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
+				throw $failure;
+			}
+			$caught = $failure;
+		}
+
+		self::assertInstanceOf( $expected_class, $caught, $failure_message );
+		if ( null !== $expected_message ) {
+			self::assertSame( $expected_message, $caught->getMessage(), $failure_message );
+		}
+
+		return $caught;
 	}
 
 	private function storage( int $type = 1 ): PackageStorageTestRepository {

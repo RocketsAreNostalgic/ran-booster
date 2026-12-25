@@ -780,6 +780,47 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assert_result( $provisioner->status(), SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, 'configured_path_unsafe', SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN );
 	}
 
+	/** @return iterable<string, array{string}> */
+	public static function unknown_provenance_direct_php_cron_cases(): iterable {
+		yield 'getenv bridge' => array(
+			"<?php\n\$dir = getenv( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' );\nif ( is_string( \$dir ) && '' !== trim( \$dir ) ) {\n\tdefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', \$dir );\n}\n",
+		);
+		yield 'literal after require' => array(
+			"<?php\nrequire __DIR__ . '/extra.php';\ndefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', @directory );\n",
+		);
+	}
+
+	#[DataProvider( 'unknown_provenance_direct_php_cron_cases' )]
+	public function test_unknown_provenance_definition_works_with_document_root_and_refuses_direct_php_cron_without_one( string $config_template ): void {
+		$private = $this->root . '/unknown-provenance';
+		$this->make_dir( $private );
+		$this->write_file(
+			$this->config_path,
+			str_replace( '@directory', sprintf( "'%s'", addcslashes( $private, "\\'" ) ), $config_template )
+		);
+
+		$provisioner = $this->provisioner( $private . '/ran-booster-store.json' );
+
+		// Processes with DOCUMENT_ROOT accept the path with unknown provenance.
+		$provisioner->document_root_missing = false;
+		self::assert_result(
+			$provisioner->status(),
+			SecretsStorageProvisioningResult::PATH_CONFIGURED,
+			path_source: SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN
+		);
+
+		// A direct-PHP server cron job without DOCUMENT_ROOT fails closed with automatic_context_unavailable.
+		$provisioner->document_root_missing = true;
+		$cron_status                        = $provisioner->status();
+		self::assert_result(
+			$cron_status,
+			SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION,
+			'configured_path_unsafe',
+			SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN
+		);
+		self::assertSame( 'automatic_context_unavailable', $cron_status->diagnostic_details()['rule_code'] ?? null );
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_wp_cli_reads_only_the_selected_config_for_provenance(): void {

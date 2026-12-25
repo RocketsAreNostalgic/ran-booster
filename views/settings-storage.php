@@ -107,11 +107,13 @@ if ( null !== $storage_environment_context && is_string( $storage_environment_co
 $shows_storage_override = in_array( $storage_status, array( 'storage_needs_attention', 'manual_required' ), true )
 	&& null === ( $secrets_storage['config_alternatives'] ?? null );
 $has_storage_details    = in_array( $storage_status, array( 'path_configured', 'storage_healthy', 'storage_needs_attention' ), true );
-// The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route or action failure, opens it.
+$storage_cli_cron_risk  = in_array( $storage_status, array( 'storage_healthy', 'path_configured' ), true )
+	&& 'unknown' === $storage_path_source;
+// The Card rests closed only while storage is healthy and nothing needs a decision; every other state, and any recovery route, server-cron path warning, or action failure, opens it.
 $has_storage_action_error             = is_array( $secrets_storage_error ?? null )
 	&& is_string( $secrets_storage_error['key'] ?? null )
 	&& is_string( $secrets_storage_error['message'] ?? null );
-$storage_card_open                    = 'storage_healthy' !== $storage_status || null !== $storage_recovery || $has_storage_action_error;
+$storage_card_open                    = 'storage_healthy' !== $storage_status || null !== $storage_recovery || $has_storage_action_error || $storage_cli_cron_risk;
 $storage_self_config_warning          = __( 'When you configure credential storage yourself, you are responsible for keeping it private. Choose a directory outside every location the web server serves, including aliases, and verify it stays private.', 'ran-booster' );
 $storage_automatic_placement_guidance = __( 'Automatic placement supports standard hosting layouts outside DOCUMENT_ROOT, ABSPATH, and standard webroot names (public_html, htdocs, www, httpdocs, public, web, html). On custom-named nested virtual hosts, set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR explicitly in wp-config.php.', 'ran-booster' );
 
@@ -420,6 +422,20 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 							$snippet_copy_label = __( 'Copy environment-managed wp-config.php bridge', 'ran-booster' );
 							include __DIR__ . '/copy-setup-snippet.php';
 							?>
+							<p class="description">
+								<?php
+								echo wp_kses(
+									sprintf(
+										/* translators: 1: wp-cron.php filename, 2: getenv() call, 3: require keyword. */
+										esc_html__( 'A server cron job that runs %1$s directly with PHP will refuse a %2$s path when PHP has no document root; write a plain-text path before any %3$s, computed definition, or custom PHP if you run one.', 'ran-booster' ),
+										'<code class="ran-booster-onboarding__storage-inline">wp-cron.php</code>',
+										'<code class="ran-booster-onboarding__storage-inline">getenv()</code>',
+										'<code class="ran-booster-onboarding__storage-inline">require</code>'
+									),
+									array( 'code' => array( 'class' => true ) )
+								);
+								?>
+							</p>
 							<p><?php esc_html_e( 'If you are replacing a Booster-written setting, remove the existing definition and its “RAN Booster encrypted secrets storage.” comment before adding your own verified path.', 'ran-booster' ); ?></p>
 							<?php if ( $storage_is_key_reset ) { ?>
 								<p><?php esc_html_e( 'If you want to keep existing credentials from a full backup, point this constant at this site’s own copy of the matching ran-booster-store.json and lock file; otherwise use Reset database key above to start fresh with isolated storage.', 'ran-booster' ); ?></p>
@@ -521,6 +537,32 @@ if ( is_string( $ran_booster_secrets_dir ) && \'\' !== trim( $ran_booster_secret
 			<?php } ?>
 
 			<?php if ( $has_storage_details ) { ?>
+				<?php if ( $storage_cli_cron_risk ) { ?>
+					<?php
+					\RAN\Admin\Component\AdminNotice::print(
+						'warning',
+						'<p>' . wp_kses(
+							sprintf(
+								/* translators: 1: directory constant name, 2: wp-config.php filename, 3: getenv() call, 4: require keyword, 5: wp-cron.php filename. */
+								esc_html__( 'Booster can’t confirm how %1$s is set in %2$s. This happens when the line uses %3$s or comes after a %4$s, computed definition, or custom PHP. Storage works when PHP knows the site’s document root, but a server cron job that runs %5$s directly with PHP will refuse it, so private packages won’t update there. To fix this, write the folder’s path as plain text in %2$s, before any %4$s, computed definition, or custom PHP.', 'ran-booster' ),
+								'<code class="ran-booster-onboarding__storage-inline">RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code>',
+								'<code class="ran-booster-onboarding__storage-inline">wp-config.php</code>',
+								'<code class="ran-booster-onboarding__storage-inline">getenv()</code>',
+								'<code class="ran-booster-onboarding__storage-inline">require</code>',
+								'<code class="ran-booster-onboarding__storage-inline">wp-cron.php</code>'
+							),
+							array( 'code' => array( 'class' => true ) )
+						) . '</p>',
+						array(
+							'id'         => 'ran-booster-storage-cli-cron-warning',
+							'title'      => __( 'Some server cron jobs will refuse this storage path', 'ran-booster' ),
+							'attributes' => array(
+								'data-ran-booster-storage-cli-cron-warning' => true,
+							),
+						)
+					);
+					?>
+				<?php } ?>
 				<dl class="ran-booster-onboarding__storage-facts">
 					<div class="ran-booster-onboarding__storage-fact--inline"><dt><?php esc_html_e( 'Configuration constant', 'ran-booster' ); ?></dt><dd>
 					<?php

@@ -4,32 +4,61 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
+use ArrayObject;
+use Closure;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AbstractPackage;
+use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Storage\AbstractPackageRepository;
 use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
 use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\Storage\PackageModel;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageMutationStatus;
-use RAN\Storage\PackageModel;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PackageStorageOperation;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+use RAN\Tests\RANBoosterTestCase;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RuntimeException;
-use RAN\Tests\RANBoosterTestCase;
 use Throwable;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 require_once __DIR__ . '/GitHubVisibilityCacheFunctions.php';
 require_once dirname( __DIR__ ) . '/WordPress/disposable-management-cleanup.php';
 
+/** Contracts for package storage failures, transactions, privacy validation, and post-commit option updates. */
 final class PackagePersistenceFailureTest extends RANBoosterTestCase {
+
+	use AssertsExceptions;
+
+	private const string DEFAULT_PACKAGE        = 'example/example.php';
+	private const string DEFAULT_ADOPTION_TOKEN = 'gh:repository-id:12345678-1234-4234-8234-123456789abc';
+
+	/** @var array<string, mixed> */
+	private const array HIDE_GITHUB_SETTINGS = array(
+		'hide_github'  => true,
+		'history_days' => 11,
+	);
+
+	/** @var array<string, mixed> */
+	private const array EXPECTED_CLEARED_GENERAL_SETTINGS = array(
+		'hide_github'  => false,
+		'history_days' => 11,
+		'_revisions'   => array(
+			'hide_github'           => 1,
+			'self_update_discovery' => 0,
+			'numeric'               => 0,
+		),
+	);
 
 	private function install_fixture(): void {
 		$GLOBALS['ran_booster_storage_test_options'][ Database::VERSION_OPTION ] = false;
@@ -47,100 +76,93 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$wpdb = StorageTestWpdb::create();
 	}
 
-	public function test_direct_fixture_cleanup_preserves_exact_record_and_failures(): void {
-		foreach ( array( 1, 2 ) as $type ) {
+	/** @return array<string, array{int, string}> */
+	public static function direct_fixture_cleanup_cases(): array {
+		$cases = array();
+		foreach ( array(
+			1 => 'plugin',
+			2 => 'theme',
+		) as $type => $label ) {
 			foreach ( array( 'current', 'absent', 'read-failure', 'false-write', 'zero-write', 'readback-failure', 'replacement' ) as $state ) {
-				$GLOBALS['ran_booster_storage_test_options'] = array();
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
-				$GLOBALS['wpdb'] = StorageTestWpdb::create();
-				$wpdb            = $GLOBALS['wpdb'];
-				$this->install_fixture();
-				$id         = 1 === $type ? 'fixture/fixture.php' : 'fixture';
-				$row        = array(
-					'id'                     => 1,
-					'package'                => $id,
-					'package_type'           => $type,
-					'provider'               => 'gh',
-					'provider_repository_id' => 'repo',
-					'adoption_token'         => 'gh:repo:12345678-1234-4234-8234-123456789abc',
-					'source'                 => 'branch',
-					'source_revision'        => 1,
-				);
-				$unrelated  = array_replace(
-					$row,
-					array(
-						'id'           => 2,
-						'package'      => 'unrelated',
-						'package_type' => 2,
-					)
-				);
-				$wpdb->rows = 'absent' === $state ? array( $unrelated ) : array( $row, $unrelated );
-				$lifecycle  = new class() extends Database {
-					public function require_ready(): void {
-					}
-
-					/** @return array{connection: \wpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: string} */
-					public function require_recovery_ready( ?object $expected_connection = null ): array {
-						global $wpdb;
-						$connection = $expected_connection instanceof \wpdb ? $expected_connection : $wpdb;
-						return array(
-							'connection' => $connection,
-							'table'      => ran_booster_table_name(),
-							'prefix'     => $connection->prefix,
-							'database'   => $connection->database_name,
-							'handle'     => $connection->dbh,
-							'thread_id'  => '41',
-						);
-					}
-				};
-				$repository = 1 === $type ? new PluginRepository( $lifecycle ) : new ThemeRepository( $lifecycle );
-				if ( 'read-failure' === $state ) {
-					$wpdb->read_failure = true;
-				}
-				if ( 'false-write' === $state ) {
-					$wpdb->query_failure_contains = 'DELETE FROM';
-				}
-				if ( 'zero-write' === $state ) {
-					$wpdb->delete_result = 0;
-				}
-				if ( 'readback-failure' === $state ) {
-					$wpdb->successful_reads_before_failure = 2;
-				}
-				if ( 'replacement' === $state ) {
-					$repository = new class( $lifecycle, $type ) extends PluginRepository {
-						public function __construct( Database $db, private int $type ) {
-							parent::__construct( $db );
-						}
-						protected function package_type(): int {
-							return $this->type;
-						}
-						public function recovery_record( string $identifier ): array {
-							$record                                     = parent::recovery_record( $identifier );
-							$GLOBALS['wpdb']->rows[0]['adoption_token'] = 'gh:repo:22345678-1234-4234-8234-123456789abc';
-							return $record;
-						}
-					};
-				}
-				$caught = false;
-				try {
-					ran_booster_cleanup_fixture_management( $repository, $id );
-				} catch ( RuntimeException ) {
-					$caught = true;
-				}
-				self::assertSame( ! in_array( $state, array( 'current', 'absent' ), true ), $caught );
-				self::assertContains( $unrelated, $wpdb->rows );
-				if ( in_array( $state, array( 'current', 'absent', 'readback-failure' ), true ) ) {
-					self::assertSame( array( $unrelated ), $wpdb->rows );
-				} else {
-					self::assertCount( 2, $wpdb->rows );
-				}
-				if ( 'replacement' === $state ) {
-					self::assertSame( 'gh:repo:22345678-1234-4234-8234-123456789abc', $wpdb->rows[0]['adoption_token'] );
-				}
+				$cases[ $label . ':' . $state ] = array( $type, $state );
 			}
 		}
+
+		return $cases;
 	}
 
+	#[DataProvider( 'direct_fixture_cleanup_cases' )]
+	public function test_direct_fixture_cleanup_preserves_exact_record_and_failures( int $type, string $state ): void {
+		global $wpdb;
+
+		$this->install_fixture();
+		$id         = 1 === $type ? 'fixture/fixture.php' : 'fixture';
+		$row        = array(
+			'id'                     => 1,
+			'package'                => $id,
+			'package_type'           => $type,
+			'provider'               => 'gh',
+			'provider_repository_id' => 'repo',
+			'adoption_token'         => 'gh:repo:12345678-1234-4234-8234-123456789abc',
+			'source'                 => 'branch',
+			'source_revision'        => 1,
+		);
+		$unrelated  = array_replace(
+			$row,
+			array(
+				'id'           => 2,
+				'package'      => 'unrelated',
+				'package_type' => 2,
+			)
+		);
+		$wpdb->rows = 'absent' === $state ? array( $unrelated ) : array( $row, $unrelated );
+		$lifecycle  = $this->ready_recovery_database();
+		$repository = 1 === $type ? new PluginRepository( $lifecycle ) : new ThemeRepository( $lifecycle );
+
+		if ( 'read-failure' === $state ) {
+			$wpdb->read_failure = true;
+		} elseif ( 'false-write' === $state ) {
+			$wpdb->query_failure_contains = 'DELETE FROM';
+		} elseif ( 'zero-write' === $state ) {
+			$wpdb->delete_result = 0;
+		} elseif ( 'readback-failure' === $state ) {
+			$wpdb->successful_reads_before_failure = 2;
+		} elseif ( 'replacement' === $state ) {
+			$repository = new class( $lifecycle, $type ) extends PluginRepository {
+				public function __construct( Database $db, private int $type ) {
+					parent::__construct( $db );
+				}
+				protected function package_type(): int {
+					return $this->type;
+				}
+				public function recovery_record( string $identifier ): array {
+					$record                                     = parent::recovery_record( $identifier );
+					$GLOBALS['wpdb']->rows[0]['adoption_token'] = 'gh:repo:22345678-1234-4234-8234-123456789abc';
+					return $record;
+				}
+			};
+		}
+
+		if ( in_array( $state, array( 'current', 'absent' ), true ) ) {
+			ran_booster_cleanup_fixture_management( $repository, $id );
+		} else {
+			self::assert_throws(
+				RuntimeException::class,
+				static fn () => ran_booster_cleanup_fixture_management( $repository, $id ),
+				'Cleanup failure state must throw RuntimeException: ' . $state
+			);
+		}
+
+		self::assertContains( $unrelated, $wpdb->rows );
+		if ( in_array( $state, array( 'current', 'absent', 'readback-failure' ), true ) ) {
+			self::assertSame( array( $unrelated ), $wpdb->rows );
+		} else {
+			self::assertCount( 2, $wpdb->rows );
+		}
+		if ( 'replacement' === $state ) {
+			self::assertSame( 'gh:repo:22345678-1234-4234-8234-123456789abc', $wpdb->rows[0]['adoption_token'] );
+		}
+	}
 
 	public function test_empty_query_is_distinct_from_database_and_malformed_result_failures(): void {
 		global $wpdb;
@@ -149,18 +171,12 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertSame( array(), $storage->all_for_test() );
 
 		$wpdb->last_error = 'database details must not escape';
-
-		try {
-			$storage->all_for_test();
-			self::fail( 'Expected a query failure.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
-			self::assertStringNotContainsString( 'database details', $failure->getMessage() );
-		}
+		$failure          = self::assert_throws( PackageStorageFailure::class, static fn () => $storage->all_for_test(), 'Expected a query failure.' );
+		self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
+		self::assertStringNotContainsString( 'database details', $failure->getMessage() );
 
 		$wpdb->last_error     = '';
 		$wpdb->forced_results = array( 'not-a-row' );
-
 		$this->expectException( PackageStorageFailure::class );
 		$storage->all_for_test();
 	}
@@ -168,74 +184,33 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 	public function test_inventory_rejects_invalid_privacy_after_a_valid_installed_row(): void {
 		global $wpdb;
 
-		$valid      = $this->stored_row();
-		$invalid    = array_replace(
-			$valid,
-			array(
-				'package' => 'other/other.php',
-				'private' => 2,
-			)
+		$wpdb->rows = array(
+			$this->stored_row(),
+			$this->stored_row(
+				array(
+					'package' => 'other/other.php',
+					'private' => 2,
+				)
+			),
 		);
-		$wpdb->rows = array( $valid, $invalid );
-		$this->expectException( PackageStorageFailure::class );
-		try {
-			$this->storage()->all_for_test();
-		} finally {
-			self::assertSame( array(), $wpdb->updates );
-			self::assertSame( array(), $wpdb->deletes );
-		}
+		self::assert_throws( PackageStorageFailure::class, fn () => $this->storage()->all_for_test(), 'Invalid stored privacy must fail inventory hydration.' );
+		self::assertSame( array(), $wpdb->updates );
+		self::assertSame( array(), $wpdb->deletes );
 	}
 
 	public function test_inventory_rejects_a_non_object_after_a_valid_row(): void {
 		global $wpdb;
 
 		$wpdb->forced_results = array( (object) $this->stored_row(), 'not-a-row' );
-		try {
-			$this->storage()->all_for_test();
-			self::fail( 'A valid first row must not hide a malformed later row.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
-		}
+		$failure              = self::assert_throws( PackageStorageFailure::class, fn () => $this->storage()->all_for_test(), 'A valid first row must not hide a malformed later row.' );
+		self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
 	}
 
 	public function test_unsupported_database_blocks_package_reads_and_writes_before_table_access(): void {
 		global $wpdb;
 
 		$wpdb->server_info = '5.7.44';
-		$storage           = $this->storage();
-
-		try {
-			$storage->all_for_test();
-			self::fail( 'Unsupported package reads must fail closed.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_database_unsupported', $failure->get_diagnostic_id() );
-		}
-
-		foreach ( array(
-			array( PackageStorageOperation::UPDATE, fn (): PackageMutationResult => $storage->edit_for_test( 'example/example.php', $this->edit_input() ) ),
-			array( PackageStorageOperation::INSERT, fn (): PackageMutationResult => $storage->adopt_for_test( $this->package() ) ),
-			array(
-				PackageStorageOperation::INSERT,
-				fn (): PackageMutationResult => $storage->adopt_release_for_test(
-					$this->release_package(),
-					new ManagedReleaseConfiguration( 'example', 'example.php' )
-				),
-			),
-		) as $case ) {
-			[ $operation, $write ] = $case;
-			try {
-				$write();
-				self::fail( 'Unsupported package writes must fail closed.' );
-			} catch ( PackageStorageFailure $failure ) {
-				self::assertSame( 'ran_booster_storage_database_unsupported', $failure->get_diagnostic_id() );
-				self::assertSame( $operation, $failure->get_operation() );
-			}
-		}
-
-		self::assertSame( array(), $wpdb->queries );
-		self::assertSame( array(), $wpdb->updates );
-		self::assertSame( array(), $wpdb->inserts );
-		self::assertSame( array(), $wpdb->deletes );
+		$this->assert_database_unsupported_blocks_all_operations( $this->storage(), 'Unsupported package storage operations must fail closed.' );
 	}
 
 	public function test_cached_lifecycle_failure_blocks_package_reads_and_writes_before_table_access(): void {
@@ -243,54 +218,30 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 		$lifecycle = new Database( $wpdb );
 		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = 'not-a-version';
-		try {
-			$lifecycle->require_ready();
-			self::fail( 'Expected the lifecycle to enter its safe state.' );
-		} catch ( DatabaseLifecycleFailure ) {
-			$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = Database::$booster_db_version;
-		}
+		self::assert_throws( DatabaseLifecycleFailure::class, static fn () => $lifecycle->require_ready(), 'Expected the lifecycle to enter its safe state.' );
+		$ran_booster_storage_test_options[ Database::VERSION_OPTION ] = Database::$booster_db_version;
 
 		$wpdb->read_failure = true;
-		$storage            = $this->storage( true, $lifecycle );
-		foreach ( array(
-			static fn () => $storage->all_for_test(),
-			fn () => $storage->edit_for_test( 'example/example.php', $this->edit_input() ),
-			fn () => $storage->adopt_for_test( $this->package() ),
-			fn () => $storage->adopt_release_for_test(
-				$this->release_package(),
-				new ManagedReleaseConfiguration( 'example', 'example.php' )
-			),
-		) as $operation ) {
-			try {
-				$operation();
-				self::fail( 'Cached lifecycle failures must block package storage.' );
-			} catch ( PackageStorageFailure $failure ) {
-				self::assertSame( 'ran_booster_storage_database_unsupported', $failure->get_diagnostic_id() );
-			}
-		}
-
+		$this->assert_database_unsupported_blocks_all_operations( $this->storage( true, $lifecycle ), 'Cached lifecycle failures must block package storage.' );
 		self::assertSame( '', $wpdb->last_error );
-		self::assertSame( array(), $wpdb->queries );
-		self::assertSame( array(), $wpdb->updates );
-		self::assertSame( array(), $wpdb->inserts );
 	}
 
 	public function test_management_presence_uses_the_unhydrated_management_row(): void {
 		global $wpdb;
 
 		$storage = $this->storage();
-		self::assertFalse( $storage->has_management_record_for_test( 'example/example.php' ) );
+		self::assertFalse( $storage->has_management_record_for_test( self::DEFAULT_PACKAGE ) );
 
 		$wpdb->rows[] = array(
 			'id'           => 12,
-			'package'      => 'example/example.php',
+			'package'      => self::DEFAULT_PACKAGE,
 			'package_type' => 1,
 		);
-		self::assertTrue( $storage->has_management_record_for_test( 'example/example.php' ) );
+		self::assertTrue( $storage->has_management_record_for_test( self::DEFAULT_PACKAGE ) );
 
 		$wpdb->last_error = 'database details must not escape';
 		$this->expectException( PackageStorageFailure::class );
-		$storage->has_management_record_for_test( 'example/example.php' );
+		$storage->has_management_record_for_test( self::DEFAULT_PACKAGE );
 	}
 
 	public function test_insert_and_update_results_are_verified_against_authoritative_state(): void {
@@ -304,31 +255,31 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 		$wpdb->insert_result = null;
 		self::assertSame( PackageMutationStatus::CHANGED, $storage->adopt_for_test( $package )->get_status() );
-		$token = \RAN\AdoptionIdentity::of( $package );
+		$token = AdoptionIdentity::of( $package );
 		self::assertIsString( $token );
 
-		$edit_input                            = $this->edit_input();
-		$edit_input['expected_adoption_token'] = $token;
-		$edit_input['repository']              = new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'next' );
-		$edit_input['branch']                  = 'next';
+		$edit_input = array_replace(
+			$this->edit_input(),
+			array(
+				'expected_adoption_token' => $token,
+				'repository'              => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'next' ),
+				'branch'                  => 'next',
+			)
+		);
 
 		$wpdb->update_result = 0;
 		$wpdb->apply_writes  = false;
-		self::assertSame( PackageMutationStatus::CONFLICT, $storage->edit_for_test( 'example/example.php', $edit_input )->get_status() );
+		self::assertSame( PackageMutationStatus::CONFLICT, $storage->edit_for_test( self::DEFAULT_PACKAGE, $edit_input )->get_status() );
 
 		$wpdb->update_result = 1;
-		$result              = $storage->edit_for_test( 'example/example.php', $edit_input );
-
+		$result              = $storage->edit_for_test( self::DEFAULT_PACKAGE, $edit_input );
 		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status() );
 		self::assertSame( PackageStorageOperation::UPDATE, $result->get_operation() );
 		self::assertSame( 'ran_booster_storage_verification_conflict', $result->get_diagnostic_id() );
 
 		$wpdb->rows          = array();
 		$wpdb->update_result = 0;
-		self::assertSame(
-			PackageMutationStatus::CONFLICT,
-			$storage->edit_for_test( 'missing/example.php', $this->edit_input() )->get_status()
-		);
+		self::assertSame( PackageMutationStatus::CONFLICT, $storage->edit_for_test( 'missing/example.php', $this->edit_input() )->get_status() );
 	}
 
 	public function test_adoption_inserts_only_when_no_management_record_exists(): void {
@@ -348,23 +299,20 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertCount( 1, $wpdb->inserts );
 	}
 
-	public function test_storage_rejects_an_empty_or_uninstalled_package_identity_before_any_write(): void {
+	#[TestWith( array( true, '' ), 'empty identifier' )]
+	#[TestWith( array( false, self::DEFAULT_PACKAGE ), 'uninstalled package' )]
+	public function test_storage_rejects_an_empty_or_uninstalled_package_identity_before_any_write( bool $package_exists, string $identifier ): void {
 		global $wpdb;
 
-		foreach ( array(
-			array( $this->storage(), $this->package( '' ) ),
-			array( $this->storage( false ), $this->package() ),
-		) as $case ) {
-			[$storage, $package] = $case;
-			$adopt               = $storage->adopt_for_test( $package );
-			$edit                = $storage->edit_for_test( (string) $package->get_identifier(), $this->edit_input() );
+		$storage = $this->storage( $package_exists );
+		$package = $this->package( $identifier );
+		$adopt   = $storage->adopt_for_test( $package );
+		$edit    = $storage->edit_for_test( (string) $package->get_identifier(), $this->edit_input() );
 
-			self::assertSame( PackageMutationStatus::FAILED, $adopt->get_status() );
-			self::assertSame( PackageMutationStatus::FAILED, $edit->get_status() );
-			self::assertSame( 'ran_booster_storage_invalid_package_identity', $adopt->get_diagnostic_id() );
-			self::assertSame( 'ran_booster_storage_invalid_package_identity', $edit->get_diagnostic_id() );
-		}
-
+		self::assertSame( PackageMutationStatus::FAILED, $adopt->get_status() );
+		self::assertSame( PackageMutationStatus::FAILED, $edit->get_status() );
+		self::assertSame( 'ran_booster_storage_invalid_package_identity', $adopt->get_diagnostic_id() );
+		self::assertSame( 'ran_booster_storage_invalid_package_identity', $edit->get_diagnostic_id() );
 		self::assertSame( array(), $wpdb->inserts );
 		self::assertSame( array(), $wpdb->updates );
 	}
@@ -384,7 +332,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			}
 		);
 		try {
-			$result = $this->storage()->edit_for_test( 'example/example.php', $input );
+			$result = $this->storage()->edit_for_test( self::DEFAULT_PACKAGE, $input );
 		} finally {
 			restore_error_handler();
 		}
@@ -395,46 +343,40 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertSame( array(), $wpdb->updates );
 	}
 
-	public function test_adoption_treats_alate_management_row_as_aconflict_rather_than_overwriting_it(): void {
+	/** @return array<string, array{string}> */
+	public static function admission_paths(): array {
+		return array(
+			'branch adopt'  => array( 'adopt' ),
+			'release adopt' => array( 'release_adopt' ),
+		);
+	}
+
+	#[DataProvider( 'admission_paths' )]
+	public function test_adoption_treats_alate_management_row_as_aconflict_rather_than_overwriting_it( string $path ): void {
 		global $wpdb;
 
-		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double per adoption path.
-			$wpdb                  = StorageTestWpdb::create();
-			$storage               = $this->storage();
-			$wpdb->insert_result   = false;
-			$wpdb->insert_race_row = $this->stored_row();
+		$wpdb->insert_result   = false;
+		$wpdb->insert_race_row = $this->stored_row();
+		$result                = $this->admit_for_path( $this->storage(), $path );
 
-			$result = 'adopt' === $path
-				? $storage->adopt_for_test( $this->package() )
-				: $storage->adopt_release_for_test(
-					$this->release_package(),
-					new ManagedReleaseConfiguration( 'example', 'example.php' )
-				);
+		self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status(), $path );
+		self::assertSame( 'ran_booster_storage_adoption_conflict', $result->get_diagnostic_id(), $path );
+		self::assertFalse( $wpdb->in_transaction, $path );
 
-			self::assertSame( PackageMutationStatus::CONFLICT, $result->get_status(), $path );
-			self::assertSame( 'ran_booster_storage_adoption_conflict', $result->get_diagnostic_id(), $path );
-			self::assertFalse( $wpdb->in_transaction, $path );
+		$insert_index        = array_search( 'insert: wp_ran_booster_packages', $wpdb->statement_log, true );
+		$rollback_index      = array_search( 'query: ROLLBACK', $wpdb->statement_log, true );
+		$locked_reads        = array_keys( $wpdb->statement_log, 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1 FOR UPDATE', true );
+		$conflict_reads      = array_keys( $wpdb->statement_log, 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1', true );
+		$locked_read_index   = array() === $locked_reads ? null : $locked_reads[ array_key_last( $locked_reads ) ];
+		$conflict_read_index = array() === $conflict_reads ? null : $conflict_reads[ array_key_last( $conflict_reads ) ];
 
-			$insert_index        = array_search( 'insert: wp_ran_booster_packages', $wpdb->statement_log, true );
-			$rollback_index      = array_search( 'query: ROLLBACK', $wpdb->statement_log, true );
-			$locked_read_index   = null;
-			$conflict_read_index = null;
-			foreach ( $wpdb->statement_log as $index => $entry ) {
-				if ( 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1 FOR UPDATE' === $entry ) {
-					$locked_read_index = $index;
-				} elseif ( 'read: SELECT p.*, p.package_type AS type FROM `wp_ran_booster_packages` p WHERE package_type = 1' === $entry ) {
-					$conflict_read_index = $index;
-				}
-			}
-			self::assertIsInt( $insert_index, $path );
-			self::assertIsInt( $rollback_index, $path );
-			self::assertIsInt( $locked_read_index, $path );
-			self::assertIsInt( $conflict_read_index, $path );
-			self::assertLessThan( $insert_index, $locked_read_index, $path . ' must lock package rows FOR UPDATE before inserting.' );
-			self::assertLessThan( $rollback_index, $insert_index, $path . ' must roll back after the failed insert.' );
-			self::assertLessThan( $conflict_read_index, $rollback_index, $path . ' must roll back before reading package_rows() for conflict detection.' );
-		}
+		self::assertIsInt( $insert_index, $path );
+		self::assertIsInt( $rollback_index, $path );
+		self::assertIsInt( $locked_read_index, $path );
+		self::assertIsInt( $conflict_read_index, $path );
+		self::assertLessThan( $insert_index, $locked_read_index, $path . ' must lock package rows FOR UPDATE before inserting.' );
+		self::assertLessThan( $rollback_index, $insert_index, $path . ' must roll back after the failed insert.' );
+		self::assertLessThan( $conflict_read_index, $rollback_index, $path . ' must roll back before reading package_rows() for conflict detection.' );
 	}
 
 	public function test_release_adoption_prepares_storage_before_starting_transaction(): void {
@@ -455,13 +397,10 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			}
 		};
 
-		$result = $this->storage( true, $lifecycle )->adopt_release_for_test(
-			$this->release_package(),
-			new ManagedReleaseConfiguration( 'example', 'example.php' )
-		);
-
+		$result = $this->admit_for_path( $this->storage( true, $lifecycle ), 'release_adopt' );
 		self::assertSame( PackageMutationStatus::CHANGED, $result->get_status() );
 		self::assertFalse( $lifecycle->saw_transaction_on_first_check );
+
 		$ready_index = array_search( 'lifecycle: require_ready', $wpdb->statement_log, true );
 		$iso_index   = array_search( 'query: SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', $wpdb->statement_log, true );
 		$start_index = array_search( 'query: START TRANSACTION', $wpdb->statement_log, true );
@@ -472,42 +411,26 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertLessThan( $start_index, $ready_index );
 	}
 
-	public function test_adoption_failed_commit_rolls_back_and_leaves_connection_clean(): void {
+	#[DataProvider( 'admission_paths' )]
+	public function test_adoption_failed_commit_rolls_back_and_leaves_connection_clean( string $path ): void {
 		global $wpdb;
 
-		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double per adoption path.
-			$wpdb              = StorageTestWpdb::create();
-			$storage           = $this->storage();
-			$wpdb->fail_commit = true;
+		$storage           = $this->storage();
+		$wpdb->fail_commit = true;
+		$this->assert_ambiguous_write( $this->admit_for_path( $storage, $path ), PackageStorageOperation::INSERT );
+		self::assertFalse( $wpdb->in_transaction, $path );
+		self::assertSame( array(), $wpdb->rows, $path );
 
-			$failed = 'adopt' === $path
-				? $storage->adopt_for_test( $this->package() )
-				: $storage->adopt_release_for_test(
-					$this->release_package(),
-					new ManagedReleaseConfiguration( 'example', 'example.php' )
-				);
+		$commit_index   = array_search( 'COMMIT', $wpdb->queries, true );
+		$rollback_index = array_search( 'ROLLBACK', $wpdb->queries, true );
+		self::assertIsInt( $commit_index, $path );
+		self::assertIsInt( $rollback_index, $path );
+		self::assertGreaterThan( $commit_index, $rollback_index, $path );
 
-			$this->assert_ambiguous_write( $failed, PackageStorageOperation::INSERT );
-			self::assertFalse( $wpdb->in_transaction, $path );
-			self::assertSame( array(), $wpdb->rows, $path );
-			$commit_index   = array_search( 'COMMIT', $wpdb->queries, true );
-			$rollback_index = array_search( 'ROLLBACK', $wpdb->queries, true );
-			self::assertIsInt( $commit_index, $path );
-			self::assertIsInt( $rollback_index, $path );
-			self::assertGreaterThan( $commit_index, $rollback_index, $path );
-
-			$wpdb->fail_commit = false;
-			$retried           = 'adopt' === $path
-				? $storage->adopt_for_test( $this->package() )
-				: $storage->adopt_release_for_test(
-					$this->release_package(),
-					new ManagedReleaseConfiguration( 'example', 'example.php' )
-				);
-			self::assertSame( PackageMutationStatus::CHANGED, $retried->get_status(), $path );
-			self::assertFalse( $wpdb->in_transaction, $path );
-			self::assertCount( 1, $wpdb->rows, $path );
-		}
+		$wpdb->fail_commit = false;
+		self::assertSame( PackageMutationStatus::CHANGED, $this->admit_for_path( $storage, $path )->get_status(), $path );
+		self::assertFalse( $wpdb->in_transaction, $path );
+		self::assertCount( 1, $wpdb->rows, $path );
 	}
 
 	public function test_package_privacy_matches_mysql_tinyint_scalars_after_public_and_private_writes(): void {
@@ -520,7 +443,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertSame( PackageMutationStatus::CHANGED, $storage->adopt_for_test( $package )->get_status() );
 		self::assertSame( 0, $wpdb->inserts[0][1]['private'] );
 		self::assertSame( '0', $wpdb->rows[0]['private'] );
-		$token = \RAN\AdoptionIdentity::of( $package );
+		$token = AdoptionIdentity::of( $package );
 		self::assertIsString( $token );
 
 		$public_edit = array(
@@ -531,7 +454,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			'expected_source_revision' => 1,
 			'expected_adoption_token'  => $token,
 		);
-		self::assertSame( PackageMutationStatus::CHANGED, $storage->edit_for_test( 'example/example.php', $public_edit )->get_status() );
+		self::assertSame( PackageMutationStatus::CHANGED, $storage->edit_for_test( self::DEFAULT_PACKAGE, $public_edit )->get_status() );
 		self::assertSame( 0, $wpdb->updates[0][1]['private'] );
 		self::assertSame( '0', $wpdb->rows[0]['private'] );
 
@@ -542,7 +465,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 				'expected_source_revision' => 2,
 			)
 		);
-		self::assertSame( PackageMutationStatus::CHANGED, $storage->edit_for_test( 'example/example.php', $private_edit )->get_status() );
+		self::assertSame( PackageMutationStatus::CHANGED, $storage->edit_for_test( self::DEFAULT_PACKAGE, $private_edit )->get_status() );
 		self::assertSame( 1, $wpdb->updates[1][1]['private'] );
 		self::assertSame( '1', $wpdb->rows[0]['private'] );
 	}
@@ -551,175 +474,136 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		foreach ( array( false, 0, '0', ' 0 ' ) as $value ) {
 			self::assertSame( 0, ( new PackageModel( array( 'private' => $value ) ) )->private );
 		}
-
 		foreach ( array( true, 1, '1', ' 1 ' ) as $value ) {
 			self::assertSame( 1, ( new PackageModel( array( 'private' => $value ) ) )->private );
 		}
-
 		foreach ( array( null, '', 2, 'false', array() ) as $value ) {
-			try {
-				new PackageModel( array( 'private' => $value ) );
-				self::fail( 'Expected invalid repository privacy input to be rejected.' );
-			} catch ( InvalidArgumentException $exception ) {
-				self::assertSame( 'The repository privacy setting is invalid.', $exception->getMessage() );
-			}
+			self::assert_throws(
+				InvalidArgumentException::class,
+				static fn () => new PackageModel( array( 'private' => $value ) ),
+				'Expected invalid repository privacy input to be rejected.',
+				'The repository privacy setting is invalid.'
+			);
 		}
 	}
 
 	public function test_package_model_rejects_non_canonical_package_identities(): void {
 		foreach ( array( '', ' example/example.php', 'example/example.php ', "example/\nexample.php", str_repeat( 'a', 256 ), 12 ) as $identifier ) {
-			try {
-				new PackageModel( array( 'package' => $identifier ) );
-				self::fail( 'Expected an invalid package identity to be rejected.' );
-			} catch ( InvalidArgumentException $exception ) {
-				self::assertSame( 'The managed package identity is invalid.', $exception->getMessage() );
-			}
+			self::assert_throws(
+				InvalidArgumentException::class,
+				static fn () => new PackageModel( array( 'package' => $identifier ) ),
+				'Expected an invalid package identity to be rejected.',
+				'The managed package identity is invalid.'
+			);
 		}
 	}
 
 	public function test_guarded_delete_failure_and_unverified_delete_cannot_report_success(): void {
 		global $wpdb;
+
 		$this->install_fixture();
 		$storage    = $this->storage();
 		$wpdb->rows = array( $this->stored_row() );
-		$snapshot   = $storage->recovery_record( 'example/example.php' );
+		$snapshot   = $storage->recovery_record( self::DEFAULT_PACKAGE );
+
 		foreach ( array( false, 0 ) as $delete_result ) {
 			$wpdb->delete_result = $delete_result;
-			$result              = $storage->recover_unlink( 'example/example.php', $snapshot['adoption_token'], $snapshot['digest'], static function (): void {} );
+			$result              = $this->unlink_snapshot( $storage, $snapshot );
 			self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
+			self::assertFalse( $result->is_recovery_required() );
 			self::assertCount( 1, $wpdb->rows );
 			self::assertSame( 'ROLLBACK', end( $wpdb->queries ) );
 		}
+
 		$wpdb->delete_result = 1;
 		$wpdb->apply_writes  = false;
-		$result              = $storage->recover_unlink( 'example/example.php', $snapshot['adoption_token'], $snapshot['digest'], static function (): void {} );
+		$result              = $this->unlink_snapshot( $storage, $snapshot );
 		self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
 		self::assertTrue( $result->is_recovery_required() );
 		self::assertCount( 1, $wpdb->rows );
-		$wpdb->rows = array();
-		try {
-			$storage->recover_unlink(
-				'example/example.php',
-				$snapshot['adoption_token'],
-				$snapshot['digest'],
-				static function (): void {
-					self::fail( 'Absent management must not reach the guard.' );
+
+		$wpdb->rows   = array();
+		$guard_called = new ArrayObject( array( 'called' => false ) );
+		$failure      = self::assert_throws(
+			PackageStorageFailure::class,
+			fn () => $this->unlink_snapshot(
+				$storage,
+				$snapshot,
+				static function () use ( $guard_called ): void {
+					$guard_called['called'] = true;
 				}
-			);
-			self::fail( 'Absent management is not a confirmed deletion.' );
-		} catch ( PackageStorageFailure $failure ) {
-			self::assertSame( 'ran_booster_storage_duplicate_package', $failure->get_diagnostic_id() );
-		}
+			),
+			'Absent management is not a confirmed deletion.'
+		);
+		self::assertFalse( $guard_called['called'], 'Absent management must not reach the guard.' );
+		self::assertSame( 'ran_booster_storage_duplicate_package', $failure->get_diagnostic_id() );
 	}
 
 	public function test_package_lookups_and_recovery_delete_use_cast_as_binary(): void {
 		global $wpdb;
+
 		$this->install_fixture();
 		$storage    = $this->storage();
 		$wpdb->rows = array( $this->stored_row() );
 
-		self::assertTrue( $storage->has_management_record_for_test( 'example/example.php' ) );
+		self::assertTrue( $storage->has_management_record_for_test( self::DEFAULT_PACKAGE ) );
 		self::assertFalse( $storage->has_management_record_for_test( 'Example/Example.php' ) );
 
-		$snapshot = $storage->recovery_record( 'example/example.php' );
-		$storage->recover_unlink(
-			'example/example.php',
-			$snapshot['adoption_token'],
-			$snapshot['digest'],
-			static function (): void {}
-		)->require_success();
+		$snapshot = $storage->recovery_record( self::DEFAULT_PACKAGE );
+		$this->unlink_snapshot( $storage, $snapshot )->require_success();
 
-		$package_reads = array_values(
-			array_filter(
-				$wpdb->read_queries,
-				static fn ( string $sql ): bool => str_contains( $sql, "package = 'example/example.php' AND CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)" )
-			)
-		);
+		$binary_package = "package = 'example/example.php' AND CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)";
+		$package_reads  = array_values( array_filter( $wpdb->read_queries, static fn ( string $sql ): bool => str_contains( $sql, $binary_package ) ) );
 		self::assertNotEmpty( $package_reads );
-		$locked_reads = array_values(
-			array_filter(
-				$package_reads,
-				static fn ( string $sql ): bool => str_ends_with( $sql, ' FOR UPDATE' )
-			)
-		);
-		self::assertNotEmpty( $locked_reads );
-		$delete_queries = array_values(
-			array_filter(
-				$wpdb->queries,
-				static fn ( string $sql ): bool => str_starts_with( $sql, 'DELETE FROM ' )
-			)
-		);
+		self::assertNotEmpty( array_filter( $package_reads, static fn ( string $sql ): bool => str_ends_with( $sql, ' FOR UPDATE' ) ) );
+
+		$delete_queries = array_values( array_filter( $wpdb->queries, static fn ( string $sql ): bool => str_starts_with( $sql, 'DELETE FROM ' ) ) );
 		self::assertCount( 1, $delete_queries );
-		self::assertStringContainsString( "package = 'example/example.php' AND CAST(package AS BINARY) = CAST('example/example.php' AS BINARY)", $delete_queries[0] );
+		self::assertStringContainsString( $binary_package, $delete_queries[0] );
 		self::assertStringContainsString( "CAST(adoption_token AS BINARY) = CAST('" . $snapshot['adoption_token'] . "' AS BINARY)", $delete_queries[0] );
 		foreach ( array_merge( $wpdb->read_queries, $wpdb->queries ) as $sql ) {
 			self::assertStringNotContainsString( ' BINARY ', $sql );
 		}
 	}
 
-	public function test_post_write_verification_failures_require_recovery_for_every_mutation(): void {
+	#[TestWith( array( 'adopt', PackageStorageOperation::INSERT ), 'branch adopt' )]
+	#[TestWith( array( 'release_adopt', PackageStorageOperation::INSERT ), 'release adopt' )]
+	#[TestWith( array( 'edit', PackageStorageOperation::UPDATE ), 'edit' )]
+	#[TestWith( array( 'edit_zero_affected_rows', PackageStorageOperation::UPDATE ), 'edit with zero affected rows' )]
+	#[TestWith( array( 'recover_unlink', PackageStorageOperation::DELETE ), 'recovery delete' )]
+	public function test_post_write_verification_failures_require_recovery_for_every_mutation(
+		string $scenario,
+		PackageStorageOperation $expected_operation
+	): void {
 		global $wpdb;
 
 		$storage = $this->storage();
-		$package = $this->package();
+		if ( 'recover_unlink' === $scenario ) {
+			$wpdb->rows[] = $this->stored_row();
+			$this->install_fixture();
+			$snapshot = $storage->recovery_record( self::DEFAULT_PACKAGE );
+			$result   = $this->unlink_snapshot(
+				$storage,
+				$snapshot,
+				static function () use ( $wpdb ): void {
+					$wpdb->successful_reads_before_failure = 0;
+				}
+			);
+			$this->assert_ambiguous_write( $result, $expected_operation );
+			return;
+		}
 
 		$wpdb->successful_reads_before_failure = 2;
-		$insert_result                         = $storage->adopt_for_test( $package );
-		$this->assert_ambiguous_write( $insert_result, PackageStorageOperation::INSERT );
-
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb                                  = StorageTestWpdb::create();
-		$wpdb->successful_reads_before_failure = 2;
-		$release_insert_result                 = $storage->adopt_release_for_test(
-			$this->release_package(),
-			new ManagedReleaseConfiguration( 'example', 'example.php' )
-		);
-		$this->assert_ambiguous_write( $release_insert_result, PackageStorageOperation::INSERT );
-
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb                                  = StorageTestWpdb::create();
-		$wpdb->rows[]                          = $this->stored_row();
-		$wpdb->successful_reads_before_failure = 2;
-		$edit_result                           = $storage->edit_for_test( 'example/example.php', $this->edit_input() );
-		$this->assert_ambiguous_write( $edit_result, PackageStorageOperation::UPDATE );
-
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb                                  = StorageTestWpdb::create();
-		$wpdb->rows[]                          = $this->stored_row();
-		$wpdb->update_result                   = 0;
-		$wpdb->successful_reads_before_failure = 2;
-		$zero_edit_result                      = $storage->edit_for_test( 'example/example.php', $this->edit_input() );
-		$this->assert_ambiguous_write( $zero_edit_result, PackageStorageOperation::UPDATE );
-
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double.
-		$wpdb         = StorageTestWpdb::create();
-		$wpdb->rows[] = $this->stored_row();
-		$this->install_fixture();
-		$storage       = $this->storage();
-		$snapshot      = $storage->recovery_record( 'example/example.php' );
-		$delete_result = $storage->recover_unlink(
-			'example/example.php',
-			$snapshot['adoption_token'],
-			$snapshot['digest'],
-			static function () use ( $wpdb ): void {
-				$wpdb->successful_reads_before_failure = 0;
+		if ( 'edit' === $scenario || 'edit_zero_affected_rows' === $scenario ) {
+			$wpdb->rows[] = $this->stored_row();
+			if ( 'edit_zero_affected_rows' === $scenario ) {
+				$wpdb->update_result = 0;
 			}
-		);
-		$this->assert_ambiguous_write( $delete_result, PackageStorageOperation::DELETE );
+			$this->assert_ambiguous_write( $storage->edit_for_test( self::DEFAULT_PACKAGE, $this->edit_input() ), $expected_operation );
+			return;
+		}
 
-		// Zero affected rows is now rejected before readback, rather than an ambiguous idempotent raw delete.
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Reset the focused WordPress database test double.
-		$wpdb         = StorageTestWpdb::create();
-		$wpdb->rows[] = $this->stored_row();
-		$this->install_fixture();
-		$storage             = $this->storage();
-		$snapshot            = $storage->recovery_record( 'example/example.php' );
-		$wpdb->delete_result = 0;
-		$zero_delete_result  = $storage->recover_unlink( 'example/example.php', $snapshot['adoption_token'], $snapshot['digest'], static function (): void {} );
-		self::assertSame( PackageMutationStatus::FAILED, $zero_delete_result->get_status() );
-		self::assertFalse( $zero_delete_result->is_recovery_required() );
-		self::assertCount( 1, $wpdb->rows );
-		self::assertSame( 'ROLLBACK', end( $wpdb->queries ) );
+		$this->assert_ambiguous_write( $this->admit_for_path( $storage, $scenario ), $expected_operation );
 	}
 
 	public function test_missing_package_read_preserves_the_management_row(): void {
@@ -740,86 +624,87 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 	public function test_package_read_can_filter_release_sources_before_hydration(): void {
 		global $wpdb;
 
-		$branch             = $this->stored_row();
-		$release            = $this->stored_row();
-		$release['id']      = 2;
-		$release['package'] = 'release/release.php';
-		$release['source']  = PackageSource::RELEASE_ASSET->value;
-		$wpdb->rows         = array( $branch, $release );
+		$wpdb->rows = array(
+			$this->stored_row(),
+			$this->stored_row(
+				array(
+					'id'      => 2,
+					'package' => 'release/release.php',
+					'source'  => PackageSource::RELEASE_ASSET->value,
+				)
+			),
+		);
 
 		self::assertSame( array( 'release/release.php' ), array_keys( $this->storage()->all_for_test( PackageSource::RELEASE_ASSET ) ) );
 	}
 
-	public function test_confirmed_github_management_clears_a_true_hide_request_on_every_admission_path(): void {
+	#[DataProvider( 'admission_paths' )]
+	public function test_confirmed_github_management_clears_a_true_hide_request_on_every_admission_path( string $path ): void {
 		global $wpdb;
 
-		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
-			$wpdb->rows = array();
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- The wpdb double stores the byte-for-byte option document used by this persistence boundary.
-			$wpdb->general_settings_value = serialize(
-				array(
-					'hide_github'  => true,
-					'history_days' => 11,
-				)
-			);
-			$package                      = $this->package();
-			$result                       = match ( $path ) {
-				'adopt' => $this->storage()->adopt_for_test( $package ),
-				'release_adopt' => $this->storage()->adopt_release_for_test(
-					$this->release_package(),
-					new ManagedReleaseConfiguration( 'example', 'example.php' )
-				),
-			};
+		$wpdb->general_settings_value = $this->serialize_general_settings( self::HIDE_GITHUB_SETTINGS );
+		$result                       = $this->admit_for_path( $this->storage(), $path );
 
-			self::assertTrue( $result->is_successful(), $path );
-			self::assertSame(
-				array(
-					'hide_github'  => false,
-					'history_days' => 11,
-					'_revisions'   => array(
-						'hide_github'           => 1,
-						'self_update_discovery' => 0,
-						'numeric'               => 0,
-					),
-				),
-				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- The assertion decodes only this fixture-owned option document.
-				unserialize( (string) $wpdb->general_settings_value ),
-				$path
-			);
+		self::assertTrue( $result->is_successful(), $path );
+		self::assertSame( self::EXPECTED_CLEARED_GENERAL_SETTINGS, $this->unserialize_general_settings( $wpdb->general_settings_value ), $path );
+	}
+
+	/** @return array<string, array{string, ?string, ?string}> */
+	public static function presentation_transition_cases(): array {
+		$cases = array();
+		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
+			foreach ( array( 'automatic', 'onboarding', 'dashboard', null ) as $choice ) {
+				$cases[ $path . ':' . ( $choice ?? 'null' ) ] = array( $path, $choice, 'automatic' === $choice ? 'dashboard' : $choice );
+			}
+		}
+
+		return $cases;
+	}
+
+	#[DataProvider( 'presentation_transition_cases' )]
+	public function test_managed_admission_transitions_only_automatic_presentation_on_commit( string $path, ?string $choice, ?string $expected ): void {
+		global $wpdb;
+
+		$wpdb->presentation_value = $choice;
+		self::assertTrue( $this->admit_for_path( $this->storage(), $path )->is_successful(), $path );
+		self::assertSame( $expected, $wpdb->presentation_value, $path );
+	}
+
+	#[TestWith( array( 'commit_failure', false, 'automatic' ), 'failed commit leaves automatic presentation and skips cache eviction' )]
+	#[TestWith( array( 'query_failure', true, 'automatic' ), 'presentation query failure preserves committed admission' )]
+	#[TestWith( array( 'myisam', true, 'dashboard' ), 'MyISAM options table transitions automatic presentation' )]
+	#[TestWith( array( 'concurrent_change', true, 'onboarding' ), 'concurrent presentation edit wins over automatic transition' )]
+	public function test_managed_admission_presentation_transition_handles_failures_and_concurrency(
+		string $mode,
+		bool $expected_success,
+		string $expected_presentation
+	): void {
+		global $wpdb;
+
+		$wpdb->presentation_value = 'automatic';
+		if ( 'commit_failure' === $mode ) {
+			$wpdb->query_failure_contains = 'COMMIT';
+		} elseif ( 'query_failure' === $mode ) {
+			$wpdb->query_failure_contains = 'ran_booster_overview_presentation';
+		} elseif ( 'myisam' === $mode ) {
+			$wpdb->options_engine = 'MyISAM';
+		} elseif ( 'concurrent_change' === $mode ) {
+			$wpdb->presentation_concurrent_value = 'onboarding';
+		}
+
+		self::assertSame( $expected_success, $this->storage()->adopt_for_test( $this->package() )->is_successful() );
+		self::assertSame( $expected_presentation, $wpdb->presentation_value );
+		if ( 'commit_failure' === $mode ) {
+			self::assertNotContains( array( 'ran_booster_overview_presentation', 'options' ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 		}
 	}
 
-	public function test_managed_admission_transitions_only_automatic_presentation_on_commit(): void {
+	public function test_managed_admission_survives_throwing_presentation_update(): void {
 		global $wpdb;
-		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
-			foreach ( array( 'automatic', 'onboarding', 'dashboard', null ) as $choice ) {
-				$wpdb->rows               = array();
-				$wpdb->presentation_value = $choice;
-				$result                   = match ( $path ) {
-					'adopt' => $this->storage()->adopt_for_test( $this->package() ),
-					'release_adopt' => $this->storage()->adopt_release_for_test( $this->release_package(), new ManagedReleaseConfiguration( 'example', 'example.php' ) ),
-				};
-				self::assertTrue( $result->is_successful(), $path );
-				self::assertSame( 'automatic' === $choice ? 'dashboard' : $choice, $wpdb->presentation_value, $path );
-			}
-		}
-		$wpdb->rows                                   = array();
-		$wpdb->presentation_value                     = 'automatic';
-		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
-		$wpdb->query_failure_contains                 = 'COMMIT';
-		self::assertFalse( $this->storage()->adopt_for_test( $this->package() )->is_successful() );
-		self::assertSame( 'automatic', $wpdb->presentation_value );
-		self::assertNotContains( array( 'ran_booster_overview_presentation', 'options' ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
-		$wpdb->rows                   = array();
-		$wpdb->query_failure_contains = 'ran_booster_overview_presentation';
-		self::assertTrue( $this->storage()->adopt_for_test( $this->package() )->is_successful() );
-		self::assertSame( 'automatic', $wpdb->presentation_value );
-		$wpdb->query_failure_contains = null;
 
-		$previous_wpdb                     = $wpdb;
-		$presentation_throws               = 0;
-		$throwing_wpdb                     = StorageTestWpdb::create();
-		$throwing_wpdb->on_query           = static function ( string $query, \Closure $fallback ) use ( &$presentation_throws ): int|false {
+		$presentation_throws      = 0;
+		$wpdb->presentation_value = 'automatic';
+		$wpdb->on_query           = static function ( string $query, Closure $fallback ) use ( &$presentation_throws ): int|false {
 			if ( str_contains( $query, 'ran_booster_overview_presentation' ) ) {
 				++$presentation_throws;
 				throw new RuntimeException( 'Simulated presentation update failure.' );
@@ -827,94 +712,57 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 			return $fallback( $query );
 		};
-		$throwing_wpdb->presentation_value = 'automatic';
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace only the focused database double to verify catch-block token attachment.
-		$wpdb = $throwing_wpdb;
-		try {
-			$package_with_failed_pref = $this->package();
-			self::assertTrue( $this->storage()->adopt_for_test( $package_with_failed_pref )->is_successful() );
-			self::assertSame( 1, $presentation_throws );
-			self::assertSame( 'automatic', $throwing_wpdb->presentation_value );
-			self::assertIsString( \RAN\AdoptionIdentity::of( $package_with_failed_pref ) );
-		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the shared test database double after the throwing assertion.
-			$wpdb = $previous_wpdb;
-		}
-		$wpdb->rows           = array();
-		$wpdb->options_engine = 'MyISAM';
-		self::assertTrue( $this->storage()->adopt_for_test( $this->package() )->is_successful() );
-		self::assertSame( 'dashboard', $wpdb->presentation_value );
-		$wpdb->rows                          = array();
-		$wpdb->presentation_value            = 'automatic';
-		$wpdb->presentation_concurrent_value = 'onboarding';
-		self::assertTrue( $this->storage()->adopt_for_test( $this->package() )->is_successful() );
-		self::assertSame( 'onboarding', $wpdb->presentation_value );
+
+		$package = $this->package();
+		self::assertTrue( $this->storage()->adopt_for_test( $package )->is_successful() );
+		self::assertSame( 1, $presentation_throws );
+		self::assertSame( 'automatic', $wpdb->presentation_value );
+		self::assertIsString( AdoptionIdentity::of( $package ) );
 	}
 
-	public function test_confirmed_github_management_preserves_absent_and_false_preferences_without_seeding(): void {
-		global $wpdb;
-
-		foreach ( array(
-			null,
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- The fixture explicitly covers an existing serialized option document.
-			serialize(
-				array(
-					'hide_github'  => false,
-					'history_days' => 11,
-				)
+	/** @param ?array<string, mixed> $settings */
+	#[TestWith( array( null ), 'absent option' )]
+	#[TestWith(
+		array(
+			array(
+				'hide_github'  => false,
+				'history_days' => 11,
 			),
-		) as $saved ) {
-			$wpdb->rows                   = array();
-			$wpdb->general_settings_value = $saved;
-			$result                       = $this->storage()->adopt_for_test( $this->package() );
-
-			self::assertTrue( $result->is_successful() );
-			self::assertSame( $saved, $wpdb->general_settings_value );
-		}
-	}
-
-	public function test_failed_hide_preference_clear_does_not_roll_back_committed_github_management_record(): void {
+		),
+		'hide_github false'
+	)]
+	public function test_confirmed_github_management_preserves_absent_and_false_preferences_without_seeding( ?array $settings ): void {
 		global $wpdb;
 
-		foreach ( array( 'adopt', 'release_adopt' ) as $path ) {
-			$wpdb->rows = array();
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Fixture owns the exact serialized option precondition.
-			$wpdb->general_settings_value      = serialize( array( 'hide_github' => true ) );
-			$wpdb->fail_general_settings_write = true;
-			$result                            = match ( $path ) {
-				'adopt' => $this->storage()->adopt_for_test( $this->package() ),
-				'release_adopt' => $this->storage()->adopt_release_for_test(
-					$this->release_package(),
-					new ManagedReleaseConfiguration( 'example', 'example.php' )
-				),
-			};
+		$saved                        = null === $settings ? null : $this->serialize_general_settings( $settings );
+		$wpdb->general_settings_value = $saved;
 
-			self::assertTrue( $result->is_successful(), $path );
-			self::assertCount( 1, $wpdb->rows, $path );
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Verify the failed best-effort preference write left the option untouched without rolling back the committed row.
-			self::assertSame( serialize( array( 'hide_github' => true ) ), $wpdb->general_settings_value, $path );
-		}
-		$wpdb->fail_general_settings_write = false;
+		self::assertTrue( $this->storage()->adopt_for_test( $this->package() )->is_successful() );
+		self::assertSame( $saved, $wpdb->general_settings_value );
+	}
+
+	#[DataProvider( 'admission_paths' )]
+	public function test_failed_hide_preference_clear_does_not_roll_back_committed_github_management_record( string $path ): void {
+		global $wpdb;
+
+		$initial                           = $this->serialize_general_settings( array( 'hide_github' => true ) );
+		$wpdb->general_settings_value      = $initial;
+		$wpdb->fail_general_settings_write = true;
+
+		self::assertTrue( $this->admit_for_path( $this->storage(), $path )->is_successful(), $path );
+		self::assertCount( 1, $wpdb->rows, $path );
+		self::assertSame( $initial, $wpdb->general_settings_value, $path );
 	}
 
 	public function test_confirmed_github_management_evicts_repopulated_precommit_cache_only_after_commit(): void {
 		global $wpdb;
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Fixture owns the exact stored option value.
-		$wpdb->general_settings_value = serialize(
-			array(
-				'hide_github'  => true,
-				'history_days' => 11,
-			)
-		);
+		$wpdb->general_settings_value = $this->serialize_general_settings( self::HIDE_GITHUB_SETTINGS );
 		$precommit_deletes            = null;
 		$wpdb->before_commit          = static function () use ( &$precommit_deletes ): void {
 			$precommit_deletes                                    = $GLOBALS['ran_booster_attempt_cache_deletes'];
 			$GLOBALS['ran_booster_storage_test_persistent_cache'] = array(
-				'options:ran_booster_general_settings' => array(
-					'hide_github'  => true,
-					'history_days' => 11,
-				),
+				'options:ran_booster_general_settings' => self::HIDE_GITHUB_SETTINGS,
 				'options:alloptions'                   => array( 'ran_booster_general_settings' => array( 'hide_github' => true ) ),
 				'options:notoptions'                   => array( 'ran_booster_general_settings' => true ),
 			);
@@ -923,54 +771,96 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertTrue( $this->storage()->adopt_for_test( $this->package() )->is_successful() );
 		self::assertSame( array(), $precommit_deletes );
 		self::assertSame( array(), $GLOBALS['ran_booster_storage_test_persistent_cache'] );
-		self::assertSame(
-			array(
-				'hide_github'  => false,
-				'history_days' => 11,
-				'_revisions'   => array(
-					'hide_github'           => 1,
-					'self_update_discovery' => 0,
-					'numeric'               => 0,
-				),
-			),
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decodes only this fixture-owned stored option.
-			unserialize( (string) $wpdb->general_settings_value )
-		);
+		self::assertSame( self::EXPECTED_CLEARED_GENERAL_SETTINGS, $this->unserialize_general_settings( $wpdb->general_settings_value ) );
+	}
 
-		$GLOBALS['ran_booster_attempt_cache_deletes']         = array();
+	public function test_failed_commit_preserves_general_settings_cache_without_eviction(): void {
+		global $wpdb;
+
 		$GLOBALS['ran_booster_storage_test_persistent_cache'] = array( 'options:alloptions' => array( 'stale' => true ) );
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace only the focused database double for failed-COMMIT coverage.
-		$wpdb              = StorageTestWpdb::create();
-		$wpdb->fail_commit = true;
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Fixture owns the exact stored option value.
-		$wpdb->general_settings_value = serialize(
-			array(
-				'hide_github'  => true,
-				'history_days' => 11,
-			)
-		);
+		$wpdb->fail_commit                                    = true;
+		$wpdb->general_settings_value                         = $this->serialize_general_settings( self::HIDE_GITHUB_SETTINGS );
 
 		self::assertFalse( $this->storage()->adopt_for_test( $this->package() )->is_successful() );
 		self::assertSame( array(), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 		self::assertSame( array( 'options:alloptions' => array( 'stale' => true ) ), $GLOBALS['ran_booster_storage_test_persistent_cache'] );
 	}
 
+	private function assert_database_unsupported_blocks_all_operations( PersistenceFailureTestRepository $storage, string $failure_message ): void {
+		global $wpdb;
+
+		foreach ( array(
+			array( null, static fn () => $storage->all_for_test() ),
+			array( PackageStorageOperation::UPDATE, fn (): PackageMutationResult => $storage->edit_for_test( self::DEFAULT_PACKAGE, $this->edit_input() ) ),
+			array( PackageStorageOperation::INSERT, fn (): PackageMutationResult => $this->admit_for_path( $storage, 'adopt' ) ),
+			array( PackageStorageOperation::INSERT, fn (): PackageMutationResult => $this->admit_for_path( $storage, 'release_adopt' ) ),
+		) as $case ) {
+			[ $operation, $callback ] = $case;
+			$failure                  = self::assert_throws( PackageStorageFailure::class, $callback, $failure_message );
+			self::assertSame( 'ran_booster_storage_database_unsupported', $failure->get_diagnostic_id() );
+			if ( null !== $operation ) {
+				self::assertSame( $operation, $failure->get_operation() );
+			}
+		}
+
+		self::assertSame( array(), $wpdb->queries );
+		self::assertSame( array(), $wpdb->updates );
+		self::assertSame( array(), $wpdb->inserts );
+		self::assertSame( array(), $wpdb->deletes );
+	}
+
+	private function admit_for_path( PersistenceFailureTestRepository $storage, string $path ): PackageMutationResult {
+		return match ( $path ) {
+			'adopt'         => $storage->adopt_for_test( $this->package() ),
+			'release_adopt' => $storage->adopt_release_for_test( $this->release_package(), new ManagedReleaseConfiguration( 'example', 'example.php' ) ),
+			default         => throw new InvalidArgumentException( 'Unknown admission path: ' . $path ),
+		};
+	}
+
+	/** @param array{adoption_token: string, digest: string, ...} $snapshot */
+	private function unlink_snapshot( PersistenceFailureTestRepository $storage, array $snapshot, ?callable $guard = null ): PackageMutationResult {
+		return $storage->recover_unlink( self::DEFAULT_PACKAGE, $snapshot['adoption_token'], $snapshot['digest'], $guard ?? static function (): void {} );
+	}
+
+	private function ready_recovery_database(): Database {
+		return new class() extends Database {
+			public function require_ready(): void {
+			}
+
+			/** @return array{connection: \wpdb, table: string, prefix: string, database: string, handle: mixed, thread_id: string} */
+			public function require_recovery_ready( ?object $expected_connection = null ): array {
+				global $wpdb;
+				$connection = $expected_connection instanceof \wpdb ? $expected_connection : $wpdb;
+				return array(
+					'connection' => $connection,
+					'table'      => ran_booster_table_name(),
+					'prefix'     => $connection->prefix,
+					'database'   => $connection->database_name,
+					'handle'     => $connection->dbh,
+					'thread_id'  => '41',
+				);
+			}
+		};
+	}
+
+	/** @param array<string, mixed> $settings */
+	private function serialize_general_settings( array $settings ): string {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- The wpdb double stores the byte-for-byte option document used by this persistence boundary.
+		return serialize( $settings );
+	}
+
+	private function unserialize_general_settings( mixed $value ): mixed {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decodes only this fixture-owned option document.
+		return unserialize( (string) $value );
+	}
+
 	private function storage( bool $package_exists = true, ?Database $database = null ): PersistenceFailureTestRepository {
 		return new PersistenceFailureTestRepository( $package_exists, $database );
 	}
 
-	private function package( string $identifier = 'example/example.php' ): AbstractPackage {
-		$package    = new class( $identifier ) extends AbstractPackage {
-
-			public function __construct( private readonly string $identifier = '' ) {
-			}
-
-			public function get_identifier(): string {
-				return $this->identifier;
-			}
-		};
-		$repository = new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' );
-		$package->set_repository( $repository );
+	private function package( string $identifier = self::DEFAULT_PACKAGE ): AbstractPackage {
+		$package = PersistenceFailureTestRepository::make_package( $identifier );
+		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ) );
 		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$package->set_subdirectory( '' );
 
@@ -986,10 +876,8 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 	/** @return array<string, mixed> */
 	private function edit_input(): array {
-		$repository = new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' );
-
 		return array(
-			'repository'               => $repository,
+			'repository'               => new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ),
 			'branch'                   => 'main',
 			'deployment_policy'        => DeploymentPolicy::MANUAL->value,
 			'subdirectory'             => '',
@@ -997,7 +885,7 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 			'credential_id'            => '',
 			'expected_source'          => 'branch',
 			'expected_source_revision' => 1,
-			'expected_adoption_token'  => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
+			'expected_adoption_token'  => self::DEFAULT_ADOPTION_TOKEN,
 		);
 	}
 
@@ -1009,23 +897,29 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		self::assertStringContainsString( 'may have changed', $result->get_message() );
 	}
 
-	/** @return array<string, mixed> */
-	private function stored_row(): array {
-		return array(
-			'id'                     => 1,
-			'package'                => 'example/example.php',
-			'repository'             => 'owner/example',
-			'branch'                 => 'main',
-			'package_type'           => 1,
-			'provider'               => 'gh',
-			'provider_repository_id' => 'repository-id',
-			'adoption_token'         => 'gh:repository-id:12345678-1234-4234-8234-123456789abc',
-			'private'                => 0,
-			'deployment_policy'      => DeploymentPolicy::MANUAL->value,
-			'subdirectory'           => '',
-			'credential_id'          => '',
-			'source'                 => 'branch',
-			'source_revision'        => 1,
+	/**
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, mixed>
+	 */
+	private function stored_row( array $overrides = array() ): array {
+		return array_replace(
+			array(
+				'id'                     => 1,
+				'package'                => self::DEFAULT_PACKAGE,
+				'repository'             => 'owner/example',
+				'branch'                 => 'main',
+				'package_type'           => 1,
+				'provider'               => 'gh',
+				'provider_repository_id' => 'repository-id',
+				'adoption_token'         => self::DEFAULT_ADOPTION_TOKEN,
+				'private'                => 0,
+				'deployment_policy'      => DeploymentPolicy::MANUAL->value,
+				'subdirectory'           => '',
+				'credential_id'          => '',
+				'source'                 => 'branch',
+				'source_revision'        => 1,
+			),
+			$overrides
 		);
 	}
 }
@@ -1036,6 +930,18 @@ final class PersistenceFailureTestRepository extends AbstractPackageRepository {
 
 	public function __construct( private readonly bool $exists, ?Database $database ) {
 		parent::__construct( $database );
+	}
+
+	public static function make_package( string $identifier ): AbstractPackage {
+		return new class( $identifier ) extends AbstractPackage {
+
+			public function __construct( private readonly string $identifier = '' ) {
+			}
+
+			public function get_identifier(): string {
+				return $this->identifier;
+			}
+		};
 	}
 
 	/** @return array<string, Package> */
@@ -1070,15 +976,7 @@ final class PersistenceFailureTestRepository extends AbstractPackageRepository {
 	}
 
 	protected function package_from_installation( string $identifier ): Package {
-		return new class( $identifier ) extends AbstractPackage {
-
-			public function __construct( private readonly string $identifier = '' ) {
-			}
-
-			public function get_identifier(): string {
-				return $this->identifier;
-			}
-		};
+		return self::make_package( $identifier );
 	}
 
 	protected function not_found_exception(): Throwable {

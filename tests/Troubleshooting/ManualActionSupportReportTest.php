@@ -5,16 +5,17 @@ declare(strict_types=1);
 namespace RAN\Tests\Troubleshooting;
 
 use PHPUnit\Framework\TestCase;
-use RAN\Dashboard;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Tests\Support\BuildsStubDashboard;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
 
 final class ManualActionSupportReportTest extends TestCase {
+	use BuildsStubDashboard;
 
 	private string $directory;
 	private TemporaryDebugCapture $capture;
@@ -43,7 +44,7 @@ final class ManualActionSupportReportTest extends TestCase {
 
 	public function test_dashboard_failure_reaches_capture_and_report_without_exception_prose(): void {
 		$this->capture->start();
-		$dashboard = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dashboard = $this->dashboard();
 		$dashboard->add_failure_message(
 			new \WP_Error( 'ran_booster_manual_action_failed', 'The manual action failed.' ),
 			new \RuntimeException( 'sentinel-exception-message', 73 ),

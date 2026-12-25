@@ -11,7 +11,6 @@ use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\Theme;
-use ReflectionClass;
 
 final class PackageMagicReadTest extends TestCase {
 
@@ -27,12 +26,17 @@ final class PackageMagicReadTest extends TestCase {
 				'expected_source_revision'                 => '1',
 			);
 			foreach ( array( 'unlink-', 'unlink-delete-' ) as $action ) {
+				$operation = null;
+				$rejected  = false;
 				try {
 					$operation = \RAN\PackageOperation::from_input( $action . $type, $input );
-					self::assertTrue( $accepted );
-					self::assertSame( $identifier, $operation->identifier );
 				} catch ( \InvalidArgumentException ) {
-					self::assertFalse( $accepted );
+					$rejected = true;
+				}
+				self::assertSame( ! $accepted, $rejected );
+				if ( $accepted ) {
+					self::assertNotNull( $operation );
+					self::assertSame( $identifier, $operation->identifier );
 				}
 			}
 		}
@@ -46,8 +50,7 @@ final class PackageMagicReadTest extends TestCase {
 			}
 		);
 		try {
-			foreach ( array( Plugin::class, Theme::class ) as $class ) {
-				$package = ( new ReflectionClass( $class ) )->newInstanceWithoutConstructor();
+			foreach ( array( new Plugin(), new Theme() ) as $package ) {
 				self::assertNull( $package->get_branch() );
 				self::assertNull( $package->get_provider_code() );
 				self::assertNull( $package->get_provider_repository_id() );
@@ -61,14 +64,15 @@ final class PackageMagicReadTest extends TestCase {
 	}
 
 	public function test_unhydrated_required_repository_getter_retains_type_error(): void {
-		foreach ( array( Plugin::class, Theme::class ) as $class ) {
-			$package = ( new ReflectionClass( $class ) )->newInstanceWithoutConstructor();
+		foreach ( array( new Plugin(), new Theme() ) as $package ) {
+			$caught = null;
 			try {
 				$package->get_repository();
-				self::fail( 'A required repository must reject an unhydrated package.' );
 			} catch ( \TypeError $exception ) {
-				self::assertNotSame( '', $exception->getMessage() );
+				$caught = $exception;
 			}
+			self::assertInstanceOf( \TypeError::class, $caught, 'A required repository must reject an unhydrated package.' );
+			self::assertNotSame( '', $caught->getMessage() );
 		}
 	}
 
@@ -94,9 +98,9 @@ final class PackageMagicReadTest extends TestCase {
 	}
 
 	public function test_packages_expose_explicit_typed_getters_without_magic_dispatch(): void {
-		$reflection = new ReflectionClass( AbstractPackage::class );
-		self::assertFalse( $reflection->hasMethod( '__get' ) );
-		self::assertFalse( $reflection->hasMethod( '__toString' ) );
+		$methods = get_class_methods( AbstractPackage::class );
+		self::assertNotContains( '__get', $methods );
+		self::assertNotContains( '__toString', $methods );
 
 		$repository = new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'release', true, 'credential-one' );
 		$packages   = array(

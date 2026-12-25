@@ -9,14 +9,20 @@ require_once dirname( __DIR__ ) . '/Support/WPError.php';
 // Direct local filesystem operations inspect the bounded capture under test.
 
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\GeneralSettingsAdminService;
 use RAN\Dashboard;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\BuildsStubDashboard;
 use RuntimeException;
 use WP_Error;
 
 final class DashboardNoticeLoggingTest extends TestCase {
+	use BuildsStubDashboard;
 
 	private string $directory;
 	private TemporaryDebugCapture $capture;
@@ -35,7 +41,7 @@ final class DashboardNoticeLoggingTest extends TestCase {
 		$this->capture->start();
 		BoosterLogger::configure_capture( $this->capture );
 
-		$this->dashboard = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$this->dashboard = $this->dashboard();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -111,9 +117,10 @@ final class DashboardNoticeLoggingTest extends TestCase {
 	}
 
 	public function test_storage_attention_logs_only_stable_pathless_diagnostic_context(): void {
-		( new \RAN\Admin\GeneralSettingsAdminService(
-			$this->createStub( \RAN\Storage\PluginRepository::class ),
-			$this->createStub( \RAN\Storage\ThemeRepository::class )
+		$database = new Database();
+		( new GeneralSettingsAdminService(
+			new PluginRepository( $database ),
+			new ThemeRepository( $database )
 		) )->log_secrets_storage_diagnostic(
 			SecretsStorageProvisioningResult::storage_needs_attention(
 				'/private/path-canary/secrets.json',

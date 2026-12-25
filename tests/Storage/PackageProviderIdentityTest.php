@@ -12,7 +12,6 @@ namespace RAN\Tests\Storage;
 use ArrayObject;
 use Closure;
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AbstractPackage;
@@ -26,14 +25,16 @@ use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageMutationStatus;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Tests\RANBoosterTestCase;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\PackageStorageTestRepository;
 use RuntimeException;
-use Throwable;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
 /** Contracts for package provider identity, source-revision CAS, hydration, and recovery unlinking. */
 final class PackageProviderIdentityTest extends RANBoosterTestCase {
+
+	use AssertsExceptions;
 
 	private const string DEFAULT_PACKAGE = 'example/example.php';
 
@@ -1007,33 +1008,6 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		);
 		self::assertTrue( $failure->is_database_unsupported() );
 		self::assertFalse( $guard_called['called'], $guard_message );
-	}
-
-	/**
-	 * Assert that a callable throws the expected exception and return it for follow-up assertions.
-	 *
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $failure_message, ?string $expected_message = null ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, $failure_message );
-		if ( null !== $expected_message ) {
-			self::assertSame( $expected_message, $caught->getMessage(), $failure_message );
-		}
-
-		return $caught;
 	}
 
 	private function storage( int $type = 1 ): PackageStorageTestRepository {

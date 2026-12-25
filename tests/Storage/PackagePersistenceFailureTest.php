@@ -7,7 +7,6 @@ namespace RAN\Tests\Storage;
 use ArrayObject;
 use Closure;
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AbstractPackage;
@@ -27,6 +26,7 @@ use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RANBoosterTestCase;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RuntimeException;
 use Throwable;
@@ -37,6 +37,8 @@ require_once dirname( __DIR__ ) . '/WordPress/disposable-management-cleanup.php'
 
 /** Contracts for package storage failures, transactions, privacy validation, and post-commit option updates. */
 final class PackagePersistenceFailureTest extends RANBoosterTestCase {
+
+	use AssertsExceptions;
 
 	private const string DEFAULT_PACKAGE        = 'example/example.php';
 	private const string DEFAULT_ADOPTION_TOKEN = 'gh:repository-id:12345678-1234-4234-8234-123456789abc';
@@ -850,33 +852,6 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 	private function unserialize_general_settings( mixed $value ): mixed {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decodes only this fixture-owned option document.
 		return unserialize( (string) $value );
-	}
-
-	/**
-	 * Assert that a callable throws the expected exception and return it for follow-up assertions.
-	 *
-	 * @template T of Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $callback
-	 * @return T
-	 */
-	private static function assert_throws( string $expected_class, callable $callback, string $failure_message, ?string $expected_message = null ): Throwable {
-		$caught = null;
-		try {
-			$callback();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught, $failure_message );
-		if ( null !== $expected_message ) {
-			self::assertSame( $expected_message, $caught->getMessage(), $failure_message );
-		}
-
-		return $caught;
 	}
 
 	private function storage( bool $package_exists = true, ?Database $database = null ): PersistenceFailureTestRepository {

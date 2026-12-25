@@ -2820,6 +2820,15 @@ local unavailable message.
 Deactivating an add-on removes its contributions on the next request; every
 Core route and administration surface remains usable.
 
+When an add-on pauses itself on a version mismatch, its provider chapter and
+contributed documentation sections are not rendered. Core owns and reserves the
+`#ran-booster-fix-addon-paused` anchor on **Booster → Documentation**
+(`admin.php?page=ran-booster&tab=documentation#ran-booster-fix-addon-paused`)
+for paused-add-on recovery guidance, so add-on contributions cannot claim or
+override it. Add-on paused notices should link to this entry when Booster is
+active, and stand on their own when Booster is inactive (since the Documentation
+screen is unavailable).
+
 The WP Pusher Migrator contributes `ran-booster-wp-pusher-migration` through the
 general sections filter, in Reference. Other extensions must not claim this ID.
 Core no longer reserves or pre-indexes it: after accepting contributions, Core

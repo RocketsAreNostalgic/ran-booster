@@ -70,6 +70,7 @@ $reserved_documentation_ids = array_fill_keys(
 		'ran-booster-deployment-recovery',
 		'ran-booster-push-to-deploy',
 		'ran-booster-webhook-cleanup',
+		'ran-booster-fix-addon-paused',
 		'ran-booster-about',
 	),
 	true
@@ -138,6 +139,7 @@ foreach ( $provider_documentation as $provider_guide ) {
 
 $add_documentation_item( 'ran-booster-installing-and-managing-packages', __( 'Installing and managing packages', 'ran-booster' ) );
 $add_documentation_item( 'ran-booster-push-to-deploy', __( 'Push-to-Deploy', 'ran-booster' ) );
+$add_documentation_item( 'ran-booster-fix-addon-paused', __( 'When an add-on is paused', 'ran-booster' ) );
 $prepared_global_sections = $documentation_hooks->prepare_sections( 'ran_booster_documentation_sections_before_about', $documentation_url, $documentation_scope );
 $prepared_global_sections = array_values(
 	array_filter(
@@ -165,7 +167,7 @@ $add_documentation_item( 'ran-booster-about', __( 'About Booster', 'ran-booster'
 $chapters                          = array(
 	'core' => array(
 		'title'    => __( 'Booster Core concepts', 'ran-booster' ),
-		'items'    => array_values( array_filter( $documentation_index, static fn ( array $item ): bool => in_array( $item['id'], array( 'ran-booster-quick-start', 'ran-booster-requirements', 'ran-booster-portability-guidance', 'ran-booster-file-protection', 'ran-booster-credential-storage', 'ran-booster-installing-and-managing-packages', 'ran-booster-push-to-deploy' ), true ) ) ),
+		'items'    => array_values( array_filter( $documentation_index, static fn ( array $item ): bool => in_array( $item['id'], array( 'ran-booster-quick-start', 'ran-booster-requirements', 'ran-booster-portability-guidance', 'ran-booster-file-protection', 'ran-booster-credential-storage', 'ran-booster-installing-and-managing-packages', 'ran-booster-push-to-deploy', 'ran-booster-fix-addon-paused' ), true ) ) ),
 		'sections' => array(),
 	),
 );
@@ -838,6 +840,31 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 			</div>
 			</details>
 			</div></div></div>
+
+		<div class="ran-booster-card" data-ran-booster-card="documentation"><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">
+		<details id="ran-booster-fix-addon-paused" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
+			<summary><?php esc_html_e( 'When an add-on is paused', 'ran-booster' ); ?></summary>
+			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
+				<p><?php esc_html_e( 'When an add-on’s version does not match Booster’s, the add-on pauses itself and its own help chapter is hidden until both versions match again.', 'ran-booster' ); ?></p>
+				<ol>
+					<li>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: 1: WordPress Plugins screen name formatted as bold, 2: Booster Extensions screen name formatted as bold. */
+								esc_html__( 'Update the plugin the notice names, under %1$s or %2$s.', 'ran-booster' ),
+								'<strong>' . esc_html__( 'Plugins', 'ran-booster' ) . '</strong>',
+								'<strong>' . esc_html__( 'Booster → Extensions', 'ran-booster' ) . '</strong>'
+							)
+						);
+						?>
+					</li>
+					<li><?php esc_html_e( 'If the notice says Booster isn’t running, activate it.', 'ran-booster' ); ?></li>
+					<li><?php esc_html_e( 'If there is no update yet, wait — deleting Booster would delete your saved credentials and tokens too.', 'ran-booster' ); ?></li>
+				</ol>
+			</div>
+		</details>
+		</div></div></div>
 
 		</section>
 

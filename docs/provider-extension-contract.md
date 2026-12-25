@@ -555,6 +555,14 @@ filter and the general article filter described in the
 That is a one-level administration composition extension, not a new provider
 capability or a provider-admission change.
 
+When a provider or other add-on pauses itself on a Booster version mismatch, it
+does not register and its Documentation chapter or sections are not rendered.
+When Booster is active, the add-on's paused notice should link to Core's
+reserved `#ran-booster-fix-addon-paused` entry on **Booster → Documentation**
+(`admin.php?page=ran-booster&tab=documentation#ran-booster-fix-addon-paused`).
+When Booster is inactive, that screen does not exist, so the paused notice must
+stand on its own without linking to Booster's Documentation screen.
+
 Repository locators are provider-owned opaque strings. Booster preserves their
 accepted bytes, rejecting all-whitespace values, control characters and values
 longer than 512 bytes, but does not impose an `owner/repository` shape.

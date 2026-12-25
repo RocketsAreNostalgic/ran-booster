@@ -91,6 +91,7 @@ final class DocumentationViewTest extends TestCase {
 			'ran-booster-documentation-index-heading',
 			'ran-booster-webhook-cleanup',
 			'ran-booster-documentation-webhook-gh',
+			'ran-booster-fix-addon-paused',
 		);
 
 		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] = static function ( array $sections ) use ( $reserved_ids ): array {
@@ -176,6 +177,7 @@ final class DocumentationViewTest extends TestCase {
 				'ran-booster-documentation-provider-bb',
 				'ran-booster-documentation-webhook-gh',
 				'ran-booster-documentation-webhook-bb',
+				'ran-booster-fix-addon-paused',
 				'ran-booster-about',
 			) as $expected_id
 		) {
@@ -416,6 +418,35 @@ final class DocumentationViewTest extends TestCase {
 		self::assertLessThan( $positions[1], $positions[0] );
 		self::assertLessThan( $positions[2], $positions[1] );
 		self::assertLessThan( $positions[3], $positions[2] );
+	}
+
+	public function test_paused_addon_help_entry_renders_in_core_and_cannot_be_claimed_by_addons(): void {
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] = static function ( array $sections ): array {
+			$sections[] = array(
+				'id'      => 'ran-booster-fix-addon-paused',
+				'summary' => 'Add-on hijack paused entry',
+				'content' => '<p>Add-on hijack paused body.</p>',
+			);
+
+			return $sections;
+		};
+
+		$html  = $this->render_view( $this->provider_documentation() );
+		$xpath = $this->create_xpath( $html );
+
+		$this->extract_unique_ids( $xpath );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//nav//a[@href="#ran-booster-fix-addon-paused"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-documentation-chapter-core"]//details[@id="ran-booster-fix-addon-paused"])' ) );
+		self::assertSame(
+			'When an add-on is paused',
+			trim( (string) $xpath->evaluate( 'string(//details[@id="ran-booster-fix-addon-paused"]/summary)' ) )
+		);
+		$body = (string) $xpath->evaluate( 'string(//details[@id="ran-booster-fix-addon-paused"]/div)' );
+		self::assertStringContainsString( 'Update the plugin the notice names, under Plugins or Booster → Extensions.', $body );
+		self::assertStringContainsString( 'If the notice says Booster isn’t running, activate it.', $body );
+		self::assertStringContainsString( 'deleting Booster would delete your saved credentials and tokens too.', $body );
+		self::assertStringNotContainsString( 'Add-on hijack paused entry', $html );
+		self::assertStringNotContainsString( 'Add-on hijack paused body.', $html );
 	}
 
 	/**

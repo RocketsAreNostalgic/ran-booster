@@ -114,9 +114,11 @@ final class PackageBusyLabelContractTest extends TestCase {
 		// Exclude the nested danger-zone include so edit.php asserts only its own HTMX edit form.
 		yield 'edit' => array( 'edit', 1, false, '[not(ancestor::*[@id="ran-booster-danger-zone"])]' );
 		yield 'create' => array( 'create', 1, true, '' );
+		yield 'create managed' => array( 'create-managed', 1, true, '' );
 		yield 'bulk' => array( 'index', 1, false, '' );
 		yield 'recovery' => array( 'recovery', 1, true, '' );
 		yield 'danger zone' => array( 'danger-zone', 2, true, '' );
+		yield 'danger zone working copy' => array( 'danger-zone-working-copy', 1, true, '' );
 	}
 
 	#[DataProvider( 'view_provider' )]
@@ -157,9 +159,20 @@ final class PackageBusyLabelContractTest extends TestCase {
 			1.0,
 			$xpath->evaluate( 'count(//button[@data-ran-booster-install-submit="another" and contains(@data-ran-booster-busy-message, "Installing and preparing another.")])' )
 		);
+		// Both install buttons are enabled once a repository is found (before lookup, create.php renders them disabled while keeping busy labels).
 		self::assertSame(
 			0.0,
 			$xpath->evaluate( 'count(//button[@disabled and (@data-ran-booster-busy-label or @data-ran-booster-busy-message)])' )
+		);
+
+		$managed = $this->xpath( $this->render_view( 'create-managed' ) );
+		self::assertSame(
+			1.0,
+			$managed->evaluate( 'count(//button[@name="ran_booster[install_another]" and @data-ran-booster-busy-label and @data-ran-booster-busy-message])' )
+		);
+		self::assertSame(
+			0.0,
+			$managed->evaluate( 'count(//button[@disabled and (@data-ran-booster-busy-label or @data-ran-booster-busy-message)])' )
 		);
 
 		$release = $this->release_display_source();
@@ -194,14 +207,16 @@ final class PackageBusyLabelContractTest extends TestCase {
 			$package_source       = array();
 			$package_working_copy = false;
 			require dirname( __DIR__, 2 ) . '/views/packages/edit.php';
-		} elseif ( 'create' === $view ) {
-			$_POST['ran_booster']   = array(
+		} elseif ( 'create' === $view || 'create-managed' === $view ) {
+			$_POST['ran_booster'] = array(
 				'action'     => 'install-plugin',
 				'provider'   => 'gh',
 				'repository' => 'owner/example',
 			);
-			$explicit_provider      = false;
-			$open_repository_picker = false;
+
+			$explicit_provider          = false;
+			$open_repository_picker     = false;
+			$managed_package_identifier = 'create-managed' === $view ? $identifier_value : '';
 			require dirname( __DIR__, 2 ) . '/views/packages/create.php';
 		} elseif ( 'index' === $view ) {
 			require dirname( __DIR__, 2 ) . '/views/packages/index.php';
@@ -221,9 +236,9 @@ final class PackageBusyLabelContractTest extends TestCase {
 				'installed_digest' => str_repeat( 'c', 64 ),
 			);
 			require dirname( __DIR__, 2 ) . '/views/packages/recovery.php';
-		} elseif ( 'danger-zone' === $view ) {
+		} elseif ( 'danger-zone' === $view || 'danger-zone-working-copy' === $view ) {
 			$package_danger_open  = true;
-			$package_working_copy = false;
+			$package_working_copy = 'danger-zone-working-copy' === $view;
 			require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
 		} else {
 			ob_end_clean();

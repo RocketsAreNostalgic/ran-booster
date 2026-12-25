@@ -49,15 +49,12 @@ final class CodeHealthRatchetTest extends TestCase {
 	);
 
 	/**
-	 * Frozen baseline of tests/Admin/ PHP files reading views/ or assets/
-	 * source files via file_get_contents(), file(), readfile(), fopen(), or
-	 * SplFileObject (AST-scoped to exclude disposable fixture/non-UI readers).
-	 *
-	 * Honest floor (7 entries): 5 irreducible non-fenced whole-tree static
-	 * invariants / CSS-asset token contracts (AdminAssetContractTestCase,
-	 * ExternalLinkMarkerTest, HtmxRequestTimeoutContractTest, NonceFieldTest,
-	 * StatusToneVocabularyTest) with no finite rendered-view equivalent, plus
-	 * 2 ReleaseManagement suites fenced for #2045.
+	 * Remaining entries (7): ExternalLinkMarkerTest, HtmxRequestTimeoutContractTest,
+	 * NonceFieldTest, and StatusToneVocabularyTest each include a whole-tree check
+	 * that rendering single views can't replace. AdminAssetContractTestCase is the
+	 * shared reader for three AdminAsset*Test suites, which read named views and
+	 * stylesheets and could still be converted. The two ReleaseManagement suites
+	 * are fenced for #2045.
 	 */
 	private const ADMIN_UI_SOURCE_SCANNER_ALLOWLIST = array(
 		'tests/Admin/AdminAssetContractTestCase.php',

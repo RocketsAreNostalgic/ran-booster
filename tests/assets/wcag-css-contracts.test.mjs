@@ -406,11 +406,22 @@ test('invalid-field error border and static ValidityIndicator spacing cover Tran
 			`Expected invalid-field error border rule for state: ${state}`
 		);
 		const selector = match[1].trim().replace(/\s+/g, ' ');
+		const statePseudo = state === 'rest' ? '' : `:${state}`;
 		assert.ok(
 			selector.includes(
-				':is(input, select, textarea)[aria-invalid="true"]'
+				`:is(input, select, textarea)[aria-invalid="true"]${statePseudo}`
 			),
-			`Invalid-field ${state} border rule must target :is(input, select, textarea)[aria-invalid="true"]`
+			`Invalid-field ${state} border rule must target :is(input, select, textarea)[aria-invalid="true"]${statePseudo}`
+		);
+		assert.strictEqual(
+			selector.includes(':hover'),
+			state === 'hover',
+			`Invalid-field ${state} border rule must ${state === 'hover' ? 'include' : 'exclude'} :hover`
+		);
+		assert.strictEqual(
+			selector.includes(':focus'),
+			state === 'focus',
+			`Invalid-field ${state} border rule must ${state === 'focus' ? 'include' : 'exclude'} :focus`
 		);
 		assert.ok(
 			selector.includes(

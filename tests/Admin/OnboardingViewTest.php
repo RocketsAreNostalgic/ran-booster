@@ -403,6 +403,50 @@ final class OnboardingViewTest extends TestCase {
 		);
 	}
 
+	public function test_overview_renders_site_origin_mismatch_warning_only_when_active(): void {
+		foreach ( array( 'dashboard', 'onboarding' ) as $view ) {
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
+			$healthy                                  = $this->xpath(
+				$this->render_view(
+					null,
+					array(
+						'view'            => $view,
+						'plugins_url'     => '/p',
+						'themes_url'      => '/t',
+						'activity_url'    => '/a',
+						'storage_summary' => array(
+							'status'               => 'storage_healthy',
+							'message'              => 'Healthy.',
+							'url'                  => '/settings#ran-booster-storage',
+							'site_origin_mismatch' => false,
+						),
+					)
+				)
+			);
+			self::assertSame( 0.0, $healthy->evaluate( 'count(//*[@id="ran-booster-overview-storage-site-origin-warning"])' ), $view );
+
+			$mismatch_html = $this->render_view(
+				null,
+				array(
+					'view'            => $view,
+					'plugins_url'     => '/p',
+					'themes_url'      => '/t',
+					'activity_url'    => '/a',
+					'storage_summary' => array(
+						'status'               => 'storage_healthy',
+						'message'              => 'Healthy.',
+						'url'                  => '/settings#ran-booster-storage',
+						'site_origin_mismatch' => true,
+					),
+				)
+			);
+			$mismatch      = $this->xpath( $mismatch_html );
+			self::assertSame( 1.0, $mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning" and @data-ran-booster-storage-site-origin-warning="overview" and not(@role)])' ), $view );
+			self::assertSame( 1.0, $mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning"]//a[@href="/settings#ran-booster-storage"])' ), $view );
+			self::assertStringNotContainsString( 'confirm-storage-site-origin', $mismatch_html, $view );
+		}
+	}
+
 	/**
 	 * @param list<array{label: string, url: string}>|null $provider_links
 	 * @param array<string, mixed>                         $extra

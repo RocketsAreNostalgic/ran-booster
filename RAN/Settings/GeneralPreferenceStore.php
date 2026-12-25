@@ -514,6 +514,9 @@ final class GeneralPreferenceStore {
 
 	/** The home address without its scheme, leading www. or trailing slash, so HTTPS and www moves keep the setting. */
 	public static function site_address(): string {
+		if ( ! self::has_function( 'home_url' ) || ! self::has_function( 'wp_parse_url' ) ) {
+			return '';
+		}
 		$parts = wp_parse_url( home_url() );
 		if ( ! is_array( $parts ) || ! is_string( $parts['host'] ?? null ) || '' === $parts['host'] ) {
 			return '';

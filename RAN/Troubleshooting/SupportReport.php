@@ -33,7 +33,7 @@ final class SupportReport {
 	public const MAX_BYTES = 1048576;
 
 	/** Closed Core-owned Activity operation codes exported verbatim; all others project as 'Unknown'. */
-	private const array OPERATIONS = array( 'install', 'update', 'package.adopt', 'package.install', 'package.update', 'package.switch', 'package.switch_to_branch', 'package.unlink', 'package.delete', 'diagnostics.run', 'credential.validate', 'credential.delete', 'storage.provision', 'storage.adopt', 'storage.reset', 'blueprint.export', 'blueprint.apply', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
+	private const array OPERATIONS = array( 'install', 'update', 'package.adopt', 'package.install', 'package.update', 'package.switch', 'package.switch_to_branch', 'package.unlink', 'package.delete', 'diagnostics.run', 'credential.validate', 'credential.delete', 'storage.provision', 'storage.adopt', 'storage.reset', 'storage.confirm_origin', 'blueprint.export', 'blueprint.apply', 'addon.report', 'branch.check', 'release.check', 'workflow.assessment', 'webhook.upsert', 'webhook.check', 'webhook.remove', 'webhook.ping', 'deployment.manual', 'deployment.webhook', 'deployment.batch', 'webhook.push', 'webhook.delivery' );
 
 	/** Closed Core-owned Activity stage codes exported verbatim; all others project as 'Unknown'. */
 	private const array STAGES = array(
@@ -178,6 +178,8 @@ final class SupportReport {
 		'provisioner_unavailable',
 		'provisioning_failed',
 		'storage_recovery_failed',
+		'storage_site_origin_confirmed',
+		'site_origin_confirm_failed',
 	);
 
 	private const array WORKER_OUTCOMES = array( 'ready', 'unavailable', 'loopback_failed', 'cron_lock_stuck', 'cron_disabled', 'wakeup_overdue', 'wakeup_missing', 'cron_backlog' );

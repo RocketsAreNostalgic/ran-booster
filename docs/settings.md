@@ -229,6 +229,28 @@ key, authenticated decryption fails closed; if a full backup restores an earlier
 matching file-and-key pair, Booster cannot detect that rollback locally, which
 is why revoking retired tokens at the Git provider remains mandatory.
 
+### Site-address origin warning for shared storage
+
+Authenticated credential, webhook, and Blueprint writes record the site's
+normalized address (`GeneralPreferenceStore::site_address()`, ignoring `http` vs
+`https`, a leading `www.`, and a trailing slash) as an optional `site_origin`
+field inside the encrypted schema-v2 payload without changing the outer AEAD
+envelope. Legacy files without `site_origin` open quietly as unrecorded, and
+read-only checks (Overview, Settings, Site Health, and credential reads) never
+modify the file. Ordinary credential writes never overwrite an existing
+mismatched `site_origin`.
+
+When a different site address opens healthy storage with a recorded
+`site_origin`, one shared read-only check surfaces a warning in Overview,
+Settings → Secure credential storage (auto-opening the card and replacing the
+generic pre-deletion reminder), and a single direct WordPress Site Health
+recommendation, without blocking operations or exposing the other site's address
+in UI text, logs, or `SupportReport`. Resolve the warning either by giving a
+copied site its own storage folder before changing credentials or deleting
+Booster, or — after a real domain change — by confirming **This is the same
+site** in Settings → Secure credential storage, which updates `site_origin` to
+the current address and clears the warning.
+
 ### Crash temporary files and automatic storage directories
 
 Stale `.ran-booster-<24-hex>` temporary files left behind by crashed writes are

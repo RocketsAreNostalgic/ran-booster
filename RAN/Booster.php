@@ -116,6 +116,7 @@ class Booster {
 			add_action( 'admin_init', array( $this, 'register_plugin_action_links' ) );
 			add_action( 'admin_init', array( $this, 'register_theme_action_links' ) );
 			add_action( 'wp_dashboard_setup', array( $this, 'register_dashboard_widget' ) );
+			add_filter( 'site_status_tests', array( $this, 'register_site_health_tests' ) );
 			add_action( 'admin_init', $this->service_callback( 'RAN\Dispatcher', 'dispatch_post_requests' ) );
 			add_action(
 				'wp_ajax_' . \RAN\Admin\RepositoryPickerController::AJAX_ACTION,
@@ -742,6 +743,55 @@ class Booster {
 			. '.ran-booster-dash__footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin:0 -12px -12px;padding:8px 12px;background:#f6f7f7;border-top:1px solid #dbdbdb;font-size:12px;nav{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}a{text-decoration:none;&:hover,&:focus-visible{color:#0a4b78;text-decoration:underline}}.rbd-ver{font-variant-numeric:tabular-nums}}'
 			. '@media (forced-colors:active){.postbox-header>h2::before{background-color:CanvasText;forced-color-adjust:none}.ran-booster-dash__tiles .rbd-th svg{color:LinkText}.ran-booster-dash h3 svg,.ran-booster-dash__activity .rbd-ao svg{color:CanvasText}.ran-wp-ui-badge{border:1px solid CanvasText}.ran-booster-dash__alert,.ran-booster-dash__alert.is-error,.ran-booster-dash__activity li[data-ran-booster-activity-tone]:not([data-ran-booster-activity-tone="neutral"]){border-inline-start-color:Highlight}}'
 			. '}';
+	}
+
+	/**
+	 * Register Booster's single direct Site Health check only when credential storage belongs to another site address.
+	 *
+	 * Strictly read-only: inspects storage via the shared SecretsStorageProvisioner check and registers
+	 * nothing when storage matches, has no recorded site address, or is unavailable.
+	 *
+	 * @param mixed $tests WordPress Site Health test registry.
+	 * @return mixed
+	 */
+	public function register_site_health_tests( mixed $tests ): mixed {
+		$provisioner = $this->optional_service( \RAN\Secrets\SecretsStorageProvisioner::class );
+		if ( ! is_array( $tests ) || ! $provisioner instanceof \RAN\Secrets\SecretsStorageProvisioner || ! $provisioner->has_site_origin_mismatch() ) {
+			return $tests;
+		}
+		$tests['direct']                                    = is_array( $tests['direct'] ?? null ) ? $tests['direct'] : array();
+		$tests['direct']['ran_booster_storage_site_origin'] = array(
+			'label' => __( 'RAN Booster credential storage', 'ran-booster' ),
+			'test'  => array( $this, 'site_health_storage_site_origin_test' ),
+		);
+
+		return $tests;
+	}
+
+	/**
+	 * Run Booster's direct Site Health check for credential storage initialized by another site address.
+	 *
+	 * @return array{label: string, status: 'good'|'recommended', badge: array{label: string, color: string}, description: string, actions: string, test: string}
+	 */
+	public function site_health_storage_site_origin_test(): array {
+		$provisioner = $this->optional_service( \RAN\Secrets\SecretsStorageProvisioner::class );
+		$mismatch    = $provisioner instanceof \RAN\Secrets\SecretsStorageProvisioner && $provisioner->has_site_origin_mismatch();
+		$copy        = \RAN\Admin\SecretsStorageSetupPresenter::site_origin_warning_copy();
+		$actions     = $mismatch && current_user_can( 'manage_options' )
+			? '<p><a href="' . esc_url( \RAN\Admin\AdminRoutes::admin_url( 'admin.php?page=ran-booster-settings#ran-booster-storage' ) ) . '">' . esc_html__( 'Review secure credential storage', 'ran-booster' ) . '</a></p>'
+			: '';
+
+		return array(
+			'label'       => $mismatch ? __( 'RAN Booster credentials were set up by another site address', 'ran-booster' ) : __( 'RAN Booster credential storage matches this site address', 'ran-booster' ),
+			'status'      => $mismatch ? 'recommended' : 'good',
+			'badge'       => array(
+				'label' => __( 'Security', 'ran-booster' ),
+				'color' => 'blue',
+			),
+			'description' => '<p>' . esc_html( $mismatch ? $copy['title'] . ' ' . $copy['body'] : __( 'Credential storage is associated with this site address.', 'ran-booster' ) ) . '</p>',
+			'actions'     => $actions,
+			'test'        => 'ran_booster_storage_site_origin',
+		);
 	}
 
 	/**

@@ -380,15 +380,16 @@ final readonly class GeneralSettingsAdminService {
 	}
 
 	/**
-	 * @return array{status: string, reason_code: string, message: string, url: string, file_mods_disabled: bool}|null
+	 * @return array{status: string, reason_code: string, message: string, url: string, file_mods_disabled: bool, site_origin_mismatch: bool}|null
 	 */
 	public function storage_summary( ?SecretsStorageProvisioningResult $result, string $settings_url ): ?array {
 		return null === $result ? null : array(
-			'status'             => $result->status(),
-			'reason_code'        => $result->code(),
-			'message'            => $result->message(),
-			'url'                => $settings_url,
-			'file_mods_disabled' => PackageMutationGuard::file_mods_disabled(),
+			'status'               => $result->status(),
+			'reason_code'          => $result->code(),
+			'message'              => $result->message(),
+			'url'                  => $settings_url,
+			'file_mods_disabled'   => PackageMutationGuard::file_mods_disabled(),
+			'site_origin_mismatch' => $result->site_origin_mismatch(),
 		);
 	}
 

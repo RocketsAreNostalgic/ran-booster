@@ -714,7 +714,7 @@ class Dashboard {
 		return $this->secrets_storage_result;
 	}
 
-	/** @return array{status:string,reason_code:string,message:string,url:string,file_mods_disabled:bool}|null */
+	/** @return array{status:string,reason_code:string,message:string,url:string,file_mods_disabled:bool,site_origin_mismatch:bool}|null */
 	public function storage_summary(): ?array {
 		return $this->general_settings_service()->storage_summary(
 			$this->storage_status(),

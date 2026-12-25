@@ -52,6 +52,8 @@ final readonly class SecretsStorageSetupPresenter {
 	 *         open_basedir: string|null
 	 *     }|null,
 	 *     can_provision: bool,
+	 *     site_origin_mismatch: bool,
+	 *     can_confirm_site_origin: bool,
 	 *     file_mods_disabled: bool,
 	 *     file_mods_disabled_cause: string|null,
 	 *     action_url: string,
@@ -168,6 +170,8 @@ final readonly class SecretsStorageSetupPresenter {
 			'environment_context'      => $environment_context,
 
 			'can_provision'            => ! $file_mods_disabled && $include_sensitive_details && $result->can_provision_automatically(),
+			'site_origin_mismatch'     => $result->site_origin_mismatch(),
+			'can_confirm_site_origin'  => ! $file_mods_disabled && $include_sensitive_details && $result->site_origin_mismatch(),
 			'file_mods_disabled'       => $file_mods_disabled,
 			'file_mods_disabled_cause' => $file_mods_disabled_cause,
 
@@ -176,6 +180,18 @@ final readonly class SecretsStorageSetupPresenter {
 			'manual_preflight'         => $manual_preflight,
 			'directory_commands'       => $directory_commands,
 			'config_alternatives'      => $config_alternatives,
+		);
+	}
+
+	/**
+	 * Shared plain-English copy for the site-address mismatch warning across Overview, Settings, and Site Health.
+	 *
+	 * @return array{title: string, body: string}
+	 */
+	public static function site_origin_warning_copy(): array {
+		return array(
+			'title' => __( 'These credentials were set up by another site address.', 'ran-booster' ),
+			'body'  => __( 'If this site is a copy, give it its own storage folder before you change credentials or delete Booster. If you changed this site’s address, confirm that it’s the same site.', 'ran-booster' ),
 		);
 	}
 

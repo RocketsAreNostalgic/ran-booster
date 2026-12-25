@@ -233,6 +233,31 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		self::assertStringNotContainsString( 'canary-del', $warning_text );
 	}
 
+	public function test_site_origin_mismatch_auto_opens_card_renders_confirm_form_and_hides_generic_delete_reminder(): void {
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$mismatch = SecretsStorageProvisioningResult::storage_healthy( '/private/canary-origin/ran-booster-store.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, true );
+
+		$xpath = $this->xpath( $this->render_storage( $mismatch, null ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' ) );
+		$warning = $this->first_element( $xpath, '//div[@id="ran-booster-storage-site-origin-warning" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="warning" and @data-ran-booster-storage-site-origin-warning="settings"]' );
+		self::assertFalse( $warning->hasAttribute( 'role' ) );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-shared-path-warning="delete"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[input[@name="ran_booster[action]" and @value="confirm-storage-site-origin"] and input[@value="ran-booster-confirm-storage-site-origin"]]//button[@type="submit" and @aria-describedby="ran-booster-storage-site-origin-warning" and normalize-space(.)="This is the same site"])' ) );
+
+		// DISALLOW_FILE_MODS keeps the warning and disables confirmation with file-mods attribution.
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$disabled = $this->xpath( $this->render_storage( $mismatch, null ) );
+		self::assertSame( 1.0, $disabled->evaluate( 'count(//div[@id="ran-booster-storage-site-origin-warning"])' ) );
+		self::assertSame( 0.0, $disabled->evaluate( 'count(//form[input[@value="confirm-storage-site-origin"]])' ) );
+		self::assertSame( 1.0, $disabled->evaluate( 'count(//button[@disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="This is the same site"])' ) );
+
+		// Without activate_plugins (include_sensitive_details=false), keeps the warning and omits the POST form.
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
+		$limited = $this->xpath( $this->render_view_payload( ( new SecretsStorageSetupPresenter() )->build( $mismatch, self::ACTION_URL, (string) realpath( dirname( __DIR__, 2 ) ), false ) ) );
+		self::assertSame( 1.0, $limited->evaluate( 'count(//div[@id="ran-booster-storage-site-origin-warning"])' ) );
+		self::assertSame( 0.0, $limited->evaluate( 'count(//form[input[@value="confirm-storage-site-origin"]])' ) );
+	}
+
 	public function test_envelope_version_remains_v1_without_schema_migration(): void {
 		self::assertSame( 1, EncryptedSecretsEnvelopeCodec::VERSION );
 	}

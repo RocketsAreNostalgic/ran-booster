@@ -43,6 +43,8 @@ class SecretsStorageProvisioner {
 	/** @var array{code:string,message:string,component:string|null}|null */
 	private ?array $last_unsafe_candidate_failure = null;
 
+	private bool $last_site_origin_mismatch = false;
+
 	/** @var list<string> */
 	private const array WP_CONFIG_WRITE_CODES = array(
 		'wp_config_not_writable',
@@ -170,8 +172,10 @@ class SecretsStorageProvisioner {
 			}
 
 			try {
+				$this->last_site_origin_mismatch = false;
+
 				return $this->managed_storage_healthy()
-					? SecretsStorageProvisioningResult::storage_healthy( $configured, $source )
+					? SecretsStorageProvisioningResult::storage_healthy( $configured, $source, $this->last_site_origin_mismatch )
 					: SecretsStorageProvisioningResult::path_configured( $configured, $source );
 			} catch ( SecretsStorageUnavailable $failure ) {
 				$diagnostic = $this->managed_storage_diagnostic( $failure );
@@ -722,6 +726,35 @@ class SecretsStorageProvisioner {
 		);
 	}
 
+	/** Report whether healthy encrypted storage was initialized by a different normalized site address, without modifying files. */
+	public function has_site_origin_mismatch(): bool {
+		try {
+			return $this->status()->site_origin_mismatch();
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
+	/** Record the current normalized site address in existing healthy encrypted storage after explicit confirmation. */
+	public function confirm_site_origin(): SecretsStorageProvisioningResult {
+		$status  = $this->status();
+		$current = $status->candidate_path();
+		$source  = $status->path_source();
+		if ( SecretsStorageProvisioningResult::STORAGE_HEALTHY !== $status->status() || null === $current || null === $source ) {
+			return SecretsStorageProvisioningResult::manual_required( 'site_origin_confirm_unavailable', __( 'Credential storage is not ready to confirm for this site address.', 'ran-booster' ) );
+		}
+		try {
+			if ( $this->require_secrets()->confirm_site_origin() ) {
+				return SecretsStorageProvisioningResult::site_origin_confirmed( $current, $source );
+			}
+		// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Fall through to the fixed pathless failure result.
+		} catch ( Throwable ) {
+			// Fall through to the fixed pathless failure result.
+		}
+
+		return SecretsStorageProvisioningResult::storage_needs_attention( $current, $source, 'site_origin_confirm_failed', __( 'Booster could not update the recorded site address for this credential storage.', 'ran-booster' ) );
+	}
+
 	public function adopt_recovery( string $token ): SecretsStorageProvisioningResult {
 		$status  = $this->status();
 		$current = $status->candidate_path();
@@ -976,7 +1009,11 @@ class SecretsStorageProvisioner {
 	}
 
 	protected function managed_storage_healthy(): bool {
-		return null !== $this->secrets && $this->secrets->has_healthy_managed_storage();
+		$mismatch                        = false;
+		$healthy                         = null !== $this->secrets && $this->secrets->has_healthy_managed_storage( $mismatch );
+		$this->last_site_origin_mismatch = $healthy && $mismatch;
+
+		return $healthy;
 	}
 
 	/** Report whether a site encryption key already exists in the database without mutating storage. */

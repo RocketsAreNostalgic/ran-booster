@@ -24,7 +24,7 @@ use RuntimeException;
  * @internal Core secrets document collaborator owned by SecretsFile.
  * @phpstan-type StoredCredential array{label:string,kind:string,configuration:array<array-key,mixed>,secret:string,self_destruct?:true,destroy_on?:string,provider_destroy_on?:string,material_tag?:string}
  * @phpstan-type StoredWebhook array{label:string,scope:string,target:string,authority_id:string,revision:positive-int,origin:'manual'|'assisted',secret:string}
- * @phpstan-type SecretsDocument array{schema_version:2,credentials:array<string,array<string,StoredCredential>>,webhooks:array<string,array<string,StoredWebhook>>}
+ * @phpstan-type SecretsDocument array{schema_version:2,credentials:array<string,array<string,StoredCredential>>,webhooks:array<string,array<string,StoredWebhook>>,site_origin?:string}
  * @phpstan-type ConstantCredential array{id:'constant',provider:string,label:string,kind:string,configuration:array<array-key,mixed>,secret:string,source:'constant',immutable:true}
  * @phpstan-type FileCredential array{id:string,provider:string,label:string,kind:string,configuration:array<array-key,mixed>,secret:string,source:'file',immutable:false,self_destruct:bool,destroy_on:string|null}
  */
@@ -100,7 +100,7 @@ final class SecretsDocumentCodec {
 	 * @return SecretsDocument
 	 */
 	public function validate_document( #[\SensitiveParameter] array $raw ): array {
-		$allowed = array( 'schema_version', SecretsFile::CREDENTIALS, SecretsFile::WEBHOOKS );
+		$allowed = array( 'schema_version', SecretsFile::CREDENTIALS, SecretsFile::WEBHOOKS, SecretsFile::SITE_ORIGIN );
 		if ( array() !== array_diff( array_keys( $raw ), $allowed ) ) {
 			throw new RuntimeException( 'The Booster secrets file contains unsupported fields.' );
 		}
@@ -108,13 +108,15 @@ final class SecretsDocumentCodec {
 			throw new RuntimeException( 'The Booster secrets file uses an unsupported schema version.' );
 		}
 
-		$document = $this->validate_canonical_document(
-			array(
-				'schema_version'         => SecretsFile::SCHEMA_VERSION,
-				SecretsFile::CREDENTIALS => $raw[ SecretsFile::CREDENTIALS ] ?? array(),
-				SecretsFile::WEBHOOKS    => $raw[ SecretsFile::WEBHOOKS ] ?? array(),
-			)
+		$candidate = array(
+			'schema_version'         => SecretsFile::SCHEMA_VERSION,
+			SecretsFile::CREDENTIALS => $raw[ SecretsFile::CREDENTIALS ] ?? array(),
+			SecretsFile::WEBHOOKS    => $raw[ SecretsFile::WEBHOOKS ] ?? array(),
 		);
+		if ( array_key_exists( SecretsFile::SITE_ORIGIN, $raw ) ) {
+			$candidate[ SecretsFile::SITE_ORIGIN ] = $raw[ SecretsFile::SITE_ORIGIN ];
+		}
+		$document = $this->validate_canonical_document( $candidate );
 		if ( $document !== $raw ) {
 			throw new RuntimeException( 'The Booster secrets file is not in canonical form.' );
 		}
@@ -166,6 +168,13 @@ final class SecretsDocumentCodec {
 		}
 		ksort( $normalised[ SecretsFile::CREDENTIALS ], SORT_STRING );
 		ksort( $normalised[ SecretsFile::WEBHOOKS ], SORT_STRING );
+		if ( array_key_exists( SecretsFile::SITE_ORIGIN, $document ) ) {
+			$origin = $document[ SecretsFile::SITE_ORIGIN ];
+			if ( ! is_string( $origin ) || '' === $origin || trim( $origin ) !== $origin || strlen( $origin ) > 2048 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $origin ) ) {
+				throw new RuntimeException( 'The Booster secrets file contains an invalid site origin.' );
+			}
+			$normalised[ SecretsFile::SITE_ORIGIN ] = $origin;
+		}
 
 		return $normalised;
 	}

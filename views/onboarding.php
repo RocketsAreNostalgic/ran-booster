@@ -101,6 +101,24 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 	}
 };
 
+$overview_storage_site_origin_mismatch = is_array( $overview_storage_summary ) && ! empty( $overview_storage_summary['site_origin_mismatch'] );
+$render_storage_site_origin_warning    = static function () use ( $overview_storage_site_origin_mismatch, $can_manage_options, $overview_storage_url ): void {
+	if ( ! $overview_storage_site_origin_mismatch ) {
+		return;
+	}
+	$copy = \RAN\Admin\SecretsStorageSetupPresenter::site_origin_warning_copy();
+	\RAN\Admin\Component\AdminNotice::print(
+		'warning',
+		'<p>' . esc_html( $copy['body'] ) . '</p>',
+		array(
+			'id'         => 'ran-booster-overview-storage-site-origin-warning',
+			'title'      => $copy['title'],
+			'actions'    => $can_manage_options ? '<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="' . esc_url( $overview_storage_url ) . '">' . esc_html__( 'Review secure credential storage', 'ran-booster' ) . '</a>' : '',
+			'attributes' => array( 'data-ran-booster-storage-site-origin-warning' => 'overview' ),
+		)
+	);
+};
+
 ?>
 <section class="ran-booster-page-shell ran-booster-onboarding<?php echo 'onboarding' === $overview_view ? ' ran-booster-onboarding--setup' : ''; ?>" aria-labelledby="ran-booster-onboarding-heading">
 	<?php if ( 'dashboard' === $overview_view ) { ?>
@@ -123,6 +141,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 			<p class="ran-booster-page-heading__description ran-booster-identity-header__meta"><?php esc_html_e( 'Review recent activity, managed packages and your site’s configuration.', 'ran-booster' ); ?></p>
 		</header>
 		<?php $render_security_advisories(); ?>
+		<?php $render_storage_site_origin_warning(); ?>
 	<?php } ?>
 
 	<?php if ( 'onboarding' === $overview_view ) { ?>
@@ -174,6 +193,7 @@ $render_security_advisories   = static function () use ( $overview_security_advi
 			</div>
 		</section>
 		<?php $render_security_advisories(); ?>
+		<?php $render_storage_site_origin_warning(); ?>
 
 		<?php if ( ! empty( $onboarding_local_development_notice ) ) { ?>
 			<?php

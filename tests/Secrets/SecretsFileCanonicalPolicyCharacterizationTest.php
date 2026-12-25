@@ -119,6 +119,17 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		}
 	}
 
+	public function test_deleting_a_missing_credential_returns_false_without_rewriting_storage(): void {
+		$this->seed_representative_document();
+		$before = hash_file( 'sha256', $this->path );
+		$this->calls->reset();
+
+		self::assertFalse( $this->secrets->delete_credential( 'alpha', 'missing-credential' ) );
+		self::assertSame( $before, hash_file( 'sha256', $this->path ) );
+		self::assertTrue( $this->secrets->has_healthy_managed_storage() );
+		$this->assert_unlocked_policy_calls( array() );
+	}
+
 	#[DataProvider( 'replacement_failure_cases' )]
 	public function test_failed_mutation_preserves_existing_storage_or_removes_the_new_key( bool $existing ): void {
 		if ( $existing ) {

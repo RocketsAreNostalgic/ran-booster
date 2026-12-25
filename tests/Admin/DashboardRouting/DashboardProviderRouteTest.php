@@ -591,6 +591,12 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		self::assertSame( $expected_confirm, $replayed['data']['repository_confirm_result'] );
 		self::assertSame( 1, $provider->prepare_calls );
 		self::assertSame( 1, $provider->resolve_calls );
+
+		// A new request token under the same nonce asks the provider again.
+		$_GET = $this->branch_check_query( $package, '0000000000000003' );
+		$dashboard->get_plugins();
+		self::assertSame( 2, $provider->prepare_calls );
+		self::assertSame( 2, $provider->resolve_calls );
 	}
 
 	/** @return array<string, array{string, ?string, bool, ?string}> */

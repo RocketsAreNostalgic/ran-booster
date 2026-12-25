@@ -12,7 +12,8 @@ Do not recreate repository-local candidate markers, generic publisher state mach
 | --- | --- |
 | `Runtime archive` deterministic Core ZIP, checksum, dependency allowlist and archive verification | **Retained** unchanged as repository-owned product evidence. |
 | Core source quality (`composer check`, `pnpm check`) | **Retained**; Composer names are normalized to `lint:syntax`, `standards`, `standards:fix`, `analyze`, and `test` without changing analysis strictness. |
-| WordPress/MySQL/MariaDB compatibility, Plugin Check, installed runtime/localisation/generated-state proof | **Retained** and required through terminal `Quality`. |
+| WordPress/MySQL/MariaDB compatibility and installed runtime/localisation/generated-state proof | **Retained** and required through terminal `Quality`. |
+| Plugin Check on the built runtime ZIP | **Shared workflow** (`RocketsAreNostalgic/.github`, pinned by SHA at `distribution` level) and required through terminal `Quality`. |
 | Exact release-candidate ZIP install/readback | **Retained** as `Release candidate install readback`. |
 | Release Please version/changelog/release/tag/draft lifecycle | **Shared Profile B / Release Please**; no duplicate local version engine. |
 | Exact tested-asset promotion and immutable release readback | **Shared Profile B**, consuming `ran-profile-b-promotion.json` from the exact main Quality run. |

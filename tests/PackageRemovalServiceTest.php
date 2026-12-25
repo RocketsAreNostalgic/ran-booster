@@ -17,7 +17,6 @@ require_once __DIR__ . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 require_once __DIR__ . '/RepositoryProvider/SelectionContextDatabase.php';
 
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
@@ -31,13 +30,14 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, PackageStorageOperation, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
-use RAN\Tests\Support\{BranchActivityConnection, RepositorySourceGuardDatabase};
+use RAN\Tests\Support\{AssertsExceptions, BranchActivityConnection, RepositorySourceGuardDatabase};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\WordPress\{SwitchToReleasesCheckStore, WordPressUpdaterLock};
 use RuntimeException;
-use Throwable;
 
 final class PackageRemovalServiceTest extends TestCase {
+
+	use AssertsExceptions;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -158,7 +158,7 @@ final class PackageRemovalServiceTest extends TestCase {
 				}
 				$fixture = $this->fixture( attempts: 'missing' === $state ? null : $this->attempts( $database ), omit_attempts: 'missing' === $state );
 
-				$failure = $this->assert_throws(
+				$failure = self::assert_throws(
 					RuntimeException::class,
 					static fn (): mixed => $fixture->service->recovery_confirmation( $type, $identifier ),
 					'Unverified work state must prevent a removal confirmation.'
@@ -187,7 +187,7 @@ final class PackageRemovalServiceTest extends TestCase {
 				array( 'file' => 'example/example.txt' ),
 			) as $override
 		) {
-			$this->assert_throws(
+			self::assert_throws(
 				InvalidArgumentException::class,
 				fn (): PackageOperation => PackageOperation::from_input( 'unlink-plugin', array_merge( $this->input(), $override ) ),
 				'Expected an invalid removal request.'
@@ -241,7 +241,7 @@ final class PackageRemovalServiceTest extends TestCase {
 		$fixture->plugins->unlink_failure = true;
 		$this->record_verified_evidence( $evidence, 'plugin', $fixture->plugin );
 
-		$failure = $this->assert_throws(
+		$failure = self::assert_throws(
 			RuntimeException::class,
 			fn (): PackageRemovalResult => $fixture->service->execute( PackageOperation::from_input( 'unlink-plugin', $this->input() ) ),
 			'Failed unlink should preserve the invalidated branch evidence state.'
@@ -547,7 +547,7 @@ final class PackageRemovalServiceTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$fixture = $this->fixture();
 
-		$this->assert_throws(
+		self::assert_throws(
 			RuntimeException::class,
 			fn (): PackageRemovalResult => $fixture->service->execute( PackageOperation::from_input( 'unlink-delete-plugin', $this->input() ) ),
 			'Disabled file modifications must refuse destructive removal.'
@@ -786,7 +786,7 @@ final class PackageRemovalServiceTest extends TestCase {
 				// Thrown ordinary unlink vs failed recovery emit distinct closed Activity reasons.
 				$failing_fixture                          = $this->fixture( activity: $activity );
 				$failing_fixture->plugins->unlink_failure = true;
-				$this->assert_throws(
+				self::assert_throws(
 					RuntimeException::class,
 					fn (): PackageRemovalResult => $failing_fixture->service->execute( PackageOperation::from_input( 'unlink-plugin', $this->input() ) ),
 					'Expected unlink failure.'
@@ -824,27 +824,6 @@ final class PackageRemovalServiceTest extends TestCase {
 		);
 	}
 
-	/**
-	 * Asserts a callable throws the expected exception without swallowing PHPUnit AssertionFailedError.
-	 *
-	 * @template TException of Throwable
-	 * @param class-string<TException> $exception_class
-	 * @param callable(): mixed        $action
-	 * @return TException
-	 */
-	private function assert_throws( string $exception_class, callable $action, string $message ): Throwable {
-		try {
-			$action();
-		} catch ( AssertionFailedError $failure ) {
-			throw $failure;
-		} catch ( Throwable $failure ) {
-			self::assertInstanceOf( $exception_class, $failure, $message );
-			return $failure;
-		}
-
-		self::fail( $message );
-	}
-
 	/** @param array{adoption_token: string, digest: string, installed_digest: string} $confirmation */
 	private function recover_plugin( PackageRemovalService $service, array $confirmation ): void {
 		$service->recover( 'plugin', 'example/example.php', $confirmation['adoption_token'], $confirmation['digest'], $confirmation['installed_digest'] );
@@ -852,7 +831,7 @@ final class PackageRemovalServiceTest extends TestCase {
 
 	/** @param array{adoption_token: string, digest: string, installed_digest: string} $confirmation */
 	private function assert_recover_throws( PackageRemovalService $service, array $confirmation, string $message ): void {
-		$this->assert_throws(
+		self::assert_throws(
 			RuntimeException::class,
 			function () use ( $service, $confirmation ): void {
 				$this->recover_plugin( $service, $confirmation );

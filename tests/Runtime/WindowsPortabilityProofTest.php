@@ -24,7 +24,7 @@ use RAN\Secrets\{PosixFilesystemProbe, PosixLockedFile, SecretsFile, SecretsStor
 use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\{InMemorySiteKeyStore, SecretsFileTestFactory};
-use RAN\Tests\Support\TestReleaseArtifactCustody;
+use RAN\Tests\Support\{AssertsExceptions, TestReleaseArtifactCustody};
 use RAN\UpdaterSupport\V1\{ArchiveSafety, PackageDirectory, TemporaryArchive};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
@@ -34,6 +34,8 @@ use ZipArchive;
 
 /** Verifies Booster's five Windows portability contracts on native OS semantics. */
 final class WindowsPortabilityProofTest extends TestCase {
+
+	use AssertsExceptions;
 
 	private const string SEAL_PASSWORD = 'correct-horse-battery-staple-2121';
 	private const string PLUGIN_HEADER = "<?php\n/*\nPlugin Name: Example\nVersion: 1.2.3\n*/\n";
@@ -298,22 +300,6 @@ final class WindowsPortabilityProofTest extends TestCase {
 		}
 		self::assertTrue( $zip->close() );
 		return $path;
-	}
-
-	/**
-	 * @template TException of \Throwable
-	 * @param class-string<TException> $expected
-	 * @param callable(): mixed        $operation
-	 * @return TException
-	 */
-	private static function assert_throws( string $expected, callable $operation ): \Throwable {
-		try {
-			$operation();
-		} catch ( \Throwable $caught ) {
-			self::assertInstanceOf( $expected, $caught );
-			return $caught;
-		}
-		self::fail( 'Expected exception ' . $expected . ' was not thrown.' );
 	}
 
 	private static function assert_no_matches( string $pattern ): void {

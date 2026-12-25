@@ -15,7 +15,6 @@ use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
@@ -36,11 +35,11 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RuntimeException;
-use Throwable;
 
 /**
  * Verifies RepositoryPickerController request routing, credential enforcement, failure redaction, and HTMX rendering.
@@ -49,6 +48,7 @@ use Throwable;
  */
 final class RepositoryPickerControllerTest extends TestCase {
 
+	use AssertsExceptions;
 	use CapturesBoosterLog;
 
 	private InMemoryPublicRepositoryLookupProfileStore $public_lookup_profiles;
@@ -1032,10 +1032,10 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 		ob_start();
 		try {
-			$this->assert_throws(
-				static fn () => $controller->handle(),
+			self::assert_throws(
 				RuntimeException::class,
-				'ran_booster_test_wp_die'
+				static fn () => $controller->handle(),
+				expected_message: 'ran_booster_test_wp_die'
 			);
 		} finally {
 			$html = (string) ob_get_clean();
@@ -1341,26 +1341,6 @@ final class RepositoryPickerControllerTest extends TestCase {
 		);
 
 		return $controller->handle();
-	}
-
-	/**
-	 * @template TException of Throwable
-	 * @param callable(): mixed        $action
-	 * @param class-string<TException> $expected_class
-	 */
-	private function assert_throws( callable $action, string $expected_class, string $expected_message ): void {
-		$caught = null;
-		try {
-			$action();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			$caught = $failure;
-		}
-
-		self::assertInstanceOf( $expected_class, $caught );
-		self::assertSame( $expected_message, $caught->getMessage() );
 	}
 }
 

@@ -11,7 +11,6 @@ namespace RAN\Tests\Secrets;
 
 // Native temporary files exercise the authenticated encrypted-sidecar contract.
 
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -34,6 +33,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsRuntimeAvailability;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
 
@@ -44,6 +44,8 @@ use RuntimeException;
  * failed assertion cannot print them.
  */
 final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
+
+	use AssertsExceptions;
 
 	private string $directory;
 	private string $path;
@@ -1197,36 +1199,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$recorder = $calls ?? $this->calls;
 		self::assertSame( $expected_counts, $recorder->counts(), $message );
 		self::assertSame( 0, $recorder->events_under_lock(), $message );
-	}
-
-	/**
-	 * Assert that an operation throws the exact expected exception class (and optional exact message).
-	 *
-	 * @template TException of \Throwable
-	 * @param class-string<TException> $expected_class
-	 * @param callable(): mixed        $operation
-	 * @return TException
-	 */
-	private static function assert_throws(
-		string $expected_class,
-		callable $operation,
-		string $failure_message,
-		?string $expected_message = null
-	): \Throwable {
-		try {
-			$operation();
-		} catch ( \Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			if ( null !== $expected_message ) {
-				self::assertSame( $expected_message, $failure->getMessage() );
-			}
-
-			return $failure;
-		}
-
-		self::fail( $failure_message );
 	}
 
 	/** @param callable(): mixed $operation */

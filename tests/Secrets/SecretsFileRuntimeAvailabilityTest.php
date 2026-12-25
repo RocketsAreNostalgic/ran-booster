@@ -6,7 +6,6 @@ namespace RAN\Tests\Secrets;
 
 // Test-only inspection proves PHP exception arguments redact secret material.
 
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -26,11 +25,14 @@ use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
+use RAN\Tests\Support\AssertsExceptions;
 
 /**
  * Verifies runtime availability, retention, deletion, and CLI/cron store operations for SecretsFile.
  */
 final class SecretsFileRuntimeAvailabilityTest extends TestCase {
+
+	use AssertsExceptions;
 
 	/** @var list<string> */
 	private array $temp_dirs = array();
@@ -1261,36 +1263,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	}
 
 	/**
-	 * Assert that an action throws the expected throwable without swallowing PHPUnit failures.
-	 *
-	 * @template T of \Throwable
-	 * @param class-string<T>   $expected_class
-	 * @param callable(): mixed $action
-	 * @return T
-	 */
-	private static function assert_throws(
-		string $expected_class,
-		callable $action,
-		string $failure_message,
-		?string $expected_fragment = null
-	): \Throwable {
-		try {
-			$action();
-		} catch ( \Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-			if ( null !== $expected_fragment ) {
-				self::assertStringContainsString( $expected_fragment, $failure->getMessage() );
-			}
-
-			return $failure;
-		}
-
-		self::fail( $failure_message );
-	}
-
-	/**
 	 * Assert that an action throws SecretsStorageUnavailable with optional message and reason checks.
 	 *
 	 * @param callable(): mixed $action
@@ -1301,7 +1273,10 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		?string $expected_fragment = null,
 		?string $expected_reason = null
 	): SecretsStorageUnavailable {
-		$failure = self::assert_throws( SecretsStorageUnavailable::class, $action, $failure_message, $expected_fragment );
+		$failure = self::assert_throws( SecretsStorageUnavailable::class, $action, $failure_message );
+		if ( null !== $expected_fragment ) {
+			self::assertStringContainsString( $expected_fragment, $failure->getMessage() );
+		}
 		if ( null !== $expected_reason ) {
 			self::assertSame( $expected_reason, $failure->reason() );
 		}

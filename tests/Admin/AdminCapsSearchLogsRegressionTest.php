@@ -18,7 +18,6 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 
 use DomainException;
-use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityProgress;
@@ -77,6 +76,7 @@ use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\HtmxResponseCapture;
@@ -86,10 +86,10 @@ use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
-use Throwable;
 
 final class AdminCapsSearchLogsRegressionTest extends TestCase {
 
+	use AssertsExceptions;
 	use CapturesBoosterLog;
 
 	private const OWNER_SECRET_ID = 'wh_aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -245,11 +245,11 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 			},
 		);
 
-		self::assert_throws(
-			static fn () => HtmxResponseCapture::capture( static fn () => $dispatcher->dispatch_post_requests() ),
+		self::assert_throws_exact(
 			DomainException::class,
-			'Listener failure after committed save.',
-			'The throwing Activity listener exception must propagate rather than entering profile_failure().'
+			static fn () => HtmxResponseCapture::capture( static fn () => $dispatcher->dispatch_post_requests() ),
+			'The throwing Activity listener exception must propagate rather than entering profile_failure().',
+			'Listener failure after committed save.'
 		);
 		self::assertSame( 1, $saved_count );
 		self::assertSame( array( 'credential.valid' ), $heard );
@@ -277,11 +277,11 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		$_SERVER['HTTP_HX_REQUEST']          = 'true';
 		$_POST['ran_booster']['return_page'] = 'ran-booster-plugins-create';
 		$dispatcher_return                   = $this->activity_flush_dispatcher( null, $this->capturing_secrets_stub(), $providers );
-		self::assert_throws(
-			static fn () => $dispatcher_return->dispatch_post_requests(),
+		self::assert_throws_exact(
 			RuntimeException::class,
-			'terminated',
-			'complete_install_return() was expected to terminate.'
+			static fn () => $dispatcher_return->dispatch_post_requests(),
+			'complete_install_return() was expected to terminate.',
+			'terminated'
 		);
 		self::assertSame( array( 'credential.valid' ), $heard );
 	}
@@ -607,7 +607,8 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		$_POST['_wpnonce']         = 'valid';
 		ob_start();
 		try {
-			self::assert_throws(
+			self::assert_throws_exact(
+				RuntimeException::class,
 				static fn () => $profile_controller->manage_credential_validation(
 					array(
 						'provider' => 'gh',
@@ -615,9 +616,8 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 					),
 					true
 				),
-				RuntimeException::class,
-				'terminated',
-				'manage_credential_validation() was expected to terminate.'
+				'manage_credential_validation() was expected to terminate.',
+				'terminated'
 			);
 		} finally {
 			ob_end_clean();
@@ -928,26 +928,6 @@ final class AdminCapsSearchLogsRegressionTest extends TestCase {
 		foreach ( $needles as $needle ) {
 			self::assertStringNotContainsString( $needle, $haystack, $message );
 		}
-	}
-
-	/**
-	 * @param class-string<Throwable> $expected_class
-	 */
-	private static function assert_throws( callable $operation, string $expected_class, string $expected_message, string $failure_message ): void {
-		try {
-			$operation();
-		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
-				throw $failure;
-			}
-
-			self::assertSame( $expected_class, $failure::class );
-			self::assertSame( $expected_message, $failure->getMessage() );
-
-			return;
-		}
-
-		self::fail( $failure_message );
 	}
 
 	/**

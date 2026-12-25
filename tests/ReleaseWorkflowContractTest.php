@@ -6,6 +6,9 @@ namespace RAN\Tests;
 
 use PHPUnit\Framework\TestCase;
 
+/**
+ * Verifies the repository Quality and Release Please workflow contracts.
+ */
 final class ReleaseWorkflowContractTest extends TestCase {
 	public function test_release_workflow_is_thin_pinned_shared_profile_bcaller(): void {
 		$workflow = $this->workflow( 'release-please.yml' );
@@ -65,9 +68,27 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( 'run: pnpm check', $workflow );
 		self::assertStringContainsString( 'fromJSON(needs.runtime-archive.outputs.wordpress-matrix)', $workflow );
 		self::assertSame( 1, substr_count( $workflow, 'bash scripts/build-release.sh' ) );
-		// Plugin Check runs once, on WordPress 7.2 and PHP 8.3, outside the slower critical database jobs.
-		self::assertSame( 1, substr_count( $workflow, '"plugin_check":true' ) );
-		self::assertStringContainsString( '{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor","plugin_check":true}', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- JSON matrix key is lowercase.
+		// WordPress 7.2 / MySQL 8.0 floor remains in the database matrix without local Plugin Check matrix flags.
+		self::assertStringContainsString( '{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor"}', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- JSON matrix key is lowercase.
+		self::assertStringNotContainsString( '"plugin_check"', $workflow );
+		self::assertStringNotContainsString( 'matrix.plugin_check', $workflow );
+
+		// Plugin Check delegates to the pinned shared workflow on the runtime archive at distribution level.
+		self::assertSame( 1, preg_match( '/^  plugin-check:\n(?:(?!^  [a-z]).)*/ms', $workflow, $plugin_check_match ) );
+		$plugin_check = $plugin_check_match[0] ?? '';
+		self::assertStringContainsString( 'needs: runtime-archive', $plugin_check );
+		self::assertStringContainsString( "if: \${{ needs.runtime-archive.outputs.lane == 'full' }}", $plugin_check );
+		self::assertStringContainsString( "permissions:\n      contents: read\n", $plugin_check );
+		self::assertStringContainsString(
+			'uses: RocketsAreNostalgic/.github/.github/workflows/plugin-check.yml@cb58541db4036c5f7b8ebdffa9fe71a51f55d741',
+			$plugin_check
+		);
+		self::assertStringContainsString( 'artifact-name: ${{ needs.runtime-archive.outputs.artifact-name }}', $plugin_check );
+		self::assertStringContainsString( 'plugin-slug: ran-booster', $plugin_check );
+		self::assertStringContainsString( 'level: distribution', $plugin_check );
+		self::assertStringNotContainsString( 'wp plugin install plugin-check', $workflow );
+		self::assertStringNotContainsString( 'plugin-check/cli.php', $workflow );
+		self::assertStringNotContainsString( 'Upload Plugin Check results', $workflow );
 		// Repository, development analysis, Windows portability, candidate readback, WordPress and PHP ceiling each verify the archive's exact source SHA.
 		self::assertSame( 6, substr_count( $workflow, 'name: Verify exact source checkout' ) );
 	}
@@ -159,14 +180,17 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertStringContainsString( '- wordpress-release-candidate', $workflow );
 		self::assertStringContainsString( '- wordpress', $workflow ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- YAML job key is lowercase.
 		self::assertStringContainsString( '- php-ceiling', $workflow );
+		self::assertStringContainsString( '- plugin-check', $workflow );
 		self::assertStringContainsString( 'test "$WINDOWS_PORTABILITY_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$WORDPRESS_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$PHP_CEILING_RESULT" = success', $workflow );
+		self::assertStringContainsString( 'test "$PLUGIN_CHECK_RESULT" = success', $workflow );
 		self::assertStringContainsString( 'test "$RELEASE_CANDIDATE_RESULT" = success', $workflow );
 		self::assertStringContainsString( "name: Quality\n    if: \${{ !cancelled() }}", $workflow );
 		self::assertStringContainsString( 'DEVELOPMENT_ANALYSIS_RESULT: ${{ needs.development-analysis.result }}', $workflow );
 		self::assertStringContainsString( 'WINDOWS_PORTABILITY_RESULT: ${{ needs.windows-portability.result }}', $workflow );
 		self::assertStringContainsString( 'PHP_CEILING_RESULT: ${{ needs.php-ceiling.result }}', $workflow );
+		self::assertStringContainsString( 'PLUGIN_CHECK_RESULT: ${{ needs.plugin-check.result }}', $workflow );
 		self::assertStringContainsString(
 			'run: php vendor/bin/phpunit --configuration phpunit.xml --display-warnings --fail-on-warning --fail-on-notice --fail-on-deprecation --fail-on-skipped tests/Runtime/WindowsPortabilityProofTest.php',
 			$workflow
@@ -184,10 +208,10 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertIsString( $script );
 
 		$valid_lanes = array(
-			'full'              => array( 'success', 'success', 'success', 'success', 'skipped', 'success', 'success' ),
-			'release-candidate' => array( 'success', 'skipped', 'skipped', 'skipped', 'success', 'skipped', 'skipped' ),
+			'full'              => array( 'success', 'success', 'success', 'success', 'skipped', 'success', 'success', 'success' ),
+			'release-candidate' => array( 'success', 'skipped', 'skipped', 'skipped', 'success', 'skipped', 'skipped', 'skipped' ),
 		);
-		$keys        = array( 'RUNTIME_ARCHIVE_RESULT', 'REPOSITORY_QUALITY_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'WINDOWS_PORTABILITY_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT', 'PHP_CEILING_RESULT' );
+		$keys        = array( 'RUNTIME_ARCHIVE_RESULT', 'REPOSITORY_QUALITY_RESULT', 'DEVELOPMENT_ANALYSIS_RESULT', 'WINDOWS_PORTABILITY_RESULT', 'RELEASE_CANDIDATE_RESULT', 'WORDPRESS_RESULT', 'PHP_CEILING_RESULT', 'PLUGIN_CHECK_RESULT' );
 		$cases       = array();
 		foreach ( $valid_lanes as $lane => $valid_results ) {
 			$cases[] = array( $lane, $valid_results, true );

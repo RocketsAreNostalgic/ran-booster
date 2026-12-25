@@ -155,7 +155,7 @@ jobs:
             '{schema:"ran-profile-b-promotion",schema_version:1,repository:$repository,quality_commit:$quality_commit,source_commit:$source_commit,tag:$tag,assets:[{name:$archive_name,sha256:$archive_sha256},{name:$checksum_name,sha256:$checksum_sha256}]}' \
             > build/ran-profile-b-promotion.json
 
-          wordpress_matrix='{"include":[{"wordpress":"7.0","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"compatibility","plugin_check":false},{"wordpress":"7.2","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"critical","plugin_check":false},{"wordpress":"7.2","database":"MariaDB 10.11","database_image":"mariadb:10.11","suite":"critical","plugin_check":false},{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor","plugin_check":true}]}'
+          wordpress_matrix='{"include":[{"wordpress":"7.0","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"compatibility"},{"wordpress":"7.2","database":"MySQL 8.4","database_image":"mysql:8.4","suite":"critical"},{"wordpress":"7.2","database":"MariaDB 10.11","database_image":"mariadb:10.11","suite":"critical"},{"wordpress":"7.2","database":"MySQL 8.0 floor","database_image":"mysql:8.0","suite":"floor"}]}'
           {
             printf 'artifact-name=ran-booster-runtime-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             printf 'archive-sha256=%s\n' "$archive_sha256"
@@ -921,68 +921,6 @@ jobs:
                 wp eval '$active = array_flip( get_option( "active_plugins", array() ) ); if ( ! isset( $active["zz-ran-booster-fixture-provider/ran-booster-fixture-provider.php"], $active["ran-booster/ran-booster.php"] ) || $active["zz-ran-booster-fixture-provider/ran-booster-fixture-provider.php"] <= $active["ran-booster/ran-booster.php"] ) { throw new RuntimeException( "The fixture did not load after Booster." ); }' --path="$wordpress"
                 wp eval-file "$smoke" --path="$wordpress"
 
-          - name: Install Plugin Check 2.0.0
-            if: ${{ matrix.plugin_check }}
-            shell: bash
-            run: |
-                set -euo pipefail
-                wp plugin install plugin-check \
-                    --version=2.0.0 \
-                    --path=build/wordpress \
-                    --activate
-
-                test "$(wp plugin get plugin-check --field=version --path=build/wordpress)" = '2.0.0'
-                wp plugin is-active plugin-check --path=build/wordpress
-                wp plugin is-active ran-booster --path=build/wordpress
-
-          - name: Run Plugin Check
-            if: ${{ matrix.plugin_check }}
-            shell: bash
-            env:
-                RAN_WORDPRESS_VERSION: ${{ matrix.wordpress }}
-            run: |
-                set -euo pipefail
-
-                wordpress="$GITHUB_WORKSPACE/build/wordpress"
-                plugin_check_cli="$wordpress/wp-content/plugins/plugin-check/cli.php"
-                report="$RUNNER_TEMP/plugin-check-results-wp-${RAN_WORDPRESS_VERSION}.json"
-
-                test -f "$plugin_check_cli"
-
-                set +e
-                wp \
-                    --path="$wordpress" \
-                    --require="$plugin_check_cli" \
-                    --quiet \
-                    plugin check ran-booster \
-                    --categories=general,security,performance,accessibility \
-                    --format=strict-json \
-                    --fields=file,line,column,type,code,message,docs \
-                    > "$report"
-                command_status=$?
-                set -e
-
-                if (( command_status != 0 )); then
-                    cat "$report"
-                    exit "$command_status"
-                fi
-
-                if [[ ! -s "$report" ]]; then
-                    printf '[]\n' > "$report"
-                fi
-
-                jq -e 'type == "array"' "$report" > /dev/null
-                cat "$report"
-
-                errors="$(jq '[.[] | select(.type == "ERROR")] | length' "$report")"
-                warnings="$(jq '[.[] | select(.type == "WARNING")] | length' "$report")"
-
-                echo "Plugin Check reported ${errors} error(s) and ${warnings} warning(s)."
-
-                if (( errors > 0 )); then
-                    exit 1
-                fi
-
           - name: Prove installed HTTP recovery and portability adoption
             if: ${{ matrix.suite == 'critical' }}
             env:
@@ -1038,14 +976,6 @@ jobs:
                     "$PHP_BIN" "$WP_CLI_BIN" eval-file tests/WordPress/adoption-recovery-smoke.php \
                     --path="$RAN_BOOSTER_WORDPRESS_PATH"
                 bash tests/WordPress/portability-installed-smoke.sh
-
-          - name: Upload Plugin Check results
-            if: ${{ always() && matrix.plugin_check }}
-            uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-            with:
-                name: plugin-check-results-wp-${{ matrix.wordpress }}-${{ matrix.database }}
-                path: ${{ runner.temp }}/plugin-check-results-wp-${{ matrix.wordpress }}.json
-                if-no-files-found: ignore
 
   php-ceiling:
     name: WordPress 7.2 / MySQL 8.4 / PHP ${{ matrix.php }}${{ matrix.advisory && ' (advisory)' || '' }}
@@ -1268,6 +1198,17 @@ jobs:
       - name: Run Windows portability proof
         run: php vendor/bin/phpunit --configuration phpunit.xml --display-warnings --fail-on-warning --fail-on-notice --fail-on-deprecation --fail-on-skipped tests/Runtime/WindowsPortabilityProofTest.php
 
+  plugin-check:
+    needs: runtime-archive
+    if: ${{ needs.runtime-archive.outputs.lane == 'full' }}
+    permissions:
+      contents: read
+    uses: RocketsAreNostalgic/.github/.github/workflows/plugin-check.yml@cb58541db4036c5f7b8ebdffa9fe71a51f55d741
+    with:
+      artifact-name: ${{ needs.runtime-archive.outputs.artifact-name }}
+      plugin-slug: ran-booster
+      level: distribution
+
   quality:
     name: Quality
     if: ${{ !cancelled() }}
@@ -1279,6 +1220,7 @@ jobs:
       - wordpress-release-candidate
       - wordpress
       - php-ceiling
+      - plugin-check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1293,9 +1235,10 @@ jobs:
           RELEASE_CANDIDATE_RESULT: ${{ needs.wordpress-release-candidate.result }}
           WORDPRESS_RESULT: ${{ needs.wordpress.result }}
           PHP_CEILING_RESULT: ${{ needs.php-ceiling.result }}
+          PLUGIN_CHECK_RESULT: ${{ needs.plugin-check.result }}
         run: |
           set -euo pipefail
-          printf 'archive=%s repository=%s development=%s windows=%s candidate=%s wordpress=%s php_ceiling=%s lane=%s\n' "$RUNTIME_ARCHIVE_RESULT" "$REPOSITORY_QUALITY_RESULT" "$DEVELOPMENT_ANALYSIS_RESULT" "$WINDOWS_PORTABILITY_RESULT" "$RELEASE_CANDIDATE_RESULT" "$WORDPRESS_RESULT" "$PHP_CEILING_RESULT" "$LANE"
+          printf 'archive=%s repository=%s development=%s windows=%s candidate=%s wordpress=%s php_ceiling=%s plugin_check=%s lane=%s\n' "$RUNTIME_ARCHIVE_RESULT" "$REPOSITORY_QUALITY_RESULT" "$DEVELOPMENT_ANALYSIS_RESULT" "$WINDOWS_PORTABILITY_RESULT" "$RELEASE_CANDIDATE_RESULT" "$WORDPRESS_RESULT" "$PHP_CEILING_RESULT" "$PLUGIN_CHECK_RESULT" "$LANE"
           test "$RUNTIME_ARCHIVE_RESULT" = success
           if [[ "$LANE" == full ]]; then
             test "$REPOSITORY_QUALITY_RESULT" = success
@@ -1303,6 +1246,7 @@ jobs:
             test "$WINDOWS_PORTABILITY_RESULT" = success
             test "$WORDPRESS_RESULT" = success
             test "$PHP_CEILING_RESULT" = success
+            test "$PLUGIN_CHECK_RESULT" = success
             test "$RELEASE_CANDIDATE_RESULT" = skipped
           elif [[ "$LANE" == release-candidate ]]; then
             test "$REPOSITORY_QUALITY_RESULT" = skipped
@@ -1310,6 +1254,7 @@ jobs:
             test "$WINDOWS_PORTABILITY_RESULT" = skipped
             test "$WORDPRESS_RESULT" = skipped
             test "$PHP_CEILING_RESULT" = skipped
+            test "$PLUGIN_CHECK_RESULT" = skipped
             test "$RELEASE_CANDIDATE_RESULT" = success
           else
             echo "Unsupported quality lane: $LANE" >&2

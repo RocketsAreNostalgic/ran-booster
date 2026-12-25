@@ -1,6 +1,6 @@
 # CI architecture
 
-RAN Booster follows the organization-level quality policy while retaining a local Quality workflow because Core owns substantially stronger product evidence than a generic PHP package: deterministic runtime dependency projection, a verified installable ZIP, WordPress/MySQL/MariaDB execution, Plugin Check, localisation/generated-state proof, and exact installed-archive readback.
+RAN Booster follows the organization-level quality policy while retaining a local Quality workflow because Core owns substantially stronger product evidence than a generic PHP package: deterministic runtime dependency projection, a verified installable ZIP, WordPress/MySQL/MariaDB execution, localisation/generated-state proof, and exact installed-archive readback. Within `.github/workflows/quality.yml`, Plugin Check delegates to the pinned shared workflow in `RocketsAreNostalgic/.github` on the exact built runtime ZIP and is required to pass through terminal `Quality`.
 
 The common policy remains:
 - test the exact source revision;

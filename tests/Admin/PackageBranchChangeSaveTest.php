@@ -23,6 +23,7 @@ use RAN\Activity\ActivityStore;
 use RAN\Admin\{PackageAdminController, PackagePagePresenter, ProviderSettingsPresenter};
 use RAN\Deployment\{CredentialShapedRef, DeploymentAttemptRepository, DeploymentCheckFailure, DeploymentCoordinator, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState, DeploymentStorageFailure, PackageSourceGate};
 use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider};
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, PackageStorageOperation, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeNotFound, ThemeRepository};
@@ -381,27 +382,43 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			$_POST['ran_booster'] = $reinstall_input;
 
 			self::assertFalse( $saved_dashboard->post_package_operation( 'edit-plugin', $reinstall_input ) );
-			$saved_edit_html = (string) $saved_dashboard->get_plugins();
-			self::assertSame( '', $saved_dashboard->last_rendered_data['package_edit_projection']['submitted_action'] ?? null, 'A saved reinstall refusal clears form repopulation so the saved baseline is clean.' );
-			self::assertFalse( $saved_dashboard->last_rendered_data['package_edit_projection']['package_advanced_open'] ?? null );
+			$saved_edit_html  = (string) $saved_dashboard->get_plugins();
+			$saved_projection = $saved_dashboard->last_rendered_data['package_edit_projection'] ?? array();
+			self::assertIsArray( $saved_projection );
+			self::assertFalse( $saved_projection['provider_unavailable'] ?? null );
+			self::assertSame( '', $saved_projection['submitted_action'] ?? null, 'A saved reinstall refusal clears form repopulation so the saved baseline is clean.' );
+			self::assertFalse( $saved_projection['package_advanced_open'] ?? null );
+			self::assertSame( 'main', $saved_projection['branch_value'] ?? null );
+			self::assertSame( '', $saved_projection['subdirectory_value'] ?? null );
+			self::assertSame( DeploymentPolicy::MANUAL->value, $saved_projection['deployment_policy'] ?? null );
 			self::assertStringNotContainsString( 'data-ran-booster-attempted', $saved_edit_html );
 
-			// Contrast: a failed edit save (refused before saving) still keeps the attempted submission and data-ran-booster-attempted.
+			// Contrast: a failed edit save (refused before saving) still keeps the attempted submission values and data-ran-booster-attempted.
 			$failed_dashboard     = $this->dashboard( new BranchChangeSaveCoordinator(), $this->plugin(), providers: $providers );
 			$branch_change_input  = $this->edit_input(
 				'plugin',
 				array(
-					'action' => 'edit-plugin',
-					'branch' => 'develop',
+					'action'            => 'edit-plugin',
+					'branch'            => 'develop',
+					'subdirectory'      => 'packages/attempted',
+					'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
 				)
 			);
 			$_POST['ran_booster'] = $branch_change_input;
 
 			self::assertFalse( $failed_dashboard->post_package_operation( 'edit-plugin', $branch_change_input ) );
-			$failed_edit_html = (string) $failed_dashboard->get_plugins();
-			self::assertSame( 'edit-plugin', $failed_dashboard->last_rendered_data['package_edit_projection']['submitted_action'] ?? null );
-			self::assertTrue( $failed_dashboard->last_rendered_data['package_edit_projection']['package_advanced_open'] ?? null );
+			$failed_edit_html  = (string) $failed_dashboard->get_plugins();
+			$failed_projection = $failed_dashboard->last_rendered_data['package_edit_projection'] ?? array();
+			self::assertIsArray( $failed_projection );
+			self::assertFalse( $failed_projection['provider_unavailable'] ?? null );
+			self::assertSame( 'edit-plugin', $failed_projection['submitted_action'] ?? null );
+			self::assertTrue( $failed_projection['package_advanced_open'] ?? null );
+			self::assertSame( 'develop', $failed_projection['branch_value'] ?? null );
+			self::assertSame( 'packages/attempted', $failed_projection['subdirectory_value'] ?? null );
+			self::assertSame( DeploymentPolicy::AUTOMATIC->value, $failed_projection['deployment_policy'] ?? null );
 			self::assertStringContainsString( 'data-ran-booster-attempted', $failed_edit_html );
+			self::assertStringContainsString( 'value="develop"', $failed_edit_html );
+			self::assertStringContainsString( 'value="packages/attempted"', $failed_edit_html );
 		} finally {
 			$_POST = $previous_post;
 			$_GET  = $previous_get;
@@ -1358,13 +1375,12 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		?Plugin $plugin = null,
 		?Theme $theme = null,
 		?BranchChangeSavePluginRepository $plugins = null,
-		?BranchChangeSaveThemeRepository $themes = null,
 		?WordPressUpdaterLock $lock = null,
 		?ActivityStore $activity_store = null,
 		?ProviderRegistry $providers = null
 	): BranchChangeSaveDashboard {
 		$plugins ??= new BranchChangeSavePluginRepository( $plugin ?? $this->plugin() );
-		$themes  ??= new BranchChangeSaveThemeRepository( $theme ?? $this->theme() );
+		$themes    = new BranchChangeSaveThemeRepository( $theme ?? $this->theme() );
 		$service   = $this->service( $plugins, $themes, $coordinator, $lock );
 		$secrets   = new SecretsFile( null, array() );
 		$registry  = $providers ?? new ProviderRegistry( array() );
@@ -1649,7 +1665,14 @@ final class BranchChangeSaveProvider implements RepositoryProvider {
 	}
 
 	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
+		return new ProviderMetadata(
+			ProviderCode::parse( 'gh' ),
+			'GitHub',
+			'https://github.com/',
+			'Owner',
+			admin: new ProviderAdminMetadata( array(), array() ),
+			archive_api_version: 2
+		);
 	}
 
 	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {

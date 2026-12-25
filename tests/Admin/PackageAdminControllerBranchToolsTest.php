@@ -232,21 +232,6 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 	}
 
-	private function recording_dashboard(): RecordingBranchToolsDashboard {
-		$database = new Database();
-		$secrets  = new SecretsFile( null, array() );
-		$registry = new ProviderRegistry( array() );
-
-		return new RecordingBranchToolsDashboard(
-			$database,
-			new PluginRepository( $database ),
-			new Booster(),
-			new ThemeRepository( $database ),
-			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
-			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
-		);
-	}
-
 	private function render_branch_field_view( string $branch, bool $list_branches ): string {
 		$branch_value             = $branch;
 		$saved_branch_value       = 'main';
@@ -297,23 +282,20 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertSame( $expected_reason, $result['data']['reason'], $label );
 	}
 
-	private static function assert_last_wp_error_code( RecordingBranchToolsDashboard $dashboard, string $expected_code ): void {
-		$last_msg = end( $dashboard->recorded_messages );
-		self::assertInstanceOf( \WP_Error::class, $last_msg );
-		self::assertSame( $expected_code, $last_msg->get_error_code() );
-	}
-
 	/**
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
 	private static function edit_branch_request( int $revision, array $overrides = array() ): array {
-		return array(
-			'context'                  => 'edit',
-			'package_type'             => 'plugin',
-			'file'                     => 'example/example.php',
-			'expected_source_revision' => (string) $revision,
-		) + $overrides;
+		return array_merge(
+			array(
+				'context'                  => 'edit',
+				'package_type'             => 'plugin',
+				'file'                     => 'example/example.php',
+				'expected_source_revision' => (string) $revision,
+			),
+			$overrides
+		);
 	}
 
 	public function test_list_branches_requires_capability_credential_authority_and_provider_support(): void {
@@ -540,7 +522,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 		$stored        = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::AUTOMATIC, subdirectory: 'packages/a', revision: 5 );
 		$controller    = $this->controller_for( $this->make_lister_provider(), $stored );
-		$dashboard     = $this->recording_dashboard();
+		$dashboard     = new RecordingBranchToolsDashboard();
 		$confirm_nonce = wp_create_nonce(
 			PackageAdminController::branch_switch_confirm_nonce_action( 'plugin', 'example/example.php', 5, 'repo-101', 'develop', 'packages/a', self::DEFAULT_COMMIT )
 		);
@@ -669,10 +651,10 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 		// No-JS inline confirm_branch_switch_submit routes through the central verifier:
 		// without consent checkbox, manage() fails closed with HTTP 400 and ran_booster_branch_switch_not_confirmed.
-		$recording = $this->recording_dashboard();
+		$confirm_dashboard = $this->dashboard();
 		self::assertFalse(
 			$controller->manage(
-				$recording,
+				$confirm_dashboard,
 				'edit-plugin',
 				array(
 					'file'                         => 'example/example.php',
@@ -687,8 +669,9 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			)
 		);
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
-		self::assertCount( 0, $recording->posted );
-		self::assert_last_wp_error_code( $recording, 'ran_booster_branch_switch_not_confirmed' );
+		self::assertCount( 1, $confirm_dashboard->messages );
+		self::assertSame( 'error', $confirm_dashboard->messages[0]['type'] );
+		self::assertSame( 'ran_booster_branch_switch_not_confirmed', $confirm_dashboard->messages[0]['code'] );
 		$blocked = PackageAdminController::take_branch_field_result( 'edit:plugin' );
 		self::assertIsArray( $blocked );
 		self::assertSame( 'switch_confirm', $blocked['mode'] );
@@ -713,7 +696,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assertArrayNotHasKey( 'confirm_nonce', $preflight['data'] );
 
 		// Server-side Edit submit also refuses Archive API v1 before deploying or offering consent.
-		$dashboard = $this->recording_dashboard();
+		$dashboard = $this->dashboard();
 		self::assertFalse(
 			$controller->manage(
 				$dashboard,
@@ -730,8 +713,9 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			)
 		);
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
-		self::assertCount( 0, $dashboard->posted );
-		self::assert_last_wp_error_code( $dashboard, 'ran_booster_branch_switch_provider_unavailable' );
+		self::assertCount( 1, $dashboard->messages );
+		self::assertSame( 'error', $dashboard->messages[0]['type'] );
+		self::assertSame( 'ran_booster_branch_switch_provider_unavailable', $dashboard->messages[0]['code'] );
 	}
 
 	public function test_manage_edit_enforces_signed_commit_bound_confirmation_for_normal_save_and_refuses_moved_head(): void {
@@ -754,7 +738,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			),
 			$stored
 		);
-		$dashboard  = $this->recording_dashboard();
+		$dashboard  = new RecordingBranchToolsDashboard();
 
 		// 1. Ordinary Save button POST with changed branch and no consent fails closed and deploys nothing.
 		$base_input = array(
@@ -794,7 +778,9 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			)
 		);
 		self::assertCount( 0, $dashboard->posted );
-		self::assert_last_wp_error_code( $dashboard, 'ran_booster_branch_switch_commit_moved' );
+		$last_error = end( $dashboard->recorded_messages );
+		self::assertInstanceOf( \WP_Error::class, $last_error );
+		self::assertSame( 'ran_booster_branch_switch_commit_moved', $last_error->get_error_code() );
 		$refreshed = PackageAdminController::take_branch_field_result( 'edit:plugin' );
 		self::assertIsArray( $refreshed );
 		self::assertSame( $commit_b, $refreshed['data']['commit'] );
@@ -1197,6 +1183,21 @@ final class RecordingBranchToolsDashboard extends Dashboard {
 
 	/** @var list<mixed> */
 	public array $recorded_messages = array();
+
+	public function __construct() {
+		$database = new Database();
+		$secrets  = new SecretsFile( null, array() );
+		$registry = new ProviderRegistry( array() );
+
+		parent::__construct(
+			$database,
+			new PluginRepository( $database ),
+			new Booster(),
+			new ThemeRepository( $database ),
+			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
+		);
+	}
 
 	/** @param array<string, mixed> $request */
 	public function post_package_operation( string $action, array $request ): string {

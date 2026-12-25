@@ -9,10 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMElement;
 use DOMNodeList;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\ButtonClasses;
@@ -89,16 +87,14 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 	public function test_provider_settings_omits_profile_id_from_routine_display(): void {
 		$profile_canary                     = '<img src=x onerror=alert(1)>';
 		$provider                           = $this->provider(
-			extra: array(
-				'credential_kinds' => array(
-					array_merge(
-						self::TOKEN_KIND,
-						array(
-							'code'         => 'fixture',
-							'label'        => 'Fixture credential',
-							'secret_label' => 'Secret',
-						)
-					),
+			credential_kinds: array(
+				array_merge(
+					self::TOKEN_KIND,
+					array(
+						'code'         => 'fixture',
+						'label'        => 'Fixture credential',
+						'secret_label' => 'Secret',
+					)
 				),
 			)
 		);
@@ -106,7 +102,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 		$html = $this->render_provider(
 			$provider,
-			array(
+			input: array(
 				'credential_profiles' => array(
 					array(
 						'id'            => $profile_canary,
@@ -129,8 +125,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		$secret_canary = 'ghp_secret_canary_never_render_9876543210';
 		$credential_id = 'cred_a1b2c3d4e5f6g7h8i9j0k1l2';
 		$html          = $this->render_provider(
-			$this->provider( token_kind: true ),
-			array(
+			$this->provider( credential_kinds: array( self::TOKEN_KIND ) ),
+			input: array(
 				'credential_profiles' => array(
 					self::credential_profile( $credential_id, 'Deploy PAT', array( 'secret' => $secret_canary ) ),
 					self::credential_profile( 'cred_<script>alert(1)</script>', 'Escaped "Label"', array( 'secret' => $secret_canary ) ),
@@ -151,7 +147,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 	}
 
 	public function test_provider_settings_omits_unsupported_credential_and_webhook_controls(): void {
-		$html = $this->render_provider( $this->provider(), array( 'secrets_path' => '/safe/path' ) );
+		$html = $this->render_provider( $this->provider(), input: array( 'secrets_path' => '/safe/path' ) );
 
 		self::assert_contains_all( $html, array( 'ran-booster-provider__header', 'Repository access, integrations and connected packages.' ) );
 		self::assert_omits_all( $html, array( '>Repository provider</p>', 'Manage repository access, integrations and the packages connected to this site.', 'id="ran-booster-access-tokens-heading"', '>Add credential</button>', 'data-credential-modal="access"', 'id="ran-booster-webhook-secrets-heading"', '>Add webhook secret</button>', 'data-credential-modal="webhook"', 'ran-booster-secrets-location' ) );
@@ -163,7 +159,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		$provider['capabilities']['webhooks'] = $webhooks;
 		$provider['webhook_scopes']           = $include_scopes ? $this->webhook_scopes() : array();
 
-		$html = $this->render_provider( $provider, array( 'secrets_path' => '/safe/path' ) );
+		$html = $this->render_provider( $provider, input: array( 'secrets_path' => '/safe/path' ) );
 
 		self::assert_omits_all( $html, array( 'id="ran-booster-webhook-secrets-heading"', 'data-credential-modal="webhook"' ) );
 	}
@@ -183,7 +179,6 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		);
 		$provider          = $this->provider(
 			'gh',
-			token_kind: true,
 			webhooks: true,
 			extra: array(
 				'webhook_setup' => array(
@@ -192,7 +187,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 					'documentation_url'          => 'https://provider.example/webhooks',
 					'delivery_documentation_url' => 'https://provider.example/deliveries',
 				),
-			)
+			),
+			credential_kinds: array( self::TOKEN_KIND )
 		);
 		$input             = array(
 			'managed_webhook_repositories' => array(
@@ -233,17 +229,16 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 				),
 			),
 			'secrets_path'                 => $secrets_path,
-			'provider_task'                => 'repositories',
 		);
 
-		$view_data = $this->project_provider_view( $provider, $input );
-		$html      = $this->render_view( 'provider.php', $view_data );
+		$view_data = $this->project_provider_view( $provider, 'repositories', $input );
+		$html      = $this->render_view_data( $view_data );
 
 		self::assertStringContainsString( 'ran-booster-page-shell ran-booster-provider', $html );
 		foreach ( array( 'gh', 'bb', 'other' ) as $code ) {
 			$view_data['provider']['code'] = $code;
 			$view_data['provider_task']    = 'repositories';
-			$rendered                      = $this->render_view( 'provider.php', $view_data );
+			$rendered                      = $this->render_view_data( $view_data );
 			foreach ( array( 'ran-booster-access-tokens-heading', 'ran-booster-repository-integrations-heading' ) as $heading ) {
 				self::assertSame( 1, preg_match( '/<section[^>]*data-ran-booster-card="provider"[^>]*aria-labelledby="' . $heading . '"/', $rendered ) );
 			}
@@ -251,12 +246,12 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			self::assertStringContainsString( 'id="ran-booster-provider-task-panel"', $rendered );
 
 			$view_data['provider_task'] = 'push-to-deploy';
-			$push_rendered              = $this->render_view( 'provider.php', $view_data );
+			$push_rendered              = $this->render_view_data( $view_data );
 			foreach ( array( 'ran-booster-access-tokens-heading', 'ran-booster-repository-integrations-heading', 'ran-booster-webhook-secrets-heading' ) as $heading ) {
 				self::assertSame( 1, preg_match( '/<section[^>]*data-ran-booster-card="provider"[^>]*aria-labelledby="' . $heading . '"/', $push_rendered ) );
 			}
 		}
-		$push_html = $this->render_view( 'provider.php', $view_data );
+		$push_html = $this->render_view_data( $view_data );
 
 		self::assert_contains_all( $html, array( 'Repository access', 'Saved credentials are used for repository access.', '>Add credential</a>', 'data-credential-modal="access"', 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', '<strong>No credential saved</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Not set up</span>', 'panel=repositories', 'panel=push-to-deploy' ) );
 		self::assert_contains_all( $html, array( 'owner/example', 'class="ran-booster-repository-list" role="list"', 'data-ran-booster-provider-repository', '<label class="screen-reader-text" for="ran-booster-provider-repository-search">Filter managed repositories</label>', 'placeholder="Filter managed repositories…" data-ran-booster-provider-repository-filter', 'class="ran-booster-repository-record__summary"', 'class="ran-booster-repository-record__identity"', 'class="ran-booster-repository-record__overview"', 'class="ran-booster-repository-record__actions"', 'Plugin · Branch · 1 package', 'target="_blank" rel="noopener noreferrer"', '(opens in a new tab)', 'No secret', 'ran-booster-repository-record__management-detail--warning">No secret</span>', 'Manage repository' ) );
@@ -272,28 +267,28 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertSame( 2, substr_count( $push_html, 'ran-booster-status-summary--pending' ) );
 
 		$provider['code'] = 'other';
-		$setup_html       = $this->render_provider( $provider, array_merge( $input, array( 'provider_task' => 'push-to-deploy' ) ) );
+		$setup_html       = $this->render_provider( $provider, 'push-to-deploy', $input );
 		self::assert_contains_all( $setup_html, array( 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.', 'Use a unique generated secret for each repository.', 'Git provider request ID in Booster Activity' ) );
 		self::assert_omits_all( $setup_html, array( 'Webhook signatures authorize deployment', 'Keep this URL reachable: do not cache, challenge or transform its requests.' ) );
 		self::assertStringContainsString( 'tab=documentation#ran-booster-push-to-deploy', html_entity_decode( $setup_html ) );
 
-		$repository_html = $this->render_provider( $provider, array_merge( $input, array( 'requested_repository_id' => 'repo-42' ) ) );
+		$repository_html = $this->render_provider( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => 'repo-42' ) ) );
 		self::assert_contains_all( $repository_html, array( 'Packages (0)', 'Repository summary' ) );
 		self::assert_omits_all( $repository_html, array( 'Back to repositories', 'Management history', 'data-ran-booster-provider-repository-filter', "\n\t\t\tManage webhook" ) );
 		self::assertStringNotContainsString( '#ran-booster-branch-readiness', html_entity_decode( $repository_html ) );
 		self::assertSame( 0, substr_count( $repository_html, 'data-ran-booster-provider-repository' ) );
 
 		$input['repository_view'] = 'branch';
-		$repository_branch_html   = $this->render_provider( $provider, array_merge( $input, array( 'requested_repository_id' => 'repo-42' ) ) );
+		$repository_branch_html   = $this->render_provider( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => 'repo-42' ) ) );
 		self::assertStringContainsString( '>Push-to-Deploy</h3>', $repository_branch_html );
 
-		$stale_repository_html = $this->render_provider( $provider, array_merge( $input, array( 'requested_repository_id' => 'stale-repository' ) ) );
+		$stale_repository_html = $this->render_provider( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => 'stale-repository' ) ) );
 		self::assertStringContainsString( 'That managed repository is no longer available.', $stale_repository_html );
 		self::assertSame( 0, substr_count( $stale_repository_html, 'data-ran-booster-provider-repository' ) );
 
 		$GLOBALS['ran_booster_admin_view_filters'] = array();
-		$without_add_on_view_data                  = $this->project_provider_view( $provider, array_merge( $input, array( 'requested_repository_id' => '' ) ) );
-		$without_add_on_html                       = $this->render_view( 'provider.php', $without_add_on_view_data );
+		$without_add_on_view_data                  = $this->project_provider_view( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => '' ) ) );
+		$without_add_on_html                       = $this->render_view_data( $without_add_on_view_data );
 		self::assertStringContainsString( 'Manage repository', $without_add_on_html );
 		self::assert_omits_all( $without_add_on_html, array( 'Manage webhook', 'disabled aria-disabled="true"', 'assisted_repository=', 'ran-booster-repository-record__details', 'Plugin settings' ) );
 
@@ -301,19 +296,19 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		$without_add_on_view_data['has_webhook_settings']             = false;
 		$without_add_on_view_data['repository_integration_available'] = false;
 		$without_add_on_view_data['public_lookup_profile']            = null;
-		self::assertStringNotContainsString( 'data-ran-booster-card="provider"', $this->render_view( 'provider.php', $without_add_on_view_data ) );
+		self::assertStringNotContainsString( 'data-ran-booster-card="provider"', $this->render_view_data( $without_add_on_view_data ) );
 	}
 
 	#[DataProvider( 'credential_result_notice_case_provider' )]
 	public function test_credential_result_notice_keeps_the_permanent_status_label_outside_its_message( ?string $error, ?string $message ): void {
-		$html    = $this->render_view(
-			'provider-credential-health.php',
+		$html    = $this->render_view_data(
 			array(
 				'credential_health_id'          => 'fixture',
 				'credential_health_label'       => 'Retained status label',
 				'credential_validation_error'   => $error,
 				'credential_validation_message' => $message,
-			)
+			),
+			'provider-credential-health.php'
 		);
 		$xpath   = $this->xpath( $html );
 		$regions = $xpath->query( '//*[@data-ran-booster-admin-mutation-error]' );
@@ -348,10 +343,10 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 	public function test_provider_settings_shows_only_pathless_recovery_guidance_when_storage_is_unavailable(): void {
 		$html = $this->render_provider(
-			$this->provider( token_kind: true, webhooks: true ),
+			$this->provider( webhooks: true, credential_kinds: array( self::TOKEN_KIND ) ),
+			'push-to-deploy',
 			array(
 				'secrets_storage_unavailable'  => true,
-				'provider_task'                => 'push-to-deploy',
 				'webhook_assistance_readiness' => array(
 					'site'         => array(
 						'status'       => 'blocked',
@@ -372,20 +367,18 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		$html = $this->render_provider(
 			$this->provider(
 				credentials: true,
-				extra: array(
-					'credential_kinds' => array(
-						array_merge(
-							self::TOKEN_KIND,
-							array(
-								'code'        => 'classic',
-								'label'       => 'Classic PAT',
-								'short_label' => 'Classic',
-							)
-						),
+				credential_kinds: array(
+					array_merge(
+						self::TOKEN_KIND,
+						array(
+							'code'        => 'classic',
+							'label'       => 'Classic PAT',
+							'short_label' => 'Classic',
+						)
 					),
 				)
 			),
-			array(
+			input: array(
 				'credential_profiles'         => array(
 					self::credential_profile(
 						'constant',
@@ -409,8 +402,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 	public function test_provider_settings_shows_one_public_lookup_dropdown_without_aprofile_checkbox(): void {
 		$html = $this->render_provider(
-			$this->provider( token_kind: true ),
-			array(
+			$this->provider( credential_kinds: array( self::TOKEN_KIND ) ),
+			input: array(
 				'credential_profiles'   => array(
 					self::credential_profile( 'public_lookup', 'Public lookup', array( 'public_lookup_default' => true ) ),
 				),
@@ -431,8 +424,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 	public function test_provider_settings_shows_astale_public_lookup_preference(): void {
 		$html = $this->render_provider(
-			$this->provider( token_kind: true ),
-			array(
+			$this->provider( credential_kinds: array( self::TOKEN_KIND ) ),
+			input: array(
 				'public_lookup_profile' => array(
 					'configured_id' => 'missing_profile',
 					'stale'         => true,
@@ -455,12 +448,12 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			'public_lookup_profile_error' => null,
 		);
 
-		$html = $this->render_view( 'provider-public-lookup-profile.php', $locals );
+		$html = $this->render_view_data( $locals, 'provider-public-lookup-profile.php' );
 		self::assert_contains_all( $html, array( 'id="ran-booster-public-lookup-profile-region"', '>Anonymous</option>', 'hidden' ) );
 
 		foreach ( array( 'gh', 'bb', 'other' ) as $code ) {
 			$locals['provider']['code'] = $code;
-			$rendered                   = $this->render_view( 'provider-public-lookup-profile.php', $locals );
+			$rendered                   = $this->render_view_data( $locals, 'provider-public-lookup-profile.php' );
 			self::assertSame( 1, substr_count( $rendered, 'data-ran-booster-card="provider"' ) );
 			self::assertStringContainsString( 'hx-target="#ran-booster-public-lookup-profile-region"', $rendered );
 		}
@@ -468,8 +461,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 	public function test_validation_feedback_is_scoped_to_the_credential_health_cell(): void {
 		$view_data = $this->project_provider_view(
-			$this->provider( token_kind: true, credentials: true ),
-			array(
+			$this->provider( credentials: true, credential_kinds: array( self::TOKEN_KIND ) ),
+			input: array(
 				'credential_profiles'            => array(
 					self::credential_profile( 'profile_one', 'profile_one', array( 'expiry_status' => array( 'badge_label' => 'Expiry unknown' ) ) ),
 					self::credential_profile( 'profile_two', 'profile_two', array( 'expiry_status' => array( 'badge_label' => 'Expiry unknown' ) ) ),
@@ -484,7 +477,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			)
 		);
 
-		$html  = $this->render_view( 'provider.php', $view_data );
+		$html  = $this->render_view_data( $view_data );
 		$xpath = $this->xpath( $html );
 		foreach ( array(
 			'//*[@id="ran-booster-credential-validation-error-profile_one"]',
@@ -512,18 +505,18 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			'message'  => 'Validation succeeded.',
 			'error'    => null,
 		);
-		$success_html                                = $this->render_view( 'provider.php', $view_data );
+		$success_html                                = $this->render_view_data( $view_data );
 		self::assertSame( 1, substr_count( $success_html, 'Validation succeeded.' ) );
 		self::assertStringNotContainsString( 'Rejected &lt;unsafe&gt;', $success_html );
 
 		$view_data['credential_validation_feedback']['provider'] = 'another-provider';
-		self::assertStringNotContainsString( 'Validation succeeded.', $this->render_view( 'provider.php', $view_data ) );
+		self::assertStringNotContainsString( 'Validation succeeded.', $this->render_view_data( $view_data ) );
 	}
 
 	public function test_provider_settings_show_usage_links_and_credential_deletion_modal(): void {
 		$html = $this->render_provider(
-			$this->provider( token_kind: true, credentials: true ),
-			array(
+			$this->provider( credentials: true, credential_kinds: array( self::TOKEN_KIND ) ),
+			input: array(
 				'credential_profiles' => array(
 					self::credential_profile(
 						'profile_one',
@@ -584,8 +577,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 	public function test_provider_settings_block_deletion_when_usage_cannot_be_verified(): void {
 		$html = $this->render_provider(
-			$this->provider( token_kind: true ),
-			array(
+			$this->provider( credential_kinds: array( self::TOKEN_KIND ) ),
+			input: array(
 				'credential_profiles' => array(
 					self::credential_profile(
 						'profile_one',
@@ -610,7 +603,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 	public function test_webhook_secret_management_uses_provider_neutral_inventory_and_actions(): void {
 		$html = $this->render_provider(
 			$this->provider( 'bb', 'Bitbucket', webhooks: true ),
-			array(
+			input: array(
 				'webhook_profiles'             => array(
 					array(
 						'id'         => 'workspace-hook',
@@ -669,17 +662,17 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 	#[DataProvider( 'empty_management_list_case_provider' )]
 	public function test_empty_credential_and_secret_lists_retain_flat_controls_and_add_actions( string $provider_view, string $empty_copy, string $filtered_copy, string $add_button ): void {
 		$view_data = $this->project_provider_view(
-			$this->provider( token_kind: true, credentials: true, webhooks: true ),
-			array( 'provider_view' => $provider_view )
+			$this->provider( webhooks: true, credentials: true, credential_kinds: array( self::TOKEN_KIND ) ),
+			input: array( 'provider_view' => $provider_view )
 		);
-		$html      = $this->render_view( 'provider.php', $view_data );
+		$html      = $this->render_view_data( $view_data );
 
 		$this->assert_flat_profile_layout( $html );
 		self::assert_contains_all( $html, array( '<tbody class="ran-booster-provider-management-table__empty">', $empty_copy, $add_button ) );
 		self::assert_omits_all( $html, array( 'No credentials match the current filters.', 'No webhook secrets match the current filters.' ) );
 
 		$view_data['provider_list_state']['search'] = 'missing-token';
-		self::assertStringContainsString( $filtered_copy, $this->render_view( 'provider.php', $view_data ) );
+		self::assertStringContainsString( $filtered_copy, $this->render_view_data( $view_data ) );
 	}
 
 	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: string}> */
@@ -701,8 +694,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 	public function test_signing_secrets_view_explains_unsupported_provider_with_docs_link(): void {
 		$html = $this->render_provider(
 			$this->provider( label: 'Example Git' ),
-			array( 'provider_view' => 'signing-secrets' ),
-			array(
+			input: array( 'provider_view' => 'signing-secrets' ),
+			overrides: array(
 				'provider_has_webhook_settings' => false,
 				'has_webhook_settings'          => false,
 			)
@@ -713,11 +706,11 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		// A webhook-capable provider with unavailable storage shows only the storage-recovery notice, never unsupported.
 		$storage_blocked_html = $this->render_provider(
 			$this->provider( label: 'GitHub', webhooks: true ),
-			array(
+			input: array(
 				'provider_view'               => 'signing-secrets',
 				'secrets_storage_unavailable' => true,
 			),
-			array(
+			overrides: array(
 				'storage_unavailable'           => true,
 				'provider_has_webhook_settings' => true,
 				'has_webhook_settings'          => false,
@@ -746,30 +739,6 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 	}
 
 	/**
-	 * @param array<string, mixed> $extra
-	 * @return array<string, mixed>
-	 */
-	private function provider( string $code = 'fixture', ?string $label = null, bool $token_kind = false, bool $credentials = false, bool $webhooks = false, array $extra = array() ): array {
-		$provider         = $this->provider_without_optional_settings();
-		$provider['code'] = $code;
-		if ( null !== $label ) {
-			$provider['label'] = $label;
-		}
-		if ( $token_kind ) {
-			$provider['credential_kinds'] = array( self::TOKEN_KIND );
-		}
-		if ( $credentials ) {
-			$provider['capabilities']['credentials'] = true;
-		}
-		if ( $webhooks ) {
-			$provider['webhook_scopes']           = $this->webhook_scopes();
-			$provider['capabilities']['webhooks'] = true;
-		}
-
-		return array() === $extra ? $provider : array_merge( $provider, $extra );
-	}
-
-	/**
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
@@ -787,82 +756,5 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			),
 			$overrides
 		);
-	}
-
-	/**
-	 * @param array<string, mixed> $provider
-	 * @param array<string, mixed> $input
-	 * @return array<string, mixed>
-	 */
-	private function project_provider_view( array $provider, array $input ): array {
-		return $this->provider_view_data(
-			array_merge(
-				array(
-					'provider'            => $provider,
-					'credential_profiles' => array(),
-					'webhook_profiles'    => array(),
-				),
-				$input
-			)
-		);
-	}
-
-	/** @param array<string, mixed> $locals */
-	private function render_view( string $template, array $locals ): string {
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
-		extract( $locals );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/' . $template;
-
-		return (string) ob_get_clean();
-	}
-
-	/**
-	 * @param array<string, mixed> $provider
-	 * @param array<string, mixed> $input
-	 * @param array<string, mixed> $overrides
-	 */
-	private function render_provider( array $provider, array $input, array $overrides = array() ): string {
-		$view_data = $this->project_provider_view( $provider, $input );
-
-		return $this->render_view( 'provider.php', array() === $overrides ? $view_data : array_merge( $view_data, $overrides ) );
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document        = new DOMDocument();
-		$previous_errors = libxml_use_internal_errors( true );
-		try {
-			self::assertTrue( $document->loadHTML( '<?xml encoding="utf-8" ?>' . $html ) );
-		} finally {
-			libxml_clear_errors();
-			libxml_use_internal_errors( $previous_errors );
-		}
-
-		return new DOMXPath( $document );
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_contains_all( string $haystack, array $needles ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack );
-		}
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_omits_all( string $haystack, array $needles ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack );
-		}
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_in_order( string $haystack, array $needles ): void {
-		$previous = -1;
-		foreach ( $needles as $needle ) {
-			$position = strpos( $haystack, $needle );
-			self::assertIsInt( $position, 'Missing expected marker: ' . $needle );
-			self::assertGreaterThan( $previous, $position, 'Marker out of order: ' . $needle );
-			$previous = $position;
-		}
 	}
 }

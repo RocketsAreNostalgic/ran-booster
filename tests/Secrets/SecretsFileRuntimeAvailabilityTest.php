@@ -393,6 +393,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		try {
 			self::save_classic_credential( $secrets, 'init_private_cred', 'init-private-secret-canary' );
 
+			self::assertSame( $path, $secrets->path() );
 			self::assertSame( 0600, $observed_init_mode );
 			self::assertTrue( $concurrent_locked );
 			self::assertSame( 0, $lock_chmod_calls );
@@ -1198,9 +1199,9 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	/**
 	 * Build a SecretsFile test double with optional overrides for lock/permission/unlink hooks.
 	 *
-	 * @param (\Closure(): void)|null                   $on_effective_user_id
-	 * @param (\Closure(string, int): (bool|null))|null $on_change_permissions
-	 * @param (\Closure(string): (bool|null))|null      $on_remove_file
+	 * @param (\Closure(): void)|null              $on_effective_user_id
+	 * @param (\Closure(string): (bool|null))|null $on_change_permissions
+	 * @param (\Closure(string): (bool|null))|null $on_remove_file
 	 */
 	private function hooked_secrets(
 		string $path,
@@ -1237,7 +1238,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 			protected function change_permissions( string $path, int $mode ): bool {
 				if ( null !== $this->on_change_permissions ) {
-					$result = ( $this->on_change_permissions )( $path, $mode );
+					$result = ( $this->on_change_permissions )( $path );
 					if ( is_bool( $result ) ) {
 						return $result;
 					}

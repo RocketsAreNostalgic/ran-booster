@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit and process-isolated tests for credential expiry reminders, notices, and notice-preference CAS leases.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -14,35 +19,43 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\CredentialExpiryNoticeController;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\CredentialExpiryReminder;
 use RAN\Admin\NoticePreference;
+use RAN\Admin\OnboardingPresenter;
+use RAN\Admin\ProviderTabLinks;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\CredentialExpiryReport;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
-use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\AtomicStorage;
 use RAN\Tests\Admin\Support\ExpiryReminderProvider;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 
-// Direct local filesystem operations exercise the sidecar-backed reminder fixture.
-
-// Base64 mutation creates an authentication failure without exposing plaintext.
-
-
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-
+/**
+ * Verifies credential expiry boundary classification, notice rendering, escaping, redaction, and CAS-leased preferences.
+ */
 final class CredentialExpiryReminderTest extends TestCase {
 
-	private const UNSAVED_TAG = 'fedcba9876543210fedcba9876543210';
+	private const UNSAVED_TAG  = 'fedcba9876543210fedcba9876543210';
+	private const KNOWN_EVENTS = array(
+		'a' => 'one',
+		'b' => 'two',
+	);
 
 	private mixed $previous_wpdb;
 	private ReminderLeaseDatabase $lock_database;
@@ -112,7 +125,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 			$GLOBALS['ran_booster_repository_admin_user_meta_write_fails'],
 			$GLOBALS['ran_booster_admin_test_translations'],
 			$GLOBALS['ran_booster_repository_admin_translations'],
-			$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ]
+			$GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ]
 		);
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the shared WordPress database double.
@@ -123,24 +136,17 @@ final class CredentialExpiryReminderTest extends TestCase {
 	#[DataProvider( 'credentialless_notice_states' )]
 	public function test_provider_without_credentials_preserves_the_admin_notice( bool $has_expiring_credential ): void {
 		if ( $has_expiring_credential ) {
-			$this->credential( 'expiring', 'Existing credential' );
-			$this->provider_expiry( 'expiring', $this->now->modify( '+2 days' ) );
+			$this->credential( 'expiring', 'Existing credential', '+2 days' );
 		}
 		$before = new CredentialExpiryNotice( $this->reminders() );
 		self::assertSame( $has_expiring_credential, $before->should_load_dismissal_script() );
 		$summary = $before->overview_summary();
 		$this->providers->register(
 			new class() implements RepositoryProvider {
-				use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+				use SuppliesProviderDiagnostics;
 
 				public function get_metadata(): ProviderMetadata {
-					return new ProviderMetadata(
-						ProviderCode::parse( 'public-only' ),
-						'Public-only provider',
-						'https://example.test/',
-						'Owner',
-						new \RAN\RepositoryProvider\Admin\ProviderAdminMetadata( array(), array() )
-					);
+					return new ProviderMetadata( ProviderCode::parse( 'public-only' ), 'Public-only provider', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array() ) );
 				}
 			}
 		);
@@ -148,12 +154,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$after = new CredentialExpiryNotice( $this->reminders() );
 		self::assertSame( $has_expiring_credential, $after->should_load_dismissal_script() );
 		self::assertSame( $summary, $after->overview_summary() );
-		ob_start();
-		try {
-			$after->render();
-		} finally {
-			$html = (string) ob_get_clean();
-		}
+		$html = $this->render_notice( $after );
 		if ( $has_expiring_credential ) {
 			self::assertStringContainsString( 'Existing credential (GitHub): Expires in 2 days.', $html );
 			self::assertStringNotContainsString( 'Public-only provider', $html );
@@ -171,21 +172,20 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_exact_warning_urgent_and_expired_boundaries_use_the_injected_clock(): void {
-		$this->credential( 'future', 'Future' );
-		$this->credential( 'warning', 'Warning' );
-		$this->credential( 'urgent', 'Urgent' );
-		$this->credential( 'expired', 'Expired' );
-		$this->provider_expiry( 'future', $this->now->modify( '+30 days +1 second' ) );
-		$this->provider_expiry( 'warning', $this->now->modify( '+30 days' ) );
-		$this->provider_expiry( 'urgent', $this->now->modify( '+7 days' ) );
-		$this->provider_expiry( 'expired', $this->now );
+		$cases = array(
+			'future'  => '+30 days +1 second',
+			'warning' => '+30 days',
+			'urgent'  => '+7 days',
+			'expired' => $this->now,
+		);
+		foreach ( $cases as $stage => $expiry ) {
+			$this->credential( $stage, ucfirst( $stage ), $expiry );
+		}
 
 		$reminders = $this->reminders();
-
-		self::assertSame( 'future', $reminders->status( 'gh', $this->profile( 'future' ) )['stage'] );
-		self::assertSame( 'warning', $reminders->status( 'gh', $this->profile( 'warning' ) )['stage'] );
-		self::assertSame( 'urgent', $reminders->status( 'gh', $this->profile( 'urgent' ) )['stage'] );
-		self::assertSame( 'expired', $reminders->status( 'gh', $this->profile( 'expired' ) )['stage'] );
+		foreach ( array_keys( $cases ) as $stage ) {
+			self::assertSame( $stage, $reminders->status( 'gh', $this->profile( $stage ) )['stage'] );
+		}
 		self::assertSame( array( 'expired', 'urgent', 'warning' ), array_column( $reminders->affected(), 'stage' ) );
 	}
 
@@ -207,22 +207,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	#[DataProvider( 'expiry_precedence_and_cutoff_cases' )]
-	public function test_earliest_expiry_and_end_of_day_utc_cutoff(
-		?string $clock_iso,
-		?int $provider_days,
-		?string $manual_date,
-		?string $destroy_on,
-		?string $expected_source,
-		?string $expected_effective,
-		?string $expected_observed_at,
-		string $expected_stage,
-		?int $expected_days,
-		?string $expected_badge
-	): void {
-		$this->credential( 'case', 'Case' );
-		if ( null !== $provider_days ) {
-			$this->provider_expiry( 'case', $this->now->modify( '+' . $provider_days . ' days' ) );
-		}
+	public function test_earliest_expiry_and_end_of_day_utc_cutoff( ?string $clock_iso, ?int $provider_days, ?string $manual_date, ?string $destroy_on, ?string $expected_source, ?string $expected_effective, ?string $expected_observed_at, string $expected_stage, ?int $expected_days, ?string $expected_badge ): void {
+		$this->credential( 'case', 'Case', null !== $provider_days ? '+' . $provider_days . ' days' : null );
 		if ( null !== $manual_date ) {
 			$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'case', expires_on: $manual_date );
 		}
@@ -246,9 +232,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_reminder_and_notice_render_translated_administrator_copy(): void {
-		$this->credential( 'translated', 'Translated credential' );
-		$this->provider_expiry( 'translated', $this->now->modify( '+2 days' ) );
-		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']       = array(
+		$this->credential( 'translated', 'Translated credential', '+2 days' );
+		$translations = array(
 			'Expires in %d day' . "\0" . 'Expires in %d days' => array(
 				'single' => 'Expires in %d translated day',
 				'plural' => 'Expires in %d translated days',
@@ -256,52 +241,40 @@ final class CredentialExpiryReminderTest extends TestCase {
 			'%1$s (%2$s): %3$s.' => '%1$s [%2$s]: %3$s!',
 			'Replace %s'         => 'Replace translated %s',
 		);
-		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster'] = $GLOBALS['ran_booster_admin_test_translations']['ran-booster'];
-
-		ob_start();
-		( new CredentialExpiryNotice( $this->reminders() ) )->render();
-		$html = (string) ob_get_clean();
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']       = $translations;
+		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster'] = $translations;
+		$html = $this->render_notice();
 
 		self::assertStringContainsString( 'Translated credential [GitHub]: Expires in 2 translated days!', $html );
 		self::assertStringContainsString( 'Replace translated Translated credential', $html );
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_notice_and_summary_links_fall_back_to_overview_when_the_provider_tab_is_unavailable(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$this->credential( 'overview_expiry', 'Overview credential' );
-		$this->provider_expiry( 'overview_expiry', $this->now->modify( '+2 days' ) );
-		$render = static function ( CredentialExpiryNotice $notice ): string {
-			ob_start();
-			$notice->render();
-			return (string) ob_get_clean() . (string) wp_json_encode( $notice->overview_summary() );
+		$this->credential( 'overview_expiry', 'Overview credential', '+2 days' );
+		$render_for = function ( string $provider_code ): string {
+			$tab_links = new ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( new ProviderRegistry( array( new ExternalFixtureProvider( $provider_code ) ) ) ) );
+			$notice    = new CredentialExpiryNotice( $this->reminders(), $tab_links );
+			return $this->render_notice( $notice ) . (string) wp_json_encode( $notice->overview_summary() );
 		};
 
-		$available = ( new \RAN\Admin\ProviderTabLinks( static fn (): \RAN\Admin\AdminTabRegistry => new \RAN\Admin\AdminTabRegistry( new ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'gh' ) ) ) ) ) );
-		$html      = $render( new CredentialExpiryNotice( $this->reminders(), $available ) );
-		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=overview_expiry', $html );
+		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=overview_expiry', $render_for( 'gh' ) );
 
-		$without_gh = new \RAN\Admin\ProviderTabLinks( static fn (): \RAN\Admin\AdminTabRegistry => new \RAN\Admin\AdminTabRegistry( new ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'bb' ) ) ) ) );
-		$html       = $render( new CredentialExpiryNotice( $this->reminders(), $without_gh ) );
+		$html = $render_for( 'bb' );
 		self::assertStringNotContainsString( 'tab=gh', $html );
 		self::assertStringNotContainsString( 'tab=gh', str_replace( '\\/', '/', $html ) );
 		self::assertStringContainsString( 'tab=overview', $html );
 		self::assertStringNotContainsString( 'replace_credential', $html );
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_overview_reuses_the_expiry_notice_captured_for_this_request(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$this->credential( 'overview_expiry', 'Overview credential' );
-		$this->provider_expiry( 'overview_expiry', $this->now->modify( '+2 days' ) );
+		$this->credential( 'overview_expiry', 'Overview credential', '+2 days' );
 		$notice = new CredentialExpiryNotice( $this->reminders() );
 		self::assertTrue( $notice->should_load_dismissal_script() );
-		ob_start();
-		$notice->render();
-		$notice_html = (string) ob_get_clean();
-		self::assertStringContainsString( 'Overview credential (GitHub): Expires in 2 days.', $notice_html );
+		self::assertStringContainsString( 'Overview credential (GitHub): Expires in 2 days.', $this->render_notice( $notice ) );
 
 		$onboarding = array(
 			'view'                => 'dashboard',
@@ -346,8 +319,11 @@ final class CredentialExpiryReminderTest extends TestCase {
 		);
 		$reads      = $this->observations->read_count;
 		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/onboarding.php';
-		$overview_html = (string) ob_get_clean();
+		try {
+			require dirname( __DIR__, 2 ) . '/views/onboarding.php';
+		} finally {
+			$overview_html = (string) ob_get_clean();
+		}
 		self::assertSame( $reads, $this->observations->read_count );
 		self::assertSame( 1, substr_count( $overview_html, 'Overview credential' ) );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=overview_expiry', $overview_html );
@@ -368,21 +344,13 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_overview_summary_never_starts_or_repeats_a_credential_or_observation_read(): void {
-		$this->credential( 'cached', 'Cached credential' );
-		$this->provider_expiry( 'cached', $this->now->modify( '+2 days' ) );
+		$this->credential( 'cached', 'Cached credential', '+2 days' );
 		$profile = $this->profile( 'cached' );
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::once() )->method( 'credential_profiles' )->with( 'gh' )->willReturn( array( 'cached' => $profile ) );
-		$notice = new CredentialExpiryNotice( new CredentialExpiryReminder( $this->providers, $secrets, $this->observations, fn (): DateTimeImmutable => $this->now ) );
+		$notice = new CredentialExpiryNotice( $this->reminders( secrets: $secrets ) );
 		$reads  = $this->observations->read_count;
-		self::assertSame(
-			array(
-				'status' => 'unknown',
-				'total'  => null,
-				'items'  => array(),
-			),
-			$notice->overview_summary()
-		);
+		self::assertSame( self::empty_summary( 'unknown', null ), $notice->overview_summary() );
 		self::assertSame( $reads, $this->observations->read_count );
 		self::assertTrue( $notice->should_load_dismissal_script() );
 		$reads   = $this->observations->read_count;
@@ -398,8 +366,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 
 	public function test_cached_summary_is_bounded_and_requires_current_admin_login(): void {
 		for ( $index = 0; $index < 7; ++$index ) {
-			$this->credential( 'bounded_' . $index, 'Credential ' . $index );
-			$this->provider_expiry( 'bounded_' . $index, $this->now->modify( '+2 days' ) );
+			$this->credential( 'bounded_' . $index, 'Credential ' . $index, '+2 days' );
 		}
 		$notice = new CredentialExpiryNotice( $this->reminders() );
 		self::assertTrue( $notice->should_load_dismissal_script() );
@@ -416,8 +383,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_empty_fresh_capture_replacement_and_storage_failure_are_distinct(): void {
-		$this->credential( 'changed', 'Before replacement' );
-		$this->provider_expiry( 'changed', $this->now->modify( '+2 days' ) );
+		$this->credential( 'changed', 'Before replacement', '+2 days' );
 		$notice = new CredentialExpiryNotice( $this->reminders() );
 		self::assertTrue( $notice->should_load_dismissal_script() );
 		self::assertSame( 1, $notice->overview_summary()['total'] );
@@ -425,39 +391,21 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$this->observations->reset_for_replacement( 'gh', 'changed' );
 		$fresh = new CredentialExpiryNotice( $this->reminders() );
 		self::assertFalse( $fresh->should_load_dismissal_script() );
-		self::assertSame(
-			array(
-				'status' => 'captured',
-				'total'  => 0,
-				'items'  => array(),
-			),
-			$fresh->overview_summary()
-		);
+		self::assertSame( self::empty_summary( 'captured', 0 ), $fresh->overview_summary() );
 		$this->make_sidecar_unreadable( 'authentication_failure' );
 		$broken = new CredentialExpiryNotice( $this->reminders() );
 		self::assertFalse( $broken->should_load_dismissal_script() );
-		self::assertSame(
-			array(
-				'status' => 'unavailable',
-				'total'  => null,
-				'items'  => array(),
-			),
-			$broken->overview_summary()
-		);
+		self::assertSame( self::empty_summary( 'unavailable', null ), $broken->overview_summary() );
 		self::assertSame( $broken->overview_summary(), $broken->overview_summary() );
 	}
 
 	public function test_dismissal_is_per_user_and_persists_across_severity_stages(): void {
-		$this->credential( 'dismiss_me', 'Dismiss me' );
-		$this->provider_expiry( 'dismiss_me', $this->now->modify( '+8 days' ) );
-		$reminders     = $this->reminders();
-		$controller    = new CredentialExpiryNoticeController( $reminders );
-		$_POST['mode'] = NoticePreference::MODE_DISMISS;
-		$this->set_notice_state( $this->reminders(), 'booster' );
+		$this->credential( 'dismiss_me', 'Dismiss me', '+8 days' );
+		$reminders  = $this->reminders();
+		$controller = new CredentialExpiryNoticeController( $reminders );
+		$this->prepare_booster_notice_post( $reminders, NoticePreference::MODE_DISMISS );
 
-		$result = $controller->handle();
-
-		self::assertTrue( $result['success'] );
+		self::assertTrue( $controller->handle()['success'] );
 		$fingerprint = $reminders->fingerprint();
 		self::assertSame(
 			NoticePreference::MODE_DISMISS,
@@ -472,23 +420,22 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertNotSame( $fingerprint, $reminders->fingerprint() );
 
 		$this->provider_expiry( 'dismiss_me', $this->now->modify( '+8 days' ) );
-		$this->set_notice_state( $reminders, 'booster' );
+		$this->prepare_booster_notice_post( $reminders, NoticePreference::MODE_DISMISS );
 		$controller->handle();
 		$GLOBALS['ran_booster_repository_admin_user_id'] = 18;
 		self::assertTrue( ( new CredentialExpiryNotice( $reminders ) )->should_render() );
 
 		$GLOBALS['ran_booster_repository_admin_user_id'] = 17;
-		$this->advance_clock_one_day();
+		$this->now                                       = $this->now->modify( '+1 day' );
 		self::assertFalse( ( new CredentialExpiryNotice( $reminders ) )->should_render() );
 		self::assertSame( $fingerprint, $reminders->fingerprint() );
 	}
 
 	public function test_dismissal_rejects_unauthorized_invalid_nonce_and_persistence_failure(): void {
-		$this->credential( 'dismiss_failures', 'Dismiss failures' );
-		$this->provider_expiry( 'dismiss_failures', $this->now->modify( '+2 days' ) );
-		$controller    = new CredentialExpiryNoticeController( $this->reminders() );
-		$_POST['mode'] = NoticePreference::MODE_DISMISS;
-		$this->set_notice_state( $this->reminders(), 'booster' );
+		$this->credential( 'dismiss_failures', 'Dismiss failures', '+2 days' );
+		$reminders  = $this->reminders();
+		$controller = new CredentialExpiryNoticeController( $reminders );
+		$this->prepare_booster_notice_post( $reminders, NoticePreference::MODE_DISMISS );
 
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
 		self::assertSame( 403, $controller->handle()['status'] );
@@ -504,10 +451,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_same_id_and_expiry_replacement_changes_the_expiry_event_fingerprint(): void {
-		$this->credential( 'replaceable', 'Replaceable' );
-		$this->provider_expiry( 'replaceable', $this->now->modify( '+2 days' ) );
-		$reminders = $this->reminders();
-		$before    = $reminders->fingerprint();
+		$this->credential( 'replaceable', 'Replaceable', '+2 days' );
+		$before = $this->reminders()->fingerprint();
 
 		$this->observations->reset_for_replacement( 'gh', 'replaceable' );
 		$this->provider_expiry( 'replaceable', $this->now->modify( '+2 days' ) );
@@ -515,33 +460,22 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertNotSame( $before, $this->reminders()->fingerprint() );
 	}
 
-	private function set_notice_state( CredentialExpiryReminder $reminders, string $scope ): void {
-		$visible        = $reminders->visible( $reminders->affected(), 17, $scope, new NoticePreference() );
-		$_POST['scope'] = $scope;
-		$_POST['state'] = \wp_create_nonce( $reminders->state_action( $visible, $scope ) );
-	}
-
 	public function test_stale_render_cannot_dismiss_a_new_event(): void {
-		$this->credential( 'first', 'First' );
-		$this->provider_expiry( 'first', $this->now->modify( '+8 days' ) );
+		$this->credential( 'first', 'First', '+8 days' );
 		$reminders = $this->reminders();
-		$this->set_notice_state( $reminders, 'booster' );
-		$_POST['mode'] = NoticePreference::MODE_DISMISS;
-		$this->credential( 'second', 'Second' );
-		$this->provider_expiry( 'second', $this->now->modify( '+8 days' ) );
+		$this->prepare_booster_notice_post( $reminders, NoticePreference::MODE_DISMISS );
+		$this->credential( 'second', 'Second', '+8 days' );
 		self::assertSame( 409, ( new CredentialExpiryNoticeController( $reminders ) )->handle()['status'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_repository_admin_user_meta'] );
 	}
 
 	public function test_snoozed_notice_reappears_at_deadline_and_scope_filters_warnings(): void {
-		$this->credential( 'snoozed', 'Snoozed' );
-		$this->provider_expiry( 'snoozed', $this->now->modify( '+10 days' ) );
+		$this->credential( 'snoozed', 'Snoozed', '+10 days' );
 		$reminders                                 = $this->reminders();
 		$GLOBALS['ran_booster_expiry_test_screen'] = 'dashboard';
 		self::assertFalse( ( new CredentialExpiryNotice( $reminders ) )->should_render() );
 		$GLOBALS['ran_booster_expiry_test_screen'] = 'toplevel_page_ran-booster';
-		$this->set_notice_state( $reminders, 'booster' );
-		$_POST['mode'] = NoticePreference::MODE_SNOOZE;
+		$this->prepare_booster_notice_post( $reminders, NoticePreference::MODE_SNOOZE );
 		self::assertTrue( ( new CredentialExpiryNoticeController( $reminders ) )->handle()['success'] );
 		$this->now = $this->now->modify( '+431999 seconds' );
 		self::assertFalse( ( new CredentialExpiryNotice( $reminders ) )->should_render() );
@@ -552,19 +486,15 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_concurrent_event_saves_preserve_both_acknowledgements_via_wp_options_cas_lease(): void {
-		$preferences                      = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-		$known                            = array(
-			'a' => 'one',
-			'b' => 'two',
-		);
+		$preferences                      = $this->notice_preferences();
 		$inner_success                    = false;
-		$this->lock_database->before_lock = static function () use ( $preferences, $known, &$inner_success ): void {
-			$inner_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known );
+		$this->lock_database->before_lock = function () use ( $preferences, &$inner_success ): void {
+			$inner_success = $this->save_notice_event( $preferences, 'a' );
 		};
-		$outer_success                    = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known );
+		$outer_success                    = $this->save_notice_event( $preferences, 'b' );
 		self::assertTrue( $inner_success );
 		self::assertTrue( $outer_success );
-		self::assertSame( array( 'a', 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame( array( 'a', 'b' ), $this->suppressed_notice_events( $preferences ) );
 		self::assertSame( array(), $this->lock_database->rows, 'Released CAS leases must leave zero rows.' );
 		foreach ( $this->lock_database->queries as $sql ) {
 			self::assertStringNotContainsString( 'GET_LOCK', $sql );
@@ -573,59 +503,46 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_event_save_fails_closed_on_contended_unexpired_lease_and_reclaims_expired_or_empty_lease(): void {
-		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-		$known       = array(
-			'a' => 'one',
-			'b' => 'two',
-		);
-		$lock_option = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', "wp_usermeta\0" . '17' . "\0" . CredentialExpiryNotice::USER_META_KEY ), 0, 32 );
+		$preferences = $this->notice_preferences();
+		$lock_option = self::notice_lock_option();
 
 		// Contended unexpired lease fails closed without mutating user meta.
 		$this->lock_database->rows[ $lock_option ] = ( $this->now->getTimestamp() + 10 ) . '|' . str_repeat( 'a', 32 );
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertFalse( $this->save_notice_event( $preferences, 'a' ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_repository_admin_user_meta'] );
 
 		// Expired lease is atomically reclaimed and released cleanly.
 		$this->lock_database->rows[ $lock_option ] = ( $this->now->getTimestamp() - 1 ) . '|' . str_repeat( 'a', 32 );
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertTrue( $this->save_notice_event( $preferences, 'a' ) );
 		self::assertSame( array(), $this->lock_database->rows );
 
 		// Empty-string malformed lease row is also reclaimed cleanly.
 		$this->lock_database->rows[ $lock_option ] = '';
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known ) );
-		self::assertSame( array( 'a', 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertTrue( $this->save_notice_event( $preferences, 'b' ) );
+		self::assertSame( array( 'a', 'b' ), $this->suppressed_notice_events( $preferences ) );
 		self::assertSame( array(), $this->lock_database->rows );
 	}
 
 	public function test_expired_lease_writer_cannot_overwrite_replacement_dismissal(): void {
-		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-		$known       = array(
-			'a' => 'one',
-			'b' => 'two',
-		);
-
+		$preferences         = $this->notice_preferences();
 		$replacement_success = false;
 		// Stall writer A right after reading empty user meta and immediately before writing.
-		$this->lock_database->before_update = function () use ( $preferences, $known, &$replacement_success ): void {
+		$this->lock_database->before_update = function () use ( $preferences, &$replacement_success ): void {
 			$this->now           = $this->now->modify( '+16 seconds' );
-			$replacement_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known );
+			$replacement_success = $this->save_notice_event( $preferences, 'b' );
 		};
 
-		$stalled_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known );
+		$stalled_success = $this->save_notice_event( $preferences, 'a' );
 
 		self::assertTrue( $replacement_success );
 		self::assertFalse( $stalled_success );
-		self::assertSame( array( 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertSame( array( 'b' ), $this->suppressed_notice_events( $preferences ) );
 		self::assertSame( array(), $this->lock_database->rows, 'Neither writer may leave an orphaned lease row.' );
 	}
 
 	public function test_expired_lease_writer_preserves_active_replacement_lease_and_fails_closed_on_own_expiry(): void {
-		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-		$known       = array(
-			'a' => 'one',
-			'b' => 'two',
-		);
-		$lock_option = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', "wp_usermeta\0" . '17' . "\0" . CredentialExpiryNotice::USER_META_KEY ), 0, 32 );
+		$preferences = $this->notice_preferences();
+		$lock_option = self::notice_lock_option();
 
 		// Part 1: Replacement writer still holds the reclaimed lease when the stalled writer resumes.
 		$active_replacement_lease           = ( $this->now->getTimestamp() + 31 ) . '|' . str_repeat( 'b', 32 );
@@ -645,13 +562,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 			);
 		};
 
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
-		self::assertSame( array( 'b' ), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
-		self::assertSame(
-			array( $lock_option => $active_replacement_lease ),
-			$this->lock_database->rows,
-			'Stalled writer cleanup must not delete the active replacement lease.'
-		);
+		self::assertFalse( $this->save_notice_event( $preferences, 'a' ) );
+		self::assertSame( array( 'b' ), $this->suppressed_notice_events( $preferences ) );
+		self::assertSame( array( $lock_option => $active_replacement_lease ), $this->lock_database->rows, 'Stalled writer cleanup must not delete the active replacement lease.' );
 
 		// Part 2: Stalled writer whose own lease expired without a replacement fails closed and cleans up its expired lease (even when explicit $now was supplied by the caller).
 		$this->lock_database->rows                         = array();
@@ -661,8 +574,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 			$this->now = $this->now->modify( '+16 seconds' );
 		};
 
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $explicit_now ) );
-		self::assertSame( array(), $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, $known ) );
+		self::assertFalse( $this->save_notice_event( $preferences, 'a', now: $explicit_now ) );
+		self::assertSame( array(), $this->suppressed_notice_events( $preferences ) );
 		self::assertSame( array(), $this->lock_database->rows, 'Expired self-owned lease must still be released cleanly.' );
 	}
 
@@ -671,18 +584,20 @@ final class CredentialExpiryReminderTest extends TestCase {
 	public function test_wpdb_single_statement_usermeta_cas_prevents_clobber_duplicates_and_case_collisions(): void {
 		require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
 
-		$database = new class() extends \wpdb {
+		$database = new class( new ReminderLeaseDatabase() ) extends \wpdb {
 			public string $options         = 'wp_options';
 			public string $usermeta        = 'wp_usermeta';
 			public string $last_error      = '';
 			public ?\Closure $after_select = null;
 			public ?\Closure $before_write = null;
-			/** @var array<string, string> */
-			public array $option_rows = array();
 			/** @var list<array{umeta_id: int, user_id: int, meta_key: string, meta_value: string}> */
 			public array $usermeta_rows = array();
 			/** @var list<string> */
 			public array $queries = array();
+
+			public function __construct( public ReminderLeaseDatabase $leases ) {
+				parent::__construct();
+			}
 
 			/**
 			 * @param string $query
@@ -699,36 +614,24 @@ final class CredentialExpiryReminderTest extends TestCase {
 			 */
 			public function get_results( $query = null, $output = 'OBJECT' ): array {
 				unset( $output );
-				$decoded = json_decode( (string) $query, true );
-				if ( ! is_array( $decoded ) || ! is_string( $decoded[0] ?? null ) || ! is_array( $decoded[1] ?? null ) ) {
+				$decoded = $this->decode_and_log( (string) $query );
+				if ( null === $decoded || ! str_contains( $decoded[0], 'SELECT umeta_id, meta_value FROM %i' ) ) {
 					return array();
 				}
-				[$sql, $args]    = $decoded;
-				$this->queries[] = $sql;
-				if ( str_contains( $sql, 'SELECT umeta_id, meta_value FROM %i' ) ) {
-					$user_id = (int) ( $args[1] ?? 0 );
-					$key     = (string) ( $args[2] ?? '' );
-					$out     = array();
-					foreach ( $this->usermeta_rows as $row ) {
-						// Byte-exact comparison matching CAST(meta_key AS BINARY).
-						if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
-							$out[] = (object) array(
-								'umeta_id'   => $row['umeta_id'],
-								'meta_value' => $row['meta_value'],
-							);
-							break;
-						}
+				[$user_id, $key] = array( (int) ( $decoded[1][1] ?? 0 ), (string) ( $decoded[1][2] ?? '' ) );
+				$out             = array();
+				foreach ( $this->usermeta_rows as $row ) {
+					// Byte-exact comparison matching CAST(meta_key AS BINARY).
+					if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
+						$out[] = (object) array(
+							'umeta_id'   => $row['umeta_id'],
+							'meta_value' => $row['meta_value'],
+						);
+						break;
 					}
-					if ( null !== $this->after_select ) {
-						$callback           = $this->after_select;
-						$this->after_select = null;
-						$callback();
-					}
-
-					return $out;
 				}
-
-				return array();
+				ReminderLeaseDatabase::fire( $this->after_select );
+				return $out;
 			}
 
 			/**
@@ -736,50 +639,21 @@ final class CredentialExpiryReminderTest extends TestCase {
 			 * @return int|false
 			 */
 			public function query( $query ) {
-				$decoded = json_decode( $query, true );
-				if ( ! is_array( $decoded ) || ! is_string( $decoded[0] ?? null ) || ! is_array( $decoded[1] ?? null ) ) {
+				$decoded = $this->decode_and_log( $query );
+				if ( null === $decoded ) {
 					return false;
 				}
-				[$sql, $args]    = $decoded;
-				$this->queries[] = $sql;
-				if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
-					$option = is_string( $args[1] ?? null ) ? $args[1] : '';
-					if ( isset( $this->option_rows[ $option ] ) ) {
-						return 0;
-					}
-					$this->option_rows[ $option ] = (string) ( $args[2] ?? '' );
-					return 1;
-				}
-				if ( str_starts_with( $sql, 'UPDATE %i SET option_value' ) ) {
-					$option = is_string( $args[2] ?? null ) ? $args[2] : '';
-					if ( ( $this->option_rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
-						return 0;
-					}
-					$this->option_rows[ $option ] = (string) ( $args[1] ?? '' );
-					return 1;
-				}
-				if ( str_starts_with( $sql, 'DELETE FROM %i WHERE option_name' ) ) {
-					$option = is_string( $args[1] ?? null ) ? $args[1] : '';
-					if ( ( $this->option_rows[ $option ] ?? null ) !== (string) ( $args[2] ?? '' ) ) {
-						return 0;
-					}
-					unset( $this->option_rows[ $option ] );
-					return 1;
+				[$sql, $args]  = $decoded;
+				$option_result = $this->leases->execute_option_lease_query( $sql, $args );
+				if ( null !== $option_result ) {
+					return $option_result;
 				}
 				if ( str_starts_with( $sql, 'INSERT INTO %i (user_id, meta_key, meta_value) SELECT' ) ) {
-					if ( null !== $this->before_write ) {
-						$callback           = $this->before_write;
-						$this->before_write = null;
-						$callback();
-					}
-					$user_id        = (int) ( $args[1] ?? 0 );
-					$key            = (string) ( $args[2] ?? '' );
-					$value          = (string) ( $args[3] ?? '' );
-					$lock_option    = (string) ( $args[8] ?? '' );
-					$expected_lease = (string) ( $args[9] ?? '' );
-					if ( ( $this->option_rows[ $lock_option ] ?? null ) !== $expected_lease ) {
+					ReminderLeaseDatabase::fire( $this->before_write );
+					if ( ( $this->leases->rows[ (string) ( $args[8] ?? '' ) ] ?? null ) !== (string) ( $args[9] ?? '' ) ) {
 						return 0;
 					}
+					[$user_id, $key] = array( (int) ( $args[1] ?? 0 ), (string) ( $args[2] ?? '' ) );
 					foreach ( $this->usermeta_rows as $row ) {
 						if ( $row['user_id'] === $user_id && $row['meta_key'] === $key ) {
 							return 0;
@@ -789,84 +663,70 @@ final class CredentialExpiryReminderTest extends TestCase {
 						'umeta_id'   => count( $this->usermeta_rows ) + 1,
 						'user_id'    => $user_id,
 						'meta_key'   => $key,
-						'meta_value' => $value,
+						'meta_value' => (string) ( $args[3] ?? '' ),
 					);
 					return 1;
 				}
 				if ( str_starts_with( $sql, 'UPDATE %i SET meta_value = %s WHERE umeta_id = %d' ) ) {
-					if ( null !== $this->before_write ) {
-						$callback           = $this->before_write;
-						$this->before_write = null;
-						$callback();
-					}
-					$next_value     = (string) ( $args[1] ?? '' );
-					$umeta_id       = (int) ( $args[2] ?? 0 );
-					$user_id        = (int) ( $args[3] ?? 0 );
-					$key            = (string) ( $args[4] ?? '' );
-					$expected_value = (string) ( $args[5] ?? '' );
-					$lock_option    = (string) ( $args[7] ?? '' );
-					$expected_lease = (string) ( $args[8] ?? '' );
-					if ( ( $this->option_rows[ $lock_option ] ?? null ) !== $expected_lease ) {
+					ReminderLeaseDatabase::fire( $this->before_write );
+					if ( ( $this->leases->rows[ (string) ( $args[7] ?? '' ) ] ?? null ) !== (string) ( $args[8] ?? '' ) ) {
 						return 0;
 					}
+					$expected = array( (int) ( $args[2] ?? 0 ), (int) ( $args[3] ?? 0 ), (string) ( $args[4] ?? '' ), (string) ( $args[5] ?? '' ) );
 					foreach ( $this->usermeta_rows as $index => $row ) {
-						if ( $row['umeta_id'] === $umeta_id
-							&& $row['user_id'] === $user_id
-							&& $row['meta_key'] === $key
-							&& $row['meta_value'] === $expected_value ) {
-							$this->usermeta_rows[ $index ]['meta_value'] = $next_value;
+						if ( array( $row['umeta_id'], $row['user_id'], $row['meta_key'], $row['meta_value'] ) === $expected ) {
+							$this->usermeta_rows[ $index ]['meta_value'] = (string) ( $args[1] ?? '' );
 							return 1;
 						}
 					}
-					return 0;
 				}
-
 				return 0;
 			}
 
-			public function reset_usermeta(): void {
-				$this->usermeta_rows = array();
-				$this->queries       = array();
-			}
-
 			/** @param list<array{umeta_id: int, user_id: int, meta_key: string, meta_value: string}> $rows */
-			public function seed_usermeta( array $rows ): void {
+			public function reset_state( array $rows = array() ): void {
 				$this->usermeta_rows = $rows;
 				$this->queries       = array();
+				$this->leases->rows  = array();
 			}
 
 			public function clear_queries(): void {
 				$this->queries = array();
 			}
+
+			/** @return array{string, list<mixed>}|null */
+			private function decode_and_log( string $query ): ?array {
+				$decoded = json_decode( $query, true );
+				if ( ! is_array( $decoded ) || ! is_string( $decoded[0] ?? null ) || ! is_array( $decoded[1] ?? null ) ) {
+					return null;
+				}
+				$this->queries[] = $decoded[0];
+				return array( $decoded[0], array_values( $decoded[1] ) );
+			}
 		};
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the wpdb single-statement usermeta CAS path in an isolated process.
 		$GLOBALS['wpdb'] = $database;
-		$preferences     = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-		$known           = array(
-			'a' => 'one',
-			'b' => 'two',
-		);
+		$preferences     = $this->notice_preferences();
 
 		// 1. Missing-row guarded INSERT succeeds even when a case-variant meta_key row exists, bypasses update_user_meta(), and evicts user_meta cache in finally.
-		$upper_key = strtoupper( CredentialExpiryNotice::USER_META_KEY );
-		$database->seed_usermeta(
+		$database->reset_state(
 			array(
 				array(
 					'umeta_id'   => 1,
 					'user_id'    => 17,
-					'meta_key'   => $upper_key,
+					'meta_key'   => strtoupper( CredentialExpiryNotice::USER_META_KEY ),
 					'meta_value' => 'case-variant-untouched',
 				),
 			)
 		);
 		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertTrue( $this->save_notice_event( $preferences, 'a' ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_repository_admin_user_meta'], 'Direct wpdb CAS must not call update_user_meta().' );
 		self::assertContains( array( 17, 'user_meta' ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 		self::assertCount( 2, $database->usermeta_rows );
 		self::assertSame( 'case-variant-untouched', $database->usermeta_rows[0]['meta_value'], 'CAST(meta_key AS BINARY) must not collide with case-variant meta keys.' );
-		self::assertSame( array(), $database->option_rows );
+		self::assertSame( array(), $database->leases->rows );
 		$lease_exists_predicate = 'AND EXISTS (SELECT 1 FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) AND CAST(option_value AS BINARY) = CAST(%s AS BINARY))';
 		$saw_insert_with_lease  = false;
 		foreach ( $database->queries as $sql ) {
@@ -883,14 +743,14 @@ final class CredentialExpiryReminderTest extends TestCase {
 
 		// 2. Identical re-suppression short-circuits cleanly without issuing a redundant UPDATE (no 0-row matched-vs-changed false failure).
 		$database->clear_queries();
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertTrue( $this->save_notice_event( $preferences, 'a' ) );
 		foreach ( $database->queries as $sql ) {
 			self::assertStringNotContainsString( 'UPDATE %i SET meta_value', $sql );
 		}
 
 		// 3. Existing-row CAS UPDATE includes the lease-token EXISTS predicate, merges 'b' while preserving 'a', and leaves the case-variant row untouched.
 		$database->clear_queries();
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known ) );
+		self::assertTrue( $this->save_notice_event( $preferences, 'b' ) );
 		$saw_update_with_lease = false;
 		foreach ( $database->queries as $sql ) {
 			self::assertStringNotContainsString( 'UNIX_TIMESTAMP', $sql );
@@ -900,119 +760,78 @@ final class CredentialExpiryReminderTest extends TestCase {
 			}
 		}
 		self::assertTrue( $saw_update_with_lease );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Inspect serialized usermeta payload written by SQL CAS.
-		$merged_meta = unserialize( $database->usermeta_rows[1]['meta_value'], array( 'allowed_classes' => false ) );
-		self::assertIsArray( $merged_meta );
-		self::assertSame( array( 'a', 'b' ), array_keys( $merged_meta['events'] ) );
+		self::assertSame( array( 'a', 'b' ), array_keys( self::decode_usermeta_events( $database->usermeta_rows[1]['meta_value'] ) ) );
 		self::assertSame( 'case-variant-untouched', $database->usermeta_rows[0]['meta_value'] );
 
 		// 4. Stalled writer seeing "no row" inserts 0 rows (no duplicate, no clobber) when a replacement writer already inserted.
-		$database->reset_usermeta();
-		$started_at             = $this->now->getTimestamp();
-		$replacement_success    = null;
-		$database->before_write = function () use ( $database, $preferences, $known, $started_at, &$replacement_success ): void {
-			$database->option_rows = array();
-			$replacement_success   = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known, $started_at + 16 );
+		$started_at         = $this->now->getTimestamp();
+		$replacement_result = null;
+		$run_replacement    = function () use ( $database, $preferences, $started_at, &$replacement_result ): void {
+			$database->leases->rows = array();
+			$replacement_result     = $this->save_notice_event( $preferences, 'b', now: $started_at + 16 );
 		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
-		self::assertTrue( $replacement_success );
+		$database->reset_state();
+		$database->before_write = $run_replacement;
+		self::assertFalse( $this->save_notice_event( $preferences, 'a', now: $started_at ) );
+		self::assertTrue( $replacement_result );
 		self::assertCount( 1, $database->usermeta_rows, 'Guarded INSERT must not create a duplicate row.' );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Verify replacement insert survived untouched.
-		$inserted_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
-		self::assertIsArray( $inserted_meta );
-		self::assertSame( array( 'b' ), array_keys( $inserted_meta['events'] ) );
+		self::assertSame( array( 'b' ), array_keys( self::decode_usermeta_events( $database->usermeta_rows[0]['meta_value'] ) ) );
 
 		// 5. Stalled writer updating an existing row affects 0 rows (fails closed, zero clobber) when a replacement writer modified meta_value mid-flight.
-		$database->reset_usermeta();
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
-		$replacement_update_success = null;
-		$database->before_write     = function () use ( $database, $preferences, $known, $started_at, &$replacement_update_success ): void {
-			$database->option_rows      = array();
-			$replacement_update_success = $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known, $started_at + 16 );
-		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_SNOOZE, $known, $started_at ) );
-		self::assertTrue( $replacement_update_success );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Verify replacement update survived untouched.
-		$updated_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
-		self::assertIsArray( $updated_meta );
-		self::assertSame( array( 'a', 'b' ), array_keys( $updated_meta['events'] ) );
-		self::assertSame( NoticePreference::MODE_DISMISS, $updated_meta['events']['a']['mode'] );
+		$database->reset_state();
+		self::assertTrue( $this->save_notice_event( $preferences, 'a', now: $started_at ) );
+		$replacement_result     = null;
+		$database->before_write = $run_replacement;
+		self::assertFalse( $this->save_notice_event( $preferences, 'a', NoticePreference::MODE_SNOOZE, now: $started_at ) );
+		self::assertTrue( $replacement_result );
+		$updated_events = self::decode_usermeta_events( $database->usermeta_rows[0]['meta_value'] );
+		self::assertSame( array( 'a', 'b' ), array_keys( $updated_events ) );
+		self::assertSame( NoticePreference::MODE_DISMISS, $updated_events['a']['mode'] );
 
 		// 6. Overlapping READ COMMITTED missing-row and existing-row races: once a replacement writer replaces the lease token in wp_options (even before writing wp_usermeta), the stalled writer's INSERT and UPDATE both affect 0 rows and preserve the replacement lease.
-		$lock_option             = \RAN\Storage\AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', "wp_usermeta\0" . '17' . "\0" . CredentialExpiryNotice::USER_META_KEY ), 0, 32 );
+		$lock_option             = self::notice_lock_option();
 		$replacement_lease_token = ( $started_at + 31 ) . '|' . str_repeat( 'c', 32 );
-
-		$database->reset_usermeta();
-		$database->option_rows  = array();
-		$database->before_write = static function () use ( $database, $lock_option, $replacement_lease_token ): void {
-			// Replacement writer has reclaimed the unique wp_options lease row, while wp_usermeta is still empty.
-			$database->option_rows[ $lock_option ] = $replacement_lease_token;
-		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
-		self::assertSame( array(), $database->usermeta_rows, 'Stalled INSERT must affect 0 rows when wp_options lease token no longer matches.' );
-		self::assertSame( array( $lock_option => $replacement_lease_token ), $database->option_rows );
-
-		$database->reset_usermeta();
-		$database->option_rows = array();
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
-		$database->before_write = static function () use ( $database, $lock_option, $replacement_lease_token ): void {
+		$reclaim_lease           = static function () use ( $database, $lock_option, $replacement_lease_token ): void {
 			// Replacement writer has reclaimed the unique wp_options lease row before modifying wp_usermeta.
-			$database->option_rows[ $lock_option ] = $replacement_lease_token;
+			$database->leases->rows[ $lock_option ] = $replacement_lease_token;
 		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'b' => 'two' ), NoticePreference::MODE_DISMISS, $known, $started_at ) );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Verify existing usermeta was untouched when lease token no longer matched.
-		$untouched_meta = unserialize( $database->usermeta_rows[0]['meta_value'], array( 'allowed_classes' => false ) );
-		self::assertIsArray( $untouched_meta );
-		self::assertSame( array( 'a' ), array_keys( $untouched_meta['events'] ) );
-		self::assertSame( array( $lock_option => $replacement_lease_token ), $database->option_rows );
+
+		$database->reset_state();
+		$database->before_write = $reclaim_lease;
+		self::assertFalse( $this->save_notice_event( $preferences, 'a', now: $started_at ) );
+		self::assertSame( array(), $database->usermeta_rows, 'Stalled INSERT must affect 0 rows when wp_options lease token no longer matches.' );
+		self::assertSame( array( $lock_option => $replacement_lease_token ), $database->leases->rows );
+
+		$database->reset_state();
+		self::assertTrue( $this->save_notice_event( $preferences, 'a', now: $started_at ) );
+		$database->before_write = $reclaim_lease;
+		self::assertFalse( $this->save_notice_event( $preferences, 'b', now: $started_at ) );
+		self::assertSame( array( 'a' ), array_keys( self::decode_usermeta_events( $database->usermeta_rows[0]['meta_value'] ) ) );
+		self::assertSame( array( $lock_option => $replacement_lease_token ), $database->leases->rows );
 
 		// 7. Explicit-$now caller stalling past 15s with NO replacement writer fails closed before writing and evicts user_meta cache in finally.
-		$database->reset_usermeta();
-		$database->option_rows                        = array();
+		$database->reset_state();
 		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
 		$explicit_now                                 = $this->now->getTimestamp();
 		$database->after_select                       = function (): void {
 			$this->now = $this->now->modify( '+16 seconds' );
 		};
-		self::assertFalse( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, $known, $explicit_now ) );
+		self::assertFalse( $this->save_notice_event( $preferences, 'a', now: $explicit_now ) );
 		self::assertSame( array(), $database->usermeta_rows );
 		self::assertContains( array( 17, 'user_meta' ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
-		self::assertSame( array(), $database->option_rows );
+		self::assertSame( array(), $database->leases->rows );
 	}
 
 	public function test_event_preferences_retain_other_current_dismissals(): void {
-		$preferences = new NoticePreference( fn (): DateTimeImmutable => $this->now );
-		self::assertTrue( $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( 'a' => 'one' ), NoticePreference::MODE_DISMISS, array( 'a' => 'one' ) ) );
-		self::assertTrue(
-			$preferences->save_events(
-				17,
-				CredentialExpiryNotice::USER_META_KEY,
-				array( 'b' => 'two' ),
-				NoticePreference::MODE_DISMISS,
-				array(
-					'a' => 'one',
-					'b' => 'two',
-				)
-			)
-		);
-		self::assertSame(
-			array( 'a', 'b' ),
-			$preferences->suppressed_events(
-				17,
-				CredentialExpiryNotice::USER_META_KEY,
-				array(
-					'a' => 'one',
-					'b' => 'two',
-				)
-			)
-		);
+		$preferences = $this->notice_preferences();
+		self::assertTrue( $this->save_notice_event( $preferences, 'a', known: array( 'a' => 'one' ) ) );
+		self::assertTrue( $this->save_notice_event( $preferences, 'b' ) );
+		self::assertSame( array( 'a', 'b' ), $this->suppressed_notice_events( $preferences ) );
 	}
 
 	public function test_snooze_requires_every_visible_credential_to_be_more_than_five_days_away(): void {
-		$this->credential( 'allowed', 'Allowed' );
-		$this->credential( 'boundary', 'Boundary' );
-		$this->provider_expiry( 'allowed', $this->now->modify( '+432001 seconds' ) );
-		$this->provider_expiry( 'boundary', $this->now->modify( '+432000 seconds' ) );
+		$this->credential( 'allowed', 'Allowed', '+432001 seconds' );
+		$this->credential( 'boundary', 'Boundary', '+432000 seconds' );
 
 		self::assertFalse( $this->reminders()->can_snooze( $this->reminders()->affected() ) );
 		$this->provider_expiry( 'boundary', $this->now->modify( '+432001 seconds' ) );
@@ -1020,14 +839,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 
 	public function test_notice_escapes_content_deep_links_and_renders_only_once_for_administrators(): void {
-		$this->credential( 'replace_me', '<script>Replace me</script>' );
-		$this->provider_expiry( 'replace_me', $this->now->modify( '+8 days' ) );
-		$notice = new CredentialExpiryNotice( $this->reminders() );
-
-		ob_start();
-		$notice->render();
-		$notice->render();
-		$html = (string) ob_get_clean();
+		$this->credential( 'replace_me', '<script>Replace me</script>', '+8 days' );
+		$html = $this->render_notice( new CredentialExpiryNotice( $this->reminders() ), 2 );
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-credential-expiry-notice' ) );
 		self::assertStringContainsString( 'is-dismissible', $html );
@@ -1051,7 +864,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringNotContainsString( 'class="button', $html );
 
 		// Overview dashboard suppresses the duplicate reminder banner while still capturing overview_summary() for Needs attention.
-		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] = 'dashboard';
+		$GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] = 'dashboard';
 		foreach ( array( '', 'overview' ) as $overview_tab ) {
 			if ( '' === $overview_tab ) {
 				unset( $_GET['tab'] );
@@ -1065,40 +878,30 @@ final class CredentialExpiryReminderTest extends TestCase {
 		}
 
 		// Overview onboarding guide has no Needs attention card, so keep the reminder banner visible there.
+		$_GET['tab'] = 'overview';
 		foreach ( array( 'onboarding', 'automatic' ) as $onboarding_mode ) {
-			$GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] = $onboarding_mode;
-			$_GET['tab']       = 'overview';
-			$onboarding_notice = new CredentialExpiryNotice( $this->reminders() );
-			self::assertTrue( $onboarding_notice->should_render(), 'Overview mode "' . $onboarding_mode . '" keeps the reminder banner visible.' );
+			$GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] = $onboarding_mode;
+			self::assertTrue( ( new CredentialExpiryNotice( $this->reminders() ) )->should_render(), 'Overview mode "' . $onboarding_mode . '" keeps the reminder banner visible.' );
 		}
-		unset( $GLOBALS['ran_booster_storage_test_options'][ \RAN\Admin\OnboardingPresenter::PRESENTATION_OPTION ] );
+		unset( $GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] );
 		$_GET['tab'] = 'gh';
 
 		// Multiple expiring credentials keep the link-styled snooze action in the notice actions row.
-		$this->credential( 'second_token', 'Second token' );
-		$this->provider_expiry( 'second_token', $this->now->modify( '+12 days' ) );
-		ob_start();
-		( new CredentialExpiryNotice( $this->reminders() ) )->render();
-		$multi_html = (string) ob_get_clean();
+		$this->credential( 'second_token', 'Second token', '+12 days' );
+		$multi_html = $this->render_notice();
 		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $multi_html );
 		self::assertStringContainsString( '<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">Remind me in 5 days</button>', $multi_html );
 		self::assertStringNotContainsString( 'ran-booster-notice-action-sep', $multi_html );
 
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
-		ob_start();
-		( new CredentialExpiryNotice( $this->reminders() ) )->render();
-		self::assertSame( '', (string) ob_get_clean() );
+		self::assertSame( '', $this->render_notice() );
 	}
 
 	public function test_file_mods_disabled_keeps_expiry_links_read_only(): void {
-		$this->credential( 'saved', 'Saved token' );
-		$this->provider_expiry( 'saved', $this->now->modify( '+2 days' ) );
+		$this->credential( 'saved', 'Saved token', '+2 days' );
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$notice = new CredentialExpiryNotice( $this->reminders() );
-
-		ob_start();
-		$notice->render();
-		$html = (string) ob_get_clean();
+		$html   = $this->render_notice( $notice );
 
 		self::assertStringContainsString( 'Saved token (GitHub)', $html );
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials">Review GitHub credentials</a>', $html );
@@ -1110,14 +913,14 @@ final class CredentialExpiryReminderTest extends TestCase {
 
 	public function test_notice_pairs_each_credential_with_its_own_action_across_providers(): void {
 		$other     = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+			use SuppliesProviderDiagnostics;
 
 			public function get_metadata(): ProviderMetadata {
 				return new ProviderMetadata( ProviderCode::parse( 'other' ), 'Other <provider>', 'https://example.com/', 'Owner' );
 			}
 
 			public function get_credential_policy(): ProviderCredentialPolicy {
-				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy( ProviderCode::parse( 'other' ) );
+				return new ExternalFixtureCredentialPolicy( ProviderCode::parse( 'other' ) );
 			}
 		};
 		$providers = new ProviderRegistry( array( new ExpiryReminderProvider(), $other ) );
@@ -1150,10 +953,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 				? array( 'provider_expires_at' => '2026-07-26T12:00:00Z' )
 				: $this->observations->get( $provider, $id )
 		);
-		$notice = new CredentialExpiryNotice( new CredentialExpiryReminder( $providers, $secrets, $observations, fn (): DateTimeImmutable => $this->now ) );
-		ob_start();
-		$notice->render();
-		$html = (string) ob_get_clean();
+		$html = $this->render_notice( new CredentialExpiryNotice( $this->reminders( $providers, $secrets, $observations ) ) );
 		preg_match_all( '/<li>(.*?)<\/li>/s', $html, $matches );
 		self::assertCount( 3, $matches[1] );
 		self::assertStringContainsString( 'Immutable A (GitHub): Expired July 22, 2026.', $matches[1][0] );
@@ -1188,9 +988,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		);
 		$this->provider_expiry( 'first', $this->now );
 		$this->provider_expiry( 'second', $this->now->modify( '+1 day' ) );
-		ob_start();
-		( new CredentialExpiryNotice( new CredentialExpiryReminder( $this->providers, $secrets, $this->observations, fn (): DateTimeImmutable => $this->now ) ) )->render();
-		$html = (string) ob_get_clean();
+		$html = $this->render_notice( new CredentialExpiryNotice( $this->reminders( secrets: $secrets ) ) );
 		preg_match_all( '/<li>(.*?)<\/li>/s', $html, $matches );
 		self::assertCount( 2, $matches[1] );
 		foreach ( array( 'First', 'Second' ) as $index => $label ) {
@@ -1221,15 +1019,10 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertIsString( $key_before );
 
 		$this->make_sidecar_unreadable( $state );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-		$bytes_before = is_file( $this->path ) ? file_get_contents( $this->path ) : null;
+		$bytes_before = $this->read_sidecar_bytes();
 		$key_before   = $key_store->load();
 		$notice       = new CredentialExpiryNotice( $this->reminders() );
-
-		ob_start();
-		$notice->render();
-		$notice->render();
-		$html = (string) ob_get_clean();
+		$html         = $this->render_notice( $notice, 2 );
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-secrets-storage-notice' ) );
 		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster cannot read saved credentials.</div>', $html );
@@ -1246,20 +1039,17 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringNotContainsString( 'could not be authenticated', $html );
 		self::assertStringNotContainsString( 'test-token-storage_failure', $html );
 		self::assertFalse( $notice->should_load_dismissal_script() );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-		self::assertSame( $bytes_before, is_file( $this->path ) ? file_get_contents( $this->path ) : null );
+		self::assertSame( $bytes_before, $this->read_sidecar_bytes() );
 		self::assertSame( $key_before, $key_store->load() );
 	}
 
 	public function test_dismissal_endpoint_contains_unreadable_sidecar_without_changing_storage(): void {
 		$this->credential( 'storage_failure', 'Storage failure' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-		$bytes_before = (string) file_get_contents( $this->path );
+		$bytes_before = $this->read_sidecar_bytes();
 		$key_store    = SecretsFileTestFactory::key_store( $this->path );
 		$key_before   = $key_store->load();
 		$this->make_sidecar_unreadable( 'authentication_failure' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-		$tampered = (string) file_get_contents( $this->path );
+		$tampered = $this->read_sidecar_bytes();
 
 		$result = ( new CredentialExpiryNoticeController( $this->reminders() ) )->handle();
 
@@ -1267,77 +1057,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringContainsString( 'Restore the matching sidecar and site key', $result['data']['message'] );
 		self::assertStringNotContainsString( $this->directory, $result['data']['message'] );
 		self::assertStringNotContainsString( 'authenticated', $result['data']['message'] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-		self::assertSame( $tampered, file_get_contents( $this->path ) );
+		self::assertSame( $tampered, $this->read_sidecar_bytes() );
 		self::assertNotSame( $bytes_before, $tampered );
 		self::assertSame( $key_before, $key_store->load() );
-	}
-
-	private function reminders(): CredentialExpiryReminder {
-		return new CredentialExpiryReminder(
-			$this->providers,
-			$this->secrets,
-			$this->observations,
-			fn (): DateTimeImmutable => $this->now
-		);
-	}
-
-	private function credential( string $id, string $label ): void {
-		$this->secrets->save_credential(
-			'gh',
-			$id,
-			array(
-				'label'         => $label,
-				'kind'          => 'classic',
-				'configuration' => array(),
-			),
-			'test-token-' . $id
-		);
-	}
-
-	private function make_sidecar_unreadable( string $state ): void {
-		if ( 'key_only' === $state ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native filesystem calls exercise the encrypted sidecar fixture.
-			self::assertTrue( unlink( $this->path ) );
-			return;
-		}
-		if ( 'ciphertext_only' === $state ) {
-			InMemorySiteKeyStore::reset( $this->path );
-			return;
-		}
-		if ( 'malformed_envelope' === $state ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-			self::assertNotFalse( file_put_contents( $this->path, "{}\n" ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Native filesystem calls exercise the encrypted sidecar fixture.
-			self::assertTrue( chmod( $this->path, 0600 ) );
-			return;
-		}
-		if ( 'truncated_envelope' === $state ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-			self::assertNotFalse( file_put_contents( $this->path, '{"format":' ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Native filesystem calls exercise the encrypted sidecar fixture.
-			self::assertTrue( chmod( $this->path, 0600 ) );
-			return;
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-		$decoded = json_decode( (string) file_get_contents( $this->path ), true, 4, JSON_THROW_ON_ERROR );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- The fixture deliberately mutates the encoded authentication envelope without revealing plaintext.
-		$bytes = base64_decode( (string) $decoded['ciphertext'], true );
-		self::assertIsString( $bytes );
-		$bytes[0] = chr( ord( $bytes[0] ) ^ 1 );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- The fixture deliberately mutates the encoded authentication envelope without revealing plaintext.
-		$decoded['ciphertext'] = base64_encode( $bytes );
-		self::assertNotFalse(
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
-			file_put_contents(
-				$this->path,
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The fixture deliberately mutates the encoded authentication envelope without revealing plaintext.
-				json_encode( $decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) . "\n"
-			)
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Native filesystem calls exercise the encrypted sidecar fixture.
-		self::assertTrue( chmod( $this->path, 0600 ) );
 	}
 
 	public function test_expiry_badges_use_site_date_format_without_shifting_manual_calendar_dates(): void {
@@ -1346,16 +1068,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$GLOBALS['ran_booster_test_timezone']        = new DateTimeZone( 'America/New_York' );
 		$GLOBALS['ran_booster_storage_test_options'] = array( 'date_format' => 'j M Y' );
 		try {
-			$this->credential( 'provider_expired', 'Provider expired' );
+			$this->credential( 'provider_expired', 'Provider expired', new DateTimeImmutable( '2026-07-22T01:30:00Z', new DateTimeZone( 'UTC' ) ) );
 			$this->credential( 'manual_expired', 'Manual expired' );
 			$this->credential( 'manual_future', 'Manual future' );
-			$this->observations->record_provider_expiry(
-				provider: 'gh',
-				profile_id: 'provider_expired',
-				report: CredentialExpiryReport::known( '2026-07-22T01:30:00Z' ),
-				checked_at: $this->now->format( 'Y-m-d\TH:i:s\Z' ),
-				material_tag: $this->secrets->credential_material_tag( 'gh', 'provider_expired' ) ?? self::UNSAVED_TAG
-			);
 			$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'manual_expired', expires_on: '2026-07-22' );
 			$this->observations->set_manual_expiry( provider: 'gh', profile_id: 'manual_future', expires_on: '2026-10-05' );
 
@@ -1377,18 +1092,130 @@ final class CredentialExpiryReminderTest extends TestCase {
 		}
 	}
 
-	private function provider_expiry( string $id, DateTimeImmutable $expiry ): void {
-		$this->observations->record_provider_expiry(
-			provider: 'gh',
-			profile_id: $id,
-			report: CredentialExpiryReport::known( $expiry->format( 'Y-m-d\TH:i:s\Z' ) ),
-			checked_at: $this->now->format( 'Y-m-d\TH:i:s\Z' ),
-			material_tag: $this->secrets->credential_material_tag( 'gh', $id ) ?? self::UNSAVED_TAG
+	private function reminders( ?ProviderRegistry $providers = null, ?SecretsFile $secrets = null, ?CredentialExpiryObservationStore $observations = null ): CredentialExpiryReminder {
+		return new CredentialExpiryReminder( $providers ?? $this->providers, $secrets ?? $this->secrets, $observations ?? $this->observations, fn (): DateTimeImmutable => $this->now );
+	}
+
+	private function notice_preferences(): NoticePreference {
+		return new NoticePreference( fn (): DateTimeImmutable => $this->now );
+	}
+
+	private static function notice_lock_option(): string {
+		return AtomicStorage::NOTICE_LOCK_PREFIX . substr( hash( 'sha256', "wp_usermeta\0" . '17' . "\0" . CredentialExpiryNotice::USER_META_KEY ), 0, 32 );
+	}
+
+	/** @return array{status: string, total: ?int, items: list<never>} */
+	private static function empty_summary( string $status, ?int $total ): array {
+		return array(
+			'status' => $status,
+			'total'  => $total,
+			'items'  => array(),
 		);
 	}
 
-	private function advance_clock_one_day(): void {
-		$this->now = $this->now->modify( '+1 day' );
+	/** @param array<string, string>|null $known */
+	private function save_notice_event( NoticePreference $preferences, string $id, string $mode = NoticePreference::MODE_DISMISS, ?int $now = null, ?array $known = null ): bool {
+		return $preferences->save_events( 17, CredentialExpiryNotice::USER_META_KEY, array( $id => self::KNOWN_EVENTS[ $id ] ), $mode, $known ?? self::KNOWN_EVENTS, $now );
+	}
+
+	/** @return list<string> */
+	private function suppressed_notice_events( NoticePreference $preferences ): array {
+		return $preferences->suppressed_events( 17, CredentialExpiryNotice::USER_META_KEY, self::KNOWN_EVENTS );
+	}
+
+	/** @return array<string, array<string, mixed>> */
+	private static function decode_usermeta_events( string $raw ): array {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Inspect serialized usermeta payload written by SQL CAS.
+		$meta = unserialize( $raw, array( 'allowed_classes' => false ) );
+		self::assertIsArray( $meta );
+		self::assertIsArray( $meta['events'] ?? null );
+
+		return $meta['events'];
+	}
+
+	private function render_notice( ?CredentialExpiryNotice $notice = null, int $times = 1 ): string {
+		$notice ??= new CredentialExpiryNotice( $this->reminders() );
+		ob_start();
+		try {
+			for ( $index = 0; $index < $times; ++$index ) {
+				$notice->render();
+			}
+		} finally {
+			$html = (string) ob_get_clean();
+		}
+
+		return $html;
+	}
+
+	private function prepare_booster_notice_post( CredentialExpiryReminder $reminders, string $mode ): void {
+		$visible        = $reminders->visible( $reminders->affected(), 17, 'booster', new NoticePreference() );
+		$_POST['scope'] = 'booster';
+		$_POST['mode']  = $mode;
+		$_POST['state'] = \wp_create_nonce( $reminders->state_action( $visible, 'booster' ) );
+	}
+
+	private function credential( string $id, string $label, DateTimeImmutable|string|null $expiry = null ): void {
+		$this->secrets->save_credential(
+			'gh',
+			$id,
+			array(
+				'label'         => $label,
+				'kind'          => 'classic',
+				'configuration' => array(),
+			),
+			'test-token-' . $id
+		);
+		if ( null !== $expiry ) {
+			$this->provider_expiry( $id, $expiry instanceof DateTimeImmutable ? $expiry : $this->now->modify( $expiry ) );
+		}
+	}
+
+	private function provider_expiry( string $id, DateTimeImmutable $expiry ): void {
+		$this->observations->record_provider_expiry( provider: 'gh', profile_id: $id, report: CredentialExpiryReport::known( $expiry->format( 'Y-m-d\TH:i:s\Z' ) ), checked_at: $this->now->format( 'Y-m-d\TH:i:s\Z' ), material_tag: $this->secrets->credential_material_tag( 'gh', $id ) ?? self::UNSAVED_TAG );
+	}
+
+	private function read_sidecar_bytes(): ?string {
+		if ( ! is_file( $this->path ) ) {
+			return null;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
+		$contents = file_get_contents( $this->path );
+		self::assertIsString( $contents );
+
+		return $contents;
+	}
+
+	private function write_sidecar_bytes( string $contents ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native filesystem calls exercise the encrypted sidecar fixture.
+		self::assertNotFalse( file_put_contents( $this->path, $contents ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Native filesystem calls exercise the encrypted sidecar fixture.
+		self::assertTrue( chmod( $this->path, 0600 ) );
+	}
+
+	private function make_sidecar_unreadable( string $state ): void {
+		if ( 'key_only' === $state ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native filesystem calls exercise the encrypted sidecar fixture.
+			self::assertTrue( unlink( $this->path ) );
+			return;
+		}
+		if ( 'ciphertext_only' === $state ) {
+			InMemorySiteKeyStore::reset( $this->path );
+			return;
+		}
+		if ( 'malformed_envelope' === $state || 'truncated_envelope' === $state ) {
+			$this->write_sidecar_bytes( 'malformed_envelope' === $state ? "{}\n" : '{"format":' );
+			return;
+		}
+
+		$decoded = json_decode( (string) $this->read_sidecar_bytes(), true, 4, JSON_THROW_ON_ERROR );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- The fixture deliberately mutates the encoded authentication envelope without revealing plaintext.
+		$bytes = base64_decode( (string) $decoded['ciphertext'], true );
+		self::assertIsString( $bytes );
+		$bytes[0] = chr( ord( $bytes[0] ) ^ 1 );
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- The fixture deliberately mutates the encoded authentication envelope without revealing plaintext.
+		$decoded['ciphertext'] = base64_encode( $bytes );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The fixture deliberately mutates the encoded authentication envelope without revealing plaintext.
+		$this->write_sidecar_bytes( json_encode( $decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES ) . "\n" );
 	}
 
 	/** @return array<string, mixed> */
@@ -1400,6 +1227,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 	}
 }
 
+/**
+ * Bounded wp_options CAS lease test double shared by non-wpdb and isolated wpdb tests.
+ */
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Bounded wp_options CAS lease test double beside CredentialExpiryReminderTest.
 final class ReminderLeaseDatabase {
 	public string $options          = 'wp_options';
@@ -1435,30 +1265,24 @@ final class ReminderLeaseDatabase {
 	public function query( array $prepared ): int {
 		[$sql, $args]    = $prepared;
 		$this->queries[] = $sql;
+
+		return $this->execute_option_lease_query( $sql, $args ) ?? 0;
+	}
+
+	/** @param list<mixed> $args */
+	public function execute_option_lease_query( string $sql, array $args ): ?int {
 		if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
-			if ( null !== $this->before_lock ) {
-				$callback          = $this->before_lock;
-				$this->before_lock = null;
-				$callback();
-			}
+			self::fire( $this->before_lock );
 			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
 			if ( isset( $this->rows[ $option ] ) ) {
 				return 0;
 			}
 			$this->rows[ $option ] = (string) ( $args[2] ?? '' );
-			if ( null !== $this->after_lock ) {
-				$callback         = $this->after_lock;
-				$this->after_lock = null;
-				$callback();
-			}
+			self::fire( $this->after_lock );
 			return 1;
 		}
-		if ( str_starts_with( $sql, 'UPDATE' ) ) {
-			if ( null !== $this->before_update ) {
-				$callback            = $this->before_update;
-				$this->before_update = null;
-				$callback();
-			}
+		if ( str_starts_with( $sql, 'UPDATE %i SET option_value' ) ) {
+			self::fire( $this->before_update );
 			$option = is_string( $args[2] ?? null ) ? $args[2] : '';
 			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
 				return 0;
@@ -1466,7 +1290,7 @@ final class ReminderLeaseDatabase {
 			$this->rows[ $option ] = (string) ( $args[1] ?? '' );
 			return 1;
 		}
-		if ( str_starts_with( $sql, 'DELETE' ) ) {
+		if ( str_starts_with( $sql, 'DELETE FROM %i WHERE option_name' ) ) {
 			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
 			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[2] ?? '' ) ) {
 				return 0;
@@ -1474,6 +1298,17 @@ final class ReminderLeaseDatabase {
 			unset( $this->rows[ $option ] );
 			return 1;
 		}
-		return 0;
+
+		return null;
+	}
+
+	/** @param-out null $hook */
+	public static function fire( ?\Closure &$hook ): void {
+		if ( null === $hook ) {
+			return;
+		}
+		$callback = $hook;
+		$hook     = null;
+		$callback();
 	}
 }

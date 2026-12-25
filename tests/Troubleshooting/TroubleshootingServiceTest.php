@@ -788,13 +788,21 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_standing_installation_facts_never_enumerate_credentials_or_execute_operations(): void {
-		$provider                  = $this->provider();
-		$registry                  = new ProviderRegistry( array( $provider ) );
-		$provider->reject_metadata = true;
-		$local                     = new TroubleshootingLocalFixture( $this->local_results() );
-		$secrets                   = new TroubleshootingSecretsFixture( array() );
-		$service                   = new TroubleshootingService( $local, $registry, secrets: $secrets );
-		[ $facts, $options_read ]  = $this->record_option_reads( static fn (): array => $service->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) ) );
+		[ $snapshot, $options_read ] = $this->record_option_reads(
+			function (): array {
+				$provider                  = $this->provider();
+				$registry                  = new ProviderRegistry( array( $provider ) );
+				$provider->reject_metadata = true;
+				$local                     = new TroubleshootingLocalFixture( $this->local_results() );
+				$secrets                   = new TroubleshootingSecretsFixture( array() );
+				$service                   = new TroubleshootingService( $local, $registry, secrets: $secrets );
+				$facts                     = $service->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) );
+
+				return array( $facts, $service, $local, $provider, $secrets );
+			}
+		);
+
+		[ $facts, $service, $local, $provider, $secrets ] = $snapshot;
 
 		self::assertSame( array(), $facts['credentials'] );
 		self::assertSame( array( 'status' => 'not_checked' ), $facts['storage'] );
@@ -830,8 +838,9 @@ final class TroubleshootingServiceTest extends TestCase {
 		if ( $define_constant ) {
 			define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
 		}
-		$service                  = $this->service( array() );
-		[ $facts, $options_read ] = $this->record_option_reads( static fn (): array => $service->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) ) );
+		[ $facts, $options_read ] = $this->record_option_reads(
+			fn (): array => $this->service( array() )->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) )
+		);
 
 		self::assertSame( $expected, $facts['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
 		self::assertNotContains( GeneralPreferenceStore::OPTION_NAME, $options_read );

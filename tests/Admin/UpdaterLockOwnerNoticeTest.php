@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Dashboard;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\Support\BuildsStubDashboard;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 
@@ -22,6 +23,8 @@ require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 final class UpdaterLockOwnerNoticeTest extends TestCase {
+	use BuildsStubDashboard;
+
 	private AttemptRepositoryDatabase $database;
 	private mixed $previous_database;
 
@@ -86,7 +89,7 @@ final class UpdaterLockOwnerNoticeTest extends TestCase {
 	public function test_an_error_names_only_the_booster_owner_whose_lock_refused_it( \Closure $scenario, bool $named ): void {
 		$token = ( new WordPressUpdaterLock() )->acquire();
 		$scenario( $this->database );
-		$dashboard = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
+		$dashboard = $this->dashboard();
 		// A success notice leaves the refusal for the error that reports it.
 		$dashboard->add_message( 'Unrelated success.' );
 		$dashboard->add_message( new \WP_Error( 'ran_booster_test', 'Another package operation is in progress.' ) );

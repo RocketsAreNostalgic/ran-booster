@@ -40,19 +40,15 @@ final class CodeHealthRatchetTest extends TestCase {
 	 * Prune entries as #1047 replaces constructor bypasses.
 	 */
 	private const TEST_CONSTRUCTOR_BYPASS_ALLOWLIST = array(
-		'tests/AddOn/NativePortabilityFacadeTest.php',
 		'tests/AddOn/NativeProspectiveReleaseFacadeTest.php',
-		'tests/Admin/InstallUpdateCheckTest.php',
 		'tests/Admin/PackageAdminControllerBranchToolsTest.php',
 		'tests/Admin/PackageBranchChangeSaveTest.php',
-		'tests/Admin/UpdaterLockOwnerNoticeTest.php',
 		'tests/Deployment/AdmittedBranchHostAdapterCapacityTest.php',
 		'tests/Deployment/AdmittedBranchPathsTest.php',
 		'tests/Deployment/CaseSensitiveFolderInstallAndLinkTest.php',
 		'tests/Deployment/InstalledPackageSlugRoutesTest.php',
 		'tests/Deployment/PostDeployRollbackGuardTest.php',
 		'tests/Deployment/UnmatchedPushTest.php',
-		'tests/Portability/EncryptedStoreBlueprintIntegrationTest.php',
 		'tests/RepositoryProvider/ExternalFixturePluginTest.php',
 		'tests/RepositoryProvider/ProviderContractsTest.php',
 		'tests/WordPress/ManagedReleaseRuntimeTest.php',

@@ -340,3 +340,35 @@ test('no stylesheet rule hides a feedback result: a coded notice is the only ele
 	);
 	assert.doesNotMatch(source, /data-feedback-target/);
 });
+
+test('package update progress and Transporter apply/review results never call ranBoosterFeedback', () => {
+	// R9: Package update progress and Transporter Apply results stay local (only Download Blueprint toasts via ranBoosterFeedback),
+	// backing tests/e2e/journeys/j16-step3-install-transporter-feedback.spec.mjs Test 4.
+	const packagesJs = fs.readFileSync(
+		new URL('../../assets/ran-booster-packages.js', import.meta.url),
+		'utf8'
+	);
+	assert.doesNotMatch(
+		packagesJs,
+		/ranBoosterFeedback/,
+		'assets/ran-booster-packages.js'
+	);
+
+	const portabilityJs = fs.readFileSync(
+		new URL('../../assets/ran-booster-portability.js', import.meta.url),
+		'utf8'
+	);
+	const previewIndex = portabilityJs.indexOf(
+		'function initPortabilityPreview()'
+	);
+	assert.notEqual(
+		previewIndex,
+		-1,
+		'Expected initPortabilityPreview() in assets/ran-booster-portability.js'
+	);
+	assert.doesNotMatch(
+		portabilityJs.slice(previewIndex),
+		/ranBoosterFeedback/,
+		'assets/ran-booster-portability.js (apply/review)'
+	);
+});

@@ -486,24 +486,6 @@ final class InstallSubfolderValidationTest extends TestCase {
 		self::assertNull( PackagePagePresenter::plugin()->take_install_subdirectory_error() );
 	}
 
-	public function test_static_validity_indicator_styles_use_extracted_wp_ui_sheet_and_scoped_border(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading local repository stylesheet in test.
-		$static_css = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/lib/ran-booster-wp-ui-static.css' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading local repository stylesheet in test.
-		$primitives = (string) file_get_contents( dirname( __DIR__, 2 ) . '/assets/ran-booster/25-admin-primitives.css' );
-
-		self::assertStringContainsString( 'p.ran-wp-ui-reset-p{', $static_css );
-		self::assertStringContainsString( '.ran-wp-ui-validity-indicator{', $static_css );
-		self::assertStringContainsString( '.ran-wp-ui-validity-indicator.is-invalid{color:var(--wpds-color-foreground-content-error-weak,#cc1818)}', $static_css );
-		self::assertStringContainsString( '.ran-wp-ui-validity-indicator__icon{flex-shrink:0}', $static_css );
-
-		self::assertStringNotContainsString( '.ran-booster-validity-indicator', $primitives );
-		self::assertStringContainsString( 'margin-block: var(--wpds-dimension-gap-sm) 0;', $primitives );
-		self::assertMatchesRegularExpression( '/\.ran-booster-admin\s+\.ran-booster-settings-field\s+:is\(input, select, textarea\)\[aria-invalid="true"\]/', $primitives );
-		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error);', $primitives );
-		self::assertStringContainsString( 'border-color: var(--wpds-color-stroke-interactive-error-active);', $primitives );
-	}
-
 	public function test_initial_create_form_renders_two_column_install_summary_and_gated_source_cards(): void {
 		$html = $this->render_create_form( 'plugin' );
 

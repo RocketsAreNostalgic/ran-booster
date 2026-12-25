@@ -531,16 +531,27 @@ final class PortabilityMigrationHooksTest extends TestCase {
 	}
 
 	public function test_modes_beginning_with_a_segment_of_cores_own_ids_are_reserved(): void {
+		[ $portability_html ] = $this->render( array() );
+		$review_html          = $this->render_review_fixture();
+
 		$segments = array();
-		foreach ( array( 'portability.php', 'portability-review.php' ) as $view ) {
-			$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/views/' . $view ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
-			preg_match_all( '/ran-booster-portability-([a-z0-9]+)/', $source, $matches );
-			$segments = array_merge( $segments, $matches[1] );
+		foreach ( array( $portability_html, $review_html ) as $rendered_html ) {
+			$id_nodes = $this->xpath( $rendered_html )->query( '//*[@id]' );
+			self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
+			foreach ( $id_nodes as $node ) {
+				self::assertInstanceOf( \DOMElement::class, $node );
+				$id = $node->getAttribute( 'id' );
+				if ( str_starts_with( $id, 'ran-booster-portability-' ) ) {
+					$segments[] = explode( '-', substr( $id, strlen( 'ran-booster-portability-' ) ) )[0];
+				}
+			}
 		}
 		$segments = array_values( array_unique( $segments ) );
-		self::assertContains( 'mode', $segments );
-		self::assertContains( 'export', $segments );
-		self::assertContains( 'import', $segments );
+		sort( $segments );
+		self::assertSame(
+			array( 'credential', 'credentials', 'export', 'file', 'heading', 'import', 'mode', 'package', 'password', 'review', 'target' ),
+			$segments
+		);
 
 		foreach ( array_merge( $segments, array( 'mode-heading', 'export-later', '&#105;mport' ) ) as $mode ) {
 			[ $html, $log ] = $this->render(
@@ -554,6 +565,59 @@ final class PortabilityMigrationHooksTest extends TestCase {
 			self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-mode-heading"' ), $mode );
 			self::assertSame( array( $this->dropped( 'modes', 'reserved' ), $this->dropped( 'flows', 'reserved' ) ), $log, $mode );
 		}
+	}
+
+	private function render_review_fixture(): string {
+		$choice                      = array(
+			array(
+				'id'    => 'saved-gh',
+				'label' => 'Saved GitHub token',
+			),
+		);
+		$portability_credential_rows = array(
+			array(
+				'ordinal'           => 0,
+				'provider'          => 'gh',
+				'provider_label'    => 'GitHub',
+				'label'             => 'Deployment token',
+				'action'            => 'import',
+				'decision_required' => true,
+				'proposed_count'    => 1,
+				'target_choices'    => $choice,
+			),
+			array(
+				'ordinal'           => 1,
+				'role'              => 'lookup',
+				'provider'          => 'gh',
+				'provider_label'    => 'GitHub',
+				'label'             => 'Public lookup token',
+				'decision_required' => true,
+				'target_choices'    => $choice,
+			),
+		);
+		$portability_review_rows     = array(
+			array(
+				'name'                => 'Example Plugin',
+				'identifier'          => 'example/example.php',
+				'type'                => 'Plugin',
+				'action'              => 'install',
+				'repository_conflict' => true,
+				'update_uri_warning'  => 'Update URI differs.',
+				'credential'          => array( 'choices' => $choice ),
+			),
+			array(
+				'name'                     => 'Adopted Theme',
+				'identifier'               => 'adopted-theme',
+				'type'                     => 'Theme',
+				'action'                   => 'adopt',
+				'adopt_unavailable_reason' => 'Cannot connect.',
+			),
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/portability-review.php';
+
+		return (string) ob_get_clean();
 	}
 
 	/**

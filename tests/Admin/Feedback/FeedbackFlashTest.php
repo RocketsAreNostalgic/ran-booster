@@ -11,6 +11,7 @@ namespace RAN\Tests\Admin\Feedback;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\BoosterNoticeScope;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Feedback\FeedbackFlash;
 
@@ -424,12 +425,45 @@ final class FeedbackFlashTest extends TestCase {
 	}
 
 	public function test_the_flash_is_rendered_only_by_the_booster_shell_view_after_the_shell_notices(): void {
-		$root = dirname( __DIR__, 3 );
-		$base = (string) file_get_contents( $root . '/views/base.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
+		$GLOBALS['ran_booster_notice_scope_screen'] = (object) array( 'id' => 'toplevel_page_ran-booster' );
+		BoosterNoticeScope::render(
+			static function (): void {
+				echo '<div class="notice notice-warning"><p>Queued shell notice.</p></div>';
+			}
+		);
+		FeedbackFlash::enqueue( 'release_check_current' );
 
-		self::assertSame( 1, substr_count( $base, 'FeedbackFlash::render()' ) );
-		self::assertGreaterThan( strpos( $base, 'BoosterNoticeScope::render_shell_notices()' ), strpos( $base, 'FeedbackFlash::render()' ) );
+		$view           = 'notices';
+		$messages       = array();
+		$tabs           = array();
+		$plugin_headers = array(
+			'author'     => 'RAN',
+			'author_uri' => 'https://example.test',
+			'version'    => '1.0.0',
+		);
 
+		try {
+			ob_start();
+			require dirname( __DIR__, 3 ) . '/views/base.php';
+			$html = (string) ob_get_clean();
+		} finally {
+			unset( $GLOBALS['ran_booster_notice_scope_screen'] );
+			ob_start();
+			BoosterNoticeScope::render_shell_notices();
+			ob_end_clean();
+		}
+
+		self::assertSame( 1, substr_count( $html, 'Queued shell notice.' ) );
+		self::assertSame( 1, substr_count( $html, 'data-ran-booster-feedback' ) );
+		self::assertSame( 1, substr_count( $html, 'data-feedback-key="release_check_current"' ) );
+		$notice_pos = strpos( $html, 'Queued shell notice.' );
+		$flash_pos  = strpos( $html, 'data-ran-booster-feedback' );
+		self::assertIsInt( $notice_pos );
+		self::assertIsInt( $flash_pos );
+		self::assertGreaterThan( $notice_pos, $flash_pos );
+		self::assertSame( '', $this->render() );
+
+		$root    = dirname( __DIR__, 3 );
 		$callers = array();
 		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root . '/RAN', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
 			if ( $file instanceof \SplFileInfo && 'php' === $file->getExtension()

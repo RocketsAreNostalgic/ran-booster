@@ -18,7 +18,7 @@ use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\{ManagedRepository, PackageSource, Plugin};
 use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, ProviderWebhookPolicy, PushEvent, RepositoryProvider, WebhookNormalizer, WebhookRequest};
 use RAN\Secrets\SecretsFile;
-use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
+use RAN\Storage\{Database, PluginRepository, ThemeRepository};
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\{EmptyAuthenticatedWebhookDeliveryEvidenceReader, InertWebhookPolicy};
 use RAN\Webhook\{SignedWebhookVerifier, WebhookProcessor};
@@ -415,8 +415,7 @@ final class UnmatchedPushTest extends TestCase {
 			new ProviderRegistry( array( $provider ) ),
 			new WordPressWorkerWakeup( $attempts ),
 			sys_get_temp_dir() . '/ran-booster-unmatched-maintenance',
-			$this->createStub( WordPressUpdaterLock::class ),
-			source_guard: new RepositorySourceGuard( new stdClass(), $this->createStub( Database::class ) )
+			$this->createStub( WordPressUpdaterLock::class )
 		);
 	}
 

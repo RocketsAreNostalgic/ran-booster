@@ -1459,11 +1459,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$queries        = $this->recorded_queries();
 		$count_query    = "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE";
 		$primary_prune  = 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)';
-		$count_index    = self::first_query_index( $queries, $count_query );
-		$delivery_index = self::first_query_index( $queries, "WHERE provider = 'gh' AND delivery_id = 'delivery-cross-pkg-b' ORDER BY package_type, package_slug FOR UPDATE" );
-		$history_index  = self::first_query_index( $queries, "WHERE package_type = 'plugin' AND package_slug = 'cross-pkg-b' ORDER BY created_at ASC, id ASC FOR UPDATE" );
-		$aged_index     = self::first_query_index( $queries, $primary_prune, 'AND created_at <' );
-		$over_index     = self::first_query_index( $queries, $primary_prune, 'LIMIT 1 FOR UPDATE' );
+		$count_index    = self::last_query_index( $queries, $count_query );
+		$delivery_index = self::last_query_index( $queries, "WHERE provider = 'gh' AND delivery_id = 'delivery-cross-pkg-b' ORDER BY package_type, package_slug FOR UPDATE" );
+		$history_index  = self::last_query_index( $queries, "WHERE package_type = 'plugin' AND package_slug = 'cross-pkg-b' ORDER BY created_at ASC, id ASC FOR UPDATE" );
+		$aged_index     = self::last_query_index( $queries, $primary_prune, 'AND created_at <' );
+		$over_index     = self::last_query_index( $queries, $primary_prune, 'LIMIT 1 FOR UPDATE' );
 		$deletes        = array_values( array_filter( $queries, static fn ( string $q ): bool => str_starts_with( $q, 'DELETE FROM `wp_ran_booster_deployment_attempts`' ) ) );
 
 		foreach ( $deletes as $delete_query ) {
@@ -1484,8 +1484,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		// Manual single and batch admissions also acquire the table-wide package_history lock before per-package scans.
 		/** @param list<string> $recorded */
 		$assert_manual_lock_order = static function ( array $recorded, string $label ) use ( $count_query, $primary_prune ): void {
-			$m_count   = self::first_query_index( $recorded, $count_query );
-			$m_history = self::first_query_index( $recorded, 'ORDER BY created_at ASC, id ASC FOR UPDATE' );
+			$m_count   = self::last_query_index( $recorded, $count_query );
+			$m_history = self::last_query_index( $recorded, 'ORDER BY created_at ASC, id ASC FOR UPDATE' );
 			$m_prune   = self::first_query_index( $recorded, $primary_prune );
 			self::assertNotNull( $m_count, $label );
 			self::assertNotNull( $m_history, $label );
@@ -2528,6 +2528,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 
 		return null;
+	}
+
+	/** @param array<int, string> $queries */
+	private static function last_query_index( array $queries, string ...$needles ): ?int {
+		return self::first_query_index( array_reverse( $queries, true ), ...$needles );
 	}
 
 	/**

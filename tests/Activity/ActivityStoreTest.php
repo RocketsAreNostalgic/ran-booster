@@ -1688,7 +1688,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 		$this->connection->queries = array();
 		self::assertTrue( $this->store->activity_history( array( 'outcome' => 'needs_attention' ) )['available'] );
-		$history_sql = $this->last_query();
+		$history_sql = $this->first_query();
 		self::assertStringContainsString( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)', $history_sql );
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $history_sql );
 		self::assertSame( 1, substr_count( $history_sql, 'ROW_NUMBER() OVER' ) );
@@ -1697,7 +1697,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		foreach ( array( 'skipped', 'échec' ) as $non_deployment_outcome ) {
 			$this->connection->queries = array();
 			self::assertTrue( $this->store->activity_history( array( 'outcome' => $non_deployment_outcome ) )['available'] );
-			$outcome_sql = $this->last_query();
+			$outcome_sql = $this->first_query();
 			self::assertStringContainsString( 'CAST(status AS BINARY) = CAST(%s AS BINARY)', $outcome_sql );
 			self::assertStringNotContainsString( 'deployment_state = %s', $outcome_sql );
 		}
@@ -1714,7 +1714,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				)
 			)['available']
 		);
-		$decisive_sql = $this->last_query();
+		$decisive_sql = $this->first_query();
 		self::assertStringContainsString( "deployment_attempt_id IS NOT NULL AND deployment_state = 'needs_attention' AND deployment_resolved_at IS NULL", $decisive_sql );
 		self::assertStringNotContainsString( 'JSON_EXTRACT', $decisive_sql );
 	}
@@ -1796,7 +1796,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 
 		self::assertTrue( $this->progress_operator_review( $correlation, 42, '2026-11-18 10:00:00' ) );
-		$written_facts = $this->last_prepared_facts( 2 );
+		$written_facts = $this->last_prepared_facts();
 		self::assertSame( 'adopt_failed', $written_facts['branch_reason'] ?? null );
 		self::assertSame( 'provider_rate_limited', $written_facts['replaced_outcome'] ?? null );
 		self::assertSame( 1800000000, $written_facts['retry_at'] ?? null );
@@ -1883,7 +1883,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				)
 			);
 			self::assertTrue( $this->progress_operator_review( self::correlation( 'c' ), 99, '2026-12-16 10:00:00' ) );
-			self::assertSame( $detail, $this->last_prepared_facts( 2 )['branch_detail'] ?? null );
+			self::assertSame( $detail, $this->last_prepared_facts()['branch_detail'] ?? null );
 		}
 	}
 
@@ -2032,6 +2032,12 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		return $prepared;
 	}
 
+	private function first_query(): string {
+		$query = $this->connection->queries[0] ?? null;
+		self::assertIsString( $query );
+		return $query;
+	}
+
 	private function last_query(): string {
 		$query = end( $this->connection->queries );
 		self::assertIsString( $query );
@@ -2039,8 +2045,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private function last_prepared_facts( int $arg_index ): array {
-		$decoded = json_decode( (string) $this->last_prepared()['args'][ $arg_index ], true );
+	private function last_prepared_facts(): array {
+		$decoded = json_decode( (string) $this->last_prepared()['args'][2], true );
 		self::assertIsArray( $decoded );
 		return $decoded;
 	}

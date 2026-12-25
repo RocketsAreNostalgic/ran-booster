@@ -2903,11 +2903,13 @@ Missing, malformed, unknown or reserved chapter references fall back to
 Reference, with existing general contributions in their original relative
 order before About. Chapter assignment does not change collection precedence
 for duplicate article IDs. Chapters with no accepted articles are omitted.
-Core allocates heading IDs after accepting articles so chapter headings cannot
-take over an existing article or internal anchor. Content callbacks run once,
-including when one article supplies both the index and body; a callback failure
-retains the article's assigned chapter and existing unavailable message. The
-first requested open article is selected in final page order.
+Core reserves its own chapter heading IDs alongside other Core page anchors and
+allocates custom chapter heading IDs after accepting articles so custom chapter
+headings cannot take over an existing article or internal anchor. Content
+callbacks run once, including when one article supplies both the index and body;
+a callback failure retains the article's assigned chapter and existing
+unavailable message. The first requested open article is selected in final page
+order.
 
 Deactivation removes an extension's definitions and articles on the next
 request. If a surviving article refers to a removed chapter, it falls back to

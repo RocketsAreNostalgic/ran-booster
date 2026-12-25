@@ -6,35 +6,49 @@ namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
-use RAN\PackageRepositoryRequestResolver;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
+use RAN\InvalidPackageSubdirectory;
 use RAN\ManagedRepository;
 use RAN\PackageOperation;
+use RAN\PackageRepositoryRequestResolver;
+use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\ProviderWebhookPolicy;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\PublicRepositoryBrowseMetadata;
-use RAN\RepositoryProvider\RepositoryBrowseRequest;
-use RAN\RepositoryProvider\RepositoryBrowseResult;
+use RAN\RepositoryProvider\RepositoryBranchLister;
+use RAN\RepositoryProvider\RepositoryBranchListRequest;
+use RAN\RepositoryProvider\RepositoryBranchListResult;
+use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryReference;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\UnknownProvider;
 use RAN\RepositoryProvider\UnsupportedProviderCapability;
-use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
-use RAN\RepositoryProvider\WebhookRequest;
-use RuntimeException;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
+use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
+use RuntimeException;
 
+/** Contracts for server-side package repository resolution, branch verification, public lookup profiles, and unchanged-edit fallback. */
 final class PackageRepositoryRequestResolverTest extends TestCase {
+
+	use AssertsExceptions;
 
 	/** @return array<string, array{array<string, mixed>, ?string, bool}> */
 	public static function credential_choices(): array {
@@ -44,6 +58,7 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			'credential_id'          => 'own-profile',
 			'expected_credential_id' => 'own-profile',
 		);
+
 		return array(
 			'another credential'          => array( array( 'credential_id' => 'other-profile' ) + $own, 'own-profile', true ),
 			'a first credential'          => array( $own, '', true ),
@@ -58,21 +73,9 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			),
 			'its own, without a provider' => array( array( 'provider' => null ) + $own, 'own-profile', true ),
 			'its own, slashed as posted'  => array( array( 'repository' => 'owner\\/example' ) + $own, 'own-profile', false ),
-			'anonymous'                   => array(
-				array(
-					'credential_id' => '  ',
-				) + $own,
-				'own-profile',
-				false,
-			),
+			'anonymous'                   => array( array( 'credential_id' => '  ' ) + $own, 'own-profile', false ),
 			'no credential fields'        => array( array(), '', false ),
-			'values that are not text'    => array(
-				array(
-					'credential_id' => array( 'other-profile' ),
-				),
-				'',
-				false,
-			),
+			'values that are not text'    => array( array( 'credential_id' => array( 'other-profile' ) ), '', false ),
 		);
 	}
 
@@ -88,27 +91,13 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( $chooses, PackageRepositoryRequestResolver::chooses_credential( $request, $package ) );
 	}
 
-	/** @return list<array{string,bool,?string}> */
-	public static function save_branch_targets(): array {
-		return array( array( '', false, null ), array( 'feature/é', false, null ), array( 'feature/private', true, 'deployment-profile' ) );
-	}
-
-	/** @return list<array{bool}> */
-	public static function failed_branch_revisions(): array {
-		return array( array( false ), array( true ) );
-	}
-
-	#[DataProvider( 'failed_branch_revisions' )]
+	#[TestWith( array( false ), 'empty revision' )]
+	#[TestWith( array( true ), 'typed provider failure' )]
 	public function test_save_discards_preparation_when_revision_cannot_be_verified( bool $typed_failure ): void {
-		$provider = $this->createMock( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Fixture', 'https://example.test/', 'Owner' ) );
-		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( \RAN\RepositoryProvider\ProviderDiagnostics::class ) );
-		$provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'owner/repository', 'repository', 'repo-42', false, 'main', null ) );
-		$archive = $this->createMock( PreparedArchive::class );
-		$archive->expects( self::never() )->method( 'get_url' );
-		$archive->expects( self::once() )->method( 'cleanup' );
+		$provider = $this->mocked_provider( 'bb', self::descriptor( locator: 'owner/repository', provider_repository_id: 'repo-42' ) );
+		$archive  = $this->verification_archive();
 		if ( $typed_failure ) {
-			$failure = new \RAN\RepositoryProvider\ProviderRequestFailed( new \RAN\RepositoryProvider\ProviderFailure( 'ref_not_found' ) );
+			$failure = new ProviderRequestFailed( new ProviderFailure( 'ref_not_found' ) );
 			$archive->method( 'get_resolved_ref' )->willThrowException( $failure );
 			$this->expectExceptionObject( $failure );
 		} else {
@@ -116,7 +105,8 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			$this->expectException( RuntimeException::class );
 		}
 		$provider->method( 'prepare_archive' )->willReturn( $archive );
-		( new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) ) )->resolve_branch(
+
+		$this->resolver( $provider )->resolve_branch(
 			array(
 				'provider'   => 'bb',
 				'repository' => 'owner/repository',
@@ -124,19 +114,37 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		);
 	}
 
-	#[DataProvider( 'save_branch_targets' )]
+	#[TestWith( array( '', false, null ), 'default branch public' )]
+	#[TestWith( array( 'feature/é', false, null ), 'utf8 branch public' )]
+	#[TestWith( array( 'feature/private', true, 'deployment-profile' ), 'explicit branch private' )]
 	public function test_save_verifies_the_chosen_branch_with_the_resolved_access( string $branch, bool $is_private, ?string $credential ): void {
-		$provider = $this->createMock( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Fixture', 'https://example.test/', 'Owner' ) );
-		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( \RAN\RepositoryProvider\ProviderDiagnostics::class ) );
-		$provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'owner/repository', 'repository', 'repo-42', $is_private, 'trunk', $credential ) );
-		$archive = $this->createMock( PreparedArchive::class );
-		$archive->expects( self::never() )->method( 'get_url' );
-		$archive->method( 'get_resolved_ref' )->willReturn( str_repeat( 'a', 40 ) );
-		$archive->expects( self::once() )->method( 'cleanup' );
+		$provider        = $this->mocked_provider(
+			'bb',
+			self::descriptor(
+				locator: 'owner/repository',
+				provider_repository_id: 'repo-42',
+				is_private: $is_private,
+				default_branch: 'trunk',
+				credential_id: $credential
+			)
+		);
+		$archive         = $this->verification_archive();
+		$expected_ref    = str_repeat( 'a', 40 );
 		$expected_branch = '' === $branch ? 'trunk' : $branch;
-		$provider->expects( self::once() )->method( 'prepare_archive' )->with( self::callback( static fn ( ArchiveRequest $request ): bool => $expected_branch === $request->ref && 'repo-42' === $request->repository->provider_repository_id && $is_private === $request->repository->private && $credential === $request->repository->credential_id ) )->willReturn( $archive );
-		$result = ( new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) ) )->resolve_branch(
+		$archive->method( 'get_resolved_ref' )->willReturn( $expected_ref );
+		$provider->expects( self::once() )
+			->method( 'prepare_archive' )
+			->with(
+				self::callback(
+					static fn ( ArchiveRequest $request ): bool => $expected_branch === $request->ref
+						&& 'repo-42' === $request->repository->provider_repository_id
+						&& $is_private === $request->repository->private
+						&& $credential === $request->repository->credential_id
+				)
+			)
+			->willReturn( $archive );
+
+		$result = $this->resolver( $provider )->resolve_branch(
 			array(
 				'provider'      => 'bb',
 				'repository'    => 'owner/repository',
@@ -144,33 +152,34 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				'credential_id' => $credential ?? '',
 			)
 		);
-		self::assertSame( '' === $branch ? 'trunk' : $branch, $result['branch'] );
-		self::assertSame( str_repeat( 'a', 40 ), $result['resolved_ref'] );
+
+		self::assertSame( $expected_branch, $result['branch'] );
+		self::assertSame( $expected_ref, $result['resolved_ref'] );
 	}
 
-	public function test_invalid_subdirectory_keeps_typed_admin_refusal_in_both_paths(): void {
-		$provider = $this->resolving_provider( new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', 'provider-id-42', true, 'main', 'bitbucket-deploy' ) );
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-		foreach ( array( false, true ) as $unchanged ) {
-			try {
-				$request = array_merge( $this->edit_request(), array( 'subdirectory' => '../invalid' ) );
-				if ( $unchanged ) {
-					$resolver->resolve_unchanged( $request, $this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true ) );
-				} else {
-					$resolver->resolve( $request );
-				}
-				self::fail( 'Invalid path accepted.' );
-			} catch ( \RAN\InvalidPackageSubdirectory $failure ) {
-				self::assertSame( 'The package subdirectory must be a normalized relative path.', $failure->getMessage() );
-				self::assertNull( $provider->request );
-			}
-		}
+	#[TestWith( array( false ), 'resolve' )]
+	#[TestWith( array( true ), 'resolve_unchanged' )]
+	public function test_invalid_subdirectory_keeps_typed_admin_refusal_in_both_paths( bool $unchanged ): void {
+		[ $provider, $recorded ] = $this->recording_provider( self::descriptor( is_private: true, credential_id: 'bitbucket-deploy' ) );
+		$resolver                = $this->resolver( $provider );
+		$request                 = $this->edit_request( array( 'subdirectory' => '../invalid' ) );
+
+		self::assert_throws(
+			InvalidPackageSubdirectory::class,
+			fn (): ?array => $unchanged
+				? $resolver->resolve_unchanged( $request, $this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true ) )
+				: $resolver->resolve( $request ),
+			'Invalid path accepted.',
+			'The package subdirectory must be a normalized relative path.'
+		);
+		self::assertNull( $recorded->request );
 	}
 
 	/** @param array<string, mixed> $input */
-	#[DataProvider( 'invalid_command_providers' )]
+	#[TestWith( array( array() ), 'missing provider' )]
+	#[TestWith( array( array( 'provider' => 'GitHub!' ) ), 'invalid provider syntax' )]
 	public function test_install_commands_require_an_exact_provider_code( array $input ): void {
-		$this->expectException( \InvalidArgumentException::class );
+		$this->expectException( InvalidArgumentException::class );
 
 		PackageOperation::from_input(
 			'install-plugin',
@@ -185,30 +194,19 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		);
 	}
 
-	/** @return list<array{array<string, mixed>}> */
-	public static function invalid_command_providers(): array {
-		return array(
-			array( array() ),
-			array( array( 'provider' => 'GitHub!' ) ),
-		);
-	}
-
 	public function test_resolved_metadata_overrides_missing_client_identity_and_scopes_the_selected_credential(): void {
-		$opaque_locator = 'workspace/%2Frepository<tag>';
-		$provider       = $this->resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'bb' ),
-				$opaque_locator,
-				'resolved-repository',
-				'provider-id-42',
-				true,
-				'trunk',
-				'bitbucket-deploy'
+		$opaque_locator          = 'workspace/%2Frepository<tag>';
+		[ $provider, $recorded ] = $this->recording_provider(
+			self::descriptor(
+				locator: $opaque_locator,
+				package_slug: 'resolved-repository',
+				is_private: true,
+				default_branch: 'trunk',
+				credential_id: 'bitbucket-deploy'
 			)
 		);
-		$resolver       = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
 
-		$result = $resolver->resolve(
+		$result = $this->resolver( $provider )->resolve(
 			array(
 				'provider'                            => 'bb',
 				'repository'                          => $opaque_locator,
@@ -228,61 +226,57 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( '1', $result['private'] );
 		self::assertSame( 'bitbucket-deploy', $result['credential_id'] );
 		self::assertSame( 'trunk', $result['branch'] );
-		self::assertNull( $provider->archive_request, 'Generic repository resolution remains metadata-only.' );
-		self::assertInstanceOf( RepositoryLookupRequest::class, $provider->request );
-		self::assertSame( $opaque_locator, $provider->request->locator );
+		self::assertNull( $recorded->archive_request, 'Generic repository resolution remains metadata-only.' );
+		self::assertInstanceOf( RepositoryLookupRequest::class, $recorded->request );
+		self::assertSame( $opaque_locator, $recorded->request->locator );
 		self::assertSame( 'resolved-package', $result['package_slug'] );
 		self::assertSame( 'packages/resolved-package', $result['subdirectory'] );
-		self::assertSame( 'bitbucket-deploy', $provider->request->credential_id );
-		self::assertFalse( $provider->request->public_only );
+		self::assertSame( 'bitbucket-deploy', $recorded->request->credential_id );
+		self::assertFalse( $recorded->request->public_only );
 	}
 
 	public function test_matching_opaque_repository_identity_expectation_is_accepted(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', "opaque\\id'42", false, 'main', null )
-		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-		$result   = $resolver->resolve(
+		[ $provider ] = $this->recording_provider( self::descriptor( provider_repository_id: "opaque\\id'42" ) );
+		$resolver     = $this->resolver( $provider );
+		$result       = $resolver->resolve(
 			array(
 				'provider'               => 'bb',
 				'repository'             => 'workspace/repository',
 				'provider_repository_id' => "opaque\\\\id\\'42",
 			)
 		);
-		$typed    = $resolver->resolve_repository( 'bb', 'workspace/repository', null, "opaque\\id'42" );
+		$typed        = $resolver->resolve_repository( 'bb', 'workspace/repository', null, "opaque\\id'42" );
 
 		self::assertSame( "opaque\\id'42", $result['provider_repository_id'] );
 		self::assertSame( "opaque\\id'42", $typed->provider_repository_id );
 	}
 
 	public function test_mismatched_or_malformed_repository_identity_expectation_is_refused_after_resolution(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', "opaqueid'42", false, 'main', null )
-		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
+		[ $provider, $recorded ] = $this->recording_provider( self::descriptor( provider_repository_id: "opaqueid'42" ) );
+		$resolver                = $this->resolver( $provider );
 
-		try {
-			$resolver->resolve(
+		self::assert_throws(
+			RuntimeException::class,
+			static fn (): array => $resolver->resolve(
 				array(
 					'provider'               => 'bb',
 					'repository'             => 'workspace/repository',
 					'provider_repository_id' => "opaque\\\\id\\'42",
 				)
-			);
-			self::fail( 'Expected a stale browser repository identity expectation to be refused.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Repository identity no longer matches the provider resolution.', $exception->getMessage() );
-			self::assertNotNull( $provider->request );
-		}
+			),
+			'Expected a stale browser repository identity expectation to be refused.',
+			'Repository identity no longer matches the provider resolution.'
+		);
+		self::assertNotNull( $recorded->request );
 
-		try {
-			$resolver->resolve_repository( 'bb', 'workspace/repository', null, "opaque\\id'42" );
-			self::fail( 'Expected a stale programmatic repository identity expectation to be refused.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Repository identity no longer matches the provider resolution.', $exception->getMessage() );
-		}
+		self::assert_throws(
+			RuntimeException::class,
+			static fn (): RepositoryDescriptor => $resolver->resolve_repository( 'bb', 'workspace/repository', null, "opaque\\id'42" ),
+			'Expected a stale programmatic repository identity expectation to be refused.',
+			'Repository identity no longer matches the provider resolution.'
+		);
 
-		$this->expectException( \InvalidArgumentException::class );
+		$this->expectException( InvalidArgumentException::class );
 		$this->expectExceptionMessage( 'repository identity expectation' );
 		$resolver->resolve(
 			array(
@@ -310,27 +304,23 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	}
 
 	public function test_mixed_case_repository_name_becomes_one_deployable_installation_slug(): void {
-		$provider  = $this->resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				'RocketsAreNostalgic/tnyGmaps',
-				'tnyGmaps',
-				'565105478',
-				false,
-				'master',
-				null
-			),
-			ProviderCode::parse( 'gh' )
+		[ $provider ] = $this->recording_provider(
+			self::descriptor(
+				provider: 'gh',
+				locator: 'RocketsAreNostalgic/tnyGmaps',
+				package_slug: 'tnyGmaps',
+				provider_repository_id: '565105478',
+				default_branch: 'master'
+			)
 		);
-		$resolver  = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-		$result    = $resolver->resolve(
+		$result       = $this->resolver( $provider )->resolve(
 			array(
 				'provider'   => 'gh',
 				'repository' => 'RocketsAreNostalgic/tnyGmaps',
 				'branch'     => '',
 			)
 		);
-		$operation = PackageOperation::from_input( 'install-plugin', $result );
+		$operation    = PackageOperation::from_input( 'install-plugin', $result );
 
 		self::assertSame( 'RocketsAreNostalgic/tnyGmaps', $result['repository'] );
 		self::assertSame( '565105478', $result['provider_repository_id'] );
@@ -338,45 +328,37 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( 'tnygmaps', $operation->package_slug );
 	}
 
-	public function test_nested_fixture_install_uses_the_same_directory_with_or_without_atrailing_slash(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'RocketsAreNostalgic/booster-fixture-plugin', 'booster-fixture-plugin', '1315521150', false, 'main', null ),
-			ProviderCode::parse( 'gh' )
+	#[TestWith( array( 'branch-fixture' ), 'without trailing slash' )]
+	#[TestWith( array( 'branch-fixture/' ), 'with trailing slash' )]
+	public function test_nested_fixture_install_uses_the_same_directory_with_or_without_atrailing_slash( string $subdirectory ): void {
+		[ $provider ] = $this->recording_provider(
+			self::descriptor(
+				provider: 'gh',
+				locator: 'RocketsAreNostalgic/booster-fixture-plugin',
+				package_slug: 'booster-fixture-plugin',
+				provider_repository_id: '1315521150'
+			)
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-		foreach ( array( 'branch-fixture', 'branch-fixture/' ) as $subdirectory ) {
-			$request   = $resolver->resolve(
-				array(
-					'provider'     => 'gh',
-					'repository'   => 'RocketsAreNostalgic/booster-fixture-plugin',
-					'branch'       => 'main',
-					'subdirectory' => $subdirectory,
-				)
-			);
-			$operation = PackageOperation::from_input( 'install-plugin', $request );
+		$request      = $this->resolver( $provider )->resolve(
+			array(
+				'provider'     => 'gh',
+				'repository'   => 'RocketsAreNostalgic/booster-fixture-plugin',
+				'branch'       => 'main',
+				'subdirectory' => $subdirectory,
+			)
+		);
+		$operation    = PackageOperation::from_input( 'install-plugin', $request );
 
-			self::assertSame( 'branch-fixture', $operation->subdirectory );
-			self::assertSame( 'branch-fixture', $operation->package_slug );
-			self::assertSame( '1315521150', $operation->provider_repository_id );
-		}
+		self::assertSame( 'branch-fixture', $operation->subdirectory );
+		self::assertSame( 'branch-fixture', $operation->package_slug );
+		self::assertSame( '1315521150', $operation->provider_repository_id );
 	}
 
 	public function test_explicit_branch_is_preserved_over_the_resolved_default_branch(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				'owner/repository',
-				'repository',
-				'1001',
-				false,
-				'main',
-				null
-			),
-			ProviderCode::parse( 'gh' )
+		[ $provider ] = $this->recording_provider(
+			self::descriptor( provider: 'gh', locator: 'owner/repository', provider_repository_id: '1001' )
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-
-		$result = $resolver->resolve(
+		$result       = $this->resolver( $provider )->resolve(
 			array(
 				'provider'   => 'gh',
 				'repository' => 'owner/repository',
@@ -393,63 +375,28 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	}
 
 	public function test_push_to_deploy_requires_webhook_capability_before_resolution(): void {
-		$provider = new class() implements RepositoryProvider {
+		$provider = $this->mocked_provider( 'gh' );
+		$provider->expects( self::never() )->method( 'resolve_repository' );
 
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public int $resolve_calls = 0;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of resolve_repository retains the production method contract; these inputs do not affect this controlled result.
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				++$this->resolve_calls;
-
-				throw new RuntimeException( 'Resolution must not be reached.' );
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of prepare_archive retains the production method contract; these inputs do not affect this controlled result.
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				throw new RuntimeException( 'Archive preparation is not used by this test.' );
-			}
-		};
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-
-		try {
-			$resolver->resolve(
-				array(
-					'provider'          => 'gh',
-					'repository'        => 'owner/repository',
-					'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
-				)
-			);
-			self::fail( 'Expected Push-to-Deploy to require webhook normalization.' );
-		} catch ( UnsupportedProviderCapability ) {
-			self::assertSame( 0, $provider->resolve_calls );
-		}
+		$this->expectException( UnsupportedProviderCapability::class );
+		$this->resolver( $provider )->resolve(
+			array(
+				'provider'          => 'gh',
+				'repository'        => 'owner/repository',
+				'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
+			)
+		);
 	}
 
 	public function test_mismatched_provider_response_is_rejected(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				'owner/repository',
-				'repository',
-				'1001',
-				false,
-				'main',
-				null
-			),
-			ProviderCode::parse( 'bb' )
+		[ $provider ] = $this->recording_provider(
+			self::descriptor( provider: 'gh', locator: 'owner/repository', provider_repository_id: '1001' ),
+			registered_code: 'bb'
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'mismatched repository identity' );
-
-		$resolver->resolve(
+		$this->resolver( $provider )->resolve(
 			array(
 				'provider'   => 'bb',
 				'repository' => 'owner/repository',
@@ -458,18 +405,12 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	}
 
 	public function test_trusted_public_lookup_profile_verifies_exactly_then_is_not_persisted(): void {
-		$provider = $this->credentialed_resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				'owner/repository',
-				'repository',
-				'1001',
-				false,
-				'main',
-				'public_lookup'
-			)
+		[ $provider, $recorded ] = $this->recording_provider(
+			self::descriptor( provider: 'gh', locator: 'owner/repository', provider_repository_id: '1001', credential_id: 'public_lookup' ),
+			array( RepositoryBrowser::class )
 		);
-		$result   = ( new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) ) )->resolve(
+		$resolver                = $this->resolver( $provider );
+		$result                  = $resolver->resolve(
 			array(
 				'provider'                            => 'gh',
 				'repository'                          => 'owner/repository',
@@ -479,10 +420,11 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			array( 'profile_id' => 'public_lookup' )
 		);
 
-		self::assertNotNull( $provider->request );
-		self::assertSame( 'public_lookup', $provider->request->credential_id );
-		self::assertNull( $provider->archive_request, 'Public metadata resolution does not verify a branch.' );
-		( new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) ) )->resolve_branch(
+		self::assertNotNull( $recorded->request );
+		self::assertSame( 'public_lookup', $recorded->request->credential_id );
+		self::assertNull( $recorded->archive_request, 'Public metadata resolution does not verify a branch.' );
+
+		$resolver->resolve_branch(
 			array(
 				'provider'                            => 'gh',
 				'repository'                          => 'owner/repository',
@@ -490,10 +432,11 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			),
 			array( 'profile_id' => 'public_lookup' )
 		);
-		self::assertNotNull( $provider->archive_request );
-		self::assertSame( 'public_lookup', $provider->archive_request->repository->credential_id );
-		self::assertFalse( $provider->archive_request->repository->private );
-		self::assertTrue( $provider->request->public_only );
+
+		self::assertNotNull( $recorded->archive_request );
+		self::assertSame( 'public_lookup', $recorded->archive_request->repository->credential_id );
+		self::assertFalse( $recorded->archive_request->repository->private );
+		self::assertTrue( $recorded->request->public_only );
 		self::assertSame( '', $result['credential_id'] );
 		self::assertSame( '0', $result['private'] );
 		self::assertArrayNotHasKey( 'public_lookup_profile_id', $result );
@@ -501,20 +444,18 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	}
 
 	public function test_chosen_credential_takes_precedence_over_trusted_public_lookup_and_ignores_submitted_lookup_field(): void {
-		$provider = $this->credentialed_resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				'owner/repository',
-				'repository',
-				'1001',
-				true,
-				'main',
-				'package_access'
-			)
+		[ $provider, $recorded ] = $this->recording_provider(
+			self::descriptor(
+				provider: 'gh',
+				locator: 'owner/repository',
+				provider_repository_id: '1001',
+				is_private: true,
+				credential_id: 'package_access'
+			),
+			array( RepositoryBrowser::class )
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
 
-		$result = $resolver->resolve(
+		$result = $this->resolver( $provider )->resolve(
 			array(
 				'provider'                            => 'gh',
 				'repository'                          => 'owner/repository',
@@ -525,79 +466,64 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			array( 'profile_id' => 'public_lookup' )
 		);
 
-		self::assertNotNull( $provider->request );
-		self::assertSame( 'package_access', $provider->request->credential_id );
-		self::assertFalse( $provider->request->public_only );
+		self::assertNotNull( $recorded->request );
+		self::assertSame( 'package_access', $recorded->request->credential_id );
+		self::assertFalse( $recorded->request->public_only );
 		self::assertSame( 'package_access', $result['credential_id'] );
 		self::assertArrayNotHasKey( 'public_lookup_profile_id', $result );
 	}
 
-	public function test_public_lookup_rejects_private_exact_verification(): void {
-		$provider = $this->credentialed_resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				'owner/private-repository',
-				'private-repository',
-				'1002',
-				true,
-				'main',
-				'public_lookup'
-			)
+	/** @return array<string, array{bool, string, array<string, mixed>}> */
+	public static function private_public_lookup_cases(): array {
+		$base = array(
+			'provider'   => 'gh',
+			'repository' => 'owner/private-repository',
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
 
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'mismatched repository identity' );
-
-		$resolver->resolve(
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/private-repository',
-				'provider_repository_identity_source' => 'picker',
+		return array(
+			'picker exact verification' => array(
+				false,
+				'public_lookup',
+				$base + array( 'provider_repository_identity_source' => 'picker' ),
 			),
-			array( 'profile_id' => 'public_lookup' )
+			'install or link'           => array( false, 'public-profile', $base ),
+			'edit save'                 => array( true, 'public-profile', $base ),
 		);
 	}
 
-	#[DataProvider( 'branch_resolutions' )]
-	public function test_trusted_public_lookup_rejects_a_repository_that_turned_private( string $method ): void {
-		$provider = $this->credentialed_resolving_provider(
-			new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				'owner/private-repository',
-				'private-repository',
-				'1002',
-				true,
-				'main',
-				'public-profile'
-			)
+	/** @param array<string, mixed> $request */
+	#[DataProvider( 'private_public_lookup_cases' )]
+	public function test_trusted_public_lookup_rejects_a_private_repository( bool $verify_branch, string $profile_id, array $request ): void {
+		[ $provider ] = $this->recording_provider(
+			self::descriptor(
+				provider: 'gh',
+				locator: 'owner/private-repository',
+				package_slug: 'private-repository',
+				provider_repository_id: '1002',
+				is_private: true,
+				credential_id: $profile_id
+			),
+			array( RepositoryBrowser::class )
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
+		$resolver     = $this->resolver( $provider );
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'Repository provider returned mismatched repository identity.' );
-
-		$resolver->$method(
-			array(
-				'provider'   => 'gh',
-				'repository' => 'owner/private-repository',
-			),
-			array( 'profile_id' => 'public-profile' )
-		);
+		if ( $verify_branch ) {
+			$resolver->resolve_branch( $request, array( 'profile_id' => $profile_id ) );
+		} else {
+			$resolver->resolve( $request, array( 'profile_id' => $profile_id ) );
+		}
 	}
 
 	public function test_unchanged_repository_edit_completes_from_the_stored_package_without_a_provider_lookup(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', 'provider-id-42', true, 'main', 'bitbucket-deploy' )
-		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-
-		$result = $resolver->resolve_unchanged(
-			array_merge( $this->edit_request(), array( 'branch' => 'trunk' ) ),
+		[ $provider, $recorded ] = $this->recording_provider( self::descriptor( is_private: true, credential_id: 'bitbucket-deploy' ) );
+		$result                  = $this->resolver( $provider )->resolve_unchanged(
+			$this->edit_request( array( 'branch' => 'trunk' ) ),
 			$this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true )
 		);
 
-		self::assertNull( $provider->request, 'An unchanged repository must not trigger a provider lookup.' );
+		self::assertNull( $recorded->request, 'An unchanged repository must not trigger a provider lookup.' );
 		self::assertIsArray( $result );
 		self::assertSame( 'bb', $result['provider'] );
 		self::assertSame( 'workspace/repository', $result['repository'] );
@@ -610,55 +536,30 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( 'resolved-subdir', $result['subdirectory'] );
 	}
 
-	public function test_an_empty_branch_field_needs_the_provider_to_learn_the_default_branch(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', 'provider-id-42', true, 'develop', 'bitbucket-deploy' )
+	#[TestWith( array( false ), 'install or link' )]
+	#[TestWith( array( true ), 'edit save' )]
+	public function test_an_empty_branch_field_is_saved_as_the_repository_default_branch_by_name( bool $verify_branch ): void {
+		[ $provider, $recorded ] = $this->recording_provider( self::descriptor( default_branch: 'develop' ) );
+		$resolver                = $this->resolver( $provider );
+		$request                 = array(
+			'provider'   => 'bb',
+			'repository' => 'workspace/repository',
+			'branch'     => '',
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
 
-		// The edit form's branch field is empty; the stored branch is trunk, which is not the repository default.
-		self::assertNull( $resolver->resolve_unchanged( $this->edit_request(), $this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true ) ) );
-		self::assertNull( $provider->request, 'Deciding that it needs the provider does not itself call the provider.' );
-	}
-
-	/** @return array<string, array{string}> */
-	public static function branch_resolutions(): array {
-		return array(
-			'install or link' => array( 'resolve' ),
-			'edit save'       => array( 'resolve_branch' ),
-		);
-	}
-
-	#[DataProvider( 'branch_resolutions' )]
-	public function test_an_empty_branch_field_is_saved_as_the_repository_default_branch_by_name( string $method ): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', 'provider-id-42', false, 'develop', null )
-		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-
-		$result = $resolver->$method(
-			array(
-				'provider'   => 'bb',
-				'repository' => 'workspace/repository',
-				'branch'     => '',
-			)
-		);
+		$result = $verify_branch ? $resolver->resolve_branch( $request ) : $resolver->resolve( $request );
 
 		self::assertSame( 'develop', $result['branch'] );
-		if ( 'resolve_branch' === $method ) {
-			self::assertSame( 'develop', $provider->archive_request?->ref, 'The default branch is the one verified.' );
+		if ( $verify_branch ) {
+			self::assertSame( 'develop', $recorded->archive_request?->ref, 'The default branch is the one verified.' );
 		}
 		self::assertSame( 'develop', PackageOperation::from_input( 'edit-plugin', array_merge( $result, array( 'file' => 'fixture/fixture.php' ) ) )->branch );
 	}
 
 	public function test_unchanged_public_repository_with_a_credential_stays_public_through_the_stored_fallback(): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', 'provider-id-42', false, 'main', 'bitbucket-deploy' )
-		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-
-		$resolved = $resolver->resolve_unchanged(
-			array_merge( $this->edit_request(), array( 'branch' => 'trunk' ) ),
+		[ $provider ] = $this->recording_provider( self::descriptor( credential_id: 'bitbucket-deploy' ) );
+		$resolved     = $this->resolver( $provider )->resolve_unchanged(
+			$this->edit_request( array( 'branch' => 'trunk' ) ),
 			$this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', false )
 		);
 
@@ -667,23 +568,6 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		$operation = PackageOperation::from_input( 'edit-plugin', array_merge( $resolved, array( 'file' => 'fixture/fixture.php' ) ) );
 		self::assertFalse( $operation->is_private, 'A fresh lookup would not make a credentialed public repository private; neither may the fallback.' );
 		self::assertSame( 'bitbucket-deploy', $operation->credential_id );
-	}
-
-	/** @param array<string, mixed> $override */
-	#[DataProvider( 'provider_dependent_changes' )]
-	public function test_any_provider_dependent_change_still_needs_the_provider( array $override ): void {
-		$provider = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/repository', 'repository', 'provider-id-42', true, 'main', 'bitbucket-deploy' )
-		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
-
-		self::assertNull(
-			$resolver->resolve_unchanged(
-				array_merge( $this->edit_request(), $override ),
-				$this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true )
-			)
-		);
-		self::assertNull( $provider->request );
 	}
 
 	/** @return array<string, array{array<string, mixed>}> */
@@ -696,20 +580,35 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			'subdirectory'         => array( array( 'subdirectory' => 'packages/other' ) ),
 			'picker identity'      => array( array( 'provider_repository_identity_source' => 'picker' ) ),
 			'expected id mismatch' => array( array( 'provider_repository_id' => 'another-id' ) ),
+			'empty branch'         => array( array( 'branch' => '' ) ),
 		);
 	}
 
-	public function test_unchanged_repository_edit_still_requires_webhook_capability_for_push_to_deploy(): void {
-		$provider = $this->credentialed_resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'repository', 'provider-id-1', false, 'main', null )
+	/** @param array<string, mixed> $override */
+	#[DataProvider( 'provider_dependent_changes' )]
+	public function test_any_provider_dependent_change_still_needs_the_provider( array $override ): void {
+		[ $provider, $recorded ] = $this->recording_provider(
+			self::descriptor( is_private: true, default_branch: 'develop', credential_id: 'bitbucket-deploy' )
 		);
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $provider ) ) );
+
+		self::assertNull(
+			$this->resolver( $provider )->resolve_unchanged(
+				$this->edit_request( array_merge( array( 'branch' => 'trunk' ), $override ) ),
+				$this->stored_plugin( 'workspace/repository', 'bitbucket-deploy', true )
+			)
+		);
+		self::assertNull( $recorded->request, 'Deciding that it needs the provider does not itself call the provider.' );
+	}
+
+	public function test_unchanged_repository_edit_still_requires_webhook_capability_for_push_to_deploy(): void {
+		[ $provider ] = $this->recording_provider(
+			self::descriptor( provider: 'gh', locator: 'owner/repository', provider_repository_id: 'provider-id-1' ),
+			array( RepositoryBrowser::class )
+		);
 
 		$this->expectException( UnsupportedProviderCapability::class );
-
-		$resolver->resolve_unchanged(
-			array_merge(
-				$this->edit_request(),
+		$this->resolver( $provider )->resolve_unchanged(
+			$this->edit_request(
 				array(
 					'provider'          => 'gh',
 					'repository'        => 'owner/repository',
@@ -723,10 +622,8 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	}
 
 	public function test_unchanged_disabled_edit_succeeds_without_a_registered_provider(): void {
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry() );
-		$result   = $resolver->resolve_unchanged(
-			array_merge(
-				$this->edit_request(),
+		$result = $this->resolver()->resolve_unchanged(
+			$this->edit_request(
 				array(
 					'branch'            => 'trunk',
 					'deployment_policy' => DeploymentPolicy::DISABLED->value,
@@ -743,13 +640,9 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	}
 
 	public function test_unchanged_manual_edit_still_requires_a_registered_provider(): void {
-		$resolver = new PackageRepositoryRequestResolver( new ProviderRegistry() );
-
 		$this->expectException( UnknownProvider::class );
-
-		$resolver->resolve_unchanged(
-			array_merge(
-				$this->edit_request(),
+		$this->resolver()->resolve_unchanged(
+			$this->edit_request(
 				array(
 					'branch'            => 'trunk',
 					'deployment_policy' => DeploymentPolicy::MANUAL->value,
@@ -763,9 +656,8 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		$stored = new Plugin();
 		$stored->set_repository( new ManagedRepository( 'bb', 'workspace/repository', 'provider-id-42', '', false, null ) );
 		$stored->set_subdirectory( 'resolved-subdir' );
-		$stored->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
-		$request = array_merge(
-			$this->edit_request(),
+		$stored->set_source( PackageSource::RELEASE_ASSET, 1 );
+		$request = $this->edit_request(
 			array(
 				'credential_id'     => '',
 				'deployment_policy' => DeploymentPolicy::DISABLED->value,
@@ -773,105 +665,24 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		);
 
 		self::assertSame( 'main', $stored->get_branch() );
-		self::assertNull( ( new PackageRepositoryRequestResolver( new ProviderRegistry() ) )->resolve_unchanged( $request, $stored ) );
-	}
-
-	/** @return array<string, mixed> */
-	private function edit_request(): array {
-		return array(
-			'provider'          => 'bb',
-			'repository'        => 'workspace/repository',
-			'credential_id'     => 'bitbucket-deploy',
-			'subdirectory'      => 'resolved-subdir',
-			'branch'            => '',
-			'deployment_policy' => DeploymentPolicy::MANUAL->value,
-		);
-	}
-
-	private function stored_plugin(
-		string $locator,
-		?string $credential_id,
-		bool $is_private,
-		string $provider = 'bb',
-		string $provider_repository_id = 'provider-id-42',
-		string $subdirectory = 'resolved-subdir'
-	): Plugin {
-		$plugin = new Plugin();
-		$plugin->set_repository( new ManagedRepository( $provider, $locator, $provider_repository_id, 'trunk', $is_private, $credential_id ) );
-		$plugin->set_subdirectory( $subdirectory );
-
-		return $plugin;
-	}
-
-	/** @return RepositoryProvider&WebhookNormalizer&object{request: ?RepositoryLookupRequest,archive_request:?ArchiveRequest} */
-	private function resolving_provider(
-		RepositoryDescriptor $descriptor,
-		?ProviderCode $registered_code = null
-	): RepositoryProvider&WebhookNormalizer {
-		$registered_code ??= ProviderCode::parse( 'bb' );
-		return new class( $descriptor, $registered_code ) implements RepositoryProvider, WebhookNormalizer {
-
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public ?RepositoryLookupRequest $request;
-			public ?ArchiveRequest $archive_request = null;
-
-			public function __construct(
-				private RepositoryDescriptor $descriptor,
-				private ProviderCode $registered_code
-			) {
-				$this->request = null;
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( $this->registered_code, 'Fixture', 'https://example.test/', 'Owner' );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				$this->request = $request;
-
-				return $this->descriptor;
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				$this->archive_request = $request;
-				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of normalize_webhook retains the production method contract; these inputs do not affect this controlled result.
-			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
-				throw new RuntimeException( 'Webhook normalization is not used by this test.' );
-			}
-
-			public function get_webhook_policy(): ProviderWebhookPolicy {
-				return new InertWebhookPolicy( $this->registered_code );
-			}
-
-			public function diagnose_webhook_readiness(): \RAN\RepositoryProvider\ProviderDiagnosticResult {
-				throw new RuntimeException( 'Webhook readiness is not used by this test.' );
-			}
-		};
+		self::assertNull( $this->resolver()->resolve_unchanged( $request, $stored ) );
 	}
 
 	public function test_browser_and_programmatic_callers_resolve_the_same_repository_identity_with_backslashes(): void {
-		$locator               = "owner\\team/repo'name";
-		$provider_id           = "opaque\\id'42";
-		$descriptor            = new RepositoryDescriptor(
-			ProviderCode::parse( 'bb' ),
-			$locator,
-			'repo-name',
-			$provider_id,
-			true,
-			'main',
-			'deploy-profile'
+		$locator                            = "owner\\team/repo'name";
+		$provider_id                        = "opaque\\id'42";
+		$descriptor                         = self::descriptor(
+			locator: $locator,
+			package_slug: 'repo-name',
+			provider_repository_id: $provider_id,
+			is_private: true,
+			credential_id: 'deploy-profile'
 		);
-		$browser_provider      = $this->resolving_provider( $descriptor );
-		$programmatic_provider = $this->resolving_provider( $descriptor );
-		$browser_resolver      = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $browser_provider ) ) );
-		$programmatic_resolver = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $programmatic_provider ) ) );
+		[ $browser_provider, $browser_log ] = $this->recording_provider( $descriptor );
+		[ $program_provider, $program_log ] = $this->recording_provider( $descriptor );
 
 		// WordPress magic-slashes browser POST values; browser resolve() unslashes all fields once at entry.
-		$browser_result = $browser_resolver->resolve(
+		$browser_result = $this->resolver( $browser_provider )->resolve(
 			array(
 				'provider'               => 'bb',
 				'repository'             => "owner\\\\team/repo\\'name",
@@ -882,7 +693,7 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		);
 
 		// Programmatic callers pass already-normalized values without triggering wp_unslash().
-		$programmatic_result = $programmatic_resolver->resolve_repository(
+		$programmatic_result = $this->resolver( $program_provider )->resolve_repository(
 			'bb',
 			$locator,
 			'deploy-profile',
@@ -890,12 +701,12 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 			DeploymentPolicy::AUTOMATIC
 		);
 
-		self::assertNotNull( $browser_provider->request );
-		self::assertNotNull( $programmatic_provider->request );
-		self::assertSame( $locator, $browser_provider->request->locator );
-		self::assertSame( $locator, $programmatic_provider->request->locator );
-		self::assertSame( 'deploy-profile', $browser_provider->request->credential_id );
-		self::assertSame( 'deploy-profile', $programmatic_provider->request->credential_id );
+		self::assertNotNull( $browser_log->request );
+		self::assertNotNull( $program_log->request );
+		self::assertSame( $locator, $browser_log->request->locator );
+		self::assertSame( $locator, $program_log->request->locator );
+		self::assertSame( 'deploy-profile', $browser_log->request->credential_id );
+		self::assertSame( 'deploy-profile', $program_log->request->credential_id );
 		self::assertSame( $browser_result['provider'], $programmatic_result->provider->value );
 		self::assertSame( $browser_result['repository'], $programmatic_result->locator );
 		self::assertSame( $browser_result['provider_repository_id'], $programmatic_result->provider_repository_id );
@@ -909,38 +720,24 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 	}
 
 	public function test_prospective_candidate_reader_browser_and_programmatic_paths_resolve_the_same_identity_and_credential_scope(): void {
-		$locator         = "owner\\team/repo'name";
-		$provider_id     = "opaque\\id'42";
-		$descriptor      = new RepositoryDescriptor(
-			ProviderCode::parse( 'gh' ),
-			$locator,
-			'repo-name',
-			$provider_id,
-			true,
-			'main',
-			'deploy-profile'
-		);
-		$seen_lookups    = array();
-		$seen_references = array();
-		$provider        = $this->createMockForIntersectionOfInterfaces(
-			array(
-				RepositoryProvider::class,
-				RepositoryBrowser::class,
-				\RAN\RepositoryProvider\RepositoryReleaseSupport::class,
-			)
-		);
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->method( 'get_public_repository_browse_metadata' )->willReturn( new PublicRepositoryBrowseMetadata( true ) );
-		$provider->method( 'resolve_repository' )->willReturnCallback(
-			static function ( RepositoryLookupRequest $request ) use ( &$seen_lookups, $descriptor ): RepositoryDescriptor {
-				$seen_lookups[] = $request;
-				return $descriptor;
-			}
+		$locator                 = "owner\\team/repo'name";
+		$provider_id             = "opaque\\id'42";
+		$seen_references         = array();
+		[ $provider, $recorded ] = $this->recording_provider(
+			self::descriptor(
+				provider: 'gh',
+				locator: $locator,
+				package_slug: 'repo-name',
+				provider_repository_id: $provider_id,
+				is_private: true,
+				credential_id: 'deploy-profile'
+			),
+			array( RepositoryBrowser::class, RepositoryReleaseSupport::class )
 		);
 		$provider->method( 'expected_update_uri' )->willReturn( 'https://github.com/owner/repo' );
 		$provider->method( 'release_details_url' )->willReturn( 'https://github.com/owner/repo/releases/tag/v1.0.0' );
 		$provider->method( 'list_releases' )->willReturnCallback(
-			static function ( \RAN\RepositoryProvider\RepositoryReference $reference ) use ( &$seen_references ): array {
+			static function ( RepositoryReference $reference ) use ( &$seen_references ): array {
 				$seen_references[] = $reference;
 				return array(
 					'candidates' => array(
@@ -958,12 +755,11 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				);
 			}
 		);
-		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		$registry = new ProviderRegistry( array( $provider ) );
-		$reader   = new \RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader(
+		$reader   = new ProspectiveReleaseCandidateReader(
 			new PackageRepositoryRequestResolver( $registry ),
 			$registry,
-			( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge()
+			( new FakeProtocol13ReleaseBridge() )->bridge()
 		);
 
 		$browser      = $reader->read(
@@ -989,13 +785,12 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 
 		self::assertTrue( $browser->successful() );
 		self::assertTrue( $programmatic->successful() );
-		self::assertCount( 2, $seen_lookups );
-		self::assertSame( $locator, $seen_lookups[0]->locator );
-		self::assertSame( $locator, $seen_lookups[1]->locator );
-		self::assertSame( 'deploy-profile', $seen_lookups[0]->credential_id );
-		self::assertSame( 'deploy-profile', $seen_lookups[1]->credential_id );
-		self::assertFalse( $seen_lookups[0]->public_only );
-		self::assertFalse( $seen_lookups[1]->public_only );
+		self::assertCount( 2, $recorded->requests );
+		foreach ( $recorded->requests as $lookup ) {
+			self::assertSame( $locator, $lookup->locator );
+			self::assertSame( 'deploy-profile', $lookup->credential_id );
+			self::assertFalse( $lookup->public_only );
+		}
 		self::assertCount( 2, $seen_references );
 		self::assertSame( $seen_references[0]->locator, $seen_references[1]->locator );
 		self::assertSame( $seen_references[0]->provider_repository_id, $seen_references[1]->provider_repository_id );
@@ -1003,97 +798,40 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( 'deploy-profile', $seen_references[1]->credential_id );
 	}
 
-	/** @return RepositoryProvider&RepositoryBrowser&object{request: ?RepositoryLookupRequest,archive_request:?ArchiveRequest} */
-	private function credentialed_resolving_provider(
-		RepositoryDescriptor $descriptor
-	): RepositoryProvider&RepositoryBrowser {
-		return new class( $descriptor ) implements RepositoryProvider, RepositoryBrowser {
-
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public ?RepositoryLookupRequest $request = null;
-			public ?ArchiveRequest $archive_request  = null;
-
-			public function __construct( private RepositoryDescriptor $descriptor ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-
-			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
-				return new PublicRepositoryBrowseMetadata( true );
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of browse_repositories retains the production method contract; these inputs do not affect this controlled result.
-			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
-				throw new RuntimeException( 'Repository browsing is not used by this test.' );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				$this->request = $request;
-
-				return $this->descriptor;
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				$this->archive_request = $request;
-				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
-			}
-		};
-	}
-
 	public function test_list_branches_requires_optional_capability_and_enforces_expected_repository_id(): void {
-		$without_lister = $this->resolving_provider(
-			new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'owner/repo', 'repo', 'repo-1', false, 'main', null )
+		[ $without_lister, $recorded ] = $this->recording_provider(
+			self::descriptor( locator: 'owner/repo', package_slug: 'repo', provider_repository_id: 'repo-1' )
 		);
-		$resolver_no    = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $without_lister ) ) );
+		$resolver_no                   = $this->resolver( $without_lister );
 
-		try {
-			$resolver_no->list_branches(
+		self::assert_throws(
+			UnsupportedProviderCapability::class,
+			static fn (): array => $resolver_no->list_branches(
 				array(
 					'provider'   => 'bb',
 					'repository' => 'owner/repo',
 				)
-			);
-			self::fail( 'Expected UnsupportedProviderCapability when provider does not implement RepositoryBranchLister.' );
-		} catch ( \RAN\RepositoryProvider\UnsupportedProviderCapability ) {
-			self::assertNull( $without_lister->request, 'Missing capability must fail before resolving the repository.' );
-		}
+			),
+			'Expected UnsupportedProviderCapability when provider does not implement RepositoryBranchLister.'
+		);
+		self::assertNull( $recorded->request, 'Missing capability must fail before resolving the repository.' );
 
-		$descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-42', false, 'main', null );
-		$lister     = new class( $descriptor ) implements RepositoryProvider, \RAN\RepositoryProvider\RepositoryBranchLister {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public ?\RAN\RepositoryProvider\RepositoryBranchListRequest $list_request = null;
-
-			public function __construct( private RepositoryDescriptor $descriptor ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				unset( $request );
-				return $this->descriptor;
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				unset( $request );
-				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
-			}
-
-			public function list_branches( \RAN\RepositoryProvider\RepositoryBranchListRequest $request ): \RAN\RepositoryProvider\RepositoryBranchListResult {
-				$this->list_request = $request;
-				return new \RAN\RepositoryProvider\RepositoryBranchListResult(
+		$list_request = null;
+		[ $lister ]   = $this->recording_provider(
+			self::descriptor( provider: 'gh', locator: 'owner/repo', package_slug: 'repo', provider_repository_id: 'repo-42' ),
+			array( RepositoryBranchLister::class )
+		);
+		$lister->expects( self::once() )->method( 'list_branches' )->willReturnCallback(
+			static function ( RepositoryBranchListRequest $request ) use ( &$list_request ): RepositoryBranchListResult {
+				$list_request = $request;
+				return new RepositoryBranchListResult(
 					array( 'main', 'develop', 'release/1.0' ),
 					null,
-					\RAN\RepositoryProvider\RepositoryBranchListResult::LIMIT
+					RepositoryBranchListResult::LIMIT
 				);
 			}
-		};
-		$resolver   = new PackageRepositoryRequestResolver( new ProviderRegistry( array( $lister ) ) );
+		);
+		$resolver = $this->resolver( $lister );
 
 		$listed = $resolver->list_branches(
 			array(
@@ -1102,15 +840,16 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				'provider_repository_id' => 'repo-42',
 			)
 		);
+
 		self::assertSame( 'gh', $listed['provider'] );
 		self::assertSame( 'owner/repo', $listed['repository'] );
 		self::assertSame( 'repo-42', $listed['provider_repository_id'] );
 		self::assertSame( array( 'main', 'develop', 'release/1.0' ), $listed['branches'] );
 		self::assertSame( 'main', $listed['default_branch'], 'Default branch falls back to verified descriptor default when result omits it.' );
 		self::assertTrue( $listed['partial'] );
-		self::assertSame( \RAN\RepositoryProvider\RepositoryBranchListResult::LIMIT, $listed['partial_reason'] );
-		self::assertNotNull( $lister->list_request );
-		self::assertSame( 'repo-42', $lister->list_request->repository->provider_repository_id );
+		self::assertSame( RepositoryBranchListResult::LIMIT, $listed['partial_reason'] );
+		self::assertInstanceOf( RepositoryBranchListRequest::class, $list_request );
+		self::assertSame( 'repo-42', $list_request->repository->provider_repository_id );
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionCode( PackageRepositoryRequestResolver::CODE_REPOSITORY_IDENTITY_MISMATCH );
@@ -1121,5 +860,137 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 				'provider_repository_id' => 'different-repo-id',
 			)
 		);
+	}
+
+	private function resolver( RepositoryProvider ...$providers ): PackageRepositoryRequestResolver {
+		return new PackageRepositoryRequestResolver( new ProviderRegistry( array_values( $providers ) ) );
+	}
+
+	private static function descriptor(
+		string $provider = 'bb',
+		string $locator = 'workspace/repository',
+		string $package_slug = 'repository',
+		string $provider_repository_id = 'provider-id-42',
+		bool $is_private = false,
+		string $default_branch = 'main',
+		?string $credential_id = null
+	): RepositoryDescriptor {
+		return new RepositoryDescriptor(
+			ProviderCode::parse( $provider ),
+			$locator,
+			$package_slug,
+			$provider_repository_id,
+			$is_private,
+			$default_branch,
+			$credential_id
+		);
+	}
+
+	private static function provider_metadata( string $provider_code ): ProviderMetadata {
+		if ( 'gh' === $provider_code ) {
+			return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+		}
+
+		return new ProviderMetadata( ProviderCode::parse( $provider_code ), 'Fixture', 'https://example.test/', 'Owner' );
+	}
+
+	private function mocked_provider( string $provider_code, ?RepositoryDescriptor $descriptor = null ): MockObject&RepositoryProvider {
+		$provider = $this->createMock( RepositoryProvider::class );
+		$provider->method( 'get_metadata' )->willReturn( self::provider_metadata( $provider_code ) );
+		if ( null !== $descriptor ) {
+			$provider->method( 'resolve_repository' )->willReturn( $descriptor );
+		}
+
+		return $provider;
+	}
+
+	/**
+	 * @param non-empty-list<class-string> $capabilities
+	 * @return array{
+	 *     0: MockObject&RepositoryProvider,
+	 *     1: object{request: ?RepositoryLookupRequest, requests: list<RepositoryLookupRequest>, archive_request: ?ArchiveRequest}
+	 * }
+	 */
+	private function recording_provider(
+		RepositoryDescriptor $descriptor,
+		array $capabilities = array( WebhookNormalizer::class ),
+		?string $registered_code = null
+	): array {
+		$recorded = new class() {
+			public ?RepositoryLookupRequest $request = null;
+			/** @var list<RepositoryLookupRequest> */
+			public array $requests                  = array();
+			public ?ArchiveRequest $archive_request = null;
+		};
+		$code     = $registered_code ?? $descriptor->provider->value;
+		$provider = $this->createMockForIntersectionOfInterfaces( array_merge( array( RepositoryProvider::class ), $capabilities ) );
+		if ( ! $provider instanceof RepositoryProvider ) {
+			throw new RuntimeException( 'Expected RepositoryProvider mock.' );
+		}
+		$provider->method( 'get_metadata' )->willReturn( self::provider_metadata( $code ) );
+		$provider->method( 'resolve_repository' )->willReturnCallback(
+			static function ( RepositoryLookupRequest $request ) use ( $recorded, $descriptor ): RepositoryDescriptor {
+				$recorded->request    = $request;
+				$recorded->requests[] = $request;
+
+				return $descriptor;
+			}
+		);
+		$provider->method( 'prepare_archive' )->willReturnCallback(
+			static function ( ArchiveRequest $request ) use ( $recorded ): PreparedArchive {
+				$recorded->archive_request = $request;
+
+				return new ExternalFixturePreparedArchive( 'https://example.test/unused.zip', str_repeat( 'a', 40 ) );
+			}
+		);
+		if ( in_array( WebhookNormalizer::class, $capabilities, true ) ) {
+			$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( ProviderCode::parse( $code ) ) );
+		}
+		if ( in_array( RepositoryBrowser::class, $capabilities, true ) ) {
+			$provider->method( 'get_public_repository_browse_metadata' )->willReturn( new PublicRepositoryBrowseMetadata( true ) );
+		}
+
+		return array( $provider, $recorded );
+	}
+
+	private function verification_archive(): MockObject&PreparedArchive {
+		$archive = $this->createMock( PreparedArchive::class );
+		$archive->expects( self::never() )->method( 'get_url' );
+		$archive->expects( self::once() )->method( 'cleanup' );
+
+		return $archive;
+	}
+
+	/**
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, mixed>
+	 */
+	private function edit_request( array $overrides ): array {
+		return array_merge(
+			array(
+				'provider'          => 'bb',
+				'repository'        => 'workspace/repository',
+				'credential_id'     => 'bitbucket-deploy',
+				'subdirectory'      => 'resolved-subdir',
+				'branch'            => '',
+				'deployment_policy' => DeploymentPolicy::MANUAL->value,
+			),
+			$overrides
+		);
+	}
+
+	private function stored_plugin(
+		string $locator,
+		?string $credential_id,
+		bool $is_private,
+		string $provider = 'bb',
+		string $provider_repository_id = 'provider-id-42',
+		string $subdirectory = 'resolved-subdir'
+	): Plugin {
+		$plugin = new Plugin();
+		$plugin->set_repository( new ManagedRepository( $provider, $locator, $provider_repository_id, 'trunk', $is_private, $credential_id ) );
+		$plugin->set_subdirectory( $subdirectory );
+
+		return $plugin;
 	}
 }

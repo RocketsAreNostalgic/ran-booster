@@ -2718,7 +2718,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 					'expected_subdirectory'           => '',
 					'expected_private'                => false,
 					'expected_package_slug'           => 'example',
-					'expected_deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+					'expected_deployment_policy'      => 'automatic',
 					'expected_source'                 => PackageSource::BRANCH->value,
 					'expected_source_revision'        => '1',
 					'expected_adoption_token'         => self::ADOPTION_TOKEN,

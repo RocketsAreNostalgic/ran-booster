@@ -53,29 +53,10 @@ final class BoosterPluginRowTest extends TestCase {
 					'vendor-updated/vendor-updated.php' => '1.0',
 				),
 				'response'     => array(
-					'vendor-updated/vendor-updated.php' => (object) array(
-						'url'     => 'https://vendor.example/vendor-updated/',
-						'package' => 'https://vendor.example/vendor-updated.zip',
-					),
-					'wporg-update/wporg-update.php'     => (object) array(
-						'id'          => 'w.org/plugins/wporg-update',
-						'slug'        => 'wporg-update',
-						'plugin'      => 'wporg-update/wporg-update.php',
-						'new_version' => '1.1',
-						'url'         => 'https://wordpress.org/plugins/wporg-update/',
-						'package'     => 'https://downloads.wordpress.org/plugin/wporg-update.1.1.zip',
-					),
+					'vendor-updated/vendor-updated.php' => (object) json_decode( '{"url":"https://vendor.example/v/","package":"https://vendor.example/v.zip"}', true, 512, JSON_THROW_ON_ERROR ),
+					'wporg-update/wporg-update.php'     => (object) json_decode( '{"id":"w.org/plugins/wporg-update","plugin":"wporg-update/wporg-update.php","new_version":"1.1","url":"https://wordpress.org/plugins/wporg-update/","package":"https://downloads.wordpress.org/plugin/wporg-update.1.1.zip"}', true, 512, JSON_THROW_ON_ERROR ),
 				),
-				'no_update'    => array(
-					'akismet/akismet.php' => (object) array(
-						'id'          => 'w.org/plugins/akismet',
-						'slug'        => 'akismet',
-						'plugin'      => 'akismet/akismet.php',
-						'new_version' => '5.0',
-						'url'         => 'https://wordpress.org/plugins/akismet/',
-						'package'     => '',
-					),
-				),
+				'no_update'    => array( 'akismet/akismet.php' => (object) json_decode( '{"id":"w.org/plugins/akismet","plugin":"akismet/akismet.php","new_version":"5.0","url":"https://wordpress.org/plugins/akismet/","package":""}', true, 512, JSON_THROW_ON_ERROR ) ),
 			),
 		);
 		$GLOBALS['ran_booster_plugin_row_reads']             = array();

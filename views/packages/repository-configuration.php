@@ -109,13 +109,16 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 							)
 						);
 						$connect_wordpress_org = is_array( $selected_connect_choice ) && ! empty( $selected_connect_choice['wordpress_org'] );
+						$connect_wporg_base    = 'theme' === $connect_type_label
+							? __( 'Connect this theme on Branch. Releases can’t connect a WordPress.org theme. WordPress.org updates pause while Booster manages it. If you stop managing it or deactivate Booster, Booster stops pausing them — if the installed package is still eligible on WordPress.org, updates can return and replace the branch copy.', 'ran-booster' )
+							: __( 'Connect this plugin on Branch. Releases can’t connect a WordPress.org plugin. WordPress.org updates pause while Booster manages it. If you stop managing it or deactivate Booster, Booster stops pausing them — if the installed package is still eligible on WordPress.org, updates can return and replace the branch copy.', 'ran-booster' );
+						$connect_wporg_exec    = 'theme' === $connect_type_label
+							? __( 'If the theme is active, replacing its files runs the branch code immediately.', 'ran-booster' )
+							: __( 'If the plugin is active, replacing its files runs the branch code immediately.', 'ran-booster' );
+						$connect_wporg_link    = '' !== $connect_docs_url ? ' <a href="' . esc_url( $connect_docs_url ) . '">' . esc_html__( 'Learn more about connecting packages.', 'ran-booster' ) . '</a>' : '';
 						\RAN\Admin\Component\AdminNotice::print(
 							'warning',
-							'<p>' . esc_html(
-								'theme' === $connect_type_label
-									? __( 'WordPress.org updates pause while Booster manages this theme. Deactivating Booster restores WordPress.org updates, including auto-updates. Connecting an active theme runs the branch code immediately.', 'ran-booster' )
-									: __( 'WordPress.org updates pause while Booster manages this plugin. Deactivating Booster restores WordPress.org updates, including auto-updates. Connecting an active plugin runs the branch code immediately.', 'ran-booster' )
-							) . '</p>',
+							'<p><span data-ran-booster-connect-wordpress-org-base>' . esc_html( $connect_wporg_base ) . '</span><span data-ran-booster-connect-wordpress-org-exec' . ( '' !== $connect_working_copy ? ' hidden' : '' ) . '> ' . esc_html( $connect_wporg_exec ) . '</span>' . $connect_wporg_link . '</p>',
 							array(
 								'id'         => 'ran-booster-connect-wordpress-org',
 								'attributes' => array(
@@ -124,6 +127,9 @@ if ( ! $repository_read_only && ! $has_non_bundled_provider ) {
 								),
 							)
 						);
+						if ( ! $connect_wordpress_org && array() !== array_filter( $connectable, static fn ( array $choice ): bool => ! empty( $choice['wordpress_org'] ) ) ) {
+							echo '<noscript>' . \RAN\Admin\Component\AdminNotice::markup( 'warning', '<p>' . esc_html( $connect_wporg_base ) . ' ' . esc_html( $connect_wporg_exec ) . $connect_wporg_link . '</p>', array( 'attributes' => array( 'data-ran-booster-connect-wordpress-org-no-js-notice' => true ) ) ) . '</noscript>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- AdminNotice::markup() escapes wrapper and all inner parts are escaped above.
+						}
 						?>
 					</div>
 				<?php } ?>

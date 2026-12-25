@@ -1356,8 +1356,17 @@ final class PackageAdminController {
 	 */
 	private function connection( string $type, string $identifier, array $facts, bool $fresh = false ): ?array {
 		$providers = null === $this->providers ? array() : array_values( $this->providers->metadata() );
+		$transient = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		if ( $fresh && function_exists( 'wp_cache_delete' ) && ! ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) ) {
+			$multisite = function_exists( 'is_multisite' ) && is_multisite();
+			$prefix    = $multisite ? ( function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1 ) . ':' : '';
+			$group     = $multisite ? 'site-options' : 'options';
+			foreach ( $multisite ? array( '_site_transient_' . $transient, 'notoptions' ) : array( '_site_transient_' . $transient, 'alloptions', 'notoptions' ) as $key ) {
+				wp_cache_delete( $prefix . $key, $group );
+			}
+		}
 
-		return ( new PackageConnectionEligibility( $providers, get_site_transient( 'plugin' === $type ? 'update_plugins' : 'update_themes' ) ) )
+		return ( new PackageConnectionEligibility( $providers, get_site_transient( $transient ) ) )
 			->branch_connection( $identifier, $facts['update_uri'], $facts['version'], ! PackageSourceGate::pauses( PackageSource::BRANCH, fresh: $fresh ) );
 	}
 

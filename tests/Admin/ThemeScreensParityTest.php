@@ -183,37 +183,21 @@ final class ThemeScreensParityTest extends TestCase {
 		$GLOBALS['ran_booster_plugin_row_multisite'] = true;
 		self::assertArrayNotHasKey( 'connect_identifier', $dashboard->get_themes_create()['data'] );
 
-		// Dashboard::connect_choices() admits WordPress.org themes on Branch when PackageSourceGate allows, and reports explicit reasons when paused or updated by a rival.
 		$GLOBALS['ran_booster_plugin_row_multisite'] = false;
 		$_GET                                        = array();
 		$this->register_installed_theme( 'twentytwentyfive', '1.1', '' );
 		$this->register_installed_theme( 'vendor-updated', '1.0', '' );
 		$this->register_installed_theme( 'third-party-theme', '1.0.0', 'https://vendor.example/updates' );
-		$index_by_id = static function ( array $choices ): array {
-			$indexed = array();
-			foreach ( $choices as $choice ) {
-				$indexed[ $choice['identifier'] ] = $choice;
-			}
-			return $indexed;
-		};
-
-		$allowed_choices = $index_by_id( $dashboard->get_themes_create()['data']['connect_choices']['choices'] ?? array() );
-		self::assertTrue( $allowed_choices['twentytwentyfive']['eligible'] );
-		self::assertTrue( $allowed_choices['twentytwentyfive']['wordpress_org'] );
-		self::assertSame( '', $allowed_choices['twentytwentyfive']['reason'] );
-		self::assertFalse( $allowed_choices['vendor-updated']['eligible'] );
-		self::assertSame( 'external_updater', $allowed_choices['vendor-updated']['reason'] );
-		self::assertFalse( $allowed_choices['third-party-theme']['eligible'] );
-		self::assertSame( 'external_updater', $allowed_choices['third-party-theme']['reason'] );
+		$by_id   = static fn ( array $rows ): array => array_column( $rows, null, 'identifier' );
+		$allowed = $by_id( $dashboard->get_themes_create()['data']['connect_choices']['choices'] ?? array() );
+		self::assertSame( array( true, true, '' ), array( $allowed['twentytwentyfive']['eligible'], $allowed['twentytwentyfive']['wordpress_org'], $allowed['twentytwentyfive']['reason'] ) );
+		self::assertSame( array( false, 'external_updater', false, 'external_updater' ), array( $allowed['vendor-updated']['eligible'], $allowed['vendor-updated']['reason'], $allowed['third-party-theme']['eligible'], $allowed['third-party-theme']['reason'] ) );
 
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		try {
-			$paused_choices = $index_by_id( $dashboard->get_themes_create()['data']['connect_choices']['choices'] ?? array() );
-			self::assertFalse( $paused_choices['twentytwentyfive']['eligible'] );
-			self::assertFalse( $paused_choices['twentytwentyfive']['wordpress_org'] );
-			self::assertSame( 'wordpress_org', $paused_choices['twentytwentyfive']['reason'] );
-			self::assertSame( 'external_updater', $paused_choices['vendor-updated']['reason'] );
+			$paused = $by_id( $dashboard->get_themes_create()['data']['connect_choices']['choices'] ?? array() );
+			self::assertSame( array( false, false, 'wordpress_org', 'external_updater' ), array( $paused['twentytwentyfive']['eligible'], $paused['twentytwentyfive']['wordpress_org'], $paused['twentytwentyfive']['reason'], $paused['vendor-updated']['reason'] ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
 		}

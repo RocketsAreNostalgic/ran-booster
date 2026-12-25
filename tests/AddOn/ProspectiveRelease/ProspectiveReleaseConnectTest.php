@@ -70,82 +70,21 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 		self::assertSame( 'release_invalid', $mismatch->code() );
 		self::assertSame( 'connect_folder_mismatch', $mismatch->data()['rejection_reason'] ?? null );
 
-		// WordPress.org-listed installed plugin and theme (both response and no_update) remain refused with connect_ineligible before provider inspection.
+		// WordPress.org-listed installed plugin and theme (response and no_update) remain refused with connect_ineligible before provider inspection.
 		$before_inspects = ProspectiveRepositoryProvider::$inspection_calls;
-		$facts           = array(
-			'update_uri'   => '',
-			'version'      => '1.0.0',
-			'working_copy' => false,
-		);
-		$wporg_records   = array(
-			'plugin response'  => array(
-				'plugin',
-				'example/example.php',
-				(object) array(
-					'response'  => array(
-						'example/example.php' => (object) array(
-							'id'          => 'w.org/plugins/example',
-							'plugin'      => 'example/example.php',
-							'new_version' => '1.2.3',
-							'url'         => 'https://wordpress.org/plugins/example/',
-							'package'     => 'https://downloads.wordpress.org/plugin/example.1.2.3.zip',
-						),
-					),
-					'no_update' => array(),
-				),
-			),
-			'plugin no_update' => array(
-				'plugin',
-				'example/example.php',
-				(object) array(
-					'response'  => array(),
-					'no_update' => array(
-						'example/example.php' => (object) array(
-							'id'          => 'w.org/plugins/example',
-							'plugin'      => 'example/example.php',
-							'new_version' => '1.0.0',
-							'url'         => 'https://wordpress.org/plugins/example/',
-							'package'     => '',
-						),
-					),
-				),
-			),
-			'theme response'   => array(
-				'theme',
-				'example',
-				(object) array(
-					'response'  => array(
-						'example' => array(
-							'theme'       => 'example',
-							'new_version' => '1.2.3',
-							'url'         => 'https://wordpress.org/themes/example/',
-							'package'     => 'https://downloads.wordpress.org/theme/example.1.2.3.zip',
-						),
-					),
-					'no_update' => array(),
-				),
-			),
-			'theme no_update'  => array(
-				'theme',
-				'example',
-				(object) array(
-					'response'  => array(),
-					'no_update' => array(
-						'example' => array(
-							'theme'       => 'example',
-							'new_version' => '1.0.0',
-							'url'         => 'https://wordpress.org/themes/example/',
-							'package'     => '',
-						),
-					),
-				),
-			),
-		);
-		foreach ( $wporg_records as $case => [ $wporg_type, $wporg_id, $wporg_transient ] ) {
-			$update_record = $wporg_transient;
+		$facts           = array_combine( array( 'update_uri', 'version', 'working_copy' ), array( '', '1.0.0', false ) );
+		$wporg_plugin    = (object) json_decode( '{"id":"w.org/plugins/example","plugin":"example/example.php","url":"https://wordpress.org/plugins/example/","package":"https://downloads.wordpress.org/plugin/example.1.2.3.zip"}', true, 512, JSON_THROW_ON_ERROR );
+		$wporg_theme     = json_decode( '{"theme":"example","url":"https://wordpress.org/themes/example/","package":"https://downloads.wordpress.org/theme/example.1.2.3.zip"}', true, 512, JSON_THROW_ON_ERROR );
+		foreach ( array(
+			array( 'plugin', 'example/example.php', 'response', $wporg_plugin ),
+			array( 'plugin', 'example/example.php', 'no_update', $wporg_plugin ),
+			array( 'theme', 'example', 'response', $wporg_theme ),
+			array( 'theme', 'example', 'no_update', $wporg_theme ),
+		) as [ $wporg_type, $wporg_id, $bucket, $entry ] ) {
+			$update_record = (object) array_merge( array_combine( array( 'response', 'no_update' ), array( array(), array() ) ), array( $bucket => array( $wporg_id => $entry ) ) );
 			$wporg         = $facade->inspect( $wporg_type, $this->repository_request(), '42', 'v1.2.3', 'stable', $wporg_id );
-			self::assertFalse( $wporg->successful(), $case );
-			self::assertSame( 'connect_ineligible', $wporg->code(), $case );
+			self::assertFalse( $wporg->successful(), $wporg_type . ' ' . $bucket );
+			self::assertSame( 'connect_ineligible', $wporg->code(), $wporg_type . ' ' . $bucket );
 		}
 		self::assertSame( $before_inspects, ProspectiveRepositoryProvider::$inspection_calls );
 

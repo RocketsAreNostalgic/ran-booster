@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use DOMDocument;
+use DOMXPath;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
@@ -113,5 +115,107 @@ abstract class TroubleshootingViewTestCase extends TestCase {
 				'description'        => '',
 			),
 		);
+	}
+
+	/**
+	 * @param array<string, mixed>       $extra
+	 * @param list<array<string, mixed>> $credential_kinds
+	 * @return array<string, mixed>
+	 */
+	protected function provider( string $code = 'fixture', ?string $label = null, bool $webhooks = false, array $extra = array(), bool $credentials = false, array $credential_kinds = array() ): array {
+		$provider         = $this->provider_without_optional_settings();
+		$provider['code'] = $code;
+		if ( null !== $label ) {
+			$provider['label'] = $label;
+		}
+		if ( array() !== $credential_kinds ) {
+			$provider['credential_kinds'] = $credential_kinds;
+		}
+		if ( $credentials ) {
+			$provider['capabilities']['credentials'] = true;
+		}
+		if ( $webhooks ) {
+			$provider['webhook_scopes']           = $this->webhook_scopes();
+			$provider['capabilities']['webhooks'] = true;
+		}
+
+		return array() === $extra ? $provider : array_merge( $provider, $extra );
+	}
+
+	/**
+	 * @param array<string, mixed> $provider
+	 * @param array<string, mixed> $input
+	 * @return array<string, mixed>
+	 */
+	protected function project_provider_view( array $provider, ?string $task = null, array $input = array() ): array {
+		$base = array(
+			'provider'            => $provider,
+			'credential_profiles' => array(),
+			'webhook_profiles'    => array(),
+		);
+		if ( null !== $task ) {
+			$base['provider_task'] = $task;
+		}
+
+		return $this->provider_view_data( array_merge( $base, $input ) );
+	}
+
+	/** @param array<string, mixed> $view_data */
+	protected function render_view_data( array $view_data, string $template = 'provider.php' ): string {
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		extract( $view_data );
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/' . $template;
+
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param array<string, mixed> $provider
+	 * @param array<string, mixed> $input
+	 * @param array<string, mixed> $overrides
+	 */
+	protected function render_provider( array $provider, ?string $task = null, array $input = array(), array $overrides = array() ): string {
+		$view_data = $this->project_provider_view( $provider, $task, $input );
+
+		return $this->render_view_data( array() === $overrides ? $view_data : array_merge( $view_data, $overrides ) );
+	}
+
+	protected function xpath( string $html ): DOMXPath {
+		$document        = new DOMDocument();
+		$previous_errors = libxml_use_internal_errors( true );
+		try {
+			self::assertTrue( $document->loadHTML( '<?xml encoding="utf-8" ?>' . $html ) );
+		} finally {
+			libxml_clear_errors();
+			libxml_use_internal_errors( $previous_errors );
+		}
+
+		return new DOMXPath( $document );
+	}
+
+	/** @param list<string> $needles */
+	protected static function assert_contains_all( string $haystack, array $needles ): void {
+		foreach ( $needles as $needle ) {
+			self::assertStringContainsString( $needle, $haystack );
+		}
+	}
+
+	/** @param list<string> $needles */
+	protected static function assert_omits_all( string $haystack, array $needles ): void {
+		foreach ( $needles as $needle ) {
+			self::assertStringNotContainsString( $needle, $haystack );
+		}
+	}
+
+	/** @param list<string> $needles */
+	protected static function assert_in_order( string $haystack, array $needles ): void {
+		$previous = -1;
+		foreach ( $needles as $needle ) {
+			$position = strpos( $haystack, $needle );
+			self::assertIsInt( $position, 'Missing expected marker: ' . $needle );
+			self::assertGreaterThan( $previous, $position, 'Marker out of order: ' . $needle );
+			$previous = $position;
+		}
 	}
 }

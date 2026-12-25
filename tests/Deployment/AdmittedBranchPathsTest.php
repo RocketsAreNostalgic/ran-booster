@@ -1,4 +1,9 @@
 <?php
+/**
+ * Theme root, exact managed identity, release custody, and readiness path proofs (#1188).
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,31 +12,18 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
-use PHPUnit\Framework\TestCase;
-use RAN\Deployment\AdmittedBranchHostAdapter;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\PackageMutationGuard;
-use RAN\Deployment\ReleaseArtifactCleanupFailure;
-use RAN\Deployment\ReleaseArtifactCustodian;
-use RAN\ManagedRepository;
-use RAN\PackageSource;
-use RAN\Plugin;
+use PHPUnit\Framework\{AssertionFailedError, TestCase};
+use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunTestsInSeparateProcesses};
+use RAN\{ManagedRepository, PackageSource, Plugin, Theme};
+use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttemptRepository, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, PackageMutationGuard, ReleaseArtifactCleanupFailure, ReleaseArtifactCustodian};
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\ThemeRepository;
-use RAN\Tests\Support\RepositorySourceGuardDatabase;
+use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
+use RAN\Tests\Support\{RepositorySourceGuardDatabase, TestReleaseArtifactCustody};
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
+use RAN\WPBranchUpdater\V1\Runtime\{AdmittedBranchStageFailure, BranchDeploymentDeclaration};
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-use ReflectionClass;
 use RuntimeException;
+use Throwable;
 
 /** Theme roots, exact managed identity and archive temp paths (#1188). */
 #[RunTestsInSeparateProcesses]
@@ -42,6 +34,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
 		$this->base = sys_get_temp_dir() . '/ran-booster-admitted-paths-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable default and secondary theme roots.
 		mkdir( $this->base . '/secondary/registered', 0700, true );
@@ -62,17 +55,18 @@ final class AdmittedBranchPathsTest extends TestCase {
 	}
 
 	public function test_theme_destination_and_collision_use_the_theme_own_registered_root(): void {
-		$adapter = ( new ReflectionClass( AdmittedBranchHostAdapter::class ) )->newInstanceWithoutConstructor();
-		$root    = static fn ( string $operation, ?string $installed ): string => ( new \ReflectionMethod( $adapter, 'destination_root' ) )->invoke(
-			$adapter,
-			new BranchDeploymentDeclaration( '1', 'theme', 'registered', 'owner/registered', 'R_registered', 'main', null, $operation, null, $installed )
-		);
-		$exists  = static fn ( string $slug ): bool => PackageMutationGuard::install_destination_exists( 'theme', $slug );
+		$theme = Theme::from_wp_theme_object( new \WP_Theme( 'registered' ) );
+		$this->configure_managed_package( $theme, 'registered' );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $theme );
 
-		self::assertSame( $this->base . '/secondary', $root( 'update', 'registered' ) );
-		self::assertSame( $this->base . '/secondary', $root( 'install', null ) );
-		self::assertTrue( $exists( 'registered' ), 'An install must not overwrite a theme in a secondary root.' );
-		self::assertFalse( $exists( 'absent' ) );
+		$update_adapter  = $this->host_adapter( 'update', 'theme', 'registered', 'registered', null, $themes );
+		$install_adapter = $this->host_adapter( 'install', 'theme', 'registered', null, null, $themes );
+
+		self::assertSame( $this->base . '/secondary/registered', $update_adapter->target_directory( $update_adapter->declaration() ) );
+		self::assertSame( $this->base . '/secondary/registered', $install_adapter->target_directory( $install_adapter->declaration() ) );
+		self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'registered' ), 'An install must not overwrite a theme in a secondary root.' );
+		self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'absent' ) );
 	}
 
 	public function test_theme_destination_collision_detects_mixed_case_folders_across_default_and_secondary_roots(): void {
@@ -81,6 +75,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable mixed-case theme folders in default and secondary roots.
 		mkdir( $this->base . '/secondary/Mixed-Secondary', 0700 );
 		$GLOBALS['ran_booster_paths_theme_roots']['Mixed-Secondary'] = $this->base . '/secondary';
+		// Irreducible private-method boundary: on case-insensitive filesystems, file_exists() short-circuits root_has_destination_entry() before this scandir() check runs.
 		$scan = new \ReflectionMethod( PackageMutationGuard::class, 'directory_has_colliding_entry' );
 		try {
 			self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-default' ) );
@@ -88,19 +83,14 @@ final class AdmittedBranchPathsTest extends TestCase {
 			self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-default-child' ) );
 
 			// Secondary root discovered via get_theme_roots() even when get_theme_root('mixed-secondary') falls back to default root.
-			$GLOBALS['ran_booster_paths_theme_roots_map'] = array(
-				'Mixed-Secondary' => '/secondary',
-			);
+			$GLOBALS['ran_booster_paths_theme_roots_map'] = array( 'Mixed-Secondary' => '/secondary' );
 			unset( $GLOBALS['wp_theme_directories'] );
 			self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary' ) );
 
 			// Secondary root discovered via $wp_theme_directories even when the entry has no style.css in get_theme_roots().
 			$GLOBALS['ran_booster_paths_theme_roots_map'] = '/themes';
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process models WordPress's registered theme directory list.
-			$GLOBALS['wp_theme_directories'] = array(
-				$this->base . '/themes',
-				$this->base . '/secondary',
-			);
+			$GLOBALS['wp_theme_directories'] = array( $this->base . '/themes', $this->base . '/secondary' );
 			self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary' ) );
 			self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary-child' ) );
 		} finally {
@@ -113,58 +103,13 @@ final class AdmittedBranchPathsTest extends TestCase {
 	}
 
 	public function test_a_managed_plugin_in_a_shared_folder_is_resolved_by_its_exact_identifier(): void {
-		$database = new AttemptRepositoryDatabase();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated process assigns the WordPress database double.
-		$GLOBALS['wpdb']                             = $database;
-		$GLOBALS['ran_booster_storage_test_options'] = array();
-		$token                                       = 'bb:R_shared:11111111-1111-4111-8111-111111111111';
-		$plugins                                     = new PathsPluginRepository();
+		$plugins = new PathsPluginRepository();
 		foreach ( array( 'shared/one.php', 'shared/two.php' ) as $identifier ) {
-			$plugins->managed[ $identifier ] = $this->plugin( $identifier, $token );
+			$plugins->managed[ $identifier ] = $this->plugin( $identifier );
 		}
-		$database->management['shared/two.php']      = $token;
-		$database->management_rows['shared/two.php'] = array(
-			'provider'               => 'bb',
-			'provider_repository_id' => 'R_shared',
-			'repository'             => 'owner/shared',
-			'branch'                 => 'main',
-			'private'                => 0,
-			'credential_id'          => null,
-			'subdirectory'           => null,
-			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
-			'source'                 => 'branch',
-			'source_revision'        => 1,
-		);
-		$attempts                                    = new DeploymentAttemptRepository(
-			$database,
-			'wp_ran_booster_deployment_attempts',
-			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-28 00:00:00 UTC' ),
-			static fn ( int $length ): string => str_repeat( 'a', $length ),
-			$this->createStub( Database::class )
-		);
-		$attempt                                     = $attempts->admit_and_claim_manual(
-			'update',
-			'plugin',
-			'bb',
-			'R_shared',
-			new DeploymentRequest( 'owner/shared', null, false, 'main', 'shared', null, DeploymentPolicy::AUTOMATIC, 7, 1048576, 'shared/two.php', $token ),
-			'main',
-			PackageSource::BRANCH->value,
-			1
-		);
-		$adapter                                     = new AdmittedBranchHostAdapter(
-			$attempt,
-			$attempts,
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			new ProviderRegistry(),
-			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
-			new WordPressUpdaterLock(),
-			( new ReflectionClass( WordPressCorePackageExecutor::class ) )->newInstanceWithoutConstructor(),
-			$this->base . '/maintenance'
-		);
-
+		$adapter     = $this->host_adapter( 'update', 'plugin', 'shared', 'shared/two.php', $plugins );
 		$declaration = $adapter->declaration();
+
 		self::assertSame( 'shared/two.php', $adapter->frozen_target( $declaration, false )['identifier'] ?? null );
 		$adapter->recheck_managed( $declaration );
 		// The postcondition reads the exact admitted file, never the folder, where the sibling would be found first.
@@ -178,7 +123,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable provider custody bytes.
 		file_put_contents( $source, 'release bytes' );
 
-		$prepared = ReleaseArtifactCustodian::claim( $this->release_custody( $source ) );
+		$prepared = ReleaseArtifactCustodian::claim( TestReleaseArtifactCustody::from_path( $source, str_repeat( 'a', 40 ), '1.0.0' ) );
 		try {
 			self::assertMatchesRegularExpression( '#\A' . preg_quote( $this->base, '#' ) . '/themes/ran-booster-release-[0-9a-f]{32}/archive\.zip\z#D', $prepared->get_path() );
 		} finally {
@@ -214,20 +159,18 @@ final class AdmittedBranchPathsTest extends TestCase {
 			if ( ! is_array( $directories ) || 1 !== count( $directories ) ) {
 				return;
 			}
-			$directory = $directories[0];
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Replace the freshly created custody directory with a symlink before Core opens archive.zip.
-			if ( rmdir( $directory ) && symlink( $replacement, $directory ) ) {
-				$swapped = $directory;
+			if ( rmdir( $directories[0] ) && symlink( $replacement, $directories[0] ) ) {
+				$swapped = $directories[0];
 			}
 		};
 
 		try {
-			try {
-				ReleaseArtifactCustodian::claim( $this->release_custody( $source ) );
-				self::fail( 'A symlink-swapped custody directory must fail closed.' );
-			} catch ( ReleaseArtifactCleanupFailure $failure ) {
-				self::assertInstanceOf( ReleaseArtifactCleanupFailure::class, $failure );
-			}
+			self::assert_throws(
+				ReleaseArtifactCleanupFailure::class,
+				static fn () => ReleaseArtifactCustodian::claim( TestReleaseArtifactCustody::from_path( $source, str_repeat( 'a', 40 ), '1.0.0' ) ),
+				'A symlink-swapped custody directory must fail closed.'
+			);
 
 			self::assertIsString( $swapped );
 			self::assertTrue( is_link( $swapped ) );
@@ -238,25 +181,15 @@ final class AdmittedBranchPathsTest extends TestCase {
 			self::assertFileDoesNotExist( $source );
 		} finally {
 			unset( $GLOBALS['ran_booster_paths_before_fopen'] );
-			if ( is_string( $swapped ) && is_link( $swapped ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable test symlink.
-				unlink( $swapped );
-			}
-			if ( file_exists( $replacement . '/archive.zip' ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up leaked copy if the regression guard fails.
-				unlink( $replacement . '/archive.zip' );
-			}
-			if ( file_exists( $sentinel ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable sentinel file.
-				unlink( $sentinel );
+			foreach ( array_filter( array( $swapped, $replacement . '/archive.zip', $sentinel, $source ) ) as $path ) {
+				if ( is_link( $path ) || file_exists( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test files and symlinks.
+					unlink( $path );
+				}
 			}
 			if ( is_dir( $replacement ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable replacement directory.
 				rmdir( $replacement );
-			}
-			if ( file_exists( $source ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up provider file if discard did not run.
-				unlink( $source );
 			}
 		}
 	}
@@ -272,49 +205,93 @@ final class AdmittedBranchPathsTest extends TestCase {
 			file_put_contents( $wp_includes . '/file.php', "<?php\n" );
 		}
 		$declaration = new BranchDeploymentDeclaration( '1', 'theme', 'registered', 'owner/registered', 'R_registered', 'main', null, 'install', null, null );
-		$method      = new \ReflectionMethod( AdmittedBranchHostAdapter::class, 'assert_local_readiness' );
 
 		$GLOBALS['ran_booster_admitted_temp_root']           = $this->base . '/themes';
 		$GLOBALS['ran_booster_admitted_filesystem_method']   = 'ssh2';
 		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = true;
-		$method->invoke( null, $declaration, 1024, true );
+		AdmittedBranchHostAdapter::assert_local_readiness( $declaration, 1024, true );
 		$this->addToAssertionCount( 1 );
 
 		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = false;
-		try {
-			$method->invoke( null, $declaration, 1024, true );
-			self::fail( 'Unavailable WP_Filesystem must fail readiness cleanly.' );
-		} catch ( \RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure $failure ) {
-			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome_code );
+
+		$failure = self::assert_throws(
+			AdmittedBranchStageFailure::class,
+			static fn () => AdmittedBranchHostAdapter::assert_local_readiness( $declaration, 1024, true ),
+			'Unavailable WP_Filesystem must fail readiness cleanly.'
+		);
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome_code );
+	}
+
+	private function host_adapter(
+		string $operation,
+		string $package_type,
+		string $slug,
+		?string $installed_identifier = null,
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null
+	): AdmittedBranchHostAdapter {
+		$repository      = 'owner/' . $slug;
+		$repository_id   = 'R_' . $slug;
+		$token           = null === $installed_identifier ? null : self::token_for( $slug );
+		$source_revision = null === $installed_identifier ? 0 : 1;
+		$database        = new AttemptRepositoryDatabase();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated process assigns the WordPress database double.
+		$GLOBALS['wpdb']                             = $database;
+		$GLOBALS['ran_booster_storage_test_options'] = array();
+		if ( null !== $installed_identifier && null !== $token ) {
+			$database->management[ $installed_identifier ]      = $token;
+			$database->management_rows[ $installed_identifier ] = array(
+				'provider'               => 'bb',
+				'provider_repository_id' => $repository_id,
+				'repository'             => $repository,
+				'branch'                 => 'main',
+				'private'                => 0,
+				'credential_id'          => null,
+				'subdirectory'           => null,
+				'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				'source'                 => 'branch',
+				'source_revision'        => $source_revision,
+			);
 		}
+		$attempts = new DeploymentAttemptRepository(
+			$database,
+			'wp_ran_booster_deployment_attempts',
+			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-11-28 00:00:00 UTC' ),
+			static fn ( int $length ): string => str_repeat( 'a', $length ),
+			$this->createStub( Database::class )
+		);
+		$attempt  = $attempts->admit_and_claim_manual(
+			$operation,
+			$package_type,
+			'bb',
+			$repository_id,
+			new DeploymentRequest( $repository, null, false, 'main', $slug, null, DeploymentPolicy::AUTOMATIC, 7, 1048576, $installed_identifier, $token ),
+			'main',
+			PackageSource::BRANCH->value,
+			$source_revision
+		);
+
+		return new AdmittedBranchHostAdapter(
+			$attempt,
+			$attempts,
+			$plugins ?? $this->createStub( PluginRepository::class ),
+			$themes ?? $this->createStub( ThemeRepository::class ),
+			new ProviderRegistry(),
+			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
+			new WordPressUpdaterLock(),
+			new WordPressCorePackageExecutor(),
+			$this->base . '/maintenance'
+		);
 	}
 
-	private function release_custody( string $source ): RepositoryReleaseArtifactCustody {
-		return new class( $source ) implements RepositoryReleaseArtifactCustody {
-			public function __construct( private string $source ) {}
-			public function inspect( callable $inspection ): mixed {
-				return $inspection( $this->source );
-			}
-			public function discard(): bool {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- The provider discards its own disposable custody file.
-				return unlink( $this->source );
-			}
-			public function resolved_ref(): string {
-				return str_repeat( 'a', 40 );
-			}
-			public function version(): string {
-				return '1.0.0';
-			}
-			public function size(): int {
-				return strlen( 'release bytes' );
-			}
-			public function sha256(): string {
-				return hash( 'sha256', 'release bytes' );
-			}
-		};
+	private function configure_managed_package( Plugin|Theme $package, string $slug ): void {
+		$package->set_adoption_token( self::token_for( $slug ) );
+		$package->set_repository( new ManagedRepository( 'bb', 'owner/' . $slug, 'R_' . $slug, 'main' ) );
+		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+		$package->set_source( PackageSource::BRANCH, 1 );
 	}
 
-	private function plugin( string $identifier, string $token ): Plugin {
+	private function plugin( string $identifier ): Plugin {
 		$plugin = Plugin::from_wp_array(
 			$identifier,
 			array(
@@ -331,11 +308,34 @@ final class AdmittedBranchPathsTest extends TestCase {
 				'AuthorName'  => '',
 			)
 		);
-		$plugin->set_adoption_token( $token );
-		$plugin->set_repository( new ManagedRepository( 'bb', 'owner/shared', 'R_shared', 'main' ) );
-		$plugin->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
-		$plugin->set_source( PackageSource::BRANCH, 1 );
+		$this->configure_managed_package( $plugin, 'shared' );
 		return $plugin;
+	}
+
+	private static function token_for( string $slug ): string {
+		return 'bb:R_' . $slug . ':11111111-1111-4111-8111-111111111111';
+	}
+
+	/**
+	 * @template T of Throwable
+	 * @param class-string<T>   $expected_class
+	 * @param callable(): mixed $callback
+	 * @return T
+	 */
+	private static function assert_throws( string $expected_class, callable $callback, string $message ): Throwable {
+		$caught = null;
+		try {
+			$callback();
+		} catch ( Throwable $failure ) {
+			if ( $failure instanceof AssertionFailedError || ! $failure instanceof $expected_class ) {
+				throw $failure;
+			}
+			$caught = $failure;
+		}
+
+		self::assertInstanceOf( $expected_class, $caught, $message );
+
+		return $caught;
 	}
 }
 

@@ -6,8 +6,13 @@ namespace RAN\Tests\Portability;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
+use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
+use RAN\PackageRemoval\PackageRemovalService;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintCredentialAction;
 use RAN\Portability\BlueprintPackage;
@@ -26,12 +31,13 @@ use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
-use ReflectionClass;
+use RAN\WordPress\WordPressUpdaterLock;
 
 require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.php';
 
@@ -285,14 +291,23 @@ final class PublicLookupApplyTest extends TestCase {
 				( $this->record )( $provider );
 			}
 		};
-		$plugins  = $this->createStub( PluginRepository::class );
-		$themes   = $this->createStub( ThemeRepository::class );
+		$database = new Database();
+		$plugins  = new PluginRepository( $database );
+		$themes   = new ThemeRepository( $database );
+		$attempts = new DeploymentAttemptRepository( null, 'wp_ran_booster_deployment_attempts', database_lifecycle: $database );
+		$lock     = new WordPressUpdaterLock();
 		$registry = new ProviderRegistry( null === $supports_default ? array() : array( self::provider( $supports_default ) ), new ProviderSecretPolicyCatalog() );
 
 		return new PortabilityApplicationService(
 			new BlueprintReviewer( $plugins, $themes ),
 			new BlueprintRepositoryVerifier( $registry, $this->secrets ),
-			( new ReflectionClass( PackageOperationService::class ) )->newInstanceWithoutConstructor(),
+			new PackageOperationService(
+				$plugins,
+				$themes,
+				new DeploymentCoordinator( $attempts, $plugins, $themes, $registry, new WordPressWorkerWakeup( $attempts ), sys_get_temp_dir() . '/ran-booster-lookup-maintenance', $lock ),
+				new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), $attempts, $lock ),
+				$lock
+			),
 			$this->secrets,
 			providers: $registry,
 			public_lookup_profiles: $this->lookups,

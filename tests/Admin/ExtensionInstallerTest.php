@@ -15,97 +15,39 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ExtensionInstaller;
 use RAN\PackageArtifactLimit;
-use RAN\Tests\Support\CapturesBoosterLog;
-use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
+use RAN\Tests\Support\ExtensionInstallerTestHarness;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-use RAN\WordPress\WordPressUpdaterLock;
-use RuntimeException;
 use ZipArchive;
 
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class ExtensionInstallerTest extends TestCase {
-	use CapturesBoosterLog;
+	use ExtensionInstallerTestHarness;
 
-	private string $directory;
-	private string $temp_directory;
 	private string $zip;
 	/** @var array<string, string|bool> */
 	private array $entry;
-	private FakeExtensionLock $lock;
-	private FakeExtensionExecutor $executor;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function setUp(): void {
-		require_once __DIR__ . '/ExtensionInstallerWordPressFunctions.php';
-		$this->start_log_capture();
-		$this->directory      = sys_get_temp_dir() . '/ran-ext-installer-test-' . bin2hex( random_bytes( 8 ) );
-		$this->temp_directory = $this->directory . '/tmp';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
-		mkdir( $this->directory, 0700 );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
-		mkdir( $this->temp_directory, 0700 );
-		define( 'WP_PLUGIN_DIR', $this->directory );
+		$this->set_up_extension_installer_harness();
 		$this->zip = $this->directory . '/fixture.zip';
 		$zip       = new ZipArchive();
 		self::assertTrue( $zip->open( $this->zip, ZipArchive::CREATE ) );
 		self::assertTrue( $zip->addFromString( 'example/example.php', "<?php\n/*\nPlugin Name: Example\nVersion: 1.2.3\n*/\n" ) );
 		self::assertTrue( $zip->close() );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Test-only fixture custody and cleanup.
-		$GLOBALS['ran_booster_extension_test_download']         = file_get_contents( $this->zip );
-		$GLOBALS['ran_booster_extension_test_plugins']          = array();
-		$GLOBALS['ran_booster_extension_test_temp_dir']         = $this->temp_directory;
-		$GLOBALS['ran_booster_extension_test_temp_paths']       = array();
-		$GLOBALS['ran_booster_package_mutation_guard_contexts'] = array();
-		$this->entry    = array(
-			'id'              => 'example',
-			'plugin'          => 'example/example.php',
-			'release_version' => '1.2.3',
-			'asset_url'       => 'https://github.com/owner/repo/releases/download/v1.2.3/example.zip',
-			'asset_sha256'    => hash_file( 'sha256', $this->zip ),
-			'compatible'      => true,
-			'state'           => 'Not installed',
-		);
-		$this->lock     = new FakeExtensionLock();
-		$this->executor = new FakeExtensionExecutor();
+		$GLOBALS['ran_booster_extension_test_download'] = file_get_contents( $this->zip );
+		$sha256 = hash_file( 'sha256', $this->zip );
+		self::assertIsString( $sha256 );
+		$this->entry = self::extension_catalogue_entry( $sha256 );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
-		$tracked_paths = $GLOBALS['ran_booster_extension_test_temp_paths'] ?? array();
-		if ( is_array( $tracked_paths ) ) {
-			foreach ( $tracked_paths as $path ) {
-				if ( is_string( $path ) && '' !== $path && ( is_file( $path ) || is_link( $path ) ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
-					unlink( $path );
-				}
-			}
-		}
-		unset(
-			$GLOBALS['ran_booster_extension_test_temp_dir'],
-			$GLOBALS['ran_booster_extension_test_temp_paths'],
-			$GLOBALS['ran_booster_extension_test_status'],
-			$GLOBALS['ran_booster_extension_test_wp_error'],
-			$GLOBALS['ran_booster_extension_test_requests'],
-			$GLOBALS['ran_booster_extension_test_responses'],
-			$GLOBALS['ran_booster_extension_test_url'],
-			$GLOBALS['ran_booster_extension_test_limit']
-		);
-		$this->stop_log_capture();
-		$iterator = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $this->directory, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::CHILD_FIRST );
-		foreach ( $iterator as $entry ) {
-			if ( $entry->isDir() && ! $entry->isLink() ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test-only fixture custody and cleanup.
-				rmdir( $entry->getPathname() );
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
-				unlink( $entry->getPathname() ); }
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test-only fixture custody and cleanup.
-		rmdir( $this->directory );
+		$this->tear_down_extension_installer_harness();
 	}
 
 	public function test_success_installs_exact_bytes_inactive_and_cleans_temp(): void {
@@ -437,15 +379,6 @@ final class ExtensionInstallerTest extends TestCase {
 		return $paths[0];
 	}
 
-	/** @return list<string> */
-	private function temp_files(): array {
-		$files = glob( $this->temp_directory . '/ran-extension-*' );
-		self::assertIsArray( $files );
-		sort( $files );
-
-		return $files;
-	}
-
 	/** @return list<array{url: string, args: array<string, mixed>}> */
 	private function recorded_requests(): array {
 		$requests = $GLOBALS['ran_booster_extension_test_requests'] ?? array();
@@ -462,51 +395,5 @@ final class ExtensionInstallerTest extends TestCase {
 		}
 
 		return $typed;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused in-process lock test double.
-final class FakeExtensionLock extends WordPressUpdaterLock {
-	public int $acquires                       = 0;
-	public bool $disallow_file_mods_on_acquire = false;
-	/** @var (\Closure(): void)|null */
-	public ?\Closure $on_acquire = null;
-	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
-		unset( $owner_operation );
-		++$this->acquires;
-		if ( $this->disallow_file_mods_on_acquire ) {
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		}
-		if ( null !== $this->on_acquire ) {
-			( $this->on_acquire )();
-		}
-		return 'token'; }
-	public function release( string $token ): bool {
-		return 'token' === $token; }
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused in-process executor test double.
-final class FakeExtensionExecutor extends WordPressCorePackageExecutor {
-	public int $calls                          = 0;
-	public bool $throws                        = false;
-	public bool $install                       = false;
-	public ?CorePackageExecutionResult $result = null;
-	public function install_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory ): CorePackageExecutionResult {
-		if ( 'example' !== $package_slug || null !== $subdirectory ) {
-			throw new RuntimeException( 'Unexpected package target.' );
-		}
-		++$this->calls;
-		if ( $this->throws ) {
-			throw new RuntimeException( 'simulated failure' ); }
-		if ( null !== $this->result ) {
-			return $this->result;
-		}
-		if ( $this->install ) {
-			$zip = new ZipArchive();
-			$zip->open( $artifact->get_path() );
-			$zip->extractTo( WP_PLUGIN_DIR );
-			$zip->close();
-		}
-		return CorePackageExecutionResult::succeeded();
 	}
 }

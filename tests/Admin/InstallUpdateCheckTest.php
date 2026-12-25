@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests that the install form triggers WordPress's update check only for unrecorded unmanaged packages.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -11,10 +16,13 @@ use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
 use RAN\Dashboard;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
-use RAN\Theme;
+use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 
 /**
@@ -41,6 +49,50 @@ final class InstallUpdateCheckTest extends TestCase {
 	/** @param array<string, mixed> $state */
 	#[DataProvider( 'cases' )]
 	public function test_the_update_check_runs_only_for_an_unrecorded_unmanaged_package( array $state, bool $expected ): void {
+		$this->prepare_request( $state );
+
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_booster_plugins' )->willReturn(
+			true === ( $state['managed'] ?? false )
+				? array( 'plain/plain.php' => Plugin::from_wp_array( 'plain/plain.php', array() ) )
+				: array()
+		);
+
+		$this->build_dashboard( $plugins )->refresh_install_update_record( 'plugin' );
+
+		self::assertSame( $expected ? 1 : 0, $GLOBALS['ran_booster_install_check']['runs'] );
+	}
+
+	public function test_multiple_dashboard_constructions_during_admin_menu_register_each_refresh_hook_once(): void {
+		$this->prepare_request(
+			array(
+				'theme_runs' => 0,
+				'action'     => 'admin_menu',
+				'hooks'      => array(),
+			)
+		);
+
+		for ( $index = 0; $index < 7; ++$index ) {
+			$this->build_dashboard();
+		}
+
+		$plugin_hook = 'load-ran-booster_page_ran-booster-plugins-create';
+		$theme_hook  = 'load-ran-booster_page_ran-booster-themes-create';
+		self::assertCount( 1, $GLOBALS['ran_booster_install_check']['hooks'][ $plugin_hook ] ?? array() );
+		self::assertCount( 1, $GLOBALS['ran_booster_install_check']['hooks'][ $theme_hook ] ?? array() );
+
+		foreach ( array( $plugin_hook, $theme_hook ) as $hook ) {
+			foreach ( $GLOBALS['ran_booster_install_check']['hooks'][ $hook ] as $callback ) {
+				$callback();
+			}
+		}
+
+		self::assertSame( 1, $GLOBALS['ran_booster_install_check']['runs'] );
+		self::assertSame( 1, $GLOBALS['ran_booster_install_check']['theme_runs'] );
+	}
+
+	/** @param array<string, mixed> $state */
+	private function prepare_request( array $state ): void {
 		$GLOBALS['ran_booster_install_check'] = $state + array(
 			'checked'    => array(),
 			'update_uri' => '',
@@ -51,75 +103,19 @@ final class InstallUpdateCheckTest extends TestCase {
 		);
 		$_SERVER['REQUEST_METHOD']            = $state['method'] ?? 'GET';
 		require_once __DIR__ . '/InstallUpdateCheckWordPressFunctions.php';
-
-		$plugins   = new class() extends PluginRepository {
-			public function __construct() {}
-			/** @return array<string, Plugin> */
-			public function all_booster_plugins(): array {
-				return true === ( $GLOBALS['ran_booster_install_check']['managed'] ?? false )
-					? array( 'plain/plain.php' => ( new \ReflectionClass( Plugin::class ) )->newInstanceWithoutConstructor() )
-					: array();
-			}
-		};
-		$dashboard = ( new \ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
-		( new \ReflectionProperty( Dashboard::class, 'plugins' ) )->setValue( $dashboard, $plugins );
-
-		$dashboard->refresh_install_update_record( 'plugin' );
-
-		self::assertSame( $expected ? 1 : 0, $GLOBALS['ran_booster_install_check']['runs'] );
 	}
 
-	public function test_multiple_dashboard_constructions_during_admin_menu_register_each_refresh_hook_once(): void {
-		$GLOBALS['ran_booster_install_check'] = array(
-			'checked'    => array(),
-			'update_uri' => '',
-			'ajax'       => false,
-			'capable'    => true,
-			'subsite'    => false,
-			'runs'       => 0,
-			'theme_runs' => 0,
-			'action'     => 'admin_menu',
-			'hooks'      => array(),
+	private function build_dashboard( ?PluginRepository $plugins = null ): Dashboard {
+		$secrets  = new SecretsFile( null, array() );
+		$registry = new ProviderRegistry( array() );
+
+		return new Dashboard(
+			$this->createStub( Database::class ),
+			$plugins ?? $this->createStub( PluginRepository::class ),
+			$this->createStub( Booster::class ),
+			$this->createStub( ThemeRepository::class ),
+			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
+			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
 		);
-		$_SERVER['REQUEST_METHOD']            = 'GET';
-		require_once __DIR__ . '/InstallUpdateCheckWordPressFunctions.php';
-
-		$plugins = new class() extends PluginRepository {
-			public function __construct() {}
-			/** @return array<string, Plugin> */
-			public function all_booster_plugins(): array {
-				return array();
-			}
-		};
-		$themes  = new class() extends ThemeRepository {
-			public function __construct() {}
-			/** @return array<string, Theme> */
-			public function all_booster_themes(): array {
-				return array();
-			}
-		};
-		$db      = $this->createStub( Database::class );
-		$booster = $this->createStub( Booster::class );
-		$present = ( new \ReflectionClass( ProviderSettingsPresenter::class ) )->newInstanceWithoutConstructor();
-		$trouble = ( new \ReflectionClass( TroubleshootingService::class ) )->newInstanceWithoutConstructor();
-
-		for ( $index = 0; $index < 7; ++$index ) {
-			new Dashboard( $db, $plugins, $booster, $themes, $present, $trouble );
-		}
-
-		$plugin_hook = 'load-ran-booster_page_ran-booster-plugins-create';
-		$theme_hook  = 'load-ran-booster_page_ran-booster-themes-create';
-		self::assertCount( 1, $GLOBALS['ran_booster_install_check']['hooks'][ $plugin_hook ] ?? array() );
-		self::assertCount( 1, $GLOBALS['ran_booster_install_check']['hooks'][ $theme_hook ] ?? array() );
-
-		foreach ( $GLOBALS['ran_booster_install_check']['hooks'][ $plugin_hook ] as $callback ) {
-			$callback();
-		}
-		foreach ( $GLOBALS['ran_booster_install_check']['hooks'][ $theme_hook ] as $callback ) {
-			$callback();
-		}
-
-		self::assertSame( 1, $GLOBALS['ran_booster_install_check']['runs'] );
-		self::assertSame( 1, $GLOBALS['ran_booster_install_check']['theme_runs'] );
 	}
 }

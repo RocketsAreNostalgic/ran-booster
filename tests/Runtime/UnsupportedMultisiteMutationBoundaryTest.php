@@ -46,6 +46,7 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookController;
 use RAN\Webhook\WebhookProcessor;
@@ -58,6 +59,7 @@ use RAN\WordPress\WordPressUpdaterLock;
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
+	use CapturesBoosterLog;
 
 	private Database $database;
 	private PluginRepository $plugins;
@@ -74,14 +76,24 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
 
 		$this->database      = new Database();
+		$guard_database      = new class() extends Database {
+			public function maybe_upgrade(): void {
+				throw new \LogicException( 'Storage lifecycle must not be reached on unsupported Multisite.' );
+			}
+		};
 		$this->plugins       = new PluginRepository( $this->database );
 		$this->themes        = new ThemeRepository( $this->database );
 		$this->providers     = new ProviderRegistry( array() );
 		$this->lock          = new WordPressUpdaterLock();
-		$this->release_store = new ManagedReleaseStore( null, $this->database );
-		$this->attempts      = new DeploymentAttemptRepository( null, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->database );
+		$this->release_store = new ManagedReleaseStore( null, $guard_database );
+		$this->attempts      = new DeploymentAttemptRepository( null, 'wp_ran_booster_deployment_attempts', database_lifecycle: $guard_database );
 		$this->wakeup        = new WordPressWorkerWakeup( $this->attempts );
 		$this->secrets       = new SecretsFile( null, array() );
+	}
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
+	protected function tearDown(): void {
+		$this->stop_log_capture();
 	}
 
 	public function test_runtime_support_selects_the_unsupported_mode(): void {
@@ -183,24 +195,21 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 	public function test_package_operations_and_queued_work_reject_before_repositories_or_attempts(): void {
 		$service     = $this->package_operation_service();
 		$coordinator = $this->deployment_coordinator();
-		$install     = PackageOperation::for_package_install( 'plugin', 'gh', 'owner/example', 'main', '123', 'resolved', null, false, DeploymentPolicy::MANUAL, 'example' );
+		$unlink      = $this->unlink_operation();
 
-		$this->assert_unsupported_runtime( static fn (): array => $service->execute( $install ), 'Package operations must be unavailable.' );
+		$this->start_log_capture();
+		$this->assert_unsupported_runtime( static fn (): array => $service->execute( $unlink ), 'Package operations must be unavailable.' );
+		self::assertSame(
+			array( '[ran-booster] mutation guard blocked deployment {"step":"single_site_guard","event":"multisite_blocked"}' ),
+			$this->captured_log_lines()
+		);
 		$this->assert_unsupported_runtime( static fn (): array => $coordinator->queue_manual_updates( array() ), 'Queued mutations must be unavailable.' );
 		$this->assert_unsupported_runtime( fn (): mixed => $coordinator->execute_claimed( $this->deployment_attempt() ), 'Claimed execution must be unavailable.' );
 	}
 
 	public function test_removal_and_managed_release_persistence_reject_before_storage(): void {
 		$removal = $this->package_removal_service();
-		$unlink  = PackageOperation::from_input(
-			'unlink-plugin',
-			array(
-				'file'                     => 'example/example.php',
-				'confirm_package_removal'  => '1',
-				'expected_source_revision' => '1',
-				'expected_adoption_token'  => 'gh:fixture:11111111-1111-4111-8111-111111111111',
-			)
-		);
+		$unlink  = $this->unlink_operation();
 
 		$this->assert_unsupported_runtime( static fn (): mixed => $removal->execute( $unlink ), 'Package removal must be unavailable.' );
 		$this->assert_unsupported_runtime(
@@ -317,6 +326,18 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 
 	private function package_operation_service(): PackageOperationService {
 		return new PackageOperationService( $this->plugins, $this->themes, $this->deployment_coordinator(), $this->package_removal_service(), $this->lock );
+	}
+
+	private function unlink_operation(): PackageOperation {
+		return PackageOperation::from_input(
+			'unlink-plugin',
+			array(
+				'file'                     => 'example/example.php',
+				'confirm_package_removal'  => '1',
+				'expected_source_revision' => '1',
+				'expected_adoption_token'  => 'gh:fixture:11111111-1111-4111-8111-111111111111',
+			)
+		);
 	}
 
 	private function deployment_attempt(): DeploymentAttempt {

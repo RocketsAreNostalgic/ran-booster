@@ -55,7 +55,6 @@ final class CodeHealthRatchetTest extends TestCase {
 		'tests/Portability/EncryptedStoreBlueprintIntegrationTest.php',
 		'tests/RepositoryProvider/ExternalFixturePluginTest.php',
 		'tests/RepositoryProvider/ProviderContractsTest.php',
-		'tests/Secrets/SecretsStorageProvisionerTest.php',
 		'tests/WordPress/ManagedReleaseRuntimeTest.php',
 		'tests/WordPress/ManagedReleaseTargetRegistrarContextTest.php',
 		'tests/WordPress/ManagedReleaseThemeRootTest.php',

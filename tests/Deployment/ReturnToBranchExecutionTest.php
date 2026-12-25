@@ -19,7 +19,6 @@ require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -145,32 +144,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		Recorder::reset();
 	}
 
-	/** @return array<string, array{string, string, string, string}> */
-	public static function preview_version_relationships(): array {
-		return array(
-			'default branch newer'  => array( '', 'trunk', '1.2.0', 'newer' ),
-			'explicit branch same'  => array( 'develop', 'develop', '1.0.0', 'same' ),
-			'explicit branch older' => array( 'legacy', 'legacy', '0.9.0', 'older' ),
-		);
-	}
-
-	/** @return array<string, array{string}> */
-	public static function blocking_lock_tokens(): array {
-		return array(
-			'live timestamp'     => array( (string) time() ),
-			'malformed token'    => array( 'malformed' ),
-			'empty option value' => array( '' ),
-		);
-	}
-
-	#[DataProvider( 'preview_version_relationships' )]
-	public function test_preview_resolves_default_branch_compares_versions_and_cleans_up_disposable_zip(
-		string $target_branch,
-		string $expected_branch,
-		string $zip_version,
-		string $expected_relationship
-	): void {
-		$this->stage_archive_download( $this->package_zip( 'plugin', $zip_version ) );
+	public function test_preview_resolves_default_branch_compares_versions_and_cleans_up_disposable_zip(): void {
 		$seen_credentials = array();
 		$provider         = $this->archive_provider(
 			default_branch: 'trunk',
@@ -183,16 +157,25 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			public_profiles: static fn ( string $code ): ?string => 'gh' === $code ? 'pub-profile-1' : null
 		);
 
-		$preview = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, $target_branch );
+		$expected_credentials = array();
+		foreach ( array(
+			array( '', 'trunk', '1.2.0', 'newer' ),
+			array( 'develop', 'develop', '1.0.0', 'same' ),
+			array( 'legacy', 'legacy', '0.9.0', 'older' ),
+		) as list( $target_branch, $expected_branch, $zip_version, $expected_relationship ) ) {
+			$this->stage_archive_download( $this->package_zip( 'plugin', $zip_version ) );
+			$preview                = $facade->preview_return_to_branch( 'plugin', 'example/example.php', 1, $target_branch );
+			$expected_credentials[] = array( $expected_branch, 'pub-profile-1' );
 
-		self::assertTrue( $preview['successful'], 'preview failed with code: ' . $preview['code'] );
-		self::assertSame( $expected_branch, $preview['branch'] ?? null );
-		self::assertSame( self::COMMIT_A, $preview['commit'] ?? null );
-		self::assertSame( $zip_version, $preview['branch_version'] ?? null );
-		self::assertSame( '1.0.0', $preview['installed_version'] ?? null );
-		self::assertSame( $expected_relationship, $preview['relationship'] ?? null );
-		self::assertSame( array( array( $expected_branch, 'pub-profile-1' ) ), $seen_credentials );
-		self::assertSame( array(), $this->remaining_temp_files(), 'Preview must delete its disposable ZIP in finally (PU-024).' );
+			self::assertTrue( $preview['successful'], 'preview failed with code: ' . $preview['code'] );
+			self::assertSame( $expected_branch, $preview['branch'] ?? null );
+			self::assertSame( self::COMMIT_A, $preview['commit'] ?? null );
+			self::assertSame( $zip_version, $preview['branch_version'] ?? null );
+			self::assertSame( '1.0.0', $preview['installed_version'] ?? null );
+			self::assertSame( $expected_relationship, $preview['relationship'] ?? null );
+			self::assertSame( $expected_credentials, $seen_credentials );
+			self::assertSame( array(), $this->remaining_temp_files(), 'Preview must delete its disposable ZIP in finally (PU-024).' );
+		}
 	}
 
 	public function test_preview_rejects_invalid_branches_and_repository_identity_mismatch(): void {
@@ -376,55 +359,56 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	#[TestWith( array( 'plugin', 'example/example.php' ), 'plugin' )]
-	#[TestWith( array( 'theme', 'example-theme' ), 'theme' )]
-	public function test_return_to_branch_invalidates_only_target_once_without_double_invalidating_update_cache(
-		string $type,
-		string $identifier
-	): void {
+	public function test_return_to_branch_invalidates_only_target_once_without_double_invalidating_update_cache(): void {
 		require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
+		$cleaned = array();
 
-		$transient_name                            = 'plugin' === $type ? 'update_plugins' : 'update_themes';
-		$unrelated                                 = 'plugin' === $type ? 'unrelated/unrelated.php' : 'unrelated-theme';
-		$GLOBALS['ran_booster_recheck_deleted']    = array();
-		$GLOBALS['ran_booster_recheck_set']        = array();
-		$GLOBALS['ran_booster_return_clean_calls'] = array();
-		$GLOBALS['ran_booster_recheck_transients'][ $transient_name ] = (object) array(
-			'last_checked'                           => 1700000000,
-			'checked'                                => array(
-				$identifier => '1.0.0',
-				$unrelated  => '2.0.0',
-			),
-			'response'                               => array(
-				$identifier => (object) array( 'new_version' => '2.0.0' ),
-				$unrelated  => (object) array( 'new_version' => '2.5.0' ),
-			),
-			'no_update'                              => array(
-				$identifier => (object) array( 'new_version' => '1.0.0' ),
-				$unrelated  => (object) array( 'new_version' => '2.0.0' ),
-			),
-			'ran_wp_release_updater_metadata_offers' => array(
-				$identifier => array( 'checked' => '1.0.0' ),
-				$unrelated  => array( 'checked' => '2.0.0' ),
-			),
-		);
-		$this->stage_archive_download( $this->package_zip( $type, '1.3.0' ) );
+		foreach ( array(
+			array( 'plugin', 'example/example.php', 'update_plugins', 'unrelated/unrelated.php' ),
+			array( 'theme', 'example-theme', 'update_themes', 'unrelated-theme' ),
+		) as list( $type, $identifier, $transient_name, $unrelated ) ) {
+			$GLOBALS['ran_booster_recheck_deleted']                       = array();
+			$GLOBALS['ran_booster_recheck_set']                           = array();
+			$GLOBALS['ran_booster_return_clean_calls']                    = array();
+			$GLOBALS['ran_booster_recheck_transients'][ $transient_name ] = (object) array(
+				'last_checked'                           => 1700000000,
+				'checked'                                => array(
+					$identifier => '1.0.0',
+					$unrelated  => '2.0.0',
+				),
+				'response'                               => array(
+					$identifier => (object) array( 'new_version' => '2.0.0' ),
+					$unrelated  => (object) array( 'new_version' => '2.5.0' ),
+				),
+				'no_update'                              => array(
+					$identifier => (object) array( 'new_version' => '1.0.0' ),
+					$unrelated  => (object) array( 'new_version' => '2.0.0' ),
+				),
+				'ran_wp_release_updater_metadata_offers' => array(
+					$identifier => array( 'checked' => '1.0.0' ),
+					$unrelated  => array( 'checked' => '2.0.0' ),
+				),
+			);
+			$this->stage_archive_download( $this->package_zip( $type, '1.3.0' ) );
 
-		$result = $this->build_facade( package: $this->package( $type ), use_default_invalidate: true )
-			->return_to_branch( $type, $identifier, 1, $this->confirmation() );
+			$result = $this->build_facade( package: $this->package( $type ), use_default_invalidate: true )
+				->return_to_branch( $type, $identifier, 1, $this->confirmation() );
 
-		self::assertTrue( $result->successful(), $type . ': ' . $result->code() );
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'], 'Whole update transient must not be deleted.' );
-		self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'], 'Target eviction must write the update transient once.' );
-		self::assertSame( array( array( $type, false ) ), $GLOBALS['ran_booster_return_clean_calls'], 'Package cache cleanup must pass clear_update_cache=false to avoid double invalidation.' );
-		$stored = $GLOBALS['ran_booster_recheck_transients'][ $transient_name ];
-		self::assertArrayNotHasKey( $identifier, $stored->response );
-		self::assertArrayNotHasKey( $identifier, $stored->no_update );
-		self::assertArrayNotHasKey( $identifier, $stored->ran_wp_release_updater_metadata_offers );
-		self::assertArrayHasKey( $unrelated, $stored->response );
-		self::assertArrayHasKey( $unrelated, $stored->no_update );
-		self::assertArrayHasKey( $unrelated, $stored->ran_wp_release_updater_metadata_offers );
-		self::assertSame( '1.0.0', $stored->checked[ $identifier ] );
+			self::assertTrue( $result->successful(), $type . ': ' . $result->code() );
+			self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'], 'Whole update transient must not be deleted.' );
+			self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'], 'Target eviction must write the update transient once.' );
+			self::assertSame( array( array( $type, false ) ), $GLOBALS['ran_booster_return_clean_calls'], 'Package cache cleanup must pass clear_update_cache=false to avoid double invalidation.' );
+			$stored = $GLOBALS['ran_booster_recheck_transients'][ $transient_name ];
+			self::assertArrayNotHasKey( $identifier, $stored->response );
+			self::assertArrayNotHasKey( $identifier, $stored->no_update );
+			self::assertArrayNotHasKey( $identifier, $stored->ran_wp_release_updater_metadata_offers );
+			self::assertArrayHasKey( $unrelated, $stored->response );
+			self::assertArrayHasKey( $unrelated, $stored->no_update );
+			self::assertArrayHasKey( $unrelated, $stored->ran_wp_release_updater_metadata_offers );
+			self::assertSame( '1.0.0', $stored->checked[ $identifier ] );
+			$cleaned[] = $type;
+		}
+		self::assertSame( array( 'plugin', 'theme' ), $cleaned );
 	}
 
 	public function test_confirmed_return_enforces_older_consent_commit_drift_and_direct_four_arg_call(): void {
@@ -512,8 +496,11 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		self::assertSame( array(), Recorder::fired(), 'A return whose source change rolled back announces nothing.' );
 	}
 
-	#[DataProvider( 'blocking_lock_tokens' )]
-	public function test_return_refuses_live_malformed_and_empty_locks_before_provider_or_http_calls( string $token ): void {
+	#[TestWith( array( 0 ), 'live timestamp' )]
+	#[TestWith( array( 'malformed' ), 'malformed token' )]
+	#[TestWith( array( '' ), 'empty option value' )]
+	public function test_return_refuses_live_malformed_and_empty_locks_before_provider_or_http_calls( string|int $token_spec ): void {
+		$token = is_int( $token_spec ) ? (string) ( time() + $token_spec ) : $token_spec;
 		$this->database->option_rows['auto_updater.lock'] = $token;
 		if ( '' === $token ) {
 			$lock_query = $this->database->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', 'wp_options', 'auto_updater.lock' );

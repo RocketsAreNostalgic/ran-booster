@@ -145,6 +145,18 @@ test('provider switching updates credential example, permission hint, aria-descr
 	};
 
 	updateHint(form, {
+		code: 'bb',
+		credential_example: 'an access token',
+		credential_permission_hint:
+			'Reads the repository. Needs Repositories: Read.',
+	});
+	assert.equal(help.textContent, 'Credential (for example, an access token)');
+	assert.equal(
+		permission.textContent,
+		'Reads the repository. Needs Repositories: Read.'
+	);
+
+	updateHint(form, {
 		code: 'gh',
 		credential_example: 'a personal access token',
 		credential_permission_hint:
@@ -164,19 +176,8 @@ test('provider switching updates credential example, permission hint, aria-descr
 		'ran-booster-credential-id-help ran-booster-credential-permission-hint'
 	);
 
-	updateHint(form, {
-		code: 'bb',
-		credential_example: 'an access token',
-		credential_permission_hint:
-			'Reads the repository. Needs Repositories: Read.',
-	});
-	assert.equal(help.textContent, 'Credential (for example, an access token)');
-	assert.equal(
-		permission.textContent,
-		'Reads the repository. Needs Repositories: Read.'
-	);
-
 	updateHint(form, null);
+	assert.equal(help.textContent, 'Credential (for example, an access token)');
 	assert.equal(permission.hidden, true);
 	assert.equal(
 		describedBy.get('aria-describedby'),

@@ -55,10 +55,18 @@ final class ProviderManagementTableRendererTest extends TestCase {
 				. '/table[@class="ran-booster-data-table ran-booster-provider-management-table ran-booster-provider-management-table--' . $type . '"])'
 			)
 		);
+		self::assertSame(
+			1.0,
+			$xpath->evaluate(
+				'count(//div[@class="ran-booster-collection"]/div[@class="ran-booster-data-table-wrap"]/following-sibling::div[@class="ran-booster-provider-table-navigation"])'
+			)
+		);
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//table/caption[@class="screen-reader-text" and normalize-space(.)="' . $caption . '"])' ) );
+		self::assertSame( (float) $column_count, $xpath->evaluate( 'count(//table//th)' ) );
 		self::assertSame( (float) $column_count, $xpath->evaluate( 'count(//table/thead/tr/th[@scope="col"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//table/thead/tr/th[@scope="col"]/span[@class="screen-reader-text" and text()="Actions"])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//table/tbody)' ) );
+		self::assertSame( (float) ( 2 * $column_count ), $xpath->evaluate( 'count(//table/tbody/tr/td)' ) );
 		self::assertSame( (float) ( 2 * $column_count ), $xpath->evaluate( 'count(//table/tbody/tr/td[@data-label])' ) );
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//table/tbody/tr/td[@class="ran-booster-provider-management-table__actions" and @data-label="Actions"]/div[@class="ran-booster-actions"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//table//*[contains(@class,"__result")])' ) );
@@ -101,6 +109,7 @@ final class ProviderManagementTableRendererTest extends TestCase {
 		$xpath       = $this->xpath( $html );
 
 		self::assertSame( array( 'hidden', 'shown' ), $result_rows );
+		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class,"ran-booster-collection__toolbar")])' ) );
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//table/tbody)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//table/tbody[1]/tr)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//table/tbody[2]/tr[@class="ran-booster-provider-management-table__result" and @hidden]/td[@colspan="6" and @class="ran-booster-provider-management-table__result-cell" and not(@data-label)])' ) );
@@ -160,12 +169,31 @@ final class ProviderManagementTableRendererTest extends TestCase {
 
 		foreach ( array( 0, 1 ) as $pages ) {
 			$single = $this->render( ProviderManagementTableRenderer::ACCESS, array(), static function (): void {}, 'Empty', array( 'pages' => $pages ) );
+			self::assertStringContainsString( '<span>1 item</span>', $single );
 			self::assertStringContainsString( 'name="per_page"', $single );
-			self::assertStringNotContainsString( 'Previous page', $single );
-			self::assertStringNotContainsString( 'Next page', $single );
+			foreach ( array( 'Page 1 of 1', 'paged=', '<svg', 'Previous page', 'Next page' ) as $omitted ) {
+				self::assertStringNotContainsString( $omitted, $single );
+			}
 		}
 
-		$hidden_size = $this->render(
+		$single_hidden_size = $this->render(
+			ProviderManagementTableRenderer::WEBHOOK,
+			array(),
+			static function (): void {},
+			'Empty',
+			array(
+				'item_count_label' => '4 of 16 secrets',
+				'page_size'        => false,
+				'pages'            => 1,
+				'current'          => 1,
+			)
+		);
+		self::assertStringContainsString( '<span>4 of 16 secrets</span>', $single_hidden_size );
+		foreach ( array( 'Rows', 'name="per_page"', 'Page 1 of 1', 'paged=', '<svg', 'Previous page', 'Next page' ) as $omitted ) {
+			self::assertStringNotContainsString( $omitted, $single_hidden_size );
+		}
+
+		$paged_hidden_size = $this->render(
 			ProviderManagementTableRenderer::WEBHOOK,
 			array(),
 			static function (): void {},
@@ -177,9 +205,10 @@ final class ProviderManagementTableRendererTest extends TestCase {
 				'current'          => 1,
 			)
 		);
-		self::assertStringContainsString( '<span>4 of 16 secrets</span>', $hidden_size );
-		self::assertStringNotContainsString( 'name="per_page"', $hidden_size );
-		self::assertStringContainsString( 'Next page', $hidden_size );
+		self::assertStringContainsString( '<span>4 of 16 secrets</span>', $paged_hidden_size );
+		self::assertStringNotContainsString( 'Rows', $paged_hidden_size );
+		self::assertStringNotContainsString( 'name="per_page"', $paged_hidden_size );
+		self::assertStringContainsString( 'Next page', $paged_hidden_size );
 	}
 
 	#[TestWith( array( 1 ) )]

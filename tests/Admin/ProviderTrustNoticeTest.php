@@ -136,7 +136,7 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 	}
 
 	public function test_provider_page_and_modals_render_trust_notice_only_for_non_bundled_providers(): void {
-		$bundled_html = $this->render_trust_page( null, 'overview' );
+		$bundled_html = $this->render_trust_page( null, 'overview', open_credential_form: true );
 		self::assert_omits_all(
 			$bundled_html,
 			array( 'data-ran-booster-provider-trust-notice', 'Only use Git provider plugins you trust', 'does not authenticate a third-party publisher', 'Git provider code' )
@@ -157,8 +157,19 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 				substr_count( $addon_html, '<p class="description" data-ran-booster-provider-trust-notice>' . self::BITBUCKET_NOTICE . '</p>' ),
 				$view . ' modal'
 			);
+			self::assertSame( 2, substr_count( $addon_html, self::BITBUCKET_NOTICE ), $view . ' total notice count' );
 			self::assert_omits_all( $addon_html, array( 'does not authenticate a third-party publisher', 'Git provider code' ) );
 		}
+
+		$open_modal_html  = $this->render_trust_page( self::BITBUCKET_NOTICE, 'credentials', open_credential_form: true );
+		$open_modal_xpath = $this->xpath( $open_modal_html );
+		self::assertSame(
+			1.0,
+			$open_modal_xpath->evaluate(
+				'count(//div[@id="ran-booster-credential-editor" and not(@hidden)]//p[@class="description" and @data-ran-booster-provider-trust-notice and normalize-space(.)="' . self::BITBUCKET_NOTICE . '"])'
+			)
+		);
+		self::assertSame( 2, substr_count( $open_modal_html, self::BITBUCKET_NOTICE ), 'open credential modal total notice count' );
 
 		$detail_html = $this->render_trust_page( self::BITBUCKET_NOTICE, 'overview', 'repositories', 'repo-1' );
 		self::assertStringNotContainsString( 'ran-booster-provider__trust-notice', $detail_html );
@@ -319,7 +330,7 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 		);
 	}
 
-	private function render_trust_page( ?string $trust_notice, string $provider_view, string $provider_task = 'repositories', string $requested_repository_id = '' ): string {
+	private function render_trust_page( ?string $trust_notice, string $provider_view, string $provider_task = 'repositories', string $requested_repository_id = '', bool $open_credential_form = false ): string {
 		$provider = $this->provider(
 			null === $trust_notice ? 'gh' : 'bb',
 			null === $trust_notice ? 'GitHub' : 'Bitbucket Cloud',
@@ -344,6 +355,7 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 			array(
 				'provider_view'           => $provider_view,
 				'requested_repository_id' => $requested_repository_id,
+				'credential_form_request' => $open_credential_form ? array( 'open' => true ) : array(),
 			)
 		);
 	}

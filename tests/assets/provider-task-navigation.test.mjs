@@ -135,8 +135,9 @@ function fixture() {
 	};
 }
 
-function bootTaskNavigation(extraDeps = {}) {
+function bootTaskNavigation(extraDeps = {}, prepare = null) {
 	const state = fixture();
+	prepare?.(state);
 	loadFunction('initProviderTaskNavigation', {
 		CustomEvent: TestCustomEvent,
 		document: state.document,
@@ -429,23 +430,29 @@ test('committed navigation delegates to the shared navigation owner and reposito
 		const live = { focus: () => focused.push('focus') };
 		const calls = [];
 		let nativeWrites = 0;
-		const state = bootTaskNavigation({
-			window: {
-				location: new URL('https://example.test/?panel=repositories'),
-				addEventListener() {},
-				ranBoosterUI: {
-					setNavigationCurrent(region, task) {
-						calls.push([region, task]);
-						focused.push('commit');
-						return handled ? live : null;
+		const state = bootTaskNavigation(
+			{
+				window: {
+					location: new URL(
+						'https://example.test/?panel=repositories'
+					),
+					addEventListener() {},
+					ranBoosterUI: {
+						setNavigationCurrent(region, task) {
+							calls.push([region, task]);
+							focused.push('commit');
+							return handled ? live : null;
+						},
 					},
 				},
 			},
-		});
-		state.region.querySelectorAll = () => {
-			nativeWrites++;
-			return [];
-		};
+			(nextState) => {
+				nextState.region.querySelectorAll = () => {
+					nativeWrites++;
+					return [];
+				};
+			}
+		);
 		const oldRequest = { target: state.panel, xhr: {} };
 		const detail = { target: state.panel, xhr: {} };
 		state.listeners.get('htmx:beforeRequest')({ detail: oldRequest });

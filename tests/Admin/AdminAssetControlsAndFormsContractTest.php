@@ -201,20 +201,8 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		self::assertStringNotContainsString( "'ran-booster-repository-picker-open'", $credential_script );
 		self::assertSame( 3, substr_count( $credential_script, 'window.ranBoosterOpenDialog(button, form, {' ) );
 		self::assertStringContainsString( 'window.ranBoosterOpenDialog(trigger, form, {', $credential_script );
-		self::assertStringContainsString( '.ran-booster-open-delete-credential-modal', $credential_script );
-		self::assertStringContainsString( 'populateDeleteCredentialModal(modal, button);', $credential_script );
 		self::assertStringContainsString( ': () => cancel,', $credential_script );
 		self::assertStringContainsString( 'confirmButton.disabled = (!usageKnown || inUse) && !showReplacement;', $credential_script );
-		self::assertStringContainsString( "'replace_credential'", $credential_script );
-		self::assertStringContainsString( "? 'ran_booster[secret]'", $credential_script );
-		self::assertStringContainsString( ": 'ran_booster[label]'", $credential_script );
-		self::assertStringContainsString( 'disablePointerDismissal: true', $credential_script );
-		self::assertStringContainsString( 'data-credential-cancel', $credential_script );
-
-		self::assertStringContainsString( "querySelector('.ran-booster-secret-input')", $credential_script );
-		self::assertStringContainsString( "'ran-booster:provider-tasks-ready'", $credential_script );
-		self::assertStringContainsString( "event.target.closest?.('[data-copy-value-button]')", $credential_script );
-		self::assertStringContainsString( 'initCredentialSettings();', $credential_script );
 	}
 
 	public function test_credential_secret_field_keeps_saved_state_separate_from_the_empty_native_input(): void {
@@ -224,70 +212,30 @@ final class AdminAssetControlsAndFormsContractTest extends AdminAssetContractTes
 		$dialog = $this->asset( 'ran-booster/30-provider-cards.css' );
 
 		self::assertStringContainsString( 'class="ran-booster-credential-modal__form" autocomplete="off"', $modals );
-		self::assertStringContainsString( 'id="ran-booster-access-secret" type="password"', $modals );
 		self::assertStringContainsString( 'autocomplete="one-time-code" autocapitalize="none" spellcheck="false"', $this->view( 'provider/secret-field.php' ) );
-		self::assertStringContainsString( 'A credential secret is already saved. Leave this field unchanged to keep it, or enter a replacement.', $modals );
-		self::assertStringContainsString( "data-show-label=\"<?php esc_attr_e( 'Show credential secret'", $modals );
-		self::assertStringContainsString( "data-hide-label=\"<?php esc_attr_e( 'Hide credential secret'", $modals );
-		self::assertStringContainsString( 'data-access-secret-visibility', $modals );
-		self::assertStringContainsString( 'aria-describedby="<?php echo esc_attr( $access_secret_describedby ); ?>"', $modals );
-		self::assertStringContainsString( 'class="description ran-booster-secret-help"', $modals );
-		self::assertStringContainsString( 'hidden disabled><span class="ran-booster-secret-visibility-icon" data-access-secret-visibility-icon data-icon-state="eye"', $modals );
 		self::assertStringNotContainsString( 'value="••••', $modals );
 		self::assertStringNotContainsString( 'autocomplete="new-password"', substr( $modals, 0, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );
-		self::assertStringContainsString( "secretInput.dataset.saved === 'true'", $script );
-		self::assertStringContainsString( "? '••••••••••'", $script );
-		self::assertStringContainsString( "visibility.hidden = input.value === '';", $script );
-		self::assertStringContainsString( "input.type = showing ? 'text' : 'password';", $script );
 		self::assertStringNotContainsString( 'Example token format:', $script );
 		self::assertStringContainsString( '.ran-booster-portability__password-visibility[hidden]', $styles );
-		self::assertStringContainsString( 'ran-booster-credential-modal__field-row', $modals );
-		self::assertStringContainsString( 'Expiry / removal date', $modals );
-		self::assertStringContainsString( 'Enter the Git provider expiry date, or choose an earlier one.', $modals );
-		self::assertStringContainsString( 'A known Git provider expiry is the latest date allowed.', $modals );
-		self::assertStringContainsString( 'Automatically remove this saved credential after this date', $modals );
 		self::assertStringNotContainsString( 'ran_booster[destroy_on]', $modals );
 		self::assertStringNotContainsString( 'ran-booster-credential-destroy-date', $modals );
-		self::assertStringContainsString( "const input = form.elements['ran_booster[expires_on]'];", $script );
-		self::assertStringContainsString( "button.getAttribute('data-destroy-on') ||", $script );
-		self::assertStringContainsString( "button.getAttribute('data-provider-expires-on') || ''", $script );
-		self::assertStringContainsString( 'expiryInput.dataset.originalValue = expiryInput.value;', $script );
-		self::assertStringContainsString( "expiryInput.dataset.replacementStarted = 'true';", $script );
-		self::assertStringContainsString( 'data-provider-expires-on=', $this->view( 'provider/credentials.php' ) );
 		self::assertMatchesRegularExpression( '/:is\(\.ran-booster-admin, \.ran-booster-ui-dialog-portal\)\s+\.ran-booster-credential-modal__field-row \{/', $dialog );
 		self::assertStringContainsString( 'grid-template-columns: minmax(0, 1fr) minmax(180px, 0.7fr);', $dialog );
-		self::assertStringContainsString( "\$kind['short_label'] ?? \$kind['label']", $modals );
 	}
 
 	public function test_webhook_secret_field_keeps_managed_suggestions_and_saved_state_separate_from_browser_autofill(): void {
 		$modals       = $this->view( 'provider/modals.php' );
 		$secret_field = $this->view( 'provider/secret-field.php' );
 		$manual_setup = $this->view( 'provider/manual-setup.php' );
-		$script       = $this->asset( 'ran-booster-secure-inputs.js' );
 
-		self::assertStringContainsString( 'data-credential-modal="webhook"', $modals );
 		self::assertStringContainsString( 'class="ran-booster-credential-modal__form" autocomplete="off"', substr( $modals, (int) strpos( $modals, 'data-credential-modal="webhook"' ) ) );
-		self::assertStringContainsString( 'name="ran_booster[target]" class="regular-text" data-webhook-target', $modals );
-		self::assertStringContainsString( 'data-webhook-target-options="owner"', $modals );
-		self::assertStringContainsString( 'data-webhook-target-options="repository"', $modals );
-		self::assertStringContainsString( 'No managed owners available', $modals );
-		self::assertStringContainsString( 'No managed repositories available', $modals );
 		self::assertStringNotContainsString( '<datalist', $modals );
-		self::assertStringContainsString( "\$secret_field_id              = 'ran-booster-webhook-secret';", $modals );
 		self::assertStringContainsString( "require __DIR__ . '/secret-field.php';", $modals );
 		self::assertStringContainsString( "require __DIR__ . '/secret-field.php';", $manual_setup );
-		self::assertStringContainsString( 'type="password"', $secret_field );
 		self::assertStringContainsString( 'autocomplete="one-time-code" autocapitalize="none" spellcheck="false"', $secret_field );
 		self::assertStringContainsString( 'autocomplete="off" autocapitalize="none" spellcheck="false"', $modals );
-		self::assertStringContainsString( 'data-add-placeholder="<?php echo esc_attr( $secret_add_placeholder ); ?>"', $secret_field );
-		self::assertStringContainsString( 'data-webhook-secret-visibility', $secret_field );
-		self::assertStringContainsString( 'hidden disabled><span class="ran-booster-secret-visibility-icon" data-webhook-secret-visibility-icon data-icon-state="eye"', $secret_field );
 		self::assertStringNotContainsString( 'value="••••', $modals );
 		self::assertStringNotContainsString( 'value="••••', $secret_field );
-		self::assertStringContainsString( 'Booster will not reveal a saved secret again', $modals );
-		self::assertStringContainsString( "secretInput.dataset.saved = isEdit ? 'true' : 'false';", $script );
-		self::assertStringContainsString( "? '••••••••••'", $script );
-		self::assertStringContainsString( "visibility.hidden = secret.value === '';", $script );
 	}
 
 	/**

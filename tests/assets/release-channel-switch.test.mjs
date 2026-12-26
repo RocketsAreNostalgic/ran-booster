@@ -853,3 +853,377 @@ test('managed release channel switch holds Saving… across 2xx HX-Location redi
 		undefined
 	);
 });
+
+test('prospective release list, inspect, and install omit stale >191-byte branch values and restore branch input on switch back', async () => {
+	const longBranch = 'b'.repeat(220);
+	const requests = [];
+	const scheduled = [];
+	const submitSnapshots = [];
+	const flush = async () => {
+		await new Promise((r) => setImmediate(r));
+		await new Promise((r) => setImmediate(r));
+	};
+	class FakeFormData {
+		constructor(formEl) {
+			this.entries = formEl
+				.findAll(
+					(n) =>
+						(n.tagName === 'INPUT' || n.tagName === 'SELECT') &&
+						n.name &&
+						!n.disabled
+				)
+				.map((f) => [f.name, String(f.value ?? '')]);
+		}
+		append(k, v) {
+			this.entries.push([k, String(v)]);
+		}
+		delete(k) {
+			this.entries = this.entries.filter(([n]) => n !== k);
+		}
+		has(k) {
+			return this.entries.some(([n]) => n === k);
+		}
+		get(k) {
+			return this.entries.find(([n]) => n === k)?.[1] ?? null;
+		}
+	}
+	const makeEl = (tag, attrs = {}, props = {}) => {
+		const map = new Map(
+			Object.entries(attrs).map(([k, v]) => [k, String(v)])
+		);
+		const listeners = new Map();
+		const node = {
+			tagName: tag.toUpperCase(),
+			children: [],
+			parentNode: null,
+			dataset: {},
+			classList: { add() {}, remove() {}, toggle() {} },
+			hidden: false,
+			disabled: false,
+			name: '',
+			value: '',
+			type: '',
+			textContent: '',
+			isConnected: true,
+			setAttribute: (k, v) => map.set(k, String(v)),
+			getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+			removeAttribute: (k) => map.delete(k),
+			hasAttribute: (k) => map.has(k),
+			appendChild(child) {
+				child.parentNode = node;
+				node.children.push(child);
+				return child;
+			},
+			append: (...kids) =>
+				kids.forEach(
+					(k) => k && typeof k === 'object' && node.appendChild(k)
+				),
+			replaceChildren: (...kids) => {
+				node.children = [];
+				node.append(...kids);
+			},
+			remove() {
+				if (node.parentNode) {
+					node.parentNode.children = node.parentNode.children.filter(
+						(c) => c !== node
+					);
+					node.parentNode = null;
+				}
+			},
+			addEventListener: (t, fn) =>
+				listeners.set(t, [...(listeners.get(t) || []), fn]),
+			removeEventListener: (t, fn) =>
+				listeners.set(
+					t,
+					(listeners.get(t) || []).filter((f) => f !== fn)
+				),
+			dispatchEvent(e) {
+				[...(listeners.get(e.type) || [])].forEach((fn) => fn(e));
+				return !e.defaultPrevented;
+			},
+			findAll: (pred) =>
+				node.children.flatMap((c) => [
+					...(pred(c) ? [c] : []),
+					...c.findAll(pred),
+				]),
+			querySelector: (sel) => node.querySelectorAll(sel)[0] || null,
+			querySelectorAll(sel) {
+				const m = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+				if (m) {
+					return node.findAll((c) =>
+						m[2] === undefined
+							? c.hasAttribute(m[1])
+							: c.getAttribute(m[1]) === m[2] ||
+								(m[1] === 'name' && c.name === m[2])
+					);
+				}
+				if (sel === '.ran-booster-provider-input') {
+					return node.findAll(
+						(c) => c.name === 'ran_booster[provider]'
+					);
+				}
+				if (sel === 'button[type="submit"]') {
+					return node.findAll(
+						(c) => c.tagName === 'BUTTON' && c.type === 'submit'
+					);
+				}
+				return [];
+			},
+			...props,
+		};
+		return node;
+	};
+
+	const body = makeEl('body');
+	const form = makeEl('form', {
+		'data-ran-booster-package-create': '1',
+		'data-ran-booster-repository-found': '1',
+	});
+	form.elements = {
+		namedItem: (name) => form.findAll((c) => c.name === name)[0] || null,
+	};
+	const addInput = (name, value = '', tag = 'input', extra = {}) =>
+		form.appendChild(makeEl(tag, {}, { name, value, ...extra }));
+	addInput('ran_booster[action]', 'install');
+	addInput('ran_booster[provider]', 'gh', 'select', {
+		options: [{ value: 'gh', textContent: 'GitHub' }],
+		selectedIndex: 0,
+	});
+	addInput('ran_booster[repository]', 'acme/plugin');
+	const branchInput = addInput('ran_booster[branch]', longBranch);
+	[
+		'release_id',
+		'release_tag',
+		'release_fingerprint',
+		'ran_booster_release_install_nonce',
+		'ran_booster_release_install_another',
+	].forEach((n) => addInput(n));
+	addInput('release_channel', 'stable');
+
+	const branchChoice = makeEl('button', {
+		'data-ran-booster-source-choice': 'branch',
+		'aria-pressed': 'true',
+	});
+	const releaseChoice = makeEl('button', {
+		'data-ran-booster-source-choice': 'release_asset',
+		'aria-pressed': 'false',
+	});
+	const setup = makeEl('div', { 'data-ran-booster-release-setup': '' });
+	const candidates = makeEl(
+		'div',
+		{ 'data-ran-booster-release-candidates': '' },
+		{ hidden: true }
+	);
+	const releaseSelect = makeEl('select', {
+		'data-ran-booster-release-select': '',
+	});
+	const installBtn = makeEl(
+		'button',
+		{ 'data-ran-booster-release-install': '' },
+		{ type: 'submit' }
+	);
+	setup.append(candidates, releaseSelect, installBtn);
+	const installActions = makeEl('div', {
+		'data-ran-booster-branch-install-actions': '',
+	});
+	const primarySubmit = makeEl('button', {}, { type: 'submit' });
+	installActions.appendChild(primarySubmit);
+	form.append(branchChoice, releaseChoice, setup, installActions);
+	body.appendChild(form);
+
+	form.requestSubmit = (submitter) => {
+		submitSnapshots.push({
+			submitter,
+			branchDisabled: branchInput.disabled,
+			payload: new FakeFormData(form),
+		});
+		form.dispatchEvent({ type: 'htmx:beforeSend', detail: { elt: form } });
+	};
+
+	const releaseOpt = makeEl(
+		'option',
+		{ 'data-release-tag': 'v1.0.0', 'data-release-version': '1.0.0' },
+		{ value: 'rel_1' }
+	);
+	const listFragment = makeEl(
+		'div',
+		{
+			'data-ran-booster-prospective-list-fragment': '',
+			'data-state': 'available',
+		},
+		{
+			querySelectorAll: (sel) =>
+				sel === '[data-ran-booster-prospective-options] option'
+					? [releaseOpt]
+					: [],
+		}
+	);
+	const inspectFragment = makeEl('div', {
+		'data-ran-booster-prospective-inspect-fragment': '',
+		'data-state': 'ready',
+		'data-release-id': 'rel_1',
+		'data-release-tag': 'v1.0.0',
+		'data-fingerprint': `v2:${'a'.repeat(64)}`,
+		'data-install-nonce': 'install_nonce_1',
+	});
+	const fragments = {
+		'[data-ran-booster-prospective-list-fragment]': listFragment,
+		'[data-ran-booster-prospective-inspect-fragment]': inspectFragment,
+	};
+	const doc = {
+		body,
+		documentElement: body,
+		querySelector: (sel) => body.querySelector(sel),
+		querySelectorAll: (sel) => body.querySelectorAll(sel),
+		addEventListener() {},
+		removeEventListener() {},
+		createElement: (tag) =>
+			tag === 'template'
+				? {
+						innerHTML: '',
+						content: {
+							querySelector: (sel) => fragments[sel] ?? null,
+						},
+					}
+				: makeEl(tag),
+	};
+	form.ownerDocument = doc;
+
+	const win = {
+		location: {
+			href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create',
+			origin: 'https://example.test',
+		},
+		wp: {
+			i18n: {
+				__: (t) => t,
+				sprintf: (fmt, ...args) => {
+					let i = 0;
+					return fmt.replace(/%(?:\d+\$)?s/g, () =>
+						String(args[i++] ?? '')
+					);
+				},
+			},
+		},
+		ranBoosterReleaseManagement: {
+			ajaxUrl: '/wp-admin/admin-post.php',
+			adminPostUrl: '/wp-admin/admin-post.php',
+			type: 'plugin',
+			supportedProviders: ['gh'],
+			oneShotProviders: [],
+			actions: {
+				listCandidates: 'ran_booster_release_list_candidates',
+				inspect: 'ran_booster_release_inspect',
+				install: 'ran_booster_release_install',
+			},
+			nonces: {
+				listCandidates: 'list_nonce_1',
+				inspect: 'inspect_nonce_1',
+				install: '',
+				installOneShot: {},
+			},
+		},
+		setTimeout: (fn) => scheduled.push(fn),
+		clearTimeout() {},
+		async fetch(url, init) {
+			requests.push({ url, body: init.body });
+			const marker =
+				init.body.get('action') ===
+				'ran_booster_release_list_candidates'
+					? 'data-ran-booster-prospective-list-fragment'
+					: 'data-ran-booster-prospective-inspect-fragment';
+			return {
+				ok: true,
+				status: 200,
+				text: async () => `<div ${marker}></div>`,
+			};
+		},
+	};
+	doc.defaultView = win;
+	class FakeCustomEvent {
+		constructor(type, init = {}) {
+			this.type = type;
+			this.bubbles = Boolean(init.bubbles);
+			this.detail = init.detail;
+		}
+	}
+
+	vm.runInNewContext(source, {
+		window: win,
+		document: doc,
+		wp: win.wp,
+		FormData: FakeFormData,
+		CustomEvent: FakeCustomEvent,
+		URL,
+		URLSearchParams,
+		WeakSet,
+		WeakMap,
+		Set,
+		JSON,
+		setTimeout: win.setTimeout,
+		clearTimeout: win.clearTimeout,
+	});
+
+	// Branch starts enabled; background list_candidates still omits ran_booster[branch].
+	assert.equal(branchInput.disabled, false);
+	scheduled[0]();
+	await flush();
+	assert.equal(requests.length, 1);
+	assert.equal(
+		requests[0].body.get('action'),
+		'ran_booster_release_list_candidates'
+	);
+	assert.equal(requests[0].body.has('ran_booster[branch]'), false);
+	assert.equal(
+		requests[0].body.get('ran_booster[repository]'),
+		'acme/plugin'
+	);
+
+	// Switching to Releases disables ran_booster[branch] while keeping its value intact.
+	releaseChoice.setAttribute('aria-pressed', 'true');
+	branchChoice.setAttribute('aria-pressed', 'false');
+	form.dispatchEvent({
+		type: 'ran-booster:package-source-changed',
+		detail: { source: 'release_asset' },
+	});
+	assert.equal(branchInput.disabled, true);
+	assert.equal(branchInput.value, longBranch);
+
+	// Submitting on Releases omits ran_booster[branch] from BOTH inspect FormData and install form POST.
+	form.dispatchEvent({
+		type: 'submit',
+		submitter: primarySubmit,
+		defaultPrevented: false,
+		preventDefault() {
+			this.defaultPrevented = true;
+		},
+		stopImmediatePropagation() {},
+	});
+	await flush();
+	assert.equal(requests.length, 2);
+	assert.equal(requests[1].body.get('action'), 'ran_booster_release_inspect');
+	assert.equal(requests[1].body.has('ran_booster[branch]'), false);
+	assert.equal(submitSnapshots.length, 1);
+	assert.equal(submitSnapshots[0].submitter, installBtn);
+	assert.equal(submitSnapshots[0].branchDisabled, true);
+	assert.equal(submitSnapshots[0].payload.has('ran_booster[branch]'), false);
+	assert.equal(
+		submitSnapshots[0].payload.get('action'),
+		'ran_booster_release_install'
+	);
+
+	// A transport error restores the form while keeping ran_booster[branch] disabled on Releases.
+	form.dispatchEvent({ type: 'htmx:sendError', detail: { elt: form } });
+	assert.equal(branchInput.disabled, true);
+
+	// Switching back to Branch re-enables ran_booster[branch] and preserves the user's typed branch name.
+	branchChoice.setAttribute('aria-pressed', 'true');
+	releaseChoice.setAttribute('aria-pressed', 'false');
+	form.dispatchEvent({
+		type: 'ran-booster:package-source-changed',
+		detail: { source: 'branch' },
+	});
+	assert.equal(branchInput.disabled, false);
+	assert.equal(branchInput.value, longBranch);
+	assert.equal(new FakeFormData(form).get('ran_booster[branch]'), longBranch);
+});

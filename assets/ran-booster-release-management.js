@@ -6141,7 +6141,23 @@ function initializeCreateReleaseWorkflow() {
 	let loadedCandidates = [];
 	let loadedCandidatesKey = '';
 	let loadedRepositoryKey = '';
+	const branchInput =
+		form.querySelector?.('[name="ran_booster[branch]"]') ||
+		form.elements?.namedItem?.('ran_booster[branch]') ||
+		null;
+	const branchInitiallyDisabled = branchInput?.disabled === true;
 	let releaseSelected = releaseChoice.getAttribute('aria-pressed') === 'true';
+	const syncBranchFieldDisabled = (
+		disabled = branchInitiallyDisabled || releaseSelected
+	) => {
+		if (branchInput && 'disabled' in branchInput) {
+			branchInput.disabled = disabled;
+		}
+	};
+	const setReleaseSelected = (selected) => {
+		releaseSelected = Boolean(selected);
+		syncBranchFieldDisabled();
+	};
 	let userSelectedSource = false;
 	let programmaticSourceSwitch = false;
 	let installInFlight = false;
@@ -6876,7 +6892,7 @@ function initializeCreateReleaseWorkflow() {
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
 		loadedRepositoryKey = '';
-		releaseSelected = false;
+		setReleaseSelected(false);
 		userSelectedSource = false;
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
@@ -6912,7 +6928,7 @@ function initializeCreateReleaseWorkflow() {
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
 		loadedRepositoryKey = '';
-		releaseSelected = false;
+		setReleaseSelected(false);
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
 		setReleaseSelectBusy(false);
@@ -6948,7 +6964,7 @@ function initializeCreateReleaseWorkflow() {
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
 		loadedRepositoryKey = '';
-		releaseSelected = false;
+		setReleaseSelected(false);
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
 		setReleaseSelectBusy(false);
@@ -7033,6 +7049,7 @@ function initializeCreateReleaseWorkflow() {
 	const repositoryData = () => {
 		const data = new FormData(form);
 		data.delete('ran_booster[action]');
+		data.delete('ran_booster[branch]');
 		data.delete('_wpnonce');
 		data.delete('_wp_http_referer');
 		return data;
@@ -7303,7 +7320,7 @@ function initializeCreateReleaseWorkflow() {
 		if (!programmaticSourceSwitch) {
 			userSelectedSource = true;
 		}
-		releaseSelected = true;
+		setReleaseSelected(true);
 		clearInstallErrorNotice();
 		updateAdvancedSummary();
 		syncSelectionBadges();
@@ -7327,7 +7344,7 @@ function initializeCreateReleaseWorkflow() {
 		if (!programmaticSourceSwitch) {
 			userSelectedSource = true;
 		}
-		releaseSelected = false;
+		setReleaseSelected(false);
 		requestSequence += 1;
 		if (typeof handoffTimer === 'function') {
 			handoffTimer();
@@ -7563,6 +7580,7 @@ function initializeCreateReleaseWorkflow() {
 			if (branchAction && 'disabled' in branchAction) {
 				branchAction.disabled = branchActionWasDisabled;
 			}
+			syncBranchFieldDisabled();
 			if (modeField && modeFieldPreviousValue !== null) {
 				modeField.value = modeFieldPreviousValue;
 			}
@@ -7663,6 +7681,7 @@ function initializeCreateReleaseWorkflow() {
 		if (branchAction && 'disabled' in branchAction) {
 			branchAction.disabled = true;
 		}
+		syncBranchFieldDisabled(true);
 		form.setAttribute('hx-post', config.adminPostUrl);
 		form.setAttribute('hx-swap', 'none');
 		window.htmx?.process?.(form);
@@ -8361,6 +8380,7 @@ function initializeCreateReleaseWorkflow() {
 			window.clearTimeout(discoveryTimer);
 			discoveryTimer = null;
 		}
+		syncBranchFieldDisabled(branchInitiallyDisabled);
 		if (lifecycle) {
 			lifecycle.abort();
 		} else {
@@ -8501,6 +8521,7 @@ function initializeCreateReleaseWorkflow() {
 	} else {
 		showWaitingForRepository();
 	}
+	syncBranchFieldDisabled();
 	syncInstallChannelBadge();
 	updateAdvancedSummary();
 }

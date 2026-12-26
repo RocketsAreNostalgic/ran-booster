@@ -656,6 +656,7 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		$ready_xpath = $this->xpath( $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'Ready for public HTTPS delivery', self::ROW_BASE . '[1]/span[@class="ran-booster-push-readiness__value"]' );
 		$this->assert_xpath_count( $ready_xpath, 1.0, self::ROW_BASE . '[1]/svg[contains(@class,"is-success")]' );
+		$this->assert_xpath_count( $ready_xpath, 1.0, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//header[@class="ran-booster-provider-section__header"][h4[@id="ran-booster-webhook-secrets-heading"]]/following-sibling::div[@class="ran-booster-provider-section__body"]' );
 		self::assertStringNotContainsString( 'public HTTPS address', $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'Add webhook secret', self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a' );
 		self::assertSame( 'webhook', $this->xpath_raw( $ready_xpath, self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@data-modal' ) );

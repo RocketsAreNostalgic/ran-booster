@@ -674,7 +674,8 @@ final class ManagedReleaseTargetRegistrar {
 
 			return $reply;
 		}
-		if ( ! $bulk && $this->is_admitted_return_to_branch( $key ) ) {
+		// WordPressCorePackageExecutor updates plugins via count-one Plugin_Upgrader::bulk_upgrade().
+		if ( ( ! $bulk || ( $single_target_bulk && 'plugin' === $target['type'] ) ) && $this->is_admitted_return_to_branch( $key ) ) {
 			return $reply;
 		}
 		$known_authority = $this->registered_authorities[ $key ] ?? null;

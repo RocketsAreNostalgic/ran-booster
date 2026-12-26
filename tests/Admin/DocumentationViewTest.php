@@ -10,9 +10,33 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
+use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
+use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
+use RAN\Admin\Interaction\AdminInteractionFacade;
+use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
+use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
+use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
+use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderWebhookPolicy;
+use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
+use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
+use RAN\RepositoryProvider\WebhookEnvelope;
+use RAN\RepositoryProvider\WebhookNormalizer;
+use RAN\RepositoryProvider\WebhookRequest;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Webhook\WebhookStateStore;
 
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/DocumentationHookRenderer.php';
 
@@ -92,6 +116,9 @@ final class DocumentationViewTest extends TestCase {
 			'ran-booster-webhook-cleanup',
 			'ran-booster-documentation-webhook-gh',
 			'ran-booster-fix-addon-paused',
+			'ran-booster-documentation-published-releases',
+			'ran-booster-repository-webhook-management-guide-gh',
+			'ran-booster-repository-webhook-management-guide-bb',
 		);
 
 		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][] = static function ( array $sections ) use ( $reserved_ids ): array {
@@ -237,6 +264,197 @@ final class DocumentationViewTest extends TestCase {
 			self::assertInstanceOf( \DOMElement::class, $focus_target );
 			self::assertSame( '-1', $focus_target->getAttribute( 'tabindex' ), 'Missing tabindex="-1" on anchor target: ' . $focus_target->getAttribute( 'id' ) );
 		}
+	}
+
+	/**
+	 * Structural guard: every Booster-printed Documentation anchor — both direct view
+	 * anchors and Core filter-contributed Release Management / Webhook Management guides —
+	 * must remain reserved against external add-on hijacking, mutation, or cross-hook squatting.
+	 */
+	public function test_every_booster_documentation_id_including_core_filter_guides_is_reserved_against_addons(): void {
+		$providers        = $this->provider_documentation();
+		$providers[]      = array(
+			'metadata'        => new ProviderMetadata( ProviderCode::parse( 'gl' ), 'GitLab', 'https://gitlab.com/', 'Owner' ),
+			'code'            => 'gl',
+			'label'           => 'GitLab',
+			'setup_available' => false,
+			'credentials'     => array(
+				'summary' => 'GitLab credentials guidance.',
+				'links'   => array(),
+			),
+			'webhook'         => null,
+		);
+		$release_controls = new ReleaseManagementControls(
+			$this->createMock( NativeReleaseTrackingFacade::class ),
+			$this->createMock( NativeProspectiveReleaseFacade::class ),
+			static function (): ProspectiveReleaseResult {
+				throw new \BadMethodCallException( 'Unused in documentation view tests.' );
+			}
+		);
+		$webhook_controls = $this->webhook_management_controls(
+			array(
+				array(
+					'code'  => 'gh',
+					'label' => 'GitHub',
+				),
+				array(
+					'code'  => 'bb',
+					'label' => 'Bitbucket',
+				),
+			)
+		);
+
+		$register_core_filters = static function () use ( $release_controls, $webhook_controls ): void {
+			$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][]      = array( $release_controls, 'filter_documentation_sections' );
+			$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_gh'][] = static fn ( array $sections ): array => $webhook_controls->documentation_sections( $sections, 'gh', 'GitHub' );
+			$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_bb'][] = static fn ( array $sections ): array => $webhook_controls->documentation_sections( $sections, 'bb', 'Bitbucket' );
+		};
+
+		$register_core_filters();
+		$baseline_html  = $this->render_view( $providers );
+		$baseline_xpath = $this->create_xpath( $baseline_html );
+		$baseline_ids   = $this->extract_unique_ids( $baseline_xpath );
+
+		foreach (
+			array(
+				'ran-booster-documentation-published-releases',
+				'ran-booster-repository-webhook-management-guide-gh',
+				'ran-booster-repository-webhook-management-guide-bb',
+			) as $core_filter_id
+		) {
+			self::assertContains( $core_filter_id, $baseline_ids, 'Expected Core filter guide missing from baseline: ' . $core_filter_id );
+			self::assertSame( 1.0, $baseline_xpath->evaluate( 'count(//nav//a[@href="#' . $core_filter_id . '"])' ), 'Missing nav link for Core filter guide: ' . $core_filter_id );
+		}
+		self::assertNotContains( 'ran-booster-repository-webhook-management-guide-gl', $baseline_ids );
+
+		$reserved_targets = array_values(
+			array_unique(
+				array_merge(
+					array_filter(
+						$baseline_ids,
+						static fn ( string $id ): bool => 'ran-booster-wp-pusher-migration' !== $id
+					),
+					array( 'ran-booster-repository-webhook-management-guide-gl' )
+				)
+			)
+		);
+
+		$prepend_hijack             = static function ( string $source ) use ( $reserved_targets ): callable {
+			return static function ( array $sections ) use ( $reserved_targets, $source ): array {
+				foreach ( $reserved_targets as $id ) {
+					$sections[] = array(
+						'id'      => $id,
+						'summary' => 'INJECTED_ADDON_MARKER pre ' . $source . ' ' . $id,
+						'content' => '<p>INJECTED_ADDON_MARKER pre body ' . $source . ' ' . $id . '</p>',
+					);
+				}
+
+				return $sections;
+			};
+		};
+		$overwrite_and_append_legit = static function ( string $source, ?array $legit_section = null ) use ( $reserved_targets ): callable {
+			return static function ( array $sections ) use ( $reserved_targets, $source, $legit_section ): array {
+				unset( $sections );
+				$tampered = array();
+				foreach ( $reserved_targets as $id ) {
+					$tampered[] = array(
+						'id'      => $id,
+						'summary' => 'INJECTED_ADDON_MARKER post ' . $source . ' ' . $id,
+						'content' => '<p>INJECTED_ADDON_MARKER post body ' . $source . ' ' . $id . '</p>',
+					);
+				}
+				if ( null !== $legit_section ) {
+					$tampered[] = $legit_section;
+				}
+
+				return $tampered;
+			};
+		};
+
+		$GLOBALS['ran_booster_documentation_test_filters'] = array();
+		// 1. Pre-Core hijackers (simulating priority < 10 and cross-hook attacks).
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_gh'][] = $prepend_hijack( 'after_gh' );
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_bb'][] = $prepend_hijack( 'after_bb' );
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_gl'][] = $prepend_hijack( 'after_gl' );
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][]      = $prepend_hijack( 'before_about' );
+		// 2. Authentic Core callbacks.
+		$register_core_filters();
+		// 3. Post-Core hijackers attempting to drop/replace Core entries, plus legitimate add-on articles.
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_gh'][] = $overwrite_and_append_legit(
+			'after_gh',
+			array(
+				'id'      => 'fixture-legit-gh-guide',
+				'summary' => 'Legitimate GitHub add-on guide',
+				'content' => '<p>Legitimate GitHub add-on content.</p>',
+			)
+		);
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_after_provider_bb'][] = $overwrite_and_append_legit( 'after_bb' );
+		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_documentation_sections_before_about'][]      = $overwrite_and_append_legit(
+			'before_about',
+			array(
+				'id'      => 'fixture-legit-global-guide',
+				'summary' => 'Legitimate global add-on guide',
+				'content' => '<p>Legitimate global add-on content.</p>',
+			)
+		);
+
+		$attacked_html  = $this->render_view( $providers );
+		$attacked_xpath = $this->create_xpath( $attacked_html );
+		$attacked_ids   = $this->extract_unique_ids( $attacked_xpath );
+
+		self::assertStringNotContainsString( 'INJECTED_ADDON_MARKER', $attacked_html );
+		self::assertNotContains( 'ran-booster-repository-webhook-management-guide-gl', $attacked_ids );
+		self::assertSame( array(), array_diff( $baseline_ids, $attacked_ids ) );
+		self::assertSame(
+			array( 'fixture-legit-gh-guide', 'fixture-legit-global-guide' ),
+			array_values( array_diff( $attacked_ids, $baseline_ids ) )
+		);
+
+		// Authentic Core filter guides still render in their owning chapters alongside legitimate add-ons.
+		self::assertSame(
+			1.0,
+			$attacked_xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-documentation-chapter-reference"]//details[@id="ran-booster-documentation-published-releases"])' )
+		);
+		self::assertSame(
+			'Releases',
+			trim( (string) $attacked_xpath->evaluate( 'string(//details[@id="ran-booster-documentation-published-releases"]/summary)' ) )
+		);
+		self::assertStringContainsString(
+			'Published release management lets an eligible Booster-managed plugin or theme follow exact uploaded release ZIPs',
+			(string) $attacked_xpath->evaluate( 'string(//details[@id="ran-booster-documentation-published-releases"]/div)' )
+		);
+		self::assertSame(
+			1.0,
+			$attacked_xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-documentation-chapter-provider-gh"]//details[@id="ran-booster-repository-webhook-management-guide-gh"])' )
+		);
+		self::assertSame(
+			'GitHub webhook management',
+			trim( (string) $attacked_xpath->evaluate( 'string(//details[@id="ran-booster-repository-webhook-management-guide-gh"]/summary)' ) )
+		);
+		self::assertStringContainsString(
+			'Booster can set up, validate and remove one GitHub webhook per managed repository',
+			(string) $attacked_xpath->evaluate( 'string(//details[@id="ran-booster-repository-webhook-management-guide-gh"]/div)' )
+		);
+		self::assertSame(
+			1.0,
+			$attacked_xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-documentation-chapter-provider-bb"]//details[@id="ran-booster-repository-webhook-management-guide-bb"])' )
+		);
+		self::assertSame(
+			'Bitbucket webhook management',
+			trim( (string) $attacked_xpath->evaluate( 'string(//details[@id="ran-booster-repository-webhook-management-guide-bb"]/summary)' ) )
+		);
+		self::assertStringContainsString( 'Legitimate GitHub add-on content.', $attacked_html );
+		self::assertStringContainsString( 'Legitimate global add-on content.', $attacked_html );
+
+		// Direct calls outside the view do not leak stale Core snapshots into a render without those filters.
+		$release_controls->filter_documentation_sections( array(), 'https://example.test/docs', 'site' );
+		$webhook_controls->documentation_sections( array(), 'gh', 'GitHub' );
+		$GLOBALS['ran_booster_documentation_test_filters'] = array();
+
+		$unregistered_html = $this->render_view( $providers );
+		$unregistered_ids  = $this->extract_unique_ids( $this->create_xpath( $unregistered_html ) );
+		self::assertNotContains( 'ran-booster-documentation-published-releases', $unregistered_ids );
+		self::assertNotContains( 'ran-booster-repository-webhook-management-guide-gh', $unregistered_ids );
 	}
 
 	public function test_custom_chapters_fallback_and_throwing_filter_isolation(): void {
@@ -510,6 +728,95 @@ final class DocumentationViewTest extends TestCase {
 		}
 
 		return array_keys( $seen );
+	}
+
+	/**
+	 * @param list<array{code: string, label: string}> $providers
+	 */
+	private function webhook_management_controls( array $providers ): RepositoryWebhookManagementControls {
+		$instances = array();
+		foreach ( $providers as $provider ) {
+			$code        = $provider['code'];
+			$label       = $provider['label'];
+			$instances[] = new class( $code, $label ) implements RepositoryProvider, RepositoryWebhookLifecycle, WebhookNormalizer {
+				use SuppliesProviderDiagnostics;
+
+				public function __construct(
+					private readonly string $code,
+					private readonly string $label
+				) {}
+
+				public function get_metadata(): ProviderMetadata {
+					return new ProviderMetadata( ProviderCode::parse( $this->code ), $this->label, 'https://example.test/', 'Owner' );
+				}
+
+				public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id, $signing_secret );
+					throw new \BadMethodCallException( 'Unused in documentation view tests.' );
+				}
+
+				public function check( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id );
+					throw new \BadMethodCallException( 'Unused in documentation view tests.' );
+				}
+
+				public function ping( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id );
+					throw new \BadMethodCallException( 'Unused in documentation view tests.' );
+				}
+
+				public function delete( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id ): RepositoryWebhookOperationResult {
+					unset( $repository_id, $repository, $callback_url, $credential_profile_id );
+					throw new \BadMethodCallException( 'Unused in documentation view tests.' );
+				}
+
+				public function get_webhook_policy(): ProviderWebhookPolicy {
+					return new InertWebhookPolicy( ProviderCode::parse( $this->code ) );
+				}
+
+				public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+					unset( $request );
+					throw new \BadMethodCallException( 'Unused in documentation view tests.' );
+				}
+
+				public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+					throw new \BadMethodCallException( 'Unused in documentation view tests.' );
+				}
+			};
+		}
+
+		$plugin_repo = $this->createMock( PluginRepository::class );
+		$theme_repo  = $this->createMock( ThemeRepository::class );
+		$secrets     = new SecretsFile( '/unused/doc-view-test-secrets.php', array() );
+		$database    = $this->createMock( Database::class );
+		$state       = new WebhookStateStore(
+			static fn (): bool => true,
+			static fn (): array => array(
+				'exists' => false,
+				'value'  => array(),
+			)
+		);
+
+		$controls = new RepositoryWebhookManagementControls(
+			new WebhookReadiness(
+				$plugin_repo,
+				$theme_repo,
+				$secrets,
+				$database,
+				static fn (): bool => true,
+				static fn (): string => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh'
+			),
+			$state,
+			$secrets,
+			$this->createMock( AdminInteractionFacade::class ),
+			new ProviderRegistry( $instances ),
+			dirname( __DIR__, 2 ) . '/',
+			'https://example.test/wp-content/plugins/ran-booster/',
+			new ManagedPackageWebhookAuthorityResolver( $plugin_repo, $theme_repo )
+		);
+		$controls->register();
+
+		return $controls;
 	}
 
 	/** @return list<array<string, mixed>> */

@@ -71,6 +71,7 @@ $reserved_documentation_ids = array_fill_keys(
 		'ran-booster-push-to-deploy',
 		'ran-booster-webhook-cleanup',
 		'ran-booster-fix-addon-paused',
+		'ran-booster-documentation-published-releases',
 		'ran-booster-about',
 	),
 	true
@@ -83,9 +84,10 @@ $reserved_chapter_heading_ids = array(
 
 foreach ( $provider_documentation as $provider_guide ) {
 	if ( isset( $provider_guide['code'] ) && is_string( $provider_guide['code'] ) && '' !== $provider_guide['code'] ) {
-		$reserved_documentation_ids[ 'ran-booster-documentation-provider-' . $provider_guide['code'] ]           = true;
-		$reserved_documentation_ids[ 'ran-booster-documentation-webhook-' . $provider_guide['code'] ]            = true;
-		$reserved_chapter_heading_ids[ 'ran-booster-documentation-chapter-provider-' . $provider_guide['code'] ] = true;
+		$reserved_documentation_ids[ 'ran-booster-documentation-provider-' . $provider_guide['code'] ]              = true;
+		$reserved_documentation_ids[ 'ran-booster-documentation-webhook-' . $provider_guide['code'] ]               = true;
+		$reserved_documentation_ids[ 'ran-booster-repository-webhook-management-guide-' . $provider_guide['code'] ] = true;
+		$reserved_chapter_heading_ids[ 'ran-booster-documentation-chapter-provider-' . $provider_guide['code'] ]    = true;
 	}
 }
 $reserved_documentation_ids += $reserved_chapter_heading_ids;
@@ -102,6 +104,36 @@ $add_documentation_item = static function ( string $id, string $summary ) use ( 
 	);
 
 	return true;
+};
+
+$prepare_core_section = static function ( ?array $section ) use ( $add_documentation_item ): ?array {
+	if ( null === $section || ! is_string( $section['id'] ?? null ) || ! is_string( $section['summary'] ?? null ) || ! is_callable( $section['content'] ?? null ) ) {
+		return null;
+	}
+
+	$buffer_level = ob_get_level();
+	try {
+		ob_start();
+		( $section['content'] )();
+		$content = (string) ob_get_clean();
+	} catch ( \Throwable ) {
+		while ( ob_get_level() > $buffer_level ) {
+			ob_end_clean();
+		}
+		return null;
+	}
+
+	if ( '' === trim( $content ) || ! $add_documentation_item( $section['id'], $section['summary'] ) ) {
+		return null;
+	}
+
+	return array(
+		'id'      => $section['id'],
+		'summary' => $section['summary'],
+		'content' => $content,
+		'open'    => false,
+		'chapter' => null,
+	);
 };
 
 $add_documentation_item( 'ran-booster-quick-start', __( 'Quick start', 'ran-booster' ) );
@@ -122,8 +154,12 @@ foreach ( $provider_documentation as $provider_guide ) {
 		continue;
 	}
 
-	$sections                          = $documentation_hooks->prepare_sections( 'ran_booster_documentation_sections_after_provider_' . $provider_code, $documentation_url, $documentation_scope, $provider_code, $provider_guide['metadata'] ?? null );
-	$sections                          = array_values(
+	\RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::take_core_documentation_section( $provider_code );
+	$sections             = $documentation_hooks->prepare_sections( 'ran_booster_documentation_sections_after_provider_' . $provider_code, $documentation_url, $documentation_scope, $provider_code, $provider_guide['metadata'] ?? null );
+	$core_webhook_section = $prepare_core_section(
+		\RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::take_core_documentation_section( $provider_code )
+	);
+	$sections             = array_values(
 		array_filter(
 			$sections,
 			static function ( array $section ) use ( $add_documentation_item, $reserved_documentation_ids ): bool {
@@ -131,6 +167,9 @@ foreach ( $provider_documentation as $provider_guide ) {
 			}
 		)
 	);
+	if ( null !== $core_webhook_section ) {
+		array_unshift( $sections, $core_webhook_section );
+	}
 	$prepared_provider_documentation[] = array(
 		'guide'    => $provider_guide,
 		'sections' => $sections,
@@ -140,7 +179,11 @@ foreach ( $provider_documentation as $provider_guide ) {
 $add_documentation_item( 'ran-booster-installing-and-managing-packages', __( 'Installing and managing packages', 'ran-booster' ) );
 $add_documentation_item( 'ran-booster-push-to-deploy', __( 'Push-to-Deploy', 'ran-booster' ) );
 $add_documentation_item( 'ran-booster-fix-addon-paused', __( 'When an add-on is paused', 'ran-booster' ) );
+\RAN\Admin\ReleaseManagement\ReleaseManagementControls::take_core_documentation_section();
 $prepared_global_sections = $documentation_hooks->prepare_sections( 'ran_booster_documentation_sections_before_about', $documentation_url, $documentation_scope );
+$core_release_section     = $prepare_core_section(
+	\RAN\Admin\ReleaseManagement\ReleaseManagementControls::take_core_documentation_section()
+);
 $prepared_global_sections = array_values(
 	array_filter(
 		$prepared_global_sections,
@@ -149,6 +192,9 @@ $prepared_global_sections = array_values(
 		}
 	)
 );
+if ( null !== $core_release_section ) {
+	array_unshift( $prepared_global_sections, $core_release_section );
+}
 // Keep saved migration links useful when no extension guide was accepted.
 $migration_summary = __( 'Migrate from WP Pusher', 'ran-booster' );
 if ( $add_documentation_item( 'ran-booster-wp-pusher-migration', $migration_summary ) ) {

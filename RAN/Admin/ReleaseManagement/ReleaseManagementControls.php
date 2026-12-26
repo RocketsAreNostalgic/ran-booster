@@ -84,6 +84,9 @@ final class ReleaseManagementControls {
 	/** @var array<string, array<string, array<string, array<string, mixed>>>> */
 	private static array $core_management_actions = array();
 
+	/** @var array{id: string, summary: string, content: callable(): void}|null */
+	private static ?array $core_documentation_section = null;
+
 	/**
 	 * @param callable(string, array<string, mixed>, string): ProspectiveReleaseResult                                          $read_candidates
 	 * @param (callable(): bool)|null                                                                                           $updates_forced_off
@@ -223,6 +226,18 @@ final class ReleaseManagementControls {
 		$actions = self::$core_management_actions[ $surface ][ $identifier ] ?? array();
 		unset( self::$core_management_actions[ $surface ][ $identifier ] );
 		return $actions;
+	}
+
+	/**
+	 * Consume Core's published-release documentation snapshot so add-on filter mutations cannot drop or override it.
+	 *
+	 * @internal
+	 * @return array{id: string, summary: string, content: callable(): void}|null
+	 */
+	public static function take_core_documentation_section(): ?array {
+		$section                          = self::$core_documentation_section;
+		self::$core_documentation_section = null;
+		return $section;
 	}
 
 	/**
@@ -861,18 +876,21 @@ final class ReleaseManagementControls {
 	}
 
 	/**
+	 * Append Core's published-release guide and snapshot it for reserved-anchor rendering.
+	 *
 	 * @param list<array<string, mixed>> $sections
 	 * @return list<array<string, mixed>>
 	 */
-
 	public function filter_documentation_sections( array $sections, string $documentation_url, string $scope ): array {
 
 		unset( $documentation_url, $scope );
-		$sections[] = array(
+		$section                          = array(
 			'id'      => 'ran-booster-documentation-published-releases',
 			'summary' => __( 'Releases', 'ran-booster' ),
 			'content' => array( $this, 'render_documentation_content' ),
 		);
+		self::$core_documentation_section = $section;
+		$sections[]                       = $section;
 
 		return $sections;
 	}

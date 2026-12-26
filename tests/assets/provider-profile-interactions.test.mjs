@@ -297,6 +297,7 @@ function makeAccessModal({
 		idInput,
 		nonceInput,
 		expiry,
+		selfDestruct,
 		secret,
 		visibility,
 		icon,
@@ -424,7 +425,7 @@ function makeWebhookModal({ hidden = true } = {}) {
 		},
 		{ 'data-credential-modal': 'webhook', 'data-provider-label': 'GitHub' }
 	);
-	return { modal, cancel, idInput, nonceInput };
+	return { modal, cancel, idInput, nonceInput, secret };
 }
 
 test('authoritative provider profile swaps rebind the live post-swap region instead of the detached target', () => {
@@ -461,6 +462,18 @@ test('authoritative provider profile swaps rebind the live post-swap region inst
 		'[data-ran-booster-manual-setup-open]',
 	]);
 	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
+
+	liveQueries.length = 0;
+	docQueries.length = 0;
+	doc.fire('ran-booster:provider-tasks-ready', {
+		detail: { root: liveRegion },
+	});
+	assert.deepEqual(liveQueries, [
+		'[data-webhook-secret-tools]',
+		'[data-ran-booster-manual-setup-content]',
+		'[data-ran-booster-manual-setup-open]',
+	]);
+	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
 });
 
 test('credential secret visibility reveals only entered text and resets to masked', () => {
@@ -478,6 +491,9 @@ test('credential secret visibility reveals only entered text and resets to maske
 		'data-id': 'cred_1',
 		'data-label': 'Saved Token',
 		'data-kind': 'pat',
+		'data-self-destruct': '1',
+		'data-destroy-on': '2026-09-01',
+		'data-expires-on': '2026-10-19',
 		'data-provider-expires-on': '2026-10-19',
 		'data-nonce': 'nonce-edit-cred-1',
 	});
@@ -496,6 +512,9 @@ test('credential secret visibility reveals only entered text and resets to maske
 	assert.equal(access.secret.type, 'password');
 
 	trigger.click();
+	assert.equal(access.selfDestruct.checked, true);
+	assert.equal(access.expiry.value, '2026-09-01');
+	assert.equal(access.expiry.dataset.originalValue, '2026-09-01');
 
 	access.secret.value = 'github_pat_test-value';
 	access.secret.fire('input');
@@ -507,7 +526,7 @@ test('credential secret visibility reveals only entered text and resets to maske
 	access.secret.value = '';
 	access.secret.fire('input');
 	assert.equal(access.expiry.max, '2026-10-19');
-	assert.equal(access.expiry.value, '2026-10-19');
+	assert.equal(access.expiry.value, '2026-09-01');
 
 	access.secret.value = 'github_pat_test-value';
 	access.secret.fire('input');
@@ -517,6 +536,16 @@ test('credential secret visibility reveals only entered text and resets to maske
 	assert.equal(access.visibility.getAttribute('aria-label'), 'Show token');
 	assert.equal(access.visibility.getAttribute('title'), 'Hide token');
 	assert.equal(access.secret.focusCount, 0);
+
+	// Second click re-masks the revealed secret before a third click verifies close resets revealed state.
+	access.visibility.click();
+	assert.equal(access.secret.type, 'password');
+	assert.equal(access.visibility.getAttribute('aria-pressed'), 'false');
+	assert.equal(access.visibility.getAttribute('title'), 'Show token');
+	assert.equal(access.icon.getAttribute('data-icon-state'), 'eye');
+
+	access.visibility.click();
+	assert.equal(access.secret.type, 'text');
 
 	closeLastDialog();
 	assert.equal(access.secret.value, '');
@@ -855,7 +884,7 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 		defaultNonce: '',
 	});
 
-	// 4. Webhook modal hands off per-profile nonces, restores defaults on close/Cancel, and honors inline Cancel mode.
+	// 4. Webhook modal hands off per-profile nonces, tracks saved secret state, and honors inline Cancel mode.
 	assertNonceRoundTrip(webhook, webhookA, webhookB, closeLastDialog, {
 		idA: 'hook_a',
 		nonceA: 'nonce-replace-hook-a',
@@ -863,10 +892,13 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 		nonceB: 'nonce-replace-hook-b',
 		defaultNonce: 'nonce-create-webhook-default',
 	});
+	assert.equal(webhook.secret.dataset.saved, 'true');
+	assert.equal(webhook.secret.placeholder, '••••••••••');
 	closeLastDialog();
 	assert.equal(webhook.idInput.value, '');
 	assert.equal(webhook.nonceInput.value, 'nonce-create-webhook-default');
 	webhookAdd.click();
+	assert.equal(webhook.secret.dataset.saved, 'false');
 	assert.equal(webhook.idInput.value, '');
 	assert.equal(webhook.nonceInput.value, 'nonce-create-webhook');
 	assert.equal(webhook.cancel.click().defaultPrevented, true);

@@ -32,6 +32,11 @@ final class DebugCaptureViewTest extends TestCase {
 		foreach ( array( '/private/site', 'inactive-secret-canary', 'ignored-time', 'ignored-delete-time', 'value="stop"', 'value="delete"' ) as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $inactive );
 		}
+		$inactive_xpath = $this->xpath( $inactive );
+		self::assertSame(
+			"define( 'WP_DEBUG', true );\ndefine( 'WP_DEBUG_LOG', true );\ndefine( 'WP_DEBUG_DISPLAY', false );",
+			trim( (string) $inactive_xpath->evaluate( 'string(//details[@id="ran-booster-logging-details"]//textarea)' ) )
+		);
 		$this->assert_empty_capture_field( $inactive );
 
 		$active = $this->render_view(
@@ -48,12 +53,21 @@ final class DebugCaptureViewTest extends TestCase {
 		self::assertStringContainsString( 'next &amp; event', $active );
 		self::assertStringNotContainsString( '<event>', $active );
 		self::assertStringNotContainsString( 'active-secret-canary', $active );
-		self::assertSame( 2, substr_count( $active, 'name="_wpnonce" value="ran-booster-manage-debug-capture"' ) );
-		self::assertSame( 2, preg_match_all( '/<form\b.*?<\/form>/s', $active, $forms ) );
-		$delete_forms = array_values( array_filter( $forms[0], static fn ( string $form ): bool => str_contains( $form, 'value="delete"' ) ) );
+		self::assertSame( 2, preg_match_all( '/<form\b.*?<\/form>/s', $active, $active_forms ) );
+		$active_primary = array_values( array_filter( $active_forms[0], static fn ( string $form ): bool => str_contains( $form, 'value="stop"' ) ) );
+		$delete_forms   = array_values( array_filter( $active_forms[0], static fn ( string $form ): bool => str_contains( $form, 'value="delete"' ) ) );
+		self::assertCount( 1, $active_primary );
 		self::assertCount( 1, $delete_forms );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-manage-debug-capture"', $active_primary[0] );
+		self::assertStringContainsString( 'hx-target="#ran-booster-debug-capture-region"', $active_primary[0] );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-manage-debug-capture"', $delete_forms[0] );
+		self::assertStringContainsString( 'data-confirm-title="Delete captured events?"', $delete_forms[0] );
+		self::assertStringContainsString( 'data-confirm-intent="irreversible"', $delete_forms[0] );
 		self::assertStringNotContainsString( 'data-ran-booster-enhanced-mutation', $delete_forms[0] );
 		self::assertStringNotContainsString( 'hx-', $delete_forms[0] );
+		$active_xpath = $this->xpath( $active );
+		self::assertSame( 1.0, $active_xpath->evaluate( 'count(//*[contains(@class,"ran-booster-debug-capture__footer") and @role="group" and @data-ran-booster-success-feedback])' ) );
+		self::assertSame( 1.0, $active_xpath->evaluate( 'count(//form[contains(@class,"ran-booster-debug-capture__delete")]//span[@role="status" and @aria-live="polite" and @data-ran-booster-submit-busy-status])' ) );
 
 		$retained = $this->render_view(
 			array(
@@ -67,7 +81,13 @@ final class DebugCaptureViewTest extends TestCase {
 		self::assertStringContainsString( '[ran-booster] first &lt;event&gt;', $retained );
 		self::assertStringContainsString( '[ran-booster] second &amp; event', $retained );
 		self::assertStringNotContainsString( '<event>', $retained );
-		self::assertSame( 2, substr_count( $retained, 'name="_wpnonce" value="ran-booster-manage-debug-capture"' ) );
+		self::assertSame( 2, preg_match_all( '/<form\b.*?<\/form>/s', $retained, $retained_forms ) );
+		$retained_primary = array_values( array_filter( $retained_forms[0], static fn ( string $form ): bool => str_contains( $form, 'value="start"' ) ) );
+		$retained_delete  = array_values( array_filter( $retained_forms[0], static fn ( string $form ): bool => str_contains( $form, 'value="delete"' ) ) );
+		self::assertCount( 1, $retained_primary );
+		self::assertCount( 1, $retained_delete );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-manage-debug-capture"', $retained_primary[0] );
+		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-manage-debug-capture"', $retained_delete[0] );
 	}
 
 	public function test_retained_state_repeats_the_replacement_consequence_above_the_footer_band(): void {
@@ -166,11 +186,16 @@ final class DebugCaptureViewTest extends TestCase {
 	}
 
 	private function assert_empty_capture_field( string $html ): void {
-		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
+		$xpath = $this->xpath( $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//textarea[@id="ran-booster-debug-capture-content" and @readonly and @rows="10" and @placeholder="No Booster events have been captured yet."])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-copy-value-button and @disabled])' ) );
+	}
+
+	private function xpath( string $html ): \DOMXPath {
+		$document = new \DOMDocument();
+		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
+
+		return new \DOMXPath( $document );
 	}
 
 	public function test_logging_details_escape_configured_capture_path(): void {

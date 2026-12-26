@@ -160,8 +160,14 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 	}
 
 	public function test_receiver_tabs_fallback_without_js_and_omits_tabs_in_manual_only_mode(): void {
-		$ready = $this->site_readiness( 'ready', callback_url: self::GH_CALLBACK, repositories: array() );
-		$html  = $this->render_provider_panels( $ready, $this->branch_and_release_repositories() )['push-to-deploy'];
+		$ready  = $this->site_readiness( 'ready', callback_url: self::GH_CALLBACK, repositories: array() );
+		$panels = $this->render_provider_panels( $ready, $this->branch_and_release_repositories() );
+		$html   = $panels['push-to-deploy'];
+
+		// Repositories panel associates the filter label with the search input.
+		$repositories_xpath = $this->xpath( $panels['repositories'] );
+		self::assertSame( 1.0, $repositories_xpath->evaluate( 'count(//label[@class="screen-reader-text" and @for="ran-booster-provider-repository-search" and normalize-space(.)="Filter managed repositories"])' ) );
+		self::assertSame( 1.0, $repositories_xpath->evaluate( 'count(//input[@id="ran-booster-provider-repository-search" and @type="search" and @data-ran-booster-provider-repository-filter])' ) );
 
 		// Native fallback carries no server tab roles; JS mounts Tabs and hides the manual panel initially.
 		self::assert_contains_all(
@@ -173,6 +179,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			)
 		);
 		self::assert_omits_all( $html, array( 'role="tablist"', 'role="tab"', 'role="tabpanel"', 'data-ran-booster-receiver-tab=' ) );
+		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//form[contains(@class,"ran-booster-provider-receiver__form")]//input[@type="hidden" and @name="panel" and @value="repositories"])' ) );
 		self::assertMatchesRegularExpression( '~id="ran-booster-provider-tasks"[^>]*hx-history="false"~', $html );
 
 		foreach ( array(
@@ -696,10 +703,13 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			$panels[ $panel_name ] = $this->render_view_data( $view_data );
 		}
 
-		foreach ( $panels as $html ) {
+		foreach ( $panels as $panel_name => $html ) {
 			preg_match_all( '/data-ran-booster-provider-task="([a-z-]+)"/', $html, $task_values );
 			self::assertSame( array(), array_diff( $task_values[1], AdminRoutes::PROVIDER_TASKS ) );
 			$xpath = $this->xpath( $html );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-tasks" and @hx-push-url="true" and @hx-sync="this:replace"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-tasks"]//*[@data-ran-booster-provider-task-progress])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-tasks"]//*[@data-ran-booster-provider-task-error])' ) );
 			$links = $xpath->query( '//a[contains(@class,"ran-booster-provider-task-tab")]' );
 			self::assertInstanceOf( DOMNodeList::class, $links );
 			self::assertCount( count( AdminRoutes::PROVIDER_TASKS ), $links );
@@ -707,6 +717,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 				$link = $links->item( $index );
 				self::assertInstanceOf( DOMElement::class, $link );
 				self::assertStringContainsString( 'panel=' . $slug, $link->getAttribute( 'href' ) );
+				self::assertSame( $panel_name === $slug ? 'page' : '', $link->getAttribute( 'aria-current' ) );
 				// Contract: each slug is its visible label, lowercased and hyphenated.
 				self::assertSame( $slug, strtolower( str_replace( ' ', '-', trim( (string) $xpath->evaluate( 'string(.)', $link ) ) ) ) );
 			}

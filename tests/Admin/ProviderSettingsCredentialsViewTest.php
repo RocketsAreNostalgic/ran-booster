@@ -141,6 +141,8 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assertSame( 2.0, $xpath->evaluate( 'count(//table[contains(@class,"ran-booster-provider-management-table--access")]//a[contains(@class,"ran-booster-open-delete-credential-modal") and contains(@class,"is-outline") and contains(@class,"ran-booster-button--danger") and not(contains(@class,"is-solid"))])' ), 'Table-row Delete actions use danger outline rather than solid.' );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//a[@data-modal="access" and contains(@href,"add_credential=1") and contains(@class,"ran-wp-ui-reset-a") and not(contains(@class,"ran-wp-ui-reset-button"))])' ), 'Add credential anchor uses anchor reset classes.' );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@class="ran-booster-data-table-wrap"][@role="region"][@tabindex="0"][@aria-label="Credentials"])' ) );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//table[contains(@class,"ran-booster-provider-management-table--access")]//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-usage-total="0"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@id="ran-booster-delete-access-profile-form" and @hx-select="#ran-booster-provider-profile-region"])' ) );
 		self::assert_contains_all( $html, array( '<code data-copy-value>' . $credential_id . '</code>', 'aria-label="Copy credential ID for Deploy PAT"', '<code data-copy-value>cred_&lt;script&gt;alert(1)&lt;/script&gt;</code>', 'aria-label="Copy credential ID for Escaped &quot;Label&quot;"' ) );
 		self::assert_omits_all( $html, array( '<span class="screen-reader-text">Credential ID: </span>', '<script>alert(1)</script>', $secret_canary ) );
 	}
@@ -149,7 +151,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		$html = $this->render_provider( $this->provider(), input: array( 'secrets_path' => '/safe/path' ) );
 
 		self::assert_contains_all( $html, array( 'ran-booster-provider__header', 'Repository access, integrations and connected packages.' ) );
-		self::assert_omits_all( $html, array( '>Repository provider</p>', 'Manage repository access, integrations and the packages connected to this site.', 'id="ran-booster-access-tokens-heading"', '>Add credential</button>', 'data-credential-modal="access"', 'id="ran-booster-webhook-secrets-heading"', '>Add webhook secret</button>', 'data-credential-modal="webhook"', 'ran-booster-secrets-location' ) );
+		self::assert_omits_all( $html, array( '>Repository provider</p>', 'Manage repository access, integrations and the packages connected to this site.', 'id="ran-booster-access-tokens-heading"', '>Add credential</button>', 'data-credential-modal="access"', 'id="ran-booster-webhook-secrets-heading"', '>Add webhook secret</button>', 'data-credential-modal="webhook"', 'ran-booster-secrets-location', '/safe/path' ) );
 
 		$empty_html = $this->render_provider(
 			$this->provider(),
@@ -227,6 +229,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			$this->provider( webhooks: true, credential_kinds: array( self::TOKEN_KIND ) ),
 			'push-to-deploy',
 			array(
+				'secrets_path'                 => '/absolute/path-secret-canary',
 				'secrets_storage_unavailable'  => true,
 				'webhook_assistance_readiness' => array(
 					'site'         => array(
@@ -400,6 +403,7 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 						array( 'target' => 'workspace/two' ),
 					),
 				),
+				'secrets_path'                 => '/private/secrets-path-canary',
 				'provider_view'                => 'signing-secrets',
 			)
 		);
@@ -411,12 +415,13 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			self::assertContains( ( $match[1] ?? '' ) !== '' ? $match[1] : ( $match[2] ?? '' ), AdminRoutes::PROVIDER_VIEWS );
 		}
 		$this->assert_flat_profile_layout( $html );
+		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//input[@data-webhook-secret-input and @minlength="32" and @maxlength="512"])' ) );
 		self::assert_contains_all( $html, array( 'id="ran-booster-provider-profile-region"', '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Webhook secrets</h2>', ButtonClasses::for( 'danger', 'outline' ), 'Manage the webhook secrets that verify Bitbucket webhook deliveries.', '>Add webhook secret</a>', 'ran-booster-provider-management-table--webhook' ) );
 		self::assert_contains_all( $html, array( '<strong>Workspace hook</strong>', '<span>Owner · <span class="ran-booster-usage-list__locator-part">workspace</span></span>', '<span>Repository (no longer offered) · <span class="ran-booster-usage-list__locator-part">workspace/</span><wbr><span class="ran-booster-usage-list__locator-part">one</span></span>', '>2 packages</td>', 'name="ran_booster[action]" value="delete-webhook-profile"', 'Remote Git provider webhooks will not be removed.' ) );
 		self::assert_contains_all( $html, array( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-webhook-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', 'data-ran-booster-error-target="#ran-booster-webhook-profile-error"', 'data-ran-booster-error-target="#ran-booster-delete-webhook-profile-error"', 'id="ran-booster-delete-webhook-profile-error"', 'value="workspace" data-webhook-profile-id="workspace-hook" disabled="disabled">workspace — already configured</option>', 'value="workspace/one" data-webhook-profile-id="repository-hook" disabled="disabled">workspace/one — already configured</option>', '<option value="other-workspace">other-workspace</option>', '<option value="workspace/two">workspace/two</option>' ) );
 		self::assertSame( 3, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
 		self::assertSame( 3, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
-		self::assert_omits_all( $html, array( 'Back to Bitbucket overview', 'GitHub' ) );
+		self::assert_omits_all( $html, array( 'Back to Bitbucket overview', 'GitHub', '/private/secrets-path-canary' ) );
 	}
 
 	#[DataProvider( 'empty_management_list_case_provider' )]

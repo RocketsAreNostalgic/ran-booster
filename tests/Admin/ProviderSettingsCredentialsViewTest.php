@@ -120,6 +120,22 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assert_omits_all( $html, array( $profile_canary, '&lt;img src=x onerror=alert(1)&gt;' ) );
 	}
 
+	public function test_public_lookup_form_targets_its_mutation_region(): void {
+		$html = $this->render_view_data(
+			array(
+				'provider'              => $this->provider(),
+				'credential_profiles'   => array(),
+				'public_lookup_profile' => array(
+					'configured_id' => '',
+					'stale'         => false,
+				),
+			),
+			'provider-public-lookup-profile.php'
+		);
+
+		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//form[contains(@class,"ran-booster-public-lookup-profile__form") and @hx-target="#ran-booster-public-lookup-profile-region"])' ) );
+	}
+
 	public function test_credentials_list_displays_escaped_selectable_id_without_secret_values(): void {
 		$secret_canary = 'ghp_secret_canary_never_render_9876543210';
 		$credential_id = 'cred_a1b2c3d4e5f6g7h8i9j0k1l2';
@@ -289,7 +305,19 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			$this->provider( credentials: true, credential_kinds: array( self::TOKEN_KIND ) ),
 			input: array(
 				'credential_profiles'            => array(
-					self::credential_profile( 'profile_one', 'profile_one', array( 'expiry_status' => array( 'badge_label' => 'Expiry unknown' ) ) ),
+					self::credential_profile(
+						'profile_one',
+						'profile_one',
+						array(
+							'expiry_status'         => array( 'badge_label' => 'Expiry unknown' ),
+							'public_lookup_default' => true,
+							'usage'                 => array(
+								'available' => true,
+								'total'     => 2,
+								'packages'  => array(),
+							),
+						)
+					),
 					self::credential_profile( 'profile_two', 'profile_two', array( 'expiry_status' => array( 'badge_label' => 'Expiry unknown' ) ) ),
 				),
 				'provider_view'                  => 'credentials',
@@ -310,6 +338,10 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			'//tbody/tr[@class="ran-booster-provider-management-table__result"][not(@hidden)]/td[@colspan="6"][@class="ran-booster-provider-management-table__result-cell"]/*[@id="ran-booster-credential-validation-error-profile_one"]',
 			'//tbody/tr[@class="ran-booster-provider-management-table__result"][@hidden]/td/*[@id="ran-booster-credential-validation-error-profile_two"]',
 			'//td[@data-label="Health"]/span[@id="ran-booster-credential-health-profile_one"]',
+			'//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-id="profile_one" and @data-usage-total="2" and @data-public-lookup-default="1"]',
+			'//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-id="profile_two" and @data-usage-total="0" and @data-public-lookup-default="0"]',
+			'//form[@data-ran-booster-credential-validation and @hx-target="#ran-booster-credential-validation-error-profile_one"]',
+			'//form[@data-ran-booster-credential-validation and @hx-target="#ran-booster-credential-validation-error-profile_two"]',
 		) as $query ) {
 			$nodes = $xpath->query( $query );
 			self::assertInstanceOf( DOMNodeList::class, $nodes );

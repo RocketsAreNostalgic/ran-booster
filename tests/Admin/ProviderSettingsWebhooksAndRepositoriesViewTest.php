@@ -707,7 +707,7 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 			preg_match_all( '/data-ran-booster-provider-task="([a-z-]+)"/', $html, $task_values );
 			self::assertSame( array(), array_diff( $task_values[1], AdminRoutes::PROVIDER_TASKS ) );
 			$xpath = $this->xpath( $html );
-			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-tasks" and @hx-push-url="true" and @hx-sync="this:replace"])' ) );
+			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-tasks" and @hx-target="#ran-booster-provider-task-panel" and @hx-select="#ran-booster-provider-task-panel" and @hx-push-url="true" and @hx-sync="this:replace"])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-tasks"]//*[@data-ran-booster-provider-task-progress])' ) );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-provider-tasks"]//*[@data-ran-booster-provider-task-error])' ) );
 			$links = $xpath->query( '//a[contains(@class,"ran-booster-provider-task-tab")]' );

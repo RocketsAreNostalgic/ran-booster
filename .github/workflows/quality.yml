@@ -261,7 +261,8 @@ jobs:
           php -r 'exit( version_compare( $argv[1], $argv[2], "<=" ) ? 0 : 1 );' \
             "$runtime_wordpress_floor" "$booster_requires_wordpress" \
             || { echo 'Neutral updater WordPress floor exceeds Booster support.' >&2; exit 1; }
-          grep -Fq 'RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater' "$runtime_file"
+          grep -Fq 'RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeKernel' "$runtime_file"
+          grep -Fq 'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater' "$runtime_file"
 
       - name: Upload verified runtime evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

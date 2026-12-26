@@ -159,8 +159,9 @@ rows for native outcomes or locking.
 
 Branch working-copy refusal remains `policy_blocked`, with generic
 Updates/file-modification advice. Native release refusal uses
-`ran_wp_release_updater_target_is_working_copy` and “The update operation was
-not admitted.” Core shows “Published release status needs attention.” The
+`ran_wp_release_updater_target_is_working_copy` and “Version-control working
+copies and symlinked package directories cannot be overwritten by release
+updates.” Core shows “Published release status needs attention.” The
 working-copy override stays off. Core's stronger self-source guard includes
 `composer.json` in `auto` mode. Operator-facing guidance is tracked in #889
 and #834.

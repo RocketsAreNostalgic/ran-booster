@@ -1155,4 +1155,55 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			}
 		}
 	}
+
+	public function test_activity_check_completed_records_every_release_failure_code_and_completes_activity(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Runtime/ReleaseFailure.php';
+		$codes = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::class ) )->getConstant( 'CODES' );
+		self::assertIsArray( $codes );
+		self::assertCount( 16, $codes );
+
+		[$registrar, , $connection] = $this->recording_world();
+		foreach ( $codes as $index => $code ) {
+			self::assertIsString( $code );
+			$check_id = sprintf( '%032x', $index + 1 );
+			$registrar->activity_check_started(
+				array(
+					'check_id'            => $check_id,
+					'network_id'          => 1,
+					'blog_id'             => 1,
+					'target_type'         => 'plugin',
+					'installed_identity'  => self::NATIVE_PLUGIN,
+					'provider_code'       => 'github',
+					'repository_identity' => '123456789',
+					'channel'             => 'stable',
+					'binding_hash'        => str_repeat( 'b', 64 ),
+				)
+			);
+			$registrar->activity_check_completed(
+				array(
+					'check_id'                  => $check_id,
+					'status'                    => 'failed',
+					'reason'                    => $code,
+					'relationship'              => null,
+					'installed_version'         => '1.0.0',
+					'candidate_version'         => null,
+					'offered_version'           => null,
+					'candidate_validation_code' => null,
+					'rejections'                => array(),
+					'fault'                     => null,
+				)
+			);
+			self::assertSame(
+				array(
+					'status' => 'failed',
+					'reason' => $code,
+				),
+				$registrar->check_outcome( 'plugin', self::NATIVE_PLUGIN ),
+				'check_outcome must record ReleaseFailure code ' . $code
+			);
+			self::assertCount( $index + 1, $connection->rows, 'Activity row must exist for ' . $code );
+			self::assertSame( 'failed', $connection->rows[ $index ]['status'] ?? null, $code );
+			self::assertSame( $code, $connection->rows[ $index ]['reason'] ?? null, $code );
+		}
+	}
 }

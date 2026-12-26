@@ -637,8 +637,12 @@ fail closed. Native Update does not create a Booster deployment attempt.
 10. WordPress installs or updates the package and emits its completion result.
 11. Booster verifies maintenance-mode cleanup, installed version, unchanged
     activation state, and managed-package identity.
-12. Booster cleans the archive, releases the lock, and finishes the durable row
-    as `succeeded`, `failed`, or `needs_attention`.
+12. Booster cleans the archive, releases the lock (or retains
+    `auto_updater.lock` when temporary-backup restoration fails so another
+    update cannot overwrite the surviving backup; an administrator can wait up
+    to one hour for expiry or release the recorded lock after verifying the
+    installed package), and finishes the durable row as `succeeded`, `failed`,
+    or `needs_attention`.
 
 The button is labelled **Reinstall** because it deliberately deploys the saved
 branch again and overwrites local changes. It is not a remote newer-version

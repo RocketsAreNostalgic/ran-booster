@@ -756,6 +756,33 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		};
 	}
 
+	public function test_return_to_branch_retains_lock_and_fails_closed_when_temp_backup_restore_fails(): void {
+		$this->stage_archive_download( $this->package_zip( 'plugin', '1.3.0' ) );
+		$lock     = new WordPressUpdaterLock();
+		$executor = new class() extends WordPressCorePackageExecutor {
+			public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+				unset( $target, $artifact );
+			}
+
+			public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
+				unset( $artifact, $package_slug, $subdirectory, $plugin_file );
+				WordPressUpdaterLock::retain_lock();
+				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'temp_backup_restore_failed' );
+			}
+		};
+
+		try {
+			$result = $this->build_facade( executor: $executor, lock: $lock )
+				->return_to_branch( 'plugin', 'example/example.php', 1, $this->confirmation() );
+
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'management_state_uncertain', $result->code() );
+			self::assertTrue( $lock->is_occupied(), 'Updater lock must stay retained after failed temp-backup restore.' );
+		} finally {
+			WordPressUpdaterLock::clear_retained_lock();
+		}
+	}
+
 	/**
 	 * @param (callable(string): ?string)|null $public_profiles
 	 */

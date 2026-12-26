@@ -53,5 +53,5 @@ Whenever a PR introduces, accepts, or touches an authentication header, token pr
 
 1. **`#[\SensitiveParameter]`:** Mark every function, method, and closure parameter carrying a secret, secret-bearing URL, or authentication header map with `#[\SensitiveParameter]` so stack traces cannot capture raw credentials.
 2. **Cross-origin redirect stripping:** Permanently strip authentication headers on any redirect outside pinned `allowed_origins`, and never transmit secrets in query strings.
-3. **Error / log / `FailureText` screening:** Confirm `ran/updater-support` `FailureText` rules and `BoosterLogger` redaction cover the header name and token prefix, backed by hostile-corpus/mutant test coverage.
+3. **Error / log / `FailureText` screening:** Confirm `rocketsarenostalgic/updater-support` `FailureText` rules and `BoosterLogger` redaction cover the header name and token prefix, backed by hostile-corpus/mutant test coverage.
 4. **Inbound & diagnostic header refusal:** Confirm `WebhookRequest`, `StandardWebhookPolicy`, and `SupportReport` never retain, forward, or echo the authentication header or secret value.

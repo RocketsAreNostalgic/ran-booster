@@ -371,9 +371,14 @@ pretending they succeeded.
 When the runner throws after admission (a database or lock-storage failure, a
 PHP error), the coordinator logs only the exception class and code, then
 applies the confirmed-stopped transition itself: `worker_stopped` before
-mutation began, otherwise `interrupted`. The mutation lock is released before
-the journal finishes, so a lock-release or finish failure after a deployment
-that actually completed is also recorded as `interrupted` (needs attention).
+mutation began, otherwise `interrupted`. Ordinarily the mutation lock is
+released before the journal finishes, so a lock-release or finish failure after
+a deployment that actually completed is also recorded as `interrupted` (needs
+attention). When WordPress's temporary-backup restoration fails after files
+were moved, however, Booster intentionally retains `auto_updater.lock` so a
+later update cannot overwrite the surviving backup; an administrator can wait
+up to one hour for the lock to expire or release the recorded lock after
+verifying the installed package.
 That is conservative and consistent with reconcile semantics, but it reports a
 completed deployment as needing attention. A webhook attempt then follows the
 normal background failure notification. If the row cannot be written, the

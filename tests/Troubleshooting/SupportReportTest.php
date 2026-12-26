@@ -1654,7 +1654,7 @@ final class SupportReportTest extends TestCase {
 	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: array<string, string>, 3: list<string>}> */
 	public static function safe_log_operation_trace_cases(): array {
 		return array(
-			'release switch completed'   => array(
+			'release switch completed'           => array(
 				'release switch completed',
 				array(
 					'event'        => 'release_switch',
@@ -1671,7 +1671,7 @@ final class SupportReportTest extends TestCase {
 				),
 				array( 'private-slug-canary' ),
 			),
-			'return to branch lock fail' => array(
+			'return to branch lock fail'         => array(
 				'Managed release mutation lock acquisition failed.',
 				array(
 					'operation'      => 'theme',
@@ -1685,7 +1685,7 @@ final class SupportReportTest extends TestCase {
 				),
 				array( '"reason"' ),
 			),
-			'branch deploy transition'   => array(
+			'branch deploy transition'           => array(
 				'attempt finished',
 				array(
 					'attempt_id'     => 7,
@@ -1704,7 +1704,7 @@ final class SupportReportTest extends TestCase {
 				),
 				array(),
 			),
-			'unsafe fields fail closed'  => array(
+			'unsafe fields fail closed'          => array(
 				'release switch',
 				array(
 					'operation'     => 'https://private.example/op',
@@ -1716,6 +1716,48 @@ final class SupportReportTest extends TestCase {
 				),
 				array( 'outcome' => 'Unknown' ),
 				array( 'private.example', 'private_event_canary', 'a->b', 'ghp_', '/etc/passwd', 'private_branch_reason' ),
+			),
+			'core execution invalid_request'     => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'invalid_request' ),
+				array( 'outcome' => 'invalid_request' ),
+				array(),
+			),
+			'core execution wordpress_refused'   => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'wordpress_refused' ),
+				array( 'outcome' => 'wordpress_refused' ),
+				array(),
+			),
+			'core execution wordpress_failed'    => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'wordpress_failed' ),
+				array( 'outcome' => 'wordpress_failed' ),
+				array(),
+			),
+			'core execution wordpress_uncertain' => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'wordpress_uncertain' ),
+				array( 'outcome' => 'wordpress_uncertain' ),
+				array(),
+			),
+			'core execution operation_mismatch'  => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'operation_mismatch' ),
+				array( 'outcome' => 'operation_mismatch' ),
+				array(),
+			),
+			'lock retained after failed restore' => array(
+				'branch update lock retained after failed backup restore',
+				array(
+					'outcome_code'  => 'lock_retained',
+					'branch_reason' => 'core_wordpress_uncertain',
+				),
+				array(
+					'outcome'       => 'lock_retained',
+					'branch_reason' => 'core_wordpress_uncertain',
+				),
+				array(),
 			),
 		);
 	}

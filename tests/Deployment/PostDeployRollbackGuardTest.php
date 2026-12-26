@@ -296,6 +296,40 @@ final class PostDeployRollbackGuardTest extends TestCase {
 		self::assertSame( 3, $plugins->edit_calls, 'Edit 1 (main->develop), Edit 2 (develop->release), Edit 3 (rollback->develop).' );
 	}
 
+	public function test_branch_source_paused_mid_download_refuses_update_before_file_mutation(): void {
+		$plugins = new PostDeployRollbackPluginRepository( $this->plugin( 'main' ), $this->database );
+		$themes  = new PostDeployRollbackThemeRepository();
+
+		$path = $this->directory . '/source-pause.zip';
+		$zip  = new ZipArchive();
+		self::assertTrue( $zip->open( $path, ZipArchive::CREATE ) );
+		$zip->addFromString( 'repository/example.php', "<?php\n/* Plugin Name: Example\nVersion: 2.0.0\n*/\n" );
+		$zip->close();
+		$GLOBALS['ran_booster_admitted_download_fixture'] = $path;
+		$archive = $this->createStub( PreparedArchive::class );
+		$archive->method( 'get_url' )->willReturn( 'https://example.test/source.zip' );
+		$archive->method( 'get_resolved_ref' )->willReturn( str_repeat( 'a', 40 ) );
+		$this->provider->expects( self::once() )->method( 'prepare_archive' )->willReturnCallback(
+			static function () use ( $archive ): PreparedArchive {
+				// Pause branch sources after target admission/construction, while the archive is downloading.
+				$GLOBALS['ran_booster_test_environment_type']  = 'production';
+				$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+				return $archive;
+			}
+		);
+
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::never() )->method( 'update_plugin' );
+
+		$coordinator = $this->coordinator( $plugins, $themes, $executor );
+		$service     = $this->service( $plugins, $themes, $coordinator );
+		$result      = $service->execute( $this->branch_change_operation( 'main', 'develop', 1 ) );
+
+		self::assertSame( 'failed', $result['status'] );
+		self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $result['outcome_code'] ?? null );
+		self::assertNull( $this->database->rows[0]['mutation_started_at'] ?? null );
+	}
+
 	/**
 	 * @template T of Throwable
 	 * @param class-string<T>   $expected_class

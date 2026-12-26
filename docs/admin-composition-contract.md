@@ -1748,11 +1748,10 @@ they apply to, and keeps Save and Apply in one predictable place.
     inspection, when the provider returns a typed `repository_identity_changed`
     failure, `NativeReleaseTrackingFacade` returns it in the inspection
     response so **Review release** displays the exact identity-mismatch
-    explanation without persisting a new last-check record. Live GitHub
-    emission pairs with the `ran/wp-release-updater` `1.0.0-beta.27` /
-    `ran/booster-github-provider` `1.0.0-beta.33` uptake (`#1472` / `#1662`);
-    the currently pinned `1.0.0-beta.26` / `1.0.0-beta.32` stack does not yet
-    emit `repository_identity_changed` live. Mutating-action disabling on
+    explanation without persisting a new last-check record. The bundled
+    `rocketsarenostalgic/wp-release-updater` and
+    `rocketsarenostalgic/booster-github` stack emits
+    `repository_identity_changed` live. Mutating-action disabling on
     Releases continues to follow a live `different` confirmation. `Check now`,
     `Save`, and `Stop managing` stay enabled throughout.
 12. Push-to-Deploy card footer band
@@ -2145,7 +2144,10 @@ $release_tracking->enable(
 	$type,
 	$identifier,
 	$expected_source_revision,
-	$channel
+	$channel,
+	$confirmed_older_release_identity,
+	$confirmed_older_release_tag,
+	$confirmed_release
 );
 $release_tracking->change_channel(
 	$type,

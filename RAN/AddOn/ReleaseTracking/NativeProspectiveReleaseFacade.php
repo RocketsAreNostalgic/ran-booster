@@ -1075,6 +1075,7 @@ class NativeProspectiveReleaseFacade {
 		$lock_token           = null;
 		$outcome              = ProspectiveReleaseResult::failure( 'install_failed' );
 		$finalization_failed  = false;
+		$lock_retained        = false;
 		$validated_identifier = null;
 		$lock_released        = true;
 
@@ -1122,7 +1123,8 @@ class NativeProspectiveReleaseFacade {
 				);
 				$user_id       = ( $this->current_user_id )();
 
-				$lock_token    = $this->updater_lock->acquire( $connect ? 'release_connect' : 'release_install' );
+				$lock_token = $this->updater_lock->acquire( $connect ? 'release_connect' : 'release_install' );
+				WordPressUpdaterLock::clear_retained_lock();
 				$lock_released = false;
 				if ( $connect ) {
 					$outcome = $this->connect_under_lock(
@@ -1281,25 +1283,43 @@ class NativeProspectiveReleaseFacade {
 			}
 
 			if ( null !== $lock_token ) {
-				try {
-					if ( $this->updater_lock->release( $lock_token ) ) {
-						$lock_released = true;
-					} else {
+				if ( WordPressUpdaterLock::take_retained_lock() ) {
+					$lock_retained = true;
+					BoosterLogger::log(
+						'prospective release updater lock retained after failed backup restore',
+						array(
+							'step'         => 'prospective_release_lock_release',
+							'outcome_code' => 'lock_retained',
+						)
+					);
+				} else {
+					try {
+						if ( $this->updater_lock->release( $lock_token ) ) {
+							$lock_released = true;
+						} else {
+							$finalization_failed = true;
+							BoosterLogger::log(
+								'prospective release updater lock release failed',
+								array( 'step' => 'prospective_release_lock_release' )
+							);
+						}
+					} catch ( Throwable $failure ) {
 						$finalization_failed = true;
-						BoosterLogger::log(
+						BoosterLogger::log_exception(
 							'prospective release updater lock release failed',
+							$failure,
 							array( 'step' => 'prospective_release_lock_release' )
 						);
 					}
-				} catch ( Throwable $failure ) {
-					$finalization_failed = true;
-					BoosterLogger::log_exception(
-						'prospective release updater lock release failed',
-						$failure,
-						array( 'step' => 'prospective_release_lock_release' )
-					);
 				}
 			}
+		}
+
+		if ( $lock_retained ) {
+			return ProspectiveReleaseResult::failure(
+				'management_state_uncertain',
+				$outcome->data()
+			);
 		}
 
 		if ( $finalization_failed ) {

@@ -1068,6 +1068,7 @@ final readonly class ReleaseTrackingMutationService {
 			return null;
 		}
 
+		WordPressUpdaterLock::clear_retained_lock();
 		$result   = null;
 		$released = false;
 		try {
@@ -1080,13 +1081,23 @@ final readonly class ReleaseTrackingMutationService {
 			BoosterLogger::log_exception( 'Managed release mutation failed under updater lock.', $failure, $context + array( 'step' => $mutation_step ) );
 			$result = null;
 		} finally {
-			try {
-				$released = $this->updater_lock->release( $token );
-				if ( ! $released ) {
-					BoosterLogger::log( 'Managed release mutation lock could not be released.' );
+			if ( WordPressUpdaterLock::take_retained_lock() ) {
+				BoosterLogger::log(
+					'Managed release mutation lock retained after failed backup restore.',
+					$context + array(
+						'step'         => 'managed_release_lock_release',
+						'outcome_code' => 'lock_retained',
+					)
+				);
+			} else {
+				try {
+					$released = $this->updater_lock->release( $token );
+					if ( ! $released ) {
+						BoosterLogger::log( 'Managed release mutation lock could not be released.' );
+					}
+				} catch ( Throwable $failure ) {
+					BoosterLogger::log_exception( 'Managed release mutation lock release failed.', $failure );
 				}
-			} catch ( Throwable $failure ) {
-				BoosterLogger::log_exception( 'Managed release mutation lock release failed.', $failure );
 			}
 		}
 

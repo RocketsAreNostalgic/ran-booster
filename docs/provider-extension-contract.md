@@ -856,7 +856,7 @@ was examined.
 The constructor accepts the updater wire report, `null`, or exactly:
 
 ```text
-{scanned_count: int 0..40, dropped_count: int 0..scanned_count,
+{scanned_count: int >= 0, dropped_count: int 0..scanned_count,
  drops: list<{release_identity: ?string, tag: ?string, reason: string}>,
  truncated: bool}
 ```

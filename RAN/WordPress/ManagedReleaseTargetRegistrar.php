@@ -1353,7 +1353,7 @@ final class ManagedReleaseTargetRegistrar {
 			'update_available', 'newer_release_observed', 'no_candidates', 'no_newer_candidate', 'candidate_not_newer' => 'succeeded',
 			'candidate_rejected', 'candidate_not_eligible', 'candidate_admission_rejected' => 'rejected',
 			'policy_disabled', 'policy_forced_off', 'discovery_not_admitted', 'not_modified' => 'skipped',
-			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'filesystem_unsupported', 'offer_token_unavailable', 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable', 'credential_unavailable', 'repository_access_unavailable', 'search_exhausted', 'operation_failed', 'runtime_liveness_lost' => 'failed',
+			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'filesystem_unsupported', 'offer_token_unavailable', 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable', 'credential_unavailable', 'repository_access_unavailable', 'search_exhausted', 'operation_failed', 'runtime_liveness_lost', 'invalid_configuration', 'invalid_release', 'runtime_not_ready', 'runtime_unavailable', 'unsupported_provider', 'release_unavailable', 'package_incompatible', 'release_changed', 'cleanup_failed' => 'failed',
 			default => null,
 		};
 		if ( null === $expected || $event['status'] !== $expected

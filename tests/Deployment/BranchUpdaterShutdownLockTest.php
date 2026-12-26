@@ -719,6 +719,66 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		self::assertNotNull( $lock->recorded_attempt_owner( $attempt2->get_id() ) );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_fatal_shutdown_verifies_backup_and_target_recovery_before_releasing_lock(): void {
+		$this->prepare_wordpress_fixture();
+		$lock = new WordPressUpdaterLock();
+
+		// 1. Fatal shutdown while target directory is missing (moved to temp backup before fatal) must retain lock.
+		$missing_dir = WP_PLUGIN_DIR . '/fatal-missing';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Existing installed target before fatal.
+		mkdir( $missing_dir, 0700, true );
+		$attempt1 = $this->running_update( 'fatal-missing/fatal-missing.php', 'fatal-missing', 'R_fatal1', 'owner/fatal1' );
+		$adapter1 = $this->adapter( $attempt1, $lock );
+		$adapter1->with_lock(
+			function () use ( $missing_dir, $lock ): void {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Simulate target moved before PHP fatal.
+				rmdir( $missing_dir );
+				$this->fire_shutdown();
+				self::assertTrue( $lock->is_occupied(), 'Fatal shutdown must retain lock when the target directory is missing.' );
+			}
+		);
+		self::assertFalse( $lock->is_occupied() );
+
+		// 2. Fatal shutdown while upgrade-temp-backup directory still remains must retain lock even if target dir exists.
+		$backup_target_dir = WP_PLUGIN_DIR . '/fatal-backup';
+		$backup_dir        = WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/fatal-backup';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Existing target and leftover backup dir.
+		mkdir( $backup_target_dir, 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Leftover upgrade-temp-backup directory.
+		mkdir( $backup_dir, 0700, true );
+		$attempt2 = $this->running_update( 'fatal-backup/fatal-backup.php', 'fatal-backup', 'R_fatal2', 'owner/fatal2' );
+		$adapter2 = $this->adapter( $attempt2, $lock );
+		$adapter2->with_lock(
+			function () use ( $lock ): void {
+				$this->fire_shutdown();
+				self::assertTrue( $lock->is_occupied(), 'Fatal shutdown must retain lock while upgrade-temp-backup survives.' );
+			}
+		);
+		self::assertFalse( $lock->is_occupied() );
+
+		// 3. Fatal shutdown with target present and no surviving backup releases the lock cleanly.
+		$clean_dir = WP_PLUGIN_DIR . '/fatal-clean';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Existing intact target directory.
+		mkdir( $clean_dir, 0700, true );
+		$attempt3 = $this->running_update( 'fatal-clean/fatal-clean.php', 'fatal-clean', 'R_fatal3', 'owner/fatal3' );
+		$adapter3 = $this->adapter( $attempt3, $lock );
+		$caught   = null;
+		try {
+			$adapter3->with_lock(
+				function () use ( $lock ): void {
+					$this->fire_shutdown();
+					self::assertFalse( $lock->is_occupied(), 'Fatal shutdown should release lock when target is intact and no backup remains.' );
+				}
+			);
+		} catch ( \RAN\WPBranchUpdater\V1\Runtime\BranchFailure $failure ) {
+			$caught = $failure;
+		}
+		self::assertInstanceOf( \RAN\WPBranchUpdater\V1\Runtime\BranchFailure::class, $caught );
+		self::assertSame( \RAN\WPBranchUpdater\V1\Runtime\FailureReason::LOCK_RELEASE, $caught->reason );
+	}
+
 	/** @param array<string, mixed> $hook_extra */
 	private function fire_install_package_result( mixed $result, array $hook_extra ): mixed {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Simulate WordPress Core's upgrader_install_package_result filter.

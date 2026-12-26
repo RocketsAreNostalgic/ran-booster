@@ -372,6 +372,9 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 				return null;
 			}
 
+			if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
+				$this->stage( DeploymentOutcome::CODE_SOURCE_PAUSED );
+			}
 			if ( null === $target->installed_identifier || null === $request->installed_identifier ) {
 				$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 			}
@@ -551,6 +554,13 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 		WordPressUpdaterLock::clear_retained_lock();
 		$this->log_boundary( 'branch update lock acquired', 'branch_update_lock_acquire', 'lock_acquired' );
 
+		$data                   = $this->attempt->safe_data();
+		$default_backup_dir     = self::temp_backup_path(
+			array(
+				'dir'  => 'plugin' === $data['package_type'] ? 'plugins' : 'themes',
+				'slug' => $this->attempt->get_request()->package_slug,
+			)
+		);
 		$target_directory       = $this->resolve_target_directory_for_lock();
 		$target_existed_before  = null !== $target_directory && is_dir( $target_directory );
 		$pending_temp_backup    = null;
@@ -582,12 +592,13 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 		$fatal_shutdown_release = null;
 		if ( function_exists( 'add_action' ) ) {
 			$lock                   = $this->updater_lock;
-			$fatal_shutdown_release = static function () use ( $lock, $token, &$fatal_shutdown_armed ): void {
+			$fatal_shutdown_release = static function () use ( $lock, $token, &$fatal_shutdown_armed, &$pending_temp_backup, $default_backup_dir, $target_directory, $target_existed_before ): void {
 				if ( ! $fatal_shutdown_armed ) {
 					return;
 				}
 				$fatal_shutdown_armed = false;
-				if ( WordPressUpdaterLock::take_retained_lock() ) {
+				$backup_dir           = is_array( $pending_temp_backup ) ? self::temp_backup_path( $pending_temp_backup ) : $default_backup_dir;
+				if ( self::should_retain_lock_after_shutdown( $backup_dir, $target_directory, $target_existed_before ) ) {
 					return;
 				}
 				try {
@@ -682,12 +693,7 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 				return;
 			}
 			$released = true;
-			if ( null !== $backup_dir ) {
-				clearstatcache( true, $backup_dir );
-			}
-			$backup_remaining = null !== $backup_dir && ( is_dir( $backup_dir ) || is_link( $backup_dir ) );
-			$target_missing   = $target_existed_before && null !== $target_directory && ! WordPressUpgraderSupport::restored_directory_exists( $target_directory );
-			if ( WordPressUpdaterLock::take_retained_lock() || $backup_remaining || $target_missing ) {
+			if ( self::should_retain_lock_after_shutdown( $backup_dir, $target_directory, $target_existed_before ) ) {
 				BoosterLogger::log(
 					'branch update deferred lock retained after failed backup restore',
 					array(
@@ -721,6 +727,16 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 		\add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
 	}
 
+	private static function should_retain_lock_after_shutdown( ?string $backup_dir, ?string $target_directory, bool $target_existed_before ): bool {
+		if ( null !== $backup_dir ) {
+			clearstatcache( true, $backup_dir );
+		}
+		$backup_remaining = null !== $backup_dir && ( is_dir( $backup_dir ) || is_link( $backup_dir ) );
+		$target_missing   = $target_existed_before && null !== $target_directory && ! WordPressUpgraderSupport::restored_directory_exists( $target_directory );
+
+		return WordPressUpdaterLock::take_retained_lock() || $backup_remaining || $target_missing;
+	}
+
 	/** @param array<string, mixed> $temp_backup */
 	private static function temp_backup_path( array $temp_backup ): ?string {
 		$root = defined( 'WP_CONTENT_DIR' ) ? constant( 'WP_CONTENT_DIR' ) : null;
@@ -739,6 +755,15 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 		try {
 			return $this->target_directory();
 		} catch ( Throwable ) {
+			$data = $this->attempt->safe_data();
+			$slug = $this->attempt->get_request()->package_slug;
+			if ( 'plugin' === $data['package_type'] && defined( 'WP_PLUGIN_DIR' ) ) {
+				return rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . $slug;
+			}
+			if ( 'theme' === $data['package_type'] && function_exists( 'get_theme_root' ) ) {
+				return rtrim( (string) get_theme_root( $this->attempt->get_request()->installed_identifier ?? $slug ), '/\\' ) . '/' . $slug;
+			}
+
 			return null;
 		}
 	}

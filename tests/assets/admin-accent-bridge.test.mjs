@@ -6,18 +6,65 @@ const assetsDirectory = new URL('../../assets/', import.meta.url);
 const read = (path) => fs.readFileSync(new URL(path, assetsDirectory), 'utf8');
 const foundations = read('ran-booster/00-foundations.css');
 
-// Every body-mounted Booster portal is a bridge root, found from the scripts.
-const portals = fs
-	.readdirSync(assetsDirectory)
-	.filter((file) => file.endsWith('.js'))
-	.flatMap((file) =>
-		[
-			...read(file).matchAll(
-				/className\s*=\s*'(ran-booster-[a-z-]*-portal)'/g
-			),
-		].map((match) => `.${match[1]}`)
+const STRING_OR_COMMENT =
+	/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+const STATIC_CONCAT =
+	/(['"`])((?:\\.|(?!\1)[^\\])*)\1\s*\+\s*(['"`])((?:\\.|(?!\3)[^\\])*)\3/g;
+const STRING_LITERAL = /(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
+const PORTAL_CLASS =
+	/(?<![a-z0-9_.-])(ran-booster-(?:[a-z]+-)*portal)(?![a-z0-9_-])/g;
+
+/**
+ * Find body-mounted Booster portal root classes referenced by script source
+ * across className, classList.add, setAttribute, object properties, template
+ * literals, static string concatenation, and middle-less ran-booster-portal.
+ * Regex literals are not tokenized separately, so a regex literal containing
+ * quotes on the same line as a portal class string is outside this static scan.
+ *
+ * @param {string} source JavaScript source text.
+ * @return {string[]} Unique CSS class selectors (e.g. '.ran-booster-ui-dialog-portal').
+ */
+const findPortalRoots = (source) => {
+	const withoutComments = source.replace(STRING_OR_COMMENT, (token) =>
+		token.startsWith('//') || token.startsWith('/*') ? '' : token
 	);
-const BRAND_ROOTS = ['.ran-booster-admin', ...new Set(portals)];
+	let collapsed = withoutComments;
+	let previous;
+	do {
+		previous = collapsed;
+		collapsed = collapsed.replace(
+			STATIC_CONCAT,
+			(match, q1, left, q2, right) => {
+				if (
+					(q1 === '`' && left.includes('${')) ||
+					(q2 === '`' && right.includes('${'))
+				) {
+					return match;
+				}
+				return JSON.stringify(left + right);
+			}
+		);
+	} while (collapsed !== previous);
+
+	const found = new Set();
+	for (const [, , content] of collapsed.matchAll(STRING_LITERAL)) {
+		for (const [, name] of content.matchAll(PORTAL_CLASS)) {
+			found.add(`.${name}`);
+		}
+	}
+	return [...found];
+};
+
+// Every body-mounted Booster portal is a bridge root, found from the scripts.
+const portals = [
+	...new Set(
+		fs
+			.readdirSync(assetsDirectory)
+			.filter((file) => file.endsWith('.js'))
+			.flatMap((file) => findPortalRoots(read(file)))
+	),
+];
+const BRAND_ROOTS = ['.ran-booster-admin', ...portals];
 
 const bridge = (() => {
 	const start = foundations.indexOf(`${BRAND_ROOTS[0]},\n`);
@@ -32,11 +79,36 @@ const mapped = Object.fromEntries(
 );
 
 test('every body-mounted portal is found and is a bridge root', () => {
-	assert.ok(portals.includes('.ran-booster-ui-dialog-portal'));
+	assert.deepEqual(portals, ['.ran-booster-ui-dialog-portal']);
 	assert.equal(
 		portals.includes('.ran-booster-repository-picker-portal'),
 		false
 	);
+});
+
+test('portal-root scanner catches classList, setAttribute, properties, templates, concatenation, and middle-less names', () => {
+	const fixture = `
+		// ran-booster-comment-portal
+		/* ran-booster-block-comment-portal */
+		el.className = 'ran-booster-ui-dialog-portal';
+		el.classList.add('is-open', 'ran-booster-classlist-portal');
+		el.setAttribute('class', 'ran-booster-attr-portal extra');
+		const props = { className: "ran-booster-prop-portal" };
+		node.className = \`ran-booster-template-portal \${state}\`;
+		other.className = 'ran-booster-' + 'concat-' + "portal";
+		bare.className = 'ran-booster-portal';
+		child.className = 'ran-booster-ui-dialog-portal__content';
+		doc.querySelector('.ran-booster-selector-only-portal');
+	`;
+	assert.deepEqual(findPortalRoots(fixture).sort(), [
+		'.ran-booster-attr-portal',
+		'.ran-booster-classlist-portal',
+		'.ran-booster-concat-portal',
+		'.ran-booster-portal',
+		'.ran-booster-prop-portal',
+		'.ran-booster-template-portal',
+		'.ran-booster-ui-dialog-portal',
+	]);
 });
 
 test('the bridge is scoped to Booster roots only', () => {

@@ -48,7 +48,7 @@
 
 .ran-booster-admin .ran-booster-provider__notice {
 	margin-block: 0 var(--ran-booster-space-20);
-	margin-inline: var(--ran-booster-space-24);
+	margin-inline: var(--ran-booster-header-inset-inline);
 }
 
 .ran-booster-admin .ran-booster-webhook-url:where(:not([hidden])) {

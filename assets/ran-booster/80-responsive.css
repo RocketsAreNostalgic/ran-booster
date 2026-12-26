@@ -311,10 +311,6 @@
 		text-align: center;
 	}
 
-	.ran-booster-admin .ran-booster-provider__notice {
-		margin-inline: var(--ran-booster-space-18);
-	}
-
 	.ran-booster-admin .ran-booster-provider-table-navigation {
 		padding-inline: var(--ran-booster-space-18);
 	}

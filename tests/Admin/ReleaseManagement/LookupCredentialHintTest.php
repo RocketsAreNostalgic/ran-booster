@@ -41,21 +41,31 @@ final class LookupCredentialHintTest extends TestCase {
 	}
 
 	public function test_the_shared_hint_links_to_the_current_providers_lookup_card(): void {
+		$expected = array(
+			'text' => self::TEXT,
+			'link' => self::LINK,
+			'url'  => self::CARD,
+		);
+
 		self::assertSame(
-			array(
-				'text' => self::TEXT,
-				'link' => self::LINK,
-				'url'  => self::CARD,
-			),
+			$expected,
 			ProviderTabLinks::lookup_hint( $this->links(), 'https://example.test/wp-admin/admin.php', 'gh' )
+		);
+		self::assertSame(
+			$expected,
+			ProviderTabLinks::lookup_hint( null, 'https://example.test/wp-admin/admin.php', 'gh' )
 		);
 	}
 
 	public function test_the_hint_link_falls_back_to_overview_without_the_card_anchor_when_the_provider_tab_is_unavailable(): void {
-		$hint = ProviderTabLinks::lookup_hint( $this->links( 'bb' ), 'https://example.test/wp-admin/admin.php', 'gh' );
-
-		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview', $hint['url'] );
-		self::assertSame( self::TEXT, $hint['text'] );
+		self::assertSame(
+			array(
+				'text' => self::TEXT,
+				'link' => 'Open Booster Overview',
+				'url'  => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview',
+			),
+			ProviderTabLinks::lookup_hint( $this->links( 'bb' ), 'https://example.test/wp-admin/admin.php', 'gh' )
+		);
 	}
 
 	public function test_the_release_track_card_listing_carries_the_hint_for_an_anonymous_rate_limit_only(): void {

@@ -615,6 +615,32 @@ final class SupportReportTest extends TestCase {
 		self::assertSame( $reasons, array_column( $records, 'reason' ) );
 	}
 
+	public function test_all_release_failure_codes_project_in_core_update_lines_activity_and_messages(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Runtime/ReleaseFailure.php';
+		$codes = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::class ) )->getConstant( 'CODES' );
+		self::assertIsArray( $codes );
+		self::assertCount( 16, $codes );
+
+		$this->environment();
+		$rows = array();
+		foreach ( $codes as $index => $code ) {
+			self::assertIsString( $code );
+			self::assertSame( $code, self::core_update_lines( array( 'last_check_code' => $code ) )['last_check_code'], 'last_check_code must not project as Unknown: ' . $code );
+			self::assertNotSame( 'Check could not complete.', DeploymentOutcomeMessage::for_activity( 'failed', $code ), 'Activity message must not fall back for: ' . $code );
+			$rows[] = (object) array(
+				'id'               => (string) ( $index + 1 ),
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'demo/demo.php',
+				'provider'         => 'gh',
+				'operation'        => 'release.check',
+				'status'           => 'failed',
+				'reason'           => $code,
+			);
+		}
+		$records = $this->activity_report( $rows, $this->theme_repository() )['records'];
+		self::assertSame( $codes, array_column( $records, 'reason' ) );
+	}
+
 	public function test_allowlisted_failure_logs_project_screened_context_and_redact_unsafe_values(): void {
 		$this->environment();
 		$this->with_debug_capture(

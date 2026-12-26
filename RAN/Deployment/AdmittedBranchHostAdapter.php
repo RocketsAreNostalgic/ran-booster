@@ -592,13 +592,26 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 		$fatal_shutdown_release = null;
 		if ( function_exists( 'add_action' ) ) {
 			$lock                   = $this->updater_lock;
-			$fatal_shutdown_release = static function () use ( $lock, $token, &$fatal_shutdown_armed, &$pending_temp_backup, $default_backup_dir, $target_directory, $target_existed_before ): void {
+			$fatal_log_context      = $this->boundary_log_context( 'branch_update_lock_release' );
+			$fatal_shutdown_release = static function () use ( $lock, $token, $fatal_log_context, &$fatal_shutdown_armed, &$pending_temp_backup, $default_backup_dir, $target_directory, $target_existed_before ): void {
 				if ( ! $fatal_shutdown_armed ) {
 					return;
 				}
 				$fatal_shutdown_armed = false;
 				$backup_dir           = is_array( $pending_temp_backup ) ? self::temp_backup_path( $pending_temp_backup ) : $default_backup_dir;
 				if ( self::should_retain_lock_after_shutdown( $backup_dir, $target_directory, $target_existed_before ) ) {
+					try {
+						BoosterLogger::log(
+							'branch update lock retained after failed backup restore',
+							array(
+								'outcome_code'  => 'lock_retained',
+								'branch_reason' => FailureReason::CORE_WORDPRESS_UNCERTAIN->value,
+							) + $fatal_log_context
+						);
+					} catch ( Throwable ) {
+						// Best-effort diagnostic logging on fatal shutdown; never mask the engine fatal.
+						return;
+					}
 					return;
 				}
 				try {
@@ -662,6 +675,7 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 						'lock_release_failed',
 						array( 'branch_reason' => FailureReason::LOCK_RELEASE->value )
 					);
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text preserves durable failure mapping; it is not output.
 					throw BranchFailure::ambiguous( FailureReason::LOCK_RELEASE, 'The WordPress updater lock could not be released.' );
 				}
 				$this->log_boundary(

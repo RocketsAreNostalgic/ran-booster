@@ -3,7 +3,7 @@
 // Executed by WP-CLI against the installed release ZIP in a disposable site.
 
 if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 17 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
-	throw new RuntimeException( 'The installed runtime does not expose Provider API 16.' );
+	throw new RuntimeException( 'The installed runtime does not expose Provider API 17.' );
 }
 
 $ran_booster_plugin_root = realpath( WP_PLUGIN_DIR . '/ran-booster' );
@@ -44,7 +44,7 @@ if ( ! $ran_booster_registry->is_sealed()
 	|| '0 0 16 16' !== $ran_booster_metadata->extension->icon_view_box
 	|| '#24292f' !== $ran_booster_metadata->extension->primary_color
 	|| '#57606a' !== $ran_booster_metadata->extension->secondary_color
-	|| array( 'classic', 'fine-grained' ) !== array_map( static fn ( $kind ): string => $kind->code, $ran_booster_admin->credential_kinds )
+	|| array( 'fine-grained', 'classic' ) !== array_map( static fn ( $kind ): string => $kind->code, $ran_booster_admin->credential_kinds )
 	|| array( 'owner', 'repository' ) !== array_map( static fn ( $scope ): string => $scope->code, $ran_booster_admin->webhook_scopes )
 ) {
 	throw new RuntimeException( 'The installed GitHub provider metadata does not match the bundled contract.' );

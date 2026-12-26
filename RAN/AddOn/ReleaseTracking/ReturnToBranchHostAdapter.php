@@ -142,6 +142,7 @@ final class ReturnToBranchHostAdapter implements BranchHost {
 
 	public function with_lock( callable $operation ): mixed {
 		if ( $this->updater_lock->current_token() !== $this->lock_token ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text preserves durable failure mapping; it is not output.
 			throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'The WordPress updater lock ownership was lost.' );
 		}
 

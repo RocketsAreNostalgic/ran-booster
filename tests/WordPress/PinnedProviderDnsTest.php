@@ -17,7 +17,7 @@ final class PinnedProviderDnsTest extends TestCase {
 		[ $status, $output ] = $this->run_lookup( array( '-d', 'disable_functions=gethostbyname' ) );
 
 		self::assertSame( 0, $status, $output );
-		self::assertSame( '140.82.112.6|140.82.112.6|unlisted.invalid', $output );
+		self::assertSame( '140.82.112.6|140.82.112.6|unlisted.invalid|140.82.112.6|0', $output );
 	}
 
 	public function test_a_run_that_keeps_real_dns_stops_with_an_error(): void {
@@ -32,7 +32,7 @@ final class PinnedProviderDnsTest extends TestCase {
 	 * @return array{int, string}
 	 */
 	private function run_lookup( array $settings ): array {
-		$script  = "echo gethostbyname( 'api.github.com' ), '|', gethostbyname( 'example.com' ), '|', gethostbyname( 'unlisted.invalid' );";
+		$script  = "echo gethostbyname( 'api.github.com' ), '|', gethostbyname( 'example.com' ), '|', gethostbyname( 'unlisted.invalid' ), '|', ( \\RAN\\WPReleaseUpdater\\V1\\Provider\\dns_get_record( 'api.github.com', DNS_A | DNS_AAAA )[0]['ip'] ?? '' ), '|', count( \\RAN\\WPReleaseUpdater\\V1\\Provider\\dns_get_record( 'unlisted.invalid', DNS_A | DNS_AAAA ) );";
 		$command = array( PHP_BINARY, ...$settings, '-d', 'display_errors=1', '-r', 'require ' . var_export( dirname( __DIR__ ) . '/Support/pinned-provider-dns.php', true ) . '; ' . $script ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Quotes a path for the child process.
 		$output  = array();
 		$status  = 0;

@@ -374,13 +374,13 @@ applies the confirmed-stopped transition itself: `worker_stopped` before
 mutation began, otherwise `interrupted`. Ordinarily the mutation lock is
 released before the journal finishes, so a lock-release or finish failure after
 a deployment that actually completed is also recorded as `interrupted` (needs
-attention). When WordPress's temporary-backup restoration fails after files
-were moved, however, Booster intentionally retains `auto_updater.lock` so a
-later update cannot overwrite the surviving backup; an administrator can wait
-up to one hour for the lock to expire or release the recorded lock after
-verifying the installed package.
-That is conservative and consistent with reconcile semantics, but it reports a
-completed deployment as needing attention. A webhook attempt then follows the
+attention). That is conservative and consistent with reconcile semantics, but
+it reports a completed deployment as needing attention. When WordPress's
+temporary-backup restoration fails after files were moved, however, Booster
+intentionally retains `auto_updater.lock` so a later update cannot overwrite
+the surviving backup; inspect the installed package—and recover it if
+needed—before the lock expires after one hour or is released, because expiry
+ends backup protection. A webhook attempt then follows the
 normal background failure notification. If the row cannot be written, the
 attempt stays `running`, nothing is recorded in Activity, and a manual action
 shows a fixed "left running" notice (HTTP 409) with the random reference and a

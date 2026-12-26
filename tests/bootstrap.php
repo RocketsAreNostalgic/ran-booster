@@ -62,6 +62,9 @@ require __DIR__ . '/Support/PackageSourceGateWordPressFunctions.php';
 // Always provide the native \wpdb test double class so \wpdb-extending doubles work in isolated processes too.
 require_once __DIR__ . '/Storage/DatabaseDropInWpdb.php';
 
+// Keep bundled ReleaseDownloadTransport deterministic offline without touching live runner DNS (#2242).
+require_once __DIR__ . '/Support/pinned-provider-dns-records.php';
+
 // Load canonical global WordPress test stubs for the main PHPUnit process (and PreserveGlobalState(true)
 // child processes, which replay parent-included files). PreserveGlobalState(false) isolated processes run via
 // PHPUnit stdin ('Standard input code') and stay clean-slate for bootstrap/early-translation tests.

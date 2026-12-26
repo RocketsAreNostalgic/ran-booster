@@ -57,7 +57,8 @@ function ran_booster_branch_installed_smoke(): void {
 				ran_booster_branch_assert_canonical_path( $target );
 				$target_spec             = new BranchTarget( $type, $slug, $operation, 'packages/target', 'update' === $operation ? $identifier : null, 'install' === $operation ? $identifier : null, null, false, true );
 				$artifact                = ran_booster_branch_installed_artifact( $target_spec, $version, $custody );
-				$hook                    = 'pre_site_transient_update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
+				$transient_name          = 'update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
+				$hook                    = 'site_transient_' . $transient_name;
 				$foreign                 = new class() {
 					/** @var array<string,mixed> */
 					public array $response      = array();
@@ -78,16 +79,17 @@ function ran_booster_branch_installed_smoke(): void {
 				$foreign->response       =& $response;
 				$inject                  = static fn (): object => $foreign;
 				$observed                = false;
-				$observe                 = static function ( mixed $value ) use ( &$observed, $identifier, $type ): mixed {
+				$observe                 = static function ( mixed $reply ) use ( &$observed, $identifier, $type, $transient_name ): mixed {
+					$value = get_site_transient( $transient_name );
 					if ( $value instanceof stdClass && 'preserved' === ( $value->branch_probe ?? null ) ) {
 						$offer    = $value->response[ $identifier ] ?? null;
 						$observed = $observed || ( 'plugin' === $type ? is_object( $offer ) && '2.0.0' === ( $offer->new_version ?? null ) : is_array( $offer ) && '2.0.0' === ( $offer['new_version'] ?? null ) );
 					}
-					return $value;
+					return $reply;
 				};
 				if ( 'update' === $operation ) {
 					add_filter( $hook, $inject, 5, 0 );
-					add_filter( $hook, $observe, 20 );
+					add_filter( 'upgrader_pre_download', $observe, 5, 1 );
 				}
 				try {
 					if ( 'plugin' === $type ) {
@@ -97,12 +99,12 @@ function ran_booster_branch_installed_smoke(): void {
 					}
 					if ( ! $result->is_successful() || ( 'update' === $operation && ( ! $observed
 						|| $expected_offer !== $original_offer || array( $identifier => $expected_offer ) !== $foreign->response
-						|| get_site_transient( 'update_' . ( 'plugin' === $type ? 'plugins' : 'themes' ) ) !== $foreign ) ) ) {
+						|| get_site_transient( $transient_name ) !== $foreign ) ) ) {
 						throw new RuntimeException( 'Branch operation failed or leaked its scoped transient offer.' );
 					}
 				} finally {
 					remove_filter( $hook, $inject, 5 );
-					remove_filter( $hook, $observe, 20 );
+					remove_filter( 'upgrader_pre_download', $observe, 5 );
 					$artifact->cleanup();
 				}
 				wp_clean_plugins_cache( false );

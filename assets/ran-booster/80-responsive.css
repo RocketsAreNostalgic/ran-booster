@@ -311,6 +311,10 @@
 		text-align: center;
 	}
 
+	.ran-booster-admin .ran-booster-provider-table-navigation {
+		padding-inline: var(--ran-booster-space-18);
+	}
+
 	/* At wp-admin's 16px font size, 38px plus both borders is 40px. */
 	.ran-booster-admin .ran-booster-provider-table-navigation select {
 		line-height: 2.375;

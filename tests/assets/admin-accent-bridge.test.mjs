@@ -18,6 +18,8 @@ const PORTAL_CLASS =
  * Find body-mounted Booster portal root classes referenced by script source
  * across className, classList.add, setAttribute, object properties, template
  * literals, static string concatenation, and middle-less ran-booster-portal.
+ * Regex literals are not tokenized separately, so a regex literal containing
+ * quotes on the same line as a portal class string is outside this static scan.
  *
  * @param {string} source JavaScript source text.
  * @return {string[]} Unique CSS class selectors (e.g. '.ran-booster-ui-dialog-portal').

@@ -925,7 +925,7 @@
 	justify-content: space-between;
 	gap: var(--ran-booster-space-16);
 	padding-block: var(--ran-booster-space-12);
-	padding-inline: var(--ran-booster-header-inset-inline);
+	padding-inline: var(--ran-booster-space-20);
 	color: var(--ran-booster-text-muted);
 }
 

@@ -190,10 +190,6 @@ final class PackageConnectionEligibility {
 	 * Branch-only Connect eligibility (#2331). Keeps connection() strict for Releases and
 	 * Plugins/Themes row links while admitting WordPress.org packages on Branch when allowed.
 	 *
-	 * @param string      $identifier             Installed package identifier (plugin basename or theme stylesheet).
-	 * @param string      $update_uri             Installed package `Update URI` header.
-	 * @param string|null $installed_version      Installed package `Version` header string (may be empty if header omitted), or null when unavailable.
-	 * @param bool        $branch_sources_allowed Whether PackageSourceGate currently allows branch sources.
 	 * @return array{provider: string, repository: string, wordpress_org: bool}|null
 	 */
 	public function branch_connection( string $identifier, string $update_uri, ?string $installed_version = null, bool $branch_sources_allowed = true ): ?array {
@@ -202,7 +198,10 @@ final class PackageConnectionEligibility {
 			return $connection + array( 'wordpress_org' => false );
 		}
 
-		return $branch_sources_allowed && '' === trim( $update_uri ) && $this->is_wordpress_org_listed( $identifier )
+		return $branch_sources_allowed
+			&& '' === trim( $update_uri )
+			&& $this->has_checked_package( $identifier, $installed_version )
+			&& $this->is_wordpress_org_listed( $identifier )
 			? array(
 				'provider'      => '',
 				'repository'    => '',

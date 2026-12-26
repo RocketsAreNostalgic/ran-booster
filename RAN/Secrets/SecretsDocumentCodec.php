@@ -170,13 +170,21 @@ final class SecretsDocumentCodec {
 		ksort( $normalised[ SecretsFile::WEBHOOKS ], SORT_STRING );
 		if ( array_key_exists( SecretsFile::SITE_ORIGIN, $document ) ) {
 			$origin = $document[ SecretsFile::SITE_ORIGIN ];
-			if ( ! is_string( $origin ) || '' === $origin || trim( $origin ) !== $origin || strlen( $origin ) > 2048 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $origin ) ) {
+			if ( ! is_string( $origin ) || ! self::is_valid_site_origin( $origin ) ) {
 				throw new RuntimeException( 'The Booster secrets file contains an invalid site origin.' );
 			}
 			$normalised[ SecretsFile::SITE_ORIGIN ] = $origin;
 		}
 
 		return $normalised;
+	}
+
+	/** Whether a normalized site address satisfies the secrets document site_origin format and length bounds. */
+	public static function is_valid_site_origin( string $origin ): bool {
+		return '' !== $origin
+			&& trim( $origin ) === $origin
+			&& strlen( $origin ) <= 2048
+			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $origin );
 	}
 
 	/** @return ConstantCredential|null */

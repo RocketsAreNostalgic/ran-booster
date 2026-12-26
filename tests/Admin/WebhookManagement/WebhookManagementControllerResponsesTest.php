@@ -155,7 +155,9 @@ final class WebhookManagementControllerResponsesTest extends WebhookManagementCo
 		return array(
 			'classic scope on upsert'       => array( 'upsert', 'classic_scope_insufficient', 'failed', 'This classic token needs the admin:repo_hook scope. Nothing was changed.' ),
 			'classic scope on remove'       => array( 'remove', 'classic_scope_insufficient', 'failed', 'This classic token needs the admin:repo_hook scope. Nothing was changed.' ),
-			'fine-grained denied on remove' => array( 'remove', 'fine_grained_permission_denied', 'failed', 'This fine-grained token needs the Webhooks permission (read and write) on this repository, or remove the webhook by hand on GitHub.' ),
+			'fine-grained denied on remove' => array( 'remove', 'fine_grained_permission_denied', 'failed', 'This fine-grained token needs the Webhooks permission (read and write) on this repository. Add it and try again, or remove the webhook by hand on GitHub.' ),
+			'permission denied on remove'   => array( 'remove', 'permission_denied', 'failed', 'The selected credential cannot manage webhooks on this repository. Choose another credential, or remove the webhook by hand on GitHub.' ),
+			'repo not found on remove'      => array( 'remove', 'repository_not_found_or_no_access', 'failed', 'GitHub could not find the repository, or the credential cannot manage its webhooks. Choose another credential, or remove the webhook by hand on GitHub.' ),
 			'identity mismatch on validate' => array( 'validate', 'repository_identity_mismatch', 'failed', 'This credential is for a different repository. Nothing was changed.' ),
 			'transport_other pre-mutation'  => array( 'upsert', 'transport_other', 'failed', 'Couldn\'t reach GitHub. Nothing was changed; try again.' ),
 			'transport_other post-mutation' => array( 'upsert', 'transport_other', 'ambiguous', 'Couldn\'t reach GitHub; the outcome is unknown. Validate or inspect the webhook on GitHub before retrying.' ),

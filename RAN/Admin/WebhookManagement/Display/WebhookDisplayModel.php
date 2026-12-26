@@ -983,7 +983,7 @@ final class WebhookDisplayModel {
 			return $is_remove
 				? sprintf(
 					/* translators: %s: repository provider name. */
-					__( 'This fine-grained token needs the Webhooks permission (read and write) on this repository, or remove the webhook by hand on %s.', 'ran-booster' ),
+					__( 'This fine-grained token needs the Webhooks permission (read and write) on this repository. Add it and try again, or remove the webhook by hand on %s.', 'ran-booster' ),
 					$provider_label
 				)
 				: __( 'This fine-grained token needs the Webhooks permission (read and write) on this repository.', 'ran-booster' );
@@ -1032,7 +1032,7 @@ final class WebhookDisplayModel {
 			return match ( $code ) {
 				'permission_denied' => sprintf(
 					/* translators: %s: repository provider name. */
-					__( 'The selected credential cannot manage webhooks on this repository, or remove the webhook by hand on %s.', 'ran-booster' ),
+					__( 'The selected credential cannot manage webhooks on this repository. Choose another credential, or remove the webhook by hand on %s.', 'ran-booster' ),
 					$provider_label
 				),
 				'credential_rejected' => sprintf(
@@ -1043,7 +1043,7 @@ final class WebhookDisplayModel {
 				),
 				'repository_not_found_or_no_access' => sprintf(
 					/* translators: 1: repository provider name, 2: repository provider name (repeated). */
-					__( '%1$s could not find the repository, or the credential cannot manage its webhooks, or remove the webhook by hand on %2$s.', 'ran-booster' ),
+					__( '%1$s could not find the repository, or the credential cannot manage its webhooks. Choose another credential, or remove the webhook by hand on %2$s.', 'ran-booster' ),
 					$provider_label,
 					$provider_label
 				),

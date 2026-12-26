@@ -306,6 +306,62 @@ final class CoreSelfUpdateCheckTest extends TestCase {
 		}
 	}
 
+	public function test_unified_check_completed_preserves_failure_causes_and_records_not_modified_as_success(): void {
+		$secret = sprintf( '%s %s%s', 'Bearer', 'core_canary_', str_repeat( 'x', 20 ) );
+		// [in_status, in_reason, fault_reason, expected_outcome, expected_code, records_success]
+		$cases = array(
+			array( 'skipped', 'not_modified', 'not_modified', 'success', 'not_modified', true ),
+			array( 'failed', 'rate_limited', 'rate_limited_secondary', 'failed', 'rate_limited', false ),
+			array( 'failed', 'operation_failed', 'rate_limited', 'failed', 'rate_limited', false ),
+			array( 'failed', 'credential_unavailable', 'credential_resolver_failed', 'failed', 'credential_unavailable', false ),
+			array( 'failed', 'repository_access_unavailable', 'http_404', 'failed', 'repository_access_unavailable', false ),
+			array( 'failed', 'search_exhausted', 'search_exhausted', 'failed', 'search_exhausted', false ),
+			array( 'failed', 'operation_failed', 'http_timeout', 'failed', 'operation_failed', false ),
+			array( 'failed', 'hostile ' . $secret, null, 'unknown', 'check_not_observed', false ),
+		);
+
+		$now = 2000;
+		foreach ( $cases as [$in_status, $in_reason, $fault_reason, $exp_outcome, $exp_code, $records_success] ) {
+			$GLOBALS['ran_booster_core_check_options'] = array();
+			$now                                      += 400;
+			$run                                       = static function () use ( $in_status, $in_reason, $fault_reason, $secret ): void {
+				foreach ( $GLOBALS['ran_booster_core_check_actions']['ran_wp_release_updater_check_started_v1'] as $callback ) {
+					$callback( self::start() );
+				}
+				foreach ( $GLOBALS['ran_booster_core_check_actions']['ran_wp_release_updater_check_completed_v1'] as $callback ) {
+					$callback(
+						array(
+							'check_id'                  => str_repeat( 'a', 32 ),
+							'status'                    => $in_status,
+							'reason'                    => $in_reason,
+							'relationship'              => null,
+							'installed_version'         => '1.0.0',
+							'candidate_version'         => null,
+							'offered_version'           => null,
+							'candidate_validation_code' => null,
+							'rejections'                => array(),
+							'fault'                     => null === $fault_reason ? null : array(
+								'code'   => $in_reason,
+								'reason' => $fault_reason,
+								'detail' => $secret,
+							),
+						)
+					);
+				}
+			};
+			$check                                     = new CoreSelfUpdateCheck( $this->target(), static fn (): bool => true, 'ran-booster/ran-booster.php', 'stable', $run, static fn (): int => $now );
+			self::assertSame(
+				array(
+					'outcome' => $exp_outcome,
+					'code'    => $exp_code,
+				),
+				$check->check()
+			);
+			self::assertSame( $records_success ? $now : null, $check->diagnostics()['last_successful_check'] );
+			self::assertStringNotContainsString( $secret, (string) ( $GLOBALS['ran_booster_core_check_options'][ CoreSelfUpdateCheck::OPTION_NAME ] ?? '' ) );
+		}
+	}
+
 	public function test_orchestration_throw_logs_secret_free_exception_and_finishes_as_failed(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$directory = sys_get_temp_dir() . '/ran-core-self-check-' . bin2hex( random_bytes( 8 ) );

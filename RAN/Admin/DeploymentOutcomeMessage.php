@@ -15,6 +15,7 @@ use RAN\RepositoryProvider\InvalidProviderCode;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\Secrets\CredentialAuthority;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 
 /** Administrator-facing copy for the closed deployment outcome set. */
 final class DeploymentOutcomeMessage {
@@ -187,18 +188,24 @@ final class DeploymentOutcomeMessage {
 			'no_candidates' => __( 'No published releases were found.', 'ran-booster' ),
 			'no_newer_candidate' => __( 'No newer release was found.', 'ran-booster' ),
 			'candidate_not_newer' => __( 'The release candidate is not newer than the installed version.', 'ran-booster' ),
+			'not_modified' => __( 'No release changes since the last check.', 'ran-booster' ),
 			'candidate_rejected', 'candidate_not_eligible' => __( 'The release candidate is not eligible for installation.', 'ran-booster' ),
 			'candidate_admission_rejected' => __( 'The release candidate was not admitted for installation.', 'ran-booster' ),
 			'policy_disabled', 'policy_forced_off' => __( 'Release checks are disabled by update policy.', 'ran-booster' ),
 			'discovery_not_admitted', 'runtime_not_ready', 'runtime_unavailable', 'invalid_configuration', 'unsupported_provider' => __( 'Release discovery could not start.', 'ran-booster' ),
-			'release_list_failed', 'release_unavailable', 'repository_access_unavailable', 'operation_failed', 'cleanup_failed' => __( 'The available releases could not be retrieved.', 'ran-booster' ),
+			'release_list_failed', 'release_unavailable' => __( 'The available releases could not be retrieved.', 'ran-booster' ),
+			'repository_access_unavailable' => __( 'The Git provider could not access this repository. Check that the repository exists and the saved credential has access.', 'ran-booster' ),
+			'search_exhausted' => __( 'No matching release was found within the bounded release check limit.', 'ran-booster' ),
+			'operation_failed' => __( 'The release check could not complete because of a Git provider or network error. Try again later.', 'ran-booster' ),
+			'cleanup_failed' => __( 'Temporary release files could not be cleaned up after the check. Check temporary-file permissions and try again.', 'ran-booster' ),
 			'candidate_list_invalid' => __( 'The available release list could not be validated.', 'ran-booster' ),
 			'rate_limited' => __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' ),
 			'runtime_identity_invalid' => __( 'The installed package identity could not be verified.', 'ran-booster' ),
 			'filesystem_unavailable', 'filesystem_unsupported' => __( 'Booster requires the direct WordPress filesystem method. Configure the direct filesystem method, then retry.', 'ran-booster' ),
 			'parent_vcs_checkout' => DeploymentOutcome::message_for_code( 'parent_vcs_checkout' ),
 			'offer_token_unavailable' => __( 'The release offer could not be recorded.', 'ran-booster' ),
-			'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'invalid_release', 'package_incompatible', 'release_changed' => __( 'The release candidate could not be verified.', 'ran-booster' ),
+			'package_incompatible' => __( 'The published release package is not compatible with this package or site.', 'ran-booster' ),
+			'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'invalid_release', 'release_changed' => __( 'The release candidate could not be verified.', 'ran-booster' ),
 			'release_updated' => __( 'Installed published release update.', 'ran-booster' ),
 			'release_enabled' => __( 'Switched package to published releases.', 'ran-booster' ),
 			'release_switch_refused' => __( 'Switch to published releases was refused before installation.', 'ran-booster' ),
@@ -299,6 +306,7 @@ final class DeploymentOutcomeMessage {
 			'webhook_local_code'        => array( __( 'Webhook local result code', 'ran-booster' ), 'code' ),
 			'partial_reason'            => array( __( 'Diagnostic partial-result reason', 'ran-booster' ), array( 'local_incomplete', 'deadline_exhausted', 'remote_calls_exhausted', 'provider_unavailable', 'provider_results_invalid', 'result_limit_exhausted' ) ),
 			'branch_detail'             => array( __( 'Branch detail', 'ran-booster' ), 'branch_detail' ),
+			'diagnostic_code'           => array( __( 'Failure cause', 'ran-booster' ), ManagedReleaseTargetRegistrar::CHECK_FAULT_REASONS ),
 		) as $key => [ $label, $allowed ] ) {
 			$value = $facts[ $key ] ?? null;
 			$date  = 'date' === $allowed && is_string( $value ) && 1 === preg_match( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $value ) ? \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $value ) : false;
@@ -317,6 +325,11 @@ final class DeploymentOutcomeMessage {
 						'succeeded' => __( 'Completed', 'ran-booster' ), 'failed' => __( 'Failed', 'ran-booster' ), 'partial' => __( 'Partially completed', 'ran-booster' ), 'ambiguous' => __( 'Outcome uncertain', 'ran-booster' ),
 						'configured_pending_delivery' => __( 'Configured; delivery not yet verified', 'ran-booster' ), 'verified' => __( 'Verified', 'ran-booster' ), 'unverified' => __( 'Not verified', 'ran-booster' ), 'absent' => __( 'Absent', 'ran-booster' ),
 						'confirmed' => __( 'Confirmed', 'ran-booster' ), 'unconfirmed', 'not_confirmed' => __( 'Not confirmed', 'ran-booster' ),
+						'http_timeout' => __( 'Request timed out', 'ran-booster' ), 'dns_failed' => __( 'DNS lookup failed', 'ran-booster' ), 'tls_failed' => __( 'TLS connection failed', 'ran-booster' ), 'transport_other' => __( 'Network transport error', 'ran-booster' ), 'redirect_blocked' => __( 'Redirect blocked', 'ran-booster' ), 'signed_url_expired' => __( 'Download link expired', 'ran-booster' ),
+						'http_401' => __( 'Authentication rejected (HTTP 401)', 'ran-booster' ), 'http_403' => __( 'Access denied (HTTP 403)', 'ran-booster' ), 'http_404' => __( 'Repository or release not found (HTTP 404)', 'ran-booster' ), 'http_422' => __( 'Provider rejected request (HTTP 422)', 'ran-booster' ), 'http_5xx' => __( 'Git provider server error (HTTP 5xx)', 'ran-booster' ),
+						'rate_limited' => __( 'Rate limited', 'ran-booster' ), 'rate_limited_secondary' => __( 'Secondary rate limit', 'ran-booster' ), 'plan_feature_unavailable' => __( 'Provider plan feature unavailable', 'ran-booster' ), 'repository_identity_changed' => __( 'Repository identity changed', 'ran-booster' ),
+						'response_invalid' => __( 'Unexpected provider response', 'ran-booster' ), 'response_too_large' => __( 'Provider response exceeded size limit', 'ran-booster' ), 'credential_resolver_failed' => __( 'Saved credential could not be read', 'ran-booster' ), 'credential_format_invalid' => __( 'Saved credential format is invalid', 'ran-booster' ),
+						'runtime_unavailable' => __( 'Updater runtime unavailable', 'ran-booster' ), 'operation_failed' => __( 'Release check operation failed', 'ran-booster' ), 'search_exhausted' => __( 'Bounded release search limit reached', 'ran-booster' ), 'temp_unwritable' => __( 'Temporary directory is not writable', 'ran-booster' ),
 						default => (string) $value,
 					} );
 			}

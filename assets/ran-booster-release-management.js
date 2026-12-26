@@ -6145,18 +6145,12 @@ function initializeCreateReleaseWorkflow() {
 		form.querySelector?.('[name="ran_booster[branch]"]') ||
 		form.elements?.namedItem?.('ran_booster[branch]') ||
 		null;
-	const branchInitiallyDisabled = branchInput?.disabled === true;
 	let releaseSelected = releaseChoice.getAttribute('aria-pressed') === 'true';
-	const syncBranchFieldDisabled = (
-		disabled = branchInitiallyDisabled || releaseSelected
-	) => {
-		if (branchInput && 'disabled' in branchInput) {
-			branchInput.disabled = disabled;
-		}
-	};
 	const setReleaseSelected = (selected) => {
 		releaseSelected = Boolean(selected);
-		syncBranchFieldDisabled();
+		if (branchInput && 'disabled' in branchInput) {
+			branchInput.disabled = releaseSelected;
+		}
 	};
 	let userSelectedSource = false;
 	let programmaticSourceSwitch = false;
@@ -7580,7 +7574,6 @@ function initializeCreateReleaseWorkflow() {
 			if (branchAction && 'disabled' in branchAction) {
 				branchAction.disabled = branchActionWasDisabled;
 			}
-			syncBranchFieldDisabled();
 			if (modeField && modeFieldPreviousValue !== null) {
 				modeField.value = modeFieldPreviousValue;
 			}
@@ -7681,7 +7674,6 @@ function initializeCreateReleaseWorkflow() {
 		if (branchAction && 'disabled' in branchAction) {
 			branchAction.disabled = true;
 		}
-		syncBranchFieldDisabled(true);
 		form.setAttribute('hx-post', config.adminPostUrl);
 		form.setAttribute('hx-swap', 'none');
 		window.htmx?.process?.(form);
@@ -8380,7 +8372,9 @@ function initializeCreateReleaseWorkflow() {
 			window.clearTimeout(discoveryTimer);
 			discoveryTimer = null;
 		}
-		syncBranchFieldDisabled(branchInitiallyDisabled);
+		if (branchInput && 'disabled' in branchInput) {
+			branchInput.disabled = false;
+		}
 		if (lifecycle) {
 			lifecycle.abort();
 		} else {
@@ -8521,7 +8515,7 @@ function initializeCreateReleaseWorkflow() {
 	} else {
 		showWaitingForRepository();
 	}
-	syncBranchFieldDisabled();
+	setReleaseSelected(releaseSelected);
 	syncInstallChannelBadge();
 	updateAdvancedSummary();
 }

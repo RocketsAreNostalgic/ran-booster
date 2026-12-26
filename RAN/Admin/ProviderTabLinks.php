@@ -54,14 +54,19 @@ final class ProviderTabLinks {
 
 	/**
 	 * The one anonymous rate-limit hint, shared by every release lookup surface. The link goes to the
-	 * provider page's Public repository lookup card, or to Overview when that page is unavailable.
+	 * provider page's Public repository lookup card, or falls back to Booster Overview with an accurate
+	 * Overview label when that provider page is unavailable.
 	 *
 	 * @return array{text:string,link:string,url:string}
 	 */
 	public static function lookup_hint( ?self $links, string $base_url, string $code ): array {
+		$available = null === $links || $links->available( $code );
+
 		return array(
 			'text' => __( 'A dedicated lookup credential helps avoid rate limits.', 'ran-booster' ),
-			'link' => __( 'Choose a lookup credential', 'ran-booster' ),
+			'link' => $available
+				? __( 'Choose a lookup credential', 'ran-booster' )
+				: __( 'Open Booster Overview', 'ran-booster' ),
 			'url'  => self::link( $links, $base_url, $code, '#ran-booster-public-lookup-profile-region' ),
 		);
 	}

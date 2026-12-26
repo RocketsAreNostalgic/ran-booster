@@ -209,19 +209,29 @@ final class StatusToneVocabularyTest extends TestCase {
 	public function test_every_literal_tone_in_the_views_and_historical_status_tones_is_in_the_vocabulary(): void {
 		$checked = 0;
 		foreach ( array( 'views/packages/index.php', 'views/attempts/index.php' ) as $path ) {
-			$source = $this->read( $path );
+			$source       = $this->read( $path );
+			$view_checked = 0;
 			foreach ( array( 'activity_badge_variants', 'state_tones' ) as $name ) {
-				if ( 1 !== preg_match( '/\$' . $name . '\s*=\s*array\((.*?)\n\);/s', $source, $block ) ) {
+				if ( 1 !== preg_match( '/\$' . $name . '\s*=\s*array\((.*?)\n\t*\);/s', $source, $block ) ) {
 					continue;
 				}
 				preg_match_all( '/=>\s*\'([a-z]+)\'/', $block[1], $tones );
 				foreach ( $tones[1] as $tone ) {
+					++$view_checked;
 					++$checked;
 					self::assertArrayHasKey( $tone, StatusBadge::INTENTS, 'The tone "' . $tone . '" in ' . $path . ' is not in the vocabulary.' );
 				}
 			}
+			preg_match_all( "/StatusBadge::print_tone\(\s*(?:[^(),;]+|\([^()]*\))+\s*,\s*'([a-z]+)'\s*[),]/", $source, $print_tones );
+			foreach ( $print_tones[1] as $tone ) {
+				++$view_checked;
+				++$checked;
+				self::assertArrayHasKey( $tone, StatusBadge::INTENTS, 'The tone "' . $tone . '" in ' . $path . ' is not in the vocabulary.' );
+			}
+			self::assertGreaterThan( 0, $view_checked, 'Expected at least one literal status tone in ' . $path . '.' );
 		}
-		$source = $this->read( 'RAN/Admin/WebhookManagement/Display/WebhookDisplayModel.php' );
+		$source          = $this->read( 'RAN/Admin/WebhookManagement/Display/WebhookDisplayModel.php' );
+		$history_checked = 0;
 		if ( 1 !== preg_match( '/function history_details\(.*?\n\t\}\n/s', $source, $method ) ) {
 			self::fail( 'The history details method was not found.' );
 		}
@@ -229,10 +239,12 @@ final class StatusToneVocabularyTest extends TestCase {
 		foreach ( $tone_lines[0] as $line ) {
 			preg_match_all( "/'([a-z]+)'/", substr( $line, (int) strpos( $line, '=>' ) ), $tones );
 			foreach ( $tones[1] as $tone ) {
+				++$history_checked;
 				++$checked;
 				self::assertArrayHasKey( $tone, StatusBadge::INTENTS, 'The history detail tone "' . $tone . '" is not in the vocabulary.' );
 			}
 		}
+		self::assertGreaterThan( 0, $history_checked, 'Expected at least one literal status tone in WebhookDisplayModel::history_details().' );
 		self::assertGreaterThan( 8, $checked );
 	}
 

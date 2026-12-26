@@ -9,15 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use PHPUnit\Framework\TestCase;
-use RAN\Admin\Component\AdminStatusSummaryRenderer;
-use RAN\Admin\Component\ProviderManagementTableRenderer;
-use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\Interaction\AdminInteractionFacade;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
@@ -37,30 +32,28 @@ use RAN\Storage\ThemeRepository;
 use RAN\Webhook\WebhookStateStore;
 use RuntimeException;
 
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-
-final class ProviderConnectionsReadinessTest extends TestCase {
+/** Contracts for provider repository tables, credential/webhook usage cells, and Push-to-Deploy readiness views. */
+final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase {
 	private const string CALLBACK_COM  = 'https://example.com/wp-json/ran-booster/v1/webhooks/gh';
 	private const string CALLBACK_TEST = 'https://example.test/wp-json/ran-booster/v1/webhooks/gh';
 	private const string ROW_BASE      = '//ul[contains(@class,"ran-booster-push-readiness__list")]/li';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle hook.
 	protected function setUp(): void {
-		$GLOBALS['ran_booster_admin_view_filters']         = array();
+		parent::setUp();
 		$GLOBALS['ran_booster_documentation_test_filters'] = array();
 		$GLOBALS['ran_booster_test_capabilities']          = array(
 			'manage_options' => true,
 			'update_plugins' => true,
 			'update_themes'  => true,
 		);
-		$GLOBALS['ran_booster_admin_view_actions']         = array();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle hook.
 	protected function tearDown(): void {
-		$GLOBALS['ran_booster_admin_view_filters']         = array();
 		$GLOBALS['ran_booster_documentation_test_filters'] = array();
 		$GLOBALS['ran_booster_test_capabilities']          = array();
+		parent::tearDown();
 	}
 
 	public function test_repositories_list_links_packages_bounded_and_respects_capabilities(): void {
@@ -85,28 +78,17 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 					),
 				)
 			);
-
 			return (string) ob_get_clean();
 		};
 
-		// 1 package: rendered as link.
 		$one_html = $render_row( 'repo-1', 'owner/one', array( 'pkg-1/pkg.php' ), array( $make_summary( 1 ) ) );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=pkg-1">Package 1</a>', $one_html );
 		self::assertStringNotContainsString( 'more package', $one_html );
 
-		// 5 packages: bounded to first 3 + "2 more packages" linking to repository detail.
-		$five_html = $render_row(
-			'repo-5',
-			'owner/five',
-			array( 'pkg-1/pkg.php', 'pkg-2/pkg.php', 'pkg-3/pkg.php', 'pkg-4/pkg.php', 'pkg-5/pkg.php' ),
-			array_map( $make_summary, range( 1, 5 ) )
-		);
-		self::assertStringContainsString( 'Package 1', $five_html );
-		self::assertStringContainsString( 'Package 3', $five_html );
+		$five_html = $render_row( 'repo-5', 'owner/five', array( 'pkg-1/pkg.php', 'pkg-2/pkg.php', 'pkg-3/pkg.php', 'pkg-4/pkg.php', 'pkg-5/pkg.php' ), array_map( $make_summary, range( 1, 5 ) ) );
+		self::assert_contains_all( $five_html, array( 'Package 1', 'Package 3', '<a href="https://example.test/repo-5">2 more packages</a>' ) );
 		self::assertStringNotContainsString( 'Package 4', $five_html );
-		self::assertStringContainsString( '<a href="https://example.test/repo-5">2 more packages</a>', $five_html );
 
-		// Without update_plugins capability: presenter omits settings_url and renderer prints plain text.
 		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = false;
 		$package = $this->createStub( Package::class );
 		$package->method( 'get_identifier' )->willReturn( 'pkg-1/pkg.php' );
@@ -126,7 +108,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	public function test_automatic_rows_on_unready_site_show_automatic_unavailable_and_drop_red_disabled_status(): void {
 		$projected = ( new ProviderRepositoryRowsNormalizer() )->project_page(
 			array(
-				'provider'                     => $this->provider(),
+				'provider'                     => $this->readiness_provider(),
 				'webhook_assistance_readiness' => self::webhook_readiness( 'blocked', 'http://site.local/wp-json/ran-booster/v1/webhooks/gh', array( 'callback_requires_public_https' ) ),
 				'provider_repositories'        => self::provider_repositories(
 					array( 'owner' ),
@@ -141,24 +123,19 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		);
 		$rows      = array_column( $projected['repository_table_rows'], null, 'repository_id' );
 
-		// All-Automatic Branch row: "Automatic — unavailable", neutral, no red "Push-to-Deploy disabled".
 		self::assertSame( 'Automatic — unavailable', $rows['101']['management_label'] );
 		self::assertSame( 'neutral', $rows['101']['management_label_tone'] );
 		self::assertSame( 'Automatic — unavailable', $rows['101']['policies'][0]['label'] );
 		self::assertSame( 'neutral', $rows['101']['policies'][0]['tone'] );
-		self::assertNotContains( 'Push-to-Deploy disabled', array_column( $rows['101']['statuses'], 'label' ) );
-
-		// Mixed policies with Automatic: keeps "Mixed policies" and adds muted detail "Automatic unavailable on this site".
 		self::assertSame( 'Mixed policies', $rows['102']['management_label'] );
 		self::assertSame( 'Automatic unavailable on this site', $rows['102']['policy_detail'] );
-		self::assertNotContains( 'Push-to-Deploy disabled', array_column( $rows['102']['statuses'], 'label' ) );
-
-		// Manual and Releases rows unchanged, with no red "Push-to-Deploy disabled".
 		self::assertSame( 'Manual', $rows['103']['management_label'] );
 		self::assertSame( '', $rows['103']['policy_detail'] );
-		self::assertNotContains( 'Push-to-Deploy disabled', array_column( $rows['103']['statuses'], 'label' ) );
 		self::assertSame( 'Releases', $rows['104']['management_label'] );
 		self::assertSame( '', $rows['104']['policy_detail'] );
+		foreach ( array( '101', '102', '103', '104' ) as $id ) {
+			self::assertNotContains( 'Push-to-Deploy disabled', array_column( $rows[ $id ]['statuses'], 'label' ), $id );
+		}
 	}
 
 	public function test_credentials_table_used_by_covers_empty_single_multiple_capped_and_capabilities(): void {
@@ -176,48 +153,28 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'credential_profiles' => array(
 					self::credential_profile( 'cred_zero', 'Zero', 0, array() ),
 					self::credential_profile( 'cred_one', 'One', 1, array( $make_pkg( 1, 'RAN Duplicate Detector' ) ) ),
-					self::credential_profile(
-						'cred_five',
-						'Five',
-						5,
-						array(
-							$make_pkg( 1, 'Alpha Plugin' ),
-							$make_pkg( 2, 'Beta Plugin' ),
-							$make_pkg( 3, 'Gamma Plugin' ),
-							$make_pkg( 4, 'Delta Plugin' ),
-							$make_pkg( 5, '', false ),
-						)
-					),
+					self::credential_profile( 'cred_five', 'Five', 5, array( $make_pkg( 1, 'Alpha Plugin' ), $make_pkg( 2, 'Beta Plugin' ), $make_pkg( 3, 'Gamma Plugin' ), $make_pkg( 4, 'Delta Plugin' ), $make_pkg( 5, '', false ) ) ),
 					self::credential_profile( 'cred_capped', 'Capped', 22, array( $make_pkg( 1, 'First Listed' ), $make_pkg( 2, 'Second Listed' ) ) ),
 				),
 			)
 		);
-		$xpath = $this->parse_xpath( $html );
+		$xpath = $this->xpath( $html );
 
-		// 0 entries: "Not used" neutral pill with no disclosure (parity with Webhook secrets).
 		$this->assert_xpath_text( $xpath, 'Not used', '//tr[td/strong="Zero"]/td[@data-label="Used by"]/*[@data-ran-booster-badge][@data-ran-booster-badge-intent="none"]' );
 		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="Zero"]/td[@data-label="Used by"]//details' );
 
-		// 1 entry: inline plain link with display name only, no count prefix, no disclosure, no "Plugin:" prefix.
 		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="One"]/td[@data-label="Used by"]//details' );
 		$this->assert_xpath_text( $xpath, 'RAN Duplicate Detector', '//tr[td/strong="One"]/td[@data-label="Used by"]/a' );
-		$one_cell = $this->xpath_text( $xpath, '//tr[td/strong="One"]/td[@data-label="Used by"]' );
-		self::assertStringNotContainsString( '1 package', $one_cell );
-		self::assertStringNotContainsString( 'Plugin:', $one_cell );
+		self::assert_omits_all( $this->xpath_text( $xpath, '//tr[td/strong="One"]/td[@data-label="Used by"]' ), array( '1 package', 'Plugin:' ) );
 
-		// 2+ entries: native in-cell <details> with localized count, display names, uninstalled identifier fallback, and no legacy "Show all N" overflow row.
 		$this->assert_xpath_text( $xpath, '5 packages', '//tr[td/strong="Five"]/td[@data-label="Used by"]/details[@class="ran-booster-usage-disclosure"]/summary' );
 		$this->assert_xpath_text( $xpath, 'Alpha Plugin', '//tr[td/strong="Five"]/td[@data-label="Used by"]//ul[@class="ran-booster-usage-disclosure__list"]/li[1]/a' );
 		$this->assert_xpath_text( $xpath, 'pkg-5/pkg.php (not installed)', '//tr[td/strong="Five"]/td[@data-label="Used by"]//ul[@class="ran-booster-usage-disclosure__list"]/li[5]/span' );
-		self::assertStringNotContainsString( 'Show all 5', $html );
-		self::assertStringNotContainsString( 'ran-booster-credential-usage-all-', $html );
-		self::assertStringNotContainsString( 'Packages using Five (5)', $html );
+		self::assert_omits_all( $html, array( 'Show all 5', 'ran-booster-credential-usage-all-', 'Packages using Five (5)' ) );
 
-		// Capped list preserves "N more packages" note inside the in-cell list.
 		$this->assert_xpath_text( $xpath, '22 packages', '//tr[td/strong="Capped"]/td[@data-label="Used by"]/details[@class="ran-booster-usage-disclosure"]/summary' );
 		$this->assert_xpath_text( $xpath, '20 more packages', '//tr[td/strong="Capped"]/td[@data-label="Used by"]//li[@class="ran-booster-usage-disclosure__omitted"]' );
 
-		// Without update_plugins capability, presenter omits edit_url and Used by renders plain text without "(not installed)" or "Plugin:".
 		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = false;
 		$denied_pkg = $this->inventory_presenter()->package_usage_link(
 			array(
@@ -237,11 +194,10 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'credential_profiles' => array( self::credential_profile( 'cred_one', 'One', 1, array( $denied_pkg ) ) ),
 			)
 		);
-		$no_cap_cell = $this->xpath_text( $this->parse_xpath( $no_cap_html ), '//tr[td/strong="One"]/td[@data-label="Used by"]' );
+		$no_cap_cell = $this->xpath_text( $this->xpath( $no_cap_html ), '//tr[td/strong="One"]/td[@data-label="Used by"]' );
 		self::assertSame( 'RAN Duplicate Detector', $no_cap_cell );
 		self::assertStringContainsString( '<span>RAN Duplicate Detector</span>', $no_cap_html );
-		self::assertStringNotContainsString( '(not installed)', $no_cap_cell );
-		self::assertStringNotContainsString( 'Plugin:', $no_cap_cell );
+		self::assert_omits_all( $no_cap_cell, array( '(not installed)', 'Plugin:' ) );
 		self::assertStringNotContainsString( 'page=ran-booster-plugins&amp;package=pkg-1', $no_cap_html );
 	}
 
@@ -254,7 +210,6 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			$package->method( 'get_identifier' )->willReturn( $identifier );
 			$package->method( 'get_display_name' )->willReturn( $display_name );
 			$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
-
 			return $package;
 		};
 
@@ -299,15 +254,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 					self::webhook_profile( 'wh_many', 'Multi secret', 'owner', 'acme', usage: self::webhook_usage( 3, array( 'acme/solo-repo', 'acme/second-repo' ) ) ),
 					self::webhook_profile( 'wh_releases', 'Releases secret', 'repository', 'other/releases-only', usage: self::webhook_usage( 2, array( 'other/releases-only' ) ) ),
 				),
-				'webhook_assistance_readiness' => self::webhook_readiness(
-					'ready',
-					self::CALLBACK_TEST,
-					array(),
-					array(
-						self::readiness_repo( 'acme/solo-repo', '101', 'shared' ),
-						self::readiness_repo( 'acme/second-repo', '102', 'shared' ),
-					)
-				),
+				'webhook_assistance_readiness' => self::webhook_readiness( 'ready', self::CALLBACK_TEST, array(), array( self::readiness_repo( 'acme/solo-repo', '101', 'shared' ), self::readiness_repo( 'acme/second-repo', '102', 'shared' ) ) ),
 				'provider_repositories'        => self::provider_repositories(
 					array( 'acme' ),
 					array(
@@ -325,12 +272,10 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				),
 			)
 		);
-		$xpath = $this->parse_xpath( $html );
+		$xpath = $this->xpath( $html );
 
-		// 0 entries: "Not used" neutral pill.
 		$this->assert_xpath_text( $xpath, 'Not used', '//tr[td/strong="Zero secret"]/td[@data-label="Used by"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"]' );
 
-		// 1 Branch repository: inline plain link to #ran-booster-repository-webhook-heading, nowrap segments with <wbr> after /, no disclosure, no redundant package count.
 		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]//details' );
 		$this->assert_xpath_text( $xpath, 'acme/solo-repo', '//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a[@class="ran-booster-usage-list__locator"]' );
 		self::assertSame(
@@ -338,12 +283,8 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			$this->xpath_raw( $xpath, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a/@href' )
 		);
 		self::assertStringNotContainsString( '1 package', $this->xpath_text( $xpath, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]' ) );
-		self::assertStringContainsString(
-			'<span class="ran-booster-usage-list__locator-part">acme/</span><wbr><span class="ran-booster-usage-list__locator-part">solo-repo</span>',
-			$html
-		);
+		self::assertStringContainsString( '<span class="ran-booster-usage-list__locator-part">acme/</span><wbr><span class="ran-booster-usage-list__locator-part">solo-repo</span>', $html );
 
-		// 2+ Branch repositories: borderless <details> with "2 repositories", plain <ul> linking to #ran-booster-repository-webhook-heading, no redundant package count.
 		$this->assert_xpath_text( $xpath, '2 repositories', '//tr[td/strong="Multi secret"]/td[@data-label="Used by"]/details[contains(@class,"ran-booster-usage-disclosure")]/summary' );
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=102#ran-booster-repository-webhook-heading',
@@ -351,7 +292,6 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		);
 		self::assertStringNotContainsString( '3 packages', $this->xpath_text( $xpath, '//tr[td/strong="Multi secret"]/td[@data-label="Used by"]' ) );
 
-		// Releases-only (0 Branch repositories): marked "Not used" per #1508 using WebhookReadiness::covered_repositories().
 		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="Releases secret"]/td[@data-label="Used by"]//details' );
 		$this->assert_xpath_text( $xpath, 'Not used', '//tr[td/strong="Releases secret"]/td[@data-label="Used by"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"]' );
 		$this->assert_xpath_text( $xpath, 'Not used', '//select[@id="ran-booster-secret-status-filter"]/option[@value="not_used"]' );
@@ -375,14 +315,13 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'provider_list_state'          => array( 'status' => 'not_used' ),
 			)
 		);
-		$filtered_xpath = $this->parse_xpath( $filtered_html );
+		$filtered_xpath = $this->xpath( $filtered_html );
 		$this->assert_xpath_count( $filtered_xpath, 1.0, '//select[@id="ran-booster-secret-status-filter"]/option[@value="not_used" and @selected]' );
 		$this->assert_xpath_count( $filtered_xpath, 1.0, '//tr[td/strong="Zero secret"]' );
 		$this->assert_xpath_count( $filtered_xpath, 1.0, '//tr[td/strong="Releases secret"]' );
 		$this->assert_xpath_count( $filtered_xpath, 0.0, '//tr[td/strong="Single secret"]' );
 		self::assertStringContainsString( 'status=not_used', $filtered_html );
 
-		// Ready locally still includes configured secrets regardless of Branch coverage.
 		$ready_html = $this->render_provider_view(
 			array(
 				'provider_view'                => 'signing-secrets',
@@ -392,11 +331,8 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'provider_list_state'          => array( 'status' => 'ready' ),
 			)
 		);
-		self::assertStringContainsString( 'Zero secret', $ready_html );
-		self::assertStringContainsString( 'Single secret', $ready_html );
-		self::assertStringContainsString( 'Releases secret', $ready_html );
+		self::assert_contains_all( $ready_html, array( 'Zero secret', 'Single secret', 'Releases secret' ) );
 
-		// When managed package readiness is unavailable, secrets are never falsely marked Not used.
 		$unavailable_html = $this->render_provider_view(
 			array(
 				'provider_view'                => 'signing-secrets',
@@ -434,13 +370,8 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		array $expected_absent
 	): void {
 		$html = $this->render_provider_view( array( 'credential_profiles' => $profiles ) );
-
-		foreach ( $expected_contains as $fragment ) {
-			self::assertStringContainsString( $fragment, $html );
-		}
-		foreach ( $expected_absent as $fragment ) {
-			self::assertStringNotContainsString( $fragment, $html );
-		}
+		self::assert_contains_all( $html, $expected_contains );
+		self::assert_omits_all( $html, $expected_absent );
 	}
 
 	/** @return iterable<string, array{0: list<array<string, mixed>>, 1: list<string>, 2: list<string>}> */
@@ -514,30 +445,48 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		yield 'ready_secret_no_branch_repos' => array( true, 1, false, 0, 0, 'No Branch repositories yet', 'No Branch repositories', false, 'neutral', 'none', 'No Branch repositories' );
 	}
 
-	public function test_push_to_deploy_readiness_disclosure_renders_verified_manual_repo_as_set_up_and_closed(): void {
-		// Packages set to Automatic is informational only -> still "Set up" and closed.
-		$html = $this->render_provider_view(
-			array(
-				'webhook_profiles'             => array( self::repo_secret_profile() ),
-				'webhook_assistance_readiness' => self::webhook_readiness(
-					'ready',
-					self::CALLBACK_COM,
-					array(),
-					array( self::readiness_repo( 'owner/repo', '101', 'repository', verified: true, last_verified_at: '2026-12-04T12:00:00Z' ) )
-				),
-				'provider_repositories'        => self::provider_repositories(
+	public function test_push_to_deploy_readiness_disclosure_verified_states_and_automatic_packages(): void {
+		$verified_base = array(
+			'webhook_profiles'             => array( self::repo_secret_profile() ),
+			'webhook_assistance_readiness' => self::webhook_readiness( 'ready', self::CALLBACK_COM, array(), array( self::readiness_repo( 'owner/repo', '101', 'repository', verified: true, last_verified_at: '2026-12-04T12:00:00Z' ) ) ),
+		);
+
+		$manual_html = $this->render_provider_view(
+			$verified_base + array(
+				'provider_repositories' => self::provider_repositories(
 					array( 'owner' ),
 					array( self::repository_entry( 'owner/repo', '101', 'branch', array( 'manual/manual.php' ), 0, 1 ) )
 				),
 			)
 		);
-		self::assertStringContainsString( 'Ready for public HTTPS delivery', $html );
-		self::assertStringContainsString( '1 of 1 Branch repositories verified', $html );
-		self::assertStringContainsString( '>Set up</span>', $html );
-		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $html );
-		self::assertSame( 1, substr_count( $html, 'View activity' ) );
-		self::assertLessThan( (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ), (int) strpos( $html, 'data-ran-booster-receiver-setup' ) );
-		self::assertLessThan( (int) strpos( $html, 'ran-booster-standalone-link-row' ), (int) strpos( $html, 'id="ran-booster-webhook-secrets-heading"' ) );
+		self::assert_contains_all( $manual_html, array( 'Ready for public HTTPS delivery', '1 of 1 Branch repositories verified', '>Set up</span>' ) );
+		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $manual_html );
+		self::assertSame( 1, substr_count( $manual_html, 'View activity' ) );
+		self::assert_in_order( $manual_html, array( 'data-ran-booster-receiver-setup', 'id="ran-booster-webhook-secrets-heading"', 'ran-booster-standalone-link-row' ) );
+
+		$auto_html  = $this->render_provider_view(
+			$verified_base + array(
+				'provider_repositories' => self::provider_repositories(
+					array( 'owner' ),
+					array(
+						self::repository_entry(
+							'owner/repo',
+							'101',
+							'branch',
+							array( 'auto/plugin.php' ),
+							1,
+							0,
+							array( 'package_summaries' => array( self::plugin_package_summary( 'auto/plugin.php', 'Auto Deploy Plugin', 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=auto%2Fplugin.php', 'automatic' ) ) )
+						),
+					)
+				),
+			)
+		);
+		$auto_xpath = $this->xpath( $auto_html );
+		$auto_row   = '//li[contains(@class,"ran-booster-readiness-item") and contains(@class,"ran-booster-push-readiness__item") and contains(@class,"is-info")]';
+		$this->assert_xpath_count( $auto_xpath, 1.0, $auto_row . '[svg[contains(@class,"ran-booster-status-icon") and contains(@class,"is-info") and @aria-hidden="true"] and strong[normalize-space(.)="Packages set to Automatic"]]' );
+		$this->assert_xpath_text( $auto_xpath, '1 package', $auto_row . '/span[@class="ran-booster-push-readiness__value"]' );
+		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=auto%2Fplugin.php">Auto Deploy Plugin</a>', $auto_html );
 	}
 
 	public function test_repository_row_enrichment_fallback_shows_exact_warnings_with_logging_link(): void {
@@ -548,19 +497,20 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_provider_repository_rows'][] = $throw_extension;
 		$normalizer = new ProviderRepositoryRowsNormalizer();
 		$data       = array(
-			'provider'              => $this->provider(),
-			'provider_repositories' => self::provider_repositories(
-				array( 'owner' ),
-				array( self::repository_entry( 'owner/repo', '101', 'branch', array( 'pkg/pkg.php' ), 0, 1 ) )
-			),
+			'provider'              => $this->readiness_provider(),
+			'provider_repositories' => self::provider_repositories( array( 'owner' ), array( self::repository_entry( 'owner/repo', '101', 'branch', array( 'pkg/pkg.php' ), 0, 1 ) ) ),
 		);
 		$projected  = $normalizer->project_page( $data );
 		self::assertCount( 1, $projected['repository_enrichment_warnings'] );
 		self::assertSame( 'provider_repository_row_enrichment', $projected['repository_enrichment_warnings'][0]['step'] );
-		self::assertStringContainsString( 'An extension&#039;s repository details couldn&#039;t be added, so rows show Booster&#039;s own details only. Turn on ', $projected['repository_enrichment_warnings'][0]['message_html'] );
-		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=logging">logging in Troubleshooting</a> to record why.', $projected['repository_enrichment_warnings'][0]['message_html'] );
+		self::assert_contains_all(
+			$projected['repository_enrichment_warnings'][0]['message_html'],
+			array(
+				'An extension&#039;s repository details couldn&#039;t be added, so rows show Booster&#039;s own details only. Turn on ',
+				'tab=troubleshooting&amp;panel=logging">logging in Troubleshooting</a> to record why.',
+			)
+		);
 
-		// Render repositories panel to verify the warning renders above the rows.
 		$html = $this->render_provider_view(
 			array(
 				'provider_task'         => 'repositories',
@@ -568,9 +518,8 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			)
 		);
 		self::assertStringContainsString( 'data-ran-booster-repository-enrichment-warning="provider_repository_row_enrichment"', $html );
-		self::assertLessThan( (int) strpos( $html, 'ran-booster-repository-list' ), (int) strpos( $html, 'data-ran-booster-repository-enrichment-warning' ) );
+		self::assert_in_order( $html, array( 'data-ran-booster-repository-enrichment-warning', 'ran-booster-repository-list' ) );
 
-		// Push-to-Deploy enrichment pass fallback reports exact approved sentence and Troubleshooting -> Logging link.
 		$GLOBALS['ran_booster_admin_view_filters']         = array();
 		$GLOBALS['ran_booster_documentation_test_filters'] = array();
 		$throwing_state                                    = new WebhookStateStore(
@@ -596,50 +545,17 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			new ProviderRegistry(),
 			dirname( __DIR__, 2 ) . '/',
 			'https://example.test/wp-content/plugins/ran-booster/',
-			new ManagedPackageWebhookAuthorityResolver(
-				$this->createStub( PluginRepository::class ),
-				$this->createStub( ThemeRepository::class )
-			)
+			new ManagedPackageWebhookAuthorityResolver( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) )
 		);
 		$webhook_projected       = $normalizer->project_page( $data, $broken_webhook_controls );
 		self::assertCount( 1, $webhook_projected['repository_enrichment_warnings'] );
 		self::assertSame( 'webhook_repository_row_enrichment', $webhook_projected['repository_enrichment_warnings'][0]['step'] );
-		self::assertStringContainsString( 'Push-to-Deploy details couldn&#039;t be loaded, so no repository on this page shows its webhook status. Reload to try again, or turn on ', $webhook_projected['repository_enrichment_warnings'][0]['message_html'] );
-		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=logging">logging in Troubleshooting</a> to record why.', $webhook_projected['repository_enrichment_warnings'][0]['message_html'] );
-	}
-
-	public function test_push_to_deploy_readiness_lists_automatic_branch_packages_by_name_as_informational(): void {
-		$html = $this->render_provider_view(
+		self::assert_contains_all(
+			$webhook_projected['repository_enrichment_warnings'][0]['message_html'],
 			array(
-				'webhook_profiles'             => array( self::repo_secret_profile() ),
-				'webhook_assistance_readiness' => self::webhook_readiness(
-					'ready',
-					self::CALLBACK_COM,
-					array(),
-					array( self::readiness_repo( 'owner/repo', '101', 'repository', verified: true, last_verified_at: '2026-12-04T12:00:00Z' ) )
-				),
-				'provider_repositories'        => self::provider_repositories(
-					array( 'owner' ),
-					array(
-						self::repository_entry(
-							'owner/repo',
-							'101',
-							'branch',
-							array( 'auto/plugin.php' ),
-							1,
-							0,
-							array( 'package_summaries' => array( self::plugin_package_summary( 'auto/plugin.php', 'Auto Deploy Plugin', 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=auto%2Fplugin.php', 'automatic' ) ) )
-						),
-					)
-				),
+				'Push-to-Deploy details couldn&#039;t be loaded, so no repository on this page shows its webhook status. Reload to try again, or turn on ',
+				'tab=troubleshooting&amp;panel=logging">logging in Troubleshooting</a> to record why.',
 			)
-		);
-		self::assertStringContainsString( '<strong>Packages set to Automatic</strong>', $html );
-		self::assertStringContainsString( '<span class="ran-booster-push-readiness__value">1 package</span>', $html );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=auto%2Fplugin.php">Auto Deploy Plugin</a>', $html );
-		self::assertMatchesRegularExpression(
-			'/<li class="ran-booster-readiness-item ran-booster-push-readiness__item is-info">\s*<svg class="ran-booster-status-icon is-info"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Packages set to Automatic<\/strong>/s',
-			$html
 		);
 	}
 
@@ -648,12 +564,9 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		string $provider_code,
 		string $provider_label
 	): void {
-		$provider           = $this->provider();
-		$provider['code']   = $provider_code;
-		$provider['label']  = $provider_label;
+		$provider           = $this->readiness_provider( $provider_code, $provider_label );
 		$webhook_management = new class( $provider_code ) {
-			public function __construct( private readonly string $code ) {
-			}
+			public function __construct( private readonly string $code ) {}
 
 			public function supports_provider( string $provider_code ): bool {
 				return $this->code === $provider_code;
@@ -665,12 +578,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				'provider'                     => $provider,
 				'webhook_management'           => $webhook_management,
 				'webhook_profiles'             => array( self::repo_secret_profile() ),
-				'webhook_assistance_readiness' => self::webhook_readiness(
-					'blocked',
-					'http://localhost/wp-json/ran-booster/v1/webhooks/' . $provider_code,
-					array( 'callback_requires_public_https' ),
-					array( self::readiness_repo( 'owner/repo', '101', 'repository', $provider_code, verified: false ) )
-				),
+				'webhook_assistance_readiness' => self::webhook_readiness( 'blocked', 'http://localhost/wp-json/ran-booster/v1/webhooks/' . $provider_code, array( 'callback_requires_public_https' ), array( self::readiness_repo( 'owner/repo', '101', 'repository', $provider_code, verified: false ) ) ),
 				'provider_repositories'        => self::provider_repositories(
 					array( 'owner' ),
 					array(
@@ -687,24 +595,16 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 				),
 			)
 		);
-		$xpath = $this->parse_xpath( $html );
+		$xpath = $this->xpath( $html );
 
-		// 1. No repeated Push-to-Deploy heading; panel aria-labelledby points to the tab link.
 		self::assertSame( 'ran-booster-provider-task-tab-push-to-deploy', $this->xpath_raw( $xpath, '//section[@id="ran-booster-provider-task-panel"]/@aria-labelledby' ), $provider_label );
 		$this->assert_xpath_text( $xpath, 'Push-to-Deploy', '//a[@id="ran-booster-provider-task-tab-push-to-deploy"]', $provider_label );
 		$this->assert_xpath_count( $xpath, 0.0, '//section[@id="ran-booster-provider-task-panel"]//h4[normalize-space(.)="Push-to-Deploy"]', $provider_label );
-		self::assertStringNotContainsString( 'ran-booster-webhook-instructions-heading', $html, $provider_label );
-
-		// 2. Agreed provider-scoped description copy.
+		self::assert_omits_all( $html, array( 'ran-booster-webhook-instructions-heading', 'This Git provider uses one shared receiver on this site.', 'public HTTPS address' ) );
 		self::assertStringContainsString( 'Updates a Branch package on this site when you push to its branch on ' . $provider_label . ', via a webhook trigger.', $html, $provider_label );
-		self::assertStringNotContainsString( 'This Git provider uses one shared receiver on this site.', $html, $provider_label );
-
-		// 3. Site reason appears once (only in the Push-to-Deploy notice); receiver row and readiness summary do not repeat it.
 		self::assertSame( 1, substr_count( $html, 'public HTTPS URL' ), $provider_label );
-		self::assertStringNotContainsString( 'public HTTPS address', $html, $provider_label );
 		$this->assert_xpath_text( $xpath, 'Webhook receiver is not ready', '//span[@class="ran-booster-push-readiness-disclosure__summary"]', $provider_label );
 
-		// 5. Readiness rows with shared status icons, exact labels, values, and per-row actions (replacing the fact grid).
 		$this->assert_xpath_count( $xpath, 0.0, '//div[@data-ran-booster-ui-disclosure="provider-push-readiness"]//dl', $provider_label );
 		$this->assert_xpath_count( $xpath, 4.0, self::ROW_BASE . '[contains(@class,"ran-booster-readiness-item")]', $provider_label );
 		$this->assert_xpath_count( $xpath, 4.0, self::ROW_BASE . '/svg[contains(@class,"ran-booster-status-icon") and @aria-hidden="true"]', $provider_label );
@@ -733,11 +633,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			'//div[@data-ran-booster-assistance-site-notice and (contains(concat(" ", normalize-space(@class), " "), " notice-info ") or contains(concat(" ", normalize-space(@class), " "), " is-info ") or @data-ran-booster-ui-notice-intent="info")]',
 			$provider_label
 		);
-		self::assertGreaterThan(
-			(int) strpos( $html, 'data-ran-booster-ui-disclosure="provider-push-readiness"' ),
-			(int) strpos( $html, 'data-ran-booster-assistance-site-notice' ),
-			$provider_label
-		);
+		self::assert_in_order( $html, array( 'data-ran-booster-ui-disclosure="provider-push-readiness"', 'data-ran-booster-assistance-site-notice' ) );
 
 		$this->assert_xpath_text( $xpath, 'Manage webhook secrets', self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a', $provider_label );
 		self::assertStringContainsString( 'view=signing-secrets', $this->xpath_raw( $xpath, self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@href' ), $provider_label );
@@ -745,7 +641,6 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertSame( '#ran-booster-receiver-setup', $this->xpath_raw( $xpath, self::ROW_BASE . '[3]/div[@class="ran-booster-push-readiness__actions"]/a/@href' ), $provider_label );
 		$this->assert_xpath_text( $xpath, 'Auto Deploy Plugin', self::ROW_BASE . '[4]/div[@class="ran-booster-push-readiness__actions"]//ul[@class="ran-booster-push-readiness__packages"]/li[1]/a', $provider_label );
 
-		// 4. Automated setup Repository select is required and labelled "Repository (required)".
 		$this->assert_xpath_text( $xpath, 'Repository (required)', '//label[@for="ran-booster-receiver-repository"]', $provider_label );
 		$this->assert_xpath_count( $xpath, 1.0, '//select[@id="ran-booster-receiver-repository" and @name="repository" and @required]', $provider_label );
 	}
@@ -757,50 +652,39 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	}
 
 	public function test_push_to_deploy_readiness_rows_cover_ready_hard_failure_unassessed_over_limit_and_none_states(): void {
-		// Ready receiver + zero automatic packages ("None" with no action list).
 		$ready_html  = $this->render_provider_view( array( 'webhook_assistance_readiness' => self::webhook_readiness( 'ready', self::CALLBACK_COM ) ) );
-		$ready_xpath = $this->parse_xpath( $ready_html );
+		$ready_xpath = $this->xpath( $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'Ready for public HTTPS delivery', self::ROW_BASE . '[1]/span[@class="ran-booster-push-readiness__value"]' );
 		$this->assert_xpath_count( $ready_xpath, 1.0, self::ROW_BASE . '[1]/svg[contains(@class,"is-success")]' );
+		$this->assert_xpath_count( $ready_xpath, 1.0, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//header[@class="ran-booster-provider-section__header"][h4[@id="ran-booster-webhook-secrets-heading"]]/following-sibling::div[@class="ran-booster-provider-section__body"]' );
 		self::assertStringNotContainsString( 'public HTTPS address', $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'Add webhook secret', self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a' );
 		self::assertSame( 'webhook', $this->xpath_raw( $ready_xpath, self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@data-modal' ) );
 		$this->assert_xpath_text( $ready_xpath, "None yet. Set a Branch package's Updates to Automatic.", self::ROW_BASE . '[4]/span[@class="ran-booster-push-readiness__value"]' );
 		$this->assert_xpath_count( $ready_xpath, 1.0, self::ROW_BASE . '[4]/svg[contains(@class,"is-not-applicable")]' );
 		$this->assert_xpath_count( $ready_xpath, 0.0, self::ROW_BASE . '[4]//div[@class="ran-booster-push-readiness__actions"]' );
-		// With 0 Branch repositories and no secret, the disclosure still opens as "Not ready", keeps "No Branch repositories" on row 3, and hides "Set up a webhook".
 		self::assertStringContainsString( 'ran-booster-push-readiness-disclosure" open>', $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'No webhook secret yet', '//span[@class="ran-booster-push-readiness-disclosure__summary"]' );
 		$this->assert_xpath_text( $ready_xpath, 'No Branch repositories', self::ROW_BASE . '[3]/span[@class="ran-booster-push-readiness__value"]' );
 		$this->assert_xpath_count( $ready_xpath, 0.0, self::ROW_BASE . '[3]//div[@class="ran-booster-push-readiness__actions"]' );
 
-		// Ready receiver + ready secret + 0 Branch repositories -> neutral closed disclosure.
 		$neutral_html = $this->render_provider_view(
 			array(
-				'webhook_profiles'             => array(
-					self::webhook_profile( 'wh_0123456789abcdef01234567', 'Shared secret', 'provider', '', usage: self::webhook_usage( 0 ), retired: false ),
-				),
+				'webhook_profiles'             => array( self::webhook_profile( 'wh_0123456789abcdef01234567', 'Shared secret', 'provider', '', usage: self::webhook_usage( 0 ), retired: false ) ),
 				'webhook_assistance_readiness' => self::webhook_readiness( 'ready', self::CALLBACK_COM ),
 			)
 		);
 		self::assertStringNotContainsString( 'ran-booster-push-readiness-disclosure" open>', $neutral_html );
 		self::assertStringContainsString( '>No Branch repositories</span>', $neutral_html );
 
-		// Hard failure receiver uses warning icon and places the warning notice inside the manual setup panel when no Automated tabs render.
-		$hard_xpath = $this->parse_xpath(
-			$this->render_provider_view(
-				array( 'webhook_assistance_readiness' => self::webhook_readiness( 'not_ready', self::CALLBACK_COM, array( 'database_unavailable' ) ) )
-			)
+		$hard_xpath = $this->xpath(
+			$this->render_provider_view( array( 'webhook_assistance_readiness' => self::webhook_readiness( 'not_ready', self::CALLBACK_COM, array( 'database_unavailable' ) ) ) )
 		);
 		$this->assert_xpath_count( $hard_xpath, 1.0, self::ROW_BASE . '[1]/svg[contains(@class,"is-warning")]' );
 		$this->assert_xpath_count( $hard_xpath, 1.0, '//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-assistance-site-notice and @data-ran-booster-ui-notice-intent="warning"]' );
 
-		// Provider not capable + over-limit secrets (is-pending + is-error).
-		$edge_profiles = array();
-		for ( $i = 1; $i <= 51; ++$i ) {
-			$edge_profiles[] = self::webhook_profile( 'wh-' . $i, 'Secret ' . $i, 'repository', 'owner/repo-' . $i );
-		}
-		$edge_xpath = $this->parse_xpath(
+		$edge_profiles = array_map( static fn ( int $i ): array => self::webhook_profile( 'wh-' . $i, 'Secret ' . $i, 'repository', 'owner/repo-' . $i ), range( 1, 51 ) );
+		$edge_xpath    = $this->xpath(
 			$this->render_provider_view(
 				array(
 					'webhook_assistance_readiness' => null,
@@ -814,15 +698,6 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$this->assert_xpath_count( $edge_xpath, 1.0, self::ROW_BASE . '[2]/svg[contains(@class,"is-error")]' );
 	}
 
-	public function test_webhook_secrets_card_header_uses_provider_section_header(): void {
-		$xpath = $this->parse_xpath( $this->render_provider_view( array() ) );
-
-		$this->assert_xpath_text( $xpath, 'ran-booster-provider-section__header', '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//header[h4[@id="ran-booster-webhook-secrets-heading"]]/@class' );
-		$this->assert_xpath_count( $xpath, 0.0, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-settings-section__header ")]' );
-		$this->assert_xpath_count( $xpath, 1.0, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//div[contains(concat(" ", normalize-space(@class), " "), " ran-booster-provider-section__body ")]' );
-		$this->assert_xpath_count( $xpath, 0.0, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-settings-section__body ")]' );
-	}
-
 	public function test_push_to_deploy_overview_surfaces_last_rejected_intake_reason_and_utc_time(): void {
 		$storage = array(
 			'exists' => false,
@@ -831,9 +706,10 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		$store   = new WebhookStateStore(
 			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
 				unset( $option, $expected, $was_present );
-				$storage['exists'] = true;
-				$storage['value']  = $replacement;
-
+				$storage = array(
+					'exists' => true,
+					'value'  => $replacement,
+				);
 				return true;
 			},
 			static function () use ( &$storage ): array {
@@ -841,14 +717,11 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			}
 		);
 
-		// Absent when no rejection has been recorded for this provider.
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
 
-		// Recording a rejection for another provider does not bleed onto GitHub.
 		$store->record_rejected( 'bb', 'signature_mismatch', '2026-09-03T10:00:00Z' );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
 
-		// Sequential rejections across throttle windows render distinct titles, guidance, reason codes, and UTC <time>.
 		$rejections = array(
 			array( 'signature_missing', '2026-09-03T10:00:00.654321Z', 'Signature header missing', '2026-09-03T10:00:00Z', '2026-09-03 10:00:00 UTC', array( 'stripping the header' ) ),
 			array( 'signature_mismatch', '2026-09-03T10:02:00Z', 'Signing secret mismatch', '2026-09-03T10:02:00Z', '2026-09-03 10:02:00 UTC', array() ),
@@ -857,20 +730,23 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		foreach ( $rejections as $rejection ) {
 			$store->record_rejected( 'gh', $rejection[0], $rejection[1] );
 			$html = $this->render_provider_view( array(), $store );
-			self::assertStringContainsString( 'data-ran-booster-webhook-last-rejected="' . $rejection[0] . '"', $html );
-			self::assertStringContainsString( 'Last rejected webhook intake: ' . $rejection[2], $html );
-			foreach ( $rejection[5] as $detail ) {
-				self::assertStringContainsString( $detail, $html );
-			}
-			self::assertStringContainsString( '<code>' . $rejection[0] . '</code>', $html );
-			self::assertStringContainsString( '<time datetime="' . $rejection[3] . '">' . $rejection[4] . '</time>', $html );
+			self::assert_contains_all(
+				$html,
+				array_merge(
+					array(
+						'data-ran-booster-webhook-last-rejected="' . $rejection[0] . '"',
+						'Last rejected webhook intake: ' . $rejection[2],
+						'<code>' . $rejection[0] . '</code>',
+						'<time datetime="' . $rejection[3] . '">' . $rejection[4] . '</time>',
+					),
+					$rejection[5]
+				)
+			);
 		}
 
-		// A subsequent verified delivery clears the rejection warning on Push-to-Deploy.
 		$store->record_verified( 'gh', '4001', '2026-09-03T10:04:00Z', 'owner_hook' );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
 
-		// Belt-and-suspenders: a stale stored rejection older than or equal to last_verified_at is suppressed at read time.
 		$storage['value']['@rejected:gh'] = array(
 			'schema_version' => WebhookStateStore::SCHEMA_VERSION,
 			'reason'         => 'signature_mismatch',
@@ -879,21 +755,8 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-last-rejected', $this->render_provider_view( array(), $store ) );
 	}
 
-	private function inventory_presenter(
-		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null
-	): ProviderRepositoryInventoryPresenter {
+	private function inventory_presenter( ?PluginRepository $plugins = null, ?ThemeRepository $themes = null ): ProviderRepositoryInventoryPresenter {
 		return new ProviderRepositoryInventoryPresenter( new ProviderRegistry(), $this->createStub( SecretsFile::class ), $plugins, $themes );
-	}
-
-	private function parse_xpath( string $html ): DOMXPath {
-		$dom      = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		return new DOMXPath( $dom );
 	}
 
 	private function xpath_raw( DOMXPath $xpath, string $expr ): string {
@@ -913,12 +776,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private static function plugin_package_summary(
-		string $identifier,
-		string $display_name,
-		string $settings_url,
-		string $deployment_policy
-	): array {
+	private static function plugin_package_summary( string $identifier, string $display_name, string $settings_url, string $deployment_policy ): array {
 		return array(
 			'type'              => 'plugin',
 			'identifier'        => $identifier,
@@ -936,15 +794,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	 * @param list<array<string, mixed>> $packages
 	 * @return array<string, mixed>
 	 */
-	private static function credential_profile(
-		string $id,
-		string $label,
-		int $usage_total,
-		array $packages,
-		string $stage = 'future',
-		string $badge_label = 'Expires 2027-06-01',
-		string $badge_tone = 'neutral'
-	): array {
+	private static function credential_profile( string $id, string $label, int $usage_total, array $packages, string $stage = 'future', string $badge_label = 'Expires 2027-06-01', string $badge_tone = 'neutral' ): array {
 		return array(
 			'id'            => $id,
 			'label'         => $label,
@@ -969,16 +819,8 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	 * @param array<string, mixed>|null $usage
 	 * @return array<string, mixed>
 	 */
-	private static function webhook_profile(
-		string $id,
-		string $label,
-		string $scope,
-		string $target,
-		?array $usage = null,
-		?string $authority_id = null,
-		?bool $retired = null
-	): array {
-		$profile = array(
+	private static function webhook_profile( string $id, string $label, string $scope, string $target, ?array $usage = null, ?string $authority_id = null, ?bool $retired = null ): array {
+		return array(
 			'id'         => $id,
 			'label'      => $label,
 			'scope'      => $scope,
@@ -986,18 +828,9 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			'configured' => true,
 			'source'     => 'file',
 			'editable'   => true,
-		);
-		if ( null !== $authority_id ) {
-			$profile['authority_id'] = $authority_id;
-		}
-		if ( null !== $retired ) {
-			$profile['retired'] = $retired;
-		}
-		if ( null !== $usage ) {
-			$profile['usage'] = $usage;
-		}
-
-		return $profile;
+		) + ( null !== $authority_id ? array( 'authority_id' => $authority_id ) : array() )
+			+ ( null !== $retired ? array( 'retired' => $retired ) : array() )
+			+ ( null !== $usage ? array( 'usage' => $usage ) : array() );
 	}
 
 	/** @return array<string, mixed> */
@@ -1022,12 +855,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	 * @param list<array<string, mixed>> $repositories
 	 * @return array<string, mixed>
 	 */
-	private static function webhook_readiness(
-		string $status,
-		string $callback_url,
-		array $reason_codes = array(),
-		array $repositories = array()
-	): array {
+	private static function webhook_readiness( string $status, string $callback_url, array $reason_codes = array(), array $repositories = array() ): array {
 		return array(
 			'site'         => array(
 				'status'       => $status,
@@ -1039,26 +867,16 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private static function readiness_repo(
-		string $repository,
-		string $repository_id,
-		string $local_secret_coverage,
-		string $provider_code = 'gh',
-		?bool $verified = null,
-		?string $last_verified_at = null
-	): array {
-		$repo = array(
+	private static function readiness_repo( string $repository, string $repository_id, string $local_secret_coverage, string $provider_code = 'gh', ?bool $verified = null, ?string $last_verified_at = null ): array {
+		return array(
 			'provider_code'         => $provider_code,
 			'repository'            => $repository,
 			'repository_id'         => $repository_id,
 			'local_secret_coverage' => $local_secret_coverage,
-		);
-		if ( null !== $verified ) {
-			$repo['last_verified_at'] = $last_verified_at;
-			$repo['verified']         = $verified;
-		}
-
-		return $repo;
+		) + ( null !== $verified ? array(
+			'last_verified_at' => $last_verified_at,
+			'verified'         => $verified,
+		) : array() );
 	}
 
 	/**
@@ -1079,15 +897,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 	 * @param array<string, mixed> $extra
 	 * @return array<string, mixed>
 	 */
-	private static function repository_entry(
-		string $target,
-		string $repository_id,
-		string $source,
-		array $package_references,
-		int $automatic,
-		int $manual,
-		array $extra = array()
-	): array {
+	private static function repository_entry( string $target, string $repository_id, string $source, array $package_references, int $automatic, int $manual, array $extra = array() ): array {
 		return array_merge(
 			array(
 				'target'              => $target,
@@ -1107,7 +917,7 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 
 	/** @return array<string, mixed> */
 	private function manual_owner_scope_provider(): array {
-		$provider                                      = $this->provider();
+		$provider                                      = $this->readiness_provider();
 		$provider['capabilities']['webhook_lifecycle'] = false;
 		$provider['webhook_scopes'][]                  = array(
 			'code'               => 'owner',
@@ -1117,13 +927,10 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 			'target_placeholder' => 'owner',
 			'description'        => '',
 		);
-
 		return $provider;
 	}
 
-	/**
-	 * @param array<string, mixed> $overrides
-	 */
+	/** @param array<string, mixed> $overrides */
 	private function render_provider_view( array $overrides, ?WebhookStateStore $webhook_state = null ): string {
 		$default_list_state = array(
 			'search'   => '',
@@ -1138,50 +945,34 @@ final class ProviderConnectionsReadinessTest extends TestCase {
 		if ( isset( $overrides['provider_list_state'] ) && is_array( $overrides['provider_list_state'] ) ) {
 			$overrides['provider_list_state'] = array_merge( $default_list_state, $overrides['provider_list_state'] );
 		}
-
-		$data = array_merge(
+		$provider = is_array( $overrides['provider'] ?? null ) ? $overrides['provider'] : $this->readiness_provider();
+		unset( $overrides['provider'] );
+		$input     = array_merge(
 			array(
-				'provider'                     => $this->provider(),
-				'credential_profiles'          => array(),
-				'webhook_profiles'             => array(),
 				'managed_webhook_repositories' => self::provider_repositories( array(), array() ),
 				'provider_repositories'        => self::provider_repositories( array(), array() ),
 				'public_lookup_profile'        => null,
 				'secrets_storage_unavailable'  => false,
 				'webhook_assistance_readiness' => null,
 				'provider_view'                => 'overview',
-				'provider_task'                => 'push-to-deploy',
 				'provider_list_state'          => $default_list_state,
 			),
 			$overrides
 		);
-
-		$data      = array_merge( $data, ( new ProviderRepositoryRowsNormalizer() )->project_page( $data ) );
-		$projected = array_merge(
-			$data,
-			( new ProviderProfileListPresenter( null, $webhook_state ) )->project( $data ),
-			array(
-				'webhook_management'                 => $overrides['webhook_management'] ?? null,
-				'status_summary_renderer'            => new AdminStatusSummaryRenderer(),
-				'provider_management_table_renderer' => new ProviderManagementTableRenderer(),
-				'repository_detail_renderer'         => new RepositoryDetailRenderer(),
-				'repository_table_renderer'          => new RepositoryTableRenderer(),
-			)
-		);
-
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the fixed view projection to its production template.
-		extract( $projected );
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider.php';
-
-		return (string) ob_get_clean();
+		$task      = is_string( $overrides['provider_task'] ?? null ) ? $overrides['provider_task'] : 'push-to-deploy';
+		$view_data = $this->project_provider_view( $provider, $task, $input );
+		$view_data = array_merge( $view_data, ( new ProviderProfileListPresenter( null, $webhook_state ) )->project( $view_data ) );
+		if ( array_key_exists( 'webhook_management', $overrides ) ) {
+			$view_data['webhook_management'] = $overrides['webhook_management'];
+		}
+		return $this->render_view_data( $view_data );
 	}
 
 	/** @return array<string, mixed> */
-	private function provider(): array {
+	private function readiness_provider( string $code = 'gh', string $label = 'GitHub' ): array {
 		return array(
-			'code'             => 'gh',
-			'label'            => 'GitHub',
+			'code'             => $code,
+			'label'            => $label,
 			'owner_label'      => 'Owner',
 			'credential_kinds' => array(
 				array(

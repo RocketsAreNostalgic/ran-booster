@@ -17,14 +17,14 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\CredentialProfileService;
 use RAN\Admin\ProviderProfileAdminController;
-use RAN\Admin\ProviderSettingsPresenter;
-use ReflectionClass;
-use ReflectionMethod;
-
+use RAN\Admin\ProviderProfileListPresenter;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Contracts for no-JS confirmation projections, form controls, and modal error/cancel rendering. */
 final class NoJsConfirmActionTest extends TestCase {
+
+	private const string BASE_ADMIN_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
@@ -35,27 +35,11 @@ final class NoJsConfirmActionTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_unused_credential_confirm_step_renders_heading_cancel_link_and_confirmed_post_form(): void {
-		$_GET = array(
+		$_GET    = array(
 			'ran_booster_confirm' => 'delete-credential',
 			'confirm_id'          => 'cred_unused',
 		);
-
-		$confirm = $this->project_confirm_action(
-			'credentials',
-			array(
-				array(
-					'id'                    => 'cred_unused',
-					'label'                 => 'Deployment token',
-					'editable'              => true,
-					'public_lookup_default' => true,
-					'usage'                 => array(
-						'available' => true,
-						'total'     => 0,
-						'packages'  => array(),
-					),
-				),
-			)
-		);
+		$confirm = $this->project_confirm_action( 'credentials', array( self::credential_row( 'cred_unused', 'Deployment token', true ) ) );
 
 		self::assertNotNull( $confirm );
 		self::assertSame( 'delete-credential', $confirm['kind'] );
@@ -63,56 +47,30 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertTrue( $confirm['can_confirm'] );
 
 		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
-		self::assertSame( 'Delete Deployment token?', trim( (string) $xpath->evaluate( 'string(//h3[@id="ran-booster-confirm-action-heading"])' ) ) );
+		self::assertSame( 'Delete Deployment token?', $this->xpath_text( $xpath, '//h3[@id="ran-booster-confirm-action-heading"]' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//h2)' ), 'Confirmation rendered below views/provider.php uses h3 rather than duplicating page-level h2.' );
-		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
-		self::assertSame( 'delete-access-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
-		self::assertSame(
-			ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'gh', 'cred_unused' ),
-			$xpath->evaluate( 'string(//input[@name="_wpnonce"]/@value)' )
-		);
-		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials', $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@href)' ) );
-		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@class)' ) );
+		self::assertSame( '1', $this->xpath_str( $xpath, '//input[@name="ran_booster[confirmed]"]/@value' ) );
+		self::assertSame( 'delete-access-profile', $this->xpath_str( $xpath, '//input[@name="ran_booster[action]"]/@value' ) );
+		self::assertSame( ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'gh', 'cred_unused' ), $this->xpath_str( $xpath, '//input[@name="_wpnonce"]/@value' ) );
+		self::assertSame( self::BASE_ADMIN_URL . '&view=credentials', $this->xpath_str( $xpath, '//a[@data-ran-booster-confirm-cancel]/@href' ) );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $this->xpath_str( $xpath, '//a[@data-ran-booster-confirm-cancel]/@class' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
-		self::assertSame( 'Delete', trim( (string) $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit])' ) ) );
-		self::assertStringContainsString( 'public repository lookup', $xpath->evaluate( 'string(//section)' ) );
-		self::assertStringContainsString(
-			'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.',
-			$xpath->evaluate( 'string(//section)' )
-		);
+		self::assertSame( 'Delete', $this->xpath_text( $xpath, '//button[@data-ran-booster-confirm-submit]' ) );
+		$section_text = $this->xpath_str( $xpath, '//section' );
+		self::assertStringContainsString( 'public repository lookup', $section_text );
+		self::assertStringContainsString( 'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.', $section_text );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_sole_in_use_credential_offers_default_public_replacement_while_unverifiable_stays_blocked(): void {
-		$_GET = array(
+		$_GET   = array(
 			'ran_booster_confirm' => 'delete-credential',
 			'confirm_id'          => 'cred_in_use',
 		);
-
 		$in_use = $this->project_confirm_action(
 			'credentials',
-			array(
-				array(
-					'id'                    => 'cred_in_use',
-					'label'                 => 'Active key',
-					'editable'              => true,
-					'public_lookup_default' => false,
-					'usage'                 => array(
-						'available' => true,
-						'total'     => 1,
-						'packages'  => array(
-							array(
-								'type'         => 'plugin',
-								'identifier'   => 'acme/plugin.php',
-								'display_name' => 'Acme Plugin',
-								'installed'    => true,
-								'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
-							),
-						),
-					),
-				),
-			)
+			array( self::credential_row( 'cred_in_use', 'Active key', false, 1, array( self::package_row( 'plugin', 'acme/plugin.php', 'Acme Plugin' ) ) ) )
 		);
 
 		self::assertNotNull( $in_use );
@@ -131,97 +89,49 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//div[@aria-labelledby])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[contains(@class, "ran-booster-delete-credential-packages") and @aria-labelledby])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
-		self::assertSame( 'Acme Plugin', trim( (string) $xpath->evaluate( 'string(//a[contains(@class, "ran-booster-delete-credential-package-link")])' ) ) );
+		self::assertSame( 'Acme Plugin', $this->xpath_text( $xpath, '//a[contains(@class, "ran-booster-delete-credential-package-link")]' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 
 		$unverifiable = $this->project_confirm_action(
 			'credentials',
-			array(
-				array(
-					'id'                    => 'cred_in_use',
-					'label'                 => 'Active key',
-					'editable'              => true,
-					'public_lookup_default' => false,
-					'usage'                 => array(
-						'available' => false,
-						'total'     => null,
-						'packages'  => array(),
-					),
-				),
-			)
+			array( self::credential_row( 'cred_in_use', 'Active key', false, null, array(), false ) )
 		);
-
 		self::assertNotNull( $unverifiable );
 		self::assertFalse( $unverifiable['can_confirm'] );
-		$unverifiable_xpath = $this->xpath( $this->render_confirm( $unverifiable, false, true ) );
-		self::assertSame( 1.0, $unverifiable_xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
+		self::assertSame( 1.0, $this->xpath( $this->render_confirm( $unverifiable, false, true ) )->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_in_use_credential_confirm_step_offers_one_replacement_when_another_credential_exists(): void {
-		$_GET = array(
+	public function test_in_use_credential_confirm_step_offers_replacement_error_state_and_public_lookup_transfer(): void {
+		$_GET    = array(
 			'ran_booster_confirm' => 'delete-credential',
 			'confirm_id'          => 'cred_in_use',
 		);
-
+		$backup  = self::credential_row( 'cred_backup', 'Backup key', false, 0, array(), true, true );
 		$confirm = $this->project_confirm_action(
 			'credentials',
 			array(
-				array(
-					'id'                    => 'cred_in_use',
-					'label'                 => 'Active key',
-					'editable'              => true,
-					'configured'            => true,
-					'public_lookup_default' => false,
-					'usage'                 => array(
-						'available' => true,
-						'total'     => 3,
-						'packages'  => array(
-							array(
-								'type'         => 'plugin',
-								'identifier'   => 'acme/plugin.php',
-								'display_name' => 'Acme Plugin',
-								'installed'    => true,
-								'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
-							),
-							array(
-								'type'         => 'theme',
-								'identifier'   => 'acme-theme',
-								'display_name' => 'Acme Theme',
-								'installed'    => true,
-								'edit_url'     => 'admin.php?page=ran-booster-themes&package=acme-theme',
-							),
-							array(
-								'type'       => 'theme',
-								'identifier' => 'missing-theme',
-								'installed'  => false,
-								'edit_url'   => null,
-							),
-						),
+				self::credential_row(
+					'cred_in_use',
+					'Active key',
+					false,
+					3,
+					array(
+						self::package_row( 'plugin', 'acme/plugin.php', 'Acme Plugin' ),
+						self::package_row( 'theme', 'acme-theme', 'Acme Theme' ),
+						self::package_row( 'theme', 'missing-theme', null, false ),
 					),
+					true,
+					true
 				),
-				array(
-					'id'         => 'cred_backup',
-					'label'      => 'Backup key',
-					'editable'   => true,
-					'configured' => true,
-					'usage'      => array(
-						'available' => true,
-						'total'     => 0,
-						'packages'  => array(),
-					),
-				),
+				$backup,
 			)
 		);
 
 		self::assertNotNull( $confirm );
 		self::assertTrue( $confirm['can_confirm'] );
 		self::assertContains( 'This credential is used by 3 managed packages.', $confirm['descriptions'] );
-		$confirm_xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
-		self::assertSame( 'Acme Plugin', trim( (string) $confirm_xpath->evaluate( 'string((//a[contains(@class, "ran-booster-delete-credential-package-link")])[1])' ) ) );
-		self::assertSame( 'Acme Theme', trim( (string) $confirm_xpath->evaluate( 'string((//a[contains(@class, "ran-booster-delete-credential-package-link")])[2])' ) ) );
-		self::assertSame( 'missing-theme (not installed)', trim( (string) $confirm_xpath->evaluate( 'string(//span[contains(@class, "ran-booster-delete-credential-package-link--unavailable")])' ) ) );
 		self::assertSame(
 			array(
 				array(
@@ -239,119 +149,45 @@ final class NoJsConfirmActionTest extends TestCase {
 		$confirm['replacement_error'] = 'Choose a replacement before deleting.';
 		$html                         = $this->render_confirm( $confirm, false, true );
 		$xpath                        = $this->xpath( $html );
+		self::assertSame( 'Acme Plugin', $this->xpath_text( $xpath, '(//a[contains(@class, "ran-booster-delete-credential-package-link")])[1]' ) );
+		self::assertSame( 'Acme Theme', $this->xpath_text( $xpath, '(//a[contains(@class, "ran-booster-delete-credential-package-link")])[2]' ) );
+		self::assertSame( 'missing-theme (not installed)', $this->xpath_text( $xpath, '//span[contains(@class, "ran-booster-delete-credential-package-link--unavailable")]' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//button[@data-ran-booster-confirm-submit][@disabled])' ) );
-		self::assertSame( 'Choose a replacement', trim( (string) $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[1])' ) ) );
-		self::assertSame( CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT, $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[2]/@value)' ) );
-		self::assertSame( 'Default / public repository', trim( (string) $xpath->evaluate( 'string(//select[@name="ran_booster[replacement_id]"]/option[2])' ) ) );
+		self::assertSame( 'Choose a replacement', $this->xpath_text( $xpath, '//select[@name="ran_booster[replacement_id]"]/option[1]' ) );
+		self::assertSame( CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT, $this->xpath_str( $xpath, '//select[@name="ran_booster[replacement_id]"]/option[2]/@value' ) );
+		self::assertSame( 'Default / public repository', $this->xpath_text( $xpath, '//select[@name="ran_booster[replacement_id]"]/option[2]' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_backup"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_in_use"])' ) );
-		self::assertSame( 'true', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-invalid)' ) );
-		self::assertSame( 'ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help', $xpath->evaluate( 'string(//select[@id="ran-booster-confirm-action-replacement"]/@aria-describedby)' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@id="ran-booster-confirm-action-replacement"][@autofocus])' ) );
-		self::assertSame(
-			'Choose a replacement before deleting.',
-			trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-confirm-action-replacement-error"])' ) )
-		);
-		self::assertLessThan(
-			strpos( $html, 'id="ran-booster-confirm-action-replacement-help"' ),
-			strpos( $html, 'id="ran-booster-confirm-action-replacement-error"' )
-		);
-	}
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@id="ran-booster-confirm-action-replacement"][@aria-invalid="true"][@aria-describedby="ran-booster-confirm-action-replacement-error ran-booster-confirm-action-replacement-help"][@autofocus])' ) );
+		self::assertSame( 'Choose a replacement before deleting.', $this->xpath_text( $xpath, '//p[@id="ran-booster-confirm-action-replacement-error"]' ) );
+		self::assertLessThan( strpos( $html, 'id="ran-booster-confirm-action-replacement-help"' ), strpos( $html, 'id="ran-booster-confirm-action-replacement-error"' ) );
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_delete_credential_confirm_step_offers_public_lookup_transfer_when_in_use_with_saved_replacement(): void {
-		$_GET = array(
-			'ran_booster_confirm' => 'delete-credential',
-			'confirm_id'          => 'cred_in_use',
-		);
-
-		$confirm = $this->project_confirm_action(
+		// When also set as public lookup default with a saved replacement, transfer_public_lookup is offered checked.
+		$transfer_confirm = $this->project_confirm_action(
 			'credentials',
 			array(
-				array(
-					'id'                    => 'cred_in_use',
-					'label'                 => 'Active key',
-					'editable'              => true,
-					'configured'            => true,
-					'public_lookup_default' => true,
-					'usage'                 => array(
-						'available' => true,
-						'total'     => 1,
-						'packages'  => array(
-							array(
-								'type'         => 'plugin',
-								'identifier'   => 'acme/plugin.php',
-								'display_name' => 'Acme Plugin',
-								'installed'    => true,
-								'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
-							),
-						),
-					),
-				),
-				array(
-					'id'         => 'cred_backup',
-					'label'      => 'Backup key',
-					'editable'   => true,
-					'configured' => true,
-					'usage'      => array(
-						'available' => true,
-						'total'     => 0,
-						'packages'  => array(),
-					),
-				),
+				self::credential_row( 'cred_in_use', 'Active key', true, 1, array( self::package_row( 'plugin', 'acme/plugin.php', 'Acme Plugin' ) ), true, true ),
+				$backup,
 			)
 		);
-
-		self::assertNotNull( $confirm );
-		self::assertIsArray( $confirm['transfer_public_lookup'] ?? null );
-		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[transfer_public_lookup]"][@type="checkbox"][@value="1"][@checked])' ) );
+		self::assertNotNull( $transfer_confirm );
+		self::assertIsArray( $transfer_confirm['transfer_public_lookup'] ?? null );
+		self::assertSame( 1.0, $this->xpath( $this->render_confirm( $transfer_confirm, false, true ) )->evaluate( 'count(//input[@name="ran_booster[transfer_public_lookup]"][@type="checkbox"][@value="1"][@checked])' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_swap_credential_confirm_step_renders_primary_action_target_select_and_public_lookup_transfer(): void {
-		$_GET = array(
+		$_GET    = array(
 			'ran_booster_confirm' => 'swap-credential',
 			'confirm_id'          => 'cred_old',
 		);
-
-		$rows = array(
-			array(
-				'id'                    => 'cred_old',
-				'label'                 => 'Expired PAT',
-				'editable'              => true,
-				'configured'            => true,
-				'public_lookup_default' => true,
-				'usage'                 => array(
-					'available' => true,
-					'total'     => 2,
-					'packages'  => array(
-						array(
-							'type'         => 'plugin',
-							'identifier'   => 'acme/plugin.php',
-							'display_name' => 'Acme Plugin',
-							'installed'    => true,
-							'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%2Fplugin.php',
-						),
-					),
-				),
-			),
-			array(
-				'id'         => 'cred_new',
-				'label'      => 'Fine-grained PAT',
-				'editable'   => true,
-				'configured' => true,
-				'usage'      => array(
-					'available' => true,
-					'total'     => 0,
-					'packages'  => array(),
-				),
-			),
+		$rows    = array(
+			self::credential_row( 'cred_old', 'Expired PAT', true, 2, array( self::package_row( 'plugin', 'acme/plugin.php', 'Acme Plugin' ) ), true, true ),
+			self::credential_row( 'cred_new', 'Fine-grained PAT', false, 0, array(), true, true ),
 		);
-
 		$confirm = $this->project_confirm_action( 'credentials', $rows );
+
 		self::assertNotNull( $confirm );
 		self::assertSame( 'swap-credential', $confirm['kind'] );
 		self::assertSame( 'Swap consumers for Expired PAT', $confirm['heading'] );
@@ -359,19 +195,17 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertTrue( $confirm['can_confirm'] );
 
 		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
-		self::assertSame( 'swap-access-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
-		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
-		self::assertSame( 'Swap consumers', trim( (string) $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit])' ) ) );
-		self::assertSame( ButtonClasses::primary(), $xpath->evaluate( 'string(//button[@data-ran-booster-confirm-submit]/@class)' ) );
+		self::assertSame( 'swap-access-profile', $this->xpath_str( $xpath, '//input[@name="ran_booster[action]"]/@value' ) );
+		self::assertSame( '1', $this->xpath_str( $xpath, '//input[@name="ran_booster[confirmed]"]/@value' ) );
+		self::assertSame( 'Swap consumers', $this->xpath_text( $xpath, '//button[@data-ran-booster-confirm-submit]' ) );
+		self::assertSame( ButtonClasses::primary(), $this->xpath_str( $xpath, '//button[@data-ran-booster-confirm-submit]/@class' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_new"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="cred_old"])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[transfer_public_lookup]"][@type="checkbox"][@checked])' ) );
 
-		// Swap confirmation is unavailable when only 1 configured credential exists.
 		self::assertNull( $this->project_confirm_action( 'credentials', array( $rows[0] ) ) );
 
-		// Public-lookup-only swap (0 connected packages) omits :default and posts hidden transfer_public_lookup=1.
 		$rows[0]['usage'] = array(
 			'available' => true,
 			'total'     => 0,
@@ -381,9 +215,8 @@ final class NoJsConfirmActionTest extends TestCase {
 		self::assertNotNull( $public_only );
 		$public_xpath = $this->xpath( $this->render_confirm( $public_only, false, true ) );
 		self::assertSame( 0.0, $public_xpath->evaluate( 'count(//select[@name="ran_booster[replacement_id]"]/option[@value="' . CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT . '"])' ) );
-		self::assertSame( '1', $public_xpath->evaluate( 'string(//input[@type="hidden"][@name="ran_booster[transfer_public_lookup]"]/@value)' ) );
+		self::assertSame( '1', $this->xpath_str( $public_xpath, '//input[@type="hidden"][@name="ran_booster[transfer_public_lookup]"]/@value' ) );
 
-		// Unauthorized users never get a swap confirmation step.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
 		self::assertNull( $this->project_confirm_action( 'credentials', $rows ) );
 	}
@@ -391,11 +224,10 @@ final class NoJsConfirmActionTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_webhook_secret_confirm_step_renders_and_unauthorized_or_read_only_requests_are_ignored(): void {
-		$_GET = array(
+		$_GET    = array(
 			'ran_booster_confirm' => 'delete-webhook-secret',
 			'confirm_id'          => 'wh_secret_1',
 		);
-
 		$rows    = array(
 			array(
 				'id'                  => 'wh_secret_1',
@@ -405,16 +237,16 @@ final class NoJsConfirmActionTest extends TestCase {
 			),
 		);
 		$confirm = $this->project_confirm_action( 'signing-secrets', array(), $rows );
+
 		self::assertNotNull( $confirm );
 		self::assertSame( 'Delete Org hook secret?', $confirm['heading'] );
 		self::assertTrue( $confirm['can_confirm'] );
 
 		$xpath = $this->xpath( $this->render_confirm( $confirm, false, true ) );
-		self::assertSame( 'delete-webhook-profile', $xpath->evaluate( 'string(//input[@name="ran_booster[action]"]/@value)' ) );
-		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[confirmed]"]/@value)' ) );
-		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets', $xpath->evaluate( 'string(//a[@data-ran-booster-confirm-cancel]/@href)' ) );
+		self::assertSame( 'delete-webhook-profile', $this->xpath_str( $xpath, '//input[@name="ran_booster[action]"]/@value' ) );
+		self::assertSame( '1', $this->xpath_str( $xpath, '//input[@name="ran_booster[confirmed]"]/@value' ) );
+		self::assertSame( self::BASE_ADMIN_URL . '&view=signing-secrets', $this->xpath_str( $xpath, '//a[@data-ran-booster-confirm-cancel]/@href' ) );
 
-		// File-mods-disabled or missing capability never projects a confirm view.
 		self::assertNull( $this->project_confirm_action( 'signing-secrets', array(), $rows, false, true ) );
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		self::assertNull( $this->project_confirm_action( 'signing-secrets', array(), $rows ) );
@@ -422,126 +254,41 @@ final class NoJsConfirmActionTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_native_credential_field_error_renders_validity_indicator_above_help_with_aria_attributes(): void {
-		$provider                = array(
-			'code'             => 'gh',
-			'label'            => 'GitHub',
-			'credential_kinds' => array(
-				array(
-					'code'               => 'token',
-					'label'              => 'Token',
-					'secret_label'       => 'Token',
-					'secret_placeholder' => '',
-					'fields'             => array(),
-				),
+	public function test_native_credential_field_error_and_modal_cancel_controls_and_delete_description(): void {
+		$error_html  = $this->render_modals(
+			false,
+			array(
+				'open'         => true,
+				'draft'        => true,
+				'label'        => 'Deploy',
+				'field_errors' => array( 'secret' => 'Enter the credential secret.' ),
 			),
-			'webhook_scopes'   => array(),
+			'Enter the credential secret.'
 		);
-		$has_credential_settings = true;
-		$has_webhook_settings    = false;
-		$webhook_profiles        = array();
-		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
-		$credential_form         = array(
-			'open'          => true,
-			'draft'         => true,
-			'id'            => '',
-			'label'         => 'Deploy',
-			'kind'          => 'token',
-			'configuration' => array(),
-			'expires_on'    => '',
-			'provider_max'  => '',
-			'self_destruct' => false,
-			'field_errors'  => array(
-				'secret' => 'Enter the credential secret.',
-			),
-		);
-		$credential_form_error   = 'Enter the credential secret.';
+		$error_xpath = $this->xpath( $error_html );
+		self::assertSame( 1.0, $error_xpath->evaluate( 'count(//input[@id="ran-booster-access-secret"][@aria-invalid="true"][@aria-describedby="ran-booster-access-secret-error ran-booster-access-secret-help"][@autofocus])' ) );
+		self::assertSame( 0.0, $error_xpath->evaluate( 'count(//p[@id="ran-booster-access-secret-error"][@hidden])' ) );
+		self::assertSame( 'Enter the credential secret.', $this->xpath_text( $error_xpath, '//p[@id="ran-booster-access-secret-error"]' ) );
+		self::assertSame( 1.0, $error_xpath->evaluate( 'count(//*[@id="ran-booster-access-profile-error"][@hidden])' ) );
+		self::assertLessThan( strpos( $error_html, 'id="ran-booster-access-secret-help"' ), strpos( $error_html, 'id="ran-booster-access-secret-error"' ) );
 
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
-		$html = (string) ob_get_clean();
-
-		$xpath = $this->xpath( $html );
-		self::assertSame( 'true', $xpath->evaluate( 'string(//input[@id="ran-booster-access-secret"]/@aria-invalid)' ) );
-		self::assertSame( 'ran-booster-access-secret-error ran-booster-access-secret-help', $xpath->evaluate( 'string(//input[@id="ran-booster-access-secret"]/@aria-describedby)' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-access-secret"][@autofocus])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//p[@id="ran-booster-access-secret-error"][@hidden])' ) );
-		self::assertSame( 'Enter the credential secret.', trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-access-secret-error"])' ) ) );
-		// Single field error hides the duplicate top error notice.
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-access-profile-error"][@hidden])' ) );
-		// ValidityIndicator precedes the help text inside the field wrapper.
-		self::assertLessThan(
-			strpos( $html, 'id="ran-booster-access-secret-help"' ),
-			strpos( $html, 'id="ran-booster-access-secret-error"' )
-		);
-	}
-
-	public function test_provider_modal_cancel_controls_use_neutral_outline_button_classes(): void {
-		$provider                = array(
-			'code'             => 'gh',
-			'label'            => 'GitHub',
-			'credential_kinds' => array(
-				array(
-					'code'               => 'token',
-					'label'              => 'Token',
-					'secret_label'       => 'Token',
-					'secret_placeholder' => '',
-					'fields'             => array(),
-				),
-			),
-			'webhook_scopes'   => array(
-				array(
-					'code'               => 'repository',
-					'label'              => 'Repository',
-					'requires_target'    => true,
-					'target_label'       => 'Repository',
-					'target_placeholder' => 'owner/repo',
-					'description'        => '',
-				),
-			),
-		);
-		$has_credential_settings = true;
-		$has_webhook_settings    = true;
-		$webhook_profiles        = array();
-		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
-		$credential_form         = array(
-			'open'          => false,
-			'draft'         => false,
-			'id'            => '',
-			'label'         => '',
-			'kind'          => 'token',
-			'configuration' => array(),
-			'expires_on'    => '',
-			'provider_max'  => '',
-			'self_destruct' => false,
-		);
-
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
-		$html = (string) ob_get_clean();
-
-		$xpath = $this->xpath( $html );
-		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $xpath->evaluate( 'string(//a[@data-credential-cancel]/@class)' ) );
-		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $xpath->evaluate( 'string(//button[@data-delete-credential-cancel]/@class)' ) );
-		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $xpath->evaluate( 'string(//button[@data-webhook-cancel]/@class)' ) );
-		self::assertSame(
-			'ran-booster-delete-access-modal-description',
-			$xpath->evaluate( 'string(//form[@id="ran-booster-delete-access-profile-form"]/@aria-describedby)' )
-		);
+		$cancel_xpath = $this->xpath( $this->render_modals( true ) );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline', false, true ), $this->xpath_str( $cancel_xpath, '//a[@data-credential-cancel]/@class' ) );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $this->xpath_str( $cancel_xpath, '//button[@data-delete-credential-cancel]/@class' ) );
+		self::assertSame( ButtonClasses::for( 'neutral', 'outline' ), $this->xpath_str( $cancel_xpath, '//button[@data-webhook-cancel]/@class' ) );
+		self::assertSame( 'ran-booster-delete-access-modal-description', $this->xpath_str( $cancel_xpath, '//form[@id="ran-booster-delete-access-profile-form"]/@aria-describedby' ) );
 		self::assertStringContainsString(
 			'Deleting removes the credential from Booster’s encrypted store on this site only. Revoke the token at the Git provider to invalidate it everywhere, including copies in backups.',
-			$xpath->evaluate( 'string(//p[@id="ran-booster-delete-access-modal-description"])' )
+			$this->xpath_str( $cancel_xpath, '//p[@id="ran-booster-delete-access-modal-description"]' )
 		);
 	}
 
 	public function test_remove_webhook_no_js_confirm_page_renders_heading_cancel_and_confirmed_post_fields(): void {
-		$return_url     = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-1&repository_view=branch';
+		$return_url     = self::BASE_ADMIN_URL . '&panel=repositories&repository=repo-1&repository_view=branch';
 		$confirm_action = array(
 			'kind'          => 'remove-webhook',
 			'heading'       => 'Remove webhook for RocketsAreNostalgic/example?',
-			'descriptions'  => array(
-				'Remove this webhook from the repository? Booster will delete the webhook on GitHub and remove any signing secret Booster created for it.',
-			),
+			'descriptions'  => array( 'Remove this webhook from the repository? Booster will delete the webhook on GitHub and remove any signing secret Booster created for it.' ),
 			'packages'      => array(),
 			'can_confirm'   => true,
 			'confirm_label' => 'Remove',
@@ -559,38 +306,45 @@ final class NoJsConfirmActionTest extends TestCase {
 			),
 		);
 
-		$html  = $this->render_confirm( $confirm_action, true, false );
-		$xpath = $this->xpath( $html );
-
+		$xpath = $this->xpath( $this->render_confirm( $confirm_action, true, false ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@class="ran-booster-card"]/div[contains(@class,"ran-booster-card__surface")]/div[@class="ran-booster-card__content"]/section[@class="ran-booster-confirm-action"])' ) );
-		self::assertSame(
-			'Remove webhook for RocketsAreNostalgic/example?',
-			trim( (string) $xpath->evaluate( 'string(//h2)' ) )
+		self::assertSame( 'Remove webhook for RocketsAreNostalgic/example?', $this->xpath_text( $xpath, '//h2' ) );
+		self::assertSame( $return_url, $this->xpath_str( $xpath, '//a[normalize-space()="Cancel"]/@href' ) );
+		self::assertSame( 'Remove', $this->xpath_text( $xpath, '//button[@type="submit"]' ) );
+		self::assertSame( '1', $this->xpath_str( $xpath, '//input[@name="ran_booster_confirmed"]/@value' ) );
+		self::assertSame( 'remove', $this->xpath_str( $xpath, '//input[@name="repository_webhook_management_operation"]/@value' ) );
+		self::assertStringContainsString( '_wpnonce=fresh-nonce', $this->xpath_str( $xpath, '//form/@action' ) );
+		self::assertStringNotContainsString( 'Revoke the token at the Git provider', $this->xpath_str( $xpath, '//section' ) );
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $packages
+	 * @return array<string, mixed>
+	 */
+	private static function credential_row( string $id, string $label, bool $public_lookup_default = false, ?int $usage_total = 0, array $packages = array(), bool $usage_available = true, bool $configured = false ): array {
+		$row = array(
+			'id'                    => $id,
+			'label'                 => $label,
+			'editable'              => true,
+			'public_lookup_default' => $public_lookup_default,
+			'usage'                 => array(
+				'available' => $usage_available,
+				'total'     => $usage_total,
+				'packages'  => $packages,
+			),
 		);
-		self::assertSame(
-			$return_url,
-			$xpath->evaluate( 'string(//a[normalize-space()="Cancel"]/@href)' )
+		return $configured ? $row + array( 'configured' => true ) : $row;
+	}
+
+	/** @return array<string, mixed> */
+	private static function package_row( string $type, string $identifier, ?string $display_name, bool $installed = true ): array {
+		$row = array(
+			'type'       => $type,
+			'identifier' => $identifier,
+			'installed'  => $installed,
+			'edit_url'   => $installed ? 'admin.php?page=ran-booster-' . $type . 's&package=' . rawurlencode( $identifier ) : null,
 		);
-		self::assertSame(
-			'Remove',
-			trim( (string) $xpath->evaluate( 'string(//button[@type="submit"])' ) )
-		);
-		self::assertSame(
-			'1',
-			$xpath->evaluate( 'string(//input[@name="ran_booster_confirmed"]/@value)' )
-		);
-		self::assertSame(
-			'remove',
-			$xpath->evaluate( 'string(//input[@name="repository_webhook_management_operation"]/@value)' )
-		);
-		self::assertStringContainsString(
-			'_wpnonce=fresh-nonce',
-			$xpath->evaluate( 'string(//form/@action)' )
-		);
-		self::assertStringNotContainsString(
-			'Revoke the token at the Git provider',
-			$xpath->evaluate( 'string(//section)' )
-		);
+		return null === $display_name ? $row : $row + array( 'display_name' => $display_name );
 	}
 
 	/**
@@ -598,24 +352,67 @@ final class NoJsConfirmActionTest extends TestCase {
 	 * @param list<array<string, mixed>> $webhook_rows
 	 * @return array<string, mixed>|null
 	 */
-	private function project_confirm_action(
-		string $view,
-		array $credential_rows = array(),
-		array $webhook_rows = array(),
-		bool $storage_unavailable = false,
-		bool $file_mods_disabled = false
-	): ?array {
-		return ( new \RAN\Admin\ProviderProfileListPresenter() )->confirm_action(
+	private function project_confirm_action( string $view, array $credential_rows = array(), array $webhook_rows = array(), bool $storage_unavailable = false, bool $file_mods_disabled = false ): ?array {
+		return ( new ProviderProfileListPresenter() )->confirm_action(
 			'gh',
 			'GitHub',
 			$view,
 			$credential_rows,
 			$webhook_rows,
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
+			self::BASE_ADMIN_URL . '&view=credentials',
+			self::BASE_ADMIN_URL . '&view=signing-secrets',
 			$storage_unavailable,
 			$file_mods_disabled
 		);
+	}
+
+	/** @param array<string, mixed> $form_overrides */
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Included view reads local variables.
+	private function render_modals( bool $has_webhook_settings, array $form_overrides = array(), string $credential_form_error = '' ): string {
+		$provider                = array(
+			'code'             => 'gh',
+			'label'            => 'GitHub',
+			'credential_kinds' => array(
+				array(
+					'code'               => 'token',
+					'label'              => 'Token',
+					'secret_label'       => 'Token',
+					'secret_placeholder' => '',
+					'fields'             => array(),
+				),
+			),
+			'webhook_scopes'   => $has_webhook_settings ? array(
+				array(
+					'code'               => 'repository',
+					'label'              => 'Repository',
+					'requires_target'    => true,
+					'target_label'       => 'Repository',
+					'target_placeholder' => 'owner/repo',
+					'description'        => '',
+				),
+			) : array(),
+		);
+		$has_credential_settings = true;
+		$webhook_profiles        = array();
+		$credentials_url         = self::BASE_ADMIN_URL . '&view=credentials';
+		$credential_form         = array_merge(
+			array(
+				'open'          => false,
+				'draft'         => false,
+				'id'            => '',
+				'label'         => '',
+				'kind'          => 'token',
+				'configuration' => array(),
+				'expires_on'    => '',
+				'provider_max'  => '',
+				'self_destruct' => false,
+			),
+			$form_overrides
+		);
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		return (string) ob_get_clean();
 	}
 
 	/** @param array<string, mixed> $confirm_action */
@@ -627,7 +424,6 @@ final class NoJsConfirmActionTest extends TestCase {
 		);
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider/confirm-action.php';
-
 		return (string) ob_get_clean();
 	}
 
@@ -637,7 +433,14 @@ final class NoJsConfirmActionTest extends TestCase {
 		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous );
-
 		return new DOMXPath( $document );
+	}
+
+	private function xpath_str( DOMXPath $xpath, string $expr ): string {
+		return (string) $xpath->evaluate( 'string(' . $expr . ')' );
+	}
+
+	private function xpath_text( DOMXPath $xpath, string $expr ): string {
+		return trim( $this->xpath_str( $xpath, $expr ) );
 	}
 }

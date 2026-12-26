@@ -314,7 +314,15 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 							'usage'                 => array(
 								'available' => true,
 								'total'     => 2,
-								'packages'  => array(),
+								'packages'  => array(
+									array(
+										'type'         => 'plugin',
+										'identifier'   => 'private/plugin.php',
+										'display_name' => 'Private Plugin',
+										'installed'    => true,
+										'edit_url'     => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&plugin=private%2Fplugin.php',
+									),
+								),
 							),
 						)
 					),
@@ -338,8 +346,9 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 			'//tbody/tr[@class="ran-booster-provider-management-table__result"][not(@hidden)]/td[@colspan="6"][@class="ran-booster-provider-management-table__result-cell"]/*[@id="ran-booster-credential-validation-error-profile_one"]',
 			'//tbody/tr[@class="ran-booster-provider-management-table__result"][@hidden]/td/*[@id="ran-booster-credential-validation-error-profile_two"]',
 			'//td[@data-label="Health"]/span[@id="ran-booster-credential-health-profile_one"]',
-			'//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-id="profile_one" and @data-usage-total="2" and @data-public-lookup-default="1"]',
-			'//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-id="profile_two" and @data-usage-total="0" and @data-public-lookup-default="0"]',
+			'//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-id="profile_one" and @data-usage-total="2" and @data-usage-listed="1" and @data-usage-template="ran-booster-delete-credential-usage-0" and @data-public-lookup-default="1"]',
+			'//template[@id="ran-booster-delete-credential-usage-0"]//a[@class="ran-booster-delete-credential-package-link" and normalize-space(.)="Private Plugin"]',
+			'//a[contains(@class,"ran-booster-open-delete-credential-modal") and @data-id="profile_two" and @data-usage-total="0" and @data-usage-listed="0" and @data-public-lookup-default="0"]',
 			'//form[@data-ran-booster-credential-validation and @hx-target="#ran-booster-credential-validation-error-profile_one"]',
 			'//form[@data-ran-booster-credential-validation and @hx-target="#ran-booster-credential-validation-error-profile_two"]',
 		) as $query ) {

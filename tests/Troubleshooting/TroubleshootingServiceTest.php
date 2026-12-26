@@ -1135,6 +1135,7 @@ final class TroubleshootingServiceTest extends TestCase {
 			self::assertCount( 1, $warnings );
 			self::assertSame( ProviderDiagnosticResult::WARNING, $warnings[0]['status'] );
 			self::assertSame( 'RAN_BOOSTER_GH_TOKEN must be a personal access token string or an associative array.', $warnings[0]['message'] );
+			self::assertSame( 'Fix or remove RAN_BOOSTER_GH_TOKEN in wp-config.php, or use a saved credential instead.', $warnings[0]['remediation'] );
 
 			$sweep          = $service->diagnose( null );
 			$sweep_warnings = array_values( array_filter( $sweep['results'], static fn ( array $row ): bool => 'local.credential_constant.invalid' === $row['code'] ) );
@@ -1145,6 +1146,13 @@ final class TroubleshootingServiceTest extends TestCase {
 					'RAN_BOOSTER_GH_TOKEN must be a personal access token string or an associative array.',
 				),
 				array_column( $sweep_warnings, 'message' )
+			);
+			self::assertSame(
+				array(
+					'Fix or remove RAN_BOOSTER_BB_TOKEN in wp-config.php, or use a saved credential instead.',
+					'Fix or remove RAN_BOOSTER_GH_TOKEN in wp-config.php, or use a saved credential instead.',
+				),
+				array_column( $sweep_warnings, 'remediation' )
 			);
 			$this->assert_strings_absent( array( $leaked_token, 'Hostile provider failure' ), $sweep['report'], $sweep_warnings[0]['message'] );
 		} finally {

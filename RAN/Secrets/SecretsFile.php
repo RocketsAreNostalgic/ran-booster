@@ -216,12 +216,39 @@ class SecretsFile {
 	}
 
 	/**
-	 * Return a display-safe validation message when a provider's deployment credential constant is invalid, or null when absent or valid.
+	 * Return a display-safe validation message and validated constant name(s) when a provider's deployment credential constant is invalid, or null when absent or valid.
 	 *
 	 * Never reads encrypted sidecar storage or surfaces raw constant values.
+	 *
+	 * @return array{message: string, constant_names: list<string>}|null
 	 */
-	public function invalid_constant_credential_message( ProviderCode|string $provider ): ?string {
-		return $this->inspect_constant_credential_if_registered( $provider )['error'];
+	public function invalid_constant_credential( ProviderCode|string $provider ): ?array {
+		$inspected = $this->inspect_constant_credential_if_registered( $provider );
+		if ( null === $inspected['error'] ) {
+			return null;
+		}
+
+		return array(
+			'message'        => $inspected['error'],
+			'constant_names' => $inspected['constant_names'],
+		);
+	}
+
+	/**
+	 * Format the translated wp-config.php remediation sentence for an invalid deployment credential constant.
+	 *
+	 * @param list<string> $constant_names Validated RAN_BOOSTER_* constant names.
+	 */
+	public static function invalid_constant_remediation( array $constant_names ): string {
+		if ( array() === $constant_names ) {
+			return __( 'Fix or remove the provider credential constant in wp-config.php, or use a saved credential instead.', 'ran-booster' );
+		}
+
+		return sprintf(
+			/* translators: %s: comma-separated PHP constant name(s) defined in wp-config.php. */
+			__( 'Fix or remove %s in wp-config.php, or use a saved credential instead.', 'ran-booster' ),
+			implode( ', ', $constant_names )
+		);
 	}
 
 	/**
@@ -301,13 +328,14 @@ class SecretsFile {
 			: $this->documents->constant_credential( $this->documents->provider_value( $provider ), $policy );
 	}
 
-	/** @return array{credential: ConstantCredential|null, error: string|null} */
+	/** @return array{credential: ConstantCredential|null, error: string|null, constant_names: list<string>} */
 	private function inspect_constant_credential_if_registered( ProviderCode|string $provider ): array {
 		$policy = $this->registered_credential_policy( $provider );
 		if ( null === $policy ) {
 			return array(
-				'credential' => null,
-				'error'      => null,
+				'credential'     => null,
+				'error'          => null,
+				'constant_names' => array(),
 			);
 		}
 
@@ -324,11 +352,29 @@ class SecretsFile {
 
 	/** Report whether a usable credential is available for the requested ID (or deployment constant when null), failing closed on invalid constants. */
 	public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
-		try {
-			return null !== $this->credential_material( $provider, $id );
-		} catch ( InvalidCredentialInput ) {
-			return false;
+		$normalized_id = null !== $id ? trim( $id ) : '';
+		if ( '' === $normalized_id || self::CONSTANT_PROFILE === $normalized_id ) {
+			if ( ! $this->availability->is_available() ) {
+				if ( self::CONSTANT_PROFILE === $normalized_id ) {
+					return null !== $this->documents->inspect_constant_credential( $this->documents->provider_value( $provider ), $this->provider_policies->credential_policy( $provider ) )['credential'];
+				}
+				$policy = $this->registered_credential_policy( $provider );
+				if ( null !== $policy ) {
+					$inspected = $this->documents->inspect_constant_credential( $this->documents->provider_value( $provider ), $policy );
+					if ( null !== $inspected['credential'] ) {
+						return true;
+					}
+					if ( null !== $inspected['error'] ) {
+						return false;
+					}
+				}
+				$this->store->assert_available();
+			}
+
+			return null !== $this->documents->inspect_constant_credential( $this->documents->provider_value( $provider ), $this->provider_policies->credential_policy( $provider ) )['credential'];
 		}
+
+		return null !== $this->credential_material( $provider, $id );
 	}
 
 	/**

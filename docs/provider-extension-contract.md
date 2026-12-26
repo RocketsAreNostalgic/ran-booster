@@ -1081,6 +1081,21 @@ follow one canonical cross-provider constant convention:
   read-only credential validation with zero sidecar writes, while the
   storage-unavailable notice stays visible and encrypted-storage write actions
   (`Add`, `Edit`, `Delete`) remain gated.
+- **Invalid constants (fail closed on use, non-fatal in UI):** When a declared
+  constant is defined with an invalid value or shape,
+  `ProviderCredentialPolicy::credential_from_constants()` should throw
+  `InvalidCredentialInput` with a secret-safe display sentence. Core omits the
+  invalid constant from profile projections (`credential_profiles()`,
+  `constant_credential_profile()`, expiry reminders, pickers, and saved-profile
+  management) so `wp-admin` and saved credentials remain operational, while
+  direct constant use (`credential_material()` / `has_available_credential()`)
+  still fails closed without falling back to another credential. Core screens
+  the `InvalidCredentialInput` message through `FailureText::display()` and
+  displays it alongside `wp-config.php` remediation naming the declared
+  constant(s) on the provider screen and in Troubleshooting, so constant error
+  sentences should make sense outside the credential form. Any other exception
+  (or a message rejected by `FailureText::display()`) collapses to Core's fixed
+  generic constant-validation sentence.
 - **Diagnostics privacy:** Core's Troubleshooting installation facts report
   registered providers' declared credential constant names with boolean
   presence only (`Configured; value withheld` or `Undefined`), never reading or

@@ -327,8 +327,9 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated fixture directory.
 		self::assertTrue( mkdir( $directory, 0700 ) );
 
-		$expected_message = 'Deployment token constant must use an associative array with kind, owner, and token.';
+		$expected_message = "Enter the user or organisation selected as the token's resource owner, not an email address.";
 		$false_message    = 'Deployment token constant must be a personal access token string or an associative array.';
+		$remediation      = 'Fix or remove RAN_BOOSTER_FIXTURE_TOKEN in wp-config.php, or use a saved credential instead.';
 		$credential_kinds = array( new CredentialKindMetadata( 'classic', 'Classic PAT', 'Token', '', array(), 'Classic' ) );
 		$policy           = new StandardCredentialPolicy(
 			ProviderCode::parse( 'fixture' ),
@@ -429,7 +430,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				$reminders
 			);
 			$built     = $presenter->build( 'fixture' );
-			self::assertSame( $expected_message, $built['provider']['invalid_constant_notice'] ?? null );
+			self::assertSame( $expected_message . ' ' . $remediation, $built['provider']['invalid_constant_notice'] ?? null );
 			self::assertSame( array( $saved_id ), array_column( $built['credential_profiles'], 'id' ) );
 
 			$package_form = $presenter->build_package_form( 'fixture' );
@@ -470,8 +471,8 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 			$html = $render_view( $built, $presenter );
 			self::assertStringContainsString( 'data-ran-booster-invalid-constant-notice', $html );
-			self::assertStringContainsString( 'Deployment credential constant ignored', $html );
-			self::assertStringContainsString( $expected_message, $html );
+			self::assertStringContainsString( 'Credential in wp-config.php cannot be used', $html );
+			self::assertStringContainsString( esc_html( $expected_message . ' ' . $remediation ), $html );
 			self::assertStringContainsString( 'Saved classic token', $html );
 			self::assertStringNotContainsString( $fg_token, $html );
 
@@ -490,10 +491,10 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 			);
 			$unavailable_built     = $unavailable_presenter->build( 'fixture' );
 			self::assertTrue( $unavailable_built['secrets_storage_unavailable'] );
-			self::assertSame( $false_message, $unavailable_built['provider']['invalid_constant_notice'] ?? null );
+			self::assertSame( $false_message . ' ' . $remediation, $unavailable_built['provider']['invalid_constant_notice'] ?? null );
 			$unavailable_html = $render_view( $unavailable_built, $unavailable_presenter );
 			self::assertStringContainsString( 'data-ran-booster-invalid-constant-notice', $unavailable_html );
-			self::assertStringContainsString( $false_message, $unavailable_html );
+			self::assertStringContainsString( $false_message . ' ' . $remediation, $unavailable_html );
 		} finally {
 			InMemorySiteKeyStore::reset( $path );
 			foreach ( array( $path, $path . '.lock' ) as $file ) {

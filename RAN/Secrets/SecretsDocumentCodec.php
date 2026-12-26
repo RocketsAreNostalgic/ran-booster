@@ -31,8 +31,6 @@ use RuntimeException;
  */
 final class SecretsDocumentCodec {
 
-	private const INVALID_CONSTANT_MESSAGE = 'Provider credential constants could not be validated.';
-
 	/** @param array<string, mixed>|null $constants */
 	public function __construct(
 		#[\SensitiveParameter] private readonly ?array $constants,
@@ -204,7 +202,7 @@ final class SecretsDocumentCodec {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Rebuild the closed failure so provider arguments never cross this boundary; InvalidCredentialInput screens the message through FailureText::display().
 			throw new InvalidCredentialInput( $failure->reason, $failure->getMessage() );
 		} catch ( \Throwable ) {
-			throw new RuntimeException( self::INVALID_CONSTANT_MESSAGE );
+			throw new RuntimeException( 'Provider credential constants could not be validated.' );
 		}
 		if ( null === $record ) {
 			return null;
@@ -225,31 +223,55 @@ final class SecretsDocumentCodec {
 	}
 
 	/**
-	 * Inspect the provider's constant credential without throwing on invalid configuration, returning a FailureText-screened error when rejected.
+	 * Inspect the provider's constant credential without throwing on invalid configuration, returning a FailureText-screened error and validated constant names when rejected.
 	 *
-	 * @return array{credential: ConstantCredential|null, error: string|null}
+	 * @return array{credential: ConstantCredential|null, error: string|null, constant_names: list<string>}
 	 */
 	public function inspect_constant_credential( string $provider, ProviderCredentialPolicy $policy ): array {
+		$constant_names = $this->valid_constant_names( $policy );
 		try {
 			return array(
-				'credential' => $this->constant_credential( $provider, $policy ),
-				'error'      => null,
+				'credential'     => $this->constant_credential( $provider, $policy ),
+				'error'          => null,
+				'constant_names' => $constant_names,
 			);
 		} catch ( InvalidCredentialInput $failure ) {
 			$message = $failure->getMessage();
 
 			return array(
-				'credential' => null,
-				'error'      => FailureText::display( $message, 512 ) === $message
+				'credential'     => null,
+				'error'          => FailureText::display( $message, 512 ) === $message
 					? $message
-					: self::INVALID_CONSTANT_MESSAGE,
+					: 'Provider credential constants could not be validated.',
+				'constant_names' => $constant_names,
 			);
 		} catch ( \Throwable ) {
 			return array(
-				'credential' => null,
-				'error'      => self::INVALID_CONSTANT_MESSAGE,
+				'credential'     => null,
+				'error'          => 'Provider credential constants could not be validated.',
+				'constant_names' => $constant_names,
 			);
 		}
+	}
+
+	/** @return list<string> */
+	private function valid_constant_names( ProviderCredentialPolicy $policy ): array {
+		try {
+			$declared = $policy->get_constant_names();
+		} catch ( \Throwable ) {
+			return array();
+		}
+		$names = array();
+		foreach ( $declared as $name ) {
+			if ( is_string( $name ) && 1 === preg_match( '/\ARAN_BOOSTER_[A-Z0-9_]{1,64}\z/D', $name ) ) {
+				$names[ $name ] = true;
+				if ( count( $names ) >= 8 ) {
+					break;
+				}
+			}
+		}
+
+		return array_keys( $names );
 	}
 
 	/**

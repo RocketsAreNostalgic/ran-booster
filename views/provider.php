@@ -279,7 +279,7 @@ if ( 'overview' !== $provider_view ) {
 			'warning',
 			$provider_invalid_constant_notice,
 			array(
-				'title'      => __( 'Deployment credential constant ignored', 'ran-booster' ),
+				'title'      => __( 'Credential in wp-config.php cannot be used', 'ran-booster' ),
 				'classes'    => array( 'ran-booster-provider__notice' ),
 				'attributes' => array( 'data-ran-booster-invalid-constant-notice' => true ),
 			)

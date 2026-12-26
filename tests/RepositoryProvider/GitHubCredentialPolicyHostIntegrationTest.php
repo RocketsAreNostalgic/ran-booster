@@ -330,8 +330,15 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 			self::assertSame( $profiles, $secrets->credential_profiles_including_temporary( 'gh' ) );
 			self::assertNull( $secrets->constant_credential_profile( 'gh' ) );
 			self::assertNull( $secrets->credential_material_tag( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			self::assertSame( $expected_message, $secrets->invalid_constant_credential_message( 'gh' ) );
-			self::assertStringNotContainsString( 'github_pat_', (string) $secrets->invalid_constant_credential_message( 'gh' ) );
+			$invalid = $secrets->invalid_constant_credential( 'gh' );
+			self::assertSame(
+				array(
+					'message'        => $expected_message,
+					'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
+				),
+				$invalid
+			);
+			self::assertStringNotContainsString( 'github_pat_', $invalid['message'] );
 
 			// Saved credentials stay usable while direct constant resolution fails closed.
 			self::assertTrue( $secrets->has_available_credential( 'gh', $saved_id ) );
@@ -364,7 +371,13 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 			);
 			self::assertSame( array(), $unavailable->credential_profiles( 'gh' ) );
 			self::assertNull( $unavailable->constant_credential_profile( 'gh' ) );
-			self::assertSame( $expected_message, $unavailable->invalid_constant_credential_message( 'gh' ) );
+			self::assertSame(
+				array(
+					'message'        => $expected_message,
+					'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
+				),
+				$unavailable->invalid_constant_credential( 'gh' )
+			);
 			self::assertFalse( $unavailable->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
 			self::assertFalse( $unavailable->has_available_credential( 'gh', null ) );
 			foreach ( array( SecretsFile::CONSTANT_PROFILE, null ) as $target_id ) {
@@ -443,9 +456,15 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 			null
 		);
 		$input_secrets = SecretsFileTestFactory::create( null, array( 'RAN_BOOSTER_GH_TOKEN' => $leaked_input_token ), $input_catalog );
-		$input_error   = $input_secrets->invalid_constant_credential_message( 'gh' );
-		self::assertSame( 'The credential settings were not accepted. Check them and try again.', $input_error );
-		self::assertStringNotContainsString( $leaked_input_token, (string) $input_error );
+		$input_error   = $input_secrets->invalid_constant_credential( 'gh' );
+		self::assertSame(
+			array(
+				'message'        => 'The credential settings were not accepted. Check them and try again.',
+				'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
+			),
+			$input_error
+		);
+		self::assertStringNotContainsString( $leaked_input_token, $input_error['message'] );
 
 		// 2. Arbitrary RuntimeException message never crosses the boundary in projection or direct execution.
 		$runtime_catalog = new ProviderSecretPolicyCatalog();
@@ -462,10 +481,18 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 		$runtime_secrets = SecretsFileTestFactory::create( null, array( 'RAN_BOOSTER_GH_TOKEN' => $leaked_runtime_token ), $runtime_catalog );
 		self::assertSame( array(), $runtime_secrets->credential_profiles( 'gh' ) );
 		self::assertNull( $runtime_secrets->constant_credential_profile( 'gh' ) );
-		$runtime_error = $runtime_secrets->invalid_constant_credential_message( 'gh' );
-		self::assertSame( 'Provider credential constants could not be validated.', $runtime_error );
-		self::assertStringNotContainsString( $leaked_runtime_token, (string) $runtime_error );
-		self::assertStringNotContainsString( 'Internal provider crash', (string) $runtime_error );
+		self::assertFalse( $runtime_secrets->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+		self::assertFalse( $runtime_secrets->has_available_credential( 'gh', null ) );
+		$runtime_error = $runtime_secrets->invalid_constant_credential( 'gh' );
+		self::assertSame(
+			array(
+				'message'        => 'Provider credential constants could not be validated.',
+				'constant_names' => array( 'RAN_BOOSTER_GH_TOKEN' ),
+			),
+			$runtime_error
+		);
+		self::assertStringNotContainsString( $leaked_runtime_token, $runtime_error['message'] );
+		self::assertStringNotContainsString( 'Internal provider crash', $runtime_error['message'] );
 
 		try {
 			$runtime_secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );

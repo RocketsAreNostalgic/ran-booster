@@ -833,17 +833,17 @@ final class TroubleshootingService {
 	}
 
 	private function invalid_constant_credential_result( ProviderCode $provider ): ?ProviderDiagnosticResult {
-		$message = $this->secrets?->invalid_constant_credential_message( $provider );
-		if ( null === $message ) {
+		$invalid = $this->secrets?->invalid_constant_credential( $provider );
+		if ( null === $invalid ) {
 			return null;
 		}
 		$fallback_remediation = 'Fix or remove the provider credential constant in wp-config.php, or use a saved credential instead.';
-		$remediation          = __( 'Fix or remove the provider credential constant in wp-config.php, or use a saved credential instead.', 'ran-booster' );
+		$remediation          = SecretsFile::invalid_constant_remediation( $invalid['constant_names'] );
 
 		return new ProviderDiagnosticResult(
 			ProviderDiagnosticResult::WARNING,
 			'local.credential_constant.invalid',
-			FailureText::display( $message, 512 ) === $message ? $message : 'Provider credential constants could not be validated.',
+			$invalid['message'],
 			FailureText::display( $remediation, 512 ) === $remediation ? $remediation : $fallback_remediation
 		);
 	}

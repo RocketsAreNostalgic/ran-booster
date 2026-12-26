@@ -1260,8 +1260,8 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			array( 'failed', 'operation_failed', 'release_list_failed', 'http_timeout', 'failed', 'operation_failed', 'http_timeout', 'Request timed out', 0, 'is-warning' ),
 			array( 'failed', 'rate_limited', 'rate_limited', 'rate_limited_secondary', 'failed', 'rate_limited', 'rate_limited_secondary', 'Secondary rate limit', 0, 'is-warning' ),
 			array( 'failed', 'operation_failed', 'release_list_failed', 'rate_limited', 'failed', 'rate_limited', 'rate_limited', 'Rate limited', 0, 'is-warning' ),
-			array( 'failed', 'search_exhausted', 'search_exhausted', 'search_exhausted', 'failed', 'search_exhausted', 'search_exhausted', 'Bounded release search limit reached', 2, 'is-warning' ),
-			array( 'skipped', 'not_modified', null, 'not_modified', 'succeeded', 'not_modified', null, null, null, null ),
+			array( 'failed', 'search_exhausted', 'search_exhausted', 'search_exhausted', 'failed', 'search_exhausted', 'search_exhausted', 'Release search limit reached', 2, 'is-warning' ),
+			array( 'skipped', 'not_modified', null, 'not_modified', 'skipped', 'not_modified', null, null, 0, 'is-pending' ),
 			array( 'failed', 'operation_failed', 'release_list_failed', 'unclosed_' . $secret, 'failed', 'operation_failed', null, null, 0, 'is-warning' ),
 		);
 
@@ -1316,14 +1316,79 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				),
 				DeploymentPolicy::MANUAL
 			);
-			if ( null === $gate_idx ) {
-				self::assertTrue( $readiness['is_ready'] );
-				self::assertSame( 1700000000, $readiness['checked_at'] );
-			} else {
-				self::assertFalse( $readiness['is_ready'] );
-				self::assertSame( $gate_state, $readiness['gates'][ $gate_idx ]['state'] );
-			}
+			self::assertFalse( $readiness['is_ready'] );
+			self::assertSame( $gate_state, $readiness['gates'][ $gate_idx ]['state'] );
 		}
+
+		// Conditional 304 not_modified preserves prior no_candidates (including across intervening failures and repeated 304s)
+		// and only establishes Ready when a prior established check found releases.
+		$record             = static function ( string $id, string $in_status, string $in_reason, ?string $fault_reason = null ) use ( $registrar, $start ): void {
+			$registrar->activity_check_started( $start( $id ) );
+			$registrar->activity_check_completed(
+				array(
+					'check_id'                  => $id,
+					'status'                    => $in_status,
+					'reason'                    => $in_reason,
+					'relationship'              => null,
+					'installed_version'         => '1.0.0',
+					'candidate_version'         => null,
+					'offered_version'           => null,
+					'candidate_validation_code' => null,
+					'rejections'                => array(),
+					'fault'                     => null === $fault_reason ? null : array(
+						'code'   => $in_reason,
+						'reason' => $fault_reason,
+						'detail' => null,
+					),
+				)
+			);
+		};
+		$readiness_for_last = static fn (): array => \RAN\Admin\PackageStatusProjection::release_readiness(
+			'package_page',
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$registrar->last_check( 'plugin', self::NATIVE_PLUGIN ),
+			DeploymentPolicy::MANUAL
+		);
+
+		$record( str_repeat( '1', 32 ), 'succeeded', 'no_candidates' );
+		$record( str_repeat( '2', 32 ), 'failed', 'operation_failed', 'http_timeout' );
+		$record( str_repeat( '3', 32 ), 'skipped', 'not_modified', 'not_modified' );
+		$after_first_304 = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $after_first_304 );
+		self::assertSame( 'succeeded', $after_first_304['status'] );
+		self::assertSame( 'no_candidates', $after_first_304['reason'] );
+		$no_candidates_readiness = $readiness_for_last();
+		self::assertFalse( $no_candidates_readiness['is_ready'] );
+		self::assertSame( 'is-error', $no_candidates_readiness['gates'][2]['state'] );
+
+		// A second consecutive 304 keeps no_candidates in place.
+		$record( str_repeat( '4', 32 ), 'skipped', 'not_modified', 'not_modified' );
+		$after_second_304 = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $after_second_304 );
+		self::assertSame( 'no_candidates', $after_second_304['reason'] );
+		self::assertFalse( $readiness_for_last()['is_ready'] );
+
+		// Once an established check finds releases (no_newer_candidate or update_available), a later 304 restores Ready.
+		$record( str_repeat( '5', 32 ), 'succeeded', 'no_newer_candidate' );
+		$record( str_repeat( '6', 32 ), 'failed', 'operation_failed', 'http_timeout' );
+		$record( str_repeat( '7', 32 ), 'skipped', 'not_modified', 'not_modified' );
+		$after_ready_304 = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $after_ready_304 );
+		self::assertSame( 'succeeded', $after_ready_304['status'] );
+		self::assertSame( 'not_modified', $after_ready_304['reason'] );
+		$ready_304_readiness = $readiness_for_last();
+		self::assertTrue( $ready_304_readiness['is_ready'] );
+		self::assertIsInt( $ready_304_readiness['checked_at'] );
+
+		$record( str_repeat( '8', 32 ), 'succeeded', 'update_available' );
+		$record( str_repeat( 'a', 32 ), 'skipped', 'not_modified', 'not_modified' );
+		$after_offer_304 = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+		self::assertIsArray( $after_offer_304 );
+		self::assertSame( 'succeeded', $after_offer_304['status'] );
+		self::assertSame( 'not_modified', $after_offer_304['reason'] );
+		self::assertTrue( $readiness_for_last()['is_ready'] );
 
 		// Protocol 16 archive_root_mismatch rejection maps to package_archive_root_invalid.
 		$root_id = str_repeat( '9', 32 );

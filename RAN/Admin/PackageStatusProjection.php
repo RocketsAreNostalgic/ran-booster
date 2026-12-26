@@ -2091,7 +2091,7 @@ final class PackageStatusProjection {
 		$check_code         = is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_off ) : '';
 		$check_status       = is_array( $last_check ) ? $last_check['status'] : '';
 		$check_reason       = is_array( $last_check ) ? $last_check['reason'] : '';
-		$check_not_modified = 'not_modified' === $check_reason && in_array( $check_status, array( 'succeeded', 'skipped' ), true );
+		$check_not_modified = 'not_modified' === $check_reason && 'succeeded' === $check_status;
 		$check_no_result    = ! $check_not_modified && in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true );
 		$checked_at         = is_array( $last_check ) && ! $check_no_result && is_int( $last_check['checked_at'] ?? null ) && $last_check['checked_at'] > 0
 			? $last_check['checked_at']
@@ -2720,7 +2720,7 @@ final class PackageStatusProjection {
 			$failures['published_releases'] = $make(
 				$search_exhausted ? 'is-warning' : 'is-error',
 				$search_exhausted
-					? __( 'No eligible published release was found within the bounded release check limit.', 'ran-booster' )
+					? __( 'Booster reached its search limit before finding an eligible release for this track.', 'ran-booster' )
 					: __( 'No eligible published releases were found for this track.', 'ran-booster' )
 			);
 

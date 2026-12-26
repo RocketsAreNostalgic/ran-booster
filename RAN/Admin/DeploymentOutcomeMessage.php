@@ -195,8 +195,8 @@ final class DeploymentOutcomeMessage {
 			'discovery_not_admitted', 'runtime_not_ready', 'runtime_unavailable', 'invalid_configuration', 'unsupported_provider' => __( 'Release discovery could not start.', 'ran-booster' ),
 			'release_list_failed', 'release_unavailable' => __( 'The available releases could not be retrieved.', 'ran-booster' ),
 			'repository_access_unavailable' => __( 'The Git provider could not access this repository. Check that the repository exists and the saved credential has access.', 'ran-booster' ),
-			'search_exhausted' => __( 'No matching release was found within the bounded release check limit.', 'ran-booster' ),
-			'operation_failed' => __( 'The release check could not complete because of a Git provider or network error. Try again later.', 'ran-booster' ),
+			'search_exhausted' => __( 'Booster reached its search limit before finding a matching release.', 'ran-booster' ),
+			'operation_failed' => __( 'Booster could not finish the release check. Review the failure cause if shown, or try again later.', 'ran-booster' ),
 			'cleanup_failed' => __( 'Temporary release files could not be cleaned up after the check. Check temporary-file permissions and try again.', 'ran-booster' ),
 			'candidate_list_invalid' => __( 'The available release list could not be validated.', 'ran-booster' ),
 			'rate_limited' => __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' ),
@@ -329,7 +329,7 @@ final class DeploymentOutcomeMessage {
 						'http_401' => __( 'Authentication rejected (HTTP 401)', 'ran-booster' ), 'http_403' => __( 'Access denied (HTTP 403)', 'ran-booster' ), 'http_404' => __( 'Repository or release not found (HTTP 404)', 'ran-booster' ), 'http_422' => __( 'Provider rejected request (HTTP 422)', 'ran-booster' ), 'http_5xx' => __( 'Git provider server error (HTTP 5xx)', 'ran-booster' ),
 						'rate_limited' => __( 'Rate limited', 'ran-booster' ), 'rate_limited_secondary' => __( 'Secondary rate limit', 'ran-booster' ), 'plan_feature_unavailable' => __( 'Provider plan feature unavailable', 'ran-booster' ), 'repository_identity_changed' => __( 'Repository identity changed', 'ran-booster' ),
 						'response_invalid' => __( 'Unexpected provider response', 'ran-booster' ), 'response_too_large' => __( 'Provider response exceeded size limit', 'ran-booster' ), 'credential_resolver_failed' => __( 'Saved credential could not be read', 'ran-booster' ), 'credential_format_invalid' => __( 'Saved credential format is invalid', 'ran-booster' ),
-						'runtime_unavailable' => __( 'Updater runtime unavailable', 'ran-booster' ), 'operation_failed' => __( 'Release check operation failed', 'ran-booster' ), 'search_exhausted' => __( 'Bounded release search limit reached', 'ran-booster' ), 'temp_unwritable' => __( 'Temporary directory is not writable', 'ran-booster' ),
+						'runtime_unavailable' => __( 'Updater runtime unavailable', 'ran-booster' ), 'operation_failed' => __( 'Release check operation failed', 'ran-booster' ), 'search_exhausted' => __( 'Release search limit reached', 'ran-booster' ), 'temp_unwritable' => __( 'Temporary directory is not writable', 'ran-booster' ),
 						default => (string) $value,
 					} );
 			}

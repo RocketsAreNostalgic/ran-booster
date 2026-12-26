@@ -851,11 +851,11 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			DeploymentOutcomeMessage::for_activity( 'failed', 'repository_access_unavailable' )
 		);
 		self::assertSame(
-			'No matching release was found within the bounded release check limit.',
+			'Booster reached its search limit before finding a matching release.',
 			DeploymentOutcomeMessage::for_activity( 'failed', 'search_exhausted' )
 		);
 		self::assertSame(
-			'The release check could not complete because of a Git provider or network error. Try again later.',
+			'Booster could not finish the release check. Review the failure cause if shown, or try again later.',
 			DeploymentOutcomeMessage::for_activity( 'failed', 'operation_failed' )
 		);
 		self::assertSame(

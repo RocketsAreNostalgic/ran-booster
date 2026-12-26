@@ -130,6 +130,9 @@ final class ManagedReleaseTargetRegistrar {
 	/** @var array<string, int> */
 	private array $activity_checks = array();
 
+	/** @var array<string, array{type: string, identity: string, token: string, context: string}> Captured Activity context by observed check id. */
+	private array $check_contexts = array();
+
 	/** @var array<string, string> Target key by observed check id. */
 	private array $check_targets = array();
 
@@ -1359,6 +1362,12 @@ final class ManagedReleaseTargetRegistrar {
 		$id      = $this->activity->begin( (string) $package->get_provider_code(), new \RAN\Activity\ActivityRequest( 'release.check', $package->get_repository()->reference, $type, $identifier ), $capture );
 		if ( null !== $id ) {
 			$this->activity_checks[ $event['check_id'] ] = $id;
+			$this->check_contexts[ $event['check_id'] ]  = array(
+				'type'     => $type,
+				'identity' => $capture['subject_identity'],
+				'token'    => (string) $capture['adoption_token'],
+				'context'  => $capture['context'],
+			);
 		}
 	}
 
@@ -1412,7 +1421,17 @@ final class ManagedReleaseTargetRegistrar {
 			'no_newer_candidate' === $event['reason'] && 'candidate_not_newer' === $event['candidate_validation_code'] => 'candidate_not_newer',
 			default => $event['reason'],
 		};
-		$recorded_status              = 'not_modified' === $reason ? 'succeeded' : $event['status'];
+		$recorded_status = $event['status'];
+		if ( 'not_modified' === $reason ) {
+			$prior_reason = $this->prior_established_check_reason( $event['check_id'] );
+			if ( 'no_candidates' === $prior_reason ) {
+				$reason          = 'no_candidates';
+				$recorded_status = 'succeeded';
+			} elseif ( in_array( $prior_reason, array( 'update_available', 'newer_release_observed', 'no_newer_candidate', 'candidate_not_newer', 'not_modified' ), true ) ) {
+				$recorded_status = 'succeeded';
+			}
+		}
+		unset( $this->check_contexts[ $event['check_id'] ] );
 		$this->check_outcomes[ $key ] = array(
 			'status' => $recorded_status,
 			'reason' => $reason,
@@ -1433,6 +1452,21 @@ final class ManagedReleaseTargetRegistrar {
 		}
 		\RAN\Activity\ActivityStore::defer_update_checks();
 		$this->activity->complete( $id, $recorded_status, $reason, facts: $facts, effect: 'succeeded' === $recorded_status ? 'established' : 'none' );
+	}
+
+	/** Read the newest established release-check reason for this check's captured context so 304 responses preserve prior no_candidates or fail closed without history. */
+	private function prior_established_check_reason( string $check_id ): ?string {
+		$context = $this->check_contexts[ $check_id ] ?? null;
+		if ( null === $this->activity || null === $context || '' === $context['token'] ) {
+			return null;
+		}
+		$summary = $this->activity->summary( $context['type'], $context['identity'], $context['token'], $context['context'], 'release.check' );
+		if ( true !== $summary['available'] || ! is_array( $summary['observation'] ) ) {
+			return null;
+		}
+		$prior_reason = $summary['observation']['reason'] ?? null;
+
+		return is_string( $prior_reason ) && '' !== $prior_reason ? $prior_reason : null;
 	}
 
 	/**

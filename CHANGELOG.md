@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.0-beta.60](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.59...v1.0.0-beta.60) (2026-12-26)
+
+
+### Features
+
+* **docs:** add paused add-on help entry to Documentation ([#2341](https://github.com/RocketsAreNostalgic/ran-booster/issues/2341)) ([9f36c27](https://github.com/RocketsAreNostalgic/ran-booster/commit/9f36c27e644ae7c9609a79e0e85a632ea67142de))
+* **packages:** connect WordPress.org packages to branches ([#2337](https://github.com/RocketsAreNostalgic/ran-booster/issues/2337)) ([e3b3e09](https://github.com/RocketsAreNostalgic/ran-booster/commit/e3b3e0935b231f7a6fbfb56ae4336d3c11715756))
+* **secrets:** warn when storage belongs to another site ([#2339](https://github.com/RocketsAreNostalgic/ran-booster/issues/2339)) ([78e2365](https://github.com/RocketsAreNostalgic/ran-booster/commit/78e236543320bd06acd8a54a33a1ae3bb203d302))
+
+
+### Bug Fixes
+
+* **credentials:** warn when cron would refuse the storage path ([#2335](https://github.com/RocketsAreNostalgic/ran-booster/issues/2335)) ([9acedf6](https://github.com/RocketsAreNostalgic/ran-booster/commit/9acedf6783779e889f77325dbc01aab06753eb2c))
+* **docs:** reserve direct Documentation view anchors ([#2334](https://github.com/RocketsAreNostalgic/ran-booster/issues/2334)) ([4369bdd](https://github.com/RocketsAreNostalgic/ran-booster/commit/4369bdd8ea40193691e7b2179704c8f02b309395))
+* **packages:** harden origin guard, wp.org freshness, and a11y ([#2345](https://github.com/RocketsAreNostalgic/ran-booster/issues/2345)) ([ac6ec80](https://github.com/RocketsAreNostalgic/ran-booster/commit/ac6ec80f9306f9f0c6141ba155b7241020cef531))
+* **webhooks:** clarify webhook removal failure guidance ([#2342](https://github.com/RocketsAreNostalgic/ran-booster/issues/2342)) ([12bc8a3](https://github.com/RocketsAreNostalgic/ran-booster/commit/12bc8a33f02209c5a4b9d5c385d183d128c122d4))
+
 ## [1.0.0-beta.59](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.58...v1.0.0-beta.59) (2026-12-24)
 
 

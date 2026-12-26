@@ -725,9 +725,13 @@ export function seedDeploymentAttempt(runtime, spec) {
 		`
 		${OWNED_SITE_CUSTODY_GUARD_PHP}
 		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table = RAN\\Storage\\Database::attempt_table_name();
-		$spec  = json_decode( (string) file_get_contents( 'php://stdin' ), true );
-		$request = new RAN\\Deployment\\DeploymentRequest(
+		$table     = RAN\\Storage\\Database::attempt_table_name();
+		$pkg_table = ran_booster_table_name();
+		$spec      = json_decode( (string) file_get_contents( 'php://stdin' ), true );
+		$pkg_file  = (string) $spec['slug'] . '/' . (string) $spec['slug'] . '.php';
+		$row_token = $wpdb->get_var( $wpdb->prepare( "SELECT adoption_token FROM {$pkg_table} WHERE package = %s", $pkg_file ) );
+		$adoption  = is_string( $row_token ) && '' !== $row_token ? $row_token : null;
+		$request   = new RAN\\Deployment\\DeploymentRequest(
 			repository: (string) $spec['repo'],
 			credential_id: null,
 			is_private: false,
@@ -735,7 +739,9 @@ export function seedDeploymentAttempt(runtime, spec) {
 			package_slug: (string) $spec['slug'],
 			subdirectory: null,
 			deployment_policy: RAN\\Deployment\\DeploymentPolicy::AUTOMATIC,
-			initiating_user_id: null
+			initiating_user_id: null,
+			installed_identifier: null !== $adoption ? $pkg_file : null,
+			adoption_token: $adoption
 		);
 		$request_json = $request->to_json();
 		$created_at  = gmdate( 'Y-m-d H:i:s', time() - (int) ( $spec['ageSeconds'] ?? 60 ) );
@@ -1063,4 +1069,260 @@ export function writeDegradedStubManifest(
 		},
 		runtime
 	);
+}
+
+/**
+ * Provision a healthy encrypted secrets directory under `<scratch>/.ran-booster/`
+ * WITHOUT writing a `wp-config.php` literal, so defining
+ * `RAN_BOOSTER_ENCRYPTED_SECRETS_DIR` via the dynamic constants bridge yields
+ * `storage_healthy` with `path_source = 'unknown'` (triggering the direct-PHP
+ * server-cron storage warning `#ran-booster-storage-cli-cron-warning`).
+ *
+ * @param {Object} runtime Pinned runtime descriptor.
+ * @return {{ leafDir: string, filePath: string }} Created storage paths for constants bridge & cleanup.
+ */
+export function provisionUnknownSourceStorage(runtime) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	const token = generateSyntheticGitHubToken('fine-grained');
+	const raw = wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$token = (string) file_get_contents( 'php://stdin' );
+		$base  = dirname( $site_root ) . DIRECTORY_SEPARATOR . '.ran-booster';
+		if ( ! is_dir( $base ) ) {
+			if ( ! mkdir( $base, 0700, false ) ) {
+				throw new RuntimeException( 'Failed to create verified .ran-booster base directory.' );
+			}
+			chmod( $base, 0700 );
+		}
+		$leaf = $base . DIRECTORY_SEPARATOR . bin2hex( random_bytes( 16 ) );
+		if ( ! mkdir( $leaf, 0700, false ) ) {
+			throw new RuntimeException( 'Failed to create verified storage leaf directory.' );
+		}
+		chmod( $leaf, 0700 );
+		$file_path = $leaf . DIRECTORY_SEPARATOR . 'ran-booster-store.json';
+		$gh_code   = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+		$policies  = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+		$policies->register(
+			$gh_code,
+			new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(),
+			new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy()
+		);
+		$secrets = new RAN\\Secrets\\SecretsFile(
+			provider_policies: $policies,
+			availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+		);
+		$secrets->bind_provisioned_path( $file_path );
+		$secrets->save_credential(
+			$gh_code,
+			null,
+			array(
+				'label'         => 'E2E Cron Warning Cred',
+				'kind'          => 'fine-grained',
+				'configuration' => array( 'owner' => 'e2e-fixtures' ),
+			),
+			$token
+		);
+		echo wp_json_encode( array(
+			'leafDir'  => realpath( $leaf ),
+			'filePath' => realpath( $file_path ),
+		) );
+		`,
+		custodyEnv,
+		{
+			runtime,
+			input: token,
+		}
+	);
+	return JSON.parse(raw);
+}
+
+/**
+ * Overwrite a verified encrypted storage file inside `<scratchDir>/.ran-booster/`
+ * with a non-authentic payload while keeping mode `0600` and the DB encryption
+ * key intact, triggering `storage_authentication_failed` (distinct from
+ * `storage_key_missing`).
+ *
+ * @param {Object} runtime  Pinned runtime descriptor.
+ * @param {string} filePath Absolute path to `ran-booster-store.json`.
+ */
+export function corruptVerifiedStorageFile(runtime, filePath) {
+	if (!filePath) {
+		return;
+	}
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$file      = (string) getenv( 'E2E_DS_STORAGE_FILE' );
+		$real_file = realpath( $file );
+		$real_base = realpath( dirname( $site_root ) . DIRECTORY_SEPARATOR . '.ran-booster' );
+		if ( false === $real_file || false === $real_base || is_link( $file )
+			|| 'ran-booster-store.json' !== basename( $real_file )
+			|| ! str_starts_with( $real_file, $real_base . DIRECTORY_SEPARATOR )
+			|| ! str_starts_with( $real_file, $expected_scratch . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'Refusing write outside verified .ran-booster storage file.' );
+		}
+		if ( false === file_put_contents( $real_file, '{"corrupted":true}' ) ) {
+			throw new RuntimeException( 'Failed to corrupt verified storage file.' );
+		}
+		chmod( $real_file, 0600 );
+		`,
+		{
+			...custodyEnv,
+			E2E_DS_STORAGE_FILE: filePath,
+		},
+		{ runtime }
+	);
+}
+
+/**
+ * Seed a canonical WordPress.org `update_plugins` site transient entry for an
+ * unmanaged fixture plugin so Connect recognises it as WordPress.org-listed
+ * (Branch-only connect warning from #2331/#2337). Also records every currently
+ * installed plugin in `$record->checked` so `refresh_install_update_record()`
+ * does not trigger an outbound `wp_update_plugins()` refresh.
+ *
+ * @param {Object} runtime           Pinned runtime descriptor.
+ * @param {string} slug              Plugin folder slug (`e2e-ds-*`).
+ * @param {string} [version='1.0.0'] Installed plugin version.
+ */
+export function seedWordPressOrgUpdateTransient(
+	runtime,
+	slug,
+	version = '1.0.0'
+) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		wp_clean_plugins_cache( true );
+		$slug    = (string) getenv( 'E2E_DS_WPORG_SLUG' );
+		$version = (string) getenv( 'E2E_DS_WPORG_VER' );
+		$plugin  = $slug . '/' . $slug . '.php';
+		$record  = get_site_transient( 'update_plugins' );
+		if ( ! is_object( $record ) ) {
+			$record = new stdClass();
+		}
+		$record->last_checked = time();
+		if ( ! is_array( $record->response ?? null ) ) {
+			$record->response = array();
+		}
+		if ( ! is_array( $record->no_update ?? null ) ) {
+			$record->no_update = array();
+		}
+		if ( ! is_array( $record->checked ?? null ) ) {
+			$record->checked = array();
+		}
+		foreach ( get_plugins() as $installed_file => $installed_data ) {
+			$record->checked[ (string) $installed_file ] = (string) ( $installed_data['Version'] ?? '' );
+		}
+		$record->checked[ $plugin ]   = $version;
+		$record->no_update[ $plugin ] = (object) array(
+			'id'          => 'w.org/plugins/' . $slug,
+			'slug'        => $slug,
+			'plugin'      => $plugin,
+			'new_version' => $version,
+			'url'         => 'https://wordpress.org/plugins/' . $slug . '/',
+			'package'     => 'https://downloads.wordpress.org/plugin/' . $slug . '.' . $version . '.zip',
+		);
+		set_site_transient( 'update_plugins', $record );
+		`,
+		{
+			...custodyEnv,
+			E2E_DS_WPORG_SLUG: slug,
+			E2E_DS_WPORG_VER: version,
+		},
+		{ runtime }
+	);
+}
+
+/**
+ * Record Booster-created repository webhook signing-secret provenance in
+ * `WebhookStateStore` so subsequent Set up triggers the in-place replacement
+ * path (#1814).
+ *
+ * @param {Object} runtime      Pinned runtime descriptor.
+ * @param {string} repoId       Provider repository ID.
+ * @param {string} webhookId    Saved Booster-created webhook secret profile ID.
+ * @param {number} [revision=1] Stored secret revision.
+ */
+export function seedWebhookUpsertProvenance(
+	runtime,
+	repoId,
+	webhookId,
+	revision = 1
+) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$store = new RAN\\Webhook\\WebhookStateStore();
+		$write = $store->record_upsert(
+			'gh',
+			(string) getenv( 'E2E_DS_WH_REPO_ID' ),
+			(string) getenv( 'E2E_DS_WH_SECRET_ID' ),
+			(int) getenv( 'E2E_DS_WH_SECRET_REV' )
+		);
+		if ( RAN\\Webhook\\WebhookStateStore::WRITE_FAILED === $write ) {
+			throw new RuntimeException( 'Failed to record webhook upsert provenance.' );
+		}
+		`,
+		{
+			...custodyEnv,
+			E2E_DS_WH_REPO_ID: repoId,
+			E2E_DS_WH_SECRET_ID: webhookId,
+			E2E_DS_WH_SECRET_REV: String(revision),
+		},
+		{ runtime }
+	);
+}
+
+/**
+ * Read non-secret persisted webhook secret revision, SHA-256 digest of the
+ * stored secret material, and `WebhookStateStore` upsert provenance so tests
+ * can assert rollback vs. retention without ever printing secret values.
+ *
+ * @param {Object} runtime   Pinned runtime descriptor.
+ * @param {string} repoId    Provider repository ID.
+ * @param {string} webhookId Saved Booster-created webhook secret profile ID.
+ * @return {{ revision: number|null, secretHash: string|null, stateSecretId: string|null, stateRevision: number|null }} Persisted probe.
+ */
+export function readWebhookSecretProbe(runtime, repoId, webhookId) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	const raw = wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$repo_id    = (string) getenv( 'E2E_DS_WH_REPO_ID' );
+		$webhook_id = (string) getenv( 'E2E_DS_WH_SECRET_ID' );
+		$gh_code    = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+		$policies   = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+		$policies->register(
+			$gh_code,
+			new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(),
+			new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy()
+		);
+		$secrets   = new RAN\\Secrets\\SecretsFile(
+			provider_policies: $policies,
+			availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+		);
+		$materials = $secrets->webhook_materials( $gh_code );
+		$record    = $materials[ $webhook_id ] ?? null;
+		$state     = ( new RAN\\Webhook\\WebhookStateStore() )->find( 'gh', $repo_id );
+		echo wp_json_encode( array(
+			'revision'      => is_array( $record ) && is_int( $record['revision'] ?? null ) ? $record['revision'] : null,
+			'secretHash'    => is_array( $record ) && is_string( $record['secret'] ?? null ) ? hash( 'sha256', $record['secret'] ) : null,
+			'stateSecretId' => is_array( $state ) && is_string( $state['created_secret_id'] ?? null ) ? $state['created_secret_id'] : null,
+			'stateRevision' => is_array( $state ) && is_int( $state['created_secret_revision'] ?? null ) ? $state['created_secret_revision'] : null,
+		) );
+		`,
+		{
+			...custodyEnv,
+			E2E_DS_WH_REPO_ID: repoId,
+			E2E_DS_WH_SECRET_ID: webhookId,
+		},
+		{ runtime }
+	);
+	return JSON.parse(raw);
 }

@@ -104,14 +104,26 @@ const htmxFragmentError = (status, fallback = '', { branch = false } = {}) => {
 };
 
 const sameOriginPostUrl = (rawUrl) => {
-	if (!rawUrl || typeof rawUrl !== 'string') {
+	const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+	if (!trimmed) {
 		return '';
 	}
 	try {
-		const parsed = new URL(rawUrl, window.location.href);
+		const baseHref = window.location?.href;
+		const expectedOrigin = window.location?.origin;
+		if (!baseHref || !expectedOrigin || expectedOrigin === 'null') {
+			return '';
+		}
+		const parsed = new URL(trimmed, baseHref);
+		if (
+			(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+			parsed.origin !== expectedOrigin
+		) {
+			return '';
+		}
 		return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 	} catch {
-		return rawUrl;
+		return '';
 	}
 };
 

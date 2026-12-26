@@ -6141,7 +6141,17 @@ function initializeCreateReleaseWorkflow() {
 	let loadedCandidates = [];
 	let loadedCandidatesKey = '';
 	let loadedRepositoryKey = '';
+	const branchInput =
+		form.querySelector?.('[name="ran_booster[branch]"]') ||
+		form.elements?.namedItem?.('ran_booster[branch]') ||
+		null;
 	let releaseSelected = releaseChoice.getAttribute('aria-pressed') === 'true';
+	const setReleaseSelected = (selected) => {
+		releaseSelected = Boolean(selected);
+		if (branchInput && 'disabled' in branchInput) {
+			branchInput.disabled = releaseSelected;
+		}
+	};
 	let userSelectedSource = false;
 	let programmaticSourceSwitch = false;
 	let installInFlight = false;
@@ -6876,7 +6886,7 @@ function initializeCreateReleaseWorkflow() {
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
 		loadedRepositoryKey = '';
-		releaseSelected = false;
+		setReleaseSelected(false);
 		userSelectedSource = false;
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
@@ -6912,7 +6922,7 @@ function initializeCreateReleaseWorkflow() {
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
 		loadedRepositoryKey = '';
-		releaseSelected = false;
+		setReleaseSelected(false);
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
 		setReleaseSelectBusy(false);
@@ -6948,7 +6958,7 @@ function initializeCreateReleaseWorkflow() {
 		loadedCandidates = [];
 		loadedCandidatesKey = '';
 		loadedRepositoryKey = '';
-		releaseSelected = false;
+		setReleaseSelected(false);
 		clearReleaseFieldError();
 		clearInstallErrorNotice();
 		setReleaseSelectBusy(false);
@@ -7033,6 +7043,7 @@ function initializeCreateReleaseWorkflow() {
 	const repositoryData = () => {
 		const data = new FormData(form);
 		data.delete('ran_booster[action]');
+		data.delete('ran_booster[branch]');
 		data.delete('_wpnonce');
 		data.delete('_wp_http_referer');
 		return data;
@@ -7303,7 +7314,7 @@ function initializeCreateReleaseWorkflow() {
 		if (!programmaticSourceSwitch) {
 			userSelectedSource = true;
 		}
-		releaseSelected = true;
+		setReleaseSelected(true);
 		clearInstallErrorNotice();
 		updateAdvancedSummary();
 		syncSelectionBadges();
@@ -7327,7 +7338,7 @@ function initializeCreateReleaseWorkflow() {
 		if (!programmaticSourceSwitch) {
 			userSelectedSource = true;
 		}
-		releaseSelected = false;
+		setReleaseSelected(false);
 		requestSequence += 1;
 		if (typeof handoffTimer === 'function') {
 			handoffTimer();
@@ -8361,6 +8372,9 @@ function initializeCreateReleaseWorkflow() {
 			window.clearTimeout(discoveryTimer);
 			discoveryTimer = null;
 		}
+		if (branchInput && 'disabled' in branchInput) {
+			branchInput.disabled = false;
+		}
 		if (lifecycle) {
 			lifecycle.abort();
 		} else {
@@ -8501,6 +8515,7 @@ function initializeCreateReleaseWorkflow() {
 	} else {
 		showWaitingForRepository();
 	}
+	setReleaseSelected(releaseSelected);
 	syncInstallChannelBadge();
 	updateAdvancedSummary();
 }

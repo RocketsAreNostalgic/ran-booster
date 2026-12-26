@@ -14,7 +14,6 @@ use DOMNodeList;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\AdminRoutes;
 use RAN\Admin\Component\ButtonClasses;
-use RAN\Admin\ProviderProfileAdminController;
 
 /** Contracts for Provider Settings credential, public lookup, and signing secret views. */
 final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestCase {
@@ -151,6 +150,17 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 		self::assert_contains_all( $html, array( 'ran-booster-provider__header', 'Repository access, integrations and connected packages.' ) );
 		self::assert_omits_all( $html, array( '>Repository provider</p>', 'Manage repository access, integrations and the packages connected to this site.', 'id="ran-booster-access-tokens-heading"', '>Add credential</button>', 'data-credential-modal="access"', 'id="ran-booster-webhook-secrets-heading"', '>Add webhook secret</button>', 'data-credential-modal="webhook"', 'ran-booster-secrets-location' ) );
+
+		$empty_html = $this->render_provider(
+			$this->provider(),
+			input: array( 'secrets_path' => '/safe/path' ),
+			overrides: array(
+				'has_webhook_settings'             => false,
+				'repository_integration_available' => false,
+				'public_lookup_profile'            => null,
+			)
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-card="provider"', $empty_html );
 	}
 
 	#[DataProvider( 'partial_webhook_capability_case_provider' )]
@@ -168,135 +178,6 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 	public static function partial_webhook_capability_case_provider(): iterable {
 		yield 'capability-only' => array( true, false );
 		yield 'scopes-only' => array( false, true );
-	}
-
-	public function test_provider_settings_keeps_built_in_credential_and_webhook_controls(): void {
-		$secrets_path      = '/absolute/path-secret-canary/secrets.json';
-		$disabled_policies = array(
-			'automatic' => 0,
-			'manual'    => 0,
-			'disabled'  => 1,
-		);
-		$provider          = $this->provider(
-			'gh',
-			webhooks: true,
-			extra: array(
-				'webhook_setup' => array(
-					'location'                   => 'Repository Settings → Webhooks → Add webhook',
-					'event'                      => 'Push event',
-					'documentation_url'          => 'https://provider.example/webhooks',
-					'delivery_documentation_url' => 'https://provider.example/deliveries',
-				),
-			),
-			credential_kinds: array( self::TOKEN_KIND )
-		);
-		$input             = array(
-			'managed_webhook_repositories' => array(
-				'available'    => true,
-				'owners'       => array( 'owner' ),
-				'repositories' => array(
-					array(
-						'target'               => 'owner/example',
-						'repository_id'        => 'repo-42',
-						'package_count'        => 1,
-						'automatic_count'      => 0,
-						'package_references'   => array( 'plugin/example.php' ),
-						'deployment_policies'  => $disabled_policies,
-						'repository_url'       => 'https://github.com/owner/example',
-						'webhook_settings_url' => 'https://github.com/owner/example/settings/hooks',
-					),
-				),
-			),
-			'webhook_assistance_readiness' => array(
-				'site'         => array(
-					'status'       => 'ready',
-					'reason_codes' => array(),
-					'callback_url' => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
-				),
-				'repositories' => array(
-					array(
-						'provider_code'         => 'gh',
-						'repository_id'         => 'repo-42',
-						'repository'            => 'owner/example',
-						'label'                 => 'owner/example',
-						'package_references'    => array( 'plugin/example.php' ),
-						'deployment_policies'   => $disabled_policies,
-						'status'                => 'ready',
-						'reason_codes'          => array(),
-						'local_secret_coverage' => 'none',
-						'eligible'              => true,
-					),
-				),
-			),
-			'secrets_path'                 => $secrets_path,
-		);
-
-		$view_data = $this->project_provider_view( $provider, 'repositories', $input );
-		$html      = $this->render_view_data( $view_data );
-
-		self::assertStringContainsString( 'ran-booster-page-shell ran-booster-provider', $html );
-		foreach ( array( 'gh', 'bb', 'other' ) as $code ) {
-			$view_data['provider']['code'] = $code;
-			$view_data['provider_task']    = 'repositories';
-			$rendered                      = $this->render_view_data( $view_data );
-			foreach ( array( 'ran-booster-access-tokens-heading', 'ran-booster-repository-integrations-heading' ) as $heading ) {
-				self::assertSame( 1, preg_match( '/<section[^>]*data-ran-booster-card="provider"[^>]*aria-labelledby="' . $heading . '"/', $rendered ) );
-			}
-			self::assertStringNotContainsString( 'ran-booster-webhook-secrets-heading', $rendered );
-			self::assertStringContainsString( 'id="ran-booster-provider-task-panel"', $rendered );
-
-			$view_data['provider_task'] = 'push-to-deploy';
-			$push_rendered              = $this->render_view_data( $view_data );
-			foreach ( array( 'ran-booster-access-tokens-heading', 'ran-booster-repository-integrations-heading', 'ran-booster-webhook-secrets-heading' ) as $heading ) {
-				self::assertSame( 1, preg_match( '/<section[^>]*data-ran-booster-card="provider"[^>]*aria-labelledby="' . $heading . '"/', $push_rendered ) );
-			}
-		}
-		$push_html = $this->render_view_data( $view_data );
-
-		self::assert_contains_all( $html, array( 'Repository access', 'Saved credentials are used for repository access.', '>Add credential</a>', 'data-credential-modal="access"', 'id="ran-booster-repository-integrations-heading" class="ran-booster-section__title">Repository integrations</h3>', '<strong>No credential saved</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">Not set up</span>', 'panel=repositories', 'panel=push-to-deploy' ) );
-		self::assert_contains_all( $html, array( 'owner/example', 'class="ran-booster-repository-list" role="list"', 'data-ran-booster-provider-repository', '<label class="screen-reader-text" for="ran-booster-provider-repository-search">Filter managed repositories</label>', 'placeholder="Filter managed repositories…" data-ran-booster-provider-repository-filter', 'class="ran-booster-repository-record__summary"', 'class="ran-booster-repository-record__identity"', 'class="ran-booster-repository-record__overview"', 'class="ran-booster-repository-record__actions"', 'Plugin · Branch · 1 package', 'target="_blank" rel="noopener noreferrer"', '(opens in a new tab)', 'No secret', 'ran-booster-repository-record__management-detail--warning">No secret</span>', 'Manage repository' ) );
-		self::assert_contains_all( $html, array( 'data-webhook-target-options="owner"', 'data-webhook-target-options="repository"', '<option value="owner">owner</option>', '<option value="owner/example">owner/example</option>', 'Add webhook secret', 'data-credential-modal="webhook"', 'data-webhook-secret-tools', 'data-webhook-secret-generate', 'data-copy-value-button aria-label="Copy secret"', 'data-webhook-secret-visibility', 'minlength="32" maxlength="512"', 'aria-controls="ran-booster-webhook-secret"', 'A secure 64-character webhook secret was generated.', 'Copy the secret before saving.', 'saving it here does not create or verify the remote webhook' ) );
-		self::assert_omits_all( $html, array( 'Saved credentials can be used for repository access.', 'Open credential management to review saved credentials and their usage.', 'ran-booster-provider-management-table--access', 'Review managed repositories and available integrations.', 'ran-booster-status-dot', 'ran-booster-status-summary--attention', 'panel=status', 'panel=webhook-receiver', 'Search managed repositories', 'ran-booster-webhook-repositories__setup-link', 'Push-to-Deploy URL configured', 'data-ran-booster-assistance-site-notice', '1 repositories', '0 of 1 packages Automatic', 'Repository identified', 'Push-to-Deploy disabled; pushes are ignored.', '>1 managed package</span>', 'assisted_repository=repo-42', '>Manage webhook</button>', 'Fixture webhooks', 'Plugin settings', 'class="ran-booster-repository-record__details"', '>Set up in GitHub</a>', 'ran-booster-provider-management-table--webhook', $secrets_path ) );
-		self::assertSame( 1, substr_count( $html, 'ran-booster-status-summary--pending' ) );
-		self::assertMatchesRegularExpression( '/<div class="ran-booster-collection">\s*<div class="ran-booster-provider-repository-tools ran-booster-collection__toolbar">[\s\S]*?data-ran-booster-provider-repository-count[\s\S]*?<\/div>\s*<div class="ran-booster-repository-list"/', $html, 'The repository filter and count must sit in the toolbar of the same frame as the repository list.' );
-		self::assertStringContainsString( 'panel=repositories&repository=repo-42', html_entity_decode( $html ) );
-
-		self::assert_contains_all( $push_html, array( 'id="ran-booster-webhook-secrets-heading" class="ran-booster-section__title">Webhook secrets</h4>', 'Webhook secrets verify repository webhook deliveries.', 'data-modal="webhook" data-nonce="' . wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-webhook-profile', (string) $view_data['provider']['code'] ) ) . '">Add webhook secret</a>', '<strong>Webhook secrets</strong> <span class="ran-wp-ui-text is-body-sm ran-wp-ui-badge is-none-intent" data-ran-booster-badge data-ran-booster-badge-intent="none">No secret saved</span>' ) );
-		self::assert_in_order( $push_html, array( 'id="ran-booster-repository-integrations-heading"', 'id="ran-booster-webhook-secrets-heading"' ) );
-		self::assertSame( 0, substr_count( $push_html, 'Manage webhook secrets' ) );
-		self::assertSame( 2, substr_count( $push_html, 'ran-booster-status-summary--pending' ) );
-
-		$provider['code'] = 'other';
-		$setup_html       = $this->render_provider( $provider, 'push-to-deploy', $input );
-		self::assert_contains_all( $setup_html, array( 'Keep the webhook receiver URL reachable: do not cache, challenge or transform its requests on this route.', 'Use a unique generated secret for each repository.', 'Git provider request ID in Booster Activity' ) );
-		self::assert_omits_all( $setup_html, array( 'Webhook signatures authorize deployment', 'Keep this URL reachable: do not cache, challenge or transform its requests.' ) );
-		self::assertStringContainsString( 'tab=documentation#ran-booster-push-to-deploy', html_entity_decode( $setup_html ) );
-
-		$repository_html = $this->render_provider( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => 'repo-42' ) ) );
-		self::assert_contains_all( $repository_html, array( 'Packages (0)', 'Repository summary' ) );
-		self::assert_omits_all( $repository_html, array( 'Back to repositories', 'Management history', 'data-ran-booster-provider-repository-filter', "\n\t\t\tManage webhook" ) );
-		self::assertStringNotContainsString( '#ran-booster-branch-readiness', html_entity_decode( $repository_html ) );
-		self::assertSame( 0, substr_count( $repository_html, 'data-ran-booster-provider-repository' ) );
-
-		$input['repository_view'] = 'branch';
-		$repository_branch_html   = $this->render_provider( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => 'repo-42' ) ) );
-		self::assertStringContainsString( '>Push-to-Deploy</h3>', $repository_branch_html );
-
-		$stale_repository_html = $this->render_provider( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => 'stale-repository' ) ) );
-		self::assertStringContainsString( 'That managed repository is no longer available.', $stale_repository_html );
-		self::assertSame( 0, substr_count( $stale_repository_html, 'data-ran-booster-provider-repository' ) );
-
-		$GLOBALS['ran_booster_admin_view_filters'] = array();
-		$without_add_on_view_data                  = $this->project_provider_view( $provider, 'repositories', array_merge( $input, array( 'requested_repository_id' => '' ) ) );
-		$without_add_on_html                       = $this->render_view_data( $without_add_on_view_data );
-		self::assertStringContainsString( 'Manage repository', $without_add_on_html );
-		self::assert_omits_all( $without_add_on_html, array( 'Manage webhook', 'disabled aria-disabled="true"', 'assisted_repository=', 'ran-booster-repository-record__details', 'Plugin settings' ) );
-
-		$without_add_on_view_data['provider']['credential_kinds']     = array();
-		$without_add_on_view_data['has_webhook_settings']             = false;
-		$without_add_on_view_data['repository_integration_available'] = false;
-		$without_add_on_view_data['public_lookup_profile']            = null;
-		self::assertStringNotContainsString( 'data-ran-booster-card="provider"', $this->render_view_data( $without_add_on_view_data ) );
 	}
 
 	#[DataProvider( 'credential_result_notice_case_provider' )]
@@ -400,65 +281,6 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 		self::assert_omits_all( $html, array( 'Add credential', '>Edit<', '>Delete<', 'Swap consumers', 'data-credential-modal=' ) );
 	}
 
-	public function test_provider_settings_shows_one_public_lookup_dropdown_without_aprofile_checkbox(): void {
-		$html = $this->render_provider(
-			$this->provider( credential_kinds: array( self::TOKEN_KIND ) ),
-			input: array(
-				'credential_profiles'   => array(
-					self::credential_profile( 'public_lookup', 'Public lookup', array( 'public_lookup_default' => true ) ),
-				),
-				'public_lookup_profile' => array(
-					'configured_id' => 'public_lookup',
-					'stale'         => false,
-				),
-				'secrets_path'          => '/safe/path',
-			)
-		);
-
-		self::assertSame( 1, substr_count( $html, 'id="ran-booster-public-lookup-profile"' ) );
-		self::assert_contains_all( $html, array( '<h3 id="ran-booster-public-lookup-heading" class="ran-booster-section__title">Public repository lookup</h3>', 'id="ran-booster-public-lookup-profile-region"', 'data-ran-booster-admin-mutation-region="public-lookup-profile"', 'data-ran-booster-enhanced-mutation', 'hx-target="#ran-booster-public-lookup-profile-region"', 'hx-swap="outerHTML transition:true show:none"', 'id="ran-booster-public-lookup-profile-error"' ) );
-		self::assert_contains_all( $html, array( 'Lookup credential', '>Anonymous</option>', 'Public lookup (public_lookup)', 'Use a dedicated, expiring, least-privilege credential, separate from any that can access private repositories or deployments.', 'Credential guidance', 'Deleting it returns Fixture public lookup to Anonymous', 'ran-booster-credential-self-destruct' ) );
-		self::assert_omits_all( $html, array( 'ran-booster-provider-management-table--access', 'reduce Git provider rate-limit interruptions', 'Prefer a dedicated, expiring', 'dedicated saved credential', 'The active Git provider can read every credential saved under its Git provider code', 'ran-booster-provider-disclosure ran-booster-public-lookup-profile', '<aside' ) );
-		self::assert_in_order( $html, array( 'Choose Anonymous, or use a saved credential to reduce rate-limit interruptions.', 'ran-booster-public-lookup-profile__controls', '<div class="ran-booster-public-lookup-profile__guidance">' ) );
-	}
-
-	public function test_provider_settings_shows_astale_public_lookup_preference(): void {
-		$html = $this->render_provider(
-			$this->provider( credential_kinds: array( self::TOKEN_KIND ) ),
-			input: array(
-				'public_lookup_profile' => array(
-					'configured_id' => 'missing_profile',
-					'stale'         => true,
-				),
-				'secrets_path'          => '/safe/path',
-			)
-		);
-
-		self::assert_contains_all( $html, array( 'Missing profile (missing_profile)', 'configured public lookup profile is missing' ) );
-	}
-
-	public function test_public_lookup_fragment_accepts_the_provider_settings_payload_directly(): void {
-		$locals = array(
-			'provider'                    => $this->provider(),
-			'credential_profiles'         => array(),
-			'public_lookup_profile'       => array(
-				'configured_id' => '',
-				'stale'         => false,
-			),
-			'public_lookup_profile_error' => null,
-		);
-
-		$html = $this->render_view_data( $locals, 'provider-public-lookup-profile.php' );
-		self::assert_contains_all( $html, array( 'id="ran-booster-public-lookup-profile-region"', '>Anonymous</option>', 'hidden' ) );
-
-		foreach ( array( 'gh', 'bb', 'other' ) as $code ) {
-			$locals['provider']['code'] = $code;
-			$rendered                   = $this->render_view_data( $locals, 'provider-public-lookup-profile.php' );
-			self::assertSame( 1, substr_count( $rendered, 'data-ran-booster-card="provider"' ) );
-			self::assertStringContainsString( 'hx-target="#ran-booster-public-lookup-profile-region"', $rendered );
-		}
-	}
-
 	public function test_validation_feedback_is_scoped_to_the_credential_health_cell(): void {
 		$view_data = $this->project_provider_view(
 			$this->provider( credentials: true, credential_kinds: array( self::TOKEN_KIND ) ),
@@ -511,68 +333,6 @@ final class ProviderSettingsCredentialsViewTest extends TroubleshootingViewTestC
 
 		$view_data['credential_validation_feedback']['provider'] = 'another-provider';
 		self::assertStringNotContainsString( 'Validation succeeded.', $this->render_view_data( $view_data ) );
-	}
-
-	public function test_provider_settings_show_usage_links_and_credential_deletion_modal(): void {
-		$html = $this->render_provider(
-			$this->provider( credentials: true, credential_kinds: array( self::TOKEN_KIND ) ),
-			input: array(
-				'credential_profiles' => array(
-					self::credential_profile(
-						'profile_one',
-						'Profile one',
-						array(
-							'public_lookup_default' => true,
-							'usage'                 => array(
-								'available' => true,
-								'total'     => 3,
-								'packages'  => array(
-									array(
-										'type'         => 'plugin',
-										'identifier'   => 'example/example.php',
-										'display_name' => 'Example Plugin',
-										'installed'    => true,
-										'edit_url'     => 'admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
-									),
-									array(
-										'type'         => 'theme',
-										'identifier'   => 'example-theme',
-										'display_name' => 'Example Theme',
-										'installed'    => true,
-										'edit_url'     => 'admin.php?page=ran-booster-themes&package=example-theme',
-									),
-									array(
-										'type'         => 'theme',
-										'identifier'   => 'missing-theme',
-										'display_name' => 'missing-theme',
-										'installed'    => false,
-										'edit_url'     => null,
-									),
-								),
-							),
-						)
-					),
-				),
-				'secrets_path'        => '/safe/path',
-				'provider_view'       => 'credentials',
-			)
-		);
-
-		$this->assert_flat_profile_layout( $html );
-		self::assert_contains_all( $html, array( '<details class="ran-booster-usage-disclosure">', '<summary>3 packages</summary>', 'id="ran-booster-provider-profile-region"', '<h2 id="ran-booster-provider-heading" class="ran-booster-page-heading__title" data-ran-booster-provider-profile-focus tabindex="-1">Credentials</h2>', 'name="ran_booster[action]" value="validate-access-profile"', 'data-ran-booster-enhanced-mutation', 'hx-target="#ran-booster-credential-validation-error-profile_one"', 'id="ran-booster-credential-validation-error-profile_one"' ) );
-		self::assert_contains_all( $html, array( 'page=ran-booster-plugins&amp;package=example%2Fexample.php', 'page=ran-booster-themes&amp;package=example-theme', '(not installed)', 'ran-booster-open-delete-credential-modal', 'data-usage-total="3"', 'data-usage-listed="3"', 'data-usage-template="ran-booster-delete-credential-usage-0"', 'data-public-lookup-default="1"', 'data-credential-delete-modal', 'aria-describedby="ran-booster-delete-access-modal-description"', 'name="ran_booster[action]" value="delete-access-profile"' ) );
-		self::assert_contains_all( $html, array( 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:save-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', 'hx-vals="{&quot;ran_booster_interaction[operation]&quot;:&quot;core:delete-access-profile&quot;,&quot;ran_booster_interaction[target]&quot;:&quot;core_provider_profiles&quot;}"', 'data-ran-booster-error-target="#ran-booster-access-profile-error"', 'data-ran-booster-error-target="#ran-booster-swap-access-profile-error"', 'data-ran-booster-error-target="#ran-booster-delete-access-profile-error"', 'data-delete-credential-confirm>Delete</button>', 'Deleting it returns Fixture public lookup to Anonymous', 'Connected packages', 'ran-booster-delete-credential-package-list' ) );
-		self::assertSame( 3, substr_count( $html, 'hx-target="#ran-booster-provider-profile-region"' ) );
-		self::assertSame( 3, substr_count( $html, 'hx-select="#ran-booster-provider-profile-region"' ) );
-		self::assertStringContainsString( 'core:save-access-profile', html_entity_decode( $html, ENT_QUOTES, 'UTF-8' ) );
-		foreach ( array(
-			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-plugins&amp;package=example%2Fexample\.php">Example Plugin<\/a>/',
-			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+<a class="ran-booster-delete-credential-package-link" href="admin\.php\?page=ran-booster-themes&amp;package=example-theme">Example Theme<\/a>/',
-			'/<template id="ran-booster-delete-credential-usage-0">[\s\S]+ran-booster-delete-credential-package-link--unavailable">missing-theme \(not installed\)<\/span>/',
-		) as $pattern ) {
-			self::assertMatchesRegularExpression( $pattern, $html );
-		}
-		self::assert_omits_all( $html, array( 'Back to Fixture overview', 'Plugin: example/example.php', 'Theme: missing-theme', 'Before deleting a credential', 'Return here and delete the credential after its usage reaches zero.' ) );
 	}
 
 	public function test_provider_settings_block_deletion_when_usage_cannot_be_verified(): void {

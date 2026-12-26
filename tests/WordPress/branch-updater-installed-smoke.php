@@ -77,7 +77,7 @@ function ran_booster_branch_installed_smoke(): void {
 				$response                = array();
 				$response[ $identifier ] =& $original_offer;
 				$foreign->response       =& $response;
-				$inject                  = static fn (): object => $foreign;
+				$inject                  = static fn ( mixed $value ): mixed => doing_action( 'upgrader_process_complete' ) ? $value : $foreign;
 				$observed                = false;
 				$observe                 = static function ( mixed $reply ) use ( &$observed, $identifier, $type, $transient_name ): mixed {
 					$value = get_site_transient( $transient_name );
@@ -88,7 +88,7 @@ function ran_booster_branch_installed_smoke(): void {
 					return $reply;
 				};
 				if ( 'update' === $operation ) {
-					add_filter( $hook, $inject, 5, 0 );
+					add_filter( $hook, $inject, 5, 1 );
 					add_filter( 'upgrader_pre_download', $observe, 5, 1 );
 				}
 				try {

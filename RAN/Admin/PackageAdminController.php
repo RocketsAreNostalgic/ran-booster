@@ -1357,16 +1357,28 @@ final class PackageAdminController {
 	private function connection( string $type, string $identifier, array $facts, bool $fresh = false ): ?array {
 		$providers = null === $this->providers ? array() : array_values( $this->providers->metadata() );
 		$transient = 'plugin' === $type ? 'update_plugins' : 'update_themes';
-		if ( $fresh && function_exists( 'wp_cache_delete' ) && ! ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) ) {
-			$multisite = function_exists( 'is_multisite' ) && is_multisite();
-			$prefix    = $multisite ? ( function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1 ) . ':' : '';
-			$group     = $multisite ? 'site-options' : 'options';
-			foreach ( $multisite ? array( '_site_transient_' . $transient, 'notoptions' ) : array( '_site_transient_' . $transient, 'alloptions', 'notoptions' ) as $key ) {
-				wp_cache_delete( $prefix . $key, $group );
+		$ext_cache = $fresh && function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache();
+		if ( $ext_cache && function_exists( 'wp_cache_get' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Honor WordPress Core's pre-transient filter during a forced persistent external-cache read.
+			$record = function_exists( 'apply_filters' ) ? apply_filters( "pre_site_transient_{$transient}", false, $transient ) : false;
+			if ( false === $record ) {
+				$record = wp_cache_get( $transient, 'site-transient', true );
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Honor WordPress Core's site-transient filter after a forced persistent external-cache read.
+				$record = function_exists( 'apply_filters' ) ? apply_filters( "site_transient_{$transient}", $record, $transient ) : $record;
 			}
+		} else {
+			if ( $fresh && ! $ext_cache && function_exists( 'wp_cache_delete' ) ) {
+				$multisite = function_exists( 'is_multisite' ) && is_multisite();
+				$prefix    = $multisite ? ( function_exists( 'get_current_network_id' ) ? get_current_network_id() : 1 ) . ':' : '';
+				$group     = $multisite ? 'site-options' : 'options';
+				foreach ( $multisite ? array( '_site_transient_' . $transient, 'notoptions' ) : array( '_site_transient_' . $transient, 'alloptions', 'notoptions' ) as $key ) {
+					wp_cache_delete( $prefix . $key, $group );
+				}
+			}
+			$record = get_site_transient( $transient );
 		}
 
-		return ( new PackageConnectionEligibility( $providers, get_site_transient( $transient ) ) )
+		return ( new PackageConnectionEligibility( $providers, $record ) )
 			->branch_connection( $identifier, $facts['update_uri'], $facts['version'], ! PackageSourceGate::pauses( PackageSource::BRANCH, fresh: $fresh ) );
 	}
 

@@ -347,7 +347,7 @@ final class EncryptedSecretsStore {
 				if ( $write ) {
 					if ( $record_site_origin_if_missing && ! isset( $document[ SecretsFile::SITE_ORIGIN ] ) ) {
 						$origin = GeneralPreferenceStore::site_address();
-						if ( '' !== $origin ) {
+						if ( SecretsDocumentCodec::is_valid_site_origin( $origin ) ) {
 							$document[ SecretsFile::SITE_ORIGIN ] = $origin;
 						}
 					}

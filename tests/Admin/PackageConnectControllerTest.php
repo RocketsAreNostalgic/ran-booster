@@ -80,6 +80,7 @@ final class PackageConnectControllerTest extends TestCase {
 			$GLOBALS['ran_booster_theme_repository_test_installed'],
 			$GLOBALS['ran_booster_test_environment_type'],
 			$GLOBALS['ran_booster_test_home_url'],
+			$GLOBALS['ran_booster_admin_view_filters'],
 			$GLOBALS['wpdb']
 		);
 	}
@@ -913,9 +914,34 @@ final class PackageConnectControllerTest extends TestCase {
 		self::assertSame( array( array( 'options', '_site_transient_update_themes' ), array( 'options', 'alloptions' ), array( 'options', 'notoptions' ) ), $GLOBALS['ran_booster_connect_controller']['cache_deletes'] );
 
 		$GLOBALS['ran_booster_connect_controller']['cache_deletes']    = array();
+		$GLOBALS['ran_booster_connect_controller']['cache_gets']       = array();
 		$GLOBALS['ran_booster_connect_controller']['ext_object_cache'] = true;
 		self::assertTrue( $ready_closure( $theme_pkg ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_connect_controller']['cache_deletes'] );
+		self::assertSame( array( array( 'site-transient', 'update_themes', true ) ), $GLOBALS['ran_booster_connect_controller']['cache_gets'] );
+
+		// External object-cache forced persistent read governs over stale get_site_transient() and honors site_transient_* and pre_site_transient_* filters.
+		$rival_theme = (object) array_combine( array( 'last_checked', 'checked', 'response', 'no_update' ), array( 1700000000, array( $theme_id => '1.1' ), array( $theme_id => array( 'url' => 'https://vendor.example/t/' ) ), array() ) );
+		$GLOBALS['ran_booster_connect_controller']['ext_cache_value'] = $rival_theme;
+		$GLOBALS['ran_booster_connect_controller']['cache_gets']      = array();
+		self::assertFalse( $ready_closure( $theme_pkg ) );
+		self::assertSame( array( array( 'site-transient', 'update_themes', true ) ), $GLOBALS['ran_booster_connect_controller']['cache_gets'] );
+
+		$valid_theme                               = $GLOBALS['ran_booster_connect_controller']['theme_transient'];
+		$GLOBALS['ran_booster_admin_view_filters'] = array(
+			'site_transient_update_themes' => array( static fn (): object => $valid_theme ),
+		);
+		self::assertTrue( $ready_closure( $theme_pkg ) );
+
+		$GLOBALS['ran_booster_connect_controller']['cache_gets'] = array();
+		$GLOBALS['ran_booster_admin_view_filters']               = array(
+			'pre_site_transient_update_themes' => array( static fn (): object => $rival_theme ),
+		);
+		self::assertFalse( $ready_closure( $theme_pkg ) );
+		self::assertSame( array(), $GLOBALS['ran_booster_connect_controller']['cache_gets'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_connect_controller']['cache_deletes'] );
+
+		unset( $GLOBALS['ran_booster_connect_controller']['ext_cache_value'], $GLOBALS['ran_booster_admin_view_filters'] );
 		$GLOBALS['ran_booster_connect_controller']['ext_object_cache'] = false;
 
 		$controller->perform( $this->createStub( Dashboard::class ), 'install-plugin', $base_input + array_combine( array( 'package_slug', 'connect_verified' ), array( 'akismet', $plugin_id ) ), array(), static function (): void {} );

@@ -336,6 +336,44 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		self::assertSame( '', $conflict->branch_ineligible_reason( 'unchecked/unchecked.php', '' ) );
 	}
 
+	public function test_branch_connection_requires_checked_installed_version_for_wordpress_org(): void {
+		$plugin_id   = 'akismet/akismet.php';
+		$theme_id    = 'twentytwentyfive';
+		$unchecked   = 'classic-editor/classic-editor.php';
+		$record      = (object) array(
+			'last_checked' => 1764806400,
+			'checked'      => array(
+				$plugin_id => '5.0',
+				$theme_id  => '1.1',
+			),
+			'response'     => array(
+				$plugin_id => (object) array(
+					'id'  => 'w.org/plugins/akismet',
+					'url' => 'https://wordpress.org/plugins/akismet/',
+				),
+				$unchecked => (object) array(
+					'id'  => 'w.org/plugins/classic-editor',
+					'url' => 'https://wordpress.org/plugins/classic-editor/',
+				),
+			),
+			'no_update'    => array(
+				$theme_id => array(
+					'theme' => $theme_id,
+					'url'   => 'https://wordpress.org/themes/twentytwentyfive/',
+				),
+			),
+		);
+		$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
+		$wporg_match = array_combine( array( 'provider', 'repository', 'wordpress_org' ), array( '', '', true ) );
+
+		self::assertSame( $wporg_match, $eligibility->branch_connection( $plugin_id, '', '5.0', true ) );
+		self::assertSame( $wporg_match, $eligibility->branch_connection( $theme_id, '', '1.1', true ) );
+		self::assertNull( $eligibility->branch_connection( $plugin_id, '', '5.1', true ) );
+		self::assertNull( $eligibility->branch_connection( $theme_id, '', '1.2', true ) );
+		self::assertNull( $eligibility->branch_connection( $plugin_id, '', null, true ) );
+		self::assertNull( $eligibility->branch_connection( $unchecked, '', '1.6', true ) );
+	}
+
 	/** @return array{provider: string, repository: string} */
 	private static function match( string $provider, string $repository ): array {
 		return array(

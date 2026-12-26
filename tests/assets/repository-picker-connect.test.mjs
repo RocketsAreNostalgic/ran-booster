@@ -361,6 +361,15 @@ test('initConnectSelect toggles WordPress.org warning and exec copy on change wi
 	pick(wporgWc);
 	assert.deepEqual(state(wporgWc), [false, true, false, 'Akismet WC', 2]);
 	assert.equal(spoken[1][0], 'Base.');
+	// Switching directly from a working-copy WordPress.org package to a non-working-copy WordPress.org package announces the newly revealed exec warning.
+	pick(wporg);
+	assert.deepEqual(state(wporg), [false, false, true, 'Akismet', 3]);
+	assert.deepEqual(spoken[2].slice(0, 2), [' Exec.', 'polite']);
+	assert.equal(spoken[2][2], notice);
+	// Switching while exec is already visible or hiding it again does not re-announce.
+	pick(wporg);
+	pick(wporgWc);
+	assert.deepEqual(state(wporgWc), [false, true, false, 'Akismet WC', 3]);
 	pick(none);
-	assert.deepEqual(state(none), [true, true, true, 'None', 2]);
+	assert.deepEqual(state(none), [true, true, true, 'None', 3]);
 });

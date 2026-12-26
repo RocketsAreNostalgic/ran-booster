@@ -239,6 +239,7 @@ final class StorageSiteOriginTest extends TestCase {
 		);
 		yield 'empty string' => array( $base + array( SecretsFile::SITE_ORIGIN => '' ) );
 		yield 'whitespace padded' => array( $base + array( SecretsFile::SITE_ORIGIN => ' live.example.test ' ) );
+		yield 'overlong (> 2048 bytes)' => array( $base + array( SecretsFile::SITE_ORIGIN => 'live.example.test/' . str_repeat( 'a', 2031 ) ) );
 		yield 'control char' => array( $base + array( SecretsFile::SITE_ORIGIN => "live.example.test\n" ) );
 		yield 'non-string' => array( $base + array( SecretsFile::SITE_ORIGIN => 123 ) );
 		yield 'non-canonical key order' => array(
@@ -257,6 +258,24 @@ final class StorageSiteOriginTest extends TestCase {
 		$codec = new SecretsDocumentCodec( array(), new ProviderSecretPolicyCatalog() );
 		$this->expectException( \RuntimeException::class );
 		$codec->validate_document( $raw );
+	}
+
+	public function test_optional_site_origin_recording_skips_invalid_home_url_without_blocking_credential_writes(): void {
+		self::assertTrue( SecretsDocumentCodec::is_valid_site_origin( 'live.example.test/' . str_repeat( 'a', 2030 ) ) );
+		self::assertFalse( SecretsDocumentCodec::is_valid_site_origin( 'live.example.test/' . str_repeat( 'a', 2031 ) ) );
+		self::assertFalse( SecretsDocumentCodec::is_valid_site_origin( "live.example.test/sub\x1Fpath" ) );
+		self::assertFalse( SecretsDocumentCodec::is_valid_site_origin( "live.example.test/sub\x7Fpath" ) );
+
+		$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/' . str_repeat( 'a', 2048 );
+		$this->save_credential( 'cred_overlong', 'Overlong origin token' );
+		self::assertArrayNotHasKey( SecretsFile::SITE_ORIGIN, $this->decoded_document() );
+		self::assertSame( 'site_origin_confirm_failed', $this->make_provisioner()->confirm_site_origin()->code() );
+
+		$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/sub ';
+		$this->save_credential( 'cred_padded', 'Padded origin token' );
+		$decoded = $this->decoded_document();
+		self::assertArrayNotHasKey( SecretsFile::SITE_ORIGIN, $decoded );
+		self::assertSame( array( 'cred_overlong', 'cred_padded' ), array_keys( $decoded[ SecretsFile::CREDENTIALS ]['gh'] ?? array() ) );
 	}
 
 	public function test_foreign_site_origin_never_leaks_and_site_health_registers_only_on_mismatch(): void {

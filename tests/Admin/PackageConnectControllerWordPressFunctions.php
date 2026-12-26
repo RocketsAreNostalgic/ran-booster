@@ -49,6 +49,20 @@ function wp_cache_delete( int|string $key, string $group = '' ): bool {
 	return true;
 }
 
+/** @param-out bool $found */
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Controlled test double in a separate test process.
+function wp_cache_get( int|string $key, string $group = '', bool $force = false, ?bool &$found = null ): mixed {
+	$GLOBALS['ran_booster_connect_controller']['cache_gets'][] = array( $group, (string) $key, $force );
+	$found = true;
+	if ( 'site-transient' === $group && is_string( $key ) ) {
+		if ( array_key_exists( 'ext_cache_value', $GLOBALS['ran_booster_connect_controller'] ) ) {
+			return $GLOBALS['ran_booster_connect_controller']['ext_cache_value'];
+		}
+		return get_site_transient( $key );
+	}
+	return false;
+}
+
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Controlled test double in a separate test process.
 function wp_using_ext_object_cache(): bool {
 	return (bool) ( $GLOBALS['ran_booster_connect_controller']['ext_object_cache'] ?? false );

@@ -133,7 +133,7 @@ final class PublicLookupApplyTest extends TestCase {
 		self::assertSame( 'failed', $service->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, 'wrong-kind', '' )['status'] );
 		self::assertSame( array(), $this->lookups->profiles );
 
-		$this->secrets = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'b', 36 ) ), ShippedSecretPolicyCatalog::create() );
+		$this->secrets = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_GH_TOKEN' => 'ghp_' . str_repeat( 'b', 36 ) ), ShippedSecretPolicyCatalog::create() );
 		self::assertSame( 'lookup_set', $this->service()->apply_public_lookup( $this->blueprint(), 0, BlueprintCredentialAction::TARGET, SecretsFile::CONSTANT_PROFILE, '' )['status'] );
 		self::assertSame( array( 'gh' => SecretsFile::CONSTANT_PROFILE ), $this->lookups->profiles );
 	}

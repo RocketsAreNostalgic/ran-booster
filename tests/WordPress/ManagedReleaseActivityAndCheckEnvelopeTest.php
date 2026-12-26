@@ -68,6 +68,8 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			'candidate_version'         => '2.0.0',
 			'offered_version'           => null,
 			'candidate_validation_code' => 'candidate_validation_failed',
+			'rejections'                => array(),
+			'fault'                     => null,
 		);
 		$count     = count( $connection->queries );
 		$registrar->activity_check_completed( $completed );
@@ -155,6 +157,8 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 					'candidate_version'         => $case['candidate_version'],
 					'offered_version'           => $case['offered_version'],
 					'candidate_validation_code' => $case['candidate_validation_code'],
+					'rejections'                => array(),
+					'fault'                     => null,
 				)
 			);
 
@@ -226,6 +230,8 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				'candidate_version'         => '2.0.0',
 				'offered_version'           => null,
 				'candidate_validation_code' => 'candidate_admission_rejected',
+				'rejections'                => array(),
+				'fault'                     => null,
 			)
 		);
 
@@ -680,16 +686,16 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				'candidate_version'         => '2.0.0',
 				'offered_version'           => null,
 				'candidate_validation_code' => null,
-			),
-			false,
-			array(
-				'header_update_uri_mismatch',
-				'header_version_mismatch',
-				'header_requires_php_unmet',
-				'header_requires_wp_unmet',
-				'header_update_uri_mismatch',
-				'unclosed_ignored_code',
-				42,
+				'rejections'                => array(
+					'header_update_uri_mismatch',
+					'header_version_mismatch',
+					'header_requires_php_unmet',
+					'header_requires_wp_unmet',
+					'header_update_uri_mismatch',
+					'unclosed_ignored_code',
+					42,
+				),
+				'fault'                     => null,
 			)
 		);
 
@@ -760,9 +766,9 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				'candidate_version'         => '1.0.0',
 				'offered_version'           => null,
 				'candidate_validation_code' => null,
-			),
-			false,
-			array( 'header_update_uri_mismatch', 'digest_missing' )
+				'rejections'                => array( 'header_update_uri_mismatch', 'digest_missing' ),
+				'fault'                     => null,
+			)
 		);
 		$ok_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
 		self::assertIsArray( $ok_last );
@@ -788,9 +794,9 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				'candidate_version'         => '2.0.0',
 				'offered_version'           => null,
 				'candidate_validation_code' => null,
-			),
-			false,
-			array( 'not_a_closed_code', '<script>alert(1)</script>', '' )
+				'rejections'                => array( 'not_a_closed_code', '<script>alert(1)</script>', '' ),
+				'fault'                     => null,
+			)
 		);
 		$bad_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
 		self::assertIsArray( $bad_last );
@@ -811,15 +817,15 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				'candidate_version'         => null,
 				'offered_version'           => null,
 				'candidate_validation_code' => null,
-			),
-			false,
-			array( 'package_update_uri_invalid', 'header_update_uri_mismatch', 'digest_missing' )
+				'rejections'                => array( 'package_update_uri_invalid', 'header_update_uri_mismatch', 'digest_missing' ),
+				'fault'                     => null,
+			)
 		);
 		$mapped_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
 		self::assertIsArray( $mapped_last );
 		self::assertSame( array( 'package_update_uri_invalid', 'digest_missing' ), $mapped_last['rejections'] ?? null );
 
-		// Negative control 4: 1-arg and 2-arg invocations remain green.
+		// Negative control 4: empty rejections list remains green.
 		$one_arg_id              = str_repeat( 'f', 32 );
 		$start_event['check_id'] = $one_arg_id;
 		$registrar->activity_check_started( $start_event );
@@ -833,6 +839,8 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				'candidate_version'         => null,
 				'offered_version'           => null,
 				'candidate_validation_code' => null,
+				'rejections'                => array(),
+				'fault'                     => null,
 			)
 		);
 		$one_arg_last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
@@ -1088,6 +1096,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 					'retry_after'    => null,
 					'cleanup_status' => 'complete',
 					'rejections'     => $rejections,
+					'fault'          => null,
 				);
 			}
 		) )->bridge();

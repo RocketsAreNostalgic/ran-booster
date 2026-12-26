@@ -6298,9 +6298,7 @@ function initializeCreateReleaseWorkflow() {
 			releaseSelected &&
 			selectedRelease &&
 			selectedDeploymentPolicy() === 'automatic' &&
-			(selectedRelease.publicationImmutable === false ||
-				(selectedRelease.publicationImmutable === true &&
-					selectedRelease.provenanceVerified === false))
+			selectedRelease.publicationImmutable === false
 		);
 		createNotImmutableWarning.hidden = !isNotImmutable;
 		if (isNotImmutable && createNotImmutableMessage) {
@@ -6308,38 +6306,19 @@ function initializeCreateReleaseWorkflow() {
 				typeof selectedRelease.version === 'string'
 					? selectedRelease.version.trim()
 					: '';
-			const notAttested =
-				selectedRelease.publicationImmutable === true &&
-				selectedRelease.provenanceVerified === false;
-			if (notAttested) {
-				createNotImmutableMessage.textContent = version
-					? wp.i18n.sprintf(
-							/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
-							wp.i18n.__(
-								"Automatic won't install %s: the release provenance isn't verified.",
-								'ran-booster'
-							),
-							version
-						)
-					: wp.i18n.__(
-							"Automatic won't install this release: the release provenance isn't verified.",
+			createNotImmutableMessage.textContent = version
+				? wp.i18n.sprintf(
+						/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+						wp.i18n.__(
+							"Automatic won't install %s: the release isn't immutable.",
 							'ran-booster'
-						);
-			} else {
-				createNotImmutableMessage.textContent = version
-					? wp.i18n.sprintf(
-							/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
-							wp.i18n.__(
-								"Automatic won't install %s: the release isn't immutable.",
-								'ran-booster'
-							),
-							version
-						)
-					: wp.i18n.__(
-							"Automatic won't install this release: the release isn't immutable.",
-							'ran-booster'
-						);
-			}
+						),
+						version
+					)
+				: wp.i18n.__(
+						"Automatic won't install this release: the release isn't immutable.",
+						'ran-booster'
+					);
 		}
 		if (isNotImmutable) {
 			syncReleaseImmutabilityAction(createNotImmutableWarning);

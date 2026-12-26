@@ -118,7 +118,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$adapter = $this->adapter( $attempt, $lock );
 		$events  = array();
 
-		$result = $adapter->run(
+		$result = $adapter->with_lock(
 			function () use ( &$events, $lock ): string {
 				$this->fire_install_package_result(
 					new \WP_Error( 'copy_failed', 'Could not copy file.' ),
@@ -410,26 +410,29 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$attempt = $this->running_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
 		$adapter = $this->adapter( $attempt, $lock );
 
+		$caught = null;
 		try {
-			$adapter->run(
-				function (): never {
+			$adapter->with_lock(
+				function (): void {
 					self::assertTrue( $this->has_registered_hook( 'upgrader_install_package_result', PHP_INT_MAX ) );
 					throw new RuntimeException( 'boom before temp backup' );
 				}
 			);
-			self::fail( 'Expected exception from locked operation.' );
 		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'boom before temp backup', $failure->getMessage() );
+			$caught = $failure;
 		}
+		self::assertInstanceOf( RuntimeException::class, $caught );
+		self::assertSame( 'boom before temp backup', $caught->getMessage() );
 		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertFalse( $lock->is_occupied() );
 		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 
 		// When a temp-backup WP_Error occurs before an exception escapes, the hook is still removed
 		// and lock release is still deferred to shutdown while the exception propagates.
+		$caught = null;
 		try {
-			$adapter->run(
-				function (): never {
+			$adapter->with_lock(
+				function (): void {
 					$this->fire_install_package_result(
 						new \WP_Error( 'copy_failed', 'Could not copy file.' ),
 						array(
@@ -442,10 +445,11 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 					throw new RuntimeException( 'boom after temp backup' );
 				}
 			);
-			self::fail( 'Expected exception after temp-backup failure.' );
 		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'boom after temp backup', $failure->getMessage() );
+			$caught = $failure;
 		}
+		self::assertInstanceOf( RuntimeException::class, $caught );
+		self::assertSame( 'boom after temp backup', $caught->getMessage() );
 		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertTrue( $lock->is_occupied() );
 		self::assertTrue( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
@@ -520,7 +524,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			// Also confirm hostile WP_Error codes are dropped and baseline drift logs baseline_changed.
 			$drift_attempt = $this->running_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
 			$drift_adapter = $this->adapter( $drift_attempt, $lock );
-			$drift_adapter->run(
+			$drift_adapter->read_target( 'locked' );
+			$drift_adapter->with_lock(
 				function (): string {
 					$this->fire_install_package_result(
 						new \WP_Error( 'ghp_secret_code_1234567890abcdef1234567890', 'ghp_secret_msg_canary_0000' ),
@@ -534,14 +539,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 					return DeploymentOutcome::CODE_UPGRADER_FAILED;
 				}
 			);
-			$observed = $drift_adapter->baseline_now(
-				$drift_adapter->declaration(),
-				array(
-					'identifier' => 'second/second.php',
-					'version'    => '1.0.0',
-					'active'     => false,
-				)
-			);
+			$this->plugins->upgrade_version( 'second/second.php', '2.1.0' );
+			$observed = $drift_adapter->read_target( 'restored' );
 			self::assertNotNull( $observed );
 
 			$joined = implode( "\n", $this->captured_log_lines() );
@@ -552,7 +551,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			self::assertStringContainsString( '"outcome_code":"upgrader_failed_restore_pending"', $joined );
 			self::assertStringContainsString( '"source_code":"copy_failed"', $joined );
 			self::assertStringContainsString( 'branch update file-swap failed', $joined );
-			self::assertStringContainsString( '"branch_reason":"core_wordpress_failed"', $joined );
+			self::assertStringContainsString( '"branch_reason":"baseline_unreadable"', $joined );
 			self::assertStringContainsString( 'branch update post-swap baseline unreadable', $joined );
 			self::assertStringContainsString( '"branch_reason":"baseline_unreadable"', $joined );
 			self::assertStringContainsString( 'branch update lock release deferred for backup restore', $joined );
@@ -586,7 +585,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 		$GLOBALS['wp_current_filter'][] = 'shutdown'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate executing inside shutdown.
 		try {
-			$result = $adapter->run(
+			$result = $adapter->with_lock(
 				function (): string {
 					$this->fire_install_package_result(
 						new \WP_Error( 'copy_failed', 'Could not copy file.' ),
@@ -619,7 +618,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$attempt = $this->running_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
 		$adapter = $this->adapter( $attempt, $lock );
 
-		$adapter->run(
+		$adapter->with_lock(
 			function (): string {
 				$this->fire_install_package_result(
 					new \WP_Error( 'copy_failed', 'Could not copy file.' ),
@@ -654,6 +653,70 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 		self::assertTrue( $after_ran );
 		self::assertSame( '1999999999', $this->database->option_rows['auto_updater.lock'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_failed_temp_backup_restore_retains_lock_and_attempt_owner_for_activity_release(): void {
+		$this->prepare_wordpress_fixture();
+		$lock    = new WordPressUpdaterLock();
+		$attempt = $this->running_update( 'example/example.php', 'example', 'R_example', 'owner/example' );
+		$adapter = $this->adapter( $attempt, $lock );
+
+		// 1. Synchronous retain_lock() signal keeps lock and owner record held without scheduling shutdown release.
+		$result = $adapter->with_lock(
+			static function (): string {
+				WordPressUpdaterLock::retain_lock();
+				return DeploymentOutcome::CODE_RESTORATION_UNCERTAIN;
+			}
+		);
+		self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $result );
+		self::assertTrue( $lock->is_occupied() );
+		self::assertNotNull( $lock->recorded_attempt_owner( $attempt->get_id() ) );
+		self::assertFalse( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
+
+		// Clean up lock for phase 2.
+		$held_token = $lock->current_token();
+		self::assertIsString( $held_token );
+		self::assertTrue( $lock->release( $held_token ) );
+		self::assertFalse( $lock->is_occupied() );
+
+		// 2. Deferred shutdown retains lock and owner record when the restored target directory is missing after shutdown:10.
+		$plugin_dir = WP_PLUGIN_DIR . '/second';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Existing installed target before failed update.
+		mkdir( $plugin_dir, 0700, true );
+		$attempt2 = $this->running_update( 'second/second.php', 'second', 'R_second', 'owner/second' );
+		$adapter2 = $this->adapter( $attempt2, $lock );
+
+		$adapter2->with_lock(
+			function () use ( $plugin_dir ): string {
+				// Simulate WordPress moving target into upgrade-temp-backup before copy_failed, then failing to restore it.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Target moved away before copy_failed.
+				rmdir( $plugin_dir );
+				$this->fire_install_package_result(
+					new \WP_Error( 'copy_failed', 'Could not copy file.' ),
+					array(
+						'plugin'      => 'second/second.php',
+						'type'        => 'plugin',
+						'action'      => 'update',
+						'temp_backup' => array(
+							'slug' => 'second',
+							'src'  => WP_PLUGIN_DIR,
+							'dir'  => 'plugins',
+						),
+					)
+				);
+				return DeploymentOutcome::CODE_RESTORATION_UNCERTAIN;
+			}
+		);
+
+		self::assertTrue( $lock->is_occupied() );
+		self::assertTrue( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
+		$this->fire_shutdown();
+
+		// Restored target directory is still absent, so shutdown:PHP_INT_MAX-1 must retain the lock and owner record.
+		self::assertTrue( $lock->is_occupied() );
+		self::assertNotNull( $lock->recorded_attempt_owner( $attempt2->get_id() ) );
 	}
 
 	/** @param array<string, mixed> $hook_extra */
@@ -740,9 +803,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			$this->themes,
 			new ProviderRegistry(),
 			new RepositorySourceGuard( $this->database, $this->createStub( Database::class ) ),
-			$lock,
-			new WordPressCorePackageExecutor(),
-			$this->temp_root . '/.maintenance'
+			$lock
 		);
 	}
 

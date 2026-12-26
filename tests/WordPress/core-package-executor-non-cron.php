@@ -76,11 +76,11 @@ $ran_booster_executor = new WordPressCorePackageExecutor(
 
 try {
 	$ran_booster_result = $ran_booster_executor->update_plugin( $ran_booster_artifact, 'example', null, 'example/example.php' );
-	if ( 'wordpress_refused' !== $ran_booster_result->get_failure()?->value ) {
+	if ( 'core_wordpress_refused' !== $ran_booster_result->get_failure()?->value ) {
 		throw new RuntimeException( 'The non-cron update did not return the core operation result.' );
 	}
 	$ran_booster_result = $ran_booster_executor->install_plugin( $ran_booster_artifact, 'example', null );
-	if ( 'wordpress_refused' !== $ran_booster_result->get_failure()?->value ) {
+	if ( 'core_wordpress_refused' !== $ran_booster_result->get_failure()?->value ) {
 		throw new RuntimeException( 'The non-cron install did not return the core operation result.' );
 	}
 	if ( array( array( 'update', 'plugin' ), array( 'install', 'plugin' ) ) !== $ran_booster_calls ) {

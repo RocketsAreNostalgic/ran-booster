@@ -1,6 +1,6 @@
 <?php
 /**
- * Core Protocol-13 bridge connecting thin 4-method RepositoryReleaseSupport providers to ran/wp-release-updater.
+ * Core Protocol-16 bridge connecting thin 4-method RepositoryReleaseSupport providers to rocketsarenostalgic/wp-release-updater.
  *
  * @package RAN\Booster
  */
@@ -28,7 +28,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Centralizes Protocol 13 custom-source wiring, closure exception-to-envelope translation,
+ * Centralizes Protocol 16 custom-source wiring, closure exception-to-envelope translation,
  * prospective listing/inspection/acquisition, and native target construction for every release provider.
  *
  * @internal Core release-custody orchestrator; never exposed on the Provider API surface.
@@ -36,6 +36,17 @@ use Throwable;
 final class ManagedReleaseSourceBridge {
 
 	private const int MAX_RETRY_AFTER = 86400;
+
+	/** @var array<string, true> Closed 7-key public envelope keys emitted by Protocol 16 release sources. */
+	private const array ENVELOPE_KEYS = array(
+		'ok'             => true,
+		'code'           => true,
+		'value'          => true,
+		'retry_after'    => true,
+		'cleanup_status' => true,
+		'rejections'     => true,
+		'fault'          => true,
+	);
 
 	/** @var Closure(): int */
 	private Closure $maximum_artifact_bytes;
@@ -55,7 +66,7 @@ final class ManagedReleaseSourceBridge {
 	/** @var (Closure(string, string, string, string): void)|null */
 	private ?Closure $native_mutation_complete;
 
-	/** @var array<string, array{0: Closure, 1: Closure}> Per-request stable closure pairs preserving Protocol 13 same_declaration() identity. */
+	/** @var array<string, array{0: Closure, 1: Closure}> Per-request stable closure pairs preserving Protocol 16 same_declaration() identity. */
 	private array $native_closures = array();
 
 	/**
@@ -94,7 +105,7 @@ final class ManagedReleaseSourceBridge {
 	}
 
 	/**
-	 * Build one native release target backed by Protocol 13 closures, Core's operation guard, and Core's mutation callbacks.
+	 * Build one native release target backed by Protocol 16 closures, Core's operation guard, and Core's mutation callbacks.
 	 */
 	public function create_native_target(
 		string $provider_code,
@@ -161,7 +172,7 @@ final class ManagedReleaseSourceBridge {
 	}
 
 	/**
-	 * List bounded candidate releases through Protocol 13 custody and return Core's candidate projection.
+	 * List bounded candidate releases through Protocol 16 custody and return Core's candidate projection.
 	 *
 	 * @throws InvalidArgumentException  When repository identity or candidate asset names are malformed.
 	 * @throws ProviderRequestFailed     When filesystem, credentials, plan limits, rate limits, or host access fail.
@@ -182,12 +193,12 @@ final class ManagedReleaseSourceBridge {
 
 		$provider_failure        = null;
 		$release_rejection       = null;
-		[ $source, $web_origin ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, false, $provider_failure, $release_rejection );
+		[ $source, $web_origin ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, $provider_failure, $release_rejection );
 		if ( ! is_callable( array( $source, 'list' ) ) ) {
 			throw new RuntimeException( 'The public release source is incompatible.' );
 		}
 		$result = $this->invoke_release_source(
-			static fn (): mixed => $source->list( array(), true ),
+			static fn (): mixed => $source->list( array() ),
 			'Release candidate listing is unavailable.'
 		);
 		$this->assert_operation_allowed();
@@ -277,7 +288,7 @@ final class ManagedReleaseSourceBridge {
 		}
 
 		$provider_failure                    = null;
-		[ $source, , $canonical_update_uri ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, true, $provider_failure );
+		[ $source, , $canonical_update_uri ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, $provider_failure );
 		if ( ! is_callable( array( $source, 'inspect' ) ) ) {
 			throw new RuntimeException( 'The public release source is incompatible.' );
 		}
@@ -286,7 +297,7 @@ final class ManagedReleaseSourceBridge {
 			'Release inspection is unavailable.'
 		);
 		$this->assert_operation_allowed();
-		[ $result, $rejections ] = $this->without_rejections( $result );
+		$rejections = is_array( $result ) ? ( $result['rejections'] ?? null ) : null;
 		if ( $this->cleanup_failed( $result ) || $this->is_failure_envelope( $result, 'inspect', 'cleanup_failed' ) ) {
 			throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 		}
@@ -432,7 +443,7 @@ final class ManagedReleaseSourceBridge {
 	}
 
 	/**
-	 * Translate one caught provider failure or rejection into Protocol 13's `['ok' => false, ...]` array envelope.
+	 * Translate one caught provider failure or rejection into Protocol 16's `['ok' => false, ...]` array envelope.
 	 *
 	 * @internal Exposed for direct closure-bridge contract testing.
 	 * @return array{ok: false, code: string, retry_after?: ?int, rejections?: list<array{reason: string, detail: ?string}>, fault?: array<string, mixed>}
@@ -549,7 +560,7 @@ final class ManagedReleaseSourceBridge {
 		}
 
 		$provider_failure                    = null;
-		[ $source, , $canonical_update_uri ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, true, $provider_failure );
+		[ $source, , $canonical_update_uri ] = $this->prospective_source( $provider_code, $provider, $package_type, $repository, $channel, $provider_failure );
 		if ( ! is_callable( array( $source, 'acquire' ) ) ) {
 			throw new RuntimeException( 'The public release source is incompatible.' );
 		}
@@ -558,7 +569,7 @@ final class ManagedReleaseSourceBridge {
 			'Release acquisition is unavailable.'
 		);
 		$this->assert_operation_for_acquisition( $result );
-		[ $result, $rejections ] = $this->without_rejections( $result );
+		$rejections = is_array( $result ) ? ( $result['rejections'] ?? null ) : null;
 		if ( $this->cleanup_failed( $result ) || $this->is_failure_envelope( $result, 'acquire', 'cleanup_failed' ) ) {
 			throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 		}
@@ -738,7 +749,6 @@ final class ManagedReleaseSourceBridge {
 		string $package_type,
 		RepositoryReference $repository,
 		string $channel,
-		bool $rejection_reasons,
 		?ProviderFailure &$last_provider_failure,
 		?RepositoryReleaseRejected &$last_release_rejection = null
 	): array {
@@ -763,21 +773,20 @@ final class ManagedReleaseSourceBridge {
 
 		$maximum_artifact_bytes = $this->maximum_artifact_bytes();
 		$source                 = $registrar->releases(
-			$runtime_provider,
 			$package_type,
 			$repository->locator,
 			$repository_id,
+			$runtime_provider,
 			$channel,
 			null,
-			$maximum_artifact_bytes,
-			$rejection_reasons
+			$maximum_artifact_bytes
 		);
 
 		return array( $source, $web_origin, $canonical_update_uri );
 	}
 
 	/**
-	 * Build the pair of Protocol 13 closures wrapping `RepositoryReleaseSupport` with mandatory
+	 * Build the pair of Protocol 16 closures wrapping `RepositoryReleaseSupport` with mandatory
 	 * exception-to-envelope translation so provider errors never collapse into `operation_failed`.
 	 *
 	 * @return array{0: Closure, 1: Closure}
@@ -841,6 +850,16 @@ final class ManagedReleaseSourceBridge {
 					return array(
 						'ok'   => false,
 						'code' => 'runtime_unavailable',
+					);
+				}
+				// Protocol 16 ReleaseCustodyService accepts only the two host-owned assurance keys.
+				if ( is_array( $result['assurance_facts'] ?? null ) ) {
+					$result['assurance_facts'] = array_intersect_key(
+						$result['assurance_facts'],
+						array(
+							'publication_immutable' => true,
+							'provenance_verified'   => true,
+						)
 					);
 				}
 
@@ -944,6 +963,21 @@ final class ManagedReleaseSourceBridge {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 			throw new ProviderRequestFailed( $provider_failure );
 		}
+		$fault = is_array( $result ) && is_array( $result['fault'] ?? null ) ? $result['fault'] : null;
+		if ( null !== $fault && is_string( $fault['reason'] ?? null ) && in_array( $fault['reason'], ProviderFailure::REASONS, true ) ) {
+			$http_status = is_int( $fault['http_status'] ?? null ) && 100 <= $fault['http_status'] && 599 >= $fault['http_status'] ? $fault['http_status'] : null;
+			$retry_after = is_int( $fault['retry_after'] ?? null ) && 1 <= $fault['retry_after'] ? min( self::MAX_RETRY_AFTER, $fault['retry_after'] ) : null;
+			$reset_at    = is_int( $fault['reset_at'] ?? null ) && 1 <= $fault['reset_at'] ? $fault['reset_at'] : null;
+			$failure     = new ProviderFailure(
+				$fault['reason'],
+				$http_status,
+				$retry_after,
+				$reset_at,
+				source_code: '' !== $code ? 'release_updater.' . $code : null
+			);
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
+			throw new ProviderRequestFailed( $failure );
+		}
 		if ( 'plan_feature_unavailable' === $code ) {
 			$failure = new ProviderFailure( 'plan_feature_unavailable', 402, source_code: 'release_updater.plan_feature_unavailable' );
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
@@ -982,24 +1016,9 @@ final class ManagedReleaseSourceBridge {
 			|| $this->is_failure_envelope( $result, $operation, 'rate_limited' )
 			|| $this->is_failure_envelope( $result, $operation, 'plan_feature_unavailable' )
 			|| $this->is_failure_envelope( $result, $operation, 'operation_failed' )
-			|| $this->is_failure_envelope( $result, $operation, 'provider_unavailable' )
+			|| $this->is_failure_envelope( $result, $operation, 'unsupported_provider' )
 			|| $this->is_failure_envelope( $result, $operation, 'runtime_not_ready' )
 			|| $this->is_failure_envelope( $result, $operation, 'runtime_unavailable' );
-	}
-
-	/** @return array{0: mixed, 1: mixed} */
-	private function without_rejections( mixed $result ): array {
-		if ( ! is_array( $result ) || 6 !== count( $result ) || ! array_key_exists( 'rejections', $result ) ) {
-			return array( $result, null );
-		}
-		$rejections = $result['rejections'];
-		unset( $result['rejections'] );
-		if ( null !== $rejections && ( false !== ( $result['ok'] ?? null ) || 'package_incompatible' !== ( $result['code'] ?? null ) ) ) {
-			$result['rejections'] = $rejections;
-			return array( $result, null );
-		}
-
-		return array( $result, $rejections );
 	}
 
 	/** @internal Validated required PHP/WP versions from the latest release rejection.
@@ -1085,7 +1104,7 @@ final class ManagedReleaseSourceBridge {
 			'archive_entry_limit' => 'package_archive_entry_limit',
 			'archive_path_unsafe' => 'package_archive_path_unsafe',
 			'archive_path_duplicate' => 'package_archive_path_duplicate',
-			'archive_root_not_single' => 'package_archive_root_invalid',
+			'archive_root_mismatch', 'archive_root_not_single' => 'package_archive_root_invalid',
 			'no_package_header', 'header_name_missing', 'header_version_missing' => 'package_header_missing',
 			'package_type_mismatch' => 'package_type_mismatch',
 			'header_plugin_ambiguous', 'header_duplicate' => 'package_header_ambiguous',
@@ -1112,7 +1131,7 @@ final class ManagedReleaseSourceBridge {
 			'package_archive_entry_limit' => 'archive_entry_limit',
 			'package_archive_path_unsafe' => 'archive_path_unsafe',
 			'package_archive_path_duplicate' => 'archive_path_duplicate',
-			'package_archive_root_invalid' => 'archive_root_not_single',
+			'package_archive_root_invalid' => 'archive_root_mismatch',
 			'package_header_missing' => 'no_package_header',
 			'package_type_mismatch' => 'package_type_mismatch',
 			'package_header_ambiguous' => 'header_plugin_ambiguous',
@@ -1170,15 +1189,26 @@ final class ManagedReleaseSourceBridge {
 		);
 	}
 
+	private function has_envelope_shape( mixed $result ): bool {
+		return is_array( $result )
+			&& count( self::ENVELOPE_KEYS ) === count( $result )
+			&& array() === array_diff_key( $result, self::ENVELOPE_KEYS )
+			&& ( null === $result['rejections'] || is_array( $result['rejections'] ) )
+			&& ( null === $result['fault'] || is_array( $result['fault'] ) );
+	}
+
 	private function is_success_envelope( mixed $result, string $code, string $cleanup_status ): bool {
-		return is_array( $result ) && 5 === count( $result )
-			&& array() === array_diff( array_keys( $result ), array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ) )
-			&& true === $result['ok'] && $code === $result['code'] && null === $result['retry_after'] && $cleanup_status === $result['cleanup_status'];
+		return $this->has_envelope_shape( $result )
+			&& true === $result['ok']
+			&& $code === $result['code']
+			&& null === $result['retry_after']
+			&& $cleanup_status === $result['cleanup_status']
+			&& null === $result['rejections']
+			&& null === $result['fault'];
 	}
 
 	private function cleanup_failed( mixed $result ): bool {
-		if ( ! is_array( $result ) || 5 !== count( $result )
-			|| array() !== array_diff( array_keys( $result ), array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ) )
+		if ( ! $this->has_envelope_shape( $result )
 			|| false !== $result['ok']
 			|| ! is_string( $result['code'] ) || 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $result['code'] )
 			|| null !== $result['value']
@@ -1192,8 +1222,7 @@ final class ManagedReleaseSourceBridge {
 	}
 
 	private function is_failure_envelope( mixed $result, string $operation, string $code ): bool {
-		if ( ! is_array( $result ) || 5 !== count( $result )
-			|| array() !== array_diff( array_keys( $result ), array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ) )
+		if ( ! $this->has_envelope_shape( $result )
 			|| false !== $result['ok'] || $code !== $result['code'] || null !== $result['value']
 			|| ! in_array( $result['cleanup_status'], array( 'not_applicable', 'complete', 'failed' ), true )
 			|| ( 'list' === $operation && 'not_applicable' !== $result['cleanup_status'] )

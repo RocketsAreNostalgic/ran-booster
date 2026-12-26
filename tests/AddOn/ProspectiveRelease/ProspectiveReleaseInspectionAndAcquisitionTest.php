@@ -814,6 +814,7 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 					'retry_after'    => null,
 					'cleanup_status' => 'complete',
 					'rejections'     => $rejections,
+					'fault'          => null,
 				);
 			}
 		) )->bridge();

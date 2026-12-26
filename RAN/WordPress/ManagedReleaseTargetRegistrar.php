@@ -40,7 +40,7 @@ use Throwable;
  */
 final class ManagedReleaseTargetRegistrar {
 
-	/** Closed mapping from `ran/wp-release-updater` check rejection codes to Core preflight reason codes. */
+	/** Closed mapping from `rocketsarenostalgic/wp-release-updater` check rejection codes to Core preflight reason codes. */
 	private const array UPDATER_REJECTION_MAP = array(
 		'release_draft'              => 'invalid_release',
 		'asset_metadata_invalid'     => 'invalid_release',
@@ -164,7 +164,7 @@ final class ManagedReleaseTargetRegistrar {
 		$this->release_bridge = $release_bridge;
 	}
 
-	/** Return Core's centralized Protocol 13 release bridge when configured. */
+	/** Return Core's centralized Protocol 16 release bridge when configured. */
 	public function release_bridge(): ?ManagedReleaseSourceBridge {
 		return $this->release_bridge;
 	}
@@ -235,7 +235,7 @@ final class ManagedReleaseTargetRegistrar {
 		$this->targets_registered = true;
 		if ( function_exists( 'add_filter' ) ) {
 			add_action( 'ran_wp_release_updater_check_started_v1', array( $this, 'activity_check_started' ), 1 );
-			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 3 );
+			add_action( 'ran_wp_release_updater_check_completed_v1', array( $this, 'activity_check_completed' ), 1, 1 );
 			// WordPress's own check announces its outcomes once its final save is written; every save it starts is
 			// seen first, written or not. WordPress fires nothing after it decides an unchanged value needs no write, so
 			// those wait for the next announcement or the request's end, after Booster's own shutdown work at
@@ -396,8 +396,7 @@ final class ManagedReleaseTargetRegistrar {
 		self::$exact_installs[ $key ] = true;
 		try {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The shared release updater owns this documented exact-install filter.
-			$report = null === $confirmation ? apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identifier, $release_identity, $tag, $version, $allow_older )
-				: apply_filters( 'ran_wp_release_updater_install_confirmed_release_v1', null, $type, $identifier, $release_identity, $tag, $version, $allow_older, $confirmation ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Shared updater confirmation contract.
+			$report = apply_filters( 'ran_wp_release_updater_install_exact_release_v1', null, $type, $identifier, $release_identity, $tag, $version, $allow_older, $confirmation );
 		} finally {
 			unset( self::$chosen_guards[ $key ] );
 			$installed = self::take_exact_install( $key );
@@ -437,7 +436,7 @@ final class ManagedReleaseTargetRegistrar {
 				&& 'completed' === ( $finalization['host_completion'] ?? null ) ? 'installed' : 'uncertain';
 		}
 		if ( true === ( $report['finalization_pending'] ?? null )
-			|| in_array( $report['code'], array( 'host_completion_failed', 'install_commit_failed', 'lease_release_failed', 'archive_cleanup_failed', 'unexpected_failure', 'unverified_install_result' ), true ) ) {
+			|| in_array( $report['code'], array( 'host_completion_failed', 'install_commit_failed', 'lease_release_failed', 'cleanup_failed', 'archive_cleanup_failed', 'backup_restore_pending', 'unexpected_failure', 'unverified_install_result' ), true ) ) {
 			return 'uncertain';
 		}
 		if ( 'failed' === ( $report['status'] ?? null ) ) {
@@ -457,7 +456,7 @@ final class ManagedReleaseTargetRegistrar {
 
 		// The updater reports refusal only when WordPress has not started its upgrader.
 		return match ( $report['code'] ) {
-			'confirmation_changed', 'release_older', 'candidate_descriptor_mismatch', 'policy_disabled', 'policy_forced_off' => $report['code'],
+			'confirmation_changed', 'release_older', 'candidate_descriptor_mismatch', 'policy_disabled', 'policy_forced_off', 'maintenance_active' => $report['code'],
 			default => 'refused',
 		};
 	}
@@ -952,7 +951,7 @@ final class ManagedReleaseTargetRegistrar {
 		}
 	}
 
-	/** Called only by Core's bound Protocol-13 registrar after private staging verification. */
+	/** Called only by Core's bound Protocol-16 registrar after private staging verification. */
 	public function begin_provider_native_mutation( string $type, string $identity ): string {
 		$key     = self::key( $type, $identity );
 		$pending = $this->native_updates[ $key ] ?? null;
@@ -1119,7 +1118,7 @@ final class ManagedReleaseTargetRegistrar {
 		$type       = $pending['target']['type'];
 		$identifier = $pending['target']['identifier'];
 		$error_code = $failed ? self::upgrader_wp_error_code( $upgrader ) : null;
-		// Protocol-13 targets complete strictly through private finalization, so this fallback path only handles failures and lock release.
+		// Protocol-16 targets complete strictly through private finalization, so this fallback path only handles failures and lock release.
 		if ( $pending['automatic'] || null === $pending['lock'] ) {
 			if ( $failed ) {
 				$this->log_and_record_native_outcome( $type, $identifier, $pending['authority'], $is_switch, 'native release update failed', 'upgrader_failed', 'failed', 'upgrader_failed', $error_code );
@@ -1335,25 +1334,31 @@ final class ManagedReleaseTargetRegistrar {
 	}
 
 	/** @param array<string, mixed> $event Completion uses only its captured begin identity. */
-	public function activity_check_completed( array $event, mixed $rate_limited = false, mixed $rejections = array() ): void {
+	public function activity_check_completed( array $event ): void {
 		if ( $this->self_update_executed ) {
 			return;
 		}
 		$id  = is_string( $event['check_id'] ?? null ) ? ( $this->activity_checks[ $event['check_id'] ] ?? null ) : null;
 		$key = is_string( $event['check_id'] ?? null ) ? ( $this->check_targets[ $event['check_id'] ] ?? null ) : null;
-		if ( null === $key || array_diff( array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code' ), array_keys( $event ) ) || count( $event ) !== 8 || ! is_string( $event['status'] ?? null ) || ! is_string( $event['reason'] ?? null ) ) {
+		if ( null === $key
+			|| array_diff( array( 'check_id', 'status', 'reason', 'relationship', 'installed_version', 'candidate_version', 'offered_version', 'candidate_validation_code', 'rejections', 'fault' ), array_keys( $event ) )
+			|| count( $event ) !== 10
+			|| ! is_string( $event['status'] ?? null )
+			|| ! is_string( $event['reason'] ?? null )
+			|| ! is_array( $event['rejections'] ?? null )
+			|| ( null !== $event['fault'] && ! is_array( $event['fault'] ) ) ) {
 			return;
 		}
 		$expected = match ( $event['reason'] ) {
 			'update_available', 'newer_release_observed', 'no_candidates', 'no_newer_candidate', 'candidate_not_newer' => 'succeeded',
 			'candidate_rejected', 'candidate_not_eligible', 'candidate_admission_rejected' => 'rejected',
-			'policy_disabled', 'policy_forced_off', 'discovery_not_admitted' => 'skipped',
-			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'offer_token_unavailable', 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable' => 'failed',
+			'policy_disabled', 'policy_forced_off', 'discovery_not_admitted', 'not_modified' => 'skipped',
+			'unexpected_failure', 'runtime_busy', 'runtime_identity_invalid', 'filesystem_unavailable', 'filesystem_unsupported', 'offer_token_unavailable', 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'repository_identity_changed', 'rate_limited', 'plan_feature_unavailable', 'credential_unavailable', 'repository_access_unavailable', 'search_exhausted', 'operation_failed', 'runtime_liveness_lost' => 'failed',
 			default => null,
 		};
 		if ( null === $expected || $event['status'] !== $expected
 			|| ! in_array( $event['relationship'], array( null, 'newer', 'same', 'older', 'invalid' ), true )
-			|| ! in_array( $event['candidate_validation_code'], array( null, 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'archive_identity_verified', 'plan_feature_unavailable' ), true ) ) {
+			|| ! in_array( $event['candidate_validation_code'], array( null, 'release_list_failed', 'candidate_list_invalid', 'candidate_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'archive_identity_verified', 'plan_feature_unavailable', 'rate_limited', 'credential_unavailable', 'repository_access_unavailable', 'repository_identity_changed', 'search_exhausted' ), true ) ) {
 			return;
 		}
 		$facts = array();
@@ -1364,9 +1369,11 @@ final class ManagedReleaseTargetRegistrar {
 			}
 			$facts[ $field ] = $value;
 		}
+		$fault_reason = is_array( $event['fault'] ) && is_string( $event['fault']['reason'] ?? null ) ? $event['fault']['reason'] : null;
+		$rate_limited = in_array( $fault_reason, array( 'rate_limited', 'rate_limited_secondary' ), true );
 		// The stored row keeps the same qualified reason, so a later page reads what this request observed.
 		$reason = match ( true ) {
-			true === $rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed' ), true ) => 'rate_limited',
+			$rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed' ), true ) => 'rate_limited',
 			'candidate_rejected' === $event['reason'] && 'candidate_admission_rejected' === $event['candidate_validation_code'] => 'candidate_admission_rejected',
 			'candidate_invalid' === $event['reason'] && 'candidate_list_invalid' === $event['candidate_validation_code'] => 'candidate_list_invalid',
 			'no_newer_candidate' === $event['reason'] && 'candidate_not_newer' === $event['candidate_validation_code'] => 'candidate_not_newer',
@@ -1383,7 +1390,7 @@ final class ManagedReleaseTargetRegistrar {
 			return;
 		}
 		if ( 'rejected' === $event['status'] ) {
-			$mapped_rejections = self::map_check_rejections( $rejections );
+			$mapped_rejections = self::map_check_rejections( $event['rejections'] );
 			if ( array() !== $mapped_rejections ) {
 				$facts['rejections'] = implode( ',', $mapped_rejections );
 			}
@@ -2063,9 +2070,7 @@ final class ManagedReleaseTargetRegistrar {
 			'auto_update_plugin'                       => 'filter_auto_update',
 			'ran_wp_release_updater_check_releases_v1' => 'filter_check_releases',
 			'ran_wp_release_updater_refresh_target_v1' => 'filter_refresh_target',
-			'ran_wp_release_updater_offer_release_v1'  => 'filter_offer_release',
 			'ran_wp_release_updater_install_exact_release_v1' => 'filter_install_exact_release',
-			'ran_wp_release_updater_install_confirmed_release_v1' => 'filter_install_confirmed_release',
 		);
 		foreach ( array_keys( $GLOBALS['wp_filter'] ) as $hook_name ) {
 			if ( is_string( $hook_name ) && str_starts_with( $hook_name, 'update_plugins_' ) ) {
@@ -2163,7 +2168,7 @@ final class ManagedReleaseTargetRegistrar {
 		if ( null === $this->self_plugin_identifier || '' === $this->self_plugin_identifier ) {
 			return false;
 		}
-		$probe = array( $updater, 'filter_install_confirmed_release' );
+		$probe = array( $updater, 'filter_install_exact_release' );
 		if ( ! is_callable( $probe ) ) {
 			return false;
 		}

@@ -20,7 +20,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase, TestReleaseArtifactCustody};
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\{AdmittedBranchStageFailure, BranchDeploymentDeclaration};
+use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, BranchTarget};
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 
@@ -64,8 +64,8 @@ final class AdmittedBranchPathsTest extends TestCase {
 		$update_adapter  = $this->host_adapter( 'update', 'theme', 'registered', 'registered', null, $themes );
 		$install_adapter = $this->host_adapter( 'install', 'theme', 'registered', null, null, $themes );
 
-		self::assertSame( $this->base . '/secondary/registered', $update_adapter->target_directory( $update_adapter->declaration() ) );
-		self::assertSame( $this->base . '/secondary/registered', $install_adapter->target_directory( $install_adapter->declaration() ) );
+		self::assertSame( $this->base . '/secondary/registered', $update_adapter->target_directory( $update_adapter->target() ) );
+		self::assertSame( $this->base . '/secondary/registered', $install_adapter->target_directory( $install_adapter->target() ) );
 		self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'registered' ), 'An install must not overwrite a theme in a secondary root.' );
 		self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'absent' ) );
 	}
@@ -108,13 +108,12 @@ final class AdmittedBranchPathsTest extends TestCase {
 		foreach ( array( 'shared/one.php', 'shared/two.php' ) as $identifier ) {
 			$plugins->managed[ $identifier ] = $this->plugin( $identifier );
 		}
-		$adapter     = $this->host_adapter( 'update', 'plugin', 'shared', 'shared/two.php', $plugins );
-		$declaration = $adapter->declaration();
+		$adapter = $this->host_adapter( 'update', 'plugin', 'shared', 'shared/two.php', $plugins );
+		$adapter->target();
 
-		self::assertSame( 'shared/two.php', $adapter->frozen_target( $declaration, false )['identifier'] ?? null );
-		$adapter->recheck_managed( $declaration );
+		self::assertSame( 'shared/two.php', $adapter->read_target( 'locked' )['identifier'] ?? null );
 		// The postcondition reads the exact admitted file, never the folder, where the sibling would be found first.
-		self::assertSame( 'shared/two.php', $adapter->installed( $declaration )['identifier'] );
+		self::assertSame( 'shared/two.php', $adapter->read_target( 'installed' )['identifier'] ?? null );
 	}
 
 	public function test_release_custody_copies_under_the_word_press_temp_directory_without_a_doubled_separator(): void {
@@ -205,22 +204,22 @@ final class AdmittedBranchPathsTest extends TestCase {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Stub WordPress file.php include for readiness test.
 			file_put_contents( $wp_includes . '/file.php', "<?php\n" );
 		}
-		$declaration = new BranchDeploymentDeclaration( '1', 'theme', 'registered', 'owner/registered', 'R_registered', 'main', null, 'install', null, null );
+		$target = new BranchTarget( 'theme', 'registered', 'install' );
 
 		$GLOBALS['ran_booster_admitted_temp_root']           = $this->base . '/themes';
 		$GLOBALS['ran_booster_admitted_filesystem_method']   = 'ssh2';
 		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = true;
-		AdmittedBranchHostAdapter::assert_local_readiness( $declaration, 1024, true );
+		AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true );
 		$this->addToAssertionCount( 1 );
 
 		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = false;
 
 		$failure = self::assert_throws(
-			AdmittedBranchStageFailure::class,
-			static fn () => AdmittedBranchHostAdapter::assert_local_readiness( $declaration, 1024, true ),
+			BranchFailure::class,
+			static fn () => AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true ),
 			'Unavailable WP_Filesystem must fail readiness cleanly.'
 		);
-		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome_code );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome );
 	}
 
 	private function host_adapter(
@@ -279,9 +278,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 			$themes ?? $this->createStub( ThemeRepository::class ),
 			new ProviderRegistry(),
 			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
-			new WordPressUpdaterLock(),
-			new WordPressCorePackageExecutor(),
-			$this->base . '/maintenance'
+			new WordPressUpdaterLock()
 		);
 	}
 

@@ -1392,7 +1392,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				);
 				self::assertIsArray( $extension_offer, 'Without self-update latch, first-party extension discovery must produce an admitted update offer.' );
 				self::assertSame( $bitbucket_version, $extension_offer['version'] ?? null );
-				self::assertSame( 4, count( $GLOBALS['ran_booster_test_http_requests'] ), 'Negative control confirms extension discovery issues its 4 GitHub HTTP requests when unlatched.' );
+				self::assertSame( 3, count( $GLOBALS['ran_booster_test_http_requests'] ), 'Negative control confirms extension discovery issues its 3 GitHub HTTP requests when unlatched.' );
 				return;
 			}
 
@@ -1633,9 +1633,9 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 			self::assertNull( $this->apply_wp_filter( 'pre_unzip_file', null, $owned_archive, $staged_root, array(), 0.0 ) );
 
-			$pending = ( new \ReflectionProperty( $self_updater, 'pending_install' ) )->getValue( $self_updater );
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\PendingInstallState::class, $pending );
-			self::assertTrue( $pending->extraction_admitted() );
+			$pending = ( new \ReflectionProperty( $self_updater, 'attempt' ) )->getValue( $self_updater );
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, $pending );
+			self::assertTrue( $pending->extraction_admitted );
 			self::assertFalse( $pending->staging_verified(), 'Staging verification must not occur before upgrader_source_selection.' );
 
 			// First self-update passes upgrader_pre_install (latching self-update) while retaining upgrader_source_selection.
@@ -1668,7 +1668,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			self::assertSame( 'repeat_source', $repeat_source->get_error_code() );
 
 			// Pending installation evidence and updater lock must survive intact until completion and shutdown.
-			self::assertTrue( $pending->active(), 'Repeated Booster attempt must not clear pending_install.' );
+			self::assertTrue( $pending->active, 'Repeated Booster attempt must not clear pending_install.' );
 			self::assertTrue( $pending->staging_verified(), 'Verified staging evidence must survive repeated attempt.' );
 			self::assertSame( $lock_token, $wpdb->lock_value, 'Updater lock must stay held until shutdown verification.' );
 			self::assertSame( 0, $wpdb->delete_count, 'Repeated Booster attempt must not release the updater lock prematurely.' );
@@ -1683,7 +1683,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'clear_destination'  => true,
 			);
 			self::assertSame( $install_result, $this->apply_wp_filter( 'upgrader_install_package_result', $install_result, $self_extra ) );
-			self::assertTrue( $pending->install_result_captured(), 'First install result must be captured cleanly.' );
+			self::assertTrue( $pending->install_result_captured, 'First install result must be captured cleanly.' );
 
 			$this->do_wp_action(
 				'upgrader_process_complete',
@@ -1695,7 +1695,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 					'plugins' => array( 'ran-booster/ran-booster.php' ),
 				)
 			);
-			self::assertTrue( $pending->completion_observed(), 'First install completion must be observed cleanly.' );
+			self::assertTrue( $pending->completion_observed, 'First install completion must be observed cleanly.' );
 
 			$status_before_shutdown = $self_updater->status();
 			self::assertNull( $status_before_shutdown['last_native_outcome'] );
@@ -1842,10 +1842,10 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			self::assertInstanceOf( \WP_Error::class, $selected_source, 'Tampered staged package must be rejected during upgrader_source_selection after upgrader_pre_install.' );
 			self::assertSame( 'ran_wp_release_updater_staged_package_identity_invalid', $selected_source->get_error_code() );
 
-			$pending = ( new \ReflectionProperty( $self_updater, 'pending_install' ) )->getValue( $self_updater );
-			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\PendingInstallState::class, $pending );
+			$pending = ( new \ReflectionProperty( $self_updater, 'attempt' ) )->getValue( $self_updater );
+			self::assertInstanceOf( \RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt::class, $pending );
 			self::assertFalse( $pending->staging_verified() );
-			self::assertFalse( $pending->active() );
+			self::assertFalse( $pending->active );
 			self::assertNull( $wpdb->lock_value, 'Failed staging verification must release the updater lock.' );
 			self::assertSame( 1, $wpdb->delete_count );
 		} finally {
@@ -1856,7 +1856,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	private function load_wp_hook_runtime_shims( string $plugin_root ): void {
 		require_once dirname( __DIR__ ) . '/Support/WPError.php';
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines the WordPress plugin root for the fixture.
 		define( 'WP_PLUGIN_DIR', $plugin_root );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated process initializes WordPress hook globals.
@@ -2151,7 +2151,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				}
 				$copy = dirname( $this->release_zip ) . '/acquired-' . bin2hex( random_bytes( 6 ) ) . '.zip';
 				copy( $this->release_zip, $copy );
-				$identity = \RAN\WPReleaseUpdater\V1\Archive\FileCustody::identity( $copy );
+				$identity = \RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive::read_stat( $copy );
 				if ( null === $identity ) {
 					throw new \RuntimeException( 'Unable to stat acquired fixture archive.' );
 				}
@@ -2201,17 +2201,15 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$wpdb,
 			array(
 				'archive_root'               => basename( $installed_dir ),
-				'configuration_update_uri'   => $canonical_uri,
+				'canonical_update_uri'       => $canonical_uri,
 				'header_file'                => basename( $installed_identity ),
 				'installed_package_identity' => $installed_identity,
 				'maximum_artifact_bytes'     => 52428800,
 				'metadata_name'              => $plugin_name,
-				'offer_update_uri'           => $canonical_uri,
 				'php_runtime_version'        => PHP_VERSION,
 				'provider_code'              => 'github',
 				'repository_identity'        => $repo_id,
 				'repository_locator'         => $repo_locator,
-				'staged_package_update_uri'  => $canonical_uri,
 				'target_type'                => 'plugin',
 				'theme_template'             => '',
 				'wordpress_runtime_version'  => '7.0',
@@ -2326,7 +2324,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	): void {
 		require_once __DIR__ . '/ManagedReleaseRuntimeWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/WPError.php';
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$GLOBALS['ran_booster_runtime_actions'] = array();
 		$GLOBALS['ran_booster_ctx_is_admin']    = $is_admin;
 		$GLOBALS['ran_booster_ctx_doing_cron']  = $doing_cron;

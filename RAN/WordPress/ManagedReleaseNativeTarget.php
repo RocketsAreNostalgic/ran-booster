@@ -17,7 +17,7 @@ use RAN\UpdaterSupport\V1\FailureText;
 use Throwable;
 
 /**
- * Maps any managed package onto `ran/wp-release-updater` through Protocol 13 custom release sources.
+ * Maps any managed package onto `rocketsarenostalgic/wp-release-updater` through Protocol 16 custom release sources.
  *
  * Registration, refresh, and status failures are retained as closed, screened codes readable via
  * `status()` without carrying raw exception text.
@@ -80,10 +80,10 @@ final class ManagedReleaseNativeTarget implements RepositoryReleaseNativeTarget 
 					$registrar = $registrar->with_allow_mutable_automatic_updates( true === ( $this->allow_mutable_auto_updates )() );
 				}
 				$arguments = array(
-					$this->runtime_provider,
 					$this->metadata_file,
 					$this->repository,
 					$this->provider_repository_id,
+					$this->runtime_provider,
 					$this->channel,
 					$this->deployment_policy,
 					null,

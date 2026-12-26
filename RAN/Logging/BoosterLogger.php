@@ -59,6 +59,8 @@ final class BoosterLogger {
 		'unsupported',
 		'runtime_busy',
 		'filesystem_unavailable',
+		'filesystem_unsupported',
+		'maintenance_active',
 		'discovery_not_admitted',
 		'offer_token_unavailable',
 		'runtime_liveness_lost',

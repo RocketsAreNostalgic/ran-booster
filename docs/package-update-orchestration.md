@@ -397,7 +397,7 @@ push. **Disabled** permits neither.
    version, chosen release ID, tag, version, ZIP asset ID and SHA-256
    digest from the listing. Core passes these artifact facts and any
    explicit downgrade consent to
-   `ran_wp_release_updater_install_confirmed_release_v1`. The updater
+   `ran_wp_release_updater_install_exact_release_v1`. The updater
    reacquires the chosen ZIP and checks it before WordPress replaces files.
    A change to the selected asset ID, digest or installed version requires
    fresh confirmation. An unrelated new release leaves the choice valid.
@@ -414,7 +414,7 @@ native transient; it does not install or downgrade. Returning to Branch mirrors
 the switch to Releases (PU-041): **Check branch** previews the chosen branch
 archive (disposable ZIP, cleaned up immediately), **Use branch** confirms the resolved branch,
 commit and version (requiring explicit consent when older), installs that exact
-branch build through `BranchUpdater::for_admitted_attempt()` under
+branch build through `BranchDeploymentRunner::run()` under
 `WordPressUpdaterLock::acquire('return_to_branch')` with no
 `DeploymentAttempt` row, commits the source and branch change atomically while
 still holding the lock, sets Updates to Manual, and invalidates release and
@@ -926,12 +926,12 @@ The current contracts are implemented in:
 - `RAN/WordPress/ManagedReleaseTargetRegistrar.php`
 - `RAN/RepositoryProvider/RepositoryReleaseSupport.php`
 - `RAN/RepositoryProvider/RepositoryReleaseArtifact.php`
-- `vendor/ran/booster-github-provider/src/GitHubReleaseArtifact.php`
+- `vendor/rocketsarenostalgic/booster-github/src/GitHubProvider.php`
 - `RAN/Deployment/PreparedArtifact.php`
-- `vendor/ran/wp-branch-updater/src/WordPress/WordPressCorePackageExecutor.php`
-- `vendor/ran/wp-release-updater/src/Provider/GitHub/GitHubReleaseService.php`
-- `vendor/ran/wp-release-updater/src/WordPress/NativePackageUpdater.php`
-- `vendor/ran/wp-release-updater/src/Provider/GitHub/ProspectiveReleaseInspection.php`
+- `vendor/rocketsarenostalgic/wp-branch-updater/src/WordPress/WordPressCorePackageExecutor.php`
+- `vendor/rocketsarenostalgic/wp-release-updater/src/Provider/GitHub/GitHubReleaseSource.php`
+- `vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativePackageUpdater.php`
+- `vendor/rocketsarenostalgic/wp-release-updater/src/Provider/ReleaseCustodyService.php`
 - `RAN/Webhook/WebhookProcessor.php`
 - `RAN/Deployment/DeploymentAttemptRepository.php`
 - `RAN/Deployment/DeploymentCoordinator.php`

@@ -160,8 +160,8 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		}
 		$this->assert_failure(
 			$failed,
-			RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_UNCERTAIN,
-			RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_RESTORED
+			RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_UNCERTAIN,
+			RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED
 		);
 		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
 
@@ -177,12 +177,12 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		} finally {
 			remove_filter( 'auto_update_plugin', $blocked, 100 );
 		}
-		$this->assert_failure( $refused, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_REFUSED );
+		$this->assert_failure( $refused, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_REFUSED );
 		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
 
 		$fatal    = $this->artifact( 'plugin', $slug, '4.0.0', 'plugin-fatal' );
 		$restored = $this->with_scrape_response( true, static fn () => $executor->update_plugin( $fatal, $slug, null, $identifier ) );
-		$this->assert_failure( $restored, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_RESTORED );
+		$this->assert_failure( $restored, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED );
 		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
 	}
 
@@ -210,7 +210,7 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		} finally {
 			remove_filter( 'pre_http_request', $block_request, 100 );
 		}
-		$this->assert_failure( $missing, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::INVALID_REQUEST );
+		$this->assert_failure( $missing, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_INVALID_REQUEST );
 		if ( 0 !== $missing_requests || file_exists( get_theme_root() . '/' . $child_slug ) || $this->has_added_hooks( $before, $this->hook_fingerprint() ) ) {
 			throw new RuntimeException( 'A child theme with a missing parent reached mutation or a secondary request.' );
 		}
@@ -226,7 +226,7 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		}
 		// A parent named in another case could be the theme's own folder (PackageDirectory::names_collide()).
 		$self_parent = ucfirst( $parent_slug );
-		$this->assert_failure( $executor->install_theme( $this->artifact( 'theme', $self_parent, '1.0.0', 'self-parent', null, $parent_slug ), $self_parent, null ), RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::INVALID_REQUEST );
+		$this->assert_failure( $executor->install_theme( $this->artifact( 'theme', $self_parent, '1.0.0', 'self-parent', null, $parent_slug ), $self_parent, null ), RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_INVALID_REQUEST );
 
 		$theme_install = $this->artifact( 'theme', $slug, '1.0.0', 'theme-install' );
 		$this->assert_success( $this->with_hook_restoration_check( static fn () => $executor->install_theme( $theme_install, $slug, null ) ) );
@@ -259,9 +259,9 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		$artifact = $this->artifact( 'plugin', $slug, '1.0.0', 'failure-fixture' );
 		$secret   = 'Authorization: Bearer never-retain-this';
 		$cases    = array(
-			array( false, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_REFUSED ),
-			array( new WP_Error( 'provider_secret', $secret ), RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_FAILED ),
-			array( new RuntimeException( $secret ), RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_UNCERTAIN ),
+			array( false, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_REFUSED ),
+			array( new WP_Error( 'provider_secret', $secret ), RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED ),
+			array( new RuntimeException( $secret ), RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_UNCERTAIN ),
 		);
 
 		foreach ( $cases as $case ) {
@@ -623,7 +623,7 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		}
 	}
 
-	private function assert_success( RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult $result ): void {
+	private function assert_success( RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult $result ): void {
 		if ( ! $result->is_successful() ) {
 			// Diagnostic exception is consumed by the disposable CLI proof, not rendered as HTML.
 			throw new RuntimeException( 'WordPress core did not complete the disposable package operation: ' . ( $result->get_failure()->value ?? 'unknown_failure' ) );
@@ -631,11 +631,11 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 	}
 
 	private function assert_failure(
-		RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult $result,
-		RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure $failure,
-		RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure ...$alternative_failures
+		RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult $result,
+		RAN\WPBranchUpdater\V1\Runtime\FailureReason $failure,
+		RAN\WPBranchUpdater\V1\Runtime\FailureReason ...$alternative_failures
 	): void {
-		if ( ! in_array( $result->get_failure()?->value, array_map( static fn ( RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure $item ): string => $item->value, array( $failure, ...$alternative_failures ) ), true ) ) {
+		if ( ! in_array( $result->get_failure()?->value, array_map( static fn ( RAN\WPBranchUpdater\V1\Runtime\FailureReason $item ): string => $item->value, array( $failure, ...$alternative_failures ) ), true ) ) {
 			$actual = $result->get_failure();
 			// Diagnostic exception is consumed by the disposable CLI proof, not rendered as HTML.
 			throw new RuntimeException( 'The executor did not return the expected bounded failure: ' . ( null === $actual ? 'success' : $actual->value ) );

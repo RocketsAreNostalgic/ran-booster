@@ -148,6 +148,8 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 					'candidate_version'         => null,
 					'offered_version'           => null,
 					'candidate_validation_code' => null,
+					'rejections'                => array(),
+					'fault'                     => null,
 				)
 			);
 
@@ -213,6 +215,8 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 						'candidate_version'         => null,
 						'offered_version'           => null,
 						'candidate_validation_code' => null,
+						'rejections'                => array(),
+						'fault'                     => null,
 					)
 				);
 

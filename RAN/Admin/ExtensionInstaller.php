@@ -21,7 +21,6 @@ use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\UpdaterSupport\V1\TemporaryArchive;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
-use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
@@ -137,7 +136,7 @@ final class ExtensionInstaller {
 								$detail          = ProviderFailure::normalize_source_code( $execution->get_detail() );
 								$failure_context = array(
 									'step'          => 'execute',
-									'branch_reason' => FailureReason::for_core( $execution->get_failure() )->value,
+									'branch_reason' => $execution->get_failure()->value,
 								) + ( null !== $detail ? array( 'source_code' => $detail ) : array() );
 								return 'uncertain';
 							}

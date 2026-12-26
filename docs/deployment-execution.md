@@ -39,7 +39,7 @@ The runtime path is intentionally serial:
 
 1. Admission and claiming happen in the deployment-attempt table.
 1. The coordinator constructs an `AdmittedBranchHostAdapter` and delegates the
-   admitted attempt to `ran/wp-branch-updater`.
+   admitted attempt to `rocketsarenostalgic/wp-branch-updater`.
 1. The normalized branch updater acquires and validates the provider archive;
    the Booster host boundary supplies provider custody, local readiness and
    capacity checks, durable journal updates, and target facts.

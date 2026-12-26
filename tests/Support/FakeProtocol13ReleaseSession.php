@@ -37,8 +37,8 @@ final class FakeProtocol13ReleaseSession {
 	 * @param array<string, mixed> $conditional
 	 * @return array<string, mixed>
 	 */
-	public function list( array $conditional = array(), bool $asset_binding = false ): array {
-		$raw = ( $this->list_closure )( $conditional, $asset_binding );
+	public function list( array $conditional = array() ): array {
+		$raw = ( $this->list_closure )( $conditional, true );
 		if ( null !== $this->list_override ) {
 			return ( $this->list_override )(
 				(string) $this->context['provider'],
@@ -94,6 +94,8 @@ final class FakeProtocol13ReleaseSession {
 			'value'          => $value,
 			'retry_after'    => null,
 			'cleanup_status' => 'not_applicable',
+			'rejections'     => null,
+			'fault'          => null,
 		);
 	}
 
@@ -122,6 +124,8 @@ final class FakeProtocol13ReleaseSession {
 			'value'          => FakeProtocol13ReleaseBridge::inspection_facts( $this->context, $raw ),
 			'retry_after'    => null,
 			'cleanup_status' => 'complete',
+			'rejections'     => null,
+			'fault'          => null,
 		);
 	}
 
@@ -195,6 +199,8 @@ final class FakeProtocol13ReleaseSession {
 			),
 			'retry_after'    => null,
 			'cleanup_status' => 'retained',
+			'rejections'     => null,
+			'fault'          => null,
 		);
 	}
 }

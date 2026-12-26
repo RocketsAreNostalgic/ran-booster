@@ -112,7 +112,7 @@ foreach ( $ran_booster_policy['packages'] as $ran_booster_record ) {
 
 	if (
 		! is_string( $ran_booster_name )
-		|| 1 !== preg_match( '/^ran\/(?!\.{1,2}$)[a-z0-9_.-]+$/D', $ran_booster_name )
+		|| 1 !== preg_match( '/^rocketsarenostalgic\/(?!\.{1,2}$)[a-z0-9_.-]+$/D', $ran_booster_name )
 		|| ! is_string( $ran_booster_repository )
 		|| 1 !== preg_match( '/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/D', $ran_booster_repository )
 		|| ! is_string( $ran_booster_archive_root )

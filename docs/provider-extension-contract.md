@@ -222,7 +222,7 @@ repeat `#[\SensitiveParameter]` on the signing secret.
 ### Failure text screening
 
 Core screens provider-authored text with one shared screener,
-`RAN\UpdaterSupport\V1\FailureText` from `ran/updater-support`, never with a Core
+`RAN\UpdaterSupport\V1\FailureText` from `rocketsarenostalgic/updater-support`, never with a Core
 copy of its rules. It screens the whole text before bounding it and drops a
 rejected text whole; it never redacts or truncates. Core uses it by mode:
 
@@ -779,7 +779,7 @@ generation.
 
 `RepositoryReleaseSupport` is the single consolidated optional release
 capability (`extends ProviderCapability`). Under Provider API 17, Core owns the
-shared `ran-wp-release-updater` Protocol 13 integration, archive custody,
+shared `rocketsarenostalgic/wp-release-updater` Protocol 16 integration, archive custody,
 inspection, one-shot acquisition, and WordPress native update targets centrally
 so providers carry zero updater dependency and implement only four
 provider-facing methods on the same registered provider aggregate:
@@ -790,12 +790,12 @@ provider-facing methods on the same registered provider aggregate:
   applicable; standard HTTPS port 443 only with no custom port, matching
   `ran-wp-release-updater` `CanonicalUpdateUri`) and public release-details URL.
 - `list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array`
-  — bounded, read-only remote listing of published releases in Protocol 13 page
+  — bounded, read-only remote listing of published releases in Protocol 16 page
   shape (`candidates`, optional `not_modified`, `search_exhausted`,
   `conditional`, `rate_limit`), without downloading any archive. Operational,
   authentication, plan (`plan_feature_unavailable`), rate-limit, or transport
   failures throw `ProviderRequestFailed`; Core translates exceptions into
-  Protocol 13 failure envelopes automatically.
+  Protocol 16 failure envelopes automatically.
   - **Preview (`prerelease`) & Draft semantics:**
     - **Forges with a native prerelease flag (GitHub, Forgejo/Gitea):** treat a
       release as preview when `native_prerelease || SemVer prerelease suffix`
@@ -807,7 +807,7 @@ provider-facing methods on the same registered provider aggregate:
       `upcoming_release: true` on GitLab):** always exclude (`release_draft`)
       — never map to `prerelease`.
 - `resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array`
-  — resolves one exact release into Protocol 13 descriptor shape
+  — resolves one exact release into Protocol 16 descriptor shape
   (`repository_identity`, `release_identity`, `tag`, `prerelease`,
   `details_url`, nullable `commit_identity`, `artifact_filename`,
   `artifact_identity`, nullable `artifact_size`, nullable `artifact_sha256`,
@@ -907,14 +907,14 @@ storage, Activity or support export.
 `RepositoryReleaseCandidate` and `RepositoryReleaseInspection` also carry
 tri-state nullable booleans `publication_immutable` and `provenance_verified`
 (`true`, `false`, or `null` for unknown), aligning directly with
-`ran/wp-release-updater`'s shared automatic eligibility evaluation.
+`rocketsarenostalgic/wp-release-updater`'s shared automatic eligibility evaluation.
 
-Booster Core owns the shared `ran/wp-release-updater` Protocol 13 integration
+Booster Core owns the shared `rocketsarenostalgic/wp-release-updater` Protocol 16 integration
 (`ManagedReleaseSourceBridge`, `ManagedReleaseNativeTarget`, and
 `ManagedReleaseArtifact`) and maps operation-specific result envelopes into
 Core contracts; providers implement only the four-method
 `RepositoryReleaseSupport` contract and do not depend directly on
-`ran/wp-release-updater`. Core establishes WordPress's selected direct
+`rocketsarenostalgic/wp-release-updater`. Core establishes WordPress's selected direct
 filesystem before invoking release list, inspect, and acquire operations;
 bootstrap and source construction remain passive.
 
@@ -1259,7 +1259,7 @@ runtime release archive and requires no provider-name branches in Booster,
 GitHub or Bitbucket code.
 
 The RAN-maintained GitHub implementation now lives in the independently maintained
-Composer package `ran/booster-github-provider`. Booster pins and bundles an
+Composer package `rocketsarenostalgic/booster-github`. Booster pins and bundles an
 immutable released version, but the package still enters the host through this
 public provider boundary. Bundled versus external is therefore a distribution
 choice, not a separate capability or authority model.

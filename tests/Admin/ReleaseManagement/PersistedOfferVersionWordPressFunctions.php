@@ -8,7 +8,7 @@
 declare(strict_types=1);
 
 // Separate-process projections use the pinned comparator without starting the selected-runtime lifecycle.
-require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 function get_site_transient( string $name ): mixed {

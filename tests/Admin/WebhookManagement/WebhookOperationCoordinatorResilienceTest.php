@@ -788,7 +788,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 	private function unconfigured_constant_secrets( string $key_scope, string $token_char ): SecretsFile {
 		return new SecretsFile(
 			null,
-			array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( $token_char, 36 ) ),
+			array( 'RAN_BOOSTER_GH_TOKEN' => 'ghp_' . str_repeat( $token_char, 36 ) ),
 			ShippedSecretPolicyCatalog::create(),
 			new InMemorySiteKeyStore( $key_scope )
 		);
@@ -797,7 +797,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 	private function configured_constant_secrets( string $secrets_path, string $token_char, ?ProviderSecretPolicyCatalog $catalog = null ): SecretsFile {
 		return SecretsFileTestFactory::create(
 			$secrets_path,
-			array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( $token_char, 36 ) ),
+			array( 'RAN_BOOSTER_GH_TOKEN' => 'ghp_' . str_repeat( $token_char, 36 ) ),
 			$catalog ?? ShippedSecretPolicyCatalog::create()
 		);
 	}

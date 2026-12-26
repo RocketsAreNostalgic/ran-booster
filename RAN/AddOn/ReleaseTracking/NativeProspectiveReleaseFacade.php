@@ -45,7 +45,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Theme;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseSourceBridge;
@@ -1214,13 +1214,13 @@ class NativeProspectiveReleaseFacade {
 					);
 				} elseif ( ! $result->is_successful() ) {
 					$failure             = $result->get_failure();
-					$failure_code        = $failure->value ?? 'wordpress_failed';
+					$failure_code        = self::core_execution_failure_code( $failure );
 					$destination_remains = $this->destination_exists_or_null( $type, $package_root );
 					$uncertain_event     = match ( true ) {
-						CorePackageExecutionFailure::WORDPRESS_UNCERTAIN === $failure => 'wordpress_uncertain',
-						true === $destination_remains                                 => 'destination_exists',
-						null === $destination_remains                                 => 'destination_check_failed',
-						default                                                       => null,
+						FailureReason::CORE_WORDPRESS_UNCERTAIN === $failure => 'wordpress_uncertain',
+						true === $destination_remains                        => 'destination_exists',
+						null === $destination_remains                        => 'destination_check_failed',
+						default                                              => null,
 					};
 					BoosterLogger::log(
 						'prospective release install failed',
@@ -1698,7 +1698,7 @@ class NativeProspectiveReleaseFacade {
 
 		$actual_version = $package->get_version();
 		if ( ! $result->is_successful() ) {
-			$failure_code = $result->get_failure()->value ?? 'wordpress_failed';
+			$failure_code = self::core_execution_failure_code( $result->get_failure() );
 			BoosterLogger::log(
 				'prospective release connect update failed',
 				array_filter(
@@ -2112,5 +2112,16 @@ class NativeProspectiveReleaseFacade {
 				)
 			);
 		}
+	}
+
+	private static function core_execution_failure_code( ?FailureReason $failure ): string {
+		return match ( $failure ) {
+			FailureReason::CORE_INVALID_REQUEST     => 'invalid_request',
+			FailureReason::CORE_WORDPRESS_REFUSED   => 'wordpress_refused',
+			FailureReason::CORE_WORDPRESS_UNCERTAIN => 'wordpress_uncertain',
+			FailureReason::CORE_OPERATION_MISMATCH  => 'operation_mismatch',
+			FailureReason::FILESYSTEM_UNSUPPORTED   => 'service_unavailable',
+			default                                 => 'wordpress_failed',
+		};
 	}
 }

@@ -79,11 +79,12 @@ final class WindowsPortabilityProofTest extends TestCase {
 		}
 
 		$policies = ShippedSecretPolicyCatalog::create();
-		$secrets  = SecretsFileTestFactory::create( null, array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'example-constant-token-value' ), $policies );
+		$token    = 'ghp_' . str_repeat( 'e', 36 );
+		$secrets  = SecretsFileTestFactory::create( null, array( 'RAN_BOOSTER_GH_TOKEN' => $token ), $policies );
 		$material = $secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );
 		self::assertIsArray( $material );
 		self::assertSame( 'constant', $material['source'] ?? null );
-		self::assertSame( 'example-constant-token-value', $material['secret'] ?? null );
+		self::assertSame( $token, $material['secret'] ?? null );
 
 		if ( 'Windows' === PHP_OS_FAMILY ) {
 			$store_path  = $this->workspace . DIRECTORY_SEPARATOR . 'ran-booster-store.json';

@@ -35,7 +35,9 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchDurabilityFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use ReflectionMethod;
 use ReflectionProperty;
 use RuntimeException;
@@ -116,16 +118,16 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		$run = function () use ( $throw_in_runner ): array {
 			$attempt = $this->running_attempt( 'alpha', 'delivery-alpha-' . ( $throw_in_runner ? 'throw' : 'return' ) );
 			if ( $throw_in_runner ) {
-				// Calls 1 & 2 satisfy declaration() and assert_declaration(); call 3 inside assert_target_frozen() escapes run_attempt() into settle_after_throw().
+				// Call 1 satisfies target(); call 2 inside read_target('pre_lock') escapes run_attempt() into settle_after_throw().
 				$plugin  = $this->matching_plugin( 'alpha', 'gh:R_alpha:11111111-1111-4111-8111-111111111111' );
 				$calls   = 0;
 				$plugins = $this->createStub( PluginRepository::class );
 				$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
 					static function () use ( &$calls, $plugin ): Plugin {
-						if ( $calls++ < 2 ) {
+						if ( $calls++ < 1 ) {
 							return $plugin;
 						}
-						throw new AdmittedBranchDurabilityFailure( previous: new RuntimeException( 'runner-boom-secret', 7 ) );
+						throw BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'Durability uncertain.', new RuntimeException( 'runner-boom-secret', 7 ) );
 					}
 				);
 				$coordinator = $this->coordinator( $plugins );

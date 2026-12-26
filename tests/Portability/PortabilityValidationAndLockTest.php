@@ -320,7 +320,7 @@ final class PortabilityValidationAndLockTest extends TestCase {
 
 	public function test_pu039_updater_lock_retains_one_hour_stale_reclaim_window(): void {
 		$reflection = new ReflectionClass( WordPressUpdaterLock::class );
-		self::assertSame( 3600, $reflection->getConstant( 'STALE_SECONDS' ) );
+		self::assertSame( 3600, $reflection->getConstant( 'TIMEOUT' ) );
 	}
 
 	public function test_shared_portability_reason_messages_use_source_neutral_wording_without_blueprint(): void {

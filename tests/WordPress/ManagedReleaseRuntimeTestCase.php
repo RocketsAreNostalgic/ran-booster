@@ -69,7 +69,7 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		// Model the elected comparator; this suite stubs the rest of the updater runtime.
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$GLOBALS['ran_booster_runtime_actions'] = array();
 		$this->start_log_capture();
 		Recorder::reset();

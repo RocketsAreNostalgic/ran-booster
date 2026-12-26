@@ -1272,7 +1272,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 				$loaded[ $file ] = self::archive_bytes_match( $archive_bytes, $file_bytes );
 			}
 		}
-		$updater = $plugins . 'ran-booster/vendor/ran/wp-release-updater/src/WordPress/NativePackageUpdater.php';
+		$updater = $plugins . 'ran-booster/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativePackageUpdater.php';
 		if ( in_array( false, $loaded, true ) || true !== ( $loaded[ $updater ] ?? null ) ) {
 			throw new RuntimeException( 'Loaded Core files do not match the archive under test.' );
 		}

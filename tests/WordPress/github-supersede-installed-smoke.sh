@@ -12,7 +12,7 @@ wp_cli="${WP_CLI_BIN:?Set WP-CLI.}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 proof="$root/tests/WordPress/github-supersede-installed-smoke.php"
 plugins="$wordpress/wp-content/plugins"
-booster_vendor="$plugins/ran-booster/vendor/ran"
+booster_vendor="$plugins/ran-booster/vendor/rocketsarenostalgic"
 extension="$plugins/ran-booster-github-provider-extension"
 claimant="$plugins/ran-booster-github-supersede-failing"
 marker="$wordpress/.ran-booster-disposable-test-site"
@@ -28,10 +28,10 @@ done
 # packages Booster's archive bundles and a small autoloader of its own.
 mkdir "$extension"
 cp -R "$root/tests/fixtures/ran-booster-github-provider-extension/." "$extension/"
-mkdir -p "$extension/vendor/ran"
-for package in booster-github-provider wp-release-updater updater-support; do
+mkdir -p "$extension/vendor/rocketsarenostalgic"
+for package in booster-github wp-release-updater updater-support; do
 	[[ -d "$booster_vendor/$package" && ! -L "$booster_vendor/$package" ]] || fail "The installed archive lacks $package."
-	cp -R "$booster_vendor/$package" "$extension/vendor/ran/$package"
+	cp -R "$booster_vendor/$package" "$extension/vendor/rocketsarenostalgic/$package"
 done
 # Prefix the fixture's bundled provider and support namespaces just as an external replacement plugin does at build time.
 "$php_bin" -r '
@@ -50,14 +50,14 @@ done
 			file_put_contents( $item->getPathname(), $out );
 		}
 	}
-' "$extension/vendor/ran/booster-github-provider/src" "$extension/vendor/ran/updater-support/src"
+' "$extension/vendor/rocketsarenostalgic/booster-github/src" "$extension/vendor/rocketsarenostalgic/updater-support/src"
 cat > "$extension/vendor/autoload.php" <<'PHP'
 <?php
 declare(strict_types=1);
 
 $prefixes = array(
-	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1\\' => __DIR__ . '/ran/booster-github-provider/src/',
-	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1\\' => __DIR__ . '/ran/updater-support/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1\\' => __DIR__ . '/rocketsarenostalgic/booster-github/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1\\' => __DIR__ . '/rocketsarenostalgic/updater-support/src/',
 );
 
 spl_autoload_register(

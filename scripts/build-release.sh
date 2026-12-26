@@ -182,7 +182,7 @@ if find "$stage_root" -type l -print -quit | grep -q .; then
 	fail 'release files must not contain symbolic links.'
 fi
 
-chmod 0755 "$stage_root" "$stage_root/vendor" "$stage_root/vendor/ran"
+chmod 0755 "$stage_root" "$stage_root/vendor" "$stage_root/vendor/rocketsarenostalgic"
 
 commit_epoch=$(git show -s --format=%ct "$commit")
 # Normalize generated package modes and every ZIP timestamp. The archive's
@@ -211,7 +211,7 @@ php -r '
 		touch( $item->getPathname(), $epoch );
 	}
 	touch( $archive_root, $epoch );
-	' "$stage_root/vendor/ran" "$stage_root" "$commit_epoch" "$stage_root/ran-booster-release.json" "$stage_root/ran-booster-packages.json"
+	' "$stage_root/vendor/rocketsarenostalgic" "$stage_root" "$commit_epoch" "$stage_root/ran-booster-release.json" "$stage_root/ran-booster-packages.json"
 
 archive_name="ran-booster-$expected_version.zip"
 tmp_archive="$tmp_dir/$archive_name"

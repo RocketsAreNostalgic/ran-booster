@@ -17,8 +17,8 @@ use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Contract\MutationLock;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockStorageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RuntimeException;
 
 require_once __DIR__ . '/../Deployment/AttemptRepositoryDatabase.php';
@@ -48,7 +48,6 @@ final class WordPressUpdaterLockTest extends TestCase {
 	public function test_run_preserves_result_identity_and_invalidates_both_caches_on_acquire_and_release(): void {
 		$lock   = new WordPressUpdaterLock();
 		$result = new \stdClass();
-		self::assertInstanceOf( MutationLock::class, $lock );
 		self::assertSame(
 			$result,
 			$lock->run(
@@ -121,15 +120,15 @@ final class WordPressUpdaterLockTest extends TestCase {
 	public function test_storage_failures_use_the_core_safe_failure_without_database_details(): void {
 		$lock                                = new WordPressUpdaterLock();
 		$this->database->fail_query_contains = 'INSERT IGNORE';
-		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchDeploymentLockStorageFailure::class );
+		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchFailure::class );
 		$this->database->fail_query_contains = null;
 		$this->database->fail_reads          = true;
-		$this->assert_core_storage_failure( $lock->current_token( ... ), BranchDeploymentLockStorageFailure::class );
+		$this->assert_core_storage_failure( $lock->current_token( ... ), BranchFailure::class );
 		$this->database->fail_reads                       = false;
 		$this->database->fail_query_contains              = 'DELETE FROM';
-		$this->database->option_rows['auto_updater.lock'] = 'retained';
-		$this->assert_core_storage_failure( static fn (): bool => $lock->release( 'retained' ), BranchDeploymentLockStorageFailure::class );
-		self::assertSame( 'retained', $this->database->option_rows['auto_updater.lock'] );
+		$this->database->option_rows['auto_updater.lock'] = '1700000000';
+		$this->assert_core_storage_failure( static fn (): bool => $lock->release( '1700000000' ), BranchFailure::class );
+		self::assertSame( '1700000000', $this->database->option_rows['auto_updater.lock'] );
 	}
 
 	public function test_missing_or_magic_only_options_fail_closed_before_database_access(): void {
@@ -145,8 +144,8 @@ final class WordPressUpdaterLockTest extends TestCase {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the accepted fail-closed invalid-host boundary without changing a real WordPress database.
 			$GLOBALS['wpdb'] = $host;
 			$this->assert_core_storage_failure( $lock->acquire( ... ) );
-			$this->assert_core_storage_failure( $lock->current_token( ... ), BranchDeploymentLockStorageFailure::class );
-			$this->assert_core_storage_failure( static fn (): bool => $lock->release( 'token' ), BranchDeploymentLockStorageFailure::class );
+			$this->assert_core_storage_failure( $lock->current_token( ... ), BranchFailure::class );
+			$this->assert_core_storage_failure( static fn (): bool => $lock->release( 'token' ), BranchFailure::class );
 		}
 		self::assertSame( 0, $magic->reads );
 	}
@@ -391,11 +390,13 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$lock   = new class( $this->database, $other ) extends WordPressUpdaterLock {
 			private bool $paused = false;
 
-			public function __construct( private AttemptRepositoryDatabase $db, private string $other ) {}
+			public function __construct( private AttemptRepositoryDatabase $db, private string $other ) {
+				parent::__construct();
+			}
 
 			protected function now(): int {
 				// Another owner takes the lock while this request pauses between acquiring it and recording its owner.
-				if ( ! $this->paused ) {
+				if ( ! $this->paused && isset( $this->db->option_rows['auto_updater.lock'] ) ) {
 					$this->paused                               = true;
 					$this->db->option_rows['auto_updater.lock'] = $this->other;
 					$this->db->option_rows['ran_booster_updater_lock_owner'] = $this->other . '|package_operation|1700000000';
@@ -452,7 +453,9 @@ final class WordPressUpdaterLockTest extends TestCase {
 
 	private function lock_at( int $now ): WordPressUpdaterLock {
 		return new class( $now ) extends WordPressUpdaterLock {
-			public function __construct( private int $fixed_now ) {}
+			public function __construct( private int $fixed_now ) {
+				parent::__construct();
+			}
 
 			protected function now(): int {
 				return $this->fixed_now;
@@ -465,7 +468,9 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$failure = new RuntimeException( 'ordinary release callback' );
 		$lock    = new class( $failure ) extends WordPressUpdaterLock {
 			public string $seen = '';
-			public function __construct( private RuntimeException $failure ) {}
+			public function __construct( private RuntimeException $failure ) {
+				parent::__construct();
+			}
 			public function release( string $token ): bool {
 				$this->seen = $token;
 				throw $this->failure;
@@ -484,19 +489,21 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$this->database->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
 		$lock = new class() extends WordPressUpdaterLock {
 			public function release( string $token ): bool {
-				throw new BranchDeploymentLockStorageFailure( $token );
+				throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, $token );
 			}
 		};
-		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchDeploymentLockStorageFailure::class );
+		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchFailure::class );
 	}
 
 	public function test_guard_storage_preserves_nested_database_cause_chain_without_exposing_it_in_message(): void {
 		$root_cause = new RuntimeException( 'MySQL server has gone away: secret-db-canary' );
 		$lock       = new class( $root_cause ) extends WordPressUpdaterLock {
-			public function __construct( private RuntimeException $cause ) {}
+			public function __construct( private RuntimeException $cause ) {
+				parent::__construct();
+			}
 			public function release( string $token ): bool {
 				unset( $token );
-				throw new BranchDeploymentLockStorageFailure( 'WordPress updater database is unavailable.', 0, $this->cause );
+				throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'WordPress updater database is unavailable.', $this->cause );
 			}
 		};
 		$this->database->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
@@ -508,7 +515,7 @@ final class WordPressUpdaterLockTest extends TestCase {
 			self::assertSame( DeploymentStorageFailure::unavailable()->getMessage(), $failure->getMessage() );
 			self::assertStringNotContainsString( 'secret-db-canary', $failure->getMessage() );
 			$branch_cause = $failure->getPrevious();
-			self::assertInstanceOf( BranchDeploymentLockStorageFailure::class, $branch_cause );
+			self::assertInstanceOf( BranchFailure::class, $branch_cause );
 			self::assertSame( $root_cause, $branch_cause->getPrevious() );
 		}
 	}

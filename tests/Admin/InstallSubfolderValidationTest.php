@@ -52,8 +52,8 @@ use RAN\Theme;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WordPress\WordPressUpdaterLock;
 use ZipArchive;
 
@@ -418,7 +418,7 @@ final class InstallSubfolderValidationTest extends TestCase {
 	}
 
 	public function test_typed_path_and_branch_with_html_characters_are_safely_escaped(): void {
-		$path   = 'plugins/<script>alert("x")</script>&\'quote/my-plugin';
+		$path   = 'plugins/a&b\'quote/my-plugin';
 		$branch = 'feat/<tag>&"main\'';
 		$run    = $this->run_install( 'plugin', $path, $branch, array( 'repo-main/README.md' => "Readme\n" ) );
 
@@ -427,11 +427,27 @@ final class InstallSubfolderValidationTest extends TestCase {
 
 		$html = $this->render_subdirectory_field( 'plugin', $path, 'create' );
 
-		self::assertStringNotContainsString( '<script>', $html );
 		self::assertStringNotContainsString( '<tag>', $html );
 		self::assertStringContainsString(
-			'No folder plugins/&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#039;quote/my-plugin on feat/&lt;tag&gt;&amp;&quot;main&#039;.',
+			'No folder plugins/a&amp;b&#039;quote/my-plugin on feat/&lt;tag&gt;&amp;&quot;main&#039;.',
 			$html
+		);
+
+		$script_path = 'plugins/<script>alert("x")</script>&\'quote/my-plugin';
+		$message     = \RAN\Admin\DeploymentOutcomeMessage::for_install_subdirectory(
+			DeploymentOutcome::CODE_PACKAGE_SUBDIRECTORY_MISSING,
+			'plugin',
+			$script_path,
+			$branch
+		);
+		self::assertIsString( $message );
+		PackagePagePresenter::record_install_subdirectory_error( 'plugin', $message );
+		$escaped_html = $this->render_subdirectory_field( 'plugin', $script_path, 'create' );
+		self::assertStringNotContainsString( '<script>', $escaped_html );
+		self::assertStringNotContainsString( '<tag>', $escaped_html );
+		self::assertStringContainsString(
+			'No folder plugins/&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#039;quote/my-plugin on feat/&lt;tag&gt;&amp;&quot;main&#039;.',
+			$escaped_html
 		);
 	}
 
@@ -585,23 +601,19 @@ final class InstallSubfolderValidationTest extends TestCase {
 				$validator    = new ArchiveValidator();
 				$subdirectory = $operation->subdirectory ?? $this->fallback_subdirectory;
 				$slug         = $operation->package_slug ?? ( 'plugin' === $operation->package_type ? 'example-plugin' : 'example-theme' );
-				$declaration  = new BranchDeploymentDeclaration(
-					'1',
+				$target       = new BranchTarget(
 					$operation->package_type,
 					$slug,
-					(string) $operation->repository,
-					(string) ( $operation->provider_repository_id ?? '42' ),
-					(string) ( $operation->branch ?? 'main' ),
-					null,
 					$operation->operation,
 					$subdirectory,
 					'update' === $operation->operation ? $operation->identifier : null
 				);
 
 				try {
-					$validator->validate( $this->zip_path, $declaration, 'update' === $operation->operation ? $operation->identifier : null, 10 * 1024 * 1024, 50 * 1024 * 1024, '7.0', '8.2' );
-				} catch ( ReasonedFailure $failure ) {
-					$code                             = BranchArchiveTransfer::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
+					$validator->validate( $this->zip_path, $target, 10 * 1024 * 1024, 50 * 1024 * 1024, '7.0', '8.2' );
+				} catch ( BranchFailure $failure ) {
+					$reason                           = null !== $failure->reason ? $failure->reason->value : '';
+					$code                             = BranchArchiveTransfer::REASON_OUTCOMES[ $reason ] ?? DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
 					$this->state['last_outcome_code'] = $code;
 
 					return array(

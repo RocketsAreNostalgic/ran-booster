@@ -127,22 +127,18 @@ Use a verified release ZIP.
 
 ## Shared-updater handoff
 
-Core loads lock-pinned `ran/wp-release-updater` beta.24 after single-site
-admission. The root Composer manifest declares runtime protocol 11, up from 8.
-The packaged runtime manifest and the active broker must agree with that
-declaration. Physical copies with conflicting protocols refuse target
-registration in either load order.
+Core loads lock-pinned `rocketsarenostalgic/wp-release-updater` after single-site
+admission. The root Composer manifest declares runtime protocol 16.
+The packaged runtime manifest (`runtime-copy.json`) and the active broker must
+agree with that declaration. Physical copies with conflicting protocols refuse
+target registration in either load order.
 
-The published beta.24 commit is
-`bc5d76749be27e0d108c7f522abc208703df74fc`. Its runtime revision is
-`e9c495f06af17c4abb77f1828abc73dd8ae59a48ccf28527ac05aa893371ec1b`.
-Beta.23 adds `ran_wp_release_updater_install_exact_release_v1` alongside the
-existing exact-release offer and keeps runtime protocol 11.
-Beta.24 discovers releases from metadata and verifies the selected ZIP at install.
-Core's bundled GitHub provider beta.29 shares this copy. GitHub Example v0.2.2 carries
-beta.15/Protocol 7, and standalone updater Example v0.2.0 carries
-beta.13/Protocol 6. Example installations with a separate runtime need a
-compatible release and composition proof. See
+The updater discovers releases from metadata, verifies the selected ZIP at
+install, and exposes the single confirmed exact-release hook
+`ran_wp_release_updater_install_exact_release_v1`. Core's bundled
+`rocketsarenostalgic/booster-github` provider shares this copy. Example
+installations with a separate runtime need a compatible release and composition
+proof. See
 [GitHub Example #17](https://github.com/RocketsAreNostalgic/ran-booster-github-example/issues/17)
 and [standalone Example #7](https://github.com/RocketsAreNostalgic/ran-wp-release-updater-example/issues/7).
 

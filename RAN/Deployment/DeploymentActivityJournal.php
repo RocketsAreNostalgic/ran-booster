@@ -14,7 +14,7 @@ use RAN\Activity\ActivityRequest;
 use RAN\Activity\ActivityStore;
 use RAN\Logging\BoosterLogger;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
 
 /**
@@ -102,7 +102,7 @@ final readonly class DeploymentActivityJournal {
 	 *
 	 * @return array<string, int|string>
 	 */
-	public function terminal_failure_facts( DeploymentOutcome $outcome, DateTimeInterface $finished_at, bool $working_copy, ?AdmittedFailureReason $failure_reason ): array {
+	public function terminal_failure_facts( DeploymentOutcome $outcome, DateTimeInterface $finished_at, bool $working_copy, ?FailureReason $failure_reason, ?string $replaced_outcome = null ): array {
 		if ( DeploymentState::SUCCEEDED === $outcome->get_state() ) {
 			return array();
 		}
@@ -123,11 +123,10 @@ final readonly class DeploymentActivityJournal {
 			}
 		}
 		if ( null !== $failure_reason ) {
-			$facts['branch_reason'] = $failure_reason->reason->value;
-			$primary                = $failure_reason->primary_outcome;
-			if ( null !== $primary && $primary !== $outcome->get_code() && DeploymentOutcome::is_valid_code( $primary ) ) {
-				$facts['replaced_outcome'] = $primary;
-			}
+			$facts['branch_reason'] = $failure_reason->value;
+		}
+		if ( null !== $replaced_outcome && $replaced_outcome !== $outcome->get_code() && DeploymentOutcome::is_valid_code( $replaced_outcome ) ) {
+			$facts['replaced_outcome'] = $replaced_outcome;
 		}
 
 		return $facts;

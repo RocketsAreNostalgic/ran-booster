@@ -16,8 +16,8 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\ExtensionInstaller;
 use RAN\PackageArtifactLimit;
 use RAN\Tests\Support\ExtensionInstallerTestHarness;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use ZipArchive;
 
 
@@ -334,7 +334,7 @@ final class ExtensionInstallerTest extends TestCase {
 	}
 
 	public function test_execution_failure_result_logs_closed_branch_reason_and_screened_detail(): void {
-		$this->executor->result = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'incompatible_archive' );
+		$this->executor->result = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, 'incompatible_archive' );
 		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
 		$lines = $this->captured_log_lines();
 		self::assertCount( 1, $lines );
@@ -342,7 +342,7 @@ final class ExtensionInstallerTest extends TestCase {
 		self::assertStringContainsString( '"branch_reason":"core_wordpress_failed"', $lines[0] );
 		self::assertStringContainsString( '"source_code":"incompatible_archive"', $lines[0] );
 
-		$this->executor->result = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_REFUSED, 'Authorization: Bearer secret-detail-canary' );
+		$this->executor->result = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_REFUSED, 'Authorization: Bearer secret-detail-canary' );
 		self::assertSame( 'uncertain', $this->installer()->install( 'example' ) );
 		$lines = $this->captured_log_lines();
 		self::assertCount( 2, $lines );

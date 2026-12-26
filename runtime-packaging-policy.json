@@ -3,9 +3,9 @@
     "schema_version": 1,
     "packages": [
         {
-            "name": "ran/booster-github-provider",
-            "repository": "RocketsAreNostalgic/ran-booster-github-provider",
-            "archive_root": "vendor/ran/booster-github-provider",
+            "name": "rocketsarenostalgic/booster-github",
+            "repository": "RocketsAreNostalgic/ran-booster-github",
+            "archive_root": "vendor/rocketsarenostalgic/booster-github",
             "surfaces": [
                 {
                     "path": "LICENSE",
@@ -23,9 +23,9 @@
             "build_role": null
         },
         {
-            "name": "ran/updater-support",
+            "name": "rocketsarenostalgic/updater-support",
             "repository": "RocketsAreNostalgic/ran-updater-support",
-            "archive_root": "vendor/ran/updater-support",
+            "archive_root": "vendor/rocketsarenostalgic/updater-support",
             "surfaces": [
                 {
                     "path": "LICENSE",
@@ -39,9 +39,9 @@
             "build_role": null
         },
         {
-            "name": "ran/wp-branch-updater",
+            "name": "rocketsarenostalgic/wp-branch-updater",
             "repository": "RocketsAreNostalgic/ran-wp-branch-updater",
-            "archive_root": "vendor/ran/wp-branch-updater",
+            "archive_root": "vendor/rocketsarenostalgic/wp-branch-updater",
             "surfaces": [
                 {
                     "path": "LICENSE",
@@ -55,9 +55,9 @@
             "build_role": null
         },
         {
-            "name": "ran/wp-release-updater",
+            "name": "rocketsarenostalgic/wp-release-updater",
             "repository": "RocketsAreNostalgic/ran-wp-release-updater",
-            "archive_root": "vendor/ran/wp-release-updater",
+            "archive_root": "vendor/rocketsarenostalgic/wp-release-updater",
             "surfaces": [
                 {
                     "path": "LICENSE",
@@ -65,6 +65,10 @@
                 },
                 {
                     "path": "bootstrap.php",
+                    "kind": "file"
+                },
+                {
+                    "path": "json-manifest.php",
                     "kind": "file"
                 },
                 {

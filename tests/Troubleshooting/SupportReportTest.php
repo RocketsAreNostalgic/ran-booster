@@ -582,7 +582,7 @@ final class SupportReportTest extends TestCase {
 	}
 
 	public function test_every_release_updater_failure_code_projects_verbatim_without_unknown(): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Runtime/RequestProtocolValidator.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Runtime/RequestProtocolValidator.php';
 		// Vendor FAILURE_CODES is private; reading it via reflection keeps upstream drift detection without hardcoding.
 		$codes = ( new \ReflectionClass( RequestProtocolValidator::class ) )->getConstant( 'FAILURE_CODES' );
 		self::assertIsArray( $codes );

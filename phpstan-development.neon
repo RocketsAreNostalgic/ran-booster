@@ -10,10 +10,10 @@ parameters:
 	# The runner selects a compatible test-class batch or one isolated fixture file.
 	scanDirectories:
 		- tests
-		- vendor/ran/wp-release-updater/src
+		- vendor/rocketsarenostalgic/wp-release-updater/src
 		- vendor/squizlabs/php_codesniffer/src
 	scanFiles:
-		- vendor/ran/wp-release-updater/src/Contract/IdentityDescriptor.php
+		- vendor/rocketsarenostalgic/wp-release-updater/src/Contract/IdentityDescriptor.php
 		- scripts/verify-listed-extensions.php
 	excludePaths:
 		analyseAndScan:

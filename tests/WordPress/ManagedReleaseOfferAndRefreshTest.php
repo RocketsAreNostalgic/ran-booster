@@ -629,6 +629,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 					'candidate_version'         => null,
 					'offered_version'           => null,
 					'candidate_validation_code' => null,
+					'rejections'                => array(),
+					'fault'                     => null,
 				)
 			);
 
@@ -690,8 +692,13 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 						'candidate_version'         => null,
 						'offered_version'           => null,
 						'candidate_validation_code' => null,
-					),
-					$rate_limited
+						'rejections'                => array(),
+						'fault'                     => $rate_limited ? array(
+							'reason'      => 'rate_limited',
+							'retry_after' => null,
+							'http_status' => 429,
+						) : null,
+					)
 				);
 
 				return self::scoped_report( $status, $reason );
@@ -752,6 +759,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 						'candidate_version'         => null,
 						'offered_version'           => null,
 						'candidate_validation_code' => null,
+						'rejections'                => array(),
+						'fault'                     => null,
 					)
 				);
 
@@ -878,6 +887,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 						'candidate_version'         => null,
 						'offered_version'           => null,
 						'candidate_validation_code' => null,
+						'rejections'                => array(),
+						'fault'                     => null,
 					)
 				);
 				return self::scoped_report( 'succeeded', 'no_newer_candidate' );
@@ -901,8 +912,13 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 							'candidate_version'         => $report['candidate_version'],
 							'offered_version'           => null,
 							'candidate_validation_code' => null,
-						),
-						$rate_limited
+							'rejections'                => array(),
+							'fault'                     => $rate_limited ? array(
+								'reason'      => 'rate_limited',
+								'retry_after' => null,
+								'http_status' => 429,
+							) : null,
+						)
 					);
 				}
 
@@ -1050,6 +1066,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 						'candidate_version'         => $candidate,
 						'offered_version'           => null,
 						'candidate_validation_code' => null,
+						'rejections'                => array(),
+						'fault'                     => null,
 					)
 				);
 
@@ -1180,7 +1198,10 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 
 	public function test_the_vendored_updater_still_registers_the_read_only_check_this_adoption_consumes(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a vendored local source file, not a remote URL.
-		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/WordPress/NativePackageUpdater.php' );
+		$updater_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativePackageUpdater.php' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a vendored local source file, not a remote URL.
+		$discovery_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/ReleaseDiscoveryCoordinator.php' );
+		$source           = $updater_source . "\n" . $discovery_source;
 
 		self::assertStringContainsString( "add_filter( 'ran_wp_release_updater_check_releases_v1'", $source );
 		foreach ( array( 'status', 'reason', 'policy', 'relationship', 'installed_version', 'candidate_version', 'candidate_validation_code' ) as $key ) {
@@ -1193,12 +1214,11 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		// Check releases on an enabled target uses the scoped refresh (#1267).
 		self::assertStringContainsString( "add_filter( 'ran_wp_release_updater_refresh_target_v1'", $source );
 		self::assertStringContainsString( "'offered_version'", $source );
-		// Only the whole target refresh clears WordPress's cached update check, so a Check releases
-		// that never calls it leaves the other packages' offers alone.
+		// Target refresh evicts only this target's cached offer without deleting the shared site transient.
 		if ( 1 !== preg_match( '/public function refresh\(\): bool \{.*?\n\t\}/s', $source, $refresh ) ) {
 			self::fail( 'The vendored updater no longer declares refresh().' );
 		}
-		self::assertSame( 1, substr_count( $refresh[0], 'delete_site_transient(' ) );
-		self::assertSame( 1, substr_count( $source, 'delete_site_transient(' ) );
+		self::assertSame( 1, substr_count( $refresh[0], 'evict_for_refresh(' ) );
+		self::assertSame( 0, substr_count( $source, 'delete_site_transient(' ) );
 	}
 }

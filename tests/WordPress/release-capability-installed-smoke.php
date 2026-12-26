@@ -63,13 +63,13 @@ foreach ( $ran_booster_lockfile['packages'] as $ran_booster_dependency ) {
 		throw new RuntimeException( 'Installed runtime package version differs from the release lock.' );
 	}
 }
-$ran_booster_runtime_path = '/vendor/ran/wp-release-updater/';
+$ran_booster_runtime_path = '/vendor/rocketsarenostalgic/wp-release-updater/';
 $ran_booster_runtime_copy = $ran_booster_read_json( WP_PLUGIN_DIR . '/ran-booster' . $ran_booster_runtime_path . 'runtime-copy.json' );
-$ran_booster_broker       = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
-if ( 13 !== $ran_booster_project['extra']['ran-updater-runtime-protocol'] || 13 !== $ran_booster_runtime_copy['runtime_protocol']
-	|| ! is_object( $ran_booster_broker ) || ! is_callable( array( $ran_booster_broker, 'protocol_version' ) ) || 13 !== $ran_booster_broker->protocol_version()
-	|| $ran_booster_project['require']['ran/wp-release-updater'] !== $ran_booster_runtime_copy['package_version'] ) {
-	throw new RuntimeException( 'The root consumer, packaged runtime and active broker must agree on Protocol 13.' );
+$ran_booster_broker       = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
+if ( 16 !== $ran_booster_project['extra']['ran-updater-runtime-protocol'] || 16 !== $ran_booster_runtime_copy['runtime_protocol']
+	|| ! is_object( $ran_booster_broker ) || ! is_callable( array( $ran_booster_broker, 'protocol_version' ) ) || 16 !== $ran_booster_broker->protocol_version()
+	|| $ran_booster_project['require']['rocketsarenostalgic/wp-release-updater'] !== $ran_booster_runtime_copy['package_version'] ) {
+	throw new RuntimeException( 'The root consumer, packaged runtime and active broker must agree on Protocol 16.' );
 }
 $ran_booster_redirect_proof = require __DIR__ . '/archive-redirect-installed-proof.php';
 $ran_booster_redirect_proof( $ran_booster_archive_root );

@@ -47,7 +47,7 @@ use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 use RAN\Tests\Admin\ReleaseManagement\Support\UnreadSecretCanary;
 use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -667,6 +667,8 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;
@@ -706,6 +708,8 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 						),
 						'retry_after'    => null,
 						'cleanup_status' => 'retained',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;

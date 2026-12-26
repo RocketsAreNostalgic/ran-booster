@@ -16,8 +16,8 @@ use RAN\UpdaterSupport\V1\FailureText;
 /**
  * Core applies the shared ran-updater-support screener at every failure-text sink.
  * Direct FailureText::display() and FailureText::strict() corpus checks live in
- * the locked ran/updater-support package (tests/failure-text.php); these tests
- * prove Core's sinks honour the shared corpus and 512-byte sink bound.
+ * rocketsarenostalgic/updater-support; these tests prove Core's sinks honour the
+ * synced corpus fixture and 512-byte sink bound.
  */
 #[CoversClass( ProviderDiagnosticResult::class )]
 #[CoversClass( InvalidCredentialInput::class )]
@@ -27,7 +27,7 @@ final class FailureTextShapeScreenTest extends TestCase {
 	/** @return array<string, array<string, string>> */
 	private static function corpus(): array {
 		/** @var array<string, array<string, string>> $corpus */
-		$corpus = require dirname( __DIR__, 2 ) . '/vendor/ran/updater-support/tests/fixtures/failure-text-corpus.php';
+		$corpus = require dirname( __DIR__ ) . '/fixtures/failure-text-corpus.php';
 
 		return $corpus;
 	}

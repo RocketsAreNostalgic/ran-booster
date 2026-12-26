@@ -179,7 +179,7 @@ coordinate two implementations pointed at the same remote repository.
 ## Bundled GitHub is not currently optional at runtime
 
 The `gh` implementation is no longer Core-owned source. It is the independently
-maintained `ran/booster-github-provider` package, pinned and bundled by Booster
+maintained `rocketsarenostalgic/booster-github` package, pinned and bundled by Booster
 as part of its distribution. That packaging choice does not grant hidden
 provider authority: the aggregate is registered through the same public
 provider registry semantics used by external implementations, and the

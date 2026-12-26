@@ -155,6 +155,7 @@ final class DocumentationViewTest extends TestCase {
 		self::assertContains( 'ran-booster-wp-pusher-migration', $baseline_ids );
 		self::assertStringContainsString( 'This storage belongs to this site', $baseline_html );
 		self::assertStringContainsString( 'give this site its own folder', $baseline_html );
+		self::assertSame( 1.0, $baseline_xpath->evaluate( 'count(//p[preceding-sibling::h4[1][@id="ran-booster-manual-storage-override"] and contains(., "If another site still uses this folder, copy the file and its lock instead, and leave the originals in place.")])' ) );
 
 		$direct_view_reserved_ids = array_values(
 			array_filter(

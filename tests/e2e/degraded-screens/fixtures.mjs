@@ -770,8 +770,11 @@ export function cleanupTransporterAdoptVsFreshFixtures(runtime, handle) {
 
 /**
  * Assert that all captured browser console errors match an expected negative
- * HTTP status & admin endpoint pattern, clear them from `errors.consoleErrors`,
- * and return the filtered count for `captureDegradedScenario`.
+ * HTTP status & admin endpoint pattern, require every generic Chromium
+ * `Failed to load resource` entry for a given status code to be paired with
+ * a matching HTMX `Response Status Error Code <status> from ...<endpoint>`
+ * entry, clear them from `errors.consoleErrors`, and return the filtered count
+ * for `captureDegradedScenario`.
  *
  * @param {Object} errors          Tracker returned by `trackBrowserErrors`.
  * @param {string} statusPattern   Regex alternation of expected HTTP statuses (e.g. `'400|401|422'`).
@@ -784,15 +787,40 @@ export function filterExpectedHttpConsoleErrors(
 	endpointPattern
 ) {
 	const loadRegex = new RegExp(
-		`Failed to load resource: the server responded with a status of (?:${statusPattern})`
+		`^Failed to load resource: the server responded with a status of (${statusPattern})(?:\\b|\\s|\\()`
 	);
 	const htmxRegex = new RegExp(
-		`Response Status Error Code (?:${statusPattern}) from .*${endpointPattern}`
+		`^Response Status Error Code (${statusPattern}) from (?:https?:\\/\\/[^/\\s]+)?\\/?${endpointPattern}`
 	);
-	const unexpected = errors.consoleErrors.filter(
-		(msg) => !loadRegex.test(msg) && !htmxRegex.test(msg)
-	);
+	const loadCounts = new Map();
+	const htmxCounts = new Map();
+	const unexpected = [];
+
+	for (const msg of errors.consoleErrors) {
+		const htmxMatch = htmxRegex.exec(msg);
+		if (htmxMatch) {
+			const status = htmxMatch[1];
+			htmxCounts.set(status, (htmxCounts.get(status) ?? 0) + 1);
+			continue;
+		}
+		const loadMatch = loadRegex.exec(msg);
+		if (loadMatch) {
+			const status = loadMatch[1];
+			loadCounts.set(status, (loadCounts.get(status) ?? 0) + 1);
+			continue;
+		}
+		unexpected.push(msg);
+	}
+
 	expect(unexpected).toEqual([]);
+	for (const [status, count] of loadCounts.entries()) {
+		const pairedCount = htmxCounts.get(status) ?? 0;
+		expect(
+			count,
+			`Expected every HTTP ${status} "Failed to load resource" console error (${count}) to pair with an HTMX error matching /${endpointPattern}/ (saw ${pairedCount}).`
+		).toBeLessThanOrEqual(pairedCount);
+	}
+
 	const filteredCount = errors.consoleErrors.length;
 	errors.consoleErrors.length = 0;
 	return filteredCount;

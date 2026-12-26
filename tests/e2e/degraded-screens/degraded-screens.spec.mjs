@@ -1415,17 +1415,17 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		);
 		await navigateToBoosterSection(page, 'Extensions');
 
-		// Without install_plugins, no Install action is offered (compatible entries render explicit permission copy;
-		// pre-release API-mismatched catalog entries render the version incompatibility notice).
+		// Built-in catalog entries currently target older pre-release API versions than Core on main,
+		// so views/extensions.php renders the incompatibility state before permission checks.
+		// Assert strictly that zero Install/Activate actions appear and that the exact pre-release
+		// incompatibility notice renders (do NOT silently mask regressions with an A|B fallback).
+		// Once catalog entries match Core's current API versions, tighten this scenario to assert the
+		// exact install/activate permission notices tracked in Category 9 `remaining` in catalog.mjs.
 		await expect(
 			page.getByRole('button', { name: /^Install\b/ })
 		).toHaveCount(0);
 		await expect(
-			page
-				.getByText(
-					/You do not have permission to install plugins\.|requires a different version of Booster/i
-				)
-				.first()
+			page.getByText(/requires a different version of Booster/i).first()
 		).toBeVisible();
 		const uninstallAxe = await scanBoosterAccessibility(page, {
 			journey: 'DEGRADED',
@@ -1434,8 +1434,7 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		});
 		expect(uninstallAxe.violationCount).toBe(0);
 
-		// Seed WP Pusher Migrator inactive on disk -> refuses activation without activate_plugins
-		// (or renders disabled Incompatible button when the pre-release catalog API version differs).
+		// Seed WP Pusher Migrator inactive on disk -> still zero Activate action and disabled Incompatible button.
 		seedInactiveMigratorExtension(runtime);
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expect(
@@ -1443,10 +1442,11 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		).toHaveCount(0);
 		await expect(
 			page
-				.getByText(
-					/You do not have permission to activate this plugin\.|requires a different version of Booster/i
-				)
-				.first()
+				.locator('[data-extension="ran-booster-wp-pusher-migrator"]')
+				.getByRole('button', { name: 'Incompatible', exact: true })
+		).toBeDisabled();
+		await expect(
+			page.getByText(/requires a different version of Booster/i).first()
 		).toBeVisible();
 
 		await captureDegradedScenario(page, {

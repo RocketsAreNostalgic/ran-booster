@@ -1278,3 +1278,51 @@ export function seedWebhookUpsertProvenance(
 		{ runtime }
 	);
 }
+
+/**
+ * Read non-secret persisted webhook secret revision, SHA-256 digest of the
+ * stored secret material, and `WebhookStateStore` upsert provenance so tests
+ * can assert rollback vs. retention without ever printing secret values.
+ *
+ * @param {Object} runtime   Pinned runtime descriptor.
+ * @param {string} repoId    Provider repository ID.
+ * @param {string} webhookId Saved Booster-created webhook secret profile ID.
+ * @return {{ revision: number|null, secretHash: string|null, stateSecretId: string|null, stateRevision: number|null }} Persisted probe.
+ */
+export function readWebhookSecretProbe(runtime, repoId, webhookId) {
+	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
+	const raw = wpEval(
+		`
+		${OWNED_SITE_CUSTODY_GUARD_PHP}
+		$repo_id    = (string) getenv( 'E2E_DS_WH_REPO_ID' );
+		$webhook_id = (string) getenv( 'E2E_DS_WH_SECRET_ID' );
+		$gh_code    = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+		$policies   = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+		$policies->register(
+			$gh_code,
+			new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(),
+			new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy()
+		);
+		$secrets   = new RAN\\Secrets\\SecretsFile(
+			provider_policies: $policies,
+			availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+		);
+		$materials = $secrets->webhook_materials( $gh_code );
+		$record    = $materials[ $webhook_id ] ?? null;
+		$state     = ( new RAN\\Webhook\\WebhookStateStore() )->find( 'gh', $repo_id );
+		echo wp_json_encode( array(
+			'revision'      => is_array( $record ) && is_int( $record['revision'] ?? null ) ? $record['revision'] : null,
+			'secretHash'    => is_array( $record ) && is_string( $record['secret'] ?? null ) ? hash( 'sha256', $record['secret'] ) : null,
+			'stateSecretId' => is_array( $state ) && is_string( $state['created_secret_id'] ?? null ) ? $state['created_secret_id'] : null,
+			'stateRevision' => is_array( $state ) && is_int( $state['created_secret_revision'] ?? null ) ? $state['created_secret_revision'] : null,
+		) );
+		`,
+		{
+			...custodyEnv,
+			E2E_DS_WH_REPO_ID: repoId,
+			E2E_DS_WH_SECRET_ID: webhookId,
+		},
+		{ runtime }
+	);
+	return JSON.parse(raw);
+}

@@ -3,7 +3,7 @@
  *
  * Covers:
  * - Category 1: Provider clashes & missing suppliers (GitHub + non-GitHub clash,
- *   incompatible Provider API 16 add-on signature, deactivated catalog vs. non-catalog
+ *   incompatible Provider API add-on signature, deactivated catalog vs. non-catalog
  *   provider with managed packages, Extensions mixed states & incompatibility notice)
  * - Category 3: Credential lifecycle, validation & authority edge states (expiring &
  *   expired banners/summary cards, missing credential profile on package, pre-save 401
@@ -264,7 +264,7 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 			{
 				slug,
 				name: 'E2E Incompatible GitHub Provider',
-				// Invalid 0-argument factory violates Provider API 16 signature.
+				// Invalid 0-argument factory violates the Provider API signature.
 				hookBody: `add_action( 'ran_booster_register_providers', static function ( RAN\\RepositoryProvider\\ProviderRegistry $r ): void { $r->supersede_github( static function () { return null; } ); } );`,
 			},
 		]);
@@ -1049,6 +1049,37 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		assertZeroBlockedOutbound(runtime);
 	});
 
+	// Provision clean storage, credentials, and public lookup preference cleanup for Category 3 tests.
+	function provisionLookupProfileScenario(
+		runtime,
+		{ storageTag, credentials, lookupProfileId }
+	) {
+		const optionSnapshots = snapshotOptions(
+			['ran_booster_public_repository_lookup_profiles'],
+			{ runtime }
+		);
+		const storageSnapshot = prepareCleanHarnessStorage(runtime, storageTag);
+		cleanupTasks.push([
+			`restore-${storageTag}-options`,
+			() => restoreOptions(optionSnapshots, { runtime }),
+		]);
+		cleanupTasks.push([
+			'restore-storage',
+			() => restoreHarnessStorage(storageSnapshot),
+		]);
+		const seeded = provisionStorageAndSecrets(runtime, { credentials });
+		const resolvedLookupId =
+			typeof lookupProfileId === 'function'
+				? lookupProfileId(seeded)
+				: lookupProfileId;
+		wpEval(
+			`update_option( 'ran_booster_public_repository_lookup_profiles', array( 'gh' => (string) getenv( 'E2E_DS_LOOKUP_ID' ) ), false );`,
+			{ E2E_DS_LOOKUP_ID: resolvedLookupId },
+			{ runtime }
+		);
+		return { seeded, resolvedLookupId };
+	}
+
 	test('Category 3: public repository lookup stale profile warning & save error alert', async ({
 		page,
 	}) => {
@@ -1056,24 +1087,9 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
-		const optionSnapshots = snapshotOptions(
-			['ran_booster_public_repository_lookup_profiles'],
-			{ runtime }
-		);
-		const storageSnapshot = prepareCleanHarnessStorage(
-			runtime,
-			'ds-cat3-lookup'
-		);
-		cleanupTasks.push([
-			'restore-lookup-options',
-			() => restoreOptions(optionSnapshots, { runtime }),
-		]);
-		cleanupTasks.push([
-			'restore-storage',
-			() => restoreHarnessStorage(storageSnapshot),
-		]);
-
-		provisionStorageAndSecrets(runtime, {
+		const missingProfileId = 'cred_stale_lookup_01';
+		provisionLookupProfileScenario(runtime, {
+			storageTag: 'ds-cat3-lookup',
 			credentials: [
 				{
 					label: 'E2E Available Lookup Cred',
@@ -1081,13 +1097,8 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 					owner: 'e2e-fixtures',
 				},
 			],
+			lookupProfileId: missingProfileId,
 		});
-		const missingProfileId = 'cred_stale_lookup_01';
-		wpEval(
-			`update_option( 'ran_booster_public_repository_lookup_profiles', array( 'gh' => (string) getenv( 'E2E_DS_LOOKUP_ID' ) ), false );`,
-			{ E2E_DS_LOOKUP_ID: missingProfileId },
-			{ runtime }
-		);
 
 		const errors = trackBrowserErrors(page);
 		const phpLogOffset = capturePhpLogOffset(runtime);
@@ -1150,29 +1161,13 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 		requireHarnessOwnedSite(runtime);
 
 		resetE2eLogs(runtime);
-		const optionSnapshots = snapshotOptions(
-			['ran_booster_public_repository_lookup_profiles'],
-			{ runtime }
-		);
-		const storageSnapshot = prepareCleanHarnessStorage(
-			runtime,
-			'ds-cat3-swap'
-		);
 		const depSlug = 'e2e-ds-swap-dependent';
 		cleanupTasks.push([
 			'cleanup-swap-dependent',
 			() => cleanupPluginFixtures(runtime, [depSlug]),
 		]);
-		cleanupTasks.push([
-			'restore-swap-options',
-			() => restoreOptions(optionSnapshots, { runtime }),
-		]);
-		cleanupTasks.push([
-			'restore-storage',
-			() => restoreHarnessStorage(storageSnapshot),
-		]);
-
-		const seeded = provisionStorageAndSecrets(runtime, {
+		const { seeded } = provisionLookupProfileScenario(runtime, {
+			storageTag: 'ds-cat3-swap',
 			credentials: [
 				{
 					label: 'E2E Swap Source Cred',
@@ -1185,13 +1180,8 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 					owner: 'e2e-fixtures',
 				},
 			],
+			lookupProfileId: (s) => s.credentialIds[0],
 		});
-		const [sourceCredId] = seeded.credentialIds;
-		wpEval(
-			`update_option( 'ran_booster_public_repository_lookup_profiles', array( 'gh' => (string) getenv( 'E2E_DS_SWAP_SRC' ) ), false );`,
-			{ E2E_DS_SWAP_SRC: sourceCredId },
-			{ runtime }
-		);
 		seedPluginFixtures(runtime, [
 			{
 				slug: depSlug,
@@ -1199,7 +1189,7 @@ test.describe('Degraded Screens Suite — Categories 1 and 3', () => {
 				managed: true,
 				private: true,
 				repoId: '921321',
-				credentialId: sourceCredId,
+				credentialId: seeded.credentialIds[0],
 			},
 		]);
 

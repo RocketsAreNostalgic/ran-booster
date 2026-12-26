@@ -61,11 +61,11 @@ $ran_booster_assert = static function ( bool $condition, string $message ): void
 };
 
 $ran_booster_live_probe  = static function ( object $registrar, int $protocol ): object {
-	$broker = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+	$broker = $GLOBALS[ 'ran_wp_release_updater_v1_broker_p' . $protocol ] ?? null;
 	if ( ! is_object( $broker ) || ! is_callable( array( $broker, 'protocol_version' ) ) || $protocol !== $broker->protocol_version() ) {
 		throw new RuntimeException( 'The first physical copy must advertise its expected protocol.' );
 	}
-	$probe    = ( new RAN\WordPress\ManagedReleaseUpdaterRegistrar( $registrar ) )->plugin( 'github', dirname( __DIR__, 2 ) . '/ran-booster.php', 'RocketsAreNostalgic/ran-booster', '1319710173' );
+	$probe    = ( new RAN\WordPress\ManagedReleaseUpdaterRegistrar( $registrar ) )->plugin( dirname( __DIR__, 2 ) . '/ran-booster.php', 'RocketsAreNostalgic/ran-booster', '1319710173', 'github' );
 	$register = array( $probe, 'register' );
 	$status   = array( $probe, 'status' );
 	if ( ! is_callable( $register ) || ! is_callable( $status ) || ! $register() || 'queued' !== $status()['state'] ) {
@@ -81,21 +81,23 @@ if ( is_string( $ran_booster_copy ) && 'before' === $ran_booster_order ) {
 	if ( ! is_object( $ran_booster_first_registrar ) ) {
 		throw new RuntimeException( 'The first physical copy must return its registrar.' );
 	}
-	$ran_booster_first_protocol = 'conflict' === ( $argv[3] ?? '' ) ? 8 : 13;
+	$ran_booster_first_protocol = 'conflict' === ( $argv[3] ?? '' ) ? 8 : 16;
 	$ran_booster_first_probe    = $ran_booster_live_probe( $ran_booster_first_registrar, $ran_booster_first_protocol );
 }
 
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated runtime-selection fixture.
-$wp_version            = '6.8.0';
-$ran_booster_registrar = RAN\WordPress\ReleaseUpdaterBootstrap::register();
-$ran_booster_broker    = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+$wp_version             = '6.8.0';
+$ran_booster_registrar  = RAN\WordPress\ReleaseUpdaterBootstrap::register();
+$ran_booster_broker     = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
+$ran_booster_second_reg = null;
 
 if ( is_string( $ran_booster_copy ) && 'after' === $ran_booster_order ) {
-	$ran_booster_first_probe = $ran_booster_live_probe( $ran_booster_registrar, 13 );
-	require $ran_booster_copy . '/bootstrap.php';
+	$ran_booster_first_probe = $ran_booster_live_probe( $ran_booster_registrar, 16 );
+	$ran_booster_second_reg  = require $ran_booster_copy . '/bootstrap.php';
 }
 if ( is_string( $ran_booster_copy ) ) {
-	$ran_booster_probe          = ( new RAN\WordPress\ManagedReleaseUpdaterRegistrar( $ran_booster_registrar ) )->plugin( 'github', dirname( __DIR__, 2 ) . '/ran-booster.php', 'RocketsAreNostalgic/ran-booster', '1319710173' );
+	$ran_booster_target_reg     = is_object( $ran_booster_second_reg ) ? $ran_booster_second_reg : $ran_booster_registrar;
+	$ran_booster_probe          = ( new RAN\WordPress\ManagedReleaseUpdaterRegistrar( $ran_booster_target_reg ) )->plugin( dirname( __DIR__, 2 ) . '/ran-booster.php', 'RocketsAreNostalgic/ran-booster', '1319710173', 'github' );
 	$ran_booster_probe_register = array( $ran_booster_probe, 'register' );
 	$ran_booster_probe_status   = array( $ran_booster_probe, 'status' );
 	if ( ! is_callable( $ran_booster_probe_register ) || ! is_callable( $ran_booster_probe_status ) ) {
@@ -103,9 +105,9 @@ if ( is_string( $ran_booster_copy ) ) {
 	}
 	$ran_booster_probe_register();
 	if ( 'conflict' === ( $argv[3] ?? '' ) ) {
-		$ran_booster_assert( 'protocol_conflict_inactive' === $ran_booster_probe_status()['code'], 'Incompatible copies must refuse in either load order.' );
+		$ran_booster_assert( 'protocol_conflict_inactive' === $ran_booster_probe_status()['code'], 'Incompatible later-loading copies must refuse in either load order.' );
 		$ran_booster_first_status = array( $ran_booster_first_probe, 'status' );
-		$ran_booster_assert( is_callable( $ran_booster_first_status ) && 'protocol_conflict_inactive' === $ran_booster_first_status()['code'], 'The previously queued target must also refuse after the conflict.' );
+		$ran_booster_assert( is_callable( $ran_booster_first_status ) && 'queued' === $ran_booster_first_status()['state'], 'Protocol 16 must not unset or corrupt an already-live broker from an earlier load.' );
 	} else {
 		$ran_booster_assert( 2 === $ran_booster_broker->diagnostics()['candidate_count'], 'Both same-protocol physical copies must participate.' );
 		$ran_booster_assert( 'queued' === $ran_booster_probe_status()['state'], 'Same-protocol targets must remain admitted.' );
@@ -115,13 +117,13 @@ if ( is_string( $ran_booster_copy ) ) {
 
 $ran_booster_assert( is_object( $ran_booster_broker ), 'The release updater broker must register before plugins_loaded.' );
 $ran_booster_assert( is_object( $ran_booster_registrar ), 'The release updater must return its public registrar.' ); // @phpstan-ignore function.alreadyNarrowedType (Runtime acceptance proof retains the observed loaded value check rather than relying on analyzer assumptions.)
-$ran_booster_assert( 13 === $ran_booster_broker->protocol_version(), 'The public registrar must use Protocol 13.' );
+$ran_booster_assert( 16 === $ran_booster_broker->protocol_version(), 'The public registrar must use Protocol 16.' );
 
 $ran_booster_core_updater = ( new RAN\WordPress\ManagedReleaseUpdaterRegistrar( $ran_booster_registrar ) )->plugin(
-	'github',
 	dirname( __DIR__, 2 ) . '/ran-booster.php',
 	'RocketsAreNostalgic/ran-booster',
 	'1319710173',
+	'github',
 	'prerelease',
 	'manual',
 	null,
@@ -132,23 +134,23 @@ $ran_booster_target       = new RAN\WordPress\CoreSelfUpdateNativeTarget( $ran_b
 $ran_booster_assert( $ran_booster_target->register(), 'The Core target must register through the selected neutral runtime.' );
 $ran_booster_assert( ! $ran_booster_target->status()->active, 'A queued public target must not claim native authority.' );
 
-$ran_booster_parameter = ( new ReflectionMethod( $ran_booster_registrar, 'plugin' ) )->getParameters()[8];
-$ran_booster_assert( 'allow_working_copy' === $ran_booster_parameter->getName() && false === $ran_booster_parameter->getDefaultValue(), 'Native working-copy refusal must remain the default.' );
-$ran_booster_declaration = ( new ReflectionProperty( $ran_booster_core_updater, 'declaration' ) )->getValue( $ran_booster_core_updater );
-$ran_booster_assert( is_array( $ran_booster_declaration ) && ! ( $ran_booster_declaration['allow_working_copy'] ?? false ), 'Core must not override the native working-copy guard.' );
-$ran_booster_source  = dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater';
+$ran_booster_param_names = array_map(
+	static fn ( ReflectionParameter $parameter ): string => $parameter->getName(),
+	( new ReflectionMethod( $ran_booster_registrar, 'plugin' ) )->getParameters()
+);
+$ran_booster_assert( ! in_array( 'allow_working_copy', $ran_booster_param_names, true ), 'Protocol 16 must not expose an allow_working_copy override on plugin().' );
+$ran_booster_source  = dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater';
 $ran_booster_fixture = sys_get_temp_dir() . '/ran-booster-runtime-copies-' . bin2hex( random_bytes( 8 ) );
 try {
 	foreach ( array( 'same', 'conflict' ) as $ran_booster_kind ) {
 		$ran_booster_copy_root = $ran_booster_fixture . '/' . $ran_booster_kind;
-		$ran_booster_files     = array( 'bootstrap.php', 'runtime.php', 'runtime-copy.json' );
+		$ran_booster_files     = array( 'bootstrap.php', 'runtime.php', 'json-manifest.php', 'runtime-copy.json' );
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $ran_booster_source . '/src', FilesystemIterator::SKIP_DOTS ) ) as $ran_booster_file ) {
 			if ( $ran_booster_file->isFile() ) {
 				$ran_booster_files[] = substr( $ran_booster_file->getPathname(), strlen( $ran_booster_source ) + 1 );
 			}
 		}
 		sort( $ran_booster_files, SORT_STRING );
-		$ran_booster_payload = '';
 		foreach ( $ran_booster_files as $ran_booster_relative ) {
 			$ran_booster_destination = $ran_booster_copy_root . '/' . $ran_booster_relative;
 			if ( ! is_dir( dirname( $ran_booster_destination ) ) ) {
@@ -158,28 +160,41 @@ try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Copy only the installed, locked runtime source.
 			$ran_booster_bytes          = (string) file_get_contents( $ran_booster_source . '/' . $ran_booster_relative );
 			$ran_booster_protocol_files = array(
-				'bootstrap.php'                            => 13,
-				'runtime.php'                              => 1,
-				'src/Runtime/RequestBroker.php'            => 2,
-				'src/Runtime/RequestProtocolValidator.php' => 1,
-				'src/Runtime/RuntimeCopySelector.php'      => 4,
-				'src/Runtime/SelectedRuntimeState.php'     => 4,
+				'bootstrap.php'                            => array(
+					'pattern' => '/(\$protocol\s*=\s*|protocol_version\'\s*=>\s*)16\b|_broker_p16/',
+					'count'   => 6,
+				),
+				'runtime.php'                              => array(
+					'pattern' => '/_broker_p16/',
+					'count'   => 2,
+				),
+				'src/Runtime/RequestBroker.php'            => array(
+					'pattern' => '/(PROTOCOL_VERSION\s*=\s*)16\b|_broker_p16/',
+					'count'   => 3,
+				),
+				'src/Runtime/RequestProtocolValidator.php' => array(
+					'pattern' => '/(PROTOCOL_VERSION\s*=\s*|expected\s+)16\b/',
+					'count'   => 2,
+				),
 			);
 			if ( 'conflict' === $ran_booster_kind && isset( $ran_booster_protocol_files[ $ran_booster_relative ] ) ) {
 				// A coherent synthetic protocol-8 family, not qualification of a published older runtime.
-				$ran_booster_mutated = preg_replace( '/(?<!\{1,)\b13\b/', '8', $ran_booster_bytes, -1, $ran_booster_replacements );
-				$ran_booster_assert( is_string( $ran_booster_mutated ) && $ran_booster_protocol_files[ $ran_booster_relative ] === $ran_booster_replacements, 'Every protocol literal must be accounted for in the synthetic family.' );
+				$ran_booster_rule    = $ran_booster_protocol_files[ $ran_booster_relative ];
+				$ran_booster_mutated = preg_replace_callback(
+					$ran_booster_rule['pattern'],
+					static fn ( array $matched ): string => str_replace( '16', '8', $matched[0] ),
+					$ran_booster_bytes,
+					-1,
+					$ran_booster_replacements
+				);
+				$ran_booster_assert( is_string( $ran_booster_mutated ) && $ran_booster_rule['count'] === $ran_booster_replacements, 'Every protocol literal must be accounted for in the synthetic family: ' . $ran_booster_relative );
 				$ran_booster_bytes = (string) $ran_booster_mutated;
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Fixture bytes are confined to the private temporary copy.
 			file_put_contents( $ran_booster_destination, $ran_booster_bytes );
-			if ( str_ends_with( $ran_booster_relative, '.php' ) ) {
-				$ran_booster_payload .= $ran_booster_relative . "\0" . hash( 'sha256', $ran_booster_bytes ) . "\n";
-			}
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the locked runtime-copy facts for this fixture.
-		$ran_booster_metadata                     = json_decode( (string) file_get_contents( $ran_booster_copy_root . '/runtime-copy.json' ), true, flags: JSON_THROW_ON_ERROR );
-		$ran_booster_metadata['package_revision'] = hash( 'sha256', $ran_booster_payload );
+		$ran_booster_metadata = json_decode( (string) file_get_contents( $ran_booster_copy_root . '/runtime-copy.json' ), true, flags: JSON_THROW_ON_ERROR );
 		if ( 'conflict' === $ran_booster_kind ) {
 			$ran_booster_metadata['package_version']  = '0.0.0-protocol-conflict-fixture';
 			$ran_booster_metadata['runtime_protocol'] = 8;

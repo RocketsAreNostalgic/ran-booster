@@ -20,13 +20,11 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\StaleDeployment;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
-use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
-use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
-use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RuntimeException;
 use Throwable;
 
@@ -38,35 +36,36 @@ use Throwable;
  */
 final readonly class BranchArchiveTransfer {
 
-	public const VALIDATOR_OUTCOMES = array(
-		ArchiveValidator::CODE_ZIP_UNAVAILABLE           => DeploymentOutcome::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING,
-		ArchiveValidator::CODE_ZIP_INVALID               => DeploymentOutcome::CODE_ARCHIVE_ZIP_INVALID,
-		ArchiveValidator::CODE_ENTRY_LIMIT               => DeploymentOutcome::CODE_ARCHIVE_ENTRY_LIMIT,
-		ArchiveValidator::CODE_ENTRY_INVALID             => DeploymentOutcome::CODE_ARCHIVE_ENTRY_INVALID,
-		ArchiveValidator::CODE_PATH_UNSAFE               => DeploymentOutcome::CODE_ARCHIVE_PATH_UNSAFE,
-		ArchiveValidator::CODE_PATH_COLLISION            => DeploymentOutcome::CODE_ARCHIVE_PATH_COLLISION,
-		ArchiveValidator::CODE_LAYOUT_INVALID            => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
-		ArchiveValidator::CODE_ENTRY_UNSUPPORTED         => DeploymentOutcome::CODE_ARCHIVE_ENTRY_UNSUPPORTED,
-		ArchiveValidator::CODE_ENTRY_ENCRYPTED           => DeploymentOutcome::CODE_ARCHIVE_ENCRYPTED,
-		ArchiveValidator::CODE_COMPRESSED_TOO_LARGE      => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
-		ArchiveValidator::CODE_SUBDIRECTORY_MISSING      => DeploymentOutcome::CODE_PACKAGE_SUBDIRECTORY_MISSING,
-		ArchiveValidator::CODE_PACKAGE_IDENTITY          => DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH,
-		ArchiveValidator::CODE_HEADER_UNREADABLE         => DeploymentOutcome::CODE_PACKAGE_HEADER_UNREADABLE,
-		ArchiveValidator::CODE_VERSION_INVALID           => DeploymentOutcome::CODE_PACKAGE_VERSION_INVALID,
-		ArchiveValidator::CODE_COMPATIBILITY_INVALID     => DeploymentOutcome::CODE_PACKAGE_COMPATIBILITY_INVALID,
-		ArchiveValidator::CODE_REQUIRES_NEWER_PHP        => DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_PHP,
-		ArchiveValidator::CODE_REQUIRES_NEWER_WP         => DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_WORDPRESS,
-		ArchiveValidator::CODE_EXPANDED_TOO_LARGE        => DeploymentOutcome::CODE_ARCHIVE_EXPANDED_TOO_LARGE,
-		ArchiveValidator::CODE_PLUGIN_MISSING            => DeploymentOutcome::CODE_PACKAGE_PLUGIN_MISSING,
-		ArchiveValidator::CODE_THEME_MISSING             => DeploymentOutcome::CODE_PACKAGE_THEME_MISSING,
-		ArchiveValidator::CODE_MULTIPLE_PLUGINS          => DeploymentOutcome::CODE_PACKAGE_MULTIPLE_PLUGINS,
-		ArchiveValidator::CODE_HEADER_MISSING            => DeploymentOutcome::CODE_PACKAGE_HEADER_MISSING,
-		ArchiveValidator::CODE_VERSION_MISSING           => DeploymentOutcome::CODE_PACKAGE_VERSION_MISSING,
-		ArchiveValidator::CODE_MULTIPLE_ROOTS            => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
-		ArchiveValidator::CODE_PACKAGE_DIRECTORY_MISSING => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
-		ArchiveValidator::CODE_THEME_IDENTITY_MISMATCH   => DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH,
-		ArchiveValidator::CODE_FILE_PARENT_COLLISION     => DeploymentOutcome::CODE_ARCHIVE_PATH_COLLISION,
-		ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH     => DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH,
+	public const REASON_OUTCOMES = array(
+		FailureReason::ZIP_UNAVAILABLE->value         => DeploymentOutcome::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING,
+		FailureReason::ZIP_INVALID->value             => DeploymentOutcome::CODE_ARCHIVE_ZIP_INVALID,
+		FailureReason::ENTRY_LIMIT->value             => DeploymentOutcome::CODE_ARCHIVE_ENTRY_LIMIT,
+		FailureReason::ENTRY_INVALID->value           => DeploymentOutcome::CODE_ARCHIVE_ENTRY_INVALID,
+		FailureReason::PATH_UNSAFE->value             => DeploymentOutcome::CODE_ARCHIVE_PATH_UNSAFE,
+		FailureReason::PATH_COLLISION->value          => DeploymentOutcome::CODE_ARCHIVE_PATH_COLLISION,
+		FailureReason::LAYOUT_INVALID->value          => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
+		FailureReason::ENTRY_UNSUPPORTED->value       => DeploymentOutcome::CODE_ARCHIVE_ENTRY_UNSUPPORTED,
+		FailureReason::ENTRY_ENCRYPTED->value         => DeploymentOutcome::CODE_ARCHIVE_ENCRYPTED,
+		FailureReason::COMPRESSED_TOO_LARGE->value    => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
+		FailureReason::EXPANDED_TOO_LARGE->value      => DeploymentOutcome::CODE_ARCHIVE_EXPANDED_TOO_LARGE,
+		FailureReason::ARCHIVE_CORRUPT->value         => DeploymentOutcome::CODE_ARCHIVE_ZIP_INVALID,
+		FailureReason::SUBDIRECTORY_MISSING->value    => DeploymentOutcome::CODE_PACKAGE_SUBDIRECTORY_MISSING,
+		FailureReason::PACKAGE_DIR_MISSING->value     => DeploymentOutcome::CODE_ARCHIVE_LAYOUT_INVALID,
+		FailureReason::IDENTITY_MISMATCH->value       => DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH,
+		FailureReason::HEADER_MISSING->value          => DeploymentOutcome::CODE_PACKAGE_HEADER_MISSING,
+		FailureReason::HEADER_UNREADABLE->value       => DeploymentOutcome::CODE_PACKAGE_HEADER_UNREADABLE,
+		FailureReason::VERSION_MISSING->value         => DeploymentOutcome::CODE_PACKAGE_VERSION_MISSING,
+		FailureReason::VERSION_INVALID->value         => DeploymentOutcome::CODE_PACKAGE_VERSION_INVALID,
+		FailureReason::COMPAT_INVALID->value          => DeploymentOutcome::CODE_PACKAGE_COMPATIBILITY_INVALID,
+		FailureReason::REQUIRES_NEWER_PHP->value      => DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_PHP,
+		FailureReason::REQUIRES_NEWER_WP->value       => DeploymentOutcome::CODE_PACKAGE_REQUIRES_NEWER_WORDPRESS,
+		FailureReason::PLUGIN_MISSING->value          => DeploymentOutcome::CODE_PACKAGE_PLUGIN_MISSING,
+		FailureReason::THEME_MISSING->value           => DeploymentOutcome::CODE_PACKAGE_THEME_MISSING,
+		FailureReason::MULTIPLE_PLUGINS->value        => DeploymentOutcome::CODE_PACKAGE_MULTIPLE_PLUGINS,
+		FailureReason::PACKAGE_TYPE_MISMATCH->value   => DeploymentOutcome::CODE_PACKAGE_TYPE_MISMATCH,
+		FailureReason::ARCHIVE_PREPARE_FAILED->value  => DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED,
+		FailureReason::ARCHIVE_CUSTODY_CHANGED->value => DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED,
+		FailureReason::CLEANUP_ALSO_FAILED->value     => DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED,
 	);
 
 	private const int DOWNLOAD_TIMEOUT  = 120;
@@ -75,24 +74,6 @@ final readonly class BranchArchiveTransfer {
 
 	/** Core follows one archive redirect and keeps no provider host list, so a longer chain is refused. */
 	private const int ARCHIVE_REDIRECT_LIMIT = 1;
-
-	/** Fixed PreparedArchive cleanup failure messages until wp-branch-updater emits typed cleanup exceptions. */
-	private const array PREPARED_ARCHIVE_CLEANUP_MESSAGES = array(
-		'Rejected archive could not be cleaned safely.',
-		'Rejected archive replacement could not be cleaned safely.',
-		'Cannot safely remove archive.',
-	);
-
-	/** Fixed PreparedArchive staging-directory and temp-file creation failure messages. */
-	private const array PREPARED_ARCHIVE_TEMP_FILE_MESSAGES = array(
-		'Archive directory is unsafe.',
-		'Cannot create private archive directory.',
-		'Archive directory ownership is invalid.',
-		'Archive directory is not private.',
-		'Archive directory is not writable.',
-		'Cannot create private archive file.',
-		'Private archive identity is invalid.',
-	);
 
 	/**
 	 * Download and validate one branch archive through PreparedArchive::download_and_validate().
@@ -107,20 +88,20 @@ final readonly class BranchArchiveTransfer {
 		ProviderRegistry $providers,
 		ProviderCode $provider,
 		ArchiveRequest $archive_request,
-		BranchDeploymentDeclaration $deployment,
+		BranchTarget $target,
 		int $maximum_artifact_bytes,
 		array $log_context = array(),
 		?callable $on_provider_failure = null,
 		bool $check_destination_readiness = true,
 		?callable $on_provider_archive = null,
-		?callable $on_cleanup_displacement = null
+		?callable $on_cleanup_displacement = null,
+		?string $expected_head = null
 	): array {
 		$fail_provider = static function ( Throwable $failure ) use ( $on_provider_failure ): never {
 			if ( null !== $on_provider_failure ) {
 				$on_provider_failure( $failure );
 			}
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only the closed outcome code is transported.
-			throw new AdmittedBranchStageFailure( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
+			self::stage_outcome( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
 		};
 
 		try {
@@ -158,11 +139,11 @@ final readonly class BranchArchiveTransfer {
 			if ( '' === $resolved_ref || trim( $resolved_ref ) !== $resolved_ref || strlen( $resolved_ref ) > 191 || preg_match( '/[[:cntrl:]]/', $resolved_ref ) === 1 ) {
 				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
 			}
-			if ( ( null !== $deployment->expected_head && ! hash_equals( $deployment->expected_head, $resolved_ref ) ) || ( null !== $archive_request->selected_commit && ! hash_equals( $archive_request->selected_commit, $resolved_ref ) ) ) {
+			if ( ( null !== $expected_head && ! hash_equals( $expected_head, $resolved_ref ) ) || ( null !== $archive_request->selected_commit && ! hash_equals( $archive_request->selected_commit, $resolved_ref ) ) ) {
 				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
 			}
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			$cleanup_provider_archive( $failure->outcome_code );
+		} catch ( BranchFailure $failure ) {
+			$cleanup_provider_archive( self::outcome_code_from_failure( $failure ) );
 			throw $failure;
 		} catch ( Throwable $failure ) {
 			$cleanup_provider_archive( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
@@ -170,53 +151,48 @@ final readonly class BranchArchiveTransfer {
 		}
 
 		try {
-			AdmittedBranchHostAdapter::assert_local_readiness( $deployment, $maximum_artifact_bytes, $check_destination_readiness );
+			AdmittedBranchHostAdapter::assert_local_readiness( $target, $maximum_artifact_bytes, $check_destination_readiness );
 		} catch ( Throwable $failure ) {
-			$cleanup_provider_archive( $failure instanceof AdmittedBranchStageFailure ? $failure->outcome_code : null );
+			$cleanup_provider_archive( $failure instanceof BranchFailure ? self::outcome_code_from_failure( $failure ) : null );
 			throw $failure;
 		}
 
-		$offer = new ArchiveOffer(
-			$provider->value,
-			$deployment->repository_id,
-			$resolved_ref,
-			static function ( string $destination, int $provider_maximum_artifact_bytes ) use ( $provider_archive, $archive_request, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider ): void {
-				if ( $provider_maximum_artifact_bytes !== $maximum_artifact_bytes ) {
-					self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID );
-				}
-				self::download_provider_archive( $provider_archive, $archive_request->repository, $destination, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider );
-			},
-			static function () use ( $provider_archive, $log_context, $fail_provider ): void {
-				self::verify_provider_head( $provider_archive, $log_context, $fail_provider );
+		$acquire = static function ( string $destination, int $provider_maximum_artifact_bytes ) use ( $provider_archive, $archive_request, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider ): void {
+			if ( $provider_maximum_artifact_bytes !== $maximum_artifact_bytes ) {
+				self::stage_outcome( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID );
 			}
-		);
+			self::download_provider_archive( $provider_archive, $archive_request->repository, $destination, $maximum_artifact_bytes, $resolved_ref, $log_context, $cleanup_provider_archive, $fail_provider );
+		};
 
 		$artifact = null;
 		try {
 			$artifact = PreparedArchive::download_and_validate(
-				$offer,
-				$deployment,
+				$resolved_ref,
+				$acquire,
+				$target,
 				self::archive_directory(),
 				$maximum_artifact_bytes
 			);
 			if ( $check_destination_readiness ) {
-				AdmittedBranchHostAdapter::assert_artifact_capacity( $artifact, $deployment );
+				AdmittedBranchHostAdapter::assert_artifact_capacity( $artifact, $target );
 			}
 			return array(
 				'artifact'         => $artifact,
 				'provider_archive' => $provider_archive,
 			);
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			$cleanup_provider_archive( $failure->outcome_code );
-			if ( $artifact instanceof PreparedArchive ) {
-				self::cleanup_artifact_after_host_failure( $artifact, $failure->outcome_code, $record_displacement );
-			}
-			throw $failure;
 		} catch ( Throwable $failure ) {
+			if ( $failure instanceof BranchFailure && null !== $failure->outcome && ! $failure->cleanup_failed ) {
+				$stage_code = self::outcome_code_from_failure( $failure );
+				$cleanup_provider_archive( $stage_code );
+				if ( $artifact instanceof PreparedArchive ) {
+					self::cleanup_artifact_after_host_failure( $artifact, $stage_code, $record_displacement );
+				}
+				throw $failure;
+			}
 			$outcome   = self::archive_failure_outcome( $failure );
 			$previous  = $failure->getPrevious();
 			$displaced = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome && null !== $previous
-				? ( $previous instanceof AdmittedBranchStageFailure ? $previous->outcome_code : self::archive_failure_outcome( $previous ) )
+				? ( ( $previous instanceof BranchFailure && null !== $previous->outcome ) ? self::outcome_code_from_failure( $previous ) : self::archive_failure_outcome( $previous ) )
 				: $outcome;
 			$cleanup_provider_archive( $displaced );
 			if ( $artifact instanceof PreparedArchive ) {
@@ -228,7 +204,8 @@ final readonly class BranchArchiveTransfer {
 			if ( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ) {
 				$record_displacement( $displaced );
 			}
-			$reason = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ? null : ReasonedFailure::find( $failure )?->reason;
+			$found  = BranchFailure::find( $failure );
+			$reason = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ? null : $found?->reason;
 			self::stage_outcome( $outcome, $reason );
 		}
 	}
@@ -242,7 +219,7 @@ final readonly class BranchArchiveTransfer {
 	public static function verify_provider_head( ProviderPreparedArchive $archive, array $log_context, callable $fail_provider ): void {
 		try {
 			$archive->verify_current_head();
-		} catch ( AdmittedBranchStageFailure $failure ) {
+		} catch ( BranchFailure $failure ) {
 			throw $failure;
 		} catch ( StaleDeployment ) {
 			self::stage_outcome( DeploymentOutcome::CODE_STALE_EVENT );
@@ -262,28 +239,32 @@ final readonly class BranchArchiveTransfer {
 				default                 => DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED,
 			};
 		}
-		if ( $failure instanceof ReasonedFailure ) {
-			return match ( $failure->reason ) {
-				FailureReason::CLEANUP_ALSO_FAILED->value  => DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED,
-				FailureReason::ARCHIVE_PREPARE_FAILED->value => DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED,
-				default                                    => self::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED,
-			};
-		}
-		if ( ! $failure instanceof RuntimeException ) {
-			return DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
-		}
-		if ( isset( self::VALIDATOR_OUTCOMES[ $failure->getCode() ] ) ) {
-			return self::VALIDATOR_OUTCOMES[ $failure->getCode() ];
-		}
-		$message = $failure->getMessage();
-		if ( in_array( $message, self::PREPARED_ARCHIVE_CLEANUP_MESSAGES, true ) ) {
+		if ( $failure instanceof BranchFailure && ( $failure->cleanup_failed || FailureReason::CLEANUP_ALSO_FAILED === $failure->reason ) ) {
 			return DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED;
 		}
-		if ( in_array( $message, self::PREPARED_ARCHIVE_TEMP_FILE_MESSAGES, true ) ) {
-			return DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED;
+		$found = BranchFailure::find( $failure );
+		if ( null !== $found ) {
+			if ( $found->cleanup_failed || FailureReason::CLEANUP_ALSO_FAILED === $found->reason ) {
+				return DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED;
+			}
+			if ( null !== $found->reason && isset( self::REASON_OUTCOMES[ $found->reason->value ] ) ) {
+				return self::REASON_OUTCOMES[ $found->reason->value ];
+			}
+			$code = self::outcome_code_from_failure( $found );
+			if ( null !== $code ) {
+				return $code;
+			}
 		}
 
 		return DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED;
+	}
+
+	private static function outcome_code_from_failure( BranchFailure $failure ): ?string {
+		if ( $failure->outcome instanceof Outcome ) {
+			return $failure->outcome->value;
+		}
+
+		return is_string( $failure->outcome ) ? $failure->outcome : null;
 	}
 
 	/** Return null if the effective authorization cannot be determined safely. */
@@ -376,7 +357,7 @@ final readonly class BranchArchiveTransfer {
 								'limit_response_size' => $maximum_artifact_bytes + 1,
 							)
 						);
-					} catch ( AdmittedBranchStageFailure $failure ) {
+					} catch ( BranchFailure $failure ) {
 						throw $failure;
 					} catch ( Throwable $failure ) {
 						if ( null === $retry_outcome ) {
@@ -467,8 +448,8 @@ final readonly class BranchArchiveTransfer {
 				return;
 			}
 		} catch ( Throwable $failure ) {
-			if ( $failure instanceof AdmittedBranchStageFailure ) {
-				$failed_outcome = $failure->outcome_code;
+			if ( $failure instanceof BranchFailure ) {
+				$failed_outcome = self::outcome_code_from_failure( $failure );
 			}
 			throw $failure;
 		} finally {
@@ -619,9 +600,9 @@ final readonly class BranchArchiveTransfer {
 		return rtrim( get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-booster-branch-updater';
 	}
 
-	/** @internal Throw a closed branch stage outcome for the admitted runner. */
-	public static function stage_outcome( string $code, ?string $reason = null ): never {
+	/** @internal Throw a closed branch stage outcome for the branch deployment runner. */
+	public static function stage_outcome( string $code, ?FailureReason $reason = null ): never {
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text preserves durable failure mapping; it is not output.
-		throw new AdmittedBranchStageFailure( $code, $reason );
+		throw BranchFailure::host_outcome( $code, $reason );
 	}
 }

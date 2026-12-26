@@ -9,7 +9,7 @@ use LogicException;
 /** Registers the shared release-updater broker before WordPress plugin init. */
 final class ReleaseUpdaterBootstrap {
 
-	private const PACKAGE_BOOTSTRAP = '/vendor/ran/wp-release-updater/bootstrap.php';
+	private const PACKAGE_BOOTSTRAP = '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 
 	public static function register(): object {
 		$bootstrap = dirname( __DIR__, 2 ) . self::PACKAGE_BOOTSTRAP;

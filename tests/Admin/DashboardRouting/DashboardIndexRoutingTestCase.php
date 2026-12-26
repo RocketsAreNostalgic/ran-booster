@@ -48,7 +48,7 @@ use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 
 require_once dirname( __DIR__ ) . '/DevelopmentEnvironmentDetectorWordPressFunctions.php';
-require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 require_once dirname( __DIR__, 2 ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Support/WPError.php';
 require_once dirname( __DIR__, 2 ) . '/Deployment/AttemptRepositoryDatabase.php';

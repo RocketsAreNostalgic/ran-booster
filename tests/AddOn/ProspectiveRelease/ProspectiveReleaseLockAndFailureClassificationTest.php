@@ -18,8 +18,8 @@ use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 
 final class ProspectiveReleaseLockAndFailureClassificationTest extends NativeProspectiveReleaseFacadeTestCase {
 
@@ -305,7 +305,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 	public function test_core_failure_with_exact_package_present_reports_installed_but_unmanaged(): void {
 		$plugins          = new ProspectivePluginRepository();
 		$executor         = new ProspectiveExecutor();
-		$executor->result = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+		$executor->result = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED );
 		$facade           = $this->facade( $plugins, $executor );
 		$this->set_ready_release();
 
@@ -327,7 +327,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 		$plugins                  = new ProspectivePluginRepository();
 		$executor                 = new ProspectiveExecutor();
 		$executor->mark_installed = false;
-		$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'incompatible_archive' );
+		$executor->result         = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, 'incompatible_archive' );
 		$facade                   = $this->facade( $plugins, $executor );
 		$this->set_ready_release();
 
@@ -352,7 +352,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 		$plugins                  = new ProspectivePluginRepository();
 		$executor                 = new ProspectiveExecutor();
 		$executor->mark_installed = false;
-		$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+		$executor->result         = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED );
 		$executor->on_install     = static function (): void {
 			$GLOBALS['ran_booster_prospective_options']['active_plugins'] = array( 'unrelated/unrelated.php' );
 		};
@@ -382,7 +382,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 		$plugins                  = new ProspectivePluginRepository();
 		$executor                 = new ProspectiveExecutor();
 		$executor->mark_installed = false;
-		$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_UNCERTAIN );
+		$executor->result         = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN );
 		$facade                   = $this->facade( $plugins, $executor );
 		$this->set_ready_release();
 
@@ -412,7 +412,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			$plugins                  = new ProspectivePluginRepository();
 			$executor                 = new ProspectiveExecutor();
 			$executor->mark_installed = false;
-			$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' );
+			$executor->result         = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed' );
 			$installed_called         = false;
 			$executor->on_install     = static function () use ( &$installed_called ): void {
 				$installed_called = true;
@@ -469,7 +469,7 @@ final class ProspectiveReleaseLockAndFailureClassificationTest extends NativePro
 			$plugins                  = new ProspectivePluginRepository();
 			$executor                 = new ProspectiveExecutor();
 			$executor->mark_installed = false;
-			$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' );
+			$executor->result         = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed' );
 			$locked_root              = false;
 			$executor->on_install     = static function () use ( $plugin_root, $partial_dir, &$locked_root ): void {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Simulate headerless partial target directory left behind by a failed install.

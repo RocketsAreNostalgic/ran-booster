@@ -11,7 +11,8 @@ namespace RAN\WordPress;
 
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Logging\BoosterLogger;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockStorageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock as BranchWordPressUpdaterLock;
 use RuntimeException;
 use Throwable;
@@ -21,10 +22,6 @@ use Throwable;
  * (token-matched release on confirmation, otherwise hour-old reclaim on valid expired tokens).
  */
 class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
-	private const OPTION_NAME   = 'auto_updater.lock';
-	private const STALE_SECONDS = 3600;
-	// The Branch updater's token grammar: non-zero integer timestamp without leading zeros or overflow, optionally with its 27-digit ownership fraction.
-	private const TOKEN_PATTERN = '/\A([1-9][0-9]{0,18})(?:\.[0-9]{27})?\z/D';
 	// One Booster record names the operation holding the lock: token|operation|start time (#1180, PU-039).
 	public const DEFAULT_OPERATION = 'package_operation';
 	public const OWNER_OPTION      = 'ran_booster_updater_lock_owner';
@@ -32,6 +29,16 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	private const OWNER_PATTERN    = '/\A([0-9]+\.[0-9]{27})\|([a-z][a-z0-9_]{0,63})\|([0-9]{1,10})\z/D';
 
 	private static ?string $refused_by = null;
+	private ?\Closure $core_clock      = null;
+
+	/**
+	 * @param object|null            $wpdb  Optional wpdb-compatible database handle; defaults to $GLOBALS['wpdb'].
+	 * @param (callable(): int)|null $clock Optional Unix timestamp provider; defaults to $this->now().
+	 */
+	public function __construct( ?object $wpdb = null, ?callable $clock = null ) {
+		$this->core_clock = null === $clock ? null : \Closure::fromCallable( $clock );
+		parent::__construct( $wpdb, $clock ?? $this->now( ... ) );
+	}
 
 	/**
 	 * Run one synchronous operation while this exact lock token is held.
@@ -98,7 +105,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	 * @throws DeploymentStorageFailure When option storage cannot be verified.
 	 */
 	public function is_occupied( bool $include_expired = true ): bool {
-		$holder = $this->read_lock_value( $this->require_options_table() );
+		$holder = $this->read_option_row( $this->require_options_table() );
 		if ( null === $holder || ( ! $include_expired && $this->is_expired( $holder ) ) ) {
 			return false;
 		}
@@ -115,7 +122,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	public function acquire( string $owner_operation = self::DEFAULT_OPERATION ): string {
 		self::$refused_by = null;
 		// A live or malformed row is refused on this read, which names its holder; free and expired rows take the Branch updater's path.
-		$holder = $this->read_lock_value( $this->require_options_table() );
+		$holder = $this->read_option_row( $this->require_options_table() );
 		if ( null !== $holder && ! $this->is_expired( $holder ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal contention failure without database or request input.
 			throw $this->contention_failure( $holder );
@@ -143,8 +150,8 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	 */
 	public function recorded_owner(): ?array {
 		$options_table = $this->require_options_table();
-		$stored        = $this->read_lock_value( $options_table );
-		$record        = $this->read_lock_value( $options_table, self::OWNER_OPTION );
+		$stored        = $this->read_option_row( $options_table );
+		$record        = $this->read_option_row( $options_table, self::OWNER_OPTION );
 		if ( null === $stored || null === $record || 1 !== preg_match( self::OWNER_PATTERN, $record, $matches ) || ! hash_equals( $stored, $matches[1] ) ) {
 			return null;
 		}
@@ -187,7 +194,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	}
 
 	protected function now(): int {
-		return time();
+		return null === $this->core_clock ? time() : ( $this->core_clock )();
 	}
 
 	private function owner_value( string $token, string $operation ): string {
@@ -235,7 +242,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		global $wpdb;
 		try {
 			$options_table = $this->require_options_table();
-			$record        = $this->read_lock_value( $options_table, self::OWNER_OPTION );
+			$record        = $this->read_option_row( $options_table, self::OWNER_OPTION );
 			if ( null !== $record && str_starts_with( $record, $token . '|' ) ) {
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact removal of the uncached owner record.
 				$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)', $options_table, self::OWNER_OPTION, $record ) );
@@ -243,23 +250,6 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		} catch ( Throwable ) {
 			return;
 		}
-	}
-
-	/** Parse a lock token's integer timestamp without float coercion or overflow, matching the Branch updater. */
-	private static function token_timestamp( mixed $token ): ?int {
-		if ( ! is_string( $token ) || 1 !== preg_match( self::TOKEN_PATTERN, $token, $matches ) ) {
-			return null;
-		}
-		$timestamp = filter_var( $matches[1], FILTER_VALIDATE_INT );
-		return is_int( $timestamp ) ? $timestamp : null;
-	}
-
-	/**
-	 * The Branch updater's own expiry test, so both agree on which rows are live: compare the parsed
-	 * integer-second timestamp against the cutoff without float coercion.
-	 */
-	private static function live_token( int $timestamp, int $now ): bool {
-		return $timestamp > $now - self::STALE_SECONDS;
 	}
 
 	/** The holder is the token read by the observation that refused this request, or null when that observation named none. */
@@ -276,8 +266,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	}
 
 	private function is_expired( ?string $holder ): bool {
-		$timestamp = self::token_timestamp( $holder );
-		return null !== $timestamp && ! self::live_token( $timestamp, $this->now() );
+		return null !== self::token_timestamp( $holder ) && ! self::is_live_token( $holder, $this->now() );
 	}
 
 	/**
@@ -288,9 +277,12 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	private function guard_storage( callable $operation ): mixed {
 		try {
 			return $operation();
-		} catch ( BranchDeploymentLockStorageFailure $failure ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
-			throw DeploymentStorageFailure::unavailable( $failure );
+		} catch ( BranchFailure $failure ) {
+			if ( $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.
+				throw DeploymentStorageFailure::unavailable( $failure );
+			}
+			throw $failure;
 		}
 	}
 
@@ -305,7 +297,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 		return $wpdb->options;
 	}
 
-	private function read_lock_value( string $options_table, string $option_name = self::OPTION_NAME ): ?string {
+	private function read_option_row( string $options_table, string $option_name = self::OPTION_NAME ): ?string {
 		global $wpdb;
 		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_row' ) ) {
 			throw DeploymentStorageFailure::unavailable();

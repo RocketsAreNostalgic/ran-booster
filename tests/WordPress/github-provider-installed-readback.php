@@ -3,7 +3,7 @@
 // Executed by WP-CLI against the installed release ZIP in a disposable site.
 
 if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) || 17 !== RAN_BOOSTER_PROVIDER_API_VERSION ) {
-	throw new RuntimeException( 'The installed runtime does not expose Provider API 16.' );
+	throw new RuntimeException( 'The installed runtime does not expose Provider API 17.' );
 }
 
 $ran_booster_plugin_root = realpath( WP_PLUGIN_DIR . '/ran-booster' );
@@ -39,12 +39,12 @@ if ( ! $ran_booster_registry->is_sealed()
 	|| 'https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository' !== $ran_booster_admin->setup?->releases_documentation_url
 	|| ! $ran_booster_metadata->extension instanceof RAN\Extension\ExtensionMetadata
 	|| 'GitHub' !== $ran_booster_metadata->extension->short_label
-	|| 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider' !== $ran_booster_metadata->extension->homepage_url
-	|| 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues' !== $ran_booster_metadata->extension->support_url
+	|| 'https://github.com/RocketsAreNostalgic/ran-booster-github' !== $ran_booster_metadata->extension->homepage_url
+	|| 'https://github.com/RocketsAreNostalgic/ran-booster-github/issues' !== $ran_booster_metadata->extension->support_url
 	|| '0 0 16 16' !== $ran_booster_metadata->extension->icon_view_box
 	|| '#24292f' !== $ran_booster_metadata->extension->primary_color
 	|| '#57606a' !== $ran_booster_metadata->extension->secondary_color
-	|| array( 'classic', 'fine-grained' ) !== array_map( static fn ( $kind ): string => $kind->code, $ran_booster_admin->credential_kinds )
+	|| array( 'fine-grained', 'classic' ) !== array_map( static fn ( $kind ): string => $kind->code, $ran_booster_admin->credential_kinds )
 	|| array( 'owner', 'repository' ) !== array_map( static fn ( $scope ): string => $scope->code, $ran_booster_admin->webhook_scopes )
 ) {
 	throw new RuntimeException( 'The installed GitHub provider metadata does not match the bundled contract.' );
@@ -69,7 +69,7 @@ foreach (
 $ran_booster_credential_policy = $ran_booster_provider->get_credential_policy();
 $ran_booster_webhook_policy    = $ran_booster_provider->get_webhook_policy();
 if ( 'gh' !== $ran_booster_credential_policy->get_provider()->value
-	|| array( 'RAN_BOOSTER_GITHUB_TOKEN' ) !== $ran_booster_credential_policy->get_constant_names()
+	|| array( 'RAN_BOOSTER_GH_TOKEN' ) !== $ran_booster_credential_policy->get_constant_names()
 	|| 'gh' !== $ran_booster_webhook_policy->get_provider()->value
 	|| array( 'x-github-event', 'x-github-delivery', 'x-hub-signature-256' ) !== $ran_booster_webhook_policy->get_retained_headers()
 	|| 'x-hub-signature-256' !== $ran_booster_webhook_policy->get_signature_header()
@@ -87,9 +87,9 @@ if ( array( 'overview', 'gh', 'portability', 'documentation', 'troubleshooting' 
 	throw new RuntimeException( 'The installed GitHub provider navigation does not match the bundled contract.' );
 }
 
-$ran_booster_module_root = $ran_booster_plugin_root . '/vendor/ran/booster-github-provider/src/';
+$ran_booster_module_root = $ran_booster_plugin_root . '/vendor/rocketsarenostalgic/booster-github/src/';
 if ( is_dir( $ran_booster_plugin_root . '/RAN/Booster/GitHub' )
-	|| ! is_file( $ran_booster_plugin_root . '/vendor/ran/booster-github-provider/LICENSE' )
+	|| ! is_file( $ran_booster_plugin_root . '/vendor/rocketsarenostalgic/booster-github/LICENSE' )
 ) {
 	throw new RuntimeException( 'The installed GitHub provider package boundary is invalid.' );
 }

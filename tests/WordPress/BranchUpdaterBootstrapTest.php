@@ -92,13 +92,13 @@ PHP;
 		self::assertSame( 'LOGIC:RAN Booster branch updater dependency is unavailable.', $missing_both['stdout'] );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only one of the two required vendor directories to verify both are checked.
-		self::assertTrue( mkdir( $this->temp_root . '/vendor/ran/wp-branch-updater/src', 0700, true ) );
+		self::assertTrue( mkdir( $this->temp_root . '/vendor/rocketsarenostalgic/wp-branch-updater/src', 0700, true ) );
 		$missing_support = $this->run_isolated_php( $script, array( $bootstrap_copy ) );
 		self::assertSame( 0, $missing_support['exit_code'], $missing_support['stderr'] );
 		self::assertSame( 'LOGIC:RAN Booster branch updater dependency is unavailable.', $missing_support['stdout'] );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the second required vendor directory so registration succeeds.
-		self::assertTrue( mkdir( $this->temp_root . '/vendor/ran/updater-support/src', 0700, true ) );
+		self::assertTrue( mkdir( $this->temp_root . '/vendor/rocketsarenostalgic/updater-support/src', 0700, true ) );
 		$both_present = $this->run_isolated_php( $script, array( $bootstrap_copy ) );
 		self::assertSame( 0, $both_present['exit_code'], $both_present['stderr'] );
 		self::assertSame( 'REGISTERED', $both_present['stdout'] );

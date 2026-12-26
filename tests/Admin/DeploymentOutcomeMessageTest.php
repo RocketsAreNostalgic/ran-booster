@@ -797,4 +797,47 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' )
 		);
 	}
+
+	public function test_parent_vcs_checkout_and_filesystem_unsupported_copy(): void {
+		self::assertSame(
+			'Booster requires the direct WordPress filesystem method. Configure the direct filesystem method, then retry.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'filesystem_unsupported' )
+		);
+		self::assertSame(
+			DeploymentOutcome::message_for_code( 'parent_vcs_checkout' ),
+			DeploymentOutcomeMessage::for_activity( 'failed', 'parent_vcs_checkout' )
+		);
+		self::assertStringContainsString( 'parent directory', DeploymentOutcome::message_for_code( 'parent_vcs_checkout' ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure unit test without WordPress bootstrap encodes fixed Activity facts JSON.
+		$parent_facts = json_encode(
+			array(
+				'deployment_state'               => 'failed',
+				'deployment_outcome'             => 'policy_blocked',
+				'deployment_attempt_id'          => 1,
+				'deployment_source'              => 'manual',
+				'deployment_mutation_started_at' => null,
+				'branch_reason'                  => 'parent_vcs_checkout',
+			)
+		);
+		self::assertIsString( $parent_facts );
+		self::assertSame(
+			DeploymentOutcome::message_for_code( 'parent_vcs_checkout' ),
+			DeploymentOutcome::message_for_code( 'policy_blocked', $parent_facts )
+		);
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure unit test without WordPress bootstrap encodes fixed Activity facts JSON.
+		$fs_facts = json_encode(
+			array(
+				'deployment_state'      => 'failed',
+				'deployment_outcome'    => 'preflight_failed',
+				'deployment_attempt_id' => 1,
+				'deployment_source'     => 'manual',
+				'branch_reason'         => 'filesystem_unsupported',
+			)
+		);
+		self::assertIsString( $fs_facts );
+		self::assertSame(
+			DeploymentOutcome::message_for_code( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED ),
+			DeploymentOutcome::message_for_code( 'preflight_failed', $fs_facts )
+		);
+	}
 }

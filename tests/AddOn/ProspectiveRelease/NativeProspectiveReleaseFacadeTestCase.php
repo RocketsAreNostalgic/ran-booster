@@ -262,6 +262,8 @@ abstract class NativeProspectiveReleaseFacadeTestCase extends TestCase {
 						'value'          => FakeProtocol13ReleaseBridge::inspection_facts( $context, $raw ),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				}
 				try {
@@ -274,6 +276,8 @@ abstract class NativeProspectiveReleaseFacadeTestCase extends TestCase {
 						'value'          => $inspection_to_facts( $context, $inspection ),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;
@@ -310,6 +314,8 @@ abstract class NativeProspectiveReleaseFacadeTestCase extends TestCase {
 						'value'          => null,
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				}
 				try {
@@ -365,6 +371,8 @@ abstract class NativeProspectiveReleaseFacadeTestCase extends TestCase {
 						),
 						'retry_after'    => null,
 						'cleanup_status' => 'retained',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;

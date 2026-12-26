@@ -14,7 +14,7 @@
         },
         {
             "type": "vcs",
-            "url": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider.git"
+            "url": "https://github.com/RocketsAreNostalgic/ran-booster-github.git"
         },
         {
             "type": "vcs",
@@ -49,13 +49,13 @@
         "php": "^8.3",
         "ext-sodium": "*",
         "ext-zip": "*",
-        "ran/booster-github-provider": "1.0.0-beta.39",
-        "ran/updater-support": "1.0.0-beta.16",
-        "ran/wp-branch-updater": "1.0.0-beta.22",
-        "ran/wp-release-updater": "1.0.0-beta.33"
+        "rocketsarenostalgic/booster-github": "1.0.0-beta.41",
+        "rocketsarenostalgic/updater-support": "1.0.0-beta.22",
+        "rocketsarenostalgic/wp-branch-updater": "1.0.0-beta.24",
+        "rocketsarenostalgic/wp-release-updater": "1.0.0-beta.36"
     },
     "extra": {
-        "ran-updater-runtime-protocol": 13
+        "ran-updater-runtime-protocol": 16
     },
     "scripts": {
         "test:characterization": "@php tests/characterization.php",

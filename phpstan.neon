@@ -21,6 +21,6 @@ parameters:
 			- ./.plugin-check/*
 			- ./coverage/*
 	scanDirectories:
-		- vendor/ran/wp-release-updater/src
+		- vendor/rocketsarenostalgic/wp-release-updater/src
 	scanFiles:
-		- vendor/ran/wp-release-updater/src/Contract/IdentityDescriptor.php
+		- vendor/rocketsarenostalgic/wp-release-updater/src/Contract/IdentityDescriptor.php

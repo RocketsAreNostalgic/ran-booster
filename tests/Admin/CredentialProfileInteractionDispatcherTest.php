@@ -183,7 +183,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$secrets         = new SecretsFile( $this->path, array(), $policies, new InMemorySiteKeyStore( $this->path ) );
 		$provider        = GitHubProvider::create(
 			$secrets->credentials_for( 'gh' ),
-			$this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class )
+			$this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class ),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		$this->providers = new ProviderRegistry( array( $provider ), $policies );
 		$admin           = $provider->get_metadata()->admin;

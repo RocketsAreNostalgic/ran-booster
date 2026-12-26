@@ -9,7 +9,8 @@
  * - Provider-scoped action link transitions between GitHub (external docs link
  *   with `target="_blank"`, `rel="noopener noreferrer"`, and screen-reader hint)
  *   and non-GitHub providers (same-tab Mutable release auto-update setting link).
- * - Both `not_immutable` and `not_attested` (unverified provenance) messages.
+ * - Immutable releases with unverified provenance (`publication_immutable=1`, `provenance_verified=0`)
+ *   remain Automatic-eligible and hide the warning per `AutomaticEligibility`.
  */
 
 import path from 'node:path';
@@ -357,12 +358,11 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 		);
 		await expect(actionLink.locator('.screen-reader-text')).toHaveCount(0);
 
-		// 4. Switching back to GitHub and selecting an immutable-but-unattested release restores GitHub docs link.
+		// 4. Switching back to GitHub restores GitHub docs link for mutable release, and hides warning for immutable release even when provenance is unverified.
 		await providerSelect.selectOption('gh');
 		await expect(releaseSelect).toHaveValue('gh-1.2.3');
-		await releaseSelect.selectOption('gh-1.2.4');
 		await expect(message).toHaveText(
-			"Automatic won't install 1.2.4: the release provenance isn't verified."
+			"Automatic won't install 1.2.3: the release isn't immutable."
 		);
 		await expect(actionLink).toHaveAttribute('href', GITHUB_DOCS_URL);
 		await expect(actionLink).toHaveAttribute('target', '_blank');
@@ -372,6 +372,12 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 		);
 		await expect(actionLink.locator('.screen-reader-text')).toHaveText(
 			' (opens in a new tab)'
+		);
+		await releaseSelect.selectOption('gh-1.2.4');
+		await expect(warning).toBeHidden();
+		await expect(policySelect).toHaveAttribute(
+			'aria-describedby',
+			'ran-booster-deployment-policy-description'
 		);
 
 		runtime.assertClean();

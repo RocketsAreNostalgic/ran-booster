@@ -15,7 +15,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Provider-neutral custody wrapper around one verified `ran/wp-release-updater` artifact handle.
+ * Provider-neutral custody wrapper around one verified `rocketsarenostalgic/wp-release-updater` artifact handle.
  *
  * @internal Core release custody collaborator.
  */

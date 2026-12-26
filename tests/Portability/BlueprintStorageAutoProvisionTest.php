@@ -449,7 +449,7 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		$secrets   = $this->secrets_file(
 			null,
 			$key_store,
-			array( 'RAN_BOOSTER_GITHUB_TOKEN' => self::CLASSIC_TOKEN )
+			array( 'RAN_BOOSTER_GH_TOKEN' => self::CLASSIC_TOKEN )
 		);
 		$candidate = $this->candidate_path;
 

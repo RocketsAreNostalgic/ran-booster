@@ -20,19 +20,44 @@ use RAN\Tests\Secrets\SecretsFileTestFactory;
 
 final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 
-	public function test_legacy_constant_does_not_reclassify_or_reject_aprovider_token_format(): void {
+	public function test_constant_credential_enforces_gh_token_name_and_kind_shape(): void {
 		$catalog = new ProviderSecretPolicyCatalog();
 		$catalog->register( ProviderCode::parse( 'gh' ), new GitHubCredentialPolicy(), null );
-		$secrets    = SecretsFileTestFactory::create(
+		$legacy = SecretsFileTestFactory::create(
 			null,
-			array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'github_pat_existing-constant' ),
+			array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( 'a', 36 ) ),
 			$catalog
 		);
-		$credential = $secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );
+		self::assertNull( $legacy->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE ) );
 
+		$classic_token = 'ghp_' . str_repeat( 'a', 36 );
+		$classic       = SecretsFileTestFactory::create(
+			null,
+			array( 'RAN_BOOSTER_GH_TOKEN' => $classic_token ),
+			$catalog
+		);
+		$credential    = $classic->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );
 		self::assertNotNull( $credential );
 		self::assertSame( 'classic', $credential['kind'] );
-		self::assertSame( 'github_pat_existing-constant', $credential['secret'] );
+		self::assertSame( $classic_token, $credential['secret'] );
+
+		$fg_token = 'github_pat_' . str_repeat( 'b', 40 );
+		$fg       = SecretsFileTestFactory::create(
+			null,
+			array(
+				'RAN_BOOSTER_GH_TOKEN' => array(
+					'kind'  => 'fine-grained',
+					'owner' => 'rocketsarenostalgic',
+					'token' => $fg_token,
+				),
+			),
+			$catalog
+		);
+		$fg_mat   = $fg->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );
+		self::assertNotNull( $fg_mat );
+		self::assertSame( 'fine-grained', $fg_mat['kind'] );
+		self::assertSame( $fg_token, $fg_mat['secret'] );
+		self::assertSame( array( 'owner' => 'rocketsarenostalgic' ), $fg_mat['configuration'] );
 	}
 
 	public function test_blank_secret_edit_retains_the_existing_token_without_submitted_validation(): void {

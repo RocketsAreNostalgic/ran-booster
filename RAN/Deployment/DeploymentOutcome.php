@@ -263,14 +263,24 @@ final readonly class DeploymentOutcome {
 			return ProviderFailure::rate_limit_message( $rate_limit, $now );
 		}
 		$facts = is_string( $encoded_facts ) && strlen( $encoded_facts ) <= 4096 ? json_decode( $encoded_facts, true ) : null;
-		if ( 'policy_blocked' === $code && is_array( $facts )
-			&& 'target_is_working_copy' === ( $facts['branch_refusal'] ?? null )
+		if ( is_array( $facts )
 			&& 'failed' === ( $facts['deployment_state'] ?? null ) && ( $facts['deployment_outcome'] ?? null ) === $code
 			&& is_int( $facts['deployment_attempt_id'] ?? null ) && $facts['deployment_attempt_id'] > 0
 			&& in_array( $facts['deployment_source'] ?? null, array( 'manual', 'webhook' ), true )
-			&& array_key_exists( 'deployment_mutation_started_at', $facts ) && null === $facts['deployment_mutation_started_at']
 			&& ! isset( $facts['deployment_settled_by'] ) && ! isset( $facts['deployment_resolved_by'] ) && ! isset( $facts['deployment_resolved_at'] ) ) {
-			return self::working_copy_message();
+			if ( 'policy_blocked' === $code
+				&& array_key_exists( 'deployment_mutation_started_at', $facts ) && null === $facts['deployment_mutation_started_at'] ) {
+				if ( 'target_is_working_copy' === ( $facts['branch_refusal'] ?? null ) ) {
+					return self::working_copy_message();
+				}
+				if ( 'parent_vcs_checkout' === ( $facts['branch_reason'] ?? null ) ) {
+					return self::parent_vcs_checkout_message();
+				}
+			}
+			if ( in_array( $code, array( self::CODE_PREFLIGHT_FAILED, self::CODE_UPGRADER_FAILED ), true )
+				&& 'filesystem_unsupported' === ( $facts['branch_reason'] ?? null ) ) {
+				return self::message_for_code( self::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED );
+			}
 		}
 		return match ( $code ) {
 			'deployed'                          => __( 'WordPress completed and Booster verified the package deployment.', 'ran-booster' ),
@@ -318,6 +328,8 @@ final readonly class DeploymentOutcome {
 			'lock_unavailable'                  => __( 'Another deployment is using the WordPress package lock. Wait for it to finish, check Activity for a pending recovery, then retry.', 'ran-booster' ),
 			'policy_blocked'                    => __( 'A package update policy blocked this deployment. Review the package Updates settings and WordPress file modification configuration, then retry.', 'ran-booster' ),
 			'target_is_working_copy'            => self::working_copy_message(),
+			'parent_vcs_checkout'               => self::parent_vcs_checkout_message(),
+			'filesystem_unsupported'            => self::message_for_code( self::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED ),
 			'repository_source_conflict'        => __( 'This repository conflicts with another managed package source. Review the repository package settings before retrying.', 'ran-booster' ),
 			'repository_source_unavailable'     => __( 'Booster could not safely read the repository source relationship. Check package storage and retry.', 'ran-booster' ),
 			'stale_event'                       => __( 'Skipped: a newer commit or an earlier attempt that needs review replaced this queued run before it started. Check this package\'s latest Activity entry, then run Reinstall if needed.', 'ran-booster' ),
@@ -419,5 +431,9 @@ final readonly class DeploymentOutcome {
 
 	private static function working_copy_message(): string {
 		return __( 'This package is a version-controlled working copy, so the update was blocked; update it through its version-control workflow.', 'ran-booster' );
+	}
+
+	private static function parent_vcs_checkout_message(): string {
+		return __( 'A parent directory above this package is a version-controlled working copy, so the update was blocked; update it through its version-control workflow.', 'ran-booster' );
 	}
 }

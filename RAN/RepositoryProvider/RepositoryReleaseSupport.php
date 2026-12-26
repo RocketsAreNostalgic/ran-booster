@@ -14,7 +14,7 @@ use RAN\Provider\ProviderCapability;
 /**
  * Optional Provider API 17 capability supplying host-protocol release discovery and resolution.
  *
- * Booster Core and `ran/wp-release-updater` own 100% of download custody, redirect scrubbing,
+ * Booster Core and `rocketsarenostalgic/wp-release-updater` own 100% of download custody, redirect scrubbing,
  * SHA-256 verification, ZIP validation, fingerprinting, and WordPress update hooks.
  *
  * @phpstan-type ReleaseConditionalHeaders array{etag?: ?string, last_modified?: ?string}
@@ -88,9 +88,9 @@ interface RepositoryReleaseSupport extends ProviderCapability {
 	public function release_details_url( RepositoryReference $repository, string $tag ): string;
 
 	/**
-	 * List bounded candidate release metadata from the remote host for Protocol 13 discovery.
+	 * List bounded candidate release metadata from the remote host for Protocol 16 discovery.
 	 *
-	 * Each candidate must declare boolean `publication_immutable` (Protocol 13 custody drops
+	 * Each candidate must declare boolean `publication_immutable` (Protocol 16 custody drops
 	 * non-boolean values as `release_immutable_invalid`); `provenance_verified` is resolved
 	 * only via `resolve_release()` assurance facts.
 	 *

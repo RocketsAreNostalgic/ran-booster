@@ -307,7 +307,7 @@ final class OverviewWebhookAttentionTest extends TestCase {
 
 		$secrets_path = sys_get_temp_dir() . '/ran-booster-overview-bootstrap-' . bin2hex( random_bytes( 8 ) ) . '.php';
 		try {
-			( new BoosterServiceProvider() )->register( $container, $booster, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
+			( new BoosterServiceProvider() )->register( $container, $booster, ( require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
 			$container->bind(
 				SecretsFile::class,
 				new SecretsFile(

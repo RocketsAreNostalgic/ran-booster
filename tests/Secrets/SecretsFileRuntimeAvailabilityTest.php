@@ -809,8 +809,9 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	}
 
 	public function test_explicit_constant_credential_bypasses_unavailable_runtime(): void {
+		$token   = 'ghp_constantsecretcanary0123456789abcdef';
 		$secrets = new SecretsFile(
-			constants: array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'constant-secret-canary' ),
+			constants: array( 'RAN_BOOSTER_GH_TOKEN' => $token ),
 			provider_policies: ShippedSecretPolicyCatalog::create(),
 			availability: new SecretsRuntimeAvailability( false, false )
 		);
@@ -818,7 +819,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertTrue( $secrets->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
 		$material = $secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );
 		self::assertNotNull( $material );
-		self::assertSame( 'constant-secret-canary', $material['secret'] );
+		self::assertSame( $token, $material['secret'] );
 	}
 
 	#[RunInSeparateProcess]

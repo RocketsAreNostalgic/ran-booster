@@ -32,16 +32,15 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptJournal;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedTargetFacts;
-use RAN\WPBranchUpdater\V1\Contract\MutationLock;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
+use RAN\WPBranchUpdater\V1\Contract\BranchHost;
+use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
@@ -78,45 +77,63 @@ final class AdmittedBranchExecutionTest extends TestCase {
 	}
 
 	public function test_external_admitted_runner_owns_the_execution_sequence(): void {
-		$declaration = new BranchDeploymentDeclaration(
-			'42',
+		$target = new BranchTarget(
 			'plugin',
 			'example',
-			'owner/example',
-			'R_example',
-			'main',
-			null,
 			'update',
 			null,
-			'example/example.php'
+			'example/example.php',
+			null,
+			null,
+			false,
+			true
 		);
-		$host        = new BoundaryAdmittedHost();
+		$host   = new BoundaryAdmittedHost();
 
-		$updater = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
-		$code    = $updater->plugin( 'owner/example', 'R_example', 'main', null, 'example' )->deploy();
+		$executor = new class( $host->events ) extends WordPressCorePackageExecutor {
+			/** @param list<string> $events */
+			public function __construct( private array &$events ) {
+				parent::__construct();
+			}
 
-		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $code );
+			public function preflight( BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+				unset( $target, $artifact );
+				$this->events[] = 'preflight';
+			}
+
+			public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
+				unset( $artifact, $package_slug, $subdirectory, $plugin_file );
+				$this->events[] = 'execute';
+				return CorePackageExecutionResult::succeeded();
+			}
+		};
+		$runner   = new BranchDeploymentRunner(
+			$executor,
+			sys_get_temp_dir() . '/ran-booster-absent-maintenance-' . bin2hex( random_bytes( 6 ) ),
+			static function ( BranchTarget $resolved ) use ( $host ): string {
+				$host->events[] = 'target';
+				return sys_get_temp_dir() . '/ran-booster-absent-target/' . $resolved->slug;
+			}
+		);
+		$outcome  = $runner->run( $target, $host );
+
+		self::assertSame( Outcome::DEPLOYED, $outcome );
 		self::assertSame(
 			array(
 				'allowed',
-				'frozen:defer',
-				'prepare',
+				'read:pre_lock',
+				'acquire',
 				'preflight',
 				'resolved',
 				'verify',
 				'lock:start',
-				'frozen:live',
-				'unchanged',
-				'maintenance',
+				'read:locked',
 				'allowed',
 				'preflight',
 				'target',
 				'mutation',
 				'execute',
-				'maintenance',
-				'recheck',
-				'installed',
-				'cleanup',
+				'read:installed',
 				'lock:end',
 				'finish:deployed',
 			),
@@ -128,17 +145,15 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$attempt = $this->running_update();
 		$adapter = $this->adapter( $attempt, new ProviderRegistry() );
 
-		$declaration = $adapter->declaration();
+		$target = $adapter->target();
 
-		self::assertSame( (string) $attempt->get_id(), $declaration->attempt_id );
-		self::assertSame( 'plugin', $declaration->package_type );
-		self::assertSame( 'example', $declaration->slug );
-		self::assertSame( 'owner/example', $declaration->repository );
-		self::assertSame( 'R_example', $declaration->repository_id );
-		self::assertSame( 'main', $declaration->branch );
-		self::assertSame( 'example/example.php', $declaration->installed_identifier );
+		self::assertSame( 'plugin', $target->package_type );
+		self::assertSame( 'example', $target->slug );
+		self::assertSame( 'update', $target->operation );
+		self::assertSame( 'example/example.php', $target->installed_identifier );
+		self::assertTrue( $target->allow_parent_vcs_checkout );
 
-		$adapter->finish( DeploymentOutcome::CODE_PROVIDER_FAILED );
+		$adapter->finish( Outcome::PROVIDER_FAILED );
 		$terminal = $adapter->terminal_attempt();
 
 		self::assertSame( DeploymentState::FAILED, $terminal->get_state() );
@@ -150,7 +165,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 	public function test_concrete_adapter_uses_the_shared_word_press_updater_lock(): void {
 		$adapter = $this->adapter( $this->running_update(), new ProviderRegistry() );
 
-		$result = $adapter->run( static fn (): string => 'inside-lock' );
+		$result = $adapter->with_lock( static fn (): string => 'inside-lock' );
 
 		self::assertSame( 'inside-lock', $result );
 		self::assertArrayNotHasKey( 'auto_updater.lock', $this->database->option_rows );
@@ -165,7 +180,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$adapter = $this->adapter( $this->running_update(), new ProviderRegistry() );
 		$ran     = array();
 		try {
-			$adapter->run(
+			$adapter->with_lock(
 				static function () use ( &$ran ): void {
 					$ran[] = 'mutation';
 				}
@@ -174,7 +189,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 			$ran[] = $failure->getMessage();
 		}
 		// Recording the terminal attempt takes no lock, so the refusal survives until the failure notice reports it.
-		$adapter->finish( DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
+		$adapter->finish( Outcome::LOCK_UNAVAILABLE );
 		self::assertSame( array( 'The WordPress updater is already running.' ), $ran );
 		self::assertSame( $token, WordPressUpdaterLock::take_refusal() );
 	}
@@ -183,7 +198,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$attempt  = $this->running_update();
 		$adapter  = $this->adapter( $attempt, new ProviderRegistry() );
 		$lock     = new WordPressUpdaterLock();
-		$observed = $adapter->run(
+		$observed = $adapter->with_lock(
 			static fn (): array => array(
 				$lock->recorded_owner(),
 				$lock->recorded_attempt_owner( $attempt->get_id() ),
@@ -200,23 +215,15 @@ final class AdmittedBranchExecutionTest extends TestCase {
 	}
 
 	public function test_provider_archive_is_cleaned_when_its_resolved_revision_is_invalid(): void {
-		$archive     = new BoundaryProviderArchive( '' );
-		$provider    = new BoundaryRepositoryProvider( $archive );
-		$adapter     = $this->adapter( $this->running_update(), new ProviderRegistry( array( $provider ) ) );
-		$declaration = $adapter->declaration();
+		$archive  = new BoundaryProviderArchive( '' );
+		$provider = new BoundaryRepositoryProvider( $archive );
+		$adapter  = $this->adapter( $this->running_update(), new ProviderRegistry( array( $provider ) ) );
 
 		try {
-			$adapter->prepare(
-				$declaration,
-				array(
-					'identifier' => 'example/example.php',
-					'version'    => '1.0.0',
-					'active'     => false,
-				)
-			);
+			$adapter->acquire_archive();
 			self::fail( 'An invalid resolved revision must fail before artifact acquisition.' );
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID, $failure->outcome_code );
+		} catch ( BranchFailure $failure ) {
+			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID, $failure->outcome );
 		}
 
 		self::assertSame( 1, $archive->cleanup_calls );
@@ -227,20 +234,12 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$archive->resolved_ref_fails = true;
 		$provider                    = new BoundaryRepositoryProvider( $archive );
 		$adapter                     = $this->adapter( $this->running_update(), new ProviderRegistry( array( $provider ) ) );
-		$declaration                 = $adapter->declaration();
 
 		try {
-			$adapter->prepare(
-				$declaration,
-				array(
-					'identifier' => 'example/example.php',
-					'version'    => '1.0.0',
-					'active'     => false,
-				)
-			);
+			$adapter->acquire_archive();
 			self::fail( 'Resolved revision retrieval failure must clean the provider archive.' );
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_PROVIDER_FAILED, $failure->outcome_code );
+		} catch ( BranchFailure $failure ) {
+			self::assertSame( Outcome::PROVIDER_FAILED, $failure->outcome );
 		}
 
 		self::assertSame( 1, $archive->cleanup_calls );
@@ -253,10 +252,10 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$legacy              = DeploymentAttempt::from_database( $row );
 		self::assertNull( $legacy->get_request()->adoption_token );
 		try {
-			$this->adapter( $legacy, new ProviderRegistry() )->declaration();
+			$this->adapter( $legacy, new ProviderRegistry() )->target();
 			self::fail( 'Legacy update authority must not be reconstructed.' );
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code );
+		} catch ( BranchFailure $failure ) {
+			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
 		}
 	}
 
@@ -266,10 +265,10 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$row['request_json'] = str_replace( '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', (string) $row['request_json'] );
 		$old_lifetime        = DeploymentAttempt::from_database( $row );
 		try {
-			$this->adapter( $old_lifetime, new ProviderRegistry() )->declaration();
+			$this->adapter( $old_lifetime, new ProviderRegistry() )->target();
 			self::fail( 'An identical replacement must not accept the departed adoption request.' );
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code );
+		} catch ( BranchFailure $failure ) {
+			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
 			self::assertSame( DeploymentState::RUNNING, $attempt->get_state() );
 		}
 	}
@@ -322,9 +321,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 			$this->themes,
 			$providers,
 			new RepositorySourceGuard( $this->database, $this->createStub( Database::class ) ),
-			new WordPressUpdaterLock(),
-			new WordPressCorePackageExecutor(),
-			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance'
+			new WordPressUpdaterLock()
 		);
 	}
 
@@ -413,87 +410,65 @@ final class BoundaryRepositoryProvider implements RepositoryProvider {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class BoundaryAdmittedHost implements AdmittedAttemptJournal, AdmittedArchiveSource, AdmittedTargetFacts, AdmittedPackageExecutor, MutationLock {
+final class BoundaryAdmittedHost implements BranchHost {
 	/** @var list<string> */
 	public array $events = array();
-	private BoundaryAdmittedArtifact $artifact;
+	private string $temp_archive;
 
 	public function __construct() {
-		$this->artifact = new BoundaryAdmittedArtifact( $this->events );
+		$path = tempnam( sys_get_temp_dir(), 'ran-boundary-' );
+		if ( false === $path ) {
+			throw new RuntimeException( 'Could not allocate temporary boundary archive.' );
+		}
+		$this->temp_archive = $path;
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- The fixture implementation of record_resolved_ref retains the production method contract; these inputs do not affect this controlled result.
-	public function record_resolved_ref( string $ref ): void {
-		$this->events[] = 'resolved';
+	public function acquire_archive(): PreparedArchive {
+		$this->events[] = 'acquire';
+		$archive        = $this->temp_archive;
+		$zip            = new \ZipArchive();
+		$zip->open( $archive, \ZipArchive::CREATE | \ZipArchive::OVERWRITE );
+		$zip->addFromString( 'example/example.php', "<?php\n/*\nPlugin Name: Example\nVersion: 2.0.0\n*/\n" );
+		$zip->close();
+		$staging = sys_get_temp_dir() . '/ran-boundary-staging-' . bin2hex( random_bytes( 6 ) );
+		$target  = new \RAN\WPBranchUpdater\V1\Runtime\BranchTarget( 'plugin', 'example', 'update', null, 'example/example.php' );
+		return PreparedArchive::download_and_validate(
+			str_repeat( 'a', 40 ),
+			static function ( string $destination, int $maximum_artifact_bytes ) use ( $archive ): void {
+				if ( $maximum_artifact_bytes < 1 || ! copy( $archive, $destination ) ) {
+					throw new RuntimeException( 'Could not copy boundary archive.' );
+				}
+			},
+			$target,
+			$staging,
+			1048576
+		);
 	}
-	public function mark_mutation_started(): void {
-		$this->events[] = 'mutation';
-	}
-	public function finish( string $code ): void {
-		$this->events[] = 'finish:' . $code;
-	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed -- The fixture implementation of prepare retains the production method contract; these inputs do not affect this controlled result.
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-		$this->events[] = 'prepare';
-		return $this->artifact;
-	}
+
 	public function verify_current_head(): void {
 		$this->events[] = 'verify';
 	}
-	public function target_directory( BranchDeploymentDeclaration $deployment ): string {
-		$this->events[] = 'target';
-		return sys_get_temp_dir() . '/ran-booster-absent-target/' . $deployment->slug;
+
+	public function read_target( string $phase ): array {
+		$this->events[] = 'read:' . $phase;
+		return array(
+			'identifier' => 'example/example.php',
+			'version'    => 'installed' === $phase ? '2.0.0' : '1.0.0',
+			'active'     => false,
+		);
 	}
 
 	public function assert_mutation_allowed(): void {
 		$this->events[] = 'allowed';
 	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of frozen_target retains the production method contract; these inputs do not affect this controlled result.
-	public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): array {
-		$this->events[] = $defer_existing ? 'frozen:defer' : 'frozen:live';
-		return array(
-			'identifier' => 'example/example.php',
-			'version'    => '1.0.0',
-			'active'     => false,
-		);
-	}
-	public function maintenance_active(): bool {
-		$this->events[] = 'maintenance';
-		return false;
-	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- The fixture implementation of recheck_managed retains the production method contract; these inputs do not affect this controlled result.
-	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
-		$this->events[] = 'recheck';
-	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- The fixture implementation of installed retains the production method contract; these inputs do not affect this controlled result.
-	public function installed( BranchDeploymentDeclaration $deployment ): array {
-		$this->events[] = 'installed';
-		return array(
-			'identifier' => 'example/example.php',
-			'version'    => '2.0.0',
-			'active'     => false,
-		);
-	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- The fixture implementation of baseline_now retains the production method contract; these inputs do not affect this controlled result.
-	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): array {
-		$this->events[] = 'baseline-now';
-		return $baseline;
-	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- The fixture implementation of adopt retains the production method contract; these inputs do not affect this controlled result.
-	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
+
+	public function adopt_managed( string $identifier ): bool {
+		unset( $identifier );
 		$this->events[] = 'adopt';
 		return true;
 	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed -- The fixture implementation of preflight retains the production method contract; these inputs do not affect this controlled result.
-	public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {
-		$this->events[] = 'preflight';
-	}
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed -- The fixture implementation of execute retains the production method contract; these inputs do not affect this controlled result.
-	public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
-		$this->events[] = 'execute';
-		return CorePackageExecutionResult::succeeded();
-	}
-	public function run( callable $operation ): mixed {
+
+	public function with_lock( callable $operation ): mixed {
 		$this->events[] = 'lock:start';
 		try {
 			return $operation();
@@ -501,22 +476,19 @@ final class BoundaryAdmittedHost implements AdmittedAttemptJournal, AdmittedArch
 			$this->events[] = 'lock:end';
 		}
 	}
-}
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class BoundaryAdmittedArtifact implements AdmittedBranchArtifact {
-	/** @param list<string> $events */
-	public function __construct( private array &$events ) {}
-	public function resolved_ref(): string {
-		return str_repeat( 'a', 40 );
+	public function record_resolved_ref( string $ref ): void {
+		unset( $ref );
+		$this->events[] = 'resolved';
 	}
-	public function expected_version(): string {
-		return '2.0.0';
+
+	public function mark_mutation_started(): void {
+		$this->events[] = 'mutation';
 	}
-	public function assert_unchanged(): void {
-		$this->events[] = 'unchanged';
-	}
-	public function cleanup(): void {
-		$this->events[] = 'cleanup';
+
+	public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+		unset( $reason, $detail, $cleanup_failed );
+		$code           = $outcome instanceof Outcome ? $outcome->value : $outcome;
+		$this->events[] = 'finish:' . $code;
 	}
 }

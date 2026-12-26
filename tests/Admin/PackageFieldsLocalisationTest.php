@@ -167,7 +167,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 		$facts = array(
 			'both false'          => array( false, false, true ),
 			'publication false'   => array( false, true, true ),
-			'provenance false'    => array( true, false, true ),
+			'provenance false'    => array( true, false, false ),
 			'pub false prov null' => array( false, null, true ),
 			'pub null prov false' => array( null, false, false ),
 			'both true'           => array( true, true, false ),
@@ -200,9 +200,7 @@ final class PackageFieldsLocalisationTest extends TestCase {
 			if ( $expects_warning ) {
 				self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $html, $label );
 				self::assertStringContainsString(
-					'provenance false' === $label
-						? 'Automatic won&#039;t install v2.3.4: the release provenance isn&#039;t verified.'
-						: 'Automatic won&#039;t install v2.3.4: the release isn&#039;t immutable.',
+					'Automatic won&#039;t install v2.3.4: the release isn&#039;t immutable.',
 					$html,
 					$label
 				);

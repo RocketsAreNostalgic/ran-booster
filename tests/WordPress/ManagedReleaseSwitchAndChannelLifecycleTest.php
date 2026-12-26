@@ -456,7 +456,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		self::assertSame( $code, $result->code() );
 		self::assertSame( array(), $store->transitions );
 		// One exact-install call, with its listed version and downgrade consent.
-		self::assertSame( array( array( 'ran_wp_release_updater_install_exact_release_v1', null, 'plugin', 'example/example.php', '101', 'v2.0.0', '2.0.0', false ) ), $GLOBALS['ran_booster_read_only_check']['calls'] );
+		self::assertSame( array( array( 'ran_wp_release_updater_install_exact_release_v1', null, 'plugin', 'example/example.php', '101', 'v2.0.0', '2.0.0', false, null ) ), $GLOBALS['ran_booster_read_only_check']['calls'] );
 	}
 
 	/** @return array<string,array{string,string}> */
@@ -506,7 +506,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		);
 		self::assertSame( $expected, $result->code() );
 		self::assertSame( array(), $store->transitions );
-		self::assertSame( array( 'ran_wp_release_updater_install_confirmed_release_v1' ), array_column( $GLOBALS['ran_booster_read_only_check']['calls'], 0 ) );
+		self::assertSame( array( 'ran_wp_release_updater_install_exact_release_v1' ), array_column( $GLOBALS['ran_booster_read_only_check']['calls'], 0 ) );
 	}
 
 	#[RunInSeparateProcess]
@@ -547,7 +547,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		);
 		self::assertSame( 'confirmation_changed', $result );
 		self::assertSame( 1, $lock->acquires );
-		self::assertSame( array( array( 'ran_wp_release_updater_install_confirmed_release_v1', null, 'plugin', self::NATIVE_PLUGIN, '101', 'v2.0.0', '2.0.0', false, $confirmation ) ), $GLOBALS['ran_booster_read_only_check']['calls'] );
+		self::assertSame( array( array( 'ran_wp_release_updater_install_exact_release_v1', null, 'plugin', self::NATIVE_PLUGIN, '101', 'v2.0.0', '2.0.0', false, $confirmation ) ), $GLOBALS['ran_booster_read_only_check']['calls'] );
 	}
 
 	/** @return iterable<string, array{string}> */

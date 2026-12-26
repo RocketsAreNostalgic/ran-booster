@@ -492,7 +492,7 @@ final class RAN_Booster_NativeReleaseInstallProof {
 				throw new RuntimeException( 'A WordPress upgrader loaded from outside this site.' ); }
 			$upgraders[ $name ] = hash_file( 'sha256', $file );
 		}
-		$updater = $plugins . 'ran-booster/vendor/ran/wp-release-updater/src/WordPress/NativePackageUpdater.php';
+		$updater = $plugins . 'ran-booster/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativePackageUpdater.php';
 		if ( in_array( false, $loaded, true ) || true !== ( $loaded[ $updater ] ?? null ) ) {
 			throw new RuntimeException( 'Loaded Core files do not match the archive under test.' ); }
 		echo wp_json_encode(

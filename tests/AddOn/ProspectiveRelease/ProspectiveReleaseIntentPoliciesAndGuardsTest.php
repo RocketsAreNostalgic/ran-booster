@@ -23,8 +23,8 @@ use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\WordPress\ManagedReleaseConfiguration;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RuntimeException;
 
 final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspectiveReleaseFacadeTestCase {
@@ -407,7 +407,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 		$plugins                  = new ProspectivePluginRepository();
 		$executor                 = new ProspectiveExecutor();
 		$executor->mark_installed = false;
-		$executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+		$executor->result         = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED );
 		$cleaned                  = false;
 		$themes                   = $this->createStub( ThemeRepository::class );
 		$theme                    = $this->createPartialMock( \RAN\Theme::class, array( 'get_identifier', 'get_version' ) );
@@ -609,7 +609,7 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			// 3. WordPress install failure records failed/upgrader_failed.
 			$failed_executor                 = new ProspectiveExecutor();
 			$failed_executor->mark_installed = false;
-			$failed_executor->result         = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+			$failed_executor->result         = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED );
 			$failed_facade                   = $this->facade( new ProspectivePluginRepository(), $failed_executor, activity: $activity );
 			$this->set_ready_release();
 			$failed = $failed_facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );

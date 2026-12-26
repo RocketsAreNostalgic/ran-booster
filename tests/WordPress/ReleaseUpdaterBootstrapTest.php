@@ -19,13 +19,13 @@ final class ReleaseUpdaterBootstrapTest extends TestCase {
 		$wp_version = '6.8.0';
 
 		$registrar = ReleaseUpdaterBootstrap::register();
-		$broker    = $GLOBALS['ran_wp_release_updater_v1_broker'] ?? null;
+		$broker    = $GLOBALS['ran_wp_release_updater_v1_broker_p16'] ?? null;
 
 		self::assertIsObject( $registrar ); // @phpstan-ignore staticMethod.alreadyNarrowedType (Runtime bootstrap acceptance asserts the actual loaded public registrar rather than relying on its declared return type.)
 		self::assertIsObject( $broker );
 		self::assertTrue( method_exists( $broker, 'protocol_version' ) );
 		self::assertTrue( method_exists( $broker, 'diagnostics' ) );
-		self::assertSame( 13, $broker->protocol_version() );
+		self::assertSame( 16, $broker->protocol_version() );
 		self::assertSame( 1, $broker->diagnostics()['candidate_count'] );
 	}
 }

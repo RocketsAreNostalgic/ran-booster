@@ -23,7 +23,6 @@ use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use Throwable;
 
@@ -123,6 +122,7 @@ final class SupportReport {
 		'runtime_busy',
 		'runtime_identity_invalid',
 		'filesystem_unavailable',
+		'filesystem_unsupported',
 		'offer_token_unavailable',
 		'release_list_failed',
 		'candidate_list_invalid',
@@ -132,6 +132,18 @@ final class SupportReport {
 		'candidate_inspection_failed',
 		'candidate_descriptor_mismatch',
 		'candidate_validation_failed',
+		'not_modified',
+		'credential_unavailable',
+		'repository_access_unavailable',
+		'search_exhausted',
+		'operation_failed',
+		'runtime_liveness_lost',
+		'runtime_unavailable',
+		'package_incompatible',
+		'invalid_release',
+		'cleanup_failed',
+		'invalid_configuration',
+		'runtime_not_ready',
 		'release_updated',
 		'release_enabled',
 		'release_switch_refused',
@@ -264,7 +276,10 @@ final class SupportReport {
 		'installed_update_uri_mismatch',
 		'outcome_uncertain',
 		'policy_blocked',
+		'release_changed',
 		'remote_release_changed',
+		'cleanup_failed',
+		'maintenance_active',
 		'runtime_liveness_lost',
 		'runtime_package_identity_invalid',
 		'staged_package_identity_invalid',
@@ -273,6 +288,7 @@ final class SupportReport {
 		'unverified_pre_download',
 		'unverified_pre_download_result',
 		'unverified_pre_install',
+		'unverified_pre_unzip_result',
 	);
 
 	/** Closed Core-owned log message prefixes allowed into exported support reports. */
@@ -296,6 +312,10 @@ final class SupportReport {
 		'branch archive download failed',
 		'branch archive download rate limited',
 		'branch update deferred lock release failed',
+		'branch update lock retained after failed backup restore',
+		'branch update deferred lock retained after failed backup restore',
+		'Managed release mutation lock retained after failed backup restore.',
+		'prospective release updater lock retained after failed backup restore',
 		'artifact integrity check failed before use',
 		'artifact integrity digest check failed before use',
 		'connected package adoption failed',
@@ -681,8 +701,14 @@ final class SupportReport {
 		'invalid_release_assets',
 		'preflight_unavailable',
 		'upgrader_failed_restore_deferred',
+		'lock_retained',
 		'lock_release_failed',
 		'shutdown_restore_deferred',
+		'invalid_request',
+		'wordpress_refused',
+		'wordpress_failed',
+		'wordpress_uncertain',
+		'operation_mismatch',
 		'operation_returned',
 		'operation_failed',
 		'changed',
@@ -953,7 +979,7 @@ final class SupportReport {
 			$lines[ $key ] = ( is_int( $value ) && $value > 0 && $value <= 253402300799 ? gmdate( 'c', $value ) : 'Unknown' );
 		}
 		$lines['last_check_outcome'] = self::choice( $core['last_check_outcome'] ?? null, array( 'success', 'failed', 'unknown', 'rejected', 'skipped' ) );
-		$lines['last_check_code']    = self::choice( $core['last_check_code'] ?? null, array( 'native_discovery_disabled', 'refresh_rejected', 'orchestration_failed', 'check_not_observed', 'check_succeeded', 'check_rejected', 'check_failed', 'claim_lost', 'unexpected_failure', 'runtime_identity_invalid', 'policy_disabled', 'policy_forced_off', 'filesystem_unavailable', 'discovery_not_admitted', 'candidate_not_eligible', 'offer_token_unavailable', 'update_available', 'release_list_failed', 'candidate_list_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_invalid', 'candidate_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'no_candidates', 'no_newer_candidate', 'cooldown_active', 'claim_unavailable', 'target_unavailable', 'repository_identity_changed', 'plan_feature_unavailable', 'rate_limited' ) );
+		$lines['last_check_code']    = self::choice( $core['last_check_code'] ?? null, array( 'native_discovery_disabled', 'refresh_rejected', 'orchestration_failed', 'check_not_observed', 'check_succeeded', 'check_rejected', 'check_failed', 'claim_lost', 'unexpected_failure', 'runtime_identity_invalid', 'policy_disabled', 'policy_forced_off', 'filesystem_unavailable', 'filesystem_unsupported', 'discovery_not_admitted', 'candidate_not_eligible', 'offer_token_unavailable', 'update_available', 'release_list_failed', 'candidate_list_invalid', 'candidate_not_newer', 'candidate_admission_rejected', 'candidate_invalid', 'candidate_rejected', 'candidate_inspection_failed', 'candidate_descriptor_mismatch', 'candidate_validation_failed', 'no_candidates', 'no_newer_candidate', 'cooldown_active', 'claim_unavailable', 'target_unavailable', 'repository_identity_changed', 'plan_feature_unavailable', 'rate_limited', 'invalid_configuration', 'invalid_release', 'runtime_not_ready', 'runtime_unavailable', 'unsupported_provider', 'credential_unavailable', 'repository_access_unavailable', 'release_unavailable', 'package_incompatible', 'release_changed', 'operation_failed', 'cleanup_failed' ) );
 		return $lines;
 	}
 
@@ -1753,7 +1779,6 @@ final class SupportReport {
 		if ( in_array( $value, self::LOG_OUTCOMES, true )
 			|| in_array( $value, ProviderFailure::REASONS, true )
 			|| in_array( $value, self::UPDATER_CODES, true )
-			|| null !== CorePackageExecutionFailure::tryFrom( $value )
 			|| null !== FailureReason::tryFrom( $value ) ) {
 			return $value;
 		}

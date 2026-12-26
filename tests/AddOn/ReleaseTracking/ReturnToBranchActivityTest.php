@@ -57,8 +57,8 @@ use RAN\Tests\WordPress\RuntimeReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use ZipArchive;
@@ -258,8 +258,9 @@ final class ReturnToBranchActivityTest extends TestCase {
 
 	private function executor( bool $fail_upgrader ): WordPressCorePackageExecutor {
 		$on_version = function ( PreparedPackageArtifact $artifact ): void {
-			if ( method_exists( $artifact, 'expected_version' ) && is_string( $artifact->expected_version() ) && '' !== $artifact->expected_version() ) {
-				$this->live_installed_version = $artifact->expected_version();
+			$version = $artifact->get_expected_version();
+			if ( '' !== $version ) {
+				$this->live_installed_version = $version;
 			}
 		};
 		return new class( $fail_upgrader, $on_version ) extends WordPressCorePackageExecutor {
@@ -269,10 +270,13 @@ final class ReturnToBranchActivityTest extends TestCase {
 				parent::__construct();
 				$this->on_version = \Closure::fromCallable( $on_version );
 			}
+			public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+				unset( $target, $artifact );
+			}
 			public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
 				unset( $package_slug, $subdirectory, $plugin_file );
 				if ( $this->fail_upgrader ) {
-					return CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+					return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED );
 				}
 				( $this->on_version )( $artifact );
 				return CorePackageExecutionResult::succeeded();

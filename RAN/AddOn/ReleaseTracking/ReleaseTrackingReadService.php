@@ -46,8 +46,9 @@ use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use Throwable;
 
@@ -1033,14 +1034,14 @@ final readonly class ReleaseTrackingReadService {
 				}
 			}
 
-			$declaration               = new BranchDeploymentDeclaration( 'return-preview', $type, $slug, $repository->locator, $stored_repo_id, $branch, null, 'update', $subdirectory, $identifier );
+			$target                    = new BranchTarget( $type, $slug, 'update', $subdirectory, $identifier, allow_parent_vcs_checkout: true );
 			$captured_provider_failure = null;
 			try {
 				$prepared = BranchArchiveTransfer::prepare_validated_archive(
 					$this->providers,
 					$provider_code,
 					new ArchiveRequest( $repository, $branch ),
-					$declaration,
+					$target,
 					$maximum_artifact_bytes,
 					array(
 						'operation' => 'return_to_branch_preview',
@@ -1049,26 +1050,27 @@ final readonly class ReleaseTrackingReadService {
 					static function ( Throwable $failure ) use ( &$captured_provider_failure ): never {
 						$captured_provider_failure = $failure;
 						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only the closed outcome code is transported.
-						throw new AdmittedBranchStageFailure( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
+						throw BranchFailure::host_outcome( DeploymentOutcome::from_provider_failure( $failure )->get_code() );
 					},
 					false
 				);
 				$artifact = $prepared['artifact'];
-			} catch ( AdmittedBranchStageFailure $stage ) {
+			} catch ( BranchFailure $stage ) {
 				if ( null !== $captured_provider_failure ) {
 					$last_failure = $this->branch_preview_provider_failure( $captured_provider_failure, $repository, $provider_code->value );
 					continue;
 				}
+				$stage_code = $stage->outcome instanceof Outcome ? $stage->outcome->value : ( is_string( $stage->outcome ) ? $stage->outcome : 'unable_to_check' );
 
-				return self::preview_error( $stage->outcome_code );
+				return self::preview_error( $stage_code );
 			} catch ( Throwable ) {
 				return self::preview_error( 'unable_to_check' );
 			}
 
 			$cleanup_failed = false;
 			try {
-				$resolved_ref   = $artifact->resolved_ref();
-				$branch_version = $artifact->expected_version();
+				$resolved_ref   = $artifact->resolved_ref;
+				$branch_version = $artifact->version;
 			} finally {
 				try {
 					$artifact->cleanup();

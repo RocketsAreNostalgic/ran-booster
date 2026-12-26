@@ -582,7 +582,7 @@ final class SupportReportTest extends TestCase {
 	}
 
 	public function test_every_release_updater_failure_code_projects_verbatim_without_unknown(): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Runtime/RequestProtocolValidator.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Runtime/RequestProtocolValidator.php';
 		// Vendor FAILURE_CODES is private; reading it via reflection keeps upstream drift detection without hardcoding.
 		$codes = ( new \ReflectionClass( RequestProtocolValidator::class ) )->getConstant( 'FAILURE_CODES' );
 		self::assertIsArray( $codes );
@@ -613,6 +613,32 @@ final class SupportReportTest extends TestCase {
 		}
 		$records = $this->activity_report( $rows, $this->theme_repository() )['records'];
 		self::assertSame( $reasons, array_column( $records, 'reason' ) );
+	}
+
+	public function test_all_release_failure_codes_project_in_core_update_lines_activity_and_messages(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Runtime/ReleaseFailure.php';
+		$codes = ( new \ReflectionClass( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::class ) )->getConstant( 'CODES' );
+		self::assertIsArray( $codes );
+		self::assertCount( 16, $codes );
+
+		$this->environment();
+		$rows = array();
+		foreach ( $codes as $index => $code ) {
+			self::assertIsString( $code );
+			self::assertSame( $code, self::core_update_lines( array( 'last_check_code' => $code ) )['last_check_code'], 'last_check_code must not project as Unknown: ' . $code );
+			self::assertNotSame( 'Check could not complete.', DeploymentOutcomeMessage::for_activity( 'failed', $code ), 'Activity message must not fall back for: ' . $code );
+			$rows[] = (object) array(
+				'id'               => (string) ( $index + 1 ),
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'demo/demo.php',
+				'provider'         => 'gh',
+				'operation'        => 'release.check',
+				'status'           => 'failed',
+				'reason'           => $code,
+			);
+		}
+		$records = $this->activity_report( $rows, $this->theme_repository() )['records'];
+		self::assertSame( $codes, array_column( $records, 'reason' ) );
 	}
 
 	public function test_allowlisted_failure_logs_project_screened_context_and_redact_unsafe_values(): void {
@@ -1654,7 +1680,7 @@ final class SupportReportTest extends TestCase {
 	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: array<string, string>, 3: list<string>}> */
 	public static function safe_log_operation_trace_cases(): array {
 		return array(
-			'release switch completed'   => array(
+			'release switch completed'           => array(
 				'release switch completed',
 				array(
 					'event'        => 'release_switch',
@@ -1671,7 +1697,7 @@ final class SupportReportTest extends TestCase {
 				),
 				array( 'private-slug-canary' ),
 			),
-			'return to branch lock fail' => array(
+			'return to branch lock fail'         => array(
 				'Managed release mutation lock acquisition failed.',
 				array(
 					'operation'      => 'theme',
@@ -1685,7 +1711,7 @@ final class SupportReportTest extends TestCase {
 				),
 				array( '"reason"' ),
 			),
-			'branch deploy transition'   => array(
+			'branch deploy transition'           => array(
 				'attempt finished',
 				array(
 					'attempt_id'     => 7,
@@ -1704,7 +1730,7 @@ final class SupportReportTest extends TestCase {
 				),
 				array(),
 			),
-			'unsafe fields fail closed'  => array(
+			'unsafe fields fail closed'          => array(
 				'release switch',
 				array(
 					'operation'     => 'https://private.example/op',
@@ -1716,6 +1742,48 @@ final class SupportReportTest extends TestCase {
 				),
 				array( 'outcome' => 'Unknown' ),
 				array( 'private.example', 'private_event_canary', 'a->b', 'ghp_', '/etc/passwd', 'private_branch_reason' ),
+			),
+			'core execution invalid_request'     => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'invalid_request' ),
+				array( 'outcome' => 'invalid_request' ),
+				array(),
+			),
+			'core execution wordpress_refused'   => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'wordpress_refused' ),
+				array( 'outcome' => 'wordpress_refused' ),
+				array(),
+			),
+			'core execution wordpress_failed'    => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'wordpress_failed' ),
+				array( 'outcome' => 'wordpress_failed' ),
+				array(),
+			),
+			'core execution wordpress_uncertain' => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'wordpress_uncertain' ),
+				array( 'outcome' => 'wordpress_uncertain' ),
+				array(),
+			),
+			'core execution operation_mismatch'  => array(
+				'prospective release connect update failed',
+				array( 'outcome_code' => 'operation_mismatch' ),
+				array( 'outcome' => 'operation_mismatch' ),
+				array(),
+			),
+			'lock retained after failed restore' => array(
+				'branch update lock retained after failed backup restore',
+				array(
+					'outcome_code'  => 'lock_retained',
+					'branch_reason' => 'core_wordpress_uncertain',
+				),
+				array(
+					'outcome'       => 'lock_retained',
+					'branch_reason' => 'core_wordpress_uncertain',
+				),
+				array(),
 			),
 		);
 	}

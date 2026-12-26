@@ -143,9 +143,12 @@ failure. Branch verification already uses fresh reads under its mutation lock.
 
 ## Branch working-copy refusal
 
-The published branch reason journal refines only `policy_blocked` with the typed
-`TARGET_IS_WORKING_COPY` reason. Core ignores foreign detail and all other reasons.
-Cleanup supersession and post-fence observations cannot create this explanation.
+The published branch reason journal refines `policy_blocked` with the typed
+`TARGET_IS_WORKING_COPY` reason, and maps `PARENT_VCS_CHECKOUT` and
+`FILESYSTEM_UNSUPPORTED` to dedicated operator-facing copy (`parent_vcs_checkout`
+and `filesystem_unsupported`). Core ignores foreign detail and all other
+reasons. Cleanup supersession and post-fence observations cannot create the
+working-copy refusal explanation.
 
 Core passes the existing observed attempt to the terminal transaction. Selection,
 adoption, attempt ID, correlation, request and pre-fence state must still match.

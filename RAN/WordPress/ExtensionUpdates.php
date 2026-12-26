@@ -71,7 +71,7 @@ final class ExtensionUpdates {
 				if ( null !== $this->operation_allowed ) {
 					$admitted = $admitted->with_operation_guard( $this->operation_allowed );
 				}
-				$target     = $admitted->plugin( 'github', WP_PLUGIN_DIR . '/' . $plugin, $extension['repository'], $extension['repository_id'], 'prerelease', 'manual', null, PackageArtifactLimit::resolve() );
+				$target     = $admitted->plugin( WP_PLUGIN_DIR . '/' . $plugin, $extension['repository'], $extension['repository_id'], 'github', 'prerelease', 'manual', null, PackageArtifactLimit::resolve() );
 				$registered = is_callable( array( $target, 'register' ) ) && true === $target->register();
 				if ( ! $registered ) {
 					$this->log_outcome( 'Extension update target registration did not complete.', 'register_extension_updates', $slug, 'not_registered' );

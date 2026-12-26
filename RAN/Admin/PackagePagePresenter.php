@@ -278,6 +278,12 @@ final class PackagePagePresenter {
 	 * @return array<string, string>
 	 */
 	public static function expected_package_fields( Package $package ): array {
+		try {
+			$slug = (string) $package->get_slug();
+		} catch ( \InvalidArgumentException ) {
+			$slug = '';
+		}
+
 		return array(
 			'expected_provider'               => (string) $package->get_provider_code(),
 			'expected_provider_repository_id' => (string) ( $package->get_provider_repository_id() ?? '' ),
@@ -286,7 +292,7 @@ final class PackagePagePresenter {
 			'expected_credential_id'          => $package->get_credential_id(),
 			'expected_subdirectory'           => (string) $package->get_subdirectory(),
 			'expected_private'                => $package->get_private() ? '1' : '0',
-			'expected_package_slug'           => (string) $package->get_slug(),
+			'expected_package_slug'           => $slug,
 			'expected_deployment_policy'      => $package->get_deployment_policy()->value,
 			'expected_source'                 => $package->get_source()->value,
 			'expected_adoption_token'         => (string) AdoptionIdentity::of( $package ),

@@ -29,3 +29,5 @@ if ( function_exists( 'gethostbyname' ) ) {
 		return in_array( strtolower( $hostname ), $faked, true ) ? '140.82.112.6' : $hostname;
 	}
 }
+
+require_once __DIR__ . '/pinned-provider-dns-records.php';

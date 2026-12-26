@@ -222,10 +222,10 @@ $ran_booster_core_development_notice->register();
 					throw new LogicException( 'The selected release updater cannot enforce Core self-update admission.' );
 				}
 				$core_updater            = $registrar->plugin(
-					'github',
 					__FILE__,
 					'RocketsAreNostalgic/ran-booster',
 					'1319710173',
+					'github',
 					$core_channel,
 					$update_policy,
 					null,

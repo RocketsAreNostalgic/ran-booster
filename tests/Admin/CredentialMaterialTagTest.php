@@ -309,7 +309,7 @@ final class CredentialMaterialTagTest extends TestCase {
 	 * @return array{InMemoryCredentialExpiryObservationStore, string}
 	 */
 	private function constant_request( string $character ): array {
-		$secrets = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'ghp_' . str_repeat( $character, 36 ) ), ShippedSecretPolicyCatalog::create() );
+		$secrets = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_GH_TOKEN' => 'ghp_' . str_repeat( $character, 36 ) ), ShippedSecretPolicyCatalog::create() );
 		$store   = new InMemoryCredentialExpiryObservationStore();
 		$store->read_material_tags_with( $secrets->credential_material_tag( ... ) );
 

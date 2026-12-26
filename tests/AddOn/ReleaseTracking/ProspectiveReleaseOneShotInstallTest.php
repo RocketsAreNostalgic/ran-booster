@@ -57,8 +57,8 @@ use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseSourceBridge;
@@ -583,7 +583,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		// Case 1: WordPress executor fails while files are present -> installed_but_unmanaged.
 		$plugins                   = new OneShotPluginRepository();
 		$executor                  = new OneShotExecutor( $plugins );
-		$executor->result          = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED );
+		$executor->result          = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED );
 		$provider                  = new OneShotReleaseProvider();
 		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
 			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
@@ -704,6 +704,8 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;
@@ -749,6 +751,8 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 						),
 						'retry_after'    => null,
 						'cleanup_status' => 'retained',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;
@@ -1073,7 +1077,12 @@ final class OneShotExecutor extends WordPressCorePackageExecutor {
 	public ?\Closure $on_install = null;
 
 	public function __construct( private ?OneShotPluginRepository $plugins = null ) {
+		parent::__construct();
 		$this->result = CorePackageExecutionResult::succeeded();
+	}
+
+	public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+		unset( $target, $artifact );
 	}
 
 	public function install_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory ): CorePackageExecutionResult {

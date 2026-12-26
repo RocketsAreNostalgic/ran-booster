@@ -45,7 +45,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Theme;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseSourceBridge;
@@ -1075,6 +1075,7 @@ class NativeProspectiveReleaseFacade {
 		$lock_token           = null;
 		$outcome              = ProspectiveReleaseResult::failure( 'install_failed' );
 		$finalization_failed  = false;
+		$lock_retained        = false;
 		$validated_identifier = null;
 		$lock_released        = true;
 
@@ -1122,7 +1123,8 @@ class NativeProspectiveReleaseFacade {
 				);
 				$user_id       = ( $this->current_user_id )();
 
-				$lock_token    = $this->updater_lock->acquire( $connect ? 'release_connect' : 'release_install' );
+				$lock_token = $this->updater_lock->acquire( $connect ? 'release_connect' : 'release_install' );
+				WordPressUpdaterLock::clear_retained_lock();
 				$lock_released = false;
 				if ( $connect ) {
 					$outcome = $this->connect_under_lock(
@@ -1214,13 +1216,13 @@ class NativeProspectiveReleaseFacade {
 					);
 				} elseif ( ! $result->is_successful() ) {
 					$failure             = $result->get_failure();
-					$failure_code        = $failure->value ?? 'wordpress_failed';
+					$failure_code        = self::core_execution_failure_code( $failure );
 					$destination_remains = $this->destination_exists_or_null( $type, $package_root );
 					$uncertain_event     = match ( true ) {
-						CorePackageExecutionFailure::WORDPRESS_UNCERTAIN === $failure => 'wordpress_uncertain',
-						true === $destination_remains                                 => 'destination_exists',
-						null === $destination_remains                                 => 'destination_check_failed',
-						default                                                       => null,
+						FailureReason::CORE_WORDPRESS_UNCERTAIN === $failure => 'wordpress_uncertain',
+						true === $destination_remains                        => 'destination_exists',
+						null === $destination_remains                        => 'destination_check_failed',
+						default                                              => null,
 					};
 					BoosterLogger::log(
 						'prospective release install failed',
@@ -1281,25 +1283,43 @@ class NativeProspectiveReleaseFacade {
 			}
 
 			if ( null !== $lock_token ) {
-				try {
-					if ( $this->updater_lock->release( $lock_token ) ) {
-						$lock_released = true;
-					} else {
+				if ( WordPressUpdaterLock::take_retained_lock() ) {
+					$lock_retained = true;
+					BoosterLogger::log(
+						'prospective release updater lock retained after failed backup restore',
+						array(
+							'step'         => 'prospective_release_lock_release',
+							'outcome_code' => 'lock_retained',
+						)
+					);
+				} else {
+					try {
+						if ( $this->updater_lock->release( $lock_token ) ) {
+							$lock_released = true;
+						} else {
+							$finalization_failed = true;
+							BoosterLogger::log(
+								'prospective release updater lock release failed',
+								array( 'step' => 'prospective_release_lock_release' )
+							);
+						}
+					} catch ( Throwable $failure ) {
 						$finalization_failed = true;
-						BoosterLogger::log(
+						BoosterLogger::log_exception(
 							'prospective release updater lock release failed',
+							$failure,
 							array( 'step' => 'prospective_release_lock_release' )
 						);
 					}
-				} catch ( Throwable $failure ) {
-					$finalization_failed = true;
-					BoosterLogger::log_exception(
-						'prospective release updater lock release failed',
-						$failure,
-						array( 'step' => 'prospective_release_lock_release' )
-					);
 				}
 			}
+		}
+
+		if ( $lock_retained ) {
+			return ProspectiveReleaseResult::failure(
+				'management_state_uncertain',
+				$outcome->data()
+			);
 		}
 
 		if ( $finalization_failed ) {
@@ -1698,7 +1718,7 @@ class NativeProspectiveReleaseFacade {
 
 		$actual_version = $package->get_version();
 		if ( ! $result->is_successful() ) {
-			$failure_code = $result->get_failure()->value ?? 'wordpress_failed';
+			$failure_code = self::core_execution_failure_code( $result->get_failure() );
 			BoosterLogger::log(
 				'prospective release connect update failed',
 				array_filter(
@@ -2112,5 +2132,16 @@ class NativeProspectiveReleaseFacade {
 				)
 			);
 		}
+	}
+
+	private static function core_execution_failure_code( ?FailureReason $failure ): string {
+		return match ( $failure ) {
+			FailureReason::CORE_INVALID_REQUEST     => 'invalid_request',
+			FailureReason::CORE_WORDPRESS_REFUSED   => 'wordpress_refused',
+			FailureReason::CORE_WORDPRESS_UNCERTAIN => 'wordpress_uncertain',
+			FailureReason::CORE_OPERATION_MISMATCH  => 'operation_mismatch',
+			FailureReason::FILESYSTEM_UNSUPPORTED   => 'service_unavailable',
+			default                                 => 'wordpress_failed',
+		};
 	}
 }

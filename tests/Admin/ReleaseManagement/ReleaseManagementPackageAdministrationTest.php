@@ -1153,7 +1153,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame(
 			array(
 				array(
-					'ran_wp_release_updater_install_confirmed_release_v1',
+					'ran_wp_release_updater_install_exact_release_v1',
 					null,
 					$type,
 					$identifier,
@@ -3636,7 +3636,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	private function switch_candidates( string ...$versions ): RepositoryReleaseCandidateList {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		return new RepositoryReleaseCandidateList(
 			array_map( static fn ( string $version ): RepositoryReleaseCandidate => new RepositoryReleaseCandidate( 'rel-' . $version, 'v' . $version, $version, false, '2026-06-01T00:00:00Z', array( 'plugin.zip' ), 'asset-' . $version, hash( 'sha256', $version ) ), array_values( $versions ) )
 		);
@@ -3766,7 +3766,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	public function test_switch_chooser_uses_the_updater_release_order(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		foreach ( self::managed_picker_relationships() as $case => list( $installed, $candidate, $expected, $runtime_available ) ) {
 			// A runtime cannot be unloaded here; the managed picker test covers that row in its own process.
 			if ( ! $runtime_available ) {

@@ -892,6 +892,8 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 					),
 					'retry_after'    => null,
 					'cleanup_status' => 'complete',
+					'rejections'     => null,
+					'fault'          => null,
 				);
 			}
 		) )->bridge();
@@ -1089,6 +1091,8 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 						'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $connect_inspection ),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				},
 				acquire_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $ch, ?string $fp, array $context ) use ( $connect_inspection, $make_artifact ): array {
@@ -1105,6 +1109,8 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 						),
 						'retry_after'    => null,
 						'cleanup_status' => 'retained',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				}
 			) )->bridge();
@@ -1135,11 +1141,11 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			$update_calls = 0;
 			$executor     = $this->createStub( \RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor::class );
 			$executor->method( 'update_plugin' )->willReturnCallback(
-				static function () use ( &$update_calls, &$installed_version, $plugin ): \RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult {
+				static function () use ( &$update_calls, &$installed_version, $plugin ): \RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult {
 					++$update_calls;
 					$installed_version       = '1.2.3';
 					$plugin->dynamic_version = '1.2.3';
-					return \RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult::succeeded();
+					return \RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult::succeeded();
 				}
 			);
 

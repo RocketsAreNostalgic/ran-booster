@@ -17,7 +17,7 @@ use InvalidArgumentException;
  * @internal Core-internal release candidate value object; providers implement RepositoryReleaseSupport instead.
  */
 final readonly class RepositoryReleaseCandidate {
-	/** Matches Protocol 13 ReleaseVersion::MAX_LENGTH without coupling Provider contracts to the updater package. */
+	/** Matches Protocol 16 ReleaseVersion::MAX_LENGTH without coupling Provider contracts to the updater package. */
 	private const int MAX_VERSION_LENGTH = 100;
 	/** Allows an optional leading `v` prefix on a MAX_VERSION_LENGTH tag, matching ReleaseCustodyService::version_from_tag(). */
 	private const int MAX_TAG_LENGTH = self::MAX_VERSION_LENGTH + 1;

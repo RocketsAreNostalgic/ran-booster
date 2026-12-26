@@ -19,13 +19,13 @@ use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 
 final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacadeTestCase {
 
 	public function test_releases_connect_inspect_reports_connect_state_older_flag_and_refusals(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$plugins            = new ProspectivePluginRepository();
 		$plugins->installed = true;
 		$themes             = $this->createStub( ThemeRepository::class );
@@ -114,7 +114,7 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 		bool $was_active,
 		DeploymentPolicy $policy
 	): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-prospective-plugins' );
 		}
@@ -229,7 +229,7 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 	}
 
 	public function test_releases_connect_enforces_replace_consent_and_older_backup_confirmation(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$plugins                    = new ProspectivePluginRepository();
 		$plugins->installed         = true;
 		$plugins->installed_version = '2.0.0';
@@ -349,7 +349,7 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 		?string $installed_version,
 		bool $expects_older_consent
 	): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$plugins                    = new ProspectivePluginRepository();
 		$plugins->installed         = true;
 		$plugins->installed_version = $installed_version ?? '';
@@ -504,7 +504,7 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 		string $drift,
 		string $expected_code
 	): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$this->set_ready_release( 'example.php', 'example', '1.2.3' );
 		$plugins                    = new ProspectivePluginRepository();
 		$plugins->installed         = true;
@@ -592,7 +592,7 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 	}
 
 	public function test_releases_connect_reports_identity_partial_and_cleanup_failures_without_claiming_adoption(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$facts = static fn (): array => array(
 			'update_uri'   => 'https://github.com/owner/example',
 			'version'      => '1.0.0',
@@ -611,7 +611,7 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 
 		// 2. Executor failure leaves package unmanaged.
 		$this->set_ready_release( 'example.php', 'example', '1.2.3' );
-		$executor->result = CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' );
+		$executor->result = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed' );
 		$exec_fail        = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable', 'example/example.php', DeploymentPolicy::MANUAL, true, false, true );
 		self::assertSame( 'installed_but_unmanaged', $exec_fail->code() );
 		self::assertSame( 0, $plugins->adoption_calls );
@@ -769,5 +769,57 @@ final class ProspectiveReleaseConnectTest extends NativeProspectiveReleaseFacade
 		self::assertSame( PackageSource::RELEASE_ASSET, $plugins->adopted_package->get_source() );
 		self::assertSame( 1, $plugins->adopted_package->get_source_revision() );
 		self::assertCount( 0, Recorder::fired(), 'Working-copy link-only must not fire PackageInstalledAction.' );
+	}
+
+	public function test_releases_connect_retains_lock_and_fails_closed_when_temp_backup_restore_fails(): void {
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
+		$this->set_ready_release( 'example.php', 'example', '1.2.3' );
+		$plugins                    = new ProspectivePluginRepository();
+		$plugins->installed         = true;
+		$plugins->installed_version = '1.0.0';
+		$executor                   = new ProspectiveExecutor();
+		$executor->result           = \RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult::failed(
+			\RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_UNCERTAIN,
+			'temp_backup_restore_failed'
+		);
+		$executor->on_update        = static function (): void {
+			\RAN\WordPress\WordPressUpdaterLock::retain_lock();
+		};
+		$lock                       = new ProspectiveUpdaterLock();
+		$facade                     = $this->facade(
+			$plugins,
+			$executor,
+			updater_lock: $lock,
+			connect_facts: static fn (): array => array(
+				'update_uri'   => 'https://github.com/owner/example',
+				'version'      => '1.0.0',
+				'working_copy' => false,
+			),
+			update_record: static fn (): bool => false
+		);
+
+		try {
+			$result = $facade->install(
+				'plugin',
+				$this->repository_request(),
+				'42',
+				'v1.2.3',
+				self::FINGERPRINT,
+				'stable',
+				'example/example.php',
+				DeploymentPolicy::MANUAL,
+				true,
+				false,
+				true
+			);
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'management_state_uncertain', $result->code() );
+			self::assertSame( 1, $executor->update_calls );
+			self::assertSame( 1, $lock->acquire_calls );
+			self::assertSame( 0, $lock->release_calls, 'Updater lock must stay retained after failed temp-backup restore.' );
+			self::assertSame( 0, $plugins->adoption_calls );
+		} finally {
+			\RAN\WordPress\WordPressUpdaterLock::clear_retained_lock();
+		}
 	}
 }

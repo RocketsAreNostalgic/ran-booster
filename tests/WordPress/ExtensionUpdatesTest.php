@@ -598,7 +598,7 @@ final class ExtensionUpdatesTest extends TestCase {
 	}
 
 	private function descriptor( string $version = '1.2.3-beta.1', string $digest = '' ): IdentityDescriptor {
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/runtime.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
 		$digest = '' === $digest ? str_repeat( 'a', 64 ) : $digest;
 		return IdentityDescriptor::create(
 			array(

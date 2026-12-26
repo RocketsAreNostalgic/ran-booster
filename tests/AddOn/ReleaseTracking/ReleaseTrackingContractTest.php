@@ -68,7 +68,7 @@ final class ReleaseTrackingContractTest extends TestCase {
 			    tmpDir: '$neon_temp_dir/release-version-cache'
 			    excludePaths:
 			        analyseAndScan:
-			            - '$neon_root/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php'
+			            - '$neon_root/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php'
 			NEON;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The PHPUnit bootstrap owns and cleans this process-private analyzer profile.
 		self::assertSame( strlen( $profile ), file_put_contents( $config, $profile ) );

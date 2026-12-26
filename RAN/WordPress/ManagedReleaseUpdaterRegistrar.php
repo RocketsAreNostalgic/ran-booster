@@ -1,6 +1,6 @@
 <?php
 /**
- * Fail-closed host boundary over the selected `ran/wp-release-updater` registrar.
+ * Fail-closed host boundary over the selected `rocketsarenostalgic/wp-release-updater` registrar.
  *
  * @package RAN\Booster
  */

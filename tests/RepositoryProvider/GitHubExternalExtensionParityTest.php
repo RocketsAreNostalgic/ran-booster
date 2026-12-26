@@ -75,7 +75,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 			$source = ( new \ReflectionClass( $provider ) )->getFileName();
 			self::assertIsString( $source );
 			self::assertStringStartsWith(
-				$extension . '/vendor/ran/booster-github-provider/src/',
+				$extension . '/vendor/rocketsarenostalgic/booster-github/src/',
 				str_replace( '\\', '/', $source )
 			);
 
@@ -136,14 +136,13 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 		self::assertSame(
 			array(
-				'github',
 				'plugin',
 				'RocketsAreNostalgic/example-plugin',
 				'987654321',
+				'github',
 				'stable',
 				null,
 				self::ARTIFACT_LIMIT,
-				false,
 			),
 			$updater->release_arguments
 		);
@@ -265,14 +264,13 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 		self::assertSame(
 			array(
-				'github',
 				'plugin',
 				'RocketsAreNostalgic/example-plugin',
 				'987654321',
+				'github',
 				'stable',
 				null,
 				self::ARTIFACT_LIMIT,
-				false,
 			),
 			$updater->release_arguments
 		);
@@ -280,7 +278,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 	private function assert_no_private_booster_imports( string $extension ): void {
 		$this->assert_no_forbidden_namespace_text( $extension . '/src' );
-		$this->assert_no_forbidden_namespace_text( $extension . '/vendor/ran/booster-github-provider/src' );
+		$this->assert_no_forbidden_namespace_text( $extension . '/vendor/rocketsarenostalgic/booster-github/src' );
 	}
 
 	private function assert_no_forbidden_namespace_text( string $directory ): void {
@@ -353,22 +351,22 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 		);
 
 		$repository_root = dirname( __DIR__, 2 );
-		foreach ( array( 'booster-github-provider', 'updater-support' ) as $package ) {
+		foreach ( array( 'booster-github', 'updater-support' ) as $package ) {
 			$this->copy_tree(
-				$repository_root . '/vendor/ran/' . $package,
-				$root . '/vendor/ran/' . $package
+				$repository_root . '/vendor/rocketsarenostalgic/' . $package,
+				$root . '/vendor/rocketsarenostalgic/' . $package
 			);
 		}
-		$this->prefix_vendor_namespaces( $root . '/vendor/ran/booster-github-provider/src' );
-		$this->prefix_vendor_namespaces( $root . '/vendor/ran/updater-support/src' );
+		$this->prefix_vendor_namespaces( $root . '/vendor/rocketsarenostalgic/booster-github/src' );
+		$this->prefix_vendor_namespaces( $root . '/vendor/rocketsarenostalgic/updater-support/src' );
 
 		$autoload = <<<'PHP'
 <?php
 declare(strict_types=1);
 
 $prefixes = array(
-	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1\\' => __DIR__ . '/ran/booster-github-provider/src/',
-	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1\\' => __DIR__ . '/ran/updater-support/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedGitHubProvider\\V1\\' => __DIR__ . '/rocketsarenostalgic/booster-github/src/',
+	'RAN_Booster_GitHubProviderExtensionFixture\\PrefixedUpdaterSupport\\V1\\' => __DIR__ . '/rocketsarenostalgic/updater-support/src/',
 );
 
 spl_autoload_register(
@@ -519,7 +517,7 @@ final class Phase5BundledReleaseUpdater {
 		$this->release_arguments = $arguments;
 
 		return new class() {
-			/** @return array{ok:false,code:string,value:null,retry_after:null,cleanup_status:string} */
+			/** @return array{ok:false,code:string,value:null,retry_after:null,cleanup_status:string,rejections:null,fault:null} */
 			public function list(): array {
 				return array(
 					'ok'             => false,
@@ -527,6 +525,8 @@ final class Phase5BundledReleaseUpdater {
 					'value'          => null,
 					'retry_after'    => null,
 					'cleanup_status' => 'not_applicable',
+					'rejections'     => null,
+					'fault'          => null,
 				);
 			}
 		};

@@ -11,9 +11,9 @@ use RAN\Admin\Component\AdminIcon;
 
 final class ReleasePlatformContractTest extends TestCase {
 	private const RUNTIME_PACKAGING_POLICY = array(
-		'ran/booster-github-provider' => array(
-			'repository'   => 'RocketsAreNostalgic/ran-booster-github-provider',
-			'archive_root' => 'vendor/ran/booster-github-provider',
+		'rocketsarenostalgic/booster-github'     => array(
+			'repository'   => 'RocketsAreNostalgic/ran-booster-github',
+			'archive_root' => 'vendor/rocketsarenostalgic/booster-github',
 			'surfaces'     => array(
 				array(
 					'path' => 'LICENSE',
@@ -30,9 +30,9 @@ final class ReleasePlatformContractTest extends TestCase {
 			),
 			'build_role'   => null,
 		),
-		'ran/updater-support'         => array(
+		'rocketsarenostalgic/updater-support'    => array(
 			'repository'   => 'RocketsAreNostalgic/ran-updater-support',
-			'archive_root' => 'vendor/ran/updater-support',
+			'archive_root' => 'vendor/rocketsarenostalgic/updater-support',
 			'surfaces'     => array(
 				array(
 					'path' => 'LICENSE',
@@ -45,9 +45,9 @@ final class ReleasePlatformContractTest extends TestCase {
 			),
 			'build_role'   => null,
 		),
-		'ran/wp-branch-updater'       => array(
+		'rocketsarenostalgic/wp-branch-updater'  => array(
 			'repository'   => 'RocketsAreNostalgic/ran-wp-branch-updater',
-			'archive_root' => 'vendor/ran/wp-branch-updater',
+			'archive_root' => 'vendor/rocketsarenostalgic/wp-branch-updater',
 			'surfaces'     => array(
 				array(
 					'path' => 'LICENSE',
@@ -60,9 +60,9 @@ final class ReleasePlatformContractTest extends TestCase {
 			),
 			'build_role'   => null,
 		),
-		'ran/wp-release-updater'      => array(
+		'rocketsarenostalgic/wp-release-updater' => array(
 			'repository'   => 'RocketsAreNostalgic/ran-wp-release-updater',
-			'archive_root' => 'vendor/ran/wp-release-updater',
+			'archive_root' => 'vendor/rocketsarenostalgic/wp-release-updater',
 			'surfaces'     => array(
 				array(
 					'path' => 'LICENSE',
@@ -70,6 +70,10 @@ final class ReleasePlatformContractTest extends TestCase {
 				),
 				array(
 					'path' => 'bootstrap.php',
+					'kind' => 'file',
+				),
+				array(
+					'path' => 'json-manifest.php',
 					'kind' => 'file',
 				),
 				array(
@@ -223,7 +227,7 @@ final class ReleasePlatformContractTest extends TestCase {
 		$lock = $this->read_json( dirname( __DIR__ ) . '/composer.lock' );
 		self::assertIsArray( $lock['packages'] ?? null );
 		self::assertIsArray( $lock['packages'][0] ?? null );
-		$lock['packages'][0]['name'] = 'ran/unexpected-runtime';
+		$lock['packages'][0]['name'] = 'rocketsarenostalgic/unexpected-runtime';
 		$path                        = $this->write_temporary_json( $lock );
 
 		try {
@@ -308,7 +312,7 @@ final class ReleasePlatformContractTest extends TestCase {
 
 	public function test_core_release_file_manifest_does_not_duplicate_package_surfaces(): void {
 		$manifest = $this->read_text( dirname( __DIR__ ) . '/release-files.txt' );
-		self::assertStringNotContainsString( 'vendor/ran/', $manifest );
+		self::assertStringNotContainsString( 'vendor/rocketsarenostalgic/', $manifest );
 		self::assertStringContainsString( 'runtime-packaging-policy.json', $manifest );
 	}
 
@@ -345,7 +349,7 @@ final class ReleasePlatformContractTest extends TestCase {
 		$updater              = $this->read_text(
 			dirname( __DIR__ )
 				. '/' . $release_updater_path
-				. '/src/Provider/GitHub/GitHubApiClient.php'
+				. '/src/Provider/GitHub/GitHubReleaseSource.php'
 		);
 		$fixture              = $this->read_text(
 			dirname( __DIR__ )
@@ -437,7 +441,7 @@ final class ReleasePlatformContractTest extends TestCase {
 			'@primer/octicons',
 			$octicons_count . ' UI and domain glyphs',
 			'mark-github',
-			'ran/booster-github-provider',
+			'rocketsarenostalgic/booster-github',
 			'Copyright (c) 2026 GitHub Inc.',
 			'MIT License',
 			'WP Pusher 3.0.13',

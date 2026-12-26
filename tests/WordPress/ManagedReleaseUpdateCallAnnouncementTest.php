@@ -50,8 +50,13 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 				'candidate_version'         => null,
 				'offered_version'           => null,
 				'candidate_validation_code' => null,
-			),
-			$rate_limited
+				'rejections'                => array(),
+				'fault'                     => $rate_limited ? array(
+					'reason'      => 'rate_limited',
+					'retry_after' => null,
+					'http_status' => 429,
+				) : null,
+			)
 		);
 	}
 

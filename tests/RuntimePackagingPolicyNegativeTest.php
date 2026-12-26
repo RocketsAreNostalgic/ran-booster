@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 
 final class RuntimePackagingPolicyNegativeTest extends TestCase {
 	public function test_verifier_rejects_dot_segment_package_names(): void {
-		foreach ( array( 'ran/.', 'ran/..' ) as $package_name ) {
+		foreach ( array( 'rocketsarenostalgic/.', 'rocketsarenostalgic/..' ) as $package_name ) {
 			$policy = $this->read_json( dirname( __DIR__ ) . '/runtime-packaging-policy.json' );
 			self::assertIsArray( $policy['packages'][0] ?? null );
 			$policy['packages'][0]['name']         = $package_name;
@@ -98,7 +98,7 @@ final class RuntimePackagingPolicyNegativeTest extends TestCase {
 	public function test_installed_surface_validation_rejects_wrong_kind(): void {
 		$policy = $this->read_json( dirname( __DIR__ ) . '/runtime-packaging-policy.json' );
 		$root   = $this->create_installed_fixture( $policy );
-		$target = $root . '/vendor/ran/updater-support/LICENSE';
+		$target = $root . '/vendor/rocketsarenostalgic/updater-support/LICENSE';
 
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
@@ -120,7 +120,7 @@ final class RuntimePackagingPolicyNegativeTest extends TestCase {
 	public function test_installed_surface_validation_rejects_empty_nested_directory(): void {
 		$policy = $this->read_json( dirname( __DIR__ ) . '/runtime-packaging-policy.json' );
 		$root   = $this->create_installed_fixture( $policy );
-		$empty  = $root . '/vendor/ran/updater-support/src/empty-subdirectory';
+		$empty  = $root . '/vendor/rocketsarenostalgic/updater-support/src/empty-subdirectory';
 
 		try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.

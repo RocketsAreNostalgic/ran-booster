@@ -399,8 +399,8 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 	public function test_native_cleanup_names_the_vendored_updater_metadata_offer_cache(): void {
 		// The updater only prunes targets it still declares, so a departed target's metadata offer is removed here.
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a vendored local source file, not a remote URL.
-		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/WordPress/NativePackageUpdater.php' );
-		if ( 1 !== preg_match( "/const METADATA_CACHE\\s*=\\s*'([a-z_]+)';/", $source, $match ) ) {
+		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativeOfferProjection.php' );
+		if ( 1 !== preg_match( "/const CACHE_PROPERTY\\s*=\\s*'([a-z_]+)';/", $source, $match ) ) {
 			self::fail( 'The vendored updater no longer declares its metadata offer cache.' );
 		}
 		self::assertSame( $match[1], ( new \ReflectionClassConstant( WordPressPackageRemovalGateway::class, 'UPDATER_METADATA_OFFERS' ) )->getValue() );

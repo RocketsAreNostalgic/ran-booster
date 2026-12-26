@@ -440,7 +440,7 @@ final class BoosterLoggerTest extends TestCase {
 	/** @return array<string, array{string}> */
 	private static function corpus_group( string $group ): array {
 		/** @var array<string, array<string, string>> $corpus */
-		$corpus = require dirname( __DIR__, 2 ) . '/vendor/ran/updater-support/tests/fixtures/failure-text-corpus.php';
+		$corpus = require dirname( __DIR__ ) . '/fixtures/failure-text-vectors.php';
 		$rows   = array();
 		foreach ( $corpus[ $group ] as $label => $text ) {
 			$rows[ $label ] = array( $text );

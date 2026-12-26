@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\Tests\AddOn\ProspectiveRelease;
 
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 
 final class ProspectiveExecutor extends WordPressCorePackageExecutor {
@@ -29,7 +29,12 @@ final class ProspectiveExecutor extends WordPressCorePackageExecutor {
 	public bool $update_version                  = true;
 
 	public function __construct() {
+		parent::__construct();
 		$this->result = CorePackageExecutionResult::succeeded();
+	}
+
+	public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+		unset( $target, $artifact );
 	}
 
 	public function install_plugin(

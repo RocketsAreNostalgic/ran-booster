@@ -8,7 +8,7 @@ require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Storage/StorageTestEnvironment.php';
 require_once dirname( __DIR__, 2 ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/WordPress/RuntimeUpdaterFacade.php';
-require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\BeforeClass;
@@ -881,6 +881,8 @@ final class SwitchFacadeReleaseProvider implements RepositoryProvider, Repositor
 						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( ProviderRequestFailed $failure ) {
 					throw $failure;

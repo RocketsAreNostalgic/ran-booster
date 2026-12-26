@@ -34,7 +34,8 @@ use RAN\Storage\ThemeRepository;
 use RAN\Theme;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 
@@ -70,27 +71,27 @@ final class AdmittedBranchConnectTest extends TestCase {
 	}
 
 	public function test_connect_declares_an_update_of_the_exact_installed_package(): void {
-		$declaration = $this->adapter( static fn (): bool => true )->declaration();
+		$target = $this->adapter( static fn (): bool => true )->target();
 
-		self::assertSame( 'update', $declaration->operation );
-		self::assertSame( 'example', $declaration->slug );
-		self::assertSame( 'example/example.php', $declaration->installed_identifier );
-		self::assertNull( $declaration->expected_identifier );
+		self::assertSame( 'update', $target->operation );
+		self::assertSame( 'example', $target->slug );
+		self::assertSame( 'example/example.php', $target->installed_identifier );
+		self::assertNull( $target->expected_identifier );
 	}
 
 	public function test_an_install_without_the_admitting_check_is_an_ordinary_install(): void {
-		$declaration = $this->adapter( null )->declaration();
+		$target = $this->adapter( null )->target();
 
-		self::assertSame( 'install', $declaration->operation );
-		self::assertNull( $declaration->installed_identifier );
-		self::assertNull( $declaration->expected_identifier );
+		self::assertSame( 'install', $target->operation );
+		self::assertNull( $target->installed_identifier );
+		self::assertNull( $target->expected_identifier );
 	}
 
 	#[RunInSeparateProcess]
 	public function test_baseline_now_reads_the_unmanaged_installed_plugin_and_theme_for_connect(): void {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
-		$plugin_adapter     = $this->adapter( static fn (): bool => true );
-		$plugin_declaration = $plugin_adapter->declaration();
+		$plugin_adapter = $this->adapter( static fn (): bool => true );
+		$plugin_adapter->target();
 
 		self::assertSame(
 			array(
@@ -98,17 +99,10 @@ final class AdmittedBranchConnectTest extends TestCase {
 				'version'    => '1.0.0',
 				'active'     => false,
 			),
-			$plugin_adapter->baseline_now(
-				$plugin_declaration,
-				array(
-					'identifier' => 'example/example.php',
-					'version'    => '1.0.0',
-					'active'     => false,
-				)
-			)
+			$plugin_adapter->read_target( 'restored' )
 		);
 
-		$theme_adapter     = new AdmittedBranchHostAdapter(
+		$theme_adapter = new AdmittedBranchHostAdapter(
 			$this->attempt( 'MixedTheme', 'theme' ),
 			$this->attempts,
 			$this->plugins,
@@ -116,11 +110,9 @@ final class AdmittedBranchConnectTest extends TestCase {
 			new ProviderRegistry(),
 			new RepositorySourceGuard( $this->database, $this->createStub( \RAN\Storage\Database::class ) ),
 			new WordPressUpdaterLock(),
-			new WordPressCorePackageExecutor(),
-			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance',
 			static fn (): bool => true
 		);
-		$theme_declaration = $theme_adapter->declaration();
+		$theme_adapter->target();
 
 		self::assertSame(
 			array(
@@ -128,44 +120,37 @@ final class AdmittedBranchConnectTest extends TestCase {
 				'version'    => '2.1.0',
 				'active'     => false,
 			),
-			$theme_adapter->baseline_now(
-				$theme_declaration,
-				array(
-					'identifier' => 'MixedTheme',
-					'version'    => '2.1.0',
-					'active'     => false,
-				)
-			)
+			$theme_adapter->read_target( 'restored' )
 		);
 	}
 
 	#[RunInSeparateProcess]
-	public function test_connect_supports_mixed_case_valid_punctuation_and_over_191_byte_identifiers(): void {
+	public function test_connect_supports_mixed_case_valid_punctuation_and_max_191_byte_identifiers(): void {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
-		$long_identifier = 'example/' . str_repeat( 'a', 190 ) . '.php';
-		self::assertGreaterThan( 191, strlen( $long_identifier ) );
+		$max_branch_identifier = 'example/' . str_repeat( 'a', 179 ) . '.php';
+		self::assertSame( 191, strlen( $max_branch_identifier ) );
 
 		foreach ( array(
 			'mixed-case folder'          => 'MixedCase/Main.php',
 			'valid punctuation filename' => 'my-plugin/v1.0_main-file.php',
-			'over-191-byte plugin'       => $long_identifier,
+			'191-byte plugin'            => $max_branch_identifier,
 		) as $label => $identifier ) {
 			$this->database->rows                = array();
 			$this->plugins->installed_identifier = $identifier;
 			$adapter                             = $this->adapter( static fn (): bool => true, $identifier );
-			$declaration                         = $adapter->declaration();
+			$target                              = $adapter->target();
 
-			self::assertSame( 'update', $declaration->operation, $label );
-			self::assertSame( PackageDirectory::installed_slug( 'plugin', $identifier ), $declaration->slug, $label );
-			self::assertSame( $identifier, $declaration->installed_identifier, $label );
-			self::assertNull( $declaration->expected_identifier, $label );
+			self::assertSame( 'update', $target->operation, $label );
+			self::assertSame( PackageDirectory::installed_slug( 'plugin', $identifier ), $target->slug, $label );
+			self::assertSame( $identifier, $target->installed_identifier, $label );
+			self::assertNull( $target->expected_identifier, $label );
 			self::assertSame(
 				array(
 					'identifier' => $identifier,
 					'version'    => '1.0.0',
 					'active'     => false,
 				),
-				$adapter->frozen_target( $declaration, false ),
+				$adapter->read_target( 'locked' ),
 				$label
 			);
 		}
@@ -272,8 +257,6 @@ final class AdmittedBranchConnectTest extends TestCase {
 			new ProviderRegistry(),
 			new RepositorySourceGuard( $this->database, $this->createStub( \RAN\Storage\Database::class ) ),
 			new WordPressUpdaterLock(),
-			new WordPressCorePackageExecutor(),
-			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance',
 			static fn (): bool => true
 		);
 	}
@@ -281,7 +264,7 @@ final class AdmittedBranchConnectTest extends TestCase {
 	public function test_a_deployed_connect_adopts_the_package_before_the_lock_is_released(): void {
 		$adapter = $this->adapter( static fn (): bool => true );
 
-		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $adapter->run( static fn (): string => DeploymentOutcome::CODE_DEPLOYED ) );
+		self::assertSame( Outcome::DEPLOYED, $adapter->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
 		self::assertSame( array( 'example/example.php' ), $this->plugins->adopted );
 	}
 
@@ -289,13 +272,13 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$this->plugins->adoption = PackageMutationResult::failed( PackageStorageOperation::INSERT, 'ran_booster_storage_failed', 'Storage failed.' );
 		$adapter                 = $this->adapter( static fn (): bool => true );
 
-		self::assertSame( DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN, $adapter->run( static fn (): string => DeploymentOutcome::CODE_DEPLOYED ) );
+		self::assertSame( Outcome::PERSISTENCE_UNCERTAIN, $adapter->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
 	}
 
 	public function test_a_failed_connect_is_never_adopted(): void {
 		$adapter = $this->adapter( static fn (): bool => true );
 
-		self::assertSame( DeploymentOutcome::CODE_DOWNGRADE_BLOCKED, $adapter->run( static fn (): string => DeploymentOutcome::CODE_DOWNGRADE_BLOCKED ) );
+		self::assertSame( Outcome::DOWNGRADE_BLOCKED, $adapter->with_lock( static fn (): Outcome => Outcome::DOWNGRADE_BLOCKED ) );
 		self::assertSame( array(), $this->plugins->adopted );
 	}
 
@@ -304,10 +287,10 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$this->plugins->managed = true;
 
 		try {
-			$adapter->frozen_target( $adapter->declaration(), false );
+			$adapter->read_target( 'locked' );
 			self::fail( 'A package managed since the form opened must not be replaced.' );
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code );
+		} catch ( BranchFailure $failure ) {
+			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
 		}
 	}
 
@@ -315,10 +298,10 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$adapter = $this->adapter( static fn (): bool => false );
 
 		try {
-			$adapter->frozen_target( $adapter->declaration(), false );
+			$adapter->read_target( 'locked' );
 			self::fail( 'A package that no longer passes the request checks must not be replaced.' );
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code );
+		} catch ( BranchFailure $failure ) {
+			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
 		}
 	}
 
@@ -361,8 +344,6 @@ final class AdmittedBranchConnectTest extends TestCase {
 			new ProviderRegistry(),
 			new RepositorySourceGuard( $source_db, $this->createStub( \RAN\Storage\Database::class ) ),
 			new WordPressUpdaterLock(),
-			new WordPressCorePackageExecutor(),
-			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance',
 			$ready
 		);
 	}

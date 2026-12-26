@@ -54,7 +54,7 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 	}
 
 	public function test_api_four_selected_install_is_verified_in_preview_and_apply(): void {
-		self::assertSame( 4, \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::ADMITTED_API_VERSION );
+		self::assertTrue( class_exists( \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner::class ) );
 		$provider = $this->createMock( \RAN\RepositoryProvider\RepositoryProvider::class );
 		$provider->method( 'get_metadata' )->willReturn( new \RAN\RepositoryProvider\ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner', archive_api_version: 2 ) );
 		$provider->expects( self::exactly( 2 ) )->method( 'resolve_repository' )->willReturn( new \RAN\RepositoryProvider\RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );

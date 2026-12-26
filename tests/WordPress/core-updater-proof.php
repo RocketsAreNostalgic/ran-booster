@@ -220,7 +220,7 @@ final class RAN_Booster_CoreUpdaterProof {
 			throw new RuntimeException( 'Native guard proof requires an unshared physical fixture target.' );
 		}
 		$registrar = new \RAN\WordPress\ManagedReleaseUpdaterRegistrar( \RAN\WordPress\ReleaseUpdaterBootstrap::register() );
-		$target    = $registrar->$type( 'github', $file, 'fixtures/' . $slug, '42', 'stable', 'manual' );
+		$target    = $registrar->$type( $file, 'fixtures/' . $slug, '42', 'github', 'stable', 'manual' );
 		if ( ! $target->register() || 'target_active' !== $target->status()['code'] ) {
 			throw new RuntimeException( 'Native working-copy proof requires an active installed target.' );
 		}
@@ -234,7 +234,7 @@ final class RAN_Booster_CoreUpdaterProof {
 		);
 		$assert_refusal = static function ( mixed $result ): void {
 			if ( ! $result instanceof WP_Error || 'ran_wp_release_updater_target_is_working_copy' !== $result->get_error_code()
-				|| 'Version-control working copies cannot be overwritten by release updates.' !== $result->get_error_message() ) {
+				|| 'Version-control working copies and symlinked package directories cannot be overwritten by release updates.' !== $result->get_error_message() ) {
 				throw new RuntimeException( 'Native working-copy refusal did not retain its exact error contract.' );
 			}
 		};

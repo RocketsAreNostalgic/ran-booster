@@ -27,10 +27,10 @@ the GPL license; they are used solely to identify compatible services.
 Release archives bundle four RAN libraries under GPL-2.0-or-later. Their
 licenses are retained beside the bundled runtimes under:
 
-- `vendor/ran/booster-github-provider/LICENSE`
-- `vendor/ran/wp-release-updater/LICENSE`
-- `vendor/ran/wp-branch-updater/LICENSE`
-- `vendor/ran/updater-support/LICENSE`
+- `vendor/rocketsarenostalgic/booster-github/LICENSE`
+- `vendor/rocketsarenostalgic/wp-release-updater/LICENSE`
+- `vendor/rocketsarenostalgic/wp-branch-updater/LICENSE`
+- `vendor/rocketsarenostalgic/updater-support/LICENSE`
 
 RAN Booster also ships synced `ran/admin-shell` runtime files
 (`views/generated/ran-admin-shell.php`, `assets/ran-admin-shell.css`, and
@@ -74,8 +74,8 @@ following third-party vector glyphs alongside Booster's own 24x24 stroke icons:
   `chevron-left`, and `chevron-right`) adapted and bundled under the MIT License
   (Copyright (c) 2026 GitHub Inc.).
 
-The bundled `ran/booster-github-provider` package
-(`vendor/ran/booster-github-provider/src/GitHubProvider.php`) also includes the
+The bundled `rocketsarenostalgic/booster-github` package
+(`vendor/rocketsarenostalgic/booster-github/src/GitHubProvider.php`) also includes the
 `@primer/octicons` `mark-github` glyph under the MIT License below; the GitHub
 mark remains a trademark of GitHub, Inc. and is excluded from the GPL license.
 

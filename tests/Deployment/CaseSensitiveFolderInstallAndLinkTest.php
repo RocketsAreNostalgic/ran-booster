@@ -20,7 +20,7 @@ use RAN\Storage\{Database, PackageStorageFailure, PluginNotFound, PluginReposito
 use RAN\Tests\Storage\StorageTestWpdb;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 
 /**
@@ -85,14 +85,14 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 			'plugin' => array( 'owner/My-Plugin', 'R_plugin', 'my-plugin' ),
 			'theme'  => array( 'owner/My-Theme', 'R_theme', 'my-theme' ),
 		) as $type => [ $repository, $repository_id, $slug ] ) {
-			$adapter     = $this->install_adapter( $type, $repository, $repository_id, $slug );
-			$declaration = $adapter->declaration();
-			$failure     = self::assert_throws(
-				AdmittedBranchStageFailure::class,
-				static fn () => $adapter->frozen_target( $declaration, false ),
+			$adapter = $this->install_adapter( $type, $repository, $repository_id, $slug );
+			$adapter->target();
+			$failure = self::assert_throws(
+				BranchFailure::class,
+				static fn () => $adapter->read_target( 'locked' ),
 				'Fresh install must refuse an unmanaged mixed-case destination: ' . $type
 			);
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS, $failure->outcome_code, $type );
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS, $failure->outcome, $type );
 		}
 	}
 
@@ -110,14 +110,14 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 			'plugin' => array( 'owner/My-Plugin', 'R_plugin', 'my-plugin', 'My-Plugin', 'My-Plugin/main.php' ),
 			'theme'  => array( 'owner/My-Theme', 'R_theme', 'my-theme', 'My-Theme', 'My-Theme' ),
 		) as $type => [ $repository, $repository_id, $slug, $input_slug, $expected_id ] ) {
-			$adapter     = $this->install_adapter( $type, $repository, $repository_id, $slug );
-			$declaration = $adapter->declaration();
-			$failure     = self::assert_throws(
-				AdmittedBranchStageFailure::class,
-				static fn () => $adapter->frozen_target( $declaration, false ),
+			$adapter = $this->install_adapter( $type, $repository, $repository_id, $slug );
+			$adapter->target();
+			$failure = self::assert_throws(
+				BranchFailure::class,
+				static fn () => $adapter->read_target( 'locked' ),
 				'Matching managed mixed-case folder must report already_managed: ' . $type
 			);
-			self::assertSame( DeploymentOutcome::CODE_ALREADY_MANAGED, $failure->outcome_code, $type );
+			self::assertSame( DeploymentOutcome::CODE_ALREADY_MANAGED, $failure->outcome, $type );
 
 			$coordinator         = new CaseSensitiveTestCoordinator();
 			$coordinator->result = array(
@@ -246,9 +246,7 @@ final class CaseSensitiveFolderInstallAndLinkTest extends TestCase {
 			new ThemeRepository(),
 			new ProviderRegistry(),
 			new RepositorySourceGuard(),
-			new CaseSensitiveTestUpdaterLock(),
-			new WordPressCorePackageExecutor(),
-			$this->base . '/maintenance'
+			new CaseSensitiveTestUpdaterLock()
 		);
 	}
 

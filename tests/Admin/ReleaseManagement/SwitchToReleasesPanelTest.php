@@ -284,7 +284,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 	}
 
 	public function test_htmx_switch_check_enforces_authority_ticks_and_returns_panel_fragment_oob_summary_and_cooldown_state(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$checked_at = gmmktime( 10, 0, 0, 12, 7, 2026 );
 		self::assertIsInt( $checked_at );
 		$record = SwitchToReleasesCheckStore::normalize_record(
@@ -524,7 +524,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 	}
 
 	public function test_switch_choices_offers_newest_older_release_when_no_same_version_exists_and_binds_consent_strictly_to_older_target(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$status = new \RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus(
 			'plugin',
 			'example/example.php',
@@ -882,7 +882,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 	}
 
 	public function test_switch_preflight_confirms_the_selected_release_and_keeps_latest_behaviour_when_omitted(): void {
-		require_once dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$status = new \RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus(
 			'plugin',
 			'example/example.php',

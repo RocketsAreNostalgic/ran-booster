@@ -2492,10 +2492,6 @@ final class PackageAdminController {
 		if ( DeploymentPolicy::DISABLED->value === $policy ) {
 			return self::branch_error( 400, 'policy_disabled', __( 'Updates are set to Disabled, so the new branch cannot be installed. Change Updates to Manual or Automatic to install another branch.', 'ran-booster' ) );
 		}
-		if ( ! defined( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' )
-			|| ! in_array( constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 2, 3, 4 ), true ) ) {
-			return self::branch_error( 503, 'provider_unavailable', __( 'Commit-pinned branch switching requires a compatible Booster updater runtime. Update Booster and try again.', 'ran-booster' ) );
-		}
 		$provider_code = is_string( $repo_request['provider'] ?? null ) && '' !== trim( wp_unslash( $repo_request['provider'] ) )
 			? sanitize_key( wp_unslash( $repo_request['provider'] ) )
 			: (string) $stored_package->get_provider_code();

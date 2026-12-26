@@ -315,7 +315,7 @@ Third-party admin icons in `RAN/Admin/Component/AdminIcon.php`:
 
 * GitHub Primer Octicons (`@primer/octicons`): 30 UI and domain glyphs
   (including `repo` via `git-merge`) adapted and bundled under the MIT License
-  (Copyright (c) 2026 GitHub Inc.). The bundled `ran/booster-github-provider`
+  (Copyright (c) 2026 GitHub Inc.). The bundled `rocketsarenostalgic/booster-github`
   package also includes `@primer/octicons` `mark-github` (MIT; the GitHub mark
   remains a GitHub trademark excluded from the GPL license).
 

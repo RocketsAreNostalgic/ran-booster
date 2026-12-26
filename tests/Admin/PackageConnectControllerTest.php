@@ -35,8 +35,8 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use WP_Error;
 use ZipArchive;
 
@@ -992,10 +992,11 @@ final class PackageConnectControllerTest extends TestCase {
 			$zip->addFromString( 'owner-akismet-abc1234/wrong-main.php', "<?php\n/**\n * Plugin Name: Akismet\n * Version: 5.5\n */\n" );
 			$zip->close();
 			try {
-				( new ArchiveValidator() )->validate( $zip_path, new BranchDeploymentDeclaration( '1', 'plugin', 'akismet', 'owner/akismet', 'R_akismet', 'main', null, 'update', null, $plugin_id ), $plugin_id, 10 * 1024 * 1024, 50 * 1024 * 1024, '6.5', '8.3' );
+				( new ArchiveValidator() )->validate( $zip_path, new BranchTarget( 'plugin', 'akismet', 'update', null, $plugin_id ), 10 * 1024 * 1024, 50 * 1024 * 1024, '6.5', '8.3' );
 				self::fail( 'ArchiveValidator must reject a mismatched main file.' );
-			} catch ( ReasonedFailure $failure ) {
-				self::assertSame( DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH, BranchArchiveTransfer::VALIDATOR_OUTCOMES[ $failure->getCode() ] ?? null );
+			} catch ( BranchFailure $failure ) {
+				$reason = null !== $failure->reason ? $failure->reason->value : '';
+				self::assertSame( DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH, BranchArchiveTransfer::REASON_OUTCOMES[ $reason ] ?? null );
 			}
 		} finally {
 			if ( is_file( $zip_path ) ) {

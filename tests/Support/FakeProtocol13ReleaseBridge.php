@@ -195,28 +195,27 @@ final class FakeProtocol13ReleaseBridge {
 	}
 
 	public function releases(
-		string $provider,
 		string $target_type,
 		string $locator,
 		string $repository_id,
-		string $channel,
+		?string $provider = null,
+		string $channel = 'stable',
 		mixed $conditional = null,
-		int $maximum_artifact_bytes = self::DEFAULT_MAX_BYTES,
-		bool $rejection_reasons = false
+		int $maximum_artifact_bytes = self::DEFAULT_MAX_BYTES
 	): object {
 		unset( $conditional );
-		$source = $this->sources[ $provider ] ?? null;
+		$provider_key = is_string( $provider ) ? $provider : 'github';
+		$source       = $this->sources[ $provider_key ] ?? null;
 		if ( null === $source ) {
-			throw new RuntimeException( 'Missing release source for provider: ' . $provider );
+			throw new RuntimeException( 'Missing release source for provider: ' . $provider_key );
 		}
 		$context               = array(
-			'provider'               => $provider,
+			'provider'               => $provider_key,
 			'target_type'            => $target_type,
 			'locator'                => $locator,
 			'repository_id'          => $repository_id,
 			'channel'                => $channel,
 			'maximum_artifact_bytes' => $maximum_artifact_bytes,
-			'rejection_reasons'      => $rejection_reasons,
 			'web_origin'             => $source['web_origin'],
 			'canonical_update_uri'   => $source['canonical_update_uri'] ?? ( $source['web_origin'] . '/' . $locator ),
 		);
@@ -253,18 +252,15 @@ final class FakeProtocol13ReleaseBridge {
 		} elseif ( 'resolve' === $operation && ! in_array( $code, self::RESOLVE_FAILURE_CODES, true ) ) {
 			$code = 'operation_failed';
 		}
-		$envelope = array(
+		return array(
 			'ok'             => false,
 			'code'           => $code,
 			'value'          => null,
 			'retry_after'    => 'rate_limited' === $code && is_int( $raw['retry_after'] ?? null ) ? $raw['retry_after'] : null,
 			'cleanup_status' => $cleanup_status,
+			'rejections'     => 'package_incompatible' === $code && is_array( $raw['rejections'] ?? null ) ? $raw['rejections'] : null,
+			'fault'          => is_array( $raw['fault'] ?? null ) ? $raw['fault'] : null,
 		);
-		if ( 'package_incompatible' === $code && is_array( $raw['rejections'] ?? null ) ) {
-			$envelope['rejections'] = $raw['rejections'];
-		}
-
-		return $envelope;
 	}
 
 	/**
@@ -423,7 +419,7 @@ final class FakeProtocol13ReleaseBridge {
 			'package_archive_policy_invalid' => 'archive_target_policy_invalid',
 			'package_archive_changed' => 'archive_changed_before_extraction',
 			'package_archive_path_duplicate' => 'archive_path_duplicate',
-			'package_archive_root_invalid' => 'archive_root_not_single',
+			'package_archive_root_invalid' => 'archive_root_mismatch',
 			'package_archive_entry_limit' => 'archive_entry_limit',
 			'package_update_uri_invalid' => 'archive_update_uri_mismatch',
 			'archive_php_requirement_incompatible' => 'archive_php_requirement_incompatible',
@@ -472,10 +468,10 @@ final class FakeProtocol13ReleaseBridge {
 	/** @param array<int|string, mixed> $arguments */
 	private function build_target( string $type, array $arguments ): object {
 		$options                    = array(
-			'runtime_provider'       => $arguments[0] ?? '',
-			'metadata_file'          => $arguments[1] ?? '',
-			'repository'             => $arguments[2] ?? '',
-			'provider_repository_id' => $arguments[3] ?? '',
+			'metadata_file'          => $arguments[0] ?? '',
+			'repository'             => $arguments[1] ?? '',
+			'provider_repository_id' => $arguments[2] ?? '',
+			'runtime_provider'       => $arguments[3] ?? '',
 			'channel'                => $arguments[4] ?? 'stable',
 			'deployment_policy'      => $arguments[5] ?? 'manual',
 			'maximum_artifact_bytes' => $arguments[7] ?? self::DEFAULT_MAX_BYTES,

@@ -561,6 +561,8 @@ final class PortabilityControllerTest extends TestCase {
 					),
 					'retry_after'    => null,
 					'cleanup_status' => 'complete',
+					'rejections'     => null,
+					'fault'          => null,
 				);
 			},
 			acquire_override: static function () use ( &$install_calls ): array {
@@ -795,6 +797,8 @@ final class PortabilityControllerTest extends TestCase {
 					),
 					'retry_after'    => null,
 					'cleanup_status' => 'complete',
+					'rejections'     => null,
+					'fault'          => null,
 				);
 			}
 		);
@@ -5849,6 +5853,8 @@ PHP;
 					),
 					'retry_after'    => null,
 					'cleanup_status' => 'complete',
+					'rejections'     => null,
+					'fault'          => null,
 				);
 			},
 			acquire_override: $acquire_override

@@ -11,7 +11,7 @@ namespace RAN\Tests\Support;
 
 use Closure;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
@@ -142,6 +142,10 @@ final class FakeExtensionExecutor extends WordPressCorePackageExecutor {
 	public bool $throws                        = false;
 	public bool $install                       = false;
 	public ?CorePackageExecutionResult $result = null;
+
+	public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+		unset( $target, $artifact );
+	}
 
 	public function install_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory ): CorePackageExecutionResult {
 		if ( '' === $artifact->get_path() || 'example' !== $package_slug || null !== $subdirectory ) {

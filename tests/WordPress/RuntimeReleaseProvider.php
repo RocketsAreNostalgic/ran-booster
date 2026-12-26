@@ -222,6 +222,8 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 						),
 						'retry_after'    => null,
 						'cleanup_status' => 'not_applicable',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				}
 				try {
@@ -275,6 +277,8 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 						'value'          => $value,
 						'retry_after'    => null,
 						'cleanup_status' => 'not_applicable',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;
@@ -332,6 +336,8 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 						'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_facts( $context, $raw ),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				}
 				try {
@@ -368,6 +374,8 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 						),
 						'retry_after'    => null,
 						'cleanup_status' => 'complete',
+						'rejections'     => null,
+						'fault'          => null,
 					);
 				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
 					throw $failure;

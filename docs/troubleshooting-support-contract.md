@@ -97,12 +97,16 @@ orchestration_failed, check_not_observed, check_succeeded, check_rejected,
 check_failed, claim_lost, cooldown_active, claim_unavailable, target_unavailable,
 unexpected_failure, runtime_identity_invalid,
 policy_disabled, policy_forced_off, filesystem_unavailable,
-discovery_not_admitted, candidate_not_eligible, offer_token_unavailable,
-update_available, release_list_failed, candidate_list_invalid,
-candidate_not_newer, candidate_admission_rejected, candidate_invalid,
-candidate_rejected, candidate_inspection_failed, candidate_descriptor_mismatch,
-candidate_validation_failed, no_candidates, no_newer_candidate,
-repository_identity_changed and rate_limited. On-screen
+filesystem_unsupported, discovery_not_admitted, candidate_not_eligible,
+offer_token_unavailable, update_available, release_list_failed,
+candidate_list_invalid, candidate_not_newer, candidate_admission_rejected,
+candidate_invalid, candidate_rejected, candidate_inspection_failed,
+candidate_descriptor_mismatch, candidate_validation_failed, no_candidates, no_newer_candidate,
+plan_feature_unavailable, repository_identity_changed, rate_limited,
+invalid_configuration, invalid_release, runtime_not_ready, runtime_unavailable,
+unsupported_provider, credential_unavailable, repository_access_unavailable,
+release_unavailable, package_incompatible, release_changed, operation_failed
+and cleanup_failed. On-screen
 codes additionally accept pathless lowercase/underscore codes up to 64 bytes;
 the shared export policy remains the closed list above.
 

@@ -27,8 +27,13 @@ final class DeploymentAdminPresenter {
 	public const USER_META_KEY = '_ran_booster_background_failure_notice_fingerprint';
 	/** Filter token for Core site-level system activity; colon syntax cannot collide with any ProviderCode. */
 	public const CORE_SYSTEM_PROVIDER_FILTER = 'system:core';
-	/** Failed branch outcomes whose copy refines from retained Core Activity facts (#853, #854). */
-	private const REFINED_OUTCOMES = array( DeploymentOutcome::CODE_POLICY_BLOCKED, DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED );
+	/** Failed branch outcomes whose copy refines from retained Core Activity facts (#853, #854, #2045). */
+	private const REFINED_OUTCOMES = array(
+		DeploymentOutcome::CODE_POLICY_BLOCKED,
+		DeploymentOutcome::CODE_PREFLIGHT_FAILED,
+		DeploymentOutcome::CODE_UPGRADER_FAILED,
+		DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED,
+	);
 	private bool $rendered         = false;
 
 	public function __construct(

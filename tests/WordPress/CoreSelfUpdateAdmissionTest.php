@@ -78,7 +78,7 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		$this->assert_passes_through( $this->core_identifier() );
 
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound,WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate the public runtime losing its request-local broker ownership after activation.
-		$GLOBALS['ran_wp_release_updater_v1_broker'] = new \stdClass();
+		$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 		self::assertFalse( $target->status()->active );
 		$this->assert_fenced( $this->core_identifier() );
 	}
@@ -269,10 +269,10 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		$wp_version = '7.0.0'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The public registrar samples WordPress at its later lifecycle callback.
 		$registrar  = ReleaseUpdaterBootstrap::register();
 		$updater    = ( new ManagedReleaseUpdaterRegistrar( $registrar ) )->plugin(
-			'github',
 			$this->installed_core_file(),
 			'RocketsAreNostalgic/ran-booster',
 			'1319710173',
+			'github',
 			'prerelease',
 			'manual'
 		);

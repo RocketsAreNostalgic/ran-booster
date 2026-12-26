@@ -21,7 +21,7 @@ use RAN\Runtime\RuntimeSupport;
 use RAN\Storage\Database;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\Webhook\WebhookStateStore;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 
 /**
  * Checked persistence for the one-row-per-mutation deployment queue.
@@ -536,7 +536,7 @@ final class DeploymentAttemptRepository {
 	 * Transition one running attempt to its terminal outcome, draining any queued
 	 * attempts for the same package when the outcome requires operator attention.
 	 */
-	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null, ?AdmittedFailureReason $failure_reason = null ): DeploymentAttempt {
+	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null, ?FailureReason $failure_reason = null, ?string $replaced_outcome = null ): DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
 		$id           = $this->positive_id( $attempt_id );
 		$working_copy = false;
@@ -550,7 +550,7 @@ final class DeploymentAttemptRepository {
 			}
 		}
 		$attempt = $this->session->transaction(
-			function () use ( $id, $outcome, $at, $working_copy_observation, $failure_reason, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
+			function () use ( $id, $outcome, $at, $working_copy_observation, $failure_reason, $replaced_outcome, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
 				$working_copy = false;
 				$drained      = array();
 				$history      = null;
@@ -586,7 +586,7 @@ final class DeploymentAttemptRepository {
 						)
 					) === $working_copy_observation->safe_data()
 					&& $attempt->get_request()->to_json() === $working_copy_observation->get_request()->to_json();
-				$extra_facts  = $this->activity_journal->terminal_failure_facts( $outcome, $finished_at, $working_copy, $failure_reason );
+				$extra_facts  = $this->activity_journal->terminal_failure_facts( $outcome, $finished_at, $working_copy, $failure_reason, $replaced_outcome );
 				$this->activity_journal->record_outcome( $attempt, $outcome, extra_facts: $extra_facts );
 				if ( null !== $history ) {
 					$drained = $this->drain_queued_history_rows( $history, $id, $data['finished_at'] );
@@ -602,7 +602,7 @@ final class DeploymentAttemptRepository {
 				'outcome_code'   => $outcome->get_code(),
 				'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ),
 			) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() )
-			+ ( DeploymentState::SUCCEEDED !== $outcome->get_state() && null !== $failure_reason ? array( 'branch_reason' => $failure_reason->reason->value ) : array() )
+			+ ( DeploymentState::SUCCEEDED !== $outcome->get_state() && null !== $failure_reason ? array( 'branch_reason' => $failure_reason->value ) : array() )
 		);
 		$this->log_drained_attempts( $drained );
 		return $attempt;

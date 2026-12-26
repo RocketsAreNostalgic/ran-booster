@@ -68,14 +68,14 @@ final class PackageStatusProjection {
 	);
 
 	/**
-	 * Evaluate tri-state release immutability facts for Automatic release updates (#890, #1434).
+	 * Evaluate tri-state release immutability facts for Automatic release updates (#890, #1434, #2176).
 	 *
 	 * Delegates to the selected updater runtime's AutomaticEligibility contract when loaded
 	 * and mirrors its exact rule before runtime activation. Keeps `publication_immutable` and
 	 * `provenance_verified` separate, preserving `eligible: null` when facts are unknown so
 	 * unknown (`null`) facts never claim a release isn't immutable.
 	 *
-	 * @return array{eligible: ?bool, reason: 'eligible'|'not_immutable'|'not_attested'|'unknown'}
+	 * @return array{eligible: ?bool, reason: 'eligible'|'not_immutable'|'unknown'}
 	 */
 	public static function release_automatic_eligibility(
 		?bool $publication_immutable,
@@ -95,16 +95,10 @@ final class PackageStatusProjection {
 				'reason'   => 'not_immutable',
 			);
 		}
-		if ( true === $publication_immutable && true === $provenance_verified ) {
+		if ( true === $publication_immutable && is_bool( $provenance_verified ) ) {
 			return array(
 				'eligible' => true,
 				'reason'   => 'eligible',
-			);
-		}
-		if ( true === $publication_immutable && false === $provenance_verified ) {
-			return array(
-				'eligible' => false,
-				'reason'   => 'not_attested',
 			);
 		}
 
@@ -115,10 +109,10 @@ final class PackageStatusProjection {
 	}
 
 	/**
-	 * Project the non-immutable release warning shown under the Updates select (#890, #1434).
+	 * Project the non-immutable release warning shown under the Updates select (#890, #1434, #2176).
 	 *
 	 * Returns null unless the package uses Releases, Automatic is selected, and the
-	 * tri-state immutability facts yield `not_immutable` or `not_attested`.
+	 * tri-state immutability facts yield `not_immutable`.
 	 *
 	 * @return array{
 	 *   reason: 'not_immutable',
@@ -146,27 +140,17 @@ final class PackageStatusProjection {
 			return null;
 		}
 		$verdict = self::release_automatic_eligibility( $publication_immutable, $provenance_verified );
-		if ( ! in_array( $verdict['reason'], array( 'not_immutable', 'not_attested' ), true ) ) {
+		if ( 'not_immutable' !== $verdict['reason'] ) {
 			return null;
 		}
 		$version = is_string( $release_version ) ? trim( $release_version ) : '';
-		if ( 'not_attested' === $verdict['reason'] ) {
-			$message = '' !== $version
-				? sprintf(
-					/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
-					__( 'Automatic won\'t install %s: the release provenance isn\'t verified.', 'ran-booster' ),
-					$version
-				)
-				: __( 'Automatic won\'t install this release: the release provenance isn\'t verified.', 'ran-booster' );
-		} else {
-			$message = '' !== $version
-				? sprintf(
-					/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
-					__( 'Automatic won\'t install %s: the release isn\'t immutable.', 'ran-booster' ),
-					$version
-				)
-				: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
-		}
+		$message = '' !== $version
+			? sprintf(
+				/* translators: %s: release version or tag, for example 1.2.3 or v1.2.3. */
+				__( 'Automatic won\'t install %s: the release isn\'t immutable.', 'ran-booster' ),
+				$version
+			)
+			: __( 'Automatic won\'t install this release: the release isn\'t immutable.', 'ran-booster' );
 
 		$is_github  = null === $provider_code || '' === $provider_code || 'gh' === $provider_code;
 		$docs_url   = $is_github ? self::IMMUTABLE_RELEASES_DOCS_URL : self::mutable_release_auto_updates_settings_url();

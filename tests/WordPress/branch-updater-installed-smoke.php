@@ -2,9 +2,8 @@
 
 // WP-CLI proof of Branch's released adapter loaded through the installed Core ZIP.
 
-use RAN\WPBranchUpdater\V1\Archive\ArchiveOffer;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 
 function ran_booster_branch_installed_smoke(): void {
@@ -25,7 +24,7 @@ function ran_booster_branch_installed_smoke(): void {
 		|| is_link( WP_PLUGIN_DIR . '/ran-booster' ) || ! is_plugin_active( 'ran-booster/ran-booster.php' ) ) {
 		throw new RuntimeException( 'Branch consumer proof requires the exact disposable installed Core site.' );
 	}
-	$source = WP_PLUGIN_DIR . '/ran-booster/vendor/ran/wp-branch-updater/src/WordPress/WordPressCorePackageExecutor.php';
+	$source = WP_PLUGIN_DIR . '/ran-booster/vendor/rocketsarenostalgic/wp-branch-updater/src/WordPress/WordPressCorePackageExecutor.php';
 	if ( realpath( $source ) !== $source || ( new ReflectionClass( WordPressCorePackageExecutor::class ) )->getFileName() !== $source ) {
 		throw new RuntimeException( 'Branch executor was not loaded from the installed Core vendor package.' );
 	}
@@ -56,9 +55,10 @@ function ran_booster_branch_installed_smoke(): void {
 				'update'  => '2.0.0',
 			) as $operation => $version ) {
 				ran_booster_branch_assert_canonical_path( $target );
-				$declaration             = new BranchDeploymentDeclaration( $run_id, $type, $slug, 'fixtures/consumer', 'fixture', 'main', null, $operation, 'packages/target', $identifier );
-				$artifact                = ran_booster_branch_installed_artifact( $declaration, $version, $custody );
-				$hook                    = 'pre_site_transient_update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
+				$target_spec             = new BranchTarget( $type, $slug, $operation, 'packages/target', 'update' === $operation ? $identifier : null, 'install' === $operation ? $identifier : null, null, false, true );
+				$artifact                = ran_booster_branch_installed_artifact( $target_spec, $version, $custody );
+				$transient_name          = 'update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
+				$hook                    = 'site_transient_' . $transient_name;
 				$foreign                 = new class() {
 					/** @var array<string,mixed> */
 					public array $response      = array();
@@ -77,18 +77,19 @@ function ran_booster_branch_installed_smoke(): void {
 				$response                = array();
 				$response[ $identifier ] =& $original_offer;
 				$foreign->response       =& $response;
-				$inject                  = static fn (): object => $foreign;
+				$inject                  = static fn ( mixed $value ): mixed => doing_action( 'upgrader_process_complete' ) ? $value : $foreign;
 				$observed                = false;
-				$observe                 = static function ( mixed $value ) use ( &$observed, $identifier, $type ): mixed {
+				$observe                 = static function ( mixed $reply ) use ( &$observed, $identifier, $type, $transient_name ): mixed {
+					$value = get_site_transient( $transient_name );
 					if ( $value instanceof stdClass && 'preserved' === ( $value->branch_probe ?? null ) ) {
 						$offer    = $value->response[ $identifier ] ?? null;
 						$observed = $observed || ( 'plugin' === $type ? is_object( $offer ) && '2.0.0' === ( $offer->new_version ?? null ) : is_array( $offer ) && '2.0.0' === ( $offer['new_version'] ?? null ) );
 					}
-					return $value;
+					return $reply;
 				};
 				if ( 'update' === $operation ) {
-					add_filter( $hook, $inject, 5, 0 );
-					add_filter( $hook, $observe, 20 );
+					add_filter( $hook, $inject, 5, 1 );
+					add_filter( 'upgrader_pre_download', $observe, 5, 1 );
 				}
 				try {
 					if ( 'plugin' === $type ) {
@@ -98,12 +99,12 @@ function ran_booster_branch_installed_smoke(): void {
 					}
 					if ( ! $result->is_successful() || ( 'update' === $operation && ( ! $observed
 						|| $expected_offer !== $original_offer || array( $identifier => $expected_offer ) !== $foreign->response
-						|| get_site_transient( 'update_' . ( 'plugin' === $type ? 'plugins' : 'themes' ) ) !== $foreign ) ) ) {
+						|| get_site_transient( $transient_name ) !== $foreign ) ) ) {
 						throw new RuntimeException( 'Branch operation failed or leaked its scoped transient offer.' );
 					}
 				} finally {
 					remove_filter( $hook, $inject, 5 );
-					remove_filter( $hook, $observe, 20 );
+					remove_filter( 'upgrader_pre_download', $observe, 5 );
 					$artifact->cleanup();
 				}
 				wp_clean_plugins_cache( false );
@@ -139,7 +140,7 @@ function ran_booster_branch_assert_canonical_path( string $path ): void {
 	}
 }
 
-function ran_booster_branch_installed_artifact( BranchDeploymentDeclaration $declaration, string $version, string $custody ): PreparedArchive {
+function ran_booster_branch_installed_artifact( BranchTarget $target, string $version, string $custody ): PreparedArchive {
 	$source = wp_tempnam( 'ran-branch-consumer.zip' );
 	$zip    = new ZipArchive();
 	try {
@@ -147,8 +148,8 @@ function ran_booster_branch_installed_artifact( BranchDeploymentDeclaration $dec
 			throw new RuntimeException( 'Cannot create Branch fixture ZIP.' );
 		}
 		$prefix = 'repository/packages/target/';
-		if ( 'plugin' === $declaration->package_type ) {
-			$zip->addFromString( $prefix . $declaration->slug . '.php', "<?php\n/*\nPlugin Name: Branch consumer proof\nVersion: " . $version . "\n*/\n" );
+		if ( 'plugin' === $target->package_type ) {
+			$zip->addFromString( $prefix . $target->slug . '.php', "<?php\n/*\nPlugin Name: Branch consumer proof\nVersion: " . $version . "\n*/\n" );
 		} else {
 			$zip->addFromString( $prefix . 'style.css', "/*\nTheme Name: Branch consumer proof\nVersion: " . $version . "\n*/\n" );
 			$zip->addFromString( $prefix . 'index.php', '<?php // Disposable theme.' );
@@ -156,19 +157,13 @@ function ran_booster_branch_installed_artifact( BranchDeploymentDeclaration $dec
 		$zip->addFromString( $prefix . 'proof.txt', $version );
 		$zip->addFromString( 'repository/outside.txt', 'excluded' );
 		$zip->close();
-		$offer = new ArchiveOffer(
-			'fixture',
-			'fixture',
-			'local',
-			static function ( string $destination, int $maximum_bytes ) use ( $source ): void {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_copy -- Copy controlled local bytes into Branch's production custody boundary.
-				if ( filesize( $source ) > $maximum_bytes || ! copy( $source, $destination ) ) {
-					throw new RuntimeException( 'Cannot supply bounded Branch fixture bytes.' );
-				}
-			},
-			static function (): void {}
-		);
-		return PreparedArchive::download_and_validate( $offer, $declaration, $custody );
+		$download = static function ( string $destination, int $maximum_bytes ) use ( $source ): void {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_copy -- Copy controlled local bytes into Branch's production custody boundary.
+			if ( filesize( $source ) > $maximum_bytes || ! copy( $source, $destination ) ) {
+				throw new RuntimeException( 'Cannot supply bounded Branch fixture bytes.' );
+			}
+		};
+		return PreparedArchive::download_and_validate( 'local', $download, $target, $custody );
 	} finally {
 		wp_delete_file( $source );
 	}

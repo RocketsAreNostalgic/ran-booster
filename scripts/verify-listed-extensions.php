@@ -4399,9 +4399,9 @@ final class ListedExtensionVerifier {
 	 */
 	private static function register_core_autoloader( string $repo_root ): void {
 		$support_roots = array(
-			$repo_root . '/vendor/ran/updater-support/src/',
-			$repo_root . '/build/wordpress/wp-content/plugins/ran-booster/vendor/ran/updater-support/src/',
-			$repo_root . '/build/ran-booster-installed-readback/ran-booster/vendor/ran/updater-support/src/',
+			$repo_root . '/vendor/rocketsarenostalgic/updater-support/src/',
+			$repo_root . '/build/wordpress/wp-content/plugins/ran-booster/vendor/rocketsarenostalgic/updater-support/src/',
+			$repo_root . '/build/ran-booster-installed-readback/ran-booster/vendor/rocketsarenostalgic/updater-support/src/',
 		);
 
 		spl_autoload_register(

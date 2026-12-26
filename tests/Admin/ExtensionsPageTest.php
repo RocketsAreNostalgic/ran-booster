@@ -17,7 +17,7 @@ use RAN\Admin\ExtensionsController;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
 
-require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
 require_once __DIR__ . '/ExtensionsPageWordPressFunctions.php';

@@ -700,8 +700,8 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 
 		self::assertSame(
 			array(
-				array( 'ran_wp_release_updater_install_exact_release_v1', null, 'plugin', 'example/example.php', '101', 'v2.0.0', '2.0.0', false ),
-				array( 'ran_wp_release_updater_install_exact_release_v1', null, 'plugin', 'example/example.php', '101', 'v2.0.0', '2.0.0', true ),
+				array( 'ran_wp_release_updater_install_exact_release_v1', null, 'plugin', 'example/example.php', '101', 'v2.0.0', '2.0.0', false, null ),
+				array( 'ran_wp_release_updater_install_exact_release_v1', null, 'plugin', 'example/example.php', '101', 'v2.0.0', '2.0.0', true, null ),
 			),
 			$GLOBALS['ran_booster_read_only_check']['calls']
 		);

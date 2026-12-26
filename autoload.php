@@ -14,8 +14,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 spl_autoload_register(
 	static function ( string $class_name ): void {
 		static $prefixes = array(
-			'RAN\\BoosterGitHubProvider\\V1\\' => __DIR__ . '/vendor/ran/booster-github-provider/src/',
-			'RAN\\UpdaterSupport\\V1\\'        => __DIR__ . '/vendor/ran/updater-support/src/',
+			'RAN\\BoosterGitHubProvider\\V1\\' => __DIR__ . '/vendor/rocketsarenostalgic/booster-github/src/',
+			'RAN\\UpdaterSupport\\V1\\'        => __DIR__ . '/vendor/rocketsarenostalgic/updater-support/src/',
 			'RAN\\'                            => __DIR__ . '/RAN/',
 		);
 

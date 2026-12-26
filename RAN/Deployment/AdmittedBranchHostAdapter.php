@@ -27,39 +27,31 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\UpdaterSupport\V1\WordPressUpgraderSupport;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptReasonJournal;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedTargetFacts;
-use RAN\WPBranchUpdater\V1\Contract\MutationLock;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchDurabilityFailure;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockReleaseFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentLockStorageFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Contract\BranchHost;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
 
 /**
- * Translate one already-admitted Booster attempt into the branch-updater host contracts.
+ * Translate one already-admitted Booster attempt into the branch-updater BranchHost contract.
  *
- * This object deliberately owns no deployment sequencing. The external admitted runner
- * is the sole authority for ordering, mutation fencing, postconditions and terminal codes.
+ * This object deliberately owns no deployment sequencing. BranchDeploymentRunner is the sole
+ * authority for ordering, preflight, mutation fencing, Core execution, postconditions and outcomes.
  *
  * @internal Branch deployment composition only.
  */
-final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, AdmittedArchiveSource, AdmittedTargetFacts, AdmittedPackageExecutor, MutationLock {
+final class AdmittedBranchHostAdapter implements BranchHost {
 
 	private ?ProviderPreparedArchive $provider_archive = null;
+	private ?BranchTarget $target                      = null;
 	private ?string $mutation_lock_token               = null;
 	private ?DeploymentOutcome $provider_observation   = null;
 	private ?string $displaced_outcome                 = null;
@@ -76,13 +68,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		private readonly ProviderRegistry $providers,
 		private readonly RepositorySourceGuard $source_guard,
 		private readonly WordPressUpdaterLock $updater_lock,
-		private readonly WordPressCorePackageExecutor $executor,
-		private readonly string $maintenance_path,
 		private readonly ?\Closure $connect_ready = null
 	) {
-		if ( '' === trim( $maintenance_path ) ) {
-			throw new RuntimeException( 'The WordPress maintenance path is invalid.' );
-		}
 		$data = $attempt->safe_data();
 		if ( null !== $connect_ready && ( 'install' !== $data['operation'] || 'manual' !== $data['source'] || null === $attempt->get_request()->connect_identifier ) ) {
 			throw new RuntimeException( 'The connect attempt is invalid.' );
@@ -94,7 +81,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	 *
 	 * @internal Shared with BranchArchiveTransfer during archive preparation.
 	 */
-	public static function assert_local_readiness( BranchDeploymentDeclaration $deployment, int $maximum_artifact_bytes, bool $check_destination_readiness = true ): void {
+	public static function assert_local_readiness( BranchTarget $target, int $maximum_artifact_bytes, bool $check_destination_readiness = true ): void {
 		if ( ! class_exists( ZipArchive::class ) ) {
 			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_ZIP_EXTENSION_MISSING );
 		}
@@ -106,7 +93,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			require_once ABSPATH . 'wp-admin/includes/file.php';
 			if ( 'direct' === get_filesystem_method() ) {
 				$content_root = defined( 'WP_CONTENT_DIR' ) ? self::canonical_writable_directory( WP_CONTENT_DIR ) : null;
-				$destination  = self::canonical_writable_directory( self::destination_root( $deployment ) );
+				$destination  = self::canonical_writable_directory( self::destination_root( $target ) );
 				if ( null === $content_root || null === $destination ) {
 					BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
 				}
@@ -125,15 +112,15 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 	 *
 	 * @internal Shared with BranchArchiveTransfer during archive preparation.
 	 */
-	public static function assert_artifact_capacity( PreparedArchive $artifact, BranchDeploymentDeclaration $deployment ): void {
-		$expanded = $artifact->expanded_bytes();
+	public static function assert_artifact_capacity( PreparedArchive $artifact, BranchTarget $target ): void {
+		$expanded = $artifact->expanded_bytes;
 		$overhead = intdiv( $expanded, 10 ) + ( 0 === $expanded % 10 ? 0 : 1 );
 		if ( $expanded > intdiv( PHP_INT_MAX - $overhead, 2 ) ) {
 			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
 		}
 		$required              = ( $expanded * 2 ) + $overhead;
 		$upgrade_available     = defined( 'WP_CONTENT_DIR' ) ? disk_free_space( WP_CONTENT_DIR ) : false;
-		$destination_available = disk_free_space( self::destination_root( $deployment ) );
+		$destination_available = disk_free_space( self::destination_root( $target ) );
 		if ( false === $upgrade_available || false === $destination_available || $upgrade_available < $required || $destination_available < $required ) {
 			BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DISK_SPACE_LOW );
 		}
@@ -147,11 +134,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		return null === $this->connect_ready ? null : $this->attempt->get_request()->connect_identifier;
 	}
 
-	/** Construct the immutable package declaration from Booster's admitted snapshot. */
-	public function declaration(): BranchDeploymentDeclaration {
-		if ( null !== $this->attempt->get_request()->expected_identifier && ( ! defined( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ) || ! in_array( constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 3, 4 ), true ) ) ) {
-			$this->stage( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE );
-		}
+	/** Construct the immutable BranchTarget specification from Booster's admitted snapshot. */
+	public function target(): BranchTarget {
 		if ( null === $this->attempt->safe_data()['mutation_started_at'] && PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
 			$this->stage( DeploymentOutcome::CODE_SOURCE_PAUSED );
 		}
@@ -162,7 +146,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			if ( 'webhook' === $data['source'] || $data['requested_ref'] !== $request->selected_commit ) {
 				$this->stage( DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID );
 			}
-			if ( ! defined( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ) || ! in_array( constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 2, 3, 4 ), true ) || 2 !== ( $this->providers->metadata()[ (string) $data['provider'] ]->archive_api_version ?? 1 ) ) {
+			if ( 2 !== ( $this->providers->metadata()[ (string) $data['provider'] ]->archive_api_version ?? 1 ) ) {
 				$this->stage( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE );
 			}
 		}
@@ -178,7 +162,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			try {
 				$identifier = $request->installed_identifier;
 				$this->assert_package_snapshot( $this->package_from_identifier( (string) $data['package_type'], $identifier ), $data, $request );
-			} catch ( AdmittedBranchStageFailure $failure ) {
+			} catch ( BranchFailure $failure ) {
 				throw $failure;
 			} catch ( PackageStorageFailure $failure ) {
 				$this->stage_package_storage_failure( $failure );
@@ -191,21 +175,27 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		}
 
 		// Connect runs the runner's update path on the installed package: its baseline, downgrade check and exact main file.
-		return new BranchDeploymentDeclaration(
-			(string) $this->attempt->get_id(),
+		// Updates keep the downgrade check even when pinned to selected_commit (#1326); Connect passes selected_commit only on confirmed downgrade.
+		$this->target = new BranchTarget(
 			(string) $data['package_type'],
 			$request->package_slug,
-			$request->repository,
-			(string) $data['provider_repository_id'],
-			$request->configured_branch,
-			'webhook' === $data['source'] ? (string) $data['requested_ref'] : null,
 			null === $connect ? (string) $data['operation'] : 'update',
 			$request->subdirectory,
 			$connect ?? $identifier,
-			// The Branch updater reads selected_commit as confirmed rollback intent; updates keep its downgrade check (#1326).
-			...( null === $request->selected_commit || 'install' !== $data['operation'] ? array() : array( 'selected_commit' => $request->selected_commit ) ),
-			...( null === $request->expected_identifier ? array() : array( 'expected_identifier' => $request->expected_identifier ) )
+			$request->expected_identifier,
+			$request->selected_commit,
+			allow_downgrade: null !== $request->selected_commit && 'install' === $data['operation'],
+			allow_parent_vcs_checkout: true
 		);
+
+		return $this->target;
+	}
+
+	/** Resolve the installed target directory for BranchDeploymentRunner (#2243). */
+	public function target_directory( ?BranchTarget $target = null ): string {
+		$resolved = $target ?? $this->resolved_target();
+
+		return rtrim( self::destination_root( $resolved ), '/\\' ) . '/' . $resolved->slug;
 	}
 
 	public function record_resolved_ref( string $ref ): void {
@@ -213,7 +203,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			$this->attempt = $this->attempts->record_resolved_ref( $this->attempt->get_id(), $ref );
 		} catch ( DeploymentStorageFailure $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
-			throw new AdmittedBranchDurabilityFailure( previous: $failure );
+			throw BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'The deployment attempt durability is uncertain.', $failure );
 		}
 	}
 
@@ -224,45 +214,56 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				$this->stage( $result->get_code() );
 			}
 			$this->attempt = $result;
+			$this->log_boundary( 'branch update file-swap handoff', 'branch_update_execute', 'handoff' );
 		} catch ( DeploymentStorageFailure $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
-			throw new AdmittedBranchDurabilityFailure( previous: $failure );
+			throw BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'The deployment attempt durability is uncertain.', $failure );
 		}
 	}
 
-	public function finish( string $code ): void {
-		$this->finish_attempt( $code );
-	}
-
 	/**
-	 * Record a terminal outcome together with the runner's closed failure reason (#854).
+	 * Record the terminal outcome together with the runner's closed failure reason (#854, #2243).
 	 *
 	 * Preserves any carried ProviderFailure matching `$code` and records target working-copy
 	 * observations only on pre-mutation policy blocks.
 	 */
-	public function finish_with_reason( string $code, AdmittedFailureReason $reason ): void {
-		$observed = DeploymentOutcome::CODE_POLICY_BLOCKED === $code && FailureReason::TARGET_IS_WORKING_COPY === $reason->reason
-			&& ! $reason->cleanup_failed && null === $reason->primary_outcome
-			&& DeploymentState::RUNNING === $this->attempt->get_state() && null === $this->attempt->safe_data()['mutation_started_at'];
-		$this->finish_attempt( $code, $observed ? $this->attempt : null, $reason );
-	}
-
-	private function finish_attempt( string $code, ?DeploymentAttempt $working_copy_observation = null, ?AdmittedFailureReason $failure_reason = null ): void {
+	public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+		unset( $detail );
+		$code = $outcome instanceof Outcome ? $outcome->value : $outcome;
+		if ( null !== $this->attempt->safe_data()['mutation_started_at'] ) {
+			if ( DeploymentOutcome::CODE_DEPLOYED === $code ) {
+				$this->log_boundary( 'branch update file-swap completed', 'branch_update_execute', 'swap_succeeded' );
+			} else {
+				$extra = null !== $reason ? array( 'branch_reason' => $reason->value ) : array();
+				$this->log_boundary( 'branch update file-swap failed', 'branch_update_execute', 'swap_failed', $extra );
+			}
+		}
+		$observed_working_copy = DeploymentOutcome::CODE_POLICY_BLOCKED === $code
+			&& FailureReason::TARGET_IS_WORKING_COPY === $reason
+			&& ! $cleanup_failed
+			&& null === $this->displaced_outcome
+			&& DeploymentState::RUNNING === $this->attempt->get_state()
+			&& null === $this->attempt->safe_data()['mutation_started_at'];
 		try {
 			$observed                   = $this->provider_observation;
 			$displaced                  = $this->displaced_outcome;
 			$this->provider_observation = null;
 			$this->displaced_outcome    = null;
-			$outcome                    = null !== $observed && $observed->get_code() === $code ? $observed : DeploymentOutcome::from_code( $code );
-			if ( null !== $displaced && DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $code && $displaced !== $code ) {
-				$failure_reason = null === $failure_reason
-					? new AdmittedFailureReason( FailureReason::CLEANUP_ALSO_FAILED, null, $displaced, true )
-					: $failure_reason->with_cleanup( $displaced );
+			$terminal                   = null !== $observed && $observed->get_code() === $code ? $observed : DeploymentOutcome::from_code( $code );
+			$replaced_outcome           = null !== $displaced && DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $code && $displaced !== $code ? $displaced : null;
+			if ( null !== $replaced_outcome && null === $reason ) {
+				$reason = FailureReason::CLEANUP_ALSO_FAILED;
 			}
-			$this->attempt = $this->attempts->finish( $this->attempt->get_id(), $outcome, working_copy_observation: $working_copy_observation, failure_reason: $failure_reason );
+			$this->attempt = $this->attempts->finish(
+				$this->attempt->get_id(),
+				$terminal,
+				working_copy_observation: $observed_working_copy ? $this->attempt : null,
+				failure_reason: $reason,
+				replaced_outcome: $replaced_outcome
+			);
 		} catch ( DeploymentStorageFailure $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
-			throw new AdmittedBranchDurabilityFailure( previous: $failure );
+			throw BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'The deployment attempt durability is uncertain.', $failure );
 		}
 	}
 
@@ -274,13 +275,12 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		return $this->attempt;
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed -- AdmittedArchiveSource requires the baseline parameter; this host prepares from its already-admitted deployment attempt.
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-		$this->assert_declaration( $deployment );
+	public function acquire_archive(): PreparedArchive {
 		if ( null !== $this->provider_archive ) {
 			throw new RuntimeException( 'The admitted archive source is already consumed.' );
 		}
 
+		$target          = $this->resolved_target();
 		$data            = $this->attempt->safe_data();
 		$request         = $this->attempt->get_request();
 		$reference       = new RepositoryReference( $request->repository, (string) $data['provider_repository_id'], $request->is_private, $request->credential_id );
@@ -296,7 +296,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			$this->providers,
 			ProviderCode::parse( (string) $data['provider'] ),
 			$archive_request,
-			$deployment,
+			$target,
 			$request->maximum_artifact_bytes,
 			$this->attempt->log_context(),
 			$this->stage_provider_failure( ... ),
@@ -306,7 +306,8 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			},
 			function ( string $displaced ): void {
 				$this->displaced_outcome = $displaced;
-			}
+			},
+			'webhook' === $data['source'] ? (string) $data['requested_ref'] : null
 		);
 
 		return $prepared['artifact'];
@@ -323,13 +324,18 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		PackageMutationGuard::assert_filesystem_mutation_allowed();
 	}
 
-	public function target_directory( BranchDeploymentDeclaration $deployment ): string {
-		$this->assert_declaration( $deployment );
-		return rtrim( self::destination_root( $deployment ), '/\\' ) . '/' . $deployment->slug;
+	public function read_target( string $phase ): ?array {
+		return match ( $phase ) {
+			'pre_lock'  => $this->frozen_target( defer_existing: true ),
+			'locked'    => $this->frozen_target( defer_existing: false ),
+			'installed' => $this->installed(),
+			'restored'  => $this->baseline_now(),
+		};
 	}
 
-	public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): ?array {
-		$this->assert_declaration( $deployment );
+	/** @return array{identifier:string,version:string,active:bool}|null */
+	private function frozen_target( bool $defer_existing ): ?array {
+		$target  = $this->resolved_target();
 		$data    = $this->attempt->safe_data();
 		$request = $this->attempt->get_request();
 
@@ -366,14 +372,17 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				return null;
 			}
 
-			if ( null === $deployment->installed_identifier || null === $request->installed_identifier ) {
+			if ( PackageSourceGate::pauses( PackageSource::BRANCH, fresh: true ) ) {
+				$this->stage( DeploymentOutcome::CODE_SOURCE_PAUSED );
+			}
+			if ( null === $target->installed_identifier || null === $request->installed_identifier ) {
 				$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 			}
 			// The admitted identifier is exact; a folder shared by several plugins is not ambiguous.
 			$package = $this->package_from_identifier( (string) $data['package_type'], $request->installed_identifier );
 			$this->assert_package_snapshot( $package, $data, $request );
 			$identifier = (string) $package->get_identifier();
-			if ( ! hash_equals( $deployment->installed_identifier, $identifier ) ) {
+			if ( ! hash_equals( $target->installed_identifier, $identifier ) ) {
 				$this->stage( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED );
 			}
 			$baseline = array( 'identifier' => $identifier ) + $this->package_runtime_state( $package );
@@ -399,12 +408,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		);
 	}
 
-	public function maintenance_active(): bool {
-		return PackageMutationGuard::maintenance_active( $this->maintenance_path );
-	}
-
-	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
-		$this->assert_declaration( $deployment );
+	private function recheck_managed(): void {
 		$data    = $this->attempt->safe_data();
 		$request = $this->attempt->get_request();
 		$connect = $this->connect_identifier();
@@ -426,13 +430,17 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		}
 	}
 
-	public function installed( BranchDeploymentDeclaration $deployment ): array {
-		$this->assert_declaration( $deployment );
-		$known = $deployment->installed_identifier;
+	/** @return array{identifier:string,version:string,active:bool} */
+	private function installed(): array {
+		$target = $this->resolved_target();
+		if ( 'update' === $target->operation ) {
+			$this->recheck_managed();
+		}
+		$known = $target->installed_identifier;
 		// An update reads its exact admitted target, so a sibling in a shared folder is never read; an install looks up by folder.
 		$package    = null === $known
-			? $this->installed_package( $deployment->package_type, $deployment->slug )
-			: $this->installed_package_from_identifier( $deployment->package_type, $known );
+			? $this->installed_package( $target->package_type, $target->slug )
+			: $this->installed_package_from_identifier( $target->package_type, $known );
 		$identifier = (string) $package->get_identifier();
 		// Exact identity, so a case-only folder drift on a case-insensitive filesystem is refused here.
 		if ( '' === $identifier || ( null !== $known && $identifier !== $known ) || ( null !== $this->attempt->get_request()->expected_identifier && $identifier !== $this->attempt->get_request()->expected_identifier ) ) {
@@ -442,15 +450,23 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		return $this->installed_state;
 	}
 
-	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
+	/** @return array{identifier:string,version:string,active:bool}|null */
+	private function baseline_now(): ?array {
+		$target     = $this->resolved_target();
+		$baseline   = $this->baseline_state;
+		$identifier = $baseline['identifier'] ?? $target->installed_identifier;
+		if ( null === $identifier ) {
+			return null;
+		}
 		try {
 			$current  = null === $this->connect_identifier()
-				? $this->package_from_identifier( $deployment->package_type, $baseline['identifier'] )
-				: $this->installed_package_from_identifier( $deployment->package_type, $baseline['identifier'] );
+				? $this->package_from_identifier( $target->package_type, $identifier )
+				: $this->installed_package_from_identifier( $target->package_type, $identifier );
 			$observed = array( 'identifier' => (string) $current->get_identifier() ) + $this->package_runtime_state( $current );
-			if ( $observed['identifier'] !== $baseline['identifier']
-				|| $observed['version'] !== $baseline['version']
-				|| $observed['active'] !== $baseline['active'] ) {
+			if ( null !== $baseline
+				&& ( $observed['identifier'] !== $baseline['identifier']
+					|| $observed['version'] !== $baseline['version']
+					|| $observed['active'] !== $baseline['active'] ) ) {
 				$this->log_boundary(
 					'branch update post-swap baseline changed',
 					'branch_update_baseline_check',
@@ -473,14 +489,15 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		}
 	}
 
-	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
-		$this->assert_declaration( $deployment );
+	public function adopt_managed( string $identifier ): bool {
+		$target    = $this->resolved_target();
 		$connect   = $this->connect_identifier();
 		$installed = null === $connect
-			? $this->installed_package( $deployment->package_type, $deployment->slug )
-			: $this->installed_package_from_identifier( $deployment->package_type, $connect );
+			? $this->installed_package( $target->package_type, $target->slug )
+			: $this->installed_package_from_identifier( $target->package_type, $connect );
 		$request   = $this->attempt->get_request();
-		if ( ( null !== $connect && $installed->get_identifier() !== $connect )
+		if ( ! hash_equals( $identifier, (string) $installed->get_identifier() )
+			|| ( null !== $connect && $installed->get_identifier() !== $connect )
 			|| ( null !== $request->expected_identifier && $installed->get_identifier() !== $request->expected_identifier ) ) {
 			return false;
 		}
@@ -505,63 +522,12 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			&& $this->existing_management_matches_installed_target( $installed );
 	}
 
-	public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {
-		$this->assert_declaration( $deployment );
-		if ( ! $artifact instanceof PreparedArchive ) {
-			throw new RuntimeException( 'The admitted branch artifact is not a prepared package archive.' );
-		}
-		$artifact->assert_unchanged();
-	}
-
-	public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
-		$this->assert_declaration( $deployment );
-		if ( ! $artifact instanceof PreparedArchive ) {
-			throw new RuntimeException( 'The admitted branch artifact is not a prepared package archive.' );
-		}
-		$baseline_identifier = null;
-		if ( 'install' !== $deployment->operation ) {
-			if ( null === $baseline ) {
-				throw new RuntimeException( 'The managed package baseline is unavailable.' );
-			}
-			$baseline_identifier = $baseline['identifier'];
-		}
-
-		$this->log_boundary( 'branch update file-swap handoff', 'branch_update_execute', 'handoff' );
-		try {
-			if ( null === $baseline_identifier ) {
-				$result = 'plugin' === $deployment->package_type
-					? $this->executor->install_plugin( $artifact, $deployment->slug, $deployment->subdirectory )
-					: $this->executor->install_theme( $artifact, $deployment->slug, $deployment->subdirectory );
-			} else {
-				$result = 'plugin' === $deployment->package_type
-					? $this->executor->update_plugin( $artifact, $deployment->slug, $deployment->subdirectory, $baseline_identifier )
-					: $this->executor->update_theme( $artifact, $deployment->slug, $deployment->subdirectory, $baseline_identifier );
-			}
-		} catch ( Throwable $failure ) {
-			$this->log_boundary_exception( 'branch update file-swap threw', $failure, 'branch_update_execute', 'swap_threw' );
-			throw $failure;
-		}
-
-		if ( $result->is_successful() ) {
-			$this->log_boundary( 'branch update file-swap completed', 'branch_update_execute', 'swap_succeeded' );
-			return $result;
-		}
-
-		$extra  = array( 'branch_reason' => FailureReason::for_core( $result->get_failure() )->value );
-		$detail = BoosterLogger::screened_branch_detail( $result->get_detail() );
-		if ( null !== $detail ) {
-			$extra['branch_detail'] = $detail;
-		}
-		$this->log_boundary( 'branch update file-swap failed', 'branch_update_execute', 'swap_failed', $extra );
-
-		return $result;
-	}
-
 	/**
-	 * Run under Core's updater lock, translating storage errors to `AdmittedBranchRunner`'s closed `LOCK_STORAGE`
-	 * failure and deferring release until `shutdown` when WordPress leaves a temp-backup restore pending.
+	 * Run under Core's updater lock, translating storage errors to BranchFailure(LOCK_STORAGE, ambiguous: true),
+	 * honoring WordPressUpdaterLock::retain_lock() after failed temp-backup restoration, and deferring release
+	 * until shutdown when WordPress leaves a temp-backup restore pending (#1839, #2243).
 	 */
-	public function run( callable $operation ): mixed {
+	public function with_lock( callable $operation ): mixed {
 		try {
 			// The owner record names this attempt, so only its own Activity page offers to release a lock it left (#1333).
 			$token = $this->updater_lock->acquire( WordPressUpdaterLock::attempt_operation( $this->attempt->get_id() ) );
@@ -574,7 +540,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 				array( 'branch_reason' => FailureReason::LOCK_STORAGE->value )
 			);
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
-			throw new BranchDeploymentLockStorageFailure( 'The WordPress updater lock storage is uncertain.', 0, $failure );
+			throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'The WordPress updater lock storage is uncertain.', $failure );
 		} catch ( Throwable $failure ) {
 			$this->log_boundary_exception(
 				'branch update lock acquisition refused',
@@ -585,17 +551,28 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			);
 			throw $failure;
 		}
+		WordPressUpdaterLock::clear_retained_lock();
 		$this->log_boundary( 'branch update lock acquired', 'branch_update_lock_acquire', 'lock_acquired' );
 
-		$pending_temp_backup_restore = false;
-		$observe_install_result      = null;
+		$data                   = $this->attempt->safe_data();
+		$request                = $this->attempt->get_request();
+		$default_backup_dir     = self::temp_backup_path(
+			array(
+				'dir'  => 'plugin' === $data['package_type'] ? 'plugins' : 'themes',
+				'slug' => $request->package_slug,
+			)
+		);
+		$target_directory       = self::target_path_or_null( (string) $data['package_type'], $request->package_slug, $request->installed_identifier );
+		$target_existed_before  = null !== $target_directory && is_dir( $target_directory );
+		$pending_temp_backup    = null;
+		$observe_install_result = null;
 		if ( function_exists( 'add_filter' ) && function_exists( 'remove_filter' ) ) {
 			$upgrader_log_context   = $this->boundary_log_context( 'branch_update_upgrader' );
-			$observe_install_result = static function ( mixed $result, mixed $hook_extra = array() ) use ( &$pending_temp_backup_restore, $upgrader_log_context ): mixed {
+			$observe_install_result = static function ( mixed $result, mixed $hook_extra = array() ) use ( &$pending_temp_backup, $upgrader_log_context ): mixed {
 				if ( $result instanceof \WP_Error ) {
-					$has_temp_backup = is_array( $hook_extra ) && ! empty( $hook_extra['temp_backup'] );
+					$has_temp_backup = is_array( $hook_extra ) && is_array( $hook_extra['temp_backup'] ?? null ) && array() !== $hook_extra['temp_backup'];
 					if ( $has_temp_backup ) {
-						$pending_temp_backup_restore = true;
+						$pending_temp_backup = $hook_extra['temp_backup'];
 					}
 					$error_context = array(
 						'outcome_code' => $has_temp_backup ? 'upgrader_failed_restore_pending' : 'upgrader_failed',
@@ -612,23 +589,52 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 			\add_filter( 'upgrader_install_package_result', $observe_install_result, PHP_INT_MAX, 2 );
 		}
 
+		$fatal_shutdown_armed   = true;
+		$fatal_shutdown_release = null;
+		if ( function_exists( 'add_action' ) ) {
+			$lock                   = $this->updater_lock;
+			$fatal_log_context      = $this->boundary_log_context( 'branch_update_lock_release' );
+			$fatal_shutdown_release = static function () use ( $lock, $token, $fatal_log_context, &$fatal_shutdown_armed, &$pending_temp_backup, $default_backup_dir, $target_directory, $target_existed_before ): void {
+				if ( ! $fatal_shutdown_armed ) {
+					return;
+				}
+				$fatal_shutdown_armed = false;
+				$backup_dir           = is_array( $pending_temp_backup ) ? self::temp_backup_path( $pending_temp_backup ) : $default_backup_dir;
+				self::finalize_shutdown_lock( $lock, $token, $backup_dir, $target_directory, $target_existed_before, $fatal_log_context, 'branch update lock retained after failed backup restore', log_release: false );
+			};
+			\add_action( 'shutdown', $fatal_shutdown_release, PHP_INT_MAX, 0 );
+		}
+
 		$this->mutation_lock_token = $token;
 		try {
 			$outcome = $operation();
 			// Connect adopts the replaced package before the lock is released; files without a record are never called connected.
-			if ( null !== $this->connect_identifier() && DeploymentOutcome::CODE_DEPLOYED === $outcome && ! $this->adopt_connected() ) {
-				return DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN;
+			if ( null !== $this->connect_identifier() && Outcome::DEPLOYED === $outcome && ! $this->adopt_connected() ) {
+				// @phpstan-ignore return.type (Connect runs via the update path, so adoption failure before lock release overrides Outcome::DEPLOYED to Outcome::PERSISTENCE_UNCERTAIN.)
+				return Outcome::PERSISTENCE_UNCERTAIN;
 			}
 			return $outcome;
 		} finally {
 			$this->mutation_lock_token = null;
+			$fatal_shutdown_armed      = false;
+			if ( null !== $fatal_shutdown_release && function_exists( 'remove_action' ) ) {
+				\remove_action( 'shutdown', $fatal_shutdown_release, PHP_INT_MAX );
+			}
 			if ( null !== $observe_install_result ) {
 				\remove_filter( 'upgrader_install_package_result', $observe_install_result, PHP_INT_MAX );
 			}
-			if ( $pending_temp_backup_restore
+			$retained = WordPressUpdaterLock::take_retained_lock();
+			if ( $retained ) {
+				$this->log_boundary(
+					'branch update lock retained after failed backup restore',
+					'branch_update_lock_release',
+					'lock_retained',
+					array( 'branch_reason' => FailureReason::CORE_WORDPRESS_UNCERTAIN->value )
+				);
+			} elseif ( null !== $pending_temp_backup
 				&& function_exists( 'add_action' )
 				&& ( ! function_exists( 'doing_action' ) || ! \doing_action( 'shutdown' ) ) ) {
-				$this->defer_lock_release_until_shutdown( $token );
+				$this->defer_lock_release_until_shutdown( $token, $target_directory, $target_existed_before, $pending_temp_backup );
 			} else {
 				try {
 					$released = $this->updater_lock->release( $token );
@@ -641,7 +647,7 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 						array( 'branch_reason' => FailureReason::LOCK_STORAGE->value )
 					);
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
-					throw new BranchDeploymentLockStorageFailure( 'The WordPress updater lock storage is uncertain.', 0, $failure );
+					throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'The WordPress updater lock storage is uncertain.', $failure );
 				}
 				if ( ! $released ) {
 					$this->log_boundary(
@@ -650,39 +656,87 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 						'lock_release_failed',
 						array( 'branch_reason' => FailureReason::LOCK_RELEASE->value )
 					);
-					throw new BranchDeploymentLockReleaseFailure( 'The WordPress updater lock could not be released.' );
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text preserves durable failure mapping; it is not output.
+					throw BranchFailure::ambiguous( FailureReason::LOCK_RELEASE, 'The WordPress updater lock could not be released.' );
 				}
 				$this->log_boundary(
 					'branch update lock released',
 					'branch_update_lock_release',
-					$pending_temp_backup_restore ? 'lock_released_in_shutdown' : 'lock_released'
+					null !== $pending_temp_backup ? 'lock_released_in_shutdown' : 'lock_released'
 				);
 			}
 		}
 	}
 
-	private function defer_lock_release_until_shutdown( #[\SensitiveParameter] string $token ): void {
+	/** @param array<string, mixed> $temp_backup */
+	private function defer_lock_release_until_shutdown(
+		#[\SensitiveParameter] string $token,
+		?string $target_directory,
+		bool $target_existed_before,
+		array $temp_backup
+	): void {
 		$lock        = $this->updater_lock;
 		$log_context = $this->boundary_log_context( 'branch_update_lock_release' );
+		$backup_dir  = self::temp_backup_path( $temp_backup );
 		BoosterLogger::log(
 			'branch update lock release deferred for backup restore',
 			array( 'outcome_code' => 'shutdown_restore_deferred' ) + $log_context
 		);
 		$released = false;
-		$release  = static function () use ( $lock, $token, $log_context, &$released ): void {
+		$release  = static function () use ( $lock, $token, $log_context, $target_directory, $target_existed_before, $backup_dir, &$released ): void {
 			if ( $released ) {
 				return;
 			}
 			$released = true;
+			self::finalize_shutdown_lock( $lock, $token, $backup_dir, $target_directory, $target_existed_before, $log_context, 'branch update deferred lock retained after failed backup restore', log_release: true );
+		};
+		// Mirror ManagedReleaseTargetRegistrar: release after restore_temp_backup (10) and delete_temp_backup (100),
+		// and before PHP_INT_MAX listeners so a listener exception cannot skip lock release.
+		\add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
+	}
+
+	/** @param array<string, int|string|null> $log_context */
+	private static function finalize_shutdown_lock(
+		WordPressUpdaterLock $lock,
+		#[\SensitiveParameter] string $token,
+		?string $backup_dir,
+		?string $target_directory,
+		bool $target_existed_before,
+		array $log_context,
+		string $retained_message,
+		bool $log_release
+	): void {
+		if ( null !== $backup_dir ) {
+			clearstatcache( true, $backup_dir );
+		}
+		$backup_remaining = null !== $backup_dir && ( is_dir( $backup_dir ) || is_link( $backup_dir ) );
+		$target_missing   = $target_existed_before && null !== $target_directory && ! WordPressUpgraderSupport::restored_directory_exists( $target_directory );
+		if ( WordPressUpdaterLock::take_retained_lock() || $backup_remaining || $target_missing ) {
 			try {
-				if ( ! $lock->release( $token ) ) {
-					throw new RuntimeException( 'The WordPress updater lock could not be released.' );
-				}
+				BoosterLogger::log(
+					$retained_message,
+					array(
+						'outcome_code'  => 'lock_retained',
+						'branch_reason' => FailureReason::CORE_WORDPRESS_UNCERTAIN->value,
+					) + $log_context
+				);
+			} catch ( Throwable ) {
+				return;
+			}
+			return;
+		}
+		try {
+			if ( ! $lock->release( $token ) ) {
+				throw new RuntimeException( 'The WordPress updater lock could not be released.' );
+			}
+			if ( $log_release ) {
 				BoosterLogger::log(
 					'branch update deferred lock released',
 					array( 'outcome_code' => 'lock_released' ) + $log_context
 				);
-			} catch ( Throwable $failure ) {
+			}
+		} catch ( Throwable $failure ) {
+			if ( $log_release ) {
 				BoosterLogger::log_exception(
 					'branch update deferred lock release failed',
 					$failure,
@@ -692,16 +746,36 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 					) + $log_context
 				);
 			}
-		};
-		// Mirror ManagedReleaseTargetRegistrar: release after restore_temp_backup (10) and delete_temp_backup (100),
-		// and before PHP_INT_MAX listeners so a listener exception cannot skip lock release.
-		\add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
+		}
+	}
+
+	/** @param array<string, mixed> $temp_backup */
+	private static function temp_backup_path( array $temp_backup ): ?string {
+		$root = defined( 'WP_CONTENT_DIR' ) ? constant( 'WP_CONTENT_DIR' ) : null;
+		$dir  = $temp_backup['dir'] ?? null;
+		$slug = $temp_backup['slug'] ?? null;
+		if ( ! is_string( $root ) || '' === trim( $root )
+			|| ! is_string( $dir ) || 1 !== preg_match( '/\A(?!\.\.?\z)[^\/\\\\\x00]+\z/', $dir )
+			|| ! is_string( $slug ) || 1 !== preg_match( '/\A(?!\.\.?\z)[^\/\\\\\x00]+\z/', $slug ) ) {
+			return null;
+		}
+
+		return rtrim( $root, '/\\' ) . '/upgrade-temp-backup/' . $dir . '/' . $slug;
+	}
+
+	private static function target_path_or_null( string $package_type, string $slug, ?string $installed_identifier ): ?string {
+		if ( 'plugin' === $package_type ) {
+			return defined( 'WP_PLUGIN_DIR' ) ? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . $slug : null;
+		}
+
+		return function_exists( 'get_theme_root' ) ? rtrim( (string) get_theme_root( $installed_identifier ?? $slug ), '/\\' ) . '/' . $slug : null;
 	}
 
 	private function adopt_connected(): bool {
-		$extra = array( 'branch_reason' => FailureReason::ADOPT_FAILED->value );
+		$extra   = array( 'branch_reason' => FailureReason::ADOPT_FAILED->value );
+		$connect = $this->connect_identifier();
 		try {
-			$adopted = $this->adopt( $this->declaration() );
+			$adopted = null !== $connect && $this->adopt_managed( $connect );
 			if ( ! $adopted ) {
 				$this->log_boundary( 'connected package adoption refused', 'connect_adopt', DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN, $extra );
 			}
@@ -774,22 +848,19 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		return array( 'identifier' => $identifier ) + $this->package_runtime_state( $package );
 	}
 
-	private function assert_declaration( BranchDeploymentDeclaration $deployment ): void {
-		$expected = $this->declaration();
-		if ( (array) $expected !== (array) $deployment ) {
-			throw new RuntimeException( 'The admitted deployment declaration changed.' );
-		}
+	private function resolved_target(): BranchTarget {
+		return $this->target ?? $this->target();
 	}
 
-	private static function destination_root( BranchDeploymentDeclaration $deployment ): string {
-		if ( 'plugin' === $deployment->package_type ) {
+	private static function destination_root( BranchTarget $target ): string {
+		if ( 'plugin' === $target->package_type ) {
 			if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 				BranchArchiveTransfer::stage_outcome( DeploymentOutcome::CODE_DEPLOYMENT_DIRECTORY_UNWRITABLE );
 			}
 			return WP_PLUGIN_DIR;
 		}
 		// A theme in a secondary registered directory lives under its own root.
-		return (string) get_theme_root( $deployment->installed_identifier ?? $deployment->slug );
+		return (string) get_theme_root( $target->installed_identifier ?? $target->slug );
 	}
 
 	private static function canonical_writable_directory( string $path ): ?string {
@@ -914,13 +985,13 @@ final class AdmittedBranchHostAdapter implements AdmittedAttemptReasonJournal, A
 		$this->provider_observation = null;
 		$this->displaced_outcome    = null;
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.
-		throw new AdmittedBranchStageFailure( $code );
+		throw BranchFailure::host_outcome( $code );
 	}
 
 	private function stage_provider_failure( Throwable $failure ): never {
 		$this->provider_observation = DeploymentOutcome::from_provider_failure( $failure );
 		$this->displaced_outcome    = null;
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Only the closed outcome is transported to the runner.
-		throw new AdmittedBranchStageFailure( $this->provider_observation->get_code() );
+		throw BranchFailure::host_outcome( $this->provider_observation->get_code() );
 	}
 }

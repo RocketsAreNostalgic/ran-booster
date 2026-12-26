@@ -53,7 +53,7 @@ $ran_booster_gh_from = static function ( string $plugin ) use ( $ran_booster_reg
 	$metadata = $provider->get_metadata();
 	$file     = ( new ReflectionClass( $provider ) )->getFileName();
 	$ran_booster_assert( 'gh' === $metadata->code->value && 'https://github.com/' === $metadata->repository_url_base, 'gh carries GitHub metadata' );
-	$ran_booster_assert( is_string( $file ) && str_starts_with( $file, WP_PLUGIN_DIR . '/' . $plugin . '/vendor/ran/booster-github-provider/src/' ), 'gh loads from ' . $plugin );
+	$ran_booster_assert( is_string( $file ) && str_starts_with( $file, WP_PLUGIN_DIR . '/' . $plugin . '/vendor/rocketsarenostalgic/booster-github/src/' ), 'gh loads from ' . $plugin );
 };
 
 // Render the supplier notice through Core's container on the Plugins screen.

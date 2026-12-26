@@ -58,7 +58,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
@@ -84,7 +84,7 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 		$this->repository_rows                                   = array();
 		$GLOBALS['ran_booster_runtime_actions']                  = array();
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
@@ -481,6 +481,8 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 					'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
 					'retry_after'    => null,
 					'cleanup_status' => 'complete',
+					'rejections'     => null,
+					'fault'          => null,
 				);
 			},
 			acquire_override: static function (
@@ -510,6 +512,8 @@ final class TwoPartReleaseVersionComparisonTest extends TestCase {
 					),
 					'retry_after'    => null,
 					'cleanup_status' => 'retained',
+					'rejections'     => null,
+					'fault'          => null,
 				);
 			}
 		) )->bridge();
@@ -844,6 +848,11 @@ final class TwoPartPackageExecutor extends WordPressCorePackageExecutor {
 		private TwoPartPluginRepository $plugins,
 		private ?string $updated_version = null
 	) {
+		parent::__construct();
+	}
+
+	public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+		unset( $target, $artifact );
 	}
 
 	public function install_plugin(

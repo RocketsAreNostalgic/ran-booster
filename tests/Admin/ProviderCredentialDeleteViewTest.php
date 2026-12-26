@@ -2,6 +2,8 @@
 /**
  * Focused view tests for connected-package name disambiguation in credential
  * confirmation lists (enhanced modal template and native no-JS confirmation).
+ *
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -11,6 +13,7 @@ namespace RAN\Tests\Admin;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -26,6 +29,7 @@ use RAN\Storage\CredentialUsageReader;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Contracts for enhanced modal template and native confirm connected-package disambiguation. */
 final class ProviderCredentialDeleteViewTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
@@ -34,273 +38,141 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 		unset( $GLOBALS['ran_booster_test_capabilities'] );
 	}
 
-	public function test_matching_plugin_and_theme_display_names_are_disambiguated_in_both_enhanced_and_native_confirmations(): void {
-		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'demo-plugin/demo-plugin.php',
-				'display_name' => 'Demo Package',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=demo-plugin%2Fdemo-plugin.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'demo-theme',
-				'display_name' => 'Demo Package',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=demo-theme',
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'other/other.php',
-				'display_name' => 'Unique Plugin',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=other%2Fother.php',
-			),
-		);
-
-		$expected = array(
-			array(
-				'tag'  => 'a',
-				'text' => 'Demo Package (Plugin: demo-plugin/demo-plugin.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=demo-plugin%2Fdemo-plugin.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Demo Package (Theme: demo-theme)',
-				'href' => 'admin.php?page=ran-booster-themes&package=demo-theme',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Unique Plugin',
-				'href' => 'admin.php?page=ran-booster-plugins&package=other%2Fother.php',
-			),
-		);
-
-		$enhanced_list_html = $this->render_enhanced_usage_list( $packages );
-		$native_html        = $this->render_native_confirm( $packages );
-
-		self::assertSame( $expected, $this->extract_package_items( $enhanced_list_html ) );
-		self::assertSame( $expected, $this->extract_package_items( $native_html ) );
-		self::assertStringNotContainsString( 'Plugin: other/other.php', $enhanced_list_html );
-		self::assertStringNotContainsString( 'Plugin: other/other.php', $native_html );
-	}
-
-	public function test_case_and_whitespace_equivalent_and_same_type_duplicate_names_are_disambiguated(): void {
-		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'acme-one/acme.php',
-				'display_name' => '  Acme   Suite  ',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme-one%2Facme.php',
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'acme-two/acme.php',
-				'display_name' => 'acme suite',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme-two%2Facme.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'cafe-theme',
-				'display_name' => 'Café',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=cafe-theme',
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'cafe/cafe.php',
-				'display_name' => 'CAFÉ',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=cafe%2Fcafe.php',
-			),
-		);
-
-		$expected = array(
-			array(
-				'tag'  => 'a',
-				'text' => 'Acme   Suite (Plugin: acme-one/acme.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=acme-one%2Facme.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'acme suite (Plugin: acme-two/acme.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=acme-two%2Facme.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Café (Theme: cafe-theme)',
-				'href' => 'admin.php?page=ran-booster-themes&package=cafe-theme',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'CAFÉ (Plugin: cafe/cafe.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=cafe%2Fcafe.php',
-			),
-		);
-
-		self::assertSame( $expected, $this->extract_package_items( $this->render_enhanced_usage_list( $packages ) ) );
-		self::assertSame( $expected, $this->extract_package_items( $this->render_native_confirm( $packages ) ) );
-	}
-
-	public function test_unavailable_and_not_installed_colliding_items_preserve_disambiguation_and_status(): void {
-		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'shared/shared.php',
-				'display_name' => 'Shared Name',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=shared%2Fshared.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'shared-theme',
-				'display_name' => 'Shared Name',
-				'installed'    => false,
-				'edit_url'     => null,
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'shared-locked/locked.php',
-				'display_name' => 'Shared Name',
-				'installed'    => true,
-				'edit_url'     => null,
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'alpha/alpha.php',
-				'display_name' => 'missing-theme',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
-			),
-			array(
-				'type'       => 'theme',
-				'identifier' => 'missing-theme',
-				'installed'  => false,
-				'edit_url'   => null,
-			),
-		);
-
-		$expected = array(
-			array(
-				'tag'  => 'a',
-				'text' => 'Shared Name (Plugin: shared/shared.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=shared%2Fshared.php',
-			),
-			array(
-				'tag'  => 'span',
-				'text' => 'Shared Name (Theme: shared-theme) (not installed)',
-				'href' => null,
-			),
-			array(
-				'tag'  => 'span',
-				'text' => 'Shared Name (Plugin: shared-locked/locked.php)',
-				'href' => null,
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'missing-theme (Plugin: alpha/alpha.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
-			),
-			array(
-				'tag'  => 'span',
-				'text' => 'missing-theme (Theme: missing-theme) (not installed)',
-				'href' => null,
-			),
-		);
-
-		self::assertSame( $expected, $this->extract_package_items( $this->render_enhanced_usage_list( $packages ) ) );
-		self::assertSame( $expected, $this->extract_package_items( $this->render_native_confirm( $packages ) ) );
-	}
-
-	public function test_distinct_package_names_remain_clean_without_type_or_identifier_suffix(): void {
-		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'alpha/alpha.php',
-				'display_name' => 'Alpha Plugin',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'beta-theme',
-				'display_name' => 'Beta Theme',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=beta-theme',
-			),
-			array(
-				'type'       => 'theme',
-				'identifier' => 'gamma-theme',
-				'installed'  => false,
-				'edit_url'   => null,
-			),
-		);
-
-		$expected = array(
-			array(
-				'tag'  => 'a',
-				'text' => 'Alpha Plugin',
-				'href' => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Beta Theme',
-				'href' => 'admin.php?page=ran-booster-themes&package=beta-theme',
-			),
-			array(
-				'tag'  => 'span',
-				'text' => 'gamma-theme (not installed)',
-				'href' => null,
-			),
-		);
-
-		self::assertSame( $expected, $this->extract_package_items( $this->render_enhanced_usage_list( $packages ) ) );
-		self::assertSame( $expected, $this->extract_package_items( $this->render_native_confirm( $packages ) ) );
-	}
-
-	public function test_html_special_characters_in_colliding_names_and_identifiers_are_escaped_once(): void {
-		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'acme&co/pro.php',
-				'display_name' => 'Acme & <Pro>',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme%26co%2Fpro.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'acme&co-theme',
-				'display_name' => 'Acme & <Pro>',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=acme%26co-theme',
-			),
-		);
-
-		$enhanced_list_html = $this->render_enhanced_usage_list( $packages );
-		$native_html        = $this->render_native_confirm( $packages );
+	/**
+	 * @param list<array<string, mixed>>                                $packages
+	 * @param list<array{tag: string, text: string, href: ?string}>     $expected
+	 * @param array<string, string>|null                                $localized_labels
+	 * @param list<string>                                              $forbidden
+	 */
+	#[DataProvider( 'disambiguation_cases' )]
+	public function test_disambiguates_connected_packages_in_both_enhanced_and_native_confirmations(
+		array $packages,
+		array $expected,
+		?array $localized_labels = null,
+		array $forbidden = array()
+	): void {
+		$enhanced_list_html = $this->render_enhanced_usage_list( $packages, $localized_labels );
+		$native_html        = self::render_native_confirm( $packages, $localized_labels );
 
 		foreach ( array( $enhanced_list_html, $native_html ) as $html ) {
-			self::assertStringNotContainsString( '<Pro>', $html );
-			self::assertStringNotContainsString( '&amp;amp;', $html );
-			self::assertSame(
-				array(
-					array(
-						'tag'  => 'a',
-						'text' => 'Acme & <Pro> (Plugin: acme&co/pro.php)',
-						'href' => 'admin.php?page=ran-booster-plugins&package=acme%26co%2Fpro.php',
-					),
-					array(
-						'tag'  => 'a',
-						'text' => 'Acme & <Pro> (Theme: acme&co-theme)',
-						'href' => 'admin.php?page=ran-booster-themes&package=acme%26co-theme',
-					),
-				),
-				$this->extract_package_items( $html )
-			);
+			self::assertSame( $expected, $this->extract_package_items( $html ) );
+			foreach ( $forbidden as $disallowed ) {
+				self::assertStringNotContainsString( $disallowed, $html );
+			}
 		}
+	}
+
+	/**
+	 * @return iterable<string, array{
+	 *     0: list<array<string, mixed>>,
+	 *     1: list<array{tag: string, text: string, href: ?string}>,
+	 *     2?: ?array<string, string>,
+	 *     3?: list<string>
+	 * }>
+	 */
+	public static function disambiguation_cases(): iterable {
+		yield 'matching plugin and theme display names' => array(
+			array(
+				self::pkg( 'plugin', 'demo-plugin/demo-plugin.php', 'Demo Package' ),
+				self::pkg( 'theme', 'demo-theme', 'Demo Package' ),
+				self::pkg( 'plugin', 'other/other.php', 'Unique Plugin' ),
+			),
+			array(
+				self::item( 'Demo Package (Plugin: demo-plugin/demo-plugin.php)', 'plugin', 'demo-plugin/demo-plugin.php' ),
+				self::item( 'Demo Package (Theme: demo-theme)', 'theme', 'demo-theme' ),
+				self::item( 'Unique Plugin', 'plugin', 'other/other.php' ),
+			),
+			null,
+			array( 'Plugin: other/other.php' ),
+		);
+
+		yield 'case, whitespace, and accented duplicates' => array(
+			array(
+				self::pkg( 'plugin', 'acme-one/acme.php', '  Acme   Suite  ' ),
+				self::pkg( 'plugin', 'acme-two/acme.php', 'acme suite' ),
+				self::pkg( 'theme', 'cafe-theme', 'Café' ),
+				self::pkg( 'plugin', 'cafe/cafe.php', 'CAFÉ' ),
+			),
+			array(
+				self::item( 'Acme   Suite (Plugin: acme-one/acme.php)', 'plugin', 'acme-one/acme.php' ),
+				self::item( 'acme suite (Plugin: acme-two/acme.php)', 'plugin', 'acme-two/acme.php' ),
+				self::item( 'Café (Theme: cafe-theme)', 'theme', 'cafe-theme' ),
+				self::item( 'CAFÉ (Plugin: cafe/cafe.php)', 'plugin', 'cafe/cafe.php' ),
+			),
+		);
+
+		yield 'unavailable, not-installed, and missing display_name collisions' => array(
+			array(
+				self::pkg( 'plugin', 'shared/shared.php', 'Shared Name' ),
+				self::pkg( 'theme', 'shared-theme', 'Shared Name', false, null ),
+				self::pkg( 'plugin', 'shared-locked/locked.php', 'Shared Name', true, null ),
+				self::pkg( 'plugin', 'alpha/alpha.php', 'missing-theme' ),
+				self::pkg( 'theme', 'missing-theme', null, false, null ),
+			),
+			array(
+				self::item( 'Shared Name (Plugin: shared/shared.php)', 'plugin', 'shared/shared.php' ),
+				self::span_item( 'Shared Name (Theme: shared-theme) (not installed)' ),
+				self::span_item( 'Shared Name (Plugin: shared-locked/locked.php)' ),
+				self::item( 'missing-theme (Plugin: alpha/alpha.php)', 'plugin', 'alpha/alpha.php' ),
+				self::span_item( 'missing-theme (Theme: missing-theme) (not installed)' ),
+			),
+		);
+
+		yield 'distinct package names stay clean without suffix' => array(
+			array(
+				self::pkg( 'plugin', 'alpha/alpha.php', 'Alpha Plugin' ),
+				self::pkg( 'theme', 'beta-theme', 'Beta Theme' ),
+				self::pkg( 'theme', 'gamma-theme', null, false, null ),
+			),
+			array(
+				self::item( 'Alpha Plugin', 'plugin', 'alpha/alpha.php' ),
+				self::item( 'Beta Theme', 'theme', 'beta-theme' ),
+				self::span_item( 'gamma-theme (not installed)' ),
+			),
+		);
+
+		yield 'html special characters are escaped once' => array(
+			array(
+				self::pkg( 'plugin', 'acme&co/pro.php', 'Acme & <Pro>' ),
+				self::pkg( 'theme', 'acme&co-theme', 'Acme & <Pro>' ),
+			),
+			array(
+				self::item( 'Acme & <Pro> (Plugin: acme&co/pro.php)', 'plugin', 'acme&co/pro.php' ),
+				self::item( 'Acme & <Pro> (Theme: acme&co-theme)', 'theme', 'acme&co-theme' ),
+			),
+			null,
+			array( '<Pro>', '&amp;amp;' ),
+		);
+
+		yield 'localized package type labels are used when disambiguating' => array(
+			array(
+				self::pkg( 'plugin', 'demo/demo.php', 'Demo' ),
+				self::pkg( 'theme', 'demo-theme', 'Demo' ),
+			),
+			array(
+				self::item( 'Demo (Extension: demo/demo.php)', 'plugin', 'demo/demo.php' ),
+				self::item( 'Demo (Thème: demo-theme)', 'theme', 'demo-theme' ),
+			),
+			array(
+				'plugin' => 'Extension',
+				'theme'  => 'Thème',
+			),
+		);
+
+		yield 'unicode whitespace-padded names are trimmed and disambiguated' => array(
+			array(
+				self::pkg( 'plugin', 'nbsp-plugin/nbsp.php', "\u{00A0}Demo Package\u{2003}" ),
+				self::pkg( 'theme', 'nbsp-theme', 'Demo Package' ),
+				self::pkg( 'plugin', 'alpha/alpha.php', 'blank-theme' ),
+				self::pkg( 'theme', 'blank-theme', "\u{00A0}\u{2003}", false, null ),
+			),
+			array(
+				self::item( 'Demo Package (Plugin: nbsp-plugin/nbsp.php)', 'plugin', 'nbsp-plugin/nbsp.php' ),
+				self::item( 'Demo Package (Theme: nbsp-theme)', 'theme', 'nbsp-theme' ),
+				self::item( 'blank-theme (Plugin: alpha/alpha.php)', 'plugin', 'alpha/alpha.php' ),
+				self::span_item( 'blank-theme (Theme: blank-theme) (not installed)' ),
+			),
+		);
 	}
 
 	#[RunInSeparateProcess]
@@ -312,192 +184,31 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 		);
 
 		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'demo-plugin/demo-plugin.php',
-				'display_name' => 'Demo Package',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=demo-plugin%2Fdemo-plugin.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'demo-theme',
-				'display_name' => 'Demo Package',
-				'installed'    => false,
-				'edit_url'     => null,
-			),
+			self::pkg( 'plugin', 'demo-plugin/demo-plugin.php', 'Demo Package' ),
+			self::pkg( 'theme', 'demo-theme', 'Demo Package', false, null ),
 		);
 
-		$html = $this->render_provider_credentials_view( $packages );
+		$html = self::render_provider_credentials_view( $packages );
 
 		self::assertStringContainsString( 'data-ran-booster-confirm-action="delete-credential"', $html );
 		self::assertSame(
 			array(
-				array(
-					'tag'  => 'a',
-					'text' => 'Demo Package (Plugin: demo-plugin/demo-plugin.php)',
-					'href' => 'admin.php?page=ran-booster-plugins&package=demo-plugin%2Fdemo-plugin.php',
-				),
-				array(
-					'tag'  => 'span',
-					'text' => 'Demo Package (Theme: demo-theme) (not installed)',
-					'href' => null,
-				),
+				self::item( 'Demo Package (Plugin: demo-plugin/demo-plugin.php)', 'plugin', 'demo-plugin/demo-plugin.php' ),
+				self::span_item( 'Demo Package (Theme: demo-theme) (not installed)' ),
 			),
 			$this->extract_package_items( $html )
 		);
 	}
 
-	public function test_localized_package_type_labels_are_used_when_disambiguating(): void {
-		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'demo/demo.php',
-				'display_name' => 'Demo',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=demo%2Fdemo.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'demo-theme',
-				'display_name' => 'Demo',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=demo-theme',
-			),
-		);
-
-		$localized_labels = array(
-			'plugin' => 'Extension',
-			'theme'  => 'Thème',
-		);
-
-		$expected = array(
-			array(
-				'tag'  => 'a',
-				'text' => 'Demo (Extension: demo/demo.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=demo%2Fdemo.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Demo (Thème: demo-theme)',
-				'href' => 'admin.php?page=ran-booster-themes&package=demo-theme',
-			),
-		);
-
-		self::assertSame( $expected, $this->extract_package_items( $this->render_enhanced_usage_list( $packages, $localized_labels ) ) );
-		self::assertSame( $expected, $this->extract_package_items( $this->render_native_confirm( $packages, $localized_labels ) ) );
-	}
-
-	public function test_unicode_whitespace_padded_names_are_trimmed_and_disambiguated(): void {
-		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'nbsp-plugin/nbsp.php',
-				'display_name' => "\u{00A0}Demo Package\u{2003}",
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'nbsp-theme',
-				'display_name' => 'Demo Package',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'alpha/alpha.php',
-				'display_name' => 'blank-theme',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'blank-theme',
-				'display_name' => "\u{00A0}\u{2003}",
-				'installed'    => false,
-				'edit_url'     => null,
-			),
-		);
-
-		$expected = array(
-			array(
-				'tag'  => 'a',
-				'text' => 'Demo Package (Plugin: nbsp-plugin/nbsp.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Demo Package (Theme: nbsp-theme)',
-				'href' => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'blank-theme (Plugin: alpha/alpha.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=alpha%2Falpha.php',
-			),
-			array(
-				'tag'  => 'span',
-				'text' => 'blank-theme (Theme: blank-theme) (not installed)',
-				'href' => null,
-			),
-		);
-
-		self::assertSame( $expected, $this->extract_package_items( $this->render_enhanced_usage_list( $packages ) ) );
-		self::assertSame( $expected, $this->extract_package_items( $this->render_native_confirm( $packages ) ) );
-	}
-
 	public function test_entity_equivalent_and_composed_decomposed_names_are_disambiguated_under_wordpress_esc_html(): void {
 		$packages = array(
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'acme-plugin/acme.php',
-				'display_name' => 'Acme & Co',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=acme-plugin%2Facme.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'acme-theme',
-				'display_name' => 'Acme &amp; Co',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=acme-theme',
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'cafe-plugin/cafe.php',
-				'display_name' => "Caf\u{00E9}",
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=cafe-plugin%2Fcafe.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'cafe-theme',
-				'display_name' => "Cafe\u{0301}",
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=cafe-theme',
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'nbsp-plugin/nbsp.php',
-				'display_name' => "\u{00A0}Unicode Space\u{2003}",
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
-			),
-			array(
-				'type'         => 'theme',
-				'identifier'   => 'nbsp-theme',
-				'display_name' => 'Unicode&nbsp;Space',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
-			),
-			array(
-				'type'         => 'plugin',
-				'identifier'   => 'unique/unique.php',
-				'display_name' => 'Unique &amp; Safe',
-				'installed'    => true,
-				'edit_url'     => 'admin.php?page=ran-booster-plugins&package=unique%2Funique.php',
-			),
+			self::pkg( 'plugin', 'acme-plugin/acme.php', 'Acme & Co' ),
+			self::pkg( 'theme', 'acme-theme', 'Acme &amp; Co' ),
+			self::pkg( 'plugin', 'cafe-plugin/cafe.php', "Caf\u{00E9}" ),
+			self::pkg( 'theme', 'cafe-theme', "Cafe\u{0301}" ),
+			self::pkg( 'plugin', 'nbsp-plugin/nbsp.php', "\u{00A0}Unicode Space\u{2003}" ),
+			self::pkg( 'theme', 'nbsp-theme', 'Unicode&nbsp;Space' ),
+			self::pkg( 'plugin', 'unique/unique.php', 'Unique &amp; Safe' ),
 		);
 
 		$probe = <<<'PHP'
@@ -529,128 +240,11 @@ if ( ! class_exists( Normalizer::class ) ) {
 	}
 }
 
-require_once $repo_root . '/tests/Support/WordPressTestStubs.php';
-
-$presenter = new \RAN\Admin\ProviderSettingsPresenter(
-	new \RAN\RepositoryProvider\ProviderRegistry(),
-	new \RAN\Secrets\SecretsFile(),
-	new \RAN\Storage\CredentialUsageReader()
-);
-$data      = array(
-	'provider'                     => array(
-		'code'             => 'gh',
-		'label'            => 'GitHub',
-		'owner_label'      => 'Owner',
-		'credential_kinds' => array(
-			array(
-				'code'               => 'token',
-				'label'              => 'Token',
-				'secret_label'       => 'Token',
-				'secret_placeholder' => '',
-				'fields'             => array(),
-			),
-		),
-		'webhook_scopes'   => array(),
-		'webhook_setup'    => null,
-		'capabilities'     => array(
-			'credentials' => true,
-			'webhooks'    => false,
-		),
-	),
-	'credential_profiles'          => array(
-		array(
-			'id'                    => 'profile_one',
-			'label'                 => 'Profile one',
-			'kind'                  => 'token',
-			'configuration'         => array(),
-			'configured'            => true,
-			'source'                => 'file',
-			'editable'              => true,
-			'public_lookup_default' => false,
-			'usage'                 => array(
-				'available' => true,
-				'total'     => count( $packages ),
-				'packages'  => $packages,
-			),
-		),
-	),
-	'webhook_profiles'             => array(),
-	'managed_webhook_repositories' => array(),
-	'provider_repositories'        => array(),
-	'public_lookup_profile'        => null,
-	'secrets_storage_unavailable'  => false,
-	'storage_setup_on_save'        => false,
-	'webhook_assistance_readiness' => null,
-	'provider_view'                => 'credentials',
-	'provider_list_state'          => array(
-		'search'   => '',
-		'kind'     => '',
-		'scope'    => '',
-		'status'   => '',
-		'orderby'  => 'name',
-		'order'    => 'asc',
-		'paged'    => 1,
-		'per_page' => 20,
-	),
-);
-
-$view_data = array_merge(
-	$data,
-	$presenter->profile_list()->project( $data ),
-	( new \RAN\Admin\ProviderRepositoryRowsNormalizer() )->project_page( $data ),
-	array(
-		'webhook_management'                 => null,
-		'status_summary_renderer'            => new \RAN\Admin\Component\AdminStatusSummaryRenderer(),
-		'provider_management_table_renderer' => new \RAN\Admin\Component\ProviderManagementTableRenderer(),
-		'repository_detail_renderer'         => new \RAN\Admin\Component\RepositoryDetailRenderer(),
-		'repository_table_renderer'          => new \RAN\Admin\Component\RepositoryTableRenderer(),
-	)
-);
-
-$enhanced_html = ( static function ( array $locals ) use ( $repo_root ): string {
-	extract( $locals );
-	ob_start();
-	require $repo_root . '/views/provider.php';
-
-	return (string) ob_get_clean();
-} )( $view_data );
-
-$native_html = ( static function () use ( $repo_root, $packages ): string {
-	$confirm_action       = array(
-		'kind'          => 'delete-credential',
-		'heading'       => 'Delete Profile one?',
-		'descriptions'  => array( 'This credential is used by managed packages.' ),
-		'packages'      => $packages,
-		'can_confirm'   => true,
-		'confirm_label' => 'Delete',
-		'cancel_url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
-		'form_action'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
-		'nonce_action'  => 'ran-booster-save-secrets',
-		'hidden_fields' => array(
-			'ran_booster[action]'    => 'delete-access-profile',
-			'ran_booster[provider]'  => 'gh',
-			'ran_booster[id]'        => 'profile_one',
-			'ran_booster[confirmed]' => '1',
-		),
-	);
-	$package_type_labels  = array(
-		'plugin' => 'Plugin',
-		'theme'  => 'Theme',
-	);
-	$is_repository_detail = false;
-	$provider_is_card     = true;
-
-	ob_start();
-	require $repo_root . '/views/provider/confirm-action.php';
-
-	return (string) ob_get_clean();
-} )();
-
 echo json_encode(
 	array(
 		'esc_html_sample' => esc_html( 'Acme &amp; Co' ),
-		'enhanced'        => $enhanced_html,
-		'native'          => $native_html,
+		'enhanced'        => \RAN\Tests\Admin\ProviderCredentialDeleteViewTest::render_provider_credentials_view( $packages ),
+		'native'          => \RAN\Tests\Admin\ProviderCredentialDeleteViewTest::render_native_confirm( $packages ),
 	),
 	JSON_THROW_ON_ERROR
 );
@@ -658,61 +252,21 @@ PHP;
 
 		$encoded_packages = wp_json_encode( $packages );
 		self::assertIsString( $encoded_packages );
-		$result = $this->run_probe(
-			$probe,
-			array(
-				dirname( __DIR__, 2 ),
-				$encoded_packages,
-			)
-		);
+		$result = $this->run_probe( $probe, array( dirname( __DIR__, 2 ), $encoded_packages ) );
 
 		self::assertSame( 'Acme &amp; Co', $result['esc_html_sample'] );
 
-		$enhanced_html = (string) ( $result['enhanced'] ?? '' );
-		$native_html   = (string) ( $result['native'] ?? '' );
-		self::assertMatchesRegularExpression(
-			'/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/',
-			$enhanced_html
-		);
-		preg_match( '/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/', $enhanced_html, $matches );
-		$enhanced_list_html = $matches[1] ?? '';
+		$enhanced_list_html = $this->extract_usage_template( (string) ( $result['enhanced'] ?? '' ) );
+		$native_html        = (string) ( $result['native'] ?? '' );
 
 		$expected = array(
-			array(
-				'tag'  => 'a',
-				'text' => 'Acme & Co (Plugin: acme-plugin/acme.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=acme-plugin%2Facme.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Acme & Co (Theme: acme-theme)',
-				'href' => 'admin.php?page=ran-booster-themes&package=acme-theme',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => "Caf\u{00E9} (Plugin: cafe-plugin/cafe.php)",
-				'href' => 'admin.php?page=ran-booster-plugins&package=cafe-plugin%2Fcafe.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => "Cafe\u{0301} (Theme: cafe-theme)",
-				'href' => 'admin.php?page=ran-booster-themes&package=cafe-theme',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Unicode Space (Plugin: nbsp-plugin/nbsp.php)',
-				'href' => 'admin.php?page=ran-booster-plugins&package=nbsp-plugin%2Fnbsp.php',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => "Unicode\u{00A0}Space (Theme: nbsp-theme)",
-				'href' => 'admin.php?page=ran-booster-themes&package=nbsp-theme',
-			),
-			array(
-				'tag'  => 'a',
-				'text' => 'Unique & Safe',
-				'href' => 'admin.php?page=ran-booster-plugins&package=unique%2Funique.php',
-			),
+			self::item( 'Acme & Co (Plugin: acme-plugin/acme.php)', 'plugin', 'acme-plugin/acme.php' ),
+			self::item( 'Acme & Co (Theme: acme-theme)', 'theme', 'acme-theme' ),
+			self::item( "Caf\u{00E9} (Plugin: cafe-plugin/cafe.php)", 'plugin', 'cafe-plugin/cafe.php' ),
+			self::item( "Cafe\u{0301} (Theme: cafe-theme)", 'theme', 'cafe-theme' ),
+			self::item( 'Unicode Space (Plugin: nbsp-plugin/nbsp.php)', 'plugin', 'nbsp-plugin/nbsp.php' ),
+			self::item( "Unicode\u{00A0}Space (Theme: nbsp-theme)", 'theme', 'nbsp-theme' ),
+			self::item( 'Unique & Safe', 'plugin', 'unique/unique.php' ),
 		);
 
 		self::assertSame( $expected, $this->extract_package_items( $enhanced_list_html ) );
@@ -722,29 +276,15 @@ PHP;
 	}
 
 	/**
+	 * Renders the provider credentials view with the supplied usage packages for both in-process tests and isolated esc_html probes.
+	 *
 	 * @param list<array<string, mixed>> $packages
 	 * @param array<string, string>|null $package_type_labels
 	 */
-	private function render_enhanced_usage_list( array $packages, ?array $package_type_labels = null ): string {
-		$html = $this->render_provider_credentials_view( $packages, $package_type_labels );
-		self::assertMatchesRegularExpression(
-			'/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/',
-			$html,
-			'Enhanced credential confirmation template should render for profile_one.'
-		);
-		preg_match( '/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/', $html, $matches );
-
-		return $matches[1] ?? '';
-	}
-
-	/**
-	 * @param list<array<string, mixed>> $packages
-	 * @param array<string, string>|null $package_type_labels
-	 */
-	private function render_provider_credentials_view( array $packages, ?array $package_type_labels = null ): string {
+	public static function render_provider_credentials_view( array $packages, ?array $package_type_labels = null ): string {
 		$presenter = new ProviderSettingsPresenter(
 			new ProviderRegistry(),
-			$this->createStub( SecretsFile::class ),
+			new SecretsFile(),
 			new CredentialUsageReader()
 		);
 		$data      = array(
@@ -830,10 +370,12 @@ PHP;
 	}
 
 	/**
+	 * Renders the native no-JS delete confirmation view with the supplied usage packages.
+	 *
 	 * @param list<array<string, mixed>> $packages
 	 * @param array<string, string>|null $package_type_labels
 	 */
-	private function render_native_confirm( array $packages, ?array $package_type_labels = null ): string {
+	public static function render_native_confirm( array $packages, ?array $package_type_labels = null ): string {
 		$confirm_action       = array(
 			'kind'          => 'delete-credential',
 			'heading'       => 'Delete Profile one?',
@@ -862,6 +404,25 @@ PHP;
 		require dirname( __DIR__, 2 ) . '/views/provider/confirm-action.php';
 
 		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $packages
+	 * @param array<string, string>|null $package_type_labels
+	 */
+	private function render_enhanced_usage_list( array $packages, ?array $package_type_labels = null ): string {
+		return $this->extract_usage_template( self::render_provider_credentials_view( $packages, $package_type_labels ) );
+	}
+
+	private function extract_usage_template( string $html ): string {
+		self::assertMatchesRegularExpression(
+			'/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/',
+			$html,
+			'Enhanced credential confirmation template should render for profile_one.'
+		);
+		preg_match( '/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/', $html, $matches );
+
+		return $matches[1] ?? '';
 	}
 
 	/**
@@ -898,9 +459,7 @@ PHP;
 		return $decoded;
 	}
 
-	/**
-	 * @return list<array{tag: string, text: string, href: ?string}>
-	 */
+	/** @return list<array{tag: string, text: string, href: ?string}> */
 	private function extract_package_items( string $html ): array {
 		$document = new DOMDocument();
 		$previous = libxml_use_internal_errors( true );
@@ -926,5 +485,44 @@ PHP;
 		}
 
 		return $items;
+	}
+
+	/** @return array<string, mixed> */
+	private static function pkg( string $type, string $identifier, ?string $display_name, bool $installed = true, ?string $edit_url = '' ): array {
+		$row = array(
+			'type'       => $type,
+			'identifier' => $identifier,
+			'installed'  => $installed,
+			'edit_url'   => '' === $edit_url ? self::edit_url( $type, $identifier ) : $edit_url,
+		);
+		if ( null !== $display_name ) {
+			$row['display_name'] = $display_name;
+		}
+
+		return $row;
+	}
+
+	private static function edit_url( string $type, string $identifier ): string {
+		$page = 'theme' === $type ? 'ran-booster-themes' : 'ran-booster-plugins';
+
+		return 'admin.php?page=' . $page . '&package=' . rawurlencode( $identifier );
+	}
+
+	/** @return array{tag: string, text: string, href: ?string} */
+	private static function item( string $text, string $type, string $identifier ): array {
+		return array(
+			'tag'  => 'a',
+			'text' => $text,
+			'href' => self::edit_url( $type, $identifier ),
+		);
+	}
+
+	/** @return array{tag: string, text: string, href: ?string} */
+	private static function span_item( string $text ): array {
+		return array(
+			'tag'  => 'span',
+			'text' => $text,
+			'href' => null,
+		);
 	}
 }

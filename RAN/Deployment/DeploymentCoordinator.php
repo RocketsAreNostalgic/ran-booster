@@ -35,9 +35,10 @@ use RAN\Storage\ThemeRepository;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use Throwable;
@@ -165,9 +166,6 @@ class DeploymentCoordinator {
 			}
 			if ( null === $command->provider_code || null === $command->repository || null === $command->branch || null === $command->package_slug ) {
 				throw new RuntimeException( 'The package request is incomplete.' );
-			}
-			if ( null !== $command->expected_identifier && ( ! defined( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ) || ! in_array( constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 3, 4 ), true ) ) ) {
-				throw new RuntimeException( 'The branch updater cannot verify the expected initial package identity.' );
 			}
 			PackageSourceGate::assert_allowed( PackageSource::BRANCH );
 			$this->source_guard->assert_allowed( $command->provider_code, $provider_id, 'plugin' === $type ? 1 : 2, $connect_identifier ?? $command->identifier ?? $command->package_slug, PackageSource::BRANCH );
@@ -648,41 +646,33 @@ class DeploymentCoordinator {
 			$this->providers,
 			$this->source_guard,
 			$this->updater_lock,
-			$this->branch_executor,
-			$this->maintenance_path,
 			$connect_ready
 		);
 
 		try {
-			$declaration = $host->declaration();
-		} catch ( AdmittedBranchStageFailure $failure ) {
-			$host->finish( $failure->outcome_code );
+			$target = $host->target();
+		} catch ( BranchFailure $failure ) {
+			if ( null === $failure->outcome || $failure->ambiguous ) {
+				throw $failure;
+			}
+			$host->finish( $failure->outcome, $failure->reason, $failure->detail, $failure->cleanup_failed );
 			return $this->finished_outcome( $host->terminal_attempt(), $unattended );
 		}
 
-		$noop_outcome = $this->maybe_settle_unchanged_webhook_head( $attempt, $host, $declaration, $resolved_ref, $unattended );
+		$data          = $attempt->safe_data();
+		$expected_head = 'webhook' === $data['source'] ? (string) $data['requested_ref'] : null;
+		$noop_outcome  = $this->maybe_settle_unchanged_webhook_head( $attempt, $host, $expected_head, $resolved_ref, $unattended );
 		if ( null !== $noop_outcome ) {
 			return $noop_outcome;
 		}
 
-		$updater      = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
-		$deployment   = 'plugin' === $declaration->package_type
-			? $updater->plugin(
-				$declaration->repository,
-				$declaration->repository_id,
-				$declaration->branch,
-				null,
-				$declaration->slug,
-				$declaration->subdirectory
-			)
-			: $updater->theme(
-				$declaration->repository,
-				$declaration->repository_id,
-				$declaration->branch,
-				$declaration->slug,
-				$declaration->subdirectory
-			);
-		$code         = $deployment->deploy();
+		$runner       = new BranchDeploymentRunner(
+			$this->branch_executor,
+			$this->maintenance_path,
+			$host->target_directory( ... )
+		);
+		$result       = $runner->run( $target, $host );
+		$code         = $result instanceof Outcome ? $result->value : $result;
 		$terminal     = $host->terminal_attempt();
 		$outcome      = $this->finished_outcome( $terminal, $unattended );
 		$terminal_ref = $terminal->safe_data()['resolved_ref'];
@@ -705,7 +695,7 @@ class DeploymentCoordinator {
 	private function maybe_settle_unchanged_webhook_head(
 		DeploymentAttempt $attempt,
 		AdmittedBranchHostAdapter $host,
-		BranchDeploymentDeclaration $declaration,
+		?string $expected_head,
 		?string &$resolved_ref,
 		bool $unattended
 	): ?DeploymentOutcome {
@@ -717,7 +707,7 @@ class DeploymentCoordinator {
 			|| null !== $data['mutation_started_at']
 			|| null === $request->adoption_token
 			|| null === $request->installed_identifier
-			|| null === $declaration->expected_head
+			|| null === $expected_head
 			|| PackageMutationGuard::file_mods_disabled()
 			|| WpPusherCoexistencePolicy::conflict_active()
 			|| PackageMutationGuard::is_working_copy_identifier( $data['package_type'], $request->installed_identifier )
@@ -726,7 +716,7 @@ class DeploymentCoordinator {
 		}
 
 		$last_succeeded_sha = $this->last_succeeded_commit_sha( $attempt );
-		if ( null === $last_succeeded_sha || ! hash_equals( strtolower( $last_succeeded_sha ), strtolower( $declaration->expected_head ) ) ) {
+		if ( null === $last_succeeded_sha || ! hash_equals( strtolower( $last_succeeded_sha ), strtolower( $expected_head ) ) ) {
 			return null;
 		}
 
@@ -758,7 +748,7 @@ class DeploymentCoordinator {
 				|| trim( $remote_ref ) !== $remote_ref
 				|| strlen( $remote_ref ) > 191
 				|| 1 === preg_match( '/[[:cntrl:]]/', $remote_ref )
-				|| ! hash_equals( $declaration->expected_head, $remote_ref )
+				|| ! hash_equals( $expected_head, $remote_ref )
 			) {
 				$failure_outcome = DeploymentOutcome::from_code( DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID );
 			}

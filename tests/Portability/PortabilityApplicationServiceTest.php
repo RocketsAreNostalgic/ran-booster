@@ -69,7 +69,7 @@ use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseSourceBridge;
@@ -87,7 +87,7 @@ require_once __DIR__ . '/../Support/RepositorySourceGuardDatabase.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 // Load the elected ReleaseVersion contract so ReleaseTrackingReadService::release_adoption_ready() matches runtime behavior when this file runs standalone.
-require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/src/Contract/ReleaseVersion.php';
+require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 
 /**
  * Verifies Transporter blueprint review, apply, credential transfer, release tracking, and activity recording.
@@ -190,10 +190,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$themes   = $this->createStub( ThemeRepository::class );
 		$provider = $this->createMock( RepositoryProvider::class );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( $provider_code ), 'Provider', 'https://provider.example.test/', 'Owner', archive_api_version: 2 ) );
-		self::assertSame( 4, BranchUpdater::ADMITTED_API_VERSION );
-		$capable = defined( BranchUpdater::class . '::ADMITTED_API_VERSION' )
-			&& in_array( constant( BranchUpdater::class . '::ADMITTED_API_VERSION' ), array( 3, 4 ), true )
-			&& ( 'gh' !== $provider_code || 40 === $commit_length );
+		self::assertTrue( class_exists( \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner::class ) );
+		$capable = 'gh' !== $provider_code || 40 === $commit_length;
 		$provider->expects( $capable ? self::exactly( 2 ) : self::never() )->method( 'resolve_repository' )->willReturn(
 			new RepositoryDescriptor( ProviderCode::parse( $provider_code ), 'owner/repository', 'example', 'repository-id', false, 'main', null )
 		);
@@ -1802,6 +1800,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				'value'          => FakeProtocol13ReleaseBridge::inspection_facts( $context, $raw ),
 				'retry_after'    => null,
 				'cleanup_status' => 'complete',
+				'rejections'     => null,
+				'fault'          => null,
 			);
 		};
 		$acquire_override = null === $on_acquire ? null : static function ( string $provider_code, string $target_type, string $locator, string $release_id, string $tag, string $channel, ?string $expected_fingerprint, array $context, mixed $raw ) use ( $on_acquire ): array {
@@ -1826,6 +1826,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				),
 				'retry_after'    => null,
 				'cleanup_status' => 'retained',
+				'rejections'     => null,
+				'fault'          => null,
 			);
 		};
 

@@ -117,7 +117,7 @@ $provision   = $provisioner->provision();
 $presented   = ( new RAN\Admin\SecretsStorageSetupPresenter() )->build( $status, 'https://example.test/wp-admin/admin-post.php', $config['abspath'] );
 
 $policies          = RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog::create();
-$constant_material = RAN\Tests\Secrets\SecretsFileTestFactory::create( null, array( 'RAN_BOOSTER_GITHUB_TOKEN' => 'noposix-constant-token' ), $policies )
+$constant_material = RAN\Tests\Secrets\SecretsFileTestFactory::create( null, array( 'RAN_BOOSTER_GH_TOKEN' => 'ghp_noposixconstanttoken0123456789abcdef' ), $policies )
 	->credential_material( 'gh', RAN\Secrets\SecretsFile::CONSTANT_PROFILE );
 
 $file_secrets = RAN\Tests\Secrets\SecretsFileTestFactory::create( $config['storage_file'], array(), $policies );
@@ -175,7 +175,7 @@ PHP;
 		self::assertSame( array( SecretsStorageProvisioningResult::UNSUPPORTED, 'local_posix_unavailable' ), $result['provision'] );
 		self::assertSame( array( SecretsStorageProvisioningResult::UNSUPPORTED, 'local_posix_unavailable', false ), $result['presenter'] );
 		self::assertStringContainsString( 'POSIX', (string) $result['message'] );
-		self::assertSame( 'noposix-constant-token', $result['constant'] );
+		self::assertSame( 'ghp_noposixconstanttoken0123456789abcdef', $result['constant'] );
 		self::assertSame( array( true, true, false, false, true, 0 ), $result['guards'] );
 	}
 

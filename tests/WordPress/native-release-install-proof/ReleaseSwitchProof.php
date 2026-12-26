@@ -597,8 +597,8 @@ final class RAN_Booster_ReleaseSwitchProof {
 		}
 		// Successful completion commits the source before the handler returns.
 		$this->assert_row( $switched );
-		// WordPress restores a failed install at shutdown, after this reply.
-		$this->assert_files( 'failed-install' === $this->scenario ? '2.0.0' : $version, $switched || in_array( $this->scenario, array( 'failed-install', 'conflict' ), true ), $this->directory );
+		// ExactInstallInvocation restores a failed install synchronously before returning.
+		$this->assert_files( $version, $switched || 'conflict' === $this->scenario, $this->directory );
 		$this->assert_activation();
 		$this->report( $code, $version );
 	}
@@ -1272,7 +1272,7 @@ final class RAN_Booster_ReleaseSwitchProof {
 				$loaded[ $file ] = self::archive_bytes_match( $archive_bytes, $file_bytes );
 			}
 		}
-		$updater = $plugins . 'ran-booster/vendor/ran/wp-release-updater/src/WordPress/NativePackageUpdater.php';
+		$updater = $plugins . 'ran-booster/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativePackageUpdater.php';
 		if ( in_array( false, $loaded, true ) || true !== ( $loaded[ $updater ] ?? null ) ) {
 			throw new RuntimeException( 'Loaded Core files do not match the archive under test.' );
 		}

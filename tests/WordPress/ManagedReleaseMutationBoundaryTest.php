@@ -113,15 +113,28 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 		self::assertFalse( $registrar->admit_return_to_branch( 'plugin', self::NATIVE_PLUGIN, 'wrong-token' ) );
 		self::assertTrue( $registrar->admit_return_to_branch( 'plugin', self::NATIVE_PLUGIN, (string) $lock->token ) );
 
-		// While admitted with matching lock token, both native download & mutation hooks pass $reply through.
-		$staged = '/tmp/ran-branch-return.zip';
+		// While admitted with matching lock token, single non-bulk and count-one plugin bulk_upgrade() pass $reply through.
+		$staged               = '/tmp/ran-branch-return.zip';
+		$single_bulk_upgrader = (object) array(
+			'bulk'           => true,
+			'update_count'   => 1,
+			'update_current' => 1,
+		);
 		self::assertSame( $staged, $registrar->authorize_native_download( $staged, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+		self::assertSame( $staged, $registrar->authorize_native_download( $staged, 'package.zip', $single_bulk_upgrader, array( 'plugin' => self::NATIVE_PLUGIN ) ) );
 		self::assertSame( false, $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		self::assertSame( false, $registrar->fence_native_mutation( false, array( 'plugin' => self::NATIVE_PLUGIN ) ) );
 
-		// Bulk actions are never passed through via return admission.
+		// Unbounded or multi-target bulk actions are never passed through via return admission.
 		$bulk_upgrader       = new \stdClass();
 		$bulk_upgrader->bulk = true;
 		$this->assert_native_authority_error( $registrar->authorize_native_download( $staged, 'package.zip', $bulk_upgrader, self::NATIVE_EXTRA ) );
+		$multi_bulk_upgrader = (object) array(
+			'bulk'           => true,
+			'update_count'   => 2,
+			'update_current' => 1,
+		);
+		$this->assert_native_authority_error( $registrar->authorize_native_download( $staged, 'package.zip', $multi_bulk_upgrader, array( 'plugin' => self::NATIVE_PLUGIN ) ) );
 
 		// Token change or withdrawal immediately restores strict fencing.
 		$lock->token = 'different-token';

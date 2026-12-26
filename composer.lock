@@ -4,25 +4,25 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "15664fd1c930271449e7fb5c1de56586",
+    "content-hash": "85d1b443b02d6b4a1e35404e6b2911e9",
     "packages": [
         {
-            "name": "ran/booster-github-provider",
-            "version": "v1.0.0-beta.39",
+            "name": "rocketsarenostalgic/booster-github",
+            "version": "v1.0.0-beta.41",
             "source": {
                 "type": "git",
-                "url": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider.git",
-                "reference": "12bd45c1c9cf4e1890571aed6794b453fc46f0f3"
+                "url": "https://github.com/RocketsAreNostalgic/ran-booster-github.git",
+                "reference": "5aefb54072afe05c087bb4f8d126d1c93ddbc7a2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github-provider/zipball/12bd45c1c9cf4e1890571aed6794b453fc46f0f3",
-                "reference": "12bd45c1c9cf4e1890571aed6794b453fc46f0f3",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-booster-github/zipball/5aefb54072afe05c087bb4f8d126d1c93ddbc7a2",
+                "reference": "5aefb54072afe05c087bb4f8d126d1c93ddbc7a2",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.3",
-                "ran/updater-support": "^1.0.0-beta.12"
+                "rocketsarenostalgic/updater-support": "^1.0.0-beta.20"
             },
             "require-dev": {
                 "php-stubs/wordpress-stubs": "7.0.*",
@@ -105,27 +105,29 @@
             ],
             "description": "First-party GitHub provider implementation for RAN Booster.",
             "support": {
-                "issues": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues",
-                "security": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider/security/advisories/new",
-                "source": "https://github.com/RocketsAreNostalgic/ran-booster-github-provider"
+                "issues": "https://github.com/RocketsAreNostalgic/ran-booster-github/issues",
+                "security": "https://github.com/RocketsAreNostalgic/ran-booster-github/security/advisories/new",
+                "source": "https://github.com/RocketsAreNostalgic/ran-booster-github"
             },
-            "time": "2026-12-18T10:45:50+00:00"
+            "time": "2026-12-26T17:20:26+00:00"
         },
         {
-            "name": "ran/updater-support",
-            "version": "v1.0.0-beta.16",
+            "name": "rocketsarenostalgic/updater-support",
+            "version": "v1.0.0-beta.22",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa"
+                "reference": "cd29e287f366b2ab0d235e1a1d0f2b2cdd58e4d9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
-                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/cd29e287f366b2ab0d235e1a1d0f2b2cdd58e4d9",
+                "reference": "cd29e287f366b2ab0d235e1a1d0f2b2cdd58e4d9",
                 "shasum": ""
             },
             "require": {
+                "ext-filter": "*",
+                "ext-hash": "*",
                 "php": "^8.2"
             },
             "require-dev": {
@@ -134,7 +136,12 @@
                 "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.5",
-                "ran/coding-standards": "^1.0"
+                "rocketsarenostalgic/coding-standards": "^2.0"
+            },
+            "suggest": {
+                "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII paths that need Unicode normalization, such as combining accents.",
+                "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII paths.",
+                "ext-zip": "Required by ZipArchiveInspector to open, scan, and stream local ZIP archives."
             },
             "type": "library",
             "autoload": {
@@ -151,7 +158,7 @@
                     "@test"
                 ],
                 "validate:strict": [
-                    "composer validate --strict --no-check-publish"
+                    "composer validate --strict"
                 ],
                 "test:standards": [
                     "node --test tests/owned-methods.test.mjs"
@@ -214,42 +221,60 @@
             "license": [
                 "GPL-2.0-or-later"
             ],
+            "authors": [
+                {
+                    "name": "Rockets Are Nostalgic",
+                    "homepage": "https://github.com/RocketsAreNostalgic"
+                }
+            ],
             "description": "Shared contracts and utilities for RAN updater packages.",
+            "homepage": "https://github.com/RocketsAreNostalgic/ran-updater-support",
+            "keywords": [
+                "archive-safety",
+                "php",
+                "security",
+                "updater",
+                "wordpress"
+            ],
             "support": {
                 "issues": "https://github.com/RocketsAreNostalgic/ran-updater-support/issues",
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-18T00:38:55+00:00"
+            "time": "2026-12-25T20:35:12+00:00"
         },
         {
-            "name": "ran/wp-branch-updater",
-            "version": "v1.0.0-beta.22",
+            "name": "rocketsarenostalgic/wp-branch-updater",
+            "version": "v1.0.0-beta.24",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater.git",
-                "reference": "7b376299e40f24085746c72053b8856663c570c9"
+                "reference": "e154c175d82bf922c8d3247e341e107a9e4fe570"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-branch-updater/zipball/7b376299e40f24085746c72053b8856663c570c9",
-                "reference": "7b376299e40f24085746c72053b8856663c570c9",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-branch-updater/zipball/e154c175d82bf922c8d3247e341e107a9e4fe570",
+                "reference": "e154c175d82bf922c8d3247e341e107a9e4fe570",
                 "shasum": ""
             },
             "require": {
                 "ext-hash": "*",
                 "ext-json": "*",
                 "ext-zip": "*",
-                "php": "^8.2",
-                "ran/updater-support": "^1.0.0-beta.11"
+                "php": "^8.3",
+                "rocketsarenostalgic/updater-support": "^1.0.0-beta.22"
             },
             "require-dev": {
                 "phpcompatibility/php-compatibility": "10.0.0-alpha2",
                 "phpcompatibility/phpcompatibility-paragonie": "2.0.0-alpha2",
                 "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
                 "phpstan/phpstan": "^2.1",
-                "ran/coding-standards": "^1.0",
+                "rocketsarenostalgic/coding-standards": "^2.0",
                 "szepeviktor/phpstan-wordpress": "^2.0"
+            },
+            "suggest": {
+                "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII ZIP paths that need Unicode normalization, such as combining accents.",
+                "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII ZIP paths."
             },
             "type": "library",
             "autoload": {
@@ -281,6 +306,18 @@
                 "test:runner": [
                     "@php tests/admitted-runner.php"
                 ],
+                "test:entrypoints-plugin": [
+                    "@php tests/runner-entrypoints-plugin.php"
+                ],
+                "test:entrypoints-theme": [
+                    "@php tests/runner-entrypoints-theme.php"
+                ],
+                "test:entrypoints-guards": [
+                    "@php tests/runner-entrypoints-guards.php"
+                ],
+                "test:entrypoints-theme-roots": [
+                    "@php tests/runner-entrypoints-theme-roots.php"
+                ],
                 "test:identifier": [
                     "@php tests/installed-package-identifier.php"
                 ],
@@ -296,8 +333,8 @@
                 "test:reasons-wordpress": [
                     "@php tests/failure-reasons-wordpress.php"
                 ],
-                "test:chrooted-filesystem": [
-                    "@php tests/chrooted-wp-filesystem.php"
+                "test:updater-lock": [
+                    "@php tests/updater-lock-scope.php"
                 ],
                 "standards": [
                     "phpcs --standard=.phpcs.xml -s && phpcs --standard=.phpcs-cli-compat.xml -s"
@@ -333,12 +370,16 @@
                     "@test:expanded-admission",
                     "@test:prepared-archive",
                     "@test:runner",
+                    "@test:entrypoints-plugin",
+                    "@test:entrypoints-theme",
+                    "@test:entrypoints-guards",
+                    "@test:entrypoints-theme-roots",
                     "@test:identifier",
                     "@test:error-code",
                     "@test:screening",
                     "@test:reasons",
                     "@test:reasons-wordpress",
-                    "@test:chrooted-filesystem",
+                    "@test:updater-lock",
                     "@test:release-control"
                 ],
                 "test:naming": [
@@ -354,29 +395,46 @@
             "license": [
                 "GPL-2.0-or-later"
             ],
+            "authors": [
+                {
+                    "name": "Rockets Are Nostalgic",
+                    "homepage": "https://github.com/RocketsAreNostalgic"
+                }
+            ],
             "description": "Explicit branch ZIP deployment for WordPress plugins and themes.",
+            "homepage": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater",
+            "keywords": [
+                "branch",
+                "deployment",
+                "git",
+                "plugin",
+                "theme",
+                "updater",
+                "wordpress"
+            ],
             "support": {
                 "issues": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues",
                 "security": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater"
             },
-            "time": "2026-12-12T09:17:21+00:00"
+            "time": "2026-12-26T17:25:41+00:00"
         },
         {
-            "name": "ran/wp-release-updater",
-            "version": "v1.0.0-beta.33",
+            "name": "rocketsarenostalgic/wp-release-updater",
+            "version": "v1.0.0-beta.36",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater.git",
-                "reference": "b0b7dfc67a46e2811f1f672195c3adbbd2d075e5"
+                "reference": "ec6d72b914fd66dc11075284a756f361a9efa53d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-release-updater/zipball/b0b7dfc67a46e2811f1f672195c3adbbd2d075e5",
-                "reference": "b0b7dfc67a46e2811f1f672195c3adbbd2d075e5",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-release-updater/zipball/ec6d72b914fd66dc11075284a756f361a9efa53d",
+                "reference": "ec6d72b914fd66dc11075284a756f361a9efa53d",
                 "shasum": ""
             },
             "require": {
+                "ext-filter": "*",
                 "ext-hash": "*",
                 "ext-json": "*",
                 "ext-zip": "*",
@@ -388,9 +446,13 @@
                 "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.0",
-                "ran/coding-standards": "^1.0",
-                "ran/updater-support": "1.0.0-beta.16",
+                "rocketsarenostalgic/coding-standards": "^2.0",
+                "rocketsarenostalgic/updater-support": "^1.0.0-beta.22",
                 "szepeviktor/phpstan-wordpress": "^2.0"
+            },
+            "suggest": {
+                "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII ZIP paths that need Unicode normalization, such as combining accents.",
+                "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII ZIP paths."
             },
             "type": "library",
             "autoload-dev": {
@@ -441,11 +503,8 @@
                 "test:wordpress-automatic-example": [
                     "@php tests/Integration/wordpress-integration.php --scenario=automatic-example"
                 ],
-                "test:wordpress-bulk": [
-                    "php tests/Integration/wordpress-native-mixed-bulk-proof.php"
-                ],
                 "validate:strict": [
-                    "composer validate --strict --no-check-publish"
+                    "composer validate --strict"
                 ],
                 "sync:updater-support": [
                     "php scripts/sync-updater-support.php"
@@ -457,13 +516,28 @@
             "license": [
                 "GPL-2.0-or-later"
             ],
+            "authors": [
+                {
+                    "name": "Rockets Are Nostalgic",
+                    "homepage": "https://github.com/RocketsAreNostalgic"
+                }
+            ],
             "description": "Provider-neutral release update integration for WordPress plugins and themes.",
+            "homepage": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater",
+            "keywords": [
+                "github",
+                "releases",
+                "updater",
+                "wordpress",
+                "wordpress-plugin",
+                "wordpress-theme"
+            ],
             "support": {
                 "issues": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues",
                 "security": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater"
             },
-            "time": "2026-12-18T09:40:16+00:00"
+            "time": "2026-12-26T17:43:29+00:00"
         }
     ],
     "packages-dev": [
@@ -3203,10 +3277,10 @@
         "phpcompatibility/php-compatibility": 15,
         "phpcompatibility/phpcompatibility-paragonie": 15,
         "phpcompatibility/phpcompatibility-wp": 15,
-        "ran/booster-github-provider": 10,
-        "ran/updater-support": 10,
-        "ran/wp-branch-updater": 10,
-        "ran/wp-release-updater": 10
+        "rocketsarenostalgic/booster-github": 10,
+        "rocketsarenostalgic/updater-support": 10,
+        "rocketsarenostalgic/wp-branch-updater": 10,
+        "rocketsarenostalgic/wp-release-updater": 10
     },
     "prefer-stable": true,
     "prefer-lowest": false,

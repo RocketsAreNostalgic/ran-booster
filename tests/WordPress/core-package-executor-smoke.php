@@ -94,16 +94,13 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		$inactive = $this->artifact( 'plugin', $slug, '2.0.0', 'plugin-inactive' );
 		$this->assert_scoped_single_plugin_update(
 			$identifier,
-			fn () => $this->assert_scoped_update(
-				fn () => $this->with_maintenance_observation(
-					'plugin',
-					$identifier,
-					false,
+			fn () => $this->assert_success(
+				$this->with_hook_restoration_check(
 					static fn () => $executor->update_plugin( $inactive, $slug, null, $identifier )
-				),
-				WP_PLUGIN_DIR
+				)
 			)
 		);
+		$this->assert_maintenance_absent();
 		$this->assert_plugin( $identifier, '2.0.0', 'plugin-inactive', false );
 
 		$result = activate_plugin( $identifier, '', false, true );
@@ -116,29 +113,21 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 				'plugin',
 				$identifier,
 				true,
-				fn () => $this->with_scrape_response( false, static fn () => $executor->update_plugin( $same_version, $slug, null, $identifier ) )
+				static fn () => $executor->update_plugin( $same_version, $slug, null, $identifier )
 			)
 		);
 		$this->assert_plugin( $identifier, '2.0.0', 'plugin-same-version', true );
 
 		$downgrade = $this->artifact( 'plugin', $slug, '1.5.0', 'plugin-downgrade' );
-		$this->assert_success( $this->with_scrape_response( false, static fn () => $executor->update_plugin( $downgrade, $slug, null, $identifier ) ) );
-		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
-
-		// Production processes one deployment per request, while this smoke performs
-		// several. Complete WordPress's deferred request-shutdown backup cleanup so
-		// a later failure cannot restore a stale package from an earlier operation.
-		$backup_deleted = ( new Plugin_Upgrader( new Automatic_Upgrader_Skin() ) )->delete_temp_backup(
-			array(
-				array(
-					'dir'  => 'plugins',
-					'slug' => $slug,
-					'src'  => WP_PLUGIN_DIR,
-				),
+		$this->assert_success(
+			$this->with_hook_restoration_check(
+				static fn () => $executor->update_plugin( $downgrade, $slug, null, $identifier )
 			)
 		);
-		if ( false === $backup_deleted || is_wp_error( $backup_deleted ) ) {
-			throw new RuntimeException( 'WordPress could not clean the request-scoped temporary backup.' );
+		$this->assert_maintenance_absent();
+		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
+		if ( file_exists( WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/' . $slug ) ) {
+			throw new RuntimeException( 'The executor left a temporary backup directory after a successful plugin update.' );
 		}
 
 		$source_veto = static function ( mixed $source, mixed $remote, mixed $upgrader, array $extra ) use ( $identifier ): mixed {
@@ -160,13 +149,17 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		}
 		$this->assert_failure(
 			$failed,
-			RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_UNCERTAIN,
-			RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_RESTORED
+			RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_UNCERTAIN,
+			RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED
 		);
 		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
 
-		$blocked = static fn (): bool => false;
-		add_filter( 'auto_update_plugin', $blocked, 100, 2 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
+		$blocked = static function ( mixed $response, array $extra ) use ( $identifier ): mixed {
+			return ( $extra['plugin'] ?? null ) === $identifier
+				? new WP_Error( 'disposable_pre_install_veto', 'Blocked by pre-install policy.' )
+				: $response;
+		};
+		add_filter( 'upgrader_pre_install', $blocked, 100, 2 );
 		try {
 			$refused = $executor->update_plugin(
 				$this->artifact( 'plugin', $slug, '1.6.0', 'plugin-policy-refused' ),
@@ -175,14 +168,30 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 				$identifier
 			);
 		} finally {
-			remove_filter( 'auto_update_plugin', $blocked, 100 );
+			remove_filter( 'upgrader_pre_install', $blocked, 100 );
 		}
-		$this->assert_failure( $refused, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_REFUSED );
+		$this->assert_failure( $refused, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED );
+		$this->assert_maintenance_absent();
 		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
 
-		$fatal    = $this->artifact( 'plugin', $slug, '4.0.0', 'plugin-fatal' );
-		$restored = $this->with_scrape_response( true, static fn () => $executor->update_plugin( $fatal, $slug, null, $identifier ) );
-		$this->assert_failure( $restored, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_RESTORED );
+		$fail_copy = static function ( mixed $response, array $extra ) use ( $identifier ): mixed {
+			return ( $extra['plugin'] ?? null ) === $identifier
+				? new WP_Error( 'disposable_copy_failed', 'Simulated copy failure after temp backup.' )
+				: $response;
+		};
+		add_filter( 'upgrader_install_package_result', $fail_copy, 5, 2 );
+		try {
+			$restored = $executor->update_plugin(
+				$this->artifact( 'plugin', $slug, '4.0.0', 'plugin-copy-failed' ),
+				$slug,
+				null,
+				$identifier
+			);
+		} finally {
+			remove_filter( 'upgrader_install_package_result', $fail_copy, 5 );
+		}
+		$this->assert_failure( $restored, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED );
+		$this->assert_maintenance_absent();
 		$this->assert_plugin( $identifier, '1.5.0', 'plugin-downgrade', true );
 	}
 
@@ -210,7 +219,7 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		} finally {
 			remove_filter( 'pre_http_request', $block_request, 100 );
 		}
-		$this->assert_failure( $missing, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::INVALID_REQUEST );
+		$this->assert_failure( $missing, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_INVALID_REQUEST );
 		if ( 0 !== $missing_requests || file_exists( get_theme_root() . '/' . $child_slug ) || $this->has_added_hooks( $before, $this->hook_fingerprint() ) ) {
 			throw new RuntimeException( 'A child theme with a missing parent reached mutation or a secondary request.' );
 		}
@@ -226,7 +235,7 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		}
 		// A parent named in another case could be the theme's own folder (PackageDirectory::names_collide()).
 		$self_parent = ucfirst( $parent_slug );
-		$this->assert_failure( $executor->install_theme( $this->artifact( 'theme', $self_parent, '1.0.0', 'self-parent', null, $parent_slug ), $self_parent, null ), RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::INVALID_REQUEST );
+		$this->assert_failure( $executor->install_theme( $this->artifact( 'theme', $self_parent, '1.0.0', 'self-parent', null, $parent_slug ), $self_parent, null ), RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_INVALID_REQUEST );
 
 		$theme_install = $this->artifact( 'theme', $slug, '1.0.0', 'theme-install' );
 		$this->assert_success( $this->with_hook_restoration_check( static fn () => $executor->install_theme( $theme_install, $slug, null ) ) );
@@ -234,13 +243,11 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		$this->assert_theme( $slug, '1.0.0', 'theme-install', false );
 
 		$this->assert_success(
-			$this->with_maintenance_observation(
-				'theme',
-				$slug,
-				false,
+			$this->with_hook_restoration_check(
 				fn () => $executor->update_theme( $this->artifact( 'theme', $slug, '2.0.0', 'theme-inactive' ), $slug, null, $slug )
 			)
 		);
+		$this->assert_maintenance_absent();
 		$this->assert_theme( $slug, '2.0.0', 'theme-inactive', false );
 		switch_theme( $slug );
 		$this->assert_success(
@@ -259,9 +266,9 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		$artifact = $this->artifact( 'plugin', $slug, '1.0.0', 'failure-fixture' );
 		$secret   = 'Authorization: Bearer never-retain-this';
 		$cases    = array(
-			array( false, RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_REFUSED ),
-			array( new WP_Error( 'provider_secret', $secret ), RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_FAILED ),
-			array( new RuntimeException( $secret ), RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure::WORDPRESS_UNCERTAIN ),
+			array( false, RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_REFUSED ),
+			array( new WP_Error( 'provider_secret', $secret ), RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_FAILED ),
+			array( new RuntimeException( $secret ), RAN\WPBranchUpdater\V1\Runtime\FailureReason::CORE_WORDPRESS_UNCERTAIN ),
 		);
 
 		foreach ( $cases as $case ) {
@@ -409,68 +416,26 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 	}
 
 	private function assert_scoped_single_plugin_update( string $identifier, callable $operation ): void {
-		$core_auto_update_priority = has_action( 'wp_maybe_auto_update', 'wp_maybe_auto_update' );
-		$completions               = 0;
-		$cron_states               = array();
-		$core_runner_suppressed    = false;
-		$observer                  = static function ( object $upgrader, array $extra ) use ( $identifier, &$completions, &$cron_states ): void {
+		$completions = 0;
+		$cron_states = array();
+		$observer    = static function ( object $upgrader, array $extra ) use ( $identifier, &$completions, &$cron_states ): void {
 			unset( $upgrader );
 			if ( 'plugin' === ( $extra['type'] ?? null )
 				&& 'update' === ( $extra['action'] ?? null )
-				&& ( $extra['plugin'] ?? null ) === $identifier
+				&& ( array( $identifier ) === ( $extra['plugins'] ?? null ) || ( $extra['plugin'] ?? null ) === $identifier )
 			) {
 				++$completions;
 				$cron_states[] = wp_doing_cron();
 			}
 		};
-		$pre_update                = static function ( string $type, object $item ) use ( $identifier, &$core_runner_suppressed ): void {
-			if ( 'plugin' === $type && ( $item->plugin ?? null ) === $identifier ) {
-				$core_runner_suppressed = wp_doing_cron()
-					&& false === has_action( 'wp_maybe_auto_update', 'wp_maybe_auto_update' );
-			}
-		};
 		add_action( 'upgrader_process_complete', $observer, 101, 2 );
-		add_action( 'pre_auto_update', $pre_update, 101, 3 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
 		try {
 			$operation();
 		} finally {
 			remove_action( 'upgrader_process_complete', $observer, 101 );
-			remove_action( 'pre_auto_update', $pre_update, 101 );
 		}
-		if ( false === $core_auto_update_priority
-			|| has_action( 'wp_maybe_auto_update', 'wp_maybe_auto_update' ) !== $core_auto_update_priority
-			|| ! $core_runner_suppressed
-			|| 1 !== $completions
-			|| array( true ) !== $cron_states
-		) {
-			throw new RuntimeException( 'The selected plugin update did not complete exactly once inside the scoped updater context.' );
-		}
-	}
-
-	private function assert_scoped_update( callable $operation, string $expected_context ): void {
-		$before          = $this->hook_fingerprint();
-		$observed_target = null;
-		$observed_other  = null;
-		$observer        = static function ( bool $checkout, string $context ) use ( &$observed_target, $expected_context ): bool {
-			if ( realpath( $context ) === realpath( $expected_context ) ) {
-				$observed_target = $checkout;
-			}
-			return $checkout;
-		};
-		$pre_update      = static function () use ( &$observed_other ): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress-owned lifecycle hook consumed by the runtime.
-			$observed_other = apply_filters( 'automatic_updates_is_vcs_checkout', true, ABSPATH );
-		};
-		add_filter( 'automatic_updates_is_vcs_checkout', $observer, 20, 2 );
-		add_action( 'pre_auto_update', $pre_update, 20, 3 ); // @phpstan-ignore arguments.count (WordPress supplies the documented hook arguments; this controlled callback deliberately consumes only the needed subset.)
-		try {
-			$this->assert_success( $operation() );
-		} finally {
-			remove_filter( 'automatic_updates_is_vcs_checkout', $observer, 20 );
-			remove_action( 'pre_auto_update', $pre_update, 20 );
-		}
-		if ( false !== $observed_target || true !== $observed_other || $this->has_added_hooks( $before, $this->hook_fingerprint() ) ) {
-			throw new RuntimeException( 'The VCS exception or scoped hook cleanup exceeded the selected package operation.' );
+		if ( 1 !== $completions || array( false ) !== $cron_states ) {
+			throw new RuntimeException( 'The selected plugin update did not complete exactly once without faking WP-Cron.' );
 		}
 	}
 
@@ -496,10 +461,10 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		$observations = array();
 		$observer     = static function ( mixed $response, mixed $destination, mixed $remote_destination, array $extra ) use ( $type, $identifier, &$observations ): mixed {
 			unset( $destination, $remote_destination );
-			if ( 'update' !== ( $extra['action'] ?? null )
-				|| ( $extra['type'] ?? null ) !== $type
-				|| ( $extra[ $type ] ?? null ) !== $identifier
-			) {
+			$matches = ( $extra[ $type ] ?? null ) === $identifier
+				&& ( ! array_key_exists( 'type', $extra ) || $type === $extra['type'] )
+				&& ( ! array_key_exists( 'action', $extra ) || 'update' === $extra['action'] );
+			if ( ! $matches ) {
 				return $response;
 			}
 
@@ -571,41 +536,6 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		return $artifact;
 	}
 
-	private function with_scrape_response( bool $fatal, callable $operation ): mixed {
-		$scrape = $this->scrape_response( $fatal );
-		add_filter( 'pre_http_request', $scrape, 10, 3 );
-		try {
-			return $operation();
-		} finally {
-			remove_filter( 'pre_http_request', $scrape, 10 );
-		}
-	}
-
-	private function scrape_response( bool $fatal ): Closure {
-		// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Preserve the WordPress callback argument positions; the fixture uses only the arguments needed for its controlled result.
-		return static function ( mixed $preempt, array $arguments, string $url ) use ( $fatal ): mixed {
-			$query = wp_parse_url( $url, PHP_URL_QUERY );
-			if ( ! is_string( $query ) ) {
-				return $preempt;
-			}
-			parse_str( $query, $parameters );
-			$key = $parameters['wp_scrape_key'] ?? null;
-			if ( ! is_string( $key ) ) {
-				return $preempt;
-			}
-			return array(
-				'headers'  => array(),
-				'body'     => '###### wp_scraping_result_start:' . $key . ' ######' . ( $fatal ? '{"type":1}' : '{}' ) . '###### wp_scraping_result_end:' . $key . ' ######',
-				'response' => array(
-					'code'    => 200,
-					'message' => 'OK',
-				),
-				'cookies'  => array(),
-				'filename' => null,
-			);
-		};
-	}
-
 	private function assert_plugin( string $identifier, string $version, string $marker, bool $active ): void {
 		wp_clean_plugins_cache( false );
 		$data = get_plugin_data( WP_PLUGIN_DIR . '/' . $identifier, false, false );
@@ -623,7 +553,7 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 		}
 	}
 
-	private function assert_success( RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult $result ): void {
+	private function assert_success( RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult $result ): void {
 		if ( ! $result->is_successful() ) {
 			// Diagnostic exception is consumed by the disposable CLI proof, not rendered as HTML.
 			throw new RuntimeException( 'WordPress core did not complete the disposable package operation: ' . ( $result->get_failure()->value ?? 'unknown_failure' ) );
@@ -631,11 +561,11 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 	}
 
 	private function assert_failure(
-		RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult $result,
-		RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure $failure,
-		RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure ...$alternative_failures
+		RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult $result,
+		RAN\WPBranchUpdater\V1\Runtime\FailureReason $failure,
+		RAN\WPBranchUpdater\V1\Runtime\FailureReason ...$alternative_failures
 	): void {
-		if ( ! in_array( $result->get_failure()?->value, array_map( static fn ( RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure $item ): string => $item->value, array( $failure, ...$alternative_failures ) ), true ) ) {
+		if ( ! in_array( $result->get_failure()?->value, array_map( static fn ( RAN\WPBranchUpdater\V1\Runtime\FailureReason $item ): string => $item->value, array( $failure, ...$alternative_failures ) ), true ) ) {
 			$actual = $result->get_failure();
 			// Diagnostic exception is consumed by the disposable CLI proof, not rendered as HTML.
 			throw new RuntimeException( 'The executor did not return the expected bounded failure: ' . ( null === $actual ? 'success' : $actual->value ) );
@@ -654,7 +584,7 @@ final class RAN_Booster_CorePackageExecutorSmoke {
 	private function hook_fingerprint(): array {
 		global $wp_filter;
 		$fingerprint = array();
-		foreach ( array( 'pre_site_transient_update_plugins', 'pre_site_transient_update_themes', 'upgrader_pre_download', 'upgrader_source_selection', 'upgrader_clear_destination', 'automatic_updates_is_vcs_checkout', 'wp_doing_cron', 'upgrader_process_complete' ) as $hook ) {
+		foreach ( array( 'site_transient_update_plugins', 'site_transient_update_themes', 'pre_site_transient_update_plugins', 'pre_site_transient_update_themes', 'async_update_translation', 'upgrader_pre_download', 'pre_unzip_file', 'upgrader_source_selection', 'upgrader_clear_destination', 'upgrader_install_package_result', 'automatic_updates_is_vcs_checkout', 'wp_doing_cron', 'upgrader_process_complete' ) as $hook ) {
 			$fingerprint[ $hook ] = array();
 			if ( ! isset( $wp_filter[ $hook ] ) ) {
 				continue;

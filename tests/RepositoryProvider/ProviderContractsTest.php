@@ -217,12 +217,7 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	public function test_release_candidate_immutability_facts_agree_with_updater_automatic_eligibility(): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/runtime.php';
-
-		$updater_class  = new \ReflectionClass( \RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater::class );
-		$updater_method = $updater_class->getMethod( 'automatic_eligible' );
-		$updater        = $updater_class->newInstanceWithoutConstructor();
-		$updater_class->getProperty( 'policy' )->setValue( $updater, 'automatic' );
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
 
 		foreach ( array( false, true ) as $publication_immutable ) {
 			foreach ( array( false, true ) as $provenance_verified ) {
@@ -269,8 +264,27 @@ final class ProviderContractsTest extends TestCase {
 					)
 				);
 
-				$updater_eligible = $updater_method->invoke( $updater, $descriptor );
-				$expected         = true === $candidate->publication_immutable && true === $candidate->provenance_verified;
+				$updater_eligible = \RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator::automatic_eligible(
+					$descriptor,
+					'automatic',
+					array(
+						'allow_mutable_automatic_updates' => false,
+						'canonical_repository_locator'    => 'owner/example',
+						'canonical_update_uri'            => 'https://github.com/owner/example',
+						'installed_package_identity'      => 'example/example.php',
+						'maximum_artifact_bytes'          => 52_428_800,
+						'network_id'                      => 1,
+						'php_runtime_version'             => PHP_VERSION,
+						'provider_code'                   => 'github',
+						'release_channel'                 => 'stable',
+						'stable_repository_identity'      => '123456',
+						'target_type'                     => 'plugin',
+						'theme_template'                  => '',
+						'update_policy'                   => 'automatic',
+						'wordpress_runtime_version'       => '6.8.0',
+					)
+				);
+				$expected         = true === $candidate->publication_immutable;
 				self::assertSame( $expected, $updater_eligible );
 			}
 		}
@@ -403,9 +417,12 @@ final class ProviderContractsTest extends TestCase {
 		);
 		self::assertSame( $projection, RepositoryReleaseCandidateList::normalize_diagnostics( $projection, projected: true ) );
 		self::assertNull( RepositoryReleaseCandidateList::normalize_diagnostics( $projection ) );
-		foreach ( array( array( 'truncated' => false ), array( 'scanned_count' => 41 ), array( 'dropped_count' => 0 ), array( 'message' => 'remote prose' ) ) as $invalid ) {
+		foreach ( array( array( 'truncated' => false ), array( 'scanned_count' => 0 ), array( 'dropped_count' => 0 ), array( 'message' => 'remote prose' ) ) as $invalid ) {
 			self::assertNull( RepositoryReleaseCandidateList::normalize_diagnostics( array_replace( $projection, $invalid ), projected: true ) );
 		}
+		// Larger paginated scanned_count (> 40) is accepted when consistent with dropped_count.
+		$large_projection = array_replace( $projection, array( 'scanned_count' => 120 ) );
+		self::assertSame( $large_projection, RepositoryReleaseCandidateList::normalize_diagnostics( $large_projection, projected: true ) );
 	}
 
 	#[DataProvider( 'listing_tags' )]
@@ -461,7 +478,7 @@ final class ProviderContractsTest extends TestCase {
 			yield 'report type ' . $index => array( $value );
 		}
 		foreach ( array(
-			'scanned_count' => array( null, true, '1', 1.0, -1, 0, 41 ),
+			'scanned_count' => array( null, true, '1', 1.0, -1, 0 ),
 			'dropped_count' => array( null, false, '1', 1.0, -1, 0, 2 ),
 			'drops'         => array( null, false, 'rows', new \stdClass(), array( 1 => $drop ), array( null ), array_fill( 0, 9, $drop ) ),
 			'truncated'     => array( null, 0, 'false', true ),

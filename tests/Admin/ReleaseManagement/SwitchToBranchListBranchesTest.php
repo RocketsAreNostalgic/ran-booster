@@ -573,7 +573,7 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 				( new \RAN\BoosterServiceProvider() )->register(
 					$container,
 					$booster,
-					( require dirname( __DIR__, 3 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ),
+					( require dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php' ),
 					$GLOBALS['wpdb']->basename
 				);
 				$container->bind(

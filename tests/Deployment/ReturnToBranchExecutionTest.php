@@ -56,8 +56,8 @@ use RAN\Troubleshooting\SupportReport;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use ZipArchive;
@@ -312,7 +312,9 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 				// 3. Outer return_to_branch catch logs secret-free exception metadata when lock liveness read throws.
 				$throwing_lock = new class( $secret ) extends WordPressUpdaterLock {
-					public function __construct( private string $secret ) {}
+					public function __construct( private string $secret ) {
+						parent::__construct();
+					}
 
 					public function current_token(): ?string {
 						throw new RuntimeException( 'lock token read threw ' . $this->secret );
@@ -348,7 +350,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 					'"step":"return_to_branch"',
 					'"step":"return_to_branch_deploy"',
 					'"exception_class":"RuntimeException"',
-					'BranchDeploymentLockStorageFailure',
+					'BranchFailure',
 				) as $needle ) {
 					self::assertStringContainsString( $needle, $logged );
 				}
@@ -726,7 +728,9 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 	private function lock_failing_release( bool $throws = false ): WordPressUpdaterLock {
 		return new class( $throws ) extends WordPressUpdaterLock {
-			public function __construct( private bool $throws ) {}
+			public function __construct( private bool $throws ) {
+				parent::__construct();
+			}
 
 			public function release( string $token ): bool {
 				parent::release( $token );
@@ -741,11 +745,42 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 	private function refusing_executor(): WordPressCorePackageExecutor {
 		return new class() extends WordPressCorePackageExecutor {
+			public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+				unset( $target, $artifact );
+			}
+
 			public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
 				unset( $artifact, $package_slug, $subdirectory, $plugin_file );
-				return CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_REFUSED, 'fs_unavailable' );
+				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_REFUSED, 'fs_unavailable' );
 			}
 		};
+	}
+
+	public function test_return_to_branch_retains_lock_and_fails_closed_when_temp_backup_restore_fails(): void {
+		$this->stage_archive_download( $this->package_zip( 'plugin', '1.3.0' ) );
+		$lock     = new WordPressUpdaterLock();
+		$executor = new class() extends WordPressCorePackageExecutor {
+			public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+				unset( $target, $artifact );
+			}
+
+			public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
+				unset( $artifact, $package_slug, $subdirectory, $plugin_file );
+				WordPressUpdaterLock::retain_lock();
+				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'temp_backup_restore_failed' );
+			}
+		};
+
+		try {
+			$result = $this->build_facade( executor: $executor, lock: $lock )
+				->return_to_branch( 'plugin', 'example/example.php', 1, $this->confirmation() );
+
+			self::assertFalse( $result->successful() );
+			self::assertSame( 'management_state_uncertain', $result->code() );
+			self::assertTrue( $lock->is_occupied(), 'Updater lock must stay retained after failed temp-backup restore.' );
+		} finally {
+			WordPressUpdaterLock::clear_retained_lock();
+		}
 	}
 
 	/**
@@ -834,6 +869,10 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				parent::__construct();
 				$this->on_exec    = null === $on_exec ? null : \Closure::fromCallable( $on_exec );
 				$this->on_version = \Closure::fromCallable( $on_version );
+			}
+
+			public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
+				unset( $target, $artifact );
 			}
 
 			public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {

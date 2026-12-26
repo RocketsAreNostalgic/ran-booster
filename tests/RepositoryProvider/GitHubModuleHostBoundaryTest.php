@@ -170,7 +170,7 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		$source = ( new \ReflectionClass( \RAN\BoosterGitHubProvider\V1\GitHubProvider::class ) )->getFileName();
 		self::assertIsString( $source );
 		self::assertSame(
-			realpath( $root . '/vendor/ran/booster-github-provider/src/GitHubProvider.php' ),
+			realpath( $root . '/vendor/rocketsarenostalgic/booster-github/src/GitHubProvider.php' ),
 			realpath( $source )
 		);
 

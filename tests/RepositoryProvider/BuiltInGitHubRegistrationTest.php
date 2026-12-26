@@ -69,7 +69,7 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WPReleaseUpdater\V1\Archive\TemporaryArtifact;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
-use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseService;
+use RAN\WPReleaseUpdater\V1\Provider\GitHub\GitHubReleaseSource;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
 use RAN\WordPress\ManagedReleaseConfiguration;
@@ -94,7 +94,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$runtime   = new Booster( $container );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
-		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
+		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
 		// Production seals the registry at plugins_loaded, before any consumer resolves.
 		$container->make( ProviderRegistry::class )->seal();
 
@@ -176,7 +176,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$runtime   = new Booster( $container );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
-		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
+		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
 		$container->make( ProviderRegistry::class )->seal();
 		$reporter = $container->make( ProviderRegistry::class )->activity_reporter( 'gh' );
 		$capture  = ( new \ReflectionProperty( \RAN\Activity\BoundActivityReporter::class, 'capture' ) )->getValue( $reporter );
@@ -222,7 +222,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = $wpdb;
 
-		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 		self::assertIsObject( $updater );
 		( new BoosterServiceProvider() )->register( $container, $runtime, $updater, $wpdb->basename );
 		self::assertSame( 0, $wpdb->site_key_reads, 'Registration must not read stored credentials or site keys.' );
@@ -248,14 +248,13 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertSame( array( 'gh' ), $container->make( NativeProspectiveReleaseFacade::class )->one_shot_provider_codes( 'theme' ) );
 		self::assertTrue( is_callable( array( $updater, 'releases' ) ) );
 		$source = $updater->releases(
-			'github',
 			'plugin',
 			'owner/example',
 			'123456',
+			'github',
 			'stable',
 			null,
-			PackageArtifactLimit::resolve(),
-			rejection_reasons: true
+			PackageArtifactLimit::resolve()
 		);
 		self::assertIsObject( $source );
 		self::assertInstanceOf( GitHubDiagnostics::class, $provider->get_provider_diagnostics() );
@@ -272,7 +271,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		);
 		self::assertInstanceOf( ExtensionMetadata::class, $metadata->extension );
 		self::assertSame(
-			\Composer\InstalledVersions::getPrettyVersion( 'ran/booster-github-provider' ),
+			ltrim( (string) \Composer\InstalledVersions::getPrettyVersion( 'rocketsarenostalgic/booster-github' ), 'v' ),
 			$metadata->extension->version
 		);
 		self::assertSame( 0, $wpdb->site_key_reads, 'Sealing and inspecting the bundled GitHub provider must perform zero credential store lookups.' );
@@ -280,8 +279,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		// Positive control: a real credential lookup through the registered SecretsFile hits SiteKeyStore.
 		self::assertNull( $container->make( \RAN\Secrets\SecretsFile::class )->credentials_for( 'gh' )->credential_material( 'cred-1' ) );
 		self::assertGreaterThan( 0, $wpdb->site_key_reads, 'Positive control: credential material lookup must increment site_key_reads.' );
-		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider', $metadata->extension->homepage_url );
-		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues', $metadata->extension->support_url );
+		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github', $metadata->extension->homepage_url );
+		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github/issues', $metadata->extension->support_url );
 		self::assertSame( 'GitHub', $metadata->extension->short_label );
 		self::assertIsArray( $metadata->extension->icon_paths );
 		self::assertNotSame( array(), $metadata->extension->icon_paths );
@@ -311,7 +310,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
 
-		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
+		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
 
 		$container->make( ProviderRegistry::class )->seal();
 		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
@@ -332,7 +331,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
 
-		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
+		( new BoosterServiceProvider() )->register( $container, $runtime, ( require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php' ), $GLOBALS['wpdb']->basename );
 
 		$container->make( ProviderRegistry::class )->seal();
 		$provider                = $container->make( ProviderRegistry::class )->get( 'gh' );
@@ -349,7 +348,9 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	public function test_bundled_git_hub_lists_branches_via_live_branch_lister_capability(): void {
 		$provider   = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		$repository = new RepositoryReference( 'owner/example', '123456', false, null );
 		self::assertInstanceOf( RepositoryBranchLister::class, $provider );
@@ -390,7 +391,9 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	public function test_bundled_git_hub_complies_with_fixed_api_host_contract(): void {
 		$github   = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array(), $catalog );
@@ -454,14 +457,16 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
-		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 		self::assertIsObject( $updater );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core after_setup_theme hook that activates the release-updater broker.
 		do_action( 'after_setup_theme' );
 
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		$bridge = new ManagedReleaseSourceBridge(
@@ -1110,15 +1115,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			[ , $registrar, $facade, $connection ] = $this->real_github_managed_world( $plugin_dir );
 
 			$observed_rejections = null;
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe the real pinned wp-release-updater 3-arg completion hook.
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Observe the real pinned wp-release-updater 1-arg 10-key completion hook.
 			add_action(
 				'ran_wp_release_updater_check_completed_v1',
-				static function ( array $event, mixed $rate_limited = false, mixed $rejections = array() ) use ( &$observed_rejections ): void {
-					unset( $event, $rate_limited );
-					$observed_rejections = $rejections;
+				static function ( array $event ) use ( &$observed_rejections ): void {
+					$observed_rejections = $event['rejections'] ?? array();
 				},
 				2,
-				3
+				1
 			);
 
 			$repo_json    = '{"id":123456,"full_name":"owner/example","private":false,"default_branch":"main"}';
@@ -1251,7 +1255,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 				),
 			);
 
-			$service      = new GitHubReleaseService(
+			$service      = GitHubReleaseSource::create_service(
 				array(
 					'canonical_repository_locator' => 'owner/example',
 					'canonical_update_uri'         => 'https://github.com/owner/example',
@@ -1265,8 +1269,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			);
 			$live_failure = null;
 			try {
-				$service->inspect_prospective( '42', 'v1.2.3' );
-				self::fail( 'inspect_prospective must reject all four header/compatibility failures together.' );
+				$service->inspect( '42', 'v1.2.3' );
+				self::fail( 'inspect must reject all four header/compatibility failures together.' );
 			} catch ( ReleaseFailure $caught ) {
 				$live_failure = $caught;
 			}
@@ -1355,17 +1359,15 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 				$GLOBALS['wpdb'],
 				array(
 					'archive_root'               => 'example',
-					'configuration_update_uri'   => 'https://github.com/owner/example',
+					'canonical_update_uri'       => 'https://github.com/owner/example',
 					'header_file'                => 'example.php',
 					'installed_package_identity' => 'example/example.php',
 					'maximum_artifact_bytes'     => 52_428_800,
 					'metadata_name'              => 'Example Plugin',
-					'offer_update_uri'           => 'https://github.com/owner/example',
 					'php_runtime_version'        => $php_runtime,
 					'provider_code'              => 'github',
 					'repository_identity'        => '123456',
 					'repository_locator'         => 'owner/example',
-					'staged_package_update_uri'  => 'https://github.com/owner/example',
 					'target_type'                => 'plugin',
 					'theme_template'             => '',
 					'wordpress_runtime_version'  => '6.8.0',
@@ -1469,14 +1471,16 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
-		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 		self::assertIsObject( $updater );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core after_setup_theme hook that activates the release-updater broker.
 		do_action( 'after_setup_theme' );
 
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		$bridge = new ManagedReleaseSourceBridge(
@@ -1629,7 +1633,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
-		$updater = require dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/bootstrap.php';
+		$updater = require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
 		self::assertIsObject( $updater );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core after_setup_theme hook that activates the release-updater broker.
 		do_action( 'after_setup_theme' );
@@ -1637,7 +1641,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
 			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			null,
+			static fn (): bool => true,
 			static fn (): int => 52_428_800
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );

@@ -80,8 +80,10 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 			$archive->get_url()
 		);
 		self::assertSame( array(), $secrets->lookups );
-		$this->assert_no_archive_hooks();
+		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
+		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK ) );
 		$archive->cleanup();
+		$this->assert_no_archive_hooks();
 	}
 
 	public function test_private_webhook_head_resolution_uses_selected_credential_before_archive_authentication(): void {
@@ -108,7 +110,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		self::assertSame( 'Bearer ' . self::TOKEN, $requests[0]['arguments']['headers']['Authorization'] );
 		self::assertSame( 'Bearer ' . self::TOKEN, $requests[1]['arguments']['headers']['Authorization'] );
 		self::assertSame( array( 'private-profile', 'private-profile', 'private-profile' ), $secrets->lookups );
-		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
+		self::assertCount( 2, \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
 		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK ) );
 
 		$archive->cleanup();
@@ -345,6 +347,8 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		self::assertSame( 128, $requests[1]['arguments']['limit_response_size'] );
 		$archive->verify_current_head();
 		self::assertCount( 2, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
+		$archive->cleanup();
 		$this->assert_no_archive_hooks();
 	}
 
@@ -448,7 +452,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 	public function test_private_archive_authentication_is_one_shot_and_bound_to_the_exact_immutable_archive(): void {
 		$secrets  = new RepositoryResolverSecretsStub( array( 'private-profile' => self::TOKEN ) );
 		$archive  = $this->private_immutable_archive( $secrets );
-		$callback = \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' )[0]['callback'];
+		$callback = \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' )[1]['callback'];
 		$url      = $archive->get_url();
 		$hostile  = array(
 			'https://example.test/archive.zip',
@@ -464,14 +468,14 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 			$arguments = $callback( array( 'headers' => array( 'Existing' => 'value' ) ), $candidate );
 
 			self::assertSame( array( 'Existing' => 'value' ), $arguments['headers'], $candidate );
-			self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ), $candidate );
+			self::assertCount( 2, \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ), $candidate );
 		}
 
 		$arguments = $callback( array( 'headers' => array( 'Existing' => 'value' ) ), $url );
 
 		self::assertSame( 'value', $arguments['headers']['Existing'] );
 		self::assertSame( 'Bearer ' . self::TOKEN, $arguments['headers']['Authorization'] );
-		self::assertSame( array(), \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
+		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' ) );
 		self::assertCount( 1, \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK ) );
 		self::assertSame(
 			array( 'private-profile', 'private-profile', 'private-profile', 'private-profile' ),
@@ -491,7 +495,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 
 	public function test_redirect_scrubber_only_removes_auth_inherited_from_the_exact_git_hub_archive_origin(): void {
 		$archive           = $this->private_immutable_archive( new RepositoryResolverSecretsStub( array( 'private-profile' => self::TOKEN ) ) );
-		$request_callback  = \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' )[0]['callback'];
+		$request_callback  = \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' )[1]['callback'];
 		$redirect_callback = \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK )[0]['callback'];
 		$url               = $archive->get_url();
 		$arguments         = $request_callback( array( 'headers' => array() ), $url );
@@ -510,7 +514,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 
 		call_user_func_array(
 			$redirect_callback,
-			array( &$location, &$archive_headers, null, array(), (object) array( 'url' => $url ) )
+			array( &$location, &$archive_headers, null, array( 'hooks' => new \stdClass() ), (object) array( 'url' => $url ) )
 		);
 		self::assertArrayNotHasKey( 'authorization', $archive_headers );
 		self::assertSame( 'value', $archive_headers['Existing'] );
@@ -545,7 +549,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		$archive = $this->provider( new RepositoryResolverSecretsStub( array( 'private-profile' => self::TOKEN ) ) )
 			->prepare_archive( $this->archive_request( $commit, true, 'private-profile', 'main' ) );
 
-		\RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' )[0]['callback'](
+		\RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' )[1]['callback'](
 			array( 'headers' => array() ),
 			$archive->get_url()
 		);
@@ -576,7 +580,9 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 	private function provider( RepositoryResolverSecretsStub $secrets ): GitHubProvider {
 		$provider = GitHubProvider::create(
 			$secrets,
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 

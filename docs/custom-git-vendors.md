@@ -376,7 +376,7 @@ For a deeper discussion of the provider contract itself, see the
 [provider extension contract](provider-extension-contract.md).
 
 The GitHub implementation is maintained and released independently by RAN
-as the Composer package `ran/booster-github-provider`, while Booster pins and
+as the Composer package `rocketsarenostalgic/booster-github`, while Booster pins and
 bundles an immutable released version as part of its distribution. Bundled
 status is a distribution choice, not a privileged provider architecture: the
 `gh` aggregate is registered through the same `ProviderRegistry` /

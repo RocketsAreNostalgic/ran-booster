@@ -185,7 +185,7 @@ foreach ( array( GitHubProvider::class, RAN\WordPress\ManagedReleaseNativeTarget
 
 foreach ( array( 'RAN\\WPReleaseUpdater\\V1\\WordPress\\NativePackageUpdater', 'RAN\\WPReleaseUpdater\\V1\\Runtime\\RequestBroker' ) as $ran_booster_class ) {
 	$ran_booster_file = ( new ReflectionClass( $ran_booster_class ) )->getFileName();
-	if ( ! is_string( $ran_booster_file ) || ! str_starts_with( $ran_booster_file, $ran_booster_origin . 'vendor/ran/wp-release-updater/' ) ) {
+	if ( ! is_string( $ran_booster_file ) || ! str_starts_with( $ran_booster_file, $ran_booster_origin . 'vendor/rocketsarenostalgic/wp-release-updater/' ) ) {
 		throw new RuntimeException( 'The native runtime did not originate in the installed dependency.' );
 	}
 }

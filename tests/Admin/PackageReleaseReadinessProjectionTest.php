@@ -187,11 +187,11 @@ final class PackageReleaseReadinessProjectionTest extends PackageStatusProjectio
 	}
 
 	public function test_tri_state_automatic_eligibility_agrees_with_updater_and_readiness_warnings(): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/ran/wp-release-updater/runtime.php';
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
 		foreach ( array(
 			array( true, true, true, 'eligible' ),
 			array( false, true, false, 'not_immutable' ),
-			array( true, false, false, 'not_attested' ),
+			array( true, false, true, 'eligible' ),
 			array( false, false, false, 'not_immutable' ),
 			array( false, null, false, 'not_immutable' ),
 			array( null, false, null, 'unknown' ),
@@ -203,16 +203,16 @@ final class PackageReleaseReadinessProjectionTest extends PackageStatusProjectio
 			$verdict = PackageStatusProjection::release_automatic_eligibility( $imm, $prov );
 			self::assertSame( array( $eligible, $reason, $updater['reason'], $updater['eligible'] ), array( $verdict['eligible'], $verdict['reason'], $verdict['reason'], true === $verdict['eligible'] ) );
 			$warn = PackageStatusProjection::release_not_immutable_warning( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, $imm, $prov, '1.2.3' );
-			if ( in_array( $reason, array( 'not_immutable', 'not_attested' ), true ) ) {
-				self::assertSame( 'not_attested' === $reason ? 'Automatic won\'t install 1.2.3: the release provenance isn\'t verified.' : 'Automatic won\'t install 1.2.3: the release isn\'t immutable.', $warn['message'] ?? null );
+			if ( 'not_immutable' === $reason ) {
+				self::assertSame( 'Automatic won\'t install 1.2.3: the release isn\'t immutable.', $warn['message'] ?? null );
 				self::assertSame( PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL, $warn['docs_url'] ?? null );
 			} else {
 				self::assertNull( $warn );
 			}
 		}
 
-		$empty = PackageStatusProjection::release_not_immutable_warning( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, true, false, '' );
-		self::assertSame( array( 'Automatic won\'t install this release: the release provenance isn\'t verified.', true ), array( $empty['message'] ?? null, $empty['docs_external'] ?? null ) );
+		$empty = PackageStatusProjection::release_not_immutable_warning( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, false, true, '' );
+		self::assertSame( array( 'Automatic won\'t install this release: the release isn\'t immutable.', true ), array( $empty['message'] ?? null, $empty['docs_external'] ?? null ) );
 		$bb = PackageStatusProjection::release_not_immutable_warning( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, false, false, '1.2.3', 'bb' );
 		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates', (string) ( $bb['docs_url'] ?? '' ) );
 		self::assertFalse( $bb['docs_external'] ?? true );
@@ -222,8 +222,8 @@ final class PackageReleaseReadinessProjectionTest extends PackageStatusProjectio
 		$checked = array_combine( array( 'id', 'status', 'reason', 'checked_at' ), array( 9, 'succeeded', 'no_newer_candidate', 1795000000 ) );
 		$warned  = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, $checked, DeploymentPolicy::AUTOMATIC, false );
 		self::assertSame( array( '8 of 8 ready', 'medium', false, 'release_not_immutable' ), array( $warned['badge_label'], $warned['badge_intent'], $warned['is_ready'], $warned['warnings'][0]['key'] ?? null ) );
-		$prov_warn = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, $checked, DeploymentPolicy::AUTOMATIC, null, array_combine( array( 'publication_immutable', 'provenance_verified', 'release_version' ), array( true, false, 'v2.0.0' ) ) );
-		self::assertSame( 'Automatic won\'t install v2.0.0: the release provenance isn\'t verified.', $prov_warn['warnings'][0]['message'] ?? null );
+		$prov_eligible = PackageStatusProjection::release_readiness( 'package_page', 'plugin', $status->eligibility(), $status, $checked, DeploymentPolicy::AUTOMATIC, null, array_combine( array( 'publication_immutable', 'provenance_verified', 'release_version' ), array( true, false, 'v2.0.0' ) ) );
+		self::assertSame( array( array(), true, 'stable' ), array( $prov_eligible['warnings'], $prov_eligible['is_ready'], $prov_eligible['badge_intent'] ) );
 		$inst_warn = PackageStatusProjection::release_readiness( 'install_form', 'plugin', null, null, null, DeploymentPolicy::AUTOMATIC, false, array( 'checked' => true ) );
 		self::assertSame( array( '7 of 7 ready', 'medium', false ), array( $inst_warn['badge_label'], $inst_warn['badge_intent'], $inst_warn['is_ready'] ) );
 		foreach ( array( array( 'switch_panel', DeploymentPolicy::AUTOMATIC, false ), array( 'package_page', DeploymentPolicy::MANUAL, false ), array( 'package_page', DeploymentPolicy::DISABLED, false ), array( 'package_page', DeploymentPolicy::AUTOMATIC, null ), array( 'package_page', DeploymentPolicy::AUTOMATIC, true ) ) as list( $surface, $policy, $imm ) ) {

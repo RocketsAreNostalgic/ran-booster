@@ -39,7 +39,7 @@ The runtime path is intentionally serial:
 
 1. Admission and claiming happen in the deployment-attempt table.
 1. The coordinator constructs an `AdmittedBranchHostAdapter` and delegates the
-   admitted attempt to `ran/wp-branch-updater`.
+   admitted attempt to `rocketsarenostalgic/wp-branch-updater`.
 1. The normalized branch updater acquires and validates the provider archive;
    the Booster host boundary supplies provider custody, local readiness and
    capacity checks, durable journal updates, and target facts.
@@ -371,11 +371,16 @@ pretending they succeeded.
 When the runner throws after admission (a database or lock-storage failure, a
 PHP error), the coordinator logs only the exception class and code, then
 applies the confirmed-stopped transition itself: `worker_stopped` before
-mutation began, otherwise `interrupted`. The mutation lock is released before
-the journal finishes, so a lock-release or finish failure after a deployment
-that actually completed is also recorded as `interrupted` (needs attention).
-That is conservative and consistent with reconcile semantics, but it reports a
-completed deployment as needing attention. A webhook attempt then follows the
+mutation began, otherwise `interrupted`. Ordinarily the mutation lock is
+released before the journal finishes, so a lock-release or finish failure after
+a deployment that actually completed is also recorded as `interrupted` (needs
+attention). That is conservative and consistent with reconcile semantics, but
+it reports a completed deployment as needing attention. When WordPress's
+temporary-backup restoration fails after files were moved, however, Booster
+intentionally retains `auto_updater.lock` so a later update cannot overwrite
+the surviving backup; inspect the installed package—and recover it if
+needed—before the lock expires after one hour or is released, because expiry
+ends backup protection. A webhook attempt then follows the
 normal background failure notification. If the row cannot be written, the
 attempt stays `running`, nothing is recorded in Activity, and a manual action
 shows a fixed "left running" notice (HTTP 409) with the random reference and a

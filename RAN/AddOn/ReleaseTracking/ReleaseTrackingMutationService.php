@@ -34,8 +34,9 @@ use RAN\WordPress\ManagedReleaseSubdirectoryNotSupported;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\ReleaseRecheck;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 use Throwable;
@@ -220,7 +221,8 @@ final readonly class ReleaseTrackingMutationService {
 				'failed' => 'wordpress_failed',
 				'refused' => 'switch_refused',
 				'uncertain' => 'management_state_uncertain',
-				'unsupported', 'runtime_busy', 'filesystem_unavailable', 'discovery_not_admitted', 'offer_token_unavailable', 'runtime_liveness_lost' => 'service_unavailable',
+				'unsupported', 'runtime_busy', 'filesystem_unavailable', 'filesystem_unsupported', 'discovery_not_admitted', 'offer_token_unavailable', 'runtime_liveness_lost' => 'service_unavailable',
+				'maintenance_active' => DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE,
 				'release_older' => 'release_older',
 				'confirmation_changed', 'candidate_descriptor_mismatch' => 'release_selection_changed',
 				'policy_disabled' => 'policy_disabled',
@@ -820,20 +822,27 @@ final readonly class ReleaseTrackingMutationService {
 		string $lock_token,
 		array $confirmed
 	): string {
-		$provider_code  = ProviderCode::parse( (string) $package->get_provider_code() );
-		$stored_repo_id = (string) $package->get_provider_repository_id();
-		$reference      = $package->get_repository()->reference;
-		$raw_subdir     = $package->get_subdirectory();
-		$subdirectory   = is_string( $raw_subdir ) && '' !== trim( $raw_subdir ) ? PackageDirectory::normalize( $raw_subdir ) : null;
-		// Double defense-in-depth: declaration selected_commit is set ONLY when operator confirmed downgrade.
-		$declaration = new BranchDeploymentDeclaration( 'return-' . $expected_source_revision, $type, (string) $package->get_slug(), $reference->locator, $stored_repo_id, $confirmed['branch'], null, 'update', $subdirectory, $identifier, selected_commit: $confirmed['allow_older'] ? $confirmed['commit'] : null );
-		$adapter     = new ReturnToBranchHostAdapter( $this->plugins, $this->themes, $this->registrar, $this->updater_lock, $this->providers, $this->branch_executor, $this->maintenance_path, $type, $identifier, $expected_source_revision, $adoption_token, $lock_token, $package, $provider_code, $reference, $confirmed, PackageArtifactLimit::resolve() );
+		$provider_code = ProviderCode::parse( (string) $package->get_provider_code() );
+		$reference     = $package->get_repository()->reference;
+		$raw_subdir    = $package->get_subdirectory();
+		$subdirectory  = is_string( $raw_subdir ) && '' !== trim( $raw_subdir ) ? PackageDirectory::normalize( $raw_subdir ) : null;
+		// Double defense-in-depth: allow_downgrade is true ONLY when operator confirmed downgrade.
+		$target  = new BranchTarget(
+			$type,
+			(string) $package->get_slug(),
+			'update',
+			$subdirectory,
+			$identifier,
+			null,
+			$confirmed['commit'],
+			allow_downgrade: $confirmed['allow_older'],
+			allow_parent_vcs_checkout: true
+		);
+		$adapter = new ReturnToBranchHostAdapter( $this->plugins, $this->themes, $this->registrar, $this->updater_lock, $this->providers, $target, $type, $identifier, $expected_source_revision, $adoption_token, $lock_token, $package, $provider_code, $reference, $confirmed, PackageArtifactLimit::resolve() );
 
 		try {
-			$branches = BranchUpdater::for_admitted_attempt( $declaration, $adapter, $adapter, $adapter, $adapter, $adapter );
-			$outcome  = 'plugin' === $type
-				? $branches->plugin( $reference->locator, $stored_repo_id, $confirmed['branch'], plugin_file: $identifier, subdirectory: $subdirectory )->deploy()
-				: $branches->theme( $reference->locator, $stored_repo_id, $confirmed['branch'], $identifier, $subdirectory )->deploy();
+			$result  = ( new BranchDeploymentRunner( $this->branch_executor, $this->maintenance_path ) )->run( $target, $adapter );
+			$outcome = $result instanceof Outcome ? $result->value : $result;
 		} catch ( Throwable $failure ) {
 			$this->log_mutation_failure( 'Return-to-branch deployment execution failed unexpectedly.', $failure, $type, 'return_to_branch_deploy' );
 
@@ -1059,6 +1068,7 @@ final readonly class ReleaseTrackingMutationService {
 			return null;
 		}
 
+		WordPressUpdaterLock::clear_retained_lock();
 		$result   = null;
 		$released = false;
 		try {
@@ -1071,13 +1081,23 @@ final readonly class ReleaseTrackingMutationService {
 			BoosterLogger::log_exception( 'Managed release mutation failed under updater lock.', $failure, $context + array( 'step' => $mutation_step ) );
 			$result = null;
 		} finally {
-			try {
-				$released = $this->updater_lock->release( $token );
-				if ( ! $released ) {
-					BoosterLogger::log( 'Managed release mutation lock could not be released.' );
+			if ( WordPressUpdaterLock::take_retained_lock() ) {
+				BoosterLogger::log(
+					'Managed release mutation lock retained after failed backup restore.',
+					$context + array(
+						'step'         => 'managed_release_lock_release',
+						'outcome_code' => 'lock_retained',
+					)
+				);
+			} else {
+				try {
+					$released = $this->updater_lock->release( $token );
+					if ( ! $released ) {
+						BoosterLogger::log( 'Managed release mutation lock could not be released.' );
+					}
+				} catch ( Throwable $failure ) {
+					BoosterLogger::log_exception( 'Managed release mutation lock release failed.', $failure );
 				}
-			} catch ( Throwable $failure ) {
-				BoosterLogger::log_exception( 'Managed release mutation lock release failed.', $failure );
 			}
 		}
 

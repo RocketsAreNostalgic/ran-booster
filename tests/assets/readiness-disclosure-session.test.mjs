@@ -314,7 +314,7 @@ test('server-rendered open and programmatic restore toggle events do not latch a
 	);
 });
 
-test('sameOriginPostUrl accepts same-origin http/https URLs and fails closed otherwise', () => {
+test('sameOriginPostUrl returns normalized same-origin http/https href and fails closed otherwise', () => {
 	const emptyStorage = { getItem: () => null, setItem() {} };
 
 	const httpsHarness = createHarness(emptyStorage, {
@@ -326,17 +326,17 @@ test('sameOriginPostUrl accepts same-origin http/https URLs and fails closed oth
 
 	assert.equal(
 		sameOriginHttps('/wp-admin/admin-ajax.php?action=ran_booster#section'),
-		'/wp-admin/admin-ajax.php?action=ran_booster#section'
+		'https://example.test/wp-admin/admin-ajax.php?action=ran_booster#section'
 	);
 	assert.equal(
 		sameOriginHttps('admin-ajax.php?action=ran_booster'),
-		'/wp-admin/admin-ajax.php?action=ran_booster'
+		'https://example.test/wp-admin/admin-ajax.php?action=ran_booster'
 	);
 	assert.equal(
 		sameOriginHttps(
 			'https://example.test/wp-admin/admin-ajax.php?action=ran_booster'
 		),
-		'/wp-admin/admin-ajax.php?action=ran_booster'
+		'https://example.test/wp-admin/admin-ajax.php?action=ran_booster'
 	);
 
 	// Rejects cross-origin, scheme-mismatched, non-HTTP(S), empty, and malformed URLs.
@@ -365,20 +365,35 @@ test('sameOriginPostUrl accepts same-origin http/https URLs and fails closed oth
 	const sameOriginHttp = httpHarness.evaluate('sameOriginPostUrl');
 	assert.equal(
 		sameOriginHttp('http://example.test/wp-admin/admin-ajax.php'),
-		'/wp-admin/admin-ajax.php'
+		'http://example.test/wp-admin/admin-ajax.php'
 	);
 	assert.equal(
 		sameOriginHttp('https://example.test/wp-admin/admin-ajax.php'),
 		''
 	);
 
-	// Fails closed when URL parsing throws because the base URL is invalid.
+	// Fails closed when URL parsing throws or the page has an opaque origin.
 	const invalidBaseHarness = createHarness(emptyStorage, {
 		href: 'not-a-valid-base-url',
 		origin: 'https://example.test',
 	});
 	invalidBaseHarness.run();
-	const sameOriginInvalidBase =
-		invalidBaseHarness.evaluate('sameOriginPostUrl');
-	assert.equal(sameOriginInvalidBase('/wp-admin/admin-ajax.php'), '');
+	assert.equal(
+		invalidBaseHarness.evaluate('sameOriginPostUrl')(
+			'/wp-admin/admin-ajax.php'
+		),
+		''
+	);
+
+	const opaqueOriginHarness = createHarness(emptyStorage, {
+		href: 'https://example.test/wp-admin/admin.php',
+		origin: 'null',
+	});
+	opaqueOriginHarness.run();
+	assert.equal(
+		opaqueOriginHarness.evaluate('sameOriginPostUrl')(
+			'/wp-admin/admin-ajax.php'
+		),
+		''
+	);
 });

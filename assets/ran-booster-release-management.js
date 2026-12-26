@@ -110,18 +110,17 @@ const sameOriginPostUrl = (rawUrl) => {
 	}
 	try {
 		const baseHref = window.location?.href;
-		const expectedOrigin = window.location?.origin;
-		if (!baseHref || !expectedOrigin || expectedOrigin === 'null') {
+		if (!baseHref) {
 			return '';
 		}
 		const parsed = new URL(trimmed, baseHref);
 		if (
 			(parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-			parsed.origin !== expectedOrigin
+			parsed.origin !== window.location?.origin
 		) {
 			return '';
 		}
-		return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+		return parsed.href;
 	} catch {
 		return '';
 	}

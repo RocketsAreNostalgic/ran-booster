@@ -1500,8 +1500,8 @@ headers line up in mixed compositions and no page compensates for another.
 | ------------------------------------------------------- | -------------------------------------------- | -------------------------------------------- | --------------------- |
 | Section header: Card title (`.ran-booster-settings-section__header`) | `--ran-booster-header-inset-inline` (24px; 16px at 480px and below) | 24px above, 14px below the title, then a rule | 15/600, `h2`/`h3`     |
 | Section trigger: prominent disclosure (Advanced settings, Danger zone) | `--ran-booster-header-inset-inline`          | `--ran-booster-header-trigger-inset-block` (18px) around a 24px line | 15/600                |
-| Nested panel header: readiness panel, a prominent disclosure inside another | `--ran-booster-panel-header-inset-inline` (18px) | `--ran-booster-panel-header-inset-block` (16px) | 13/600, `h3`/`h4`     |
-| Compact disclosure trigger (Documentation, webhook setup, release workflow) | 16px                                         | 8px                                          | 13/500                |
+| Nested panel header: a prominent disclosure inside another | `--ran-booster-panel-header-inset-inline` (18px) | `--ran-booster-panel-header-inset-block` (16px) | 13/600, `h3`/`h4`     |
+| Compact disclosure trigger (Documentation, Release readiness, Release track, Branch readiness, webhook setup, release workflow) | 16px | 8px | 13/500 |
 
 - A section trigger is as tall as a section header (60px against 60.5px for the
   title block) without a fixed height, so a chevron, a status badge or a wrapped
@@ -1509,7 +1509,7 @@ headers line up in mixed compositions and no page compensates for another.
   shadow, so opening adds no height.
 - The Card title block and the body below it share the section inset, so a Card
   header, its fields, a footer band and a section trigger above or below it share
-  one text edge. The Package operation footer band bleeds through the same token.
+  one text edge. The Updates footer band bleeds through the same token.
 - A prominent disclosure inside another prominent disclosure is a nested panel:
   its trigger takes the panel pair and sub-heading type, so it sits beside the
   Release readiness panel header with the same inset and nearly the same height
@@ -1533,12 +1533,15 @@ headers line up in mixed compositions and no page compensates for another.
 - The compact profile keeps its slim padding and 13/500 type: Documentation
   disclosures never take the section padding or a minimum height.
 - A sub-heading inside a section is 13/600 through the bare `h4`-`h6` rule (for
-  example Branch readiness as an `h4`), while nested prominent disclosure
-  triggers and readiness panel titles (`h3` elements such as Release readiness
-  and Release track) inherit the same 13/600 from the nested-trigger and
-  readiness-panel rules in the mounted and native fallback states alike. A
-  section title (Repository configuration, Update source, Package operation) is
-  15/600 as an `h2` or `h3`.
+  example the inline Branch readiness `h4` in Switch to branch) or a nested
+  prominent disclosure trigger, in the mounted and native fallback states alike.
+  Compact disclosures (Release readiness, Release track, and the Branch
+  readiness disclosure) take the compact trigger typography (`13/500`, `8px 16px`
+  padding) in both mounted and native `<details>` fallback states. A section
+  title (Repository configuration, Update source, Updates) is 15/600 as an `h2`
+  or `h3`; in `views/provider/overview.php`, the Webhook secrets and Managed
+  repositories `h4.ran-booster-section__title` headings currently also compute
+  to 15/600 because `.ran-booster-section__title` outranks bare `h4`-`h6`.
 - A page does not set its own header inset or block padding: stylesheets read
   the four tokens in `assets/ran-booster/00-foundations.css` rather than giving
   a header, body, entry row, trigger or summary its own inline padding, outside

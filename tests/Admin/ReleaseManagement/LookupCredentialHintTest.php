@@ -69,7 +69,7 @@ final class LookupCredentialHintTest extends TestCase {
 		);
 	}
 
-	public function test_the_presenter_renders_provider_settings_when_available_and_booster_overview_on_fallback(): void {
+	public function test_the_presenter_renders_provider_settings_when_available_and_omits_the_overview_fallback(): void {
 		$provider_hint = ProviderTabLinks::lookup_hint( $this->links(), 'https://example.test/wp-admin/admin.php', 'gh' );
 		self::assertSame(
 			' Or choose a dedicated lookup credential in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh#ran-booster-public-lookup-profile-region">provider settings</a>.',
@@ -77,23 +77,17 @@ final class LookupCredentialHintTest extends TestCase {
 		);
 
 		$overview_hint = ProviderTabLinks::lookup_hint( $this->links( 'bb' ), 'https://example.test/wp-admin/admin.php', 'gh' );
-		$overview_html = ReleaseDiagnosticPresenter::lookup_hint_html( $overview_hint );
-		self::assertSame(
-			' Or open <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview">Booster Overview</a> to manage lookup credentials.',
-			$overview_html
-		);
-		self::assertStringNotContainsString( 'provider settings', $overview_html );
-		self::assertStringNotContainsString( 'in Open Booster Overview', $overview_html );
+		self::assertSame( '', ReleaseDiagnosticPresenter::lookup_hint_html( $overview_hint ) );
 
 		// Escapes special URL characters, ignores untrusted link markup, and rejects empty inputs.
 		$escaped = ReleaseDiagnosticPresenter::lookup_hint_html(
 			array(
-				'url'  => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview&x="a"',
+				'url'  => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&x="a"',
 				'link' => '<b>ignored</b>',
 			)
 		);
 		self::assertSame(
-			' Or open <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview&amp;x=&quot;a&quot;">Booster Overview</a> to manage lookup credentials.',
+			' Or choose a dedicated lookup credential in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;x=&quot;a&quot;">provider settings</a>.',
 			$escaped
 		);
 		self::assertSame( '', ReleaseDiagnosticPresenter::lookup_hint_html( null ) );

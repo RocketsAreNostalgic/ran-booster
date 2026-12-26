@@ -182,6 +182,7 @@ final readonly class ProviderSettingsPresenter {
 					'label'                       => 'GitHub',
 					'owner_label'                 => __( 'Owner', 'ran-booster' ),
 					'trust_notice'                => null,
+					'invalid_constant_notice'     => null,
 					'credential_kinds'            => array(),
 					'webhook_scopes'              => array(),
 					'webhook_setup'               => null,
@@ -286,7 +287,8 @@ final readonly class ProviderSettingsPresenter {
 			'selected_provider'            => $selected_provider,
 			'providers'                    => $this->tabs( $available, $selected_provider ),
 			'provider'                     => $this->provider( $selected, $metadata, $admin ) + array(
-				'trust_notice' => $this->provider_trust_notice( $selected_provider, $metadata->label ),
+				'trust_notice'            => $this->provider_trust_notice( $selected_provider, $metadata->label ),
+				'invalid_constant_notice' => $this->secrets->invalid_constant_credential_message( $selected_provider ),
 			),
 			'credential_profiles'          => $credentials,
 			'webhook_profiles'             => $webhooks,

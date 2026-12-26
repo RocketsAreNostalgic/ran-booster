@@ -16,6 +16,7 @@ use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\UpdaterSupport\V1\FailureText;
 use RuntimeException;
 
 /**
@@ -29,6 +30,8 @@ use RuntimeException;
  * @phpstan-type FileCredential array{id:string,provider:string,label:string,kind:string,configuration:array<array-key,mixed>,secret:string,source:'file',immutable:false,self_destruct:bool,destroy_on:string|null}
  */
 final class SecretsDocumentCodec {
+
+	private const INVALID_CONSTANT_MESSAGE = 'Provider credential constants could not be validated.';
 
 	/** @param array<string, mixed>|null $constants */
 	public function __construct(
@@ -187,12 +190,21 @@ final class SecretsDocumentCodec {
 			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $origin );
 	}
 
-	/** @return ConstantCredential|null */
+	/**
+	 * Resolve and validate the provider's constant-backed credential overlay, failing closed on invalid input.
+	 *
+	 * @return ConstantCredential|null
+	 * @throws InvalidCredentialInput When the provider policy rejects the configured constant shape or value.
+	 * @throws RuntimeException       When constant resolution or normalization fails unexpectedly.
+	 */
 	public function constant_credential( string $provider, ProviderCredentialPolicy $policy ): ?array {
 		try {
 			$record = $policy->credential_from_constants( $this->declared_constants( $policy->get_constant_names() ) );
+		} catch ( InvalidCredentialInput $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Rebuild the closed failure so provider arguments never cross this boundary; InvalidCredentialInput screens the message through FailureText::display().
+			throw new InvalidCredentialInput( $failure->reason, $failure->getMessage() );
 		} catch ( \Throwable ) {
-			throw new RuntimeException( 'Provider credential constants could not be validated.' );
+			throw new RuntimeException( self::INVALID_CONSTANT_MESSAGE );
 		}
 		if ( null === $record ) {
 			return null;
@@ -210,6 +222,34 @@ final class SecretsDocumentCodec {
 			'source'        => 'constant',
 			'immutable'     => true,
 		);
+	}
+
+	/**
+	 * Inspect the provider's constant credential without throwing on invalid configuration, returning a FailureText-screened error when rejected.
+	 *
+	 * @return array{credential: ConstantCredential|null, error: string|null}
+	 */
+	public function inspect_constant_credential( string $provider, ProviderCredentialPolicy $policy ): array {
+		try {
+			return array(
+				'credential' => $this->constant_credential( $provider, $policy ),
+				'error'      => null,
+			);
+		} catch ( InvalidCredentialInput $failure ) {
+			$message = $failure->getMessage();
+
+			return array(
+				'credential' => null,
+				'error'      => FailureText::display( $message, 512 ) === $message
+					? $message
+					: self::INVALID_CONSTANT_MESSAGE,
+			);
+		} catch ( \Throwable ) {
+			return array(
+				'credential' => null,
+				'error'      => self::INVALID_CONSTANT_MESSAGE,
+			);
+		}
 	}
 
 	/**

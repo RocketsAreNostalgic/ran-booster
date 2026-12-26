@@ -555,13 +555,14 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 		$this->log_boundary( 'branch update lock acquired', 'branch_update_lock_acquire', 'lock_acquired' );
 
 		$data                   = $this->attempt->safe_data();
+		$request                = $this->attempt->get_request();
 		$default_backup_dir     = self::temp_backup_path(
 			array(
 				'dir'  => 'plugin' === $data['package_type'] ? 'plugins' : 'themes',
-				'slug' => $this->attempt->get_request()->package_slug,
+				'slug' => $request->package_slug,
 			)
 		);
-		$target_directory       = $this->resolve_target_directory_for_lock();
+		$target_directory       = self::target_path_or_null( (string) $data['package_type'], $request->package_slug, $request->installed_identifier );
 		$target_existed_before  = null !== $target_directory && is_dir( $target_directory );
 		$pending_temp_backup    = null;
 		$observe_install_result = null;
@@ -599,27 +600,7 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 				}
 				$fatal_shutdown_armed = false;
 				$backup_dir           = is_array( $pending_temp_backup ) ? self::temp_backup_path( $pending_temp_backup ) : $default_backup_dir;
-				if ( self::should_retain_lock_after_shutdown( $backup_dir, $target_directory, $target_existed_before ) ) {
-					try {
-						BoosterLogger::log(
-							'branch update lock retained after failed backup restore',
-							array(
-								'outcome_code'  => 'lock_retained',
-								'branch_reason' => FailureReason::CORE_WORDPRESS_UNCERTAIN->value,
-							) + $fatal_log_context
-						);
-					} catch ( Throwable ) {
-						// Best-effort diagnostic logging on fatal shutdown; never mask the engine fatal.
-						return;
-					}
-					return;
-				}
-				try {
-					$lock->release( $token );
-				} catch ( Throwable ) {
-					// Best-effort release on fatal shutdown; never mask the engine fatal.
-					return;
-				}
+				self::finalize_shutdown_lock( $lock, $token, $backup_dir, $target_directory, $target_existed_before, $fatal_log_context, 'branch update lock retained after failed backup restore', log_release: false );
 			};
 			\add_action( 'shutdown', $fatal_shutdown_release, PHP_INT_MAX, 0 );
 		}
@@ -707,25 +688,55 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 				return;
 			}
 			$released = true;
-			if ( self::should_retain_lock_after_shutdown( $backup_dir, $target_directory, $target_existed_before ) ) {
+			self::finalize_shutdown_lock( $lock, $token, $backup_dir, $target_directory, $target_existed_before, $log_context, 'branch update deferred lock retained after failed backup restore', log_release: true );
+		};
+		// Mirror ManagedReleaseTargetRegistrar: release after restore_temp_backup (10) and delete_temp_backup (100),
+		// and before PHP_INT_MAX listeners so a listener exception cannot skip lock release.
+		\add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
+	}
+
+	/** @param array<string, int|string|null> $log_context */
+	private static function finalize_shutdown_lock(
+		WordPressUpdaterLock $lock,
+		#[\SensitiveParameter] string $token,
+		?string $backup_dir,
+		?string $target_directory,
+		bool $target_existed_before,
+		array $log_context,
+		string $retained_message,
+		bool $log_release
+	): void {
+		if ( null !== $backup_dir ) {
+			clearstatcache( true, $backup_dir );
+		}
+		$backup_remaining = null !== $backup_dir && ( is_dir( $backup_dir ) || is_link( $backup_dir ) );
+		$target_missing   = $target_existed_before && null !== $target_directory && ! WordPressUpgraderSupport::restored_directory_exists( $target_directory );
+		if ( WordPressUpdaterLock::take_retained_lock() || $backup_remaining || $target_missing ) {
+			try {
 				BoosterLogger::log(
-					'branch update deferred lock retained after failed backup restore',
+					$retained_message,
 					array(
 						'outcome_code'  => 'lock_retained',
 						'branch_reason' => FailureReason::CORE_WORDPRESS_UNCERTAIN->value,
 					) + $log_context
 				);
+			} catch ( Throwable ) {
 				return;
 			}
-			try {
-				if ( ! $lock->release( $token ) ) {
-					throw new RuntimeException( 'The WordPress updater lock could not be released.' );
-				}
+			return;
+		}
+		try {
+			if ( ! $lock->release( $token ) ) {
+				throw new RuntimeException( 'The WordPress updater lock could not be released.' );
+			}
+			if ( $log_release ) {
 				BoosterLogger::log(
 					'branch update deferred lock released',
 					array( 'outcome_code' => 'lock_released' ) + $log_context
 				);
-			} catch ( Throwable $failure ) {
+			}
+		} catch ( Throwable $failure ) {
+			if ( $log_release ) {
 				BoosterLogger::log_exception(
 					'branch update deferred lock release failed',
 					$failure,
@@ -735,20 +746,7 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 					) + $log_context
 				);
 			}
-		};
-		// Mirror ManagedReleaseTargetRegistrar: release after restore_temp_backup (10) and delete_temp_backup (100),
-		// and before PHP_INT_MAX listeners so a listener exception cannot skip lock release.
-		\add_action( 'shutdown', $release, PHP_INT_MAX - 1, 0 );
-	}
-
-	private static function should_retain_lock_after_shutdown( ?string $backup_dir, ?string $target_directory, bool $target_existed_before ): bool {
-		if ( null !== $backup_dir ) {
-			clearstatcache( true, $backup_dir );
 		}
-		$backup_remaining = null !== $backup_dir && ( is_dir( $backup_dir ) || is_link( $backup_dir ) );
-		$target_missing   = $target_existed_before && null !== $target_directory && ! WordPressUpgraderSupport::restored_directory_exists( $target_directory );
-
-		return WordPressUpdaterLock::take_retained_lock() || $backup_remaining || $target_missing;
 	}
 
 	/** @param array<string, mixed> $temp_backup */
@@ -765,21 +763,12 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 		return rtrim( $root, '/\\' ) . '/upgrade-temp-backup/' . $dir . '/' . $slug;
 	}
 
-	private function resolve_target_directory_for_lock(): ?string {
-		try {
-			return $this->target_directory();
-		} catch ( Throwable ) {
-			$data = $this->attempt->safe_data();
-			$slug = $this->attempt->get_request()->package_slug;
-			if ( 'plugin' === $data['package_type'] && defined( 'WP_PLUGIN_DIR' ) ) {
-				return rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . $slug;
-			}
-			if ( 'theme' === $data['package_type'] && function_exists( 'get_theme_root' ) ) {
-				return rtrim( (string) get_theme_root( $this->attempt->get_request()->installed_identifier ?? $slug ), '/\\' ) . '/' . $slug;
-			}
-
-			return null;
+	private static function target_path_or_null( string $package_type, string $slug, ?string $installed_identifier ): ?string {
+		if ( 'plugin' === $package_type ) {
+			return defined( 'WP_PLUGIN_DIR' ) ? rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . $slug : null;
 		}
+
+		return function_exists( 'get_theme_root' ) ? rtrim( (string) get_theme_root( $installed_identifier ?? $slug ), '/\\' ) . '/' . $slug : null;
 	}
 
 	private function adopt_connected(): bool {

@@ -245,7 +245,7 @@ first case does. Every `run` asserts that its seeded offer is still stored.
 | `fallback-repaired` | B (2.0.0) lacks a digest at preflight, so A (1.0.0) is confirmed; B is repaired before POST, which installs only A in one mutation ZIP | Releases, revision 2 | Cleared before reply |
 | `missing` | A's digest becomes corrupt after preflight while B appears; no mutation ZIP body is delivered and no switch occurs | Branch | None |
 | `conflict` | Another package from the same repository is added after the install; the synchronous commit refuses it, so the updater records an uncertain outcome. The reply is uncertain | Branch, with the release files installed | Lock released when the request ends |
-| `failed-install` | `switch_uncertain` while WordPress rolls back to 1.0.0 at shutdown | Branch | Lock released |
+| `failed-install` | `switch_uncertain` after synchronous rollback to 1.0.0 | Branch | Lock released |
 | `kill` | SIGKILL after the install result: 2.0.0 files, 1.0.0 backup left | Branch | The killed request still owns the updater lock |
 | `fresh-finished` | As `failed-install`; after the release, a fresh start | New package on Releases | Cleared |
 | `fresh-killed` | As `kill`; after the release, a fresh start | New package on Releases | Cleared |

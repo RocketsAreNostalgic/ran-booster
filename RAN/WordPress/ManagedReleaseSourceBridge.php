@@ -963,62 +963,41 @@ final class ManagedReleaseSourceBridge {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 			throw new ProviderRequestFailed( $provider_failure );
 		}
-		$fault = is_array( $result ) && is_array( $result['fault'] ?? null ) ? $result['fault'] : null;
+		$fault       = is_array( $result ) && is_array( $result['fault'] ?? null ) ? $result['fault'] : null;
+		$source_code = '' !== $code ? 'release_updater.' . $code : null;
 		if ( null !== $fault && is_string( $fault['reason'] ?? null ) && in_array( $fault['reason'], ProviderFailure::REASONS, true ) ) {
 			$http_status = is_int( $fault['http_status'] ?? null ) && 100 <= $fault['http_status'] && 599 >= $fault['http_status'] ? $fault['http_status'] : null;
 			$retry_after = is_int( $fault['retry_after'] ?? null ) && 1 <= $fault['retry_after'] ? min( self::MAX_RETRY_AFTER, $fault['retry_after'] ) : null;
 			$reset_at    = is_int( $fault['reset_at'] ?? null ) && 1 <= $fault['reset_at'] ? $fault['reset_at'] : null;
-			$failure     = new ProviderFailure(
-				$fault['reason'],
-				$http_status,
-				$retry_after,
-				$reset_at,
-				source_code: '' !== $code ? 'release_updater.' . $code : null
-			);
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
-			throw new ProviderRequestFailed( $failure );
-		}
-		if ( 'plan_feature_unavailable' === $code ) {
-			$failure = new ProviderFailure( 'plan_feature_unavailable', 402, source_code: 'release_updater.plan_feature_unavailable' );
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
-			throw new ProviderRequestFailed( $failure );
-		}
-		if ( 'rate_limited' === $code && is_array( $result ) ) {
-			$retry_after = is_int( $result['retry_after'] ?? null ) ? min( self::MAX_RETRY_AFTER, $result['retry_after'] ) : null;
-			$failure     = new ProviderFailure( 'rate_limited', retry_after: $retry_after, source_code: 'release_updater.rate_limited' );
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
-			throw new ProviderRequestFailed( $failure );
-		}
-		if ( 'credential_unavailable' === $code ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
-			throw new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) );
-		}
-		if ( 'repository_access_unavailable' === $code ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
-			throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access' ) );
-		}
-		if ( 'release_unavailable' === $code ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
-			throw new ProviderRequestFailed( new ProviderFailure( 'ref_not_found' ) );
+			throw new ProviderRequestFailed( new ProviderFailure( $fault['reason'], $http_status, $retry_after, $reset_at, source_code: $source_code ) );
 		}
 		if ( 'operation_failed' === $code ) {
 			throw new RuntimeException( 'The release operation failed.' );
 		}
-
-		$failure = new ProviderFailure( 'transport_other', source_code: '' !== $code ? 'release_updater.' . $code : null );
+		$failure = match ( $code ) {
+			'plan_feature_unavailable'      => new ProviderFailure( 'plan_feature_unavailable', 402, source_code: 'release_updater.plan_feature_unavailable' ),
+			'rate_limited'                  => new ProviderFailure(
+				'rate_limited',
+				retry_after: is_array( $result ) && is_int( $result['retry_after'] ?? null ) ? min( self::MAX_RETRY_AFTER, $result['retry_after'] ) : null,
+				source_code: 'release_updater.rate_limited'
+			),
+			'credential_unavailable'        => new ProviderFailure( 'credential_missing' ),
+			'repository_access_unavailable' => new ProviderFailure( 'repository_not_found_or_no_access' ),
+			'release_unavailable'           => new ProviderFailure( 'ref_not_found' ),
+			default                         => new ProviderFailure( 'transport_other', source_code: $source_code ),
+		};
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Typed internal provider failure; never rendered as HTML.
 		throw new ProviderRequestFailed( $failure );
 	}
 
 	private function is_read_unavailable( mixed $result, string $operation ): bool {
-		return $this->is_failure_envelope( $result, $operation, 'credential_unavailable' )
-			|| $this->is_failure_envelope( $result, $operation, 'repository_access_unavailable' )
-			|| $this->is_failure_envelope( $result, $operation, 'rate_limited' )
-			|| $this->is_failure_envelope( $result, $operation, 'plan_feature_unavailable' )
-			|| $this->is_failure_envelope( $result, $operation, 'operation_failed' )
-			|| $this->is_failure_envelope( $result, $operation, 'unsupported_provider' )
-			|| $this->is_failure_envelope( $result, $operation, 'runtime_not_ready' )
-			|| $this->is_failure_envelope( $result, $operation, 'runtime_unavailable' );
+		if ( ! is_array( $result ) || ! is_string( $result['code'] ?? null ) ) {
+			return false;
+		}
+		$codes = array( 'credential_unavailable', 'repository_access_unavailable', 'rate_limited', 'plan_feature_unavailable', 'operation_failed', 'unsupported_provider', 'runtime_not_ready', 'runtime_unavailable' );
+
+		return in_array( $result['code'], $codes, true ) && $this->is_failure_envelope( $result, $operation, $result['code'] );
 	}
 
 	/** @internal Validated required PHP/WP versions from the latest release rejection.

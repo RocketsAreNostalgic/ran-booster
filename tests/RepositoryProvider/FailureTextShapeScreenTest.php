@@ -15,9 +15,9 @@ use RAN\UpdaterSupport\V1\FailureText;
 
 /**
  * Core applies the shared ran-updater-support screener at every failure-text sink.
- * Direct FailureText::display() and FailureText::strict() corpus checks live in
- * rocketsarenostalgic/updater-support; these tests prove Core's sinks honour the
- * synced corpus fixture and 512-byte sink bound.
+ * Exhaustive FailureText::display(), strict(), and identifier() corpus checks live in
+ * rocketsarenostalgic/updater-support; these tests prove Core's sinks delegate cleanly
+ * to FailureText and enforce each sink's byte bound.
  */
 #[CoversClass( ProviderDiagnosticResult::class )]
 #[CoversClass( InvalidCredentialInput::class )]
@@ -27,7 +27,7 @@ final class FailureTextShapeScreenTest extends TestCase {
 	/** @return array<string, array<string, string>> */
 	private static function corpus(): array {
 		/** @var array<string, array<string, string>> $corpus */
-		$corpus = require dirname( __DIR__ ) . '/fixtures/failure-text-corpus.php';
+		$corpus = require dirname( __DIR__ ) . '/fixtures/failure-text-vectors.php';
 
 		return $corpus;
 	}
@@ -53,8 +53,23 @@ final class FailureTextShapeScreenTest extends TestCase {
 	}
 
 	public function test_the_shared_corpus_is_present_and_every_group_is_populated(): void {
-		foreach ( array( 'hostile', 'strict_only', 'display_only', 'benign' ) as $group ) {
-			self::assertNotSame( array(), self::corpus()[ $group ] ?? array(), $group );
+		$corpus = self::corpus();
+		foreach ( array( 'hostile', 'strict_only', 'display_only', 'benign', 'identifiers', 'not_identifiers' ) as $group ) {
+			self::assertNotSame( array(), $corpus[ $group ] ?? array(), $group );
+		}
+		foreach ( $corpus['hostile'] as $label => $text ) {
+			self::assertNull( FailureText::display( $text, 512 ), 'hostile display: ' . $label );
+			self::assertNull( FailureText::strict( $text, 512 ), 'hostile strict: ' . $label );
+		}
+		foreach ( $corpus['strict_only'] as $label => $text ) {
+			self::assertSame( $text, FailureText::display( $text, 512 ), 'strict_only display: ' . $label );
+			self::assertNull( FailureText::strict( $text, 512 ), 'strict_only strict: ' . $label );
+		}
+		foreach ( $corpus['identifiers'] as $label => $id ) {
+			self::assertSame( $id, FailureText::identifier( $id ), 'identifier: ' . $label );
+		}
+		foreach ( $corpus['not_identifiers'] as $label => $id ) {
+			self::assertNull( FailureText::identifier( $id ), 'not_identifier: ' . $label );
 		}
 	}
 

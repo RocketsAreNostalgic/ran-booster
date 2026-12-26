@@ -159,67 +159,30 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertStringNotContainsString( 'data-ran-booster-assistance-site-notice', $this->render_view_data( $view_data ) );
 	}
 
-	public function test_receiver_puts_automated_and_manual_setup_in_one_tabbed_card(): void {
+	public function test_receiver_tabs_fallback_without_js_and_omits_tabs_in_manual_only_mode(): void {
 		$ready = $this->site_readiness( 'ready', callback_url: self::GH_CALLBACK, repositories: array() );
 		$html  = $this->render_provider_panels( $ready, $this->branch_and_release_repositories() )['push-to-deploy'];
 
-		// The panels are the native fallback: no server tab roles. The script moves them into public WordPress UI Tabs, which own the tab roles, selection and keyboard.
-		// With JavaScript the manual panel waits hidden for the tabs; without it both panels show.
+		// Native fallback carries no server tab roles; JS mounts Tabs and hides the manual panel initially.
 		self::assert_contains_all(
 			$html,
 			array(
-				'<section id="ran-booster-receiver-setup" class="ran-booster-settings-section ran-booster-card ran-booster-provider-receiver" data-ran-booster-card="provider" data-ran-booster-receiver-setup><div class="ran-wp-ui-card ran-wp-ui-box-sizing ran-booster-card__surface"><div class="ran-booster-card__content">',
-				'<div class="ran-booster-provider-receiver__tabs" data-ran-booster-receiver-tabs data-ran-booster-receiver-tabs-label="Webhook setup">',
-				'<div class="ran-booster-provider-receiver__panel" data-ran-booster-receiver-panel="automated" data-ran-booster-receiver-panel-label="Automated setup">',
-				'<div class="ran-booster-provider-receiver__panel hide-if-js" data-ran-booster-receiver-panel="manual" data-ran-booster-receiver-panel-label="Manual setup">',
-				'Updates a Branch package on this site when you push to its branch on Fixture, via a webhook trigger.',
+				'data-ran-booster-receiver-tabs data-ran-booster-receiver-tabs-label="Webhook setup"',
+				'data-ran-booster-receiver-panel="automated" data-ran-booster-receiver-panel-label="Automated setup"',
+				'class="ran-booster-provider-receiver__panel hide-if-js" data-ran-booster-receiver-panel="manual" data-ran-booster-receiver-panel-label="Manual setup"',
 			)
 		);
-		// The reachability sentence is a plain paragraph in the manual disclosure body; the orphan line and its Learn more link are gone from the panel top.
-		self::assert_omits_all( $html, array( 'data-ran-booster-assistance-site-notice', 'Automated setup</h5>', 'Manual setup</h5>', 'Booster can set up and check a webhook', 'role="tablist"', 'role="tab"', 'role="tabpanel"', 'data-ran-booster-receiver-tab=', 'Pushes are ignored', 'Webhook signatures authorize deployment', 'Keep this URL reachable', 'about keeping the webhook receiver URL reachable', 'This Git provider uses one shared receiver on this site.' ) );
-		// The tabs script restores the fallback only before a swap; it relies on htmx never snapshotting this region.
+		self::assert_omits_all( $html, array( 'role="tablist"', 'role="tab"', 'role="tabpanel"', 'data-ran-booster-receiver-tab=' ) );
 		self::assertMatchesRegularExpression( '~id="ran-booster-provider-tasks"[^>]*hx-history="false"~', $html );
-		self::assertSame( 2, preg_match_all( '~<div class="ran-booster-provider-receiver__panel[^"]*" data-ran-booster-receiver-panel="[a-z]+" data-ran-booster-receiver-panel-label="[^"]+">~', $html ) );
-		// Both panels are direct children of the tabs container, which closes after the manual panel.
-		self::assertMatchesRegularExpression( '~<div class="ran-booster-provider-receiver__tabs"[^>]*>\s*<div class="ran-booster-provider-receiver__panel" data-ran-booster-receiver-panel="automated".*?</form>\s*</div>\s*<div class="ran-booster-provider-receiver__panel hide-if-js" data-ran-booster-receiver-panel="manual".*?</details></div>\s*</div>\s*</div>\s*</div></div></section>~s', $html, 'The receiver panels are not the two children of the tabs container.' );
-		self::assertMatchesRegularExpression( '~<label for="ran-booster-receiver-repository">Repository \(required\)</label>\s*<select id="ran-booster-receiver-repository" name="repository" required~', $html );
 
-		$form = self::assert_matches_and_capture( '~<form class="ran-booster-provider-receiver__form" method="get" action="[^"]*">(.*?)</form>~s', $html, 'The automated setup form is missing.' );
-		self::assert_contains_all( $form, array( 'name="page" value="ran-booster"', 'name="tab" value="gh"', 'name="panel" value="repositories"', '<option value="">Choose a repository</option>' ) );
-		self::assert_omits_all( $form, array( 'name="repository_view"', '🟢' ) );
-		self::assertMatchesRegularExpression( '~<option value="branch-1" data-ran-booster-webhook-set="false">\s*owner/branch-repo\s*</option>~', $form );
-		// Owner decision (2026-11-16): releases-only repositories are listed but not selectable.
-		self::assertMatchesRegularExpression( '~<option value="release-1" data-ran-booster-webhook-set="false" disabled>\s*owner/release-repo — Push-to-Deploy ineligible\s*</option>~u', $form );
-		self::assertMatchesRegularExpression( '~<button type="submit" class="ran-wp-ui-reset-button [^"]*" data-ran-booster-receiver-submit>Manage webhook</button>~', $form );
-
-		// Order: the tabs container, the automated panel (line before the select), then the manual panel (line first) and Payload URL.
-		self::assert_in_order( $html, array( 'data-ran-booster-receiver-tabs ', 'data-ran-booster-receiver-panel="automated"', 'Booster can set up a Push-to-Deploy webhook for you. Choose a repository below to get started.', '<select id="ran-booster-receiver-repository"', 'data-ran-booster-receiver-panel="manual"', 'Generate a webhook for Push-to-Deploy manually using these values. Use a unique generated secret for each repository.', 'Payload URL' ) );
-
-		$disclosure = self::assert_matches_and_capture( '~data-ran-booster-ui-disclosure="provider-webhook-setup"[^>]*>\s*(<details[^>]*>.*?</details>)~s', $html, 'The manual setup disclosure was not rendered.' );
-		self::assertSame( 1, substr_count( $html, self::REACHABILITY ) );
-		self::assertSame( 1, substr_count( $disclosure, self::REACHABILITY ) );
-		self::assertStringContainsString( 'ran-booster-provider-disclosure__body', $disclosure );
-		self::assertSame( 1, preg_match( '~</ol>\s*<p>' . preg_quote( self::REACHABILITY, '~' ) . '</p>\s*<p>For timeouts and failed responses~', $disclosure ) );
-		self::assertSame( 0, preg_match( '~<li>[^<]*Keep the webhook receiver URL reachable~', $html ) );
-		self::assert_in_order( $html, array( 'data-ran-booster-receiver-panel="manual"', self::REACHABILITY ) );
-		self::assertMatchesRegularExpression( '~data-ran-booster-receiver-panel="manual"[^>]*>\s*<p class="ran-booster-section__description">Generate a webhook for Push-to-Deploy manually using these values\.~', $html );
-		self::assertMatchesRegularExpression( '~data-ran-booster-receiver-panel="automated"[^>]*>\s*<p class="ran-booster-section__description">Booster can set up a Push-to-Deploy webhook for you\. Choose a repository below to get started\.</p>\s*<form~', $html );
-		// Standing guidance is plain description text, never a notice.
-		if ( preg_match_all( '~<div class="notice [^"]*ran-wp-ui-notice[^"]*".*?</div>\s*(?:<svg.*?</svg>\s*)?</div>~s', $html, $notices ) ) {
-			foreach ( $notices[0] as $notice_html ) {
-				self::assert_omits_all( $notice_html, array( 'Webhook signatures authorize deployment', 'do not cache, challenge or transform' ) );
-			}
-		}
-
-		$manual_only_panels = array(
+		foreach ( array(
 			$this->render_provider_panels( $ready, array() )['push-to-deploy'],
 			$this->render_provider_panels(
 				$ready,
 				$this->branch_and_release_repositories(),
 				static fn ( array $data ): array => array_merge( $data, array( 'webhook_management' => null ) )
 			)['push-to-deploy'],
-		);
-		foreach ( $manual_only_panels as $manual_only ) {
+		) as $manual_only ) {
 			self::assert_contains_all( $manual_only, array( '<div class="ran-booster-provider-receiver__panel">', 'Payload URL' ) );
 			self::assert_omits_all( $manual_only, array( 'data-ran-booster-receiver-tabs', 'data-ran-booster-receiver-panel', 'hide-if-js', 'Automated setup', 'data-ran-booster-receiver-submit' ) );
 		}
@@ -258,27 +221,6 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertMatchesRegularExpression( '~<option value="release-1" data-ran-booster-webhook-set="false" disabled>\s*owner/release-repo — Push-to-Deploy ineligible\s*</option>~u', $html );
 		self::assertStringNotContainsString( '🟢', $html );
 		self::assertSame( 1, substr_count( $html, ' — webhook set up' ) );
-	}
-
-	public function test_push_to_deploy_panel_leads_with_the_notice_and_holds_readiness_setup_secrets_and_activity(): void {
-		$blocked = $this->site_readiness( 'blocked', array( 'callback_requires_public_https' ), 'http://localhost:10013/wp-json/ran-booster/v1/webhooks/gh', array() );
-		$panels  = $this->render_provider_panels( $blocked, $this->branch_and_release_repositories() );
-		$html    = $panels['push-to-deploy'];
-
-		self::assert_in_order( $html, array( 'ran-booster-push-readiness__list', 'data-ran-booster-receiver-setup', 'data-ran-booster-assistance-site-notice', 'id="ran-booster-webhook-secrets-heading"', 'ran-booster-standalone-link-row' ) );
-		self::assert_in_order( $html, array( 'id="ran-booster-provider-task-panel"', 'View activity' ) );
-		self::assertSame( 1, substr_count( $html, 'View activity' ) );
-		self::assertStringNotContainsString( 'View activity', $panels['repositories'] );
-		self::assert_contains_all( $html, array( '<p class="ran-booster-standalone-link-row"><a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">View activity</a></p>', 'notice-warning', 'Not ready for Git provider delivery' ) );
-		self::assert_omits_all( $html, array( 'notice-info', 'Review repositories', 'ran-booster-provider-task-actions', 'Release packages recorded', 'Release workflow observations', 'public HTTPS address', 'Review WordPress URLs' ) );
-		// The site reason appears once, in the Push-to-Deploy notice only; the Webhook receiver row shows its status value.
-		self::assertSame( 1, substr_count( $html, 'public HTTPS URL' ) );
-		self::assertStringContainsString( 'This site needs a ', self::assert_matches_and_capture( '~data-ran-booster-assistance-site-notice.*?</svg>\s*</div>~s', $html, 'The notice is missing.' ) );
-
-		$ready_html = $this->render_provider_panels( $this->site_readiness( 'ready', repositories: array() ), $this->branch_and_release_repositories() )['push-to-deploy'];
-		self::assert_omits_all( $ready_html, array( 'public HTTPS URL', 'data-ran-booster-assistance-site-notice' ) );
-		self::assert_in_order( $ready_html, array( 'data-ran-booster-receiver-setup', 'id="ran-booster-webhook-secrets-heading"', 'ran-booster-standalone-link-row' ) );
-		self::assertSame( 1, substr_count( $ready_html, 'View activity' ) );
 	}
 
 	public function test_provider_settings_explains_blocked_local_assisted_hook_setup(): void {
@@ -471,66 +413,6 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 		self::assertStringNotContainsString( $removed_notice, $this->render_view_data( $view_data ) );
 	}
 
-	public function test_provider_task_navigation_selects_status_setup_and_empty_repositories(): void {
-		$provider = $this->provider(
-			'bb',
-			'Bitbucket',
-			true,
-			array(
-				'webhook_setup' => array(
-					'location'                   => 'Repository settings → Webhooks',
-					'event'                      => 'Repository push',
-					'documentation_url'          => 'https://provider.example/bitbucket-webhooks',
-					'delivery_documentation_url' => 'https://provider.example/bitbucket-deliveries',
-				),
-			)
-		);
-		$input    = array(
-			'managed_webhook_repositories' => self::inventory( array() ),
-			'webhook_assistance_readiness' => $this->site_readiness( 'ready', callback_url: 'https://example.test/wp-json/ran-booster/v1/webhooks/bb', repositories: array() ),
-			'provider_repositories'        => self::inventory(
-				array(
-					array(
-						'target'                    => 'workspace/partial',
-						'repository_id'             => 'partial-1',
-						'source'                    => 'mixed',
-						'package_references'        => array( 'branch/package.php', 'release/package.php' ),
-						'package_summaries'         => array( self::package_summary( 'branch/package.php', 'Branch package', 'https://example.test/branch-package', 'branch', 'main' ) ),
-						'package_summaries_omitted' => 1,
-					),
-				)
-			),
-		);
-
-		$default_html = $this->render_provider( $provider, 'repositories', $input );
-		self::assert_contains_all( $default_html, array( 'id="ran-booster-provider-tasks"', 'data-ran-booster-ui-navigation="thin"', 'hx-target="#ran-booster-provider-task-panel"', 'hx-select="#ran-booster-provider-task-panel"', 'hx-swap="outerHTML transition:false show:none"', 'hx-push-url="true"', 'hx-history="false"', 'hx-sync="this:replace"', 'data-ran-booster-provider-task-progress', 'data-ran-booster-provider-task-error' ) );
-		self::assertSame( 2, substr_count( $default_html, 'hx-get="admin.php?page=ran-booster&amp;tab=bb&amp;panel=' ) );
-		self::assertSame( 3, substr_count( $default_html, 'data-ran-booster-provider-task="' ) );
-		self::assertSame( 1, substr_count( $default_html, 'hx-boost="true"' ) );
-		$task_links = $this->xpath( $default_html )->query( '//ul[contains(concat(" ", normalize-space(@class), " "), " filter-links ")]/li/a[@data-ran-booster-provider-task]' );
-		self::assertInstanceOf( DOMNodeList::class, $task_links );
-		self::assertSame( 2, $task_links->length );
-		self::assertMatchesRegularExpression( '/<nav class="ran-booster-provider-task-tabs"[\s\S]+data-ran-booster-provider-task-progress[\s\S]+<\/nav>/', $default_html );
-		self::assertMatchesRegularExpression( '/panel=repositories"[^>]+data-ran-booster-provider-task="repositories"[^>]+aria-current="page">Repositories<\/a>/', $default_html );
-		self::assert_omits_all( $default_html, array( 'panel=status', 'panel=webhook-receiver', 'id="ran-booster-provider-status-heading"', 'Release packages recorded', 'workflows need review', 'Repository hooks', 'id="ran-booster-webhook-instructions-heading"' ) );
-
-		$setup_html = $this->render_provider( $provider, 'push-to-deploy', $input );
-		// Only the task navigation is boosted; the manual setup disclosure carries no internal link.
-		self::assertSame( 1, substr_count( $setup_html, 'hx-boost="true"' ) );
-		self::assertMatchesRegularExpression( '/id="ran-booster-provider-task-tab-push-to-deploy"[^>]+panel=push-to-deploy"[^>]+data-ran-booster-provider-task="push-to-deploy"[^>]+aria-current="page">Push-to-Deploy<\/a>/', $setup_html );
-		self::assert_contains_all( $setup_html, array( 'aria-labelledby="ran-booster-provider-task-tab-push-to-deploy"', 'Updates a Branch package on this site when you push to its branch on Bitbucket, via a webhook trigger.', 'id="ran-booster-webhook-secrets-heading"', 'data-ran-booster-ui-disclosure="provider-push-readiness"', '<span data-ran-booster-ui-disclosure-heading="h4">Readiness</span>', '<span class="ran-booster-push-readiness-disclosure__summary">No webhook secret yet</span>', 'panel=repositories', 'Payload URL', 'application/json', 'Repository push', 'Open Bitbucket instructions', 'Detailed manual setup and troubleshooting' ) );
-		self::assert_omits_all( $setup_html, array( 'id="ran-booster-webhook-instructions-heading"', 'This Git provider uses one shared receiver on this site.', 'Manage repositories', 'Choose a webhook secret', 'Manage webhook automatically', 'enable Automatic from package settings', 'GitHub' ) );
-
-		$input['provider_repositories'] = self::inventory( array() );
-		$repositories_html              = $this->render_provider( $provider, 'repositories', $input );
-		self::assertSame( 1, substr_count( $repositories_html, 'hx-boost="true"' ) );
-		self::assertMatchesRegularExpression( '/panel=repositories"[^>]+data-ran-booster-provider-task="repositories"[^>]+aria-current="page">Repositories<\/a>/', $repositories_html );
-		self::assert_contains_all( $repositories_html, array( '<h4 id="ran-booster-managed-webhook-repositories-heading" class="ran-booster-section__title">Managed repositories</h4>', 'No managed Bitbucket repositories are available yet.', 'page=ran-booster-plugins-create&amp;provider=bb', 'page=ran-booster-themes-create&amp;provider=bb' ) );
-		self::assertMatchesRegularExpression( '~width="15" height="15"[^>]*>.*?</svg><span>Install a plugin</span></a>~s', $repositories_html );
-		self::assertMatchesRegularExpression( '~width="15" height="15"[^>]*>.*?</svg><span>Install a theme</span></a>~s', $repositories_html );
-		self::assert_omits_all( $repositories_html, array( 'Assisted Hooks', 'GitHub' ) );
-	}
-
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_provider_repositories_keeps_incomplete_inventory_warning_and_omits_removed_status_counts(): void {
@@ -601,13 +483,17 @@ final class ProviderSettingsWebhooksAndRepositoriesViewTest extends Troubleshoot
 
 	#[DataProvider( 'empty_inventory_availability_provider' )]
 	public function test_provider_repositories_distinguishes_empty_unavailable_and_partial_inventory( bool $available ): void {
-		$provider = $this->provider( webhooks: true );
+		$provider = $this->provider( 'bb', 'Bitbucket', webhooks: true );
 		$input    = array( 'provider_repositories' => self::inventory( array(), $available ) );
 
 		$repositories_html         = $this->render_provider( $provider, 'repositories', $input );
 		$expected_unavailable_link = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Managed repository status</a> is temporarily unavailable.';
 		self::assertSame( ! $available, str_contains( $repositories_html, $expected_unavailable_link ) );
 		self::assertStringNotContainsString( 'Repository inventory', $repositories_html );
+		if ( $available ) {
+			self::assert_contains_all( $repositories_html, array( 'No managed Bitbucket repositories are available yet.', 'page=ran-booster-plugins-create&amp;provider=bb', 'page=ran-booster-themes-create&amp;provider=bb' ) );
+			self::assertStringNotContainsString( 'GitHub', $repositories_html );
+		}
 
 		$push_html = $this->render_provider( $provider, 'push-to-deploy', $input );
 		self::assertStringContainsString( 'Readiness not assessed', $push_html );

@@ -15,6 +15,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 
 const REPO_ROOT = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -31,49 +32,78 @@ const MUTABLE_SETTINGS_URL =
 	'https://booster.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-mutable_release_auto_updates';
 const INSTALL_PAGE_URL = 'https://booster.test/wp-admin/install-plugin';
 const AJAX_URL = 'https://booster.test/wp-admin/admin-ajax.php';
+const ADMIN_POST_URL = 'https://booster.test/wp-admin/admin-post.php';
 
-function buildInstallFormHtml({ allowMutable }) {
+function buildInstallFormHtml({
+	allowMutable,
+	initialSource = 'release_asset',
+	initialBranchValue = '',
+	initialBranchDisabled = false,
+}) {
 	const allowAttr = allowMutable ? '1' : '0';
+	const releasePressed = initialSource === 'release_asset' ? 'true' : 'false';
+	const branchPressed = initialSource === 'branch' ? 'true' : 'false';
+	const branchPaneHidden = initialSource === 'release_asset' ? ' hidden' : '';
+	const branchDisabledAttr = initialBranchDisabled ? ' disabled' : '';
 	return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Install Plugin</title></head>
+<head><meta charset="utf-8"><title>Install Plugin</title><style>button,input,select{min-height:24px}</style></head>
 <body>
+<main id="wpbody-content">
+	<h1>Install Plugin</h1>
 	<form
 		id="ran-booster-package-create-form"
 		data-ran-booster-package-create="1"
 		data-ran-booster-repository-found="1"
 	>
+		<input type="hidden" name="ran_booster[action]" value="install" />
+		<label for="ran-booster-provider">Provider</label>
 		<select id="ran-booster-provider" name="ran_booster[provider]" class="ran-booster-provider-input">
 			<option value="gh" data-label="GitHub" selected>GitHub</option>
 			<option value="bb" data-label="Bitbucket">Bitbucket</option>
 		</select>
-		<input type="text" name="ran_booster[repository]" class="ran-booster-repository-input" value="owner/example" />
+		<label for="ran-booster-repository-name">Repository</label>
+		<input id="ran-booster-repository-name" type="text" name="ran_booster[repository]" class="ran-booster-repository-input" value="owner/example" />
 
 		<div data-ran-booster-source-card>
-			<button type="button" data-ran-booster-source-choice="release_asset" aria-pressed="true">
+			<button type="button" data-ran-booster-source-choice="release_asset" aria-pressed="${releasePressed}">
 				<span data-ran-booster-source-heading>Published releases</span>
 				<span data-ran-booster-source-description>Install published releases.</span>
-				<span data-ran-booster-source-badge>Selected</span>
+				<span data-ran-booster-source-badge>${initialSource === 'release_asset' ? 'Selected' : ''}</span>
 				<span data-ran-booster-source-meta></span>
 			</button>
 		</div>
 		<div data-ran-booster-source-card>
-			<button type="button" data-ran-booster-source-choice="branch" aria-pressed="false">
+			<button type="button" data-ran-booster-source-choice="branch" aria-pressed="${branchPressed}">
 				<span data-ran-booster-source-description>Install from branch.</span>
-				<span data-ran-booster-source-badge></span>
+				<span data-ran-booster-source-badge>${initialSource === 'branch' ? 'Selected' : ''}</span>
 			</button>
 		</div>
 
+		<div data-ran-booster-source-pane="branch"${branchPaneHidden}>
+			<label for="ran-booster-repository-branch">Repository branch</label>
+			<input id="ran-booster-repository-branch" type="text" name="ran_booster[branch]" class="ran-booster-branch-input" value="${initialBranchValue}"${branchDisabledAttr} />
+		</div>
+
 		<div data-ran-booster-release-setup>
+			<input type="hidden" name="release_id" value="" />
+			<input type="hidden" name="release_tag" value="" />
+			<input type="hidden" name="release_fingerprint" value="" />
+			<input type="hidden" name="ran_booster_release_install_nonce" value="" />
+			<input type="hidden" name="release_channel" value="stable" />
+			<input type="hidden" name="ran_booster_release_install_another" value="" />
 			<div data-ran-booster-release-status hidden>
 				<p data-ran-booster-release-status-heading></p>
 				<p data-ran-booster-release-status-message></p>
 			</div>
 			<div data-ran-booster-release-candidates hidden>
-				<select data-ran-booster-release-select></select>
+				<label for="ran-booster-release-select">Release</label>
+				<select id="ran-booster-release-select" data-ran-booster-release-select></select>
 			</div>
+			<button type="submit" formaction="${ADMIN_POST_URL}" formmethod="post" name="action" value="ran_booster_release_install" data-ran-booster-release-install hidden tabindex="-1" aria-hidden="true"></button>
 		</div>
 
+		<label for="ran-booster-deployment-policy">Updates</label>
 		<select
 			id="ran-booster-deployment-policy"
 			name="ran_booster[deployment_policy]"
@@ -110,7 +140,12 @@ function buildInstallFormHtml({ allowMutable }) {
 				>Immutable releases documentation <span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span></a>
 			</div>
 		</div>
+
+		<div data-ran-booster-branch-install-actions>
+			<button type="submit" data-ran-booster-install-submit="primary">Install plugin</button>
+		</div>
 	</form>
+</main>
 </body>
 </html>`;
 }
@@ -149,9 +184,19 @@ function buildCandidatesFragment(provider) {
 	</div>`;
 }
 
-async function mountInstallForm(page, { allowMutable }) {
+async function mountInstallForm(
+	page,
+	{
+		allowMutable,
+		initialSource = 'release_asset',
+		initialBranchValue = '',
+		initialBranchDisabled = false,
+	}
+) {
 	const pageErrors = [];
 	const consoleErrors = [];
+	const ajaxPosts = [];
+	const adminPosts = [];
 	page.on('pageerror', (error) => pageErrors.push(error.message));
 	page.on('console', (msg) => {
 		if (msg.type() === 'error') {
@@ -159,18 +204,33 @@ async function mountInstallForm(page, { allowMutable }) {
 		}
 	});
 
+	await page.unroute('https://booster.test/**').catch(() => {});
 	await page.route('https://booster.test/**', async (route) => {
 		const request = route.request();
 		if (request.url() === INSTALL_PAGE_URL) {
 			await route.fulfill({
 				status: 200,
 				contentType: 'text/html; charset=utf-8',
-				body: buildInstallFormHtml({ allowMutable }),
+				body: buildInstallFormHtml({
+					allowMutable,
+					initialSource,
+					initialBranchValue,
+					initialBranchDisabled,
+				}),
 			});
 			return;
 		}
 		if (request.url() === AJAX_URL) {
 			const postData = request.postData() || '';
+			ajaxPosts.push(postData);
+			if (postData.includes('ran_booster_release_inspect')) {
+				await route.fulfill({
+					status: 200,
+					contentType: 'text/html; charset=utf-8',
+					body: `<div data-ran-booster-prospective-inspect-fragment data-state="ready" data-release-id="gh-1.2.3" data-release-tag="v1.2.3" data-fingerprint="v2:${'a'.repeat(64)}" data-install-nonce="nonce-install-1"></div>`,
+				});
+				return;
+			}
 			const providerMatch = postData.match(
 				/name="ran_booster\[provider\]"\r?\n\r?\n([^\r\n]+)/
 			);
@@ -180,6 +240,11 @@ async function mountInstallForm(page, { allowMutable }) {
 				contentType: 'text/html; charset=utf-8',
 				body: buildCandidatesFragment(provider),
 			});
+			return;
+		}
+		if (request.url() === ADMIN_POST_URL) {
+			adminPosts.push(request.postData() || '');
+			await route.fulfill({ status: 204, body: '' });
 			return;
 		}
 		await route.abort();
@@ -221,6 +286,8 @@ async function mountInstallForm(page, { allowMutable }) {
 	await page.addScriptTag({ path: RELEASE_MANAGEMENT_SCRIPT });
 
 	return {
+		ajaxPosts,
+		adminPosts,
 		assertClean() {
 			expect(pageErrors, 'Uncaught page errors').toEqual([]);
 			expect(consoleErrors, 'Console errors').toEqual([]);
@@ -349,5 +416,101 @@ test.describe('J18: Install form release immutability warning @smoke', () => {
 		);
 
 		runtime.assertClean();
+	});
+
+	test('omits >191-byte hidden branch field on prospective release requests and re-enables it after history restore (#1690)', async ({
+		page,
+	}) => {
+		const longBranch = 'b'.repeat(220);
+		const switchSource = (source) =>
+			page.evaluate((nextSource) => {
+				const form = document.getElementById(
+					'ran-booster-package-create-form'
+				);
+				form.querySelector(
+					'[data-ran-booster-source-choice="release_asset"]'
+				).setAttribute(
+					'aria-pressed',
+					nextSource === 'release_asset' ? 'true' : 'false'
+				);
+				form.querySelector(
+					'[data-ran-booster-source-choice="branch"]'
+				).setAttribute(
+					'aria-pressed',
+					nextSource === 'branch' ? 'true' : 'false'
+				);
+				form.querySelector(
+					'[data-ran-booster-source-pane="branch"]'
+				).hidden = nextSource !== 'branch';
+				form.dispatchEvent(
+					new CustomEvent('ran-booster:package-source-changed', {
+						bubbles: true,
+						detail: { source: nextSource },
+					})
+				);
+			}, source);
+		const assertZeroAxeViolations = async (state) => {
+			const scan = await scanBoosterAccessibility(page, {
+				journey: 'J18',
+				state,
+			});
+			expect(scan.violationCount).toBe(0);
+		};
+
+		const runtime = await mountInstallForm(page, {
+			allowMutable: false,
+			initialSource: 'branch',
+			initialBranchValue: longBranch,
+		});
+		const branchInput = page.locator('#ran-booster-repository-branch');
+
+		// 1. Background list_candidates runs while Branch is still active and omits ran_booster[branch].
+		await expect.poll(() => runtime.ajaxPosts.length).toBe(1);
+		expect(runtime.ajaxPosts[0]).toContain(
+			'ran_booster_release_list_candidates'
+		);
+		expect(runtime.ajaxPosts[0]).not.toContain('ran_booster[branch]');
+		await expect(branchInput).toBeEnabled();
+		await expect(branchInput).toHaveValue(longBranch);
+		await assertZeroAxeViolations('branch-active-long-branch');
+
+		// 2. Switching to Releases disables ran_booster[branch] while preserving its value; inspect & install omit it.
+		await switchSource('release_asset');
+		await expect(branchInput).toBeDisabled();
+		await expect(branchInput).toHaveValue(longBranch);
+		await assertZeroAxeViolations('releases-active-branch-disabled');
+
+		await page
+			.locator('[data-ran-booster-install-submit="primary"]')
+			.click();
+		await expect.poll(() => runtime.ajaxPosts.length).toBe(2);
+		expect(runtime.ajaxPosts[1]).toContain('ran_booster_release_inspect');
+		expect(runtime.ajaxPosts[1]).not.toContain('ran_booster[branch]');
+		await expect.poll(() => runtime.adminPosts.length).toBe(1);
+		expect(runtime.adminPosts[0]).toContain(
+			'action=ran_booster_release_install'
+		);
+		expect(runtime.adminPosts[0]).not.toContain('ran_booster%5Bbranch%5D');
+		expect(runtime.adminPosts[0]).not.toContain('ran_booster[branch]');
+
+		// 3. Switching back to Branch re-enables ran_booster[branch] with the 220-byte value intact.
+		await switchSource('branch');
+		await expect(branchInput).toBeEnabled();
+		await expect(branchInput).toHaveValue(longBranch);
+		runtime.assertClean();
+
+		// 4. HTMX history-restore regression (S1): mounting with Releases active and branch snapshotted disabled
+		//    still re-enables ran_booster[branch] when switching back to Branch.
+		const restored = await mountInstallForm(page, {
+			allowMutable: false,
+			initialSource: 'release_asset',
+			initialBranchValue: longBranch,
+			initialBranchDisabled: true,
+		});
+		await expect(branchInput).toBeDisabled();
+		await switchSource('branch');
+		await expect(branchInput).toBeEnabled();
+		await expect(branchInput).toHaveValue(longBranch);
+		restored.assertClean();
 	});
 });

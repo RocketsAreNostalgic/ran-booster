@@ -845,22 +845,20 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 		<details id="ran-booster-fix-addon-paused" class="ran-booster-documentation__section ran-booster-disclosure" data-ran-booster-documentation-section name="ran-booster-documentation" tabindex="-1">
 			<summary><?php esc_html_e( 'When an add-on is paused', 'ran-booster' ); ?></summary>
 			<div class="ran-booster-documentation__content ran-booster-disclosure__body">
-				<p><?php esc_html_e( 'When an add-on’s version does not match Booster’s, the add-on pauses itself and its own help chapter is hidden until both versions match again.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'When an add-on’s version does not match Booster’s, the add-on pauses itself and its own help chapter is hidden until both versions match again. Your plugins and themes keep running, but Booster can’t update packages that need the add-on.', 'ran-booster' ); ?></p>
 				<ol>
 					<li>
 						<?php
 						echo wp_kses_post(
 							sprintf(
-								/* translators: 1: WordPress Plugins screen name formatted as bold, 2: Booster Extensions screen name formatted as bold. */
-								esc_html__( 'Update the plugin the notice names, under %1$s or %2$s.', 'ran-booster' ),
-								'<strong>' . esc_html__( 'Plugins', 'ran-booster' ) . '</strong>',
-								'<strong>' . esc_html__( 'Booster → Extensions', 'ran-booster' ) . '</strong>'
+								/* translators: %s: WordPress Plugins screen name formatted as bold. */
+								esc_html__( 'Update the plugin the notice names, under %s in WordPress.', 'ran-booster' ),
+								'<strong>' . esc_html__( 'Plugins', 'ran-booster' ) . '</strong>'
 							)
 						);
 						?>
 					</li>
-					<li><?php esc_html_e( 'If the notice says Booster isn’t running, activate it.', 'ran-booster' ); ?></li>
-					<li><?php esc_html_e( 'If there is no update yet, wait — deleting Booster would delete your saved credentials and tokens too.', 'ran-booster' ); ?></li>
+					<li><?php esc_html_e( 'If there is no update yet, wait for one. Don’t delete Booster to clear the notice, because that also deletes your saved credentials.', 'ran-booster' ); ?></li>
 				</ol>
 			</div>
 		</details>

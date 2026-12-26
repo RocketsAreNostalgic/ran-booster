@@ -442,9 +442,11 @@ final class DocumentationViewTest extends TestCase {
 			trim( (string) $xpath->evaluate( 'string(//details[@id="ran-booster-fix-addon-paused"]/summary)' ) )
 		);
 		$body = (string) $xpath->evaluate( 'string(//details[@id="ran-booster-fix-addon-paused"]/div)' );
-		self::assertStringContainsString( 'Update the plugin the notice names, under Plugins or Booster → Extensions.', $body );
-		self::assertStringContainsString( 'If the notice says Booster isn’t running, activate it.', $body );
-		self::assertStringContainsString( 'deleting Booster would delete your saved credentials and tokens too.', $body );
+		self::assertSame( 2.0, $xpath->evaluate( 'count(//details[@id="ran-booster-fix-addon-paused"]//ol/li)' ) );
+		self::assertStringContainsString( 'Your plugins and themes keep running, but Booster can’t update packages that need the add-on.', $body );
+		self::assertStringContainsString( 'Update the plugin the notice names, under Plugins in WordPress.', $body );
+		self::assertStringContainsString( 'If there is no update yet, wait for one. Don’t delete Booster to clear the notice, because that also deletes your saved credentials.', $body );
+		self::assertStringNotContainsString( 'Booster → Extensions', $body );
 		self::assertStringNotContainsString( 'Add-on hijack paused entry', $html );
 		self::assertStringNotContainsString( 'Add-on hijack paused body.', $html );
 	}

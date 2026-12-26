@@ -560,8 +560,10 @@ does not register and its Documentation chapter or sections are not rendered.
 When Booster is active, the add-on's paused notice should link to Core's
 reserved `#ran-booster-fix-addon-paused` entry on **Booster → Documentation**
 (`admin.php?page=ran-booster&tab=documentation#ran-booster-fix-addon-paused`).
-When Booster is inactive, that screen does not exist, so the paused notice must
-stand on its own without linking to Booster's Documentation screen.
+Paused notices should always keep brief standalone recovery guidance — both when
+Booster is inactive (omitting the Documentation link because that screen does
+not exist) and when running alongside an older Core version that predates
+`#ran-booster-fix-addon-paused`.
 
 Repository locators are provider-owned opaque strings. Booster preserves their
 accepted bytes, rejecting all-whitespace values, control characters and values

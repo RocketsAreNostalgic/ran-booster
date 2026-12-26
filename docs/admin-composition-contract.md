@@ -2826,8 +2826,10 @@ contributed documentation sections are not rendered. Core owns and reserves the
 (`admin.php?page=ran-booster&tab=documentation#ran-booster-fix-addon-paused`)
 for paused-add-on recovery guidance, so add-on contributions cannot claim or
 override it. Add-on paused notices should link to this entry when Booster is
-active, and stand on their own when Booster is inactive (since the Documentation
-screen is unavailable).
+active and always keep brief standalone recovery guidance — covering both
+inactive Booster (where the Documentation screen is unavailable and the link
+must be omitted) and older Core versions that predate
+`#ran-booster-fix-addon-paused`.
 
 The WP Pusher Migrator contributes `ran-booster-wp-pusher-migration` through the
 general sections filter, in Reference. Other extensions must not claim this ID.

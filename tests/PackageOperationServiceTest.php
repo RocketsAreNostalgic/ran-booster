@@ -446,6 +446,14 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		$plugin->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$plugins = new OperationPluginRepository( $plugin );
 		$service = $this->operation_service( $plugins );
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'last_checked'                       => 1700000000,
+			'response'                           => array( 'example/example.php' => (object) array( 'new_version' => '2.0.0' ) ),
+			'ran_wp_release_updater_conditional' => array(
+				'example/example.php' => array( 'etag' => '"old-etag"' ),
+				'other/other.php'     => array( 'etag' => '"other-etag"' ),
+			),
+		);
 
 		$input = $this->input(
 			'edit-plugin',
@@ -468,6 +476,10 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 			)
 		);
 		self::assertSame( 'edited', $service->execute( PackageOperation::from_input( 'edit-plugin', $input ) )['status'] );
+		$stored_transient = $GLOBALS['ran_booster_recheck_transients']['update_plugins'];
+		self::assertArrayNotHasKey( 'example/example.php', $stored_transient->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( 'other/other.php', $stored_transient->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( 'example/example.php', $stored_transient->response );
 		self::assertSame( 'gh', $plugins->edited['provider'] );
 		self::assertSame( 'owner/release', (string) $plugins->edited['repository'] );
 		self::assertSame( 'R_release', $plugins->edited['provider_repository_id'] );

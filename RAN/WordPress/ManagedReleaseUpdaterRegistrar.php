@@ -81,10 +81,7 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 		#[SensitiveParameter] ?callable $credentials = null,
 		int $maximum_artifact_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES
 	): object {
-		return $this->invoke(
-			'plugin',
-			array( $plugin_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes )
-		);
+		return $this->invoke( 'plugin', array( $plugin_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes ) );
 	}
 
 	public function theme(
@@ -97,10 +94,7 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 		#[SensitiveParameter] ?callable $credentials = null,
 		int $maximum_artifact_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES
 	): object {
-		return $this->invoke(
-			'theme',
-			array( $stylesheet_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes )
-		);
+		return $this->invoke( 'theme', array( $stylesheet_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes ) );
 	}
 
 	public function releases(
@@ -112,10 +106,7 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 		#[SensitiveParameter] ?callable $credentials = null,
 		int $maximum_artifact_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES
 	): object {
-		return $this->invoke(
-			'releases',
-			array( $package_type, $repository, $repository_id, $provider, $channel, $credentials, $maximum_artifact_bytes )
-		);
+		return $this->invoke( 'releases', array( $package_type, $repository, $repository_id, $provider, $channel, $credentials, $maximum_artifact_bytes ) );
 	}
 
 	/** @param array<array-key, mixed> $arguments */

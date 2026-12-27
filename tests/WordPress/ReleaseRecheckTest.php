@@ -9,9 +9,14 @@ require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-upd
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Admin\CredentialExpiryObservationStore;
+use RAN\Admin\CredentialSelfDestructPurger;
 use RAN\Admin\PastReleaseObservation;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\PackageSource;
+use RAN\Secrets\SecretsFile;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\WordPress\ReleaseRecheck;
 
 final class ReleaseRecheckTest extends TestCase {
@@ -285,7 +290,10 @@ final class ReleaseRecheckTest extends TestCase {
 			'response'                               => array( 'target/target.php' => (object) array( 'new_version' => '1.1.0' ) ),
 			'no_update'                              => array( 'other/other.php' => (object) array( 'new_version' => '2.0.0' ) ),
 			'ran_wp_release_updater_metadata_offers' => array( 'target/target.php' => array( 'checked' => '1.0.0' ) ),
-			'ran_wp_release_updater_conditional'     => array( 'target/target.php' => array( 'etag' => '"p-etag"' ) ),
+			'ran_wp_release_updater_conditional'     => array(
+				'target/target.php' => array( 'etag' => '"p-etag"' ),
+				'other/other.php'   => array( 'etag' => '"o-etag"' ),
+			),
 			'translations'                           => $translations,
 		);
 		$GLOBALS['ran_booster_recheck_transients']['update_themes']  = (object) array(
@@ -295,6 +303,12 @@ final class ReleaseRecheckTest extends TestCase {
 			'ran_wp_release_updater_conditional' => array( 'target-theme' => array( 'etag' => '"t-etag"' ) ),
 		);
 
+		ReleaseRecheck::clear_conditional_etags( 'plugin', 'target/target.php' );
+		self::assertArrayNotHasKey( 'target/target.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( 'other/other.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( 'target-theme', $GLOBALS['ran_booster_recheck_transients']['update_themes']->ran_wp_release_updater_conditional );
+
+		$GLOBALS['ran_booster_recheck_set'] = array();
 		ReleaseRecheck::clear_conditional_etags();
 
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
@@ -306,9 +320,8 @@ final class ReleaseRecheckTest extends TestCase {
 		self::assertArrayHasKey( 'other/other.php', $plugins->no_update );
 		self::assertArrayHasKey( 'target/target.php', $plugins->ran_wp_release_updater_metadata_offers );
 		self::assertSame( $translations, $plugins->translations );
-		$themes = $GLOBALS['ran_booster_recheck_transients']['update_themes'];
-		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $themes );
-		self::assertArrayHasKey( 'target-theme', $themes->response );
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_themes'] );
+		self::assertArrayHasKey( 'target-theme', $GLOBALS['ran_booster_recheck_transients']['update_themes']->response );
 
 		// A second call when conditional maps are already absent performs no writes, and failures never escape.
 		$GLOBALS['ran_booster_recheck_set'] = array();
@@ -318,6 +331,22 @@ final class ReleaseRecheckTest extends TestCase {
 		$GLOBALS['ran_booster_recheck_read_failure'] = true;
 		ReleaseRecheck::clear_conditional_etags();
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+	}
+
+	public function test_purging_an_expired_credential_clears_conditional_etags(): void {
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'ran_wp_release_updater_conditional' => array( 'target/target.php' => array( 'etag' => '"p-etag"' ) ),
+		);
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'purge_expired_credentials' )->willReturn( array( 'gh' => array( 'expired-id' ) ) );
+		( new CredentialSelfDestructPurger(
+			$secrets,
+			$this->createStub( CredentialExpiryObservationStore::class ),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			$this->createStub( RepositoryBranchCheckEvidenceStore::class )
+		) )->purge();
+
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_plugins'] );
 	}
 
 	/** @return iterable<string, array{array<string, mixed>, array{version: string, at: string}|null, 2?: string}> */

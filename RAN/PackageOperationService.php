@@ -818,8 +818,9 @@ final readonly class PackageOperationService {
 				'expected_deployment_policy' => $operation->deployment_policy->value,
 			);
 		}
-		$resetting = ReleaseRecheck::would_reset( $existing->get_source(), $existing->get_deployment_policy(), $operation->deployment_policy );
-		$result    = 'plugin' === $operation->package_type
+		$resetting          = ReleaseRecheck::would_reset( $existing->get_source(), $existing->get_deployment_policy(), $operation->deployment_policy );
+		$credential_changed = $release_managed && $existing->get_credential_id() !== ( $repository->reference->credential_id ?? '' );
+		$result             = 'plugin' === $operation->package_type
 			? $this->plugins->edit_plugin( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) )
 			: $this->themes->edit_theme( $identifier, $this->edit_input( $operation, $repository, $existing, $release_managed ) );
 		$result->require_success();
@@ -837,6 +838,8 @@ final readonly class PackageOperationService {
 			} else {
 				ReleaseRecheck::request( $operation->package_type, $identifier );
 			}
+		} elseif ( $credential_changed ) {
+			ReleaseRecheck::clear_conditional_etags( $operation->package_type, $identifier );
 		}
 
 		$saved = $this->find( $operation->package_type, $identifier );

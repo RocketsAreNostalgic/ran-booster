@@ -15,47 +15,17 @@ final class ManagedReleaseUpdaterRegistrarTest extends TestCase {
 		$runtime   = new RecordingReleaseUpdaterRuntime();
 		$registrar = new ManagedReleaseUpdaterRegistrar( $runtime );
 
-		$registrar->plugin(
-			'/wordpress/wp-content/plugins/example/example.php',
-			'owner/example',
-			'42',
-			'github',
-			'stable',
-			'manual',
-			null,
-			PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES
-		);
+		$registrar->plugin( '/wordpress/wp-content/plugins/example/example.php', 'owner/example', '42', 'github', 'stable', 'manual', null, PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES );
 
 		self::assertSame( 'plugin', $runtime->method );
-		self::assertSame(
-			array(
-				'/wordpress/wp-content/plugins/example/example.php',
-				'owner/example',
-				'42',
-				'github',
-				'stable',
-				'manual',
-				null,
-				PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
-			),
-			$runtime->arguments
-		);
+		self::assertSame( array( '/wordpress/wp-content/plugins/example/example.php', 'owner/example', '42', 'github', 'stable', 'manual', null, PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES ), $runtime->arguments );
 	}
 
 	public function test_non_default_native_target_limit_uses_eight_argument_updater_contract(): void {
 		$runtime   = new RecordingReleaseUpdaterRuntime();
 		$registrar = new ManagedReleaseUpdaterRegistrar( $runtime );
 
-		$registrar->plugin(
-			'/wordpress/wp-content/plugins/example/example.php',
-			'owner/example',
-			'42',
-			'github',
-			'stable',
-			'manual',
-			null,
-			1048576
-		);
+		$registrar->plugin( '/wordpress/wp-content/plugins/example/example.php', 'owner/example', '42', 'github', 'stable', 'manual', null, 1048576 );
 
 		self::assertCount( 8, $runtime->arguments );
 		self::assertSame( 1048576, $runtime->arguments[7] );
@@ -67,27 +37,12 @@ final class ManagedReleaseUpdaterRegistrarTest extends TestCase {
 
 		$registrar->theme( '/wordpress/wp-content/themes/example/style.css', 'owner/example', '42', 'github' );
 		self::assertSame( 'theme', $runtime->method );
-		self::assertSame(
-			array(
-				'/wordpress/wp-content/themes/example/style.css',
-				'owner/example',
-				'42',
-				'github',
-				'stable',
-				'manual',
-				null,
-				PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
-			),
-			$runtime->arguments
-		);
+		self::assertSame( array( '/wordpress/wp-content/themes/example/style.css', 'owner/example', '42', 'github', 'stable', 'manual', null, PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES ), $runtime->arguments );
 
 		$credentials = static fn (): ?array => null;
 		$registrar->releases( 'plugin', 'owner/example', '42', 'github', 'prerelease', $credentials, 2097152 );
 		self::assertSame( 'releases', $runtime->method );
-		self::assertSame(
-			array( 'plugin', 'owner/example', '42', 'github', 'prerelease', $credentials, 2097152 ),
-			$runtime->arguments
-		);
+		self::assertSame( array( 'plugin', 'owner/example', '42', 'github', 'prerelease', $credentials, 2097152 ), $runtime->arguments );
 
 		$sensitive_positions = array(
 			'plugin'   => 6,

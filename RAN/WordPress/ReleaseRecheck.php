@@ -48,20 +48,40 @@ final class ReleaseRecheck {
 	}
 
 	/**
-	 * Clear conditional ETag sidecars across plugin and theme update transients after credential or
-	 * lookup-profile changes so the next check fetches fresh data instead of a stale 304 not_modified.
-	 * Preserves cached offers, `checked`, `last_checked`, and `translations`, and never throws.
+	 * Clear conditional ETag sidecars across plugin and theme update transients (or for specific targets
+	 * when $package_type and $identifiers are supplied) so the next check fetches fresh data instead of
+	 * a stale 304 not_modified. Preserves cached offers, `checked`, `last_checked`, and `translations`,
+	 * and never throws.
 	 */
-	public static function clear_conditional_etags(): void {
-		foreach ( array( 'update_plugins', 'update_themes' ) as $transient_name ) {
+	public static function clear_conditional_etags( ?string $package_type = null, string ...$identifiers ): void {
+		$transients = null === $package_type ? array( 'update_plugins', 'update_themes' ) : array( 'plugin' === $package_type ? 'update_plugins' : 'update_themes' );
+		$targets    = array_values( array_unique( array_filter( $identifiers, static fn ( string $id ): bool => '' !== $id ) ) );
+		$property   = self::CONDITIONAL_MAP;
+		foreach ( $transients as $transient_name ) {
 			try {
 				$transient = self::read_raw_transient( $transient_name );
-				if ( ! is_object( $transient ) || ! isset( $transient->{self::CONDITIONAL_MAP} )
-					|| ( is_array( $transient->{self::CONDITIONAL_MAP} ) && array() === $transient->{self::CONDITIONAL_MAP} ) ) {
+				if ( ! is_object( $transient ) || ! isset( $transient->{$property} ) || array() === $transient->{$property} ) {
 					continue;
 				}
 				$copy = clone $transient;
-				unset( $copy->{self::CONDITIONAL_MAP} );
+				if ( array() === $targets || ! isset( $copy->{$property} ) || ! is_array( $copy->{$property} ) ) {
+					unset( $copy->{$property} );
+				} else {
+					$removed = 0;
+					$total   = count( $copy->{$property} );
+					foreach ( $targets as $target ) {
+						if ( array_key_exists( $target, $copy->{$property} ) ) {
+							unset( $copy->{$property}[ $target ] );
+							++$removed;
+						}
+					}
+					if ( 0 === $removed ) {
+						continue;
+					}
+					if ( $removed === $total ) {
+						unset( $copy->{$property} );
+					}
+				}
 				self::write_raw_transient( $transient_name, $copy );
 			} catch ( Throwable ) {
 				continue;
@@ -128,11 +148,8 @@ final class ReleaseRecheck {
 		if ( function_exists( __NAMESPACE__ . '\\get_site_option' ) || function_exists( 'get_site_option' ) ) {
 			return get_site_option( '_site_transient_' . $transient_name );
 		}
-		if ( function_exists( __NAMESPACE__ . '\\get_site_transient' ) || function_exists( 'get_site_transient' ) ) {
-			return get_site_transient( $transient_name );
-		}
 
-		return false;
+		return ( function_exists( __NAMESPACE__ . '\\get_site_transient' ) || function_exists( 'get_site_transient' ) ) ? get_site_transient( $transient_name ) : false;
 	}
 
 	/**
@@ -148,11 +165,8 @@ final class ReleaseRecheck {
 		if ( function_exists( __NAMESPACE__ . '\\update_site_option' ) || function_exists( 'update_site_option' ) ) {
 			return update_site_option( '_site_transient_' . $transient_name, $value );
 		}
-		if ( function_exists( __NAMESPACE__ . '\\set_site_transient' ) || function_exists( 'set_site_transient' ) ) {
-			return set_site_transient( $transient_name, $value );
-		}
 
-		return false;
+		return ( function_exists( __NAMESPACE__ . '\\set_site_transient' ) || function_exists( 'set_site_transient' ) ) ? set_site_transient( $transient_name, $value ) : false;
 	}
 
 	/** @param list<string> $targets */

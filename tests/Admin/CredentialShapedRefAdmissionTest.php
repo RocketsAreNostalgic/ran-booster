@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
@@ -51,11 +53,6 @@ use RAN\Webhook\WebhookProcessor;
 use RAN\WordPress\WordPressUpdaterLock;
 use WP_Error;
 
-require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
-require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Deployment/DeploymentCoordinatorWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-
 /** Verifies manual and webhook admission reject credential-shaped refs before any state, activity, or package writes. */
 final class CredentialShapedRefAdmissionTest extends TestCase {
 	use AssertsExceptions;
@@ -78,6 +75,13 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
+		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Deployment/DeploymentCoordinatorWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WPError.php';
+
 		$this->directory = sys_get_temp_dir() . '/ran-booster-ref-refusal-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- The debug sink belongs exclusively to this isolated test.
 		self::assertTrue( mkdir( $this->directory, 0700 ) );
@@ -107,6 +111,8 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		rmdir( $this->directory );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_manual_and_authenticated_webhook_refuse_before_attempt_activity_or_package_writes(): void {
 		$expected_notice = array(
 			'ran_booster_credential_shaped_ref',
@@ -115,10 +121,10 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		);
 
 		foreach ( DeploymentRequestTest::credential_shaped_refs() as $label => list( $ref ) ) {
-			$this->configure( $ref );
+			$this->configure( $ref, label: $label );
 			$before    = clone $this->package;
 			$dashboard = $this->createMock( Dashboard::class );
-			$dashboard->expects( self::never() )->method( 'add_failure_message' );
+			$this->forbid_call( $dashboard, 'add_failure_message', $label );
 			$notice = null;
 			$result = $this->controller()->perform(
 				$dashboard,
@@ -155,6 +161,8 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_ordinary_ref_reaches_real_webhook_admission_and_corrupt_stored_ref_stays_fail_closed(): void {
 		$this->configure( 'feature/token-cleanup', false );
 		$this->seed_management();
@@ -177,6 +185,8 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		self::assertStringNotContainsString( 'ref-canary-840', $failure->getMessage() );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_ordinary_ref_reaches_manual_admission_without_filesystem_execution(): void {
 		$this->configure( 'feature/token-cleanup', false, allow_archive_preparation: true );
 		$this->seed_management();
@@ -189,6 +199,8 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		self::assertSame( 'feature/token-cleanup', $this->attempts->find_exact( (int) $row['id'] )?->get_request()->configured_branch );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_generic_invalid_ref_retains_existing_manual_failure(): void {
 		$this->configure( str_repeat( 'a', 256 ) );
 		$dashboard = $this->createMock( Dashboard::class );
@@ -230,13 +242,13 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		);
 	}
 
-	private function configure( string $ref, bool $guard_activity = true, bool $allow_archive_preparation = false ): void {
+	private function configure( string $ref, bool $guard_activity = true, bool $allow_archive_preparation = false, ?string $label = null ): void {
 		unset( $GLOBALS['ran_booster_test_status_header'] );
 		$this->database = new AttemptRepositoryDatabase();
 		$this->plugins  = $this->createMock( PluginRepository::class );
 		$this->themes   = $this->createMock( ThemeRepository::class );
-		$this->plugins->expects( self::never() )->method( 'adopt' );
-		$this->themes->expects( self::never() )->method( 'adopt' );
+		$this->forbid_call( $this->plugins, 'adopt', $label );
+		$this->forbid_call( $this->themes, 'adopt', $label );
 		$this->capture->start();
 		$this->package = Plugin::from_wp_array(
 			'example/example.php',
@@ -269,7 +281,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		if ( $allow_archive_preparation ) {
 			$provider->expects( self::once() )->method( 'prepare_archive' )->willThrowException( new \RuntimeException( 'Isolated archive preparation is intentionally unavailable.' ) );
 		} else {
-			$provider->expects( self::never() )->method( 'prepare_archive' );
+			$this->forbid_call( $provider, 'prepare_archive', $label );
 		}
 		$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( $gh, array( 'x-fixture-signature' ) ) );
 		$provider->method( 'normalize_webhook' )->willReturnCallback(
@@ -280,9 +292,9 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$this->registry->seal();
 
 		$activity_db = $this->createMock( \wpdb::class );
-		$activity_db->expects( self::never() )->method( 'query' );
-		$activity_db->expects( self::never() )->method( 'insert' );
-		$activity_db->expects( self::never() )->method( 'get_results' );
+		$this->forbid_call( $activity_db, 'query', $label );
+		$this->forbid_call( $activity_db, 'insert', $label );
+		$this->forbid_call( $activity_db, 'get_results', $label );
 		$this->attempts = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_attempts',
@@ -300,6 +312,18 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			new WordPressWorkerWakeup( $this->attempts ),
 			'/unused/maintenance',
 			$lock
+		);
+	}
+
+	private function forbid_call( MockObject $mock, string $method, ?string $label ): void {
+		if ( null === $label ) {
+			$mock->expects( self::never() )->method( $method );
+			return;
+		}
+		$mock->method( $method )->willReturnCallback(
+			static function () use ( $method, $label ): never {
+				self::fail( 'Unexpected ' . $method . '() call for ref: ' . $label );
+			}
 		);
 	}
 

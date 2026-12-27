@@ -48,6 +48,8 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		unset( $_SERVER['REQUEST_METHOD'], $GLOBALS['ran_booster_get_test_actions'], $GLOBALS['wpdb'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_passive_guard_matches_only_the_exact_get_request(): void {
 		$troubleshooting = array(
 			'page' => 'ran-booster',
@@ -103,7 +105,8 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 			} else {
 				$_SERVER['REQUEST_METHOD'] = $method;
 			}
-			$_GET = $query;
+			$_GET  = $query;
+			$_POST = array();
 
 			self::assertSame( $expected, $booster->is_passive_troubleshooting_request(), $label );
 		}
@@ -173,15 +176,25 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 			$_POST['ran_booster'] = $payload;
 			$GLOBALS['ran_booster_test_capabilities']['manage_options'] = $capability;
 			$GLOBALS['ran_booster_test_nonce_valid']                    = $nonce;
-			$valid = $capability && $nonce && array_keys( $payload ) === array( 'action' );
-			$fixture['dashboard']->expects( $valid ? self::once() : self::never() )->method( 'post_generate_support_report' );
-			$fixture['dashboard']->expects( self::never() )->method( 'post_run_troubleshooting' );
+			$valid        = $capability && $nonce && array_keys( $payload ) === array( 'action' );
+			$report_calls = 0;
+			$fixture['dashboard']->method( 'post_generate_support_report' )->willReturnCallback(
+				static function () use ( &$report_calls ): void {
+					++$report_calls;
+				}
+			);
+			$fixture['dashboard']->method( 'post_run_troubleshooting' )->willReturnCallback(
+				static function () use ( $label ): never {
+					self::fail( 'Unexpected post_run_troubleshooting() call for case: ' . $label );
+				}
+			);
 			try {
 				$this->run_admin_init();
 				self::assertTrue( $valid, $label );
 			} catch ( \RuntimeException $exception ) {
 				self::assertFalse( $valid, $label . ': ' . $exception->getMessage() );
 			}
+			self::assertSame( $valid ? 1 : 0, $report_calls, $label );
 			$this->assert_bootstrap_state( $fixture, false, $label );
 			self::assertContains( 'manage_options', $GLOBALS['ran_booster_test_capability_checks'], $label );
 			self::assertSame( $capability ? array( 'ran-booster-generate-support-report' ) : array(), $GLOBALS['ran_booster_test_nonce_checks'], $label );
@@ -318,9 +331,27 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$container->bind( \RAN\Dashboard::class, $dashboard );
 		$container->bind( 'RAN\\Storage\\Database', $database );
 		$container->bind( 'RAN\\Storage\\PluginRepository', $plugins );
-		$container->bind( 'RAN\\Dispatcher', new class() { public function dispatch_post_requests(): void {} } );
-		$container->bind( 'RAN\\Admin\\RepositoryPickerController', new class() { public function handle(): void {} } );
-		$container->bind( 'RAN\\Webhook\\WebhookController', new class() { public function register_routes(): void {} } );
+		$container->bind(
+			'RAN\\Dispatcher',
+			new class() {
+				public function dispatch_post_requests(): void {
+				}
+			}
+		);
+		$container->bind(
+			'RAN\\Admin\\RepositoryPickerController',
+			new class() {
+				public function handle(): void {
+				}
+			}
+		);
+		$container->bind(
+			'RAN\\Webhook\\WebhookController',
+			new class() {
+				public function register_routes(): void {
+				}
+			}
+		);
 
 		( new BoosterServiceProvider() )->register( $container, $booster, new \stdClass(), $this->wpdb->basename );
 		$real_secrets = $container->make( SecretsFile::class );

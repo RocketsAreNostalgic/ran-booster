@@ -111,7 +111,7 @@ final class WebhookReadinessTest extends TestCase {
 			'deleted missing credential'           => array( array( array( 'owner/one.php', 'cred_deleted' ) ), array( 'cred_file_one', 'cred_config' ), false, null ),
 			// Zero eligible credentials on provider -> null.
 			'zero eligible empty store'            => array( array( array( 'owner/one.php', 'cred_file_one' ) ), array(), false, null ),
-			'zero eligible only config credential' => array( array( array( 'owner/one.php', 'cred_file_one' ) ), array( 'cred_config' ), false, null ),
+			'zero eligible only config credential' => array( array( array( 'owner/one.php', 'cred_config' ) ), array( 'cred_config' ), false, null ),
 		);
 	}
 
@@ -672,10 +672,13 @@ final class WebhookReadinessTest extends TestCase {
 			);
 
 			// Remains State 3 both when file mods are allowed and when DISALLOW_FILE_MODS is active.
-			foreach ( array( true, false ) as $file_mods_allowed ) {
+			foreach ( array(
+				'file_mods_allowed'  => true,
+				'file_mods_disabled' => false,
+			) as $state => $file_mods_allowed ) {
 				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods_allowed;
 				$GLOBALS['ran_booster_diagnostic_policy_allowed']        = $file_mods_allowed;
-				self::assert_site_projection( $readiness->evaluate( 'gh' ), WebhookReadiness::BLOCKED, array( 'secrets_storage_unavailable' ), WebhookReadiness::STORAGE_UNAVAILABLE, WebhookReadiness::SECRET_UNKNOWN );
+				self::assert_site_projection( $readiness->evaluate( 'gh' ), WebhookReadiness::BLOCKED, array( 'secrets_storage_unavailable' ), WebhookReadiness::STORAGE_UNAVAILABLE, WebhookReadiness::SECRET_UNKNOWN, message: $state );
 			}
 		} finally {
 			InMemorySiteKeyStore::reset( $key_scope );
@@ -952,8 +955,7 @@ final class WebhookReadinessTest extends TestCase {
 		string $target,
 		string $authority_id = '',
 		string $source = 'file',
-		bool $immutable = false,
-		bool $configured = true
+		bool $immutable = false
 	): array {
 		return array(
 			'label'        => $label,
@@ -962,7 +964,7 @@ final class WebhookReadinessTest extends TestCase {
 			'authority_id' => $authority_id,
 			'source'       => $source,
 			'immutable'    => $immutable,
-			'configured'   => $configured,
+			'configured'   => true,
 		);
 	}
 

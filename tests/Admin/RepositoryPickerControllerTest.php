@@ -1214,9 +1214,9 @@ final class RepositoryPickerControllerTest extends TestCase {
 	 * @param list<RepositoryDescriptor>|Closure(RepositoryBrowseRequest): RepositoryBrowseResult $public_owner
 	 * @return RepositoryProvider&RepositoryBrowser&object{requests: list<RepositoryBrowseRequest>, lookups: list<RepositoryLookupRequest>}
 	 */
-	private function dual_mode_provider( array|Closure $accessible, array|Closure $public_owner, string $code = 'gh' ): RepositoryProvider&RepositoryBrowser {
+	private function dual_mode_provider( array|Closure $accessible, array|Closure $public_owner ): RepositoryProvider&RepositoryBrowser {
 		return $this->browser_provider(
-			$code,
+			'gh',
 			static function ( RepositoryBrowseRequest $request ) use ( $accessible, $public_owner ): RepositoryBrowseResult {
 				$handler = RepositoryBrowseMode::ACCESSIBLE === $request->get_mode() ? $accessible : $public_owner;
 
@@ -1255,16 +1255,13 @@ final class RepositoryPickerControllerTest extends TestCase {
 		}
 	}
 
-	/**
-	 * @param array<string, mixed> $extra
-	 * @return array<string, mixed>
-	 */
-	private function browse_accessible( RepositoryProvider $provider, string $credential_id = 'fixture-profile', array $extra = array() ): array {
+	/** @return array<string, mixed> */
+	private function browse_accessible( RepositoryProvider $provider, string $credential_id = 'fixture-profile' ): array {
 		return $this->post_handle(
 			$this->controller( $provider, array( $credential_id ) ),
 			$provider->get_metadata()->code->value,
 			'accessible',
-			array_merge( array( 'credential_id' => $credential_id ), $extra )
+			array( 'credential_id' => $credential_id )
 		);
 	}
 

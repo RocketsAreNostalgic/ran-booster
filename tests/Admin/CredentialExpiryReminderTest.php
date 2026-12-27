@@ -315,7 +315,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assert_omits_all(
 			$overview_html,
 			array( 'test-token-overview_expiry', 'Current credential expiry is unknown' ),
-			'The same captured actionable expiry must be visible in Overview.'
+			'Overview must omit raw credential tokens and the unknown-expiry fallback.'
 		);
 	}
 

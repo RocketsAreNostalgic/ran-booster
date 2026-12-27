@@ -774,6 +774,7 @@ final class ProviderProfileServicesTest extends TestCase {
 		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class ) );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( $code, 'GitLab Fixture', 'https://git.example.com', 'Group', $admin ) );
 		$provider->method( 'get_credential_policy' )->willReturn( $credential_policy );
+		$provider->method( 'prepare_archive' )->willThrowException( new \LogicException( 'Not used in unit test.' ) );
 
 		return $provider;
 	}
@@ -799,6 +800,7 @@ final class ProviderProfileServicesTest extends TestCase {
 		);
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( $code, 'Fixture', 'https://fixture.example', 'Owner', $admin ) );
 		$provider->method( 'get_credential_policy' )->willReturn( $credential_policy );
+		$provider->method( 'prepare_archive' )->willThrowException( new \LogicException( 'Not used in unit test.' ) );
 		$provider->method( 'get_webhook_policy' )->willReturn( $policy );
 		$provider->method( 'get_public_repository_browse_metadata' )->willReturn( new PublicRepositoryBrowseMetadata( true ) );
 

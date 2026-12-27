@@ -72,6 +72,8 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 	private Plugin $package;
 	private TemporaryDebugCapture $capture;
 	private string $directory;
+	/** @var list<string> */
+	private array $forbidden_calls = array();
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -158,6 +160,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			$sinks = wp_json_encode( array( $notice, $response->get_data(), $this->database->rows, $this->database->queries, $this->capture->snapshot() ), JSON_UNESCAPED_SLASHES );
 			self::assertIsString( $sinks, $label );
 			self::assert_omits_all( $sinks, array( $ref, 'ref-canary-840' ), $label );
+			self::assertSame( array(), $this->forbidden_calls, $label );
 		}
 	}
 
@@ -244,9 +247,10 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 
 	private function configure( string $ref, bool $guard_activity = true, bool $allow_archive_preparation = false, ?string $label = null ): void {
 		unset( $GLOBALS['ran_booster_test_status_header'] );
-		$this->database = new AttemptRepositoryDatabase();
-		$this->plugins  = $this->createMock( PluginRepository::class );
-		$this->themes   = $this->createMock( ThemeRepository::class );
+		$this->forbidden_calls = array();
+		$this->database        = new AttemptRepositoryDatabase();
+		$this->plugins         = $this->createMock( PluginRepository::class );
+		$this->themes          = $this->createMock( ThemeRepository::class );
 		$this->forbid_call( $this->plugins, 'adopt', $label );
 		$this->forbid_call( $this->themes, 'adopt', $label );
 		$this->capture->start();
@@ -321,7 +325,8 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			return;
 		}
 		$mock->method( $method )->willReturnCallback(
-			static function () use ( $method, $label ): never {
+			function () use ( $method, $label ): never {
+				$this->forbidden_calls[] = $method . ' for ref: ' . $label;
 				self::fail( 'Unexpected ' . $method . '() call for ref: ' . $label );
 			}
 		);

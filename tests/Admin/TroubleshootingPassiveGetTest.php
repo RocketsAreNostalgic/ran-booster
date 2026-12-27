@@ -178,14 +178,15 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 			$GLOBALS['ran_booster_test_nonce_valid']                    = $nonce;
 			$valid        = $capability && $nonce && array_keys( $payload ) === array( 'action' );
 			$report_calls = 0;
+			$run_calls    = 0;
 			$fixture['dashboard']->method( 'post_generate_support_report' )->willReturnCallback(
 				static function () use ( &$report_calls ): void {
 					++$report_calls;
 				}
 			);
 			$fixture['dashboard']->method( 'post_run_troubleshooting' )->willReturnCallback(
-				static function () use ( $label ): never {
-					self::fail( 'Unexpected post_run_troubleshooting() call for case: ' . $label );
+				static function () use ( &$run_calls ): void {
+					++$run_calls;
 				}
 			);
 			try {
@@ -195,6 +196,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 				self::assertFalse( $valid, $label . ': ' . $exception->getMessage() );
 			}
 			self::assertSame( $valid ? 1 : 0, $report_calls, $label );
+			self::assertSame( 0, $run_calls, $label );
 			$this->assert_bootstrap_state( $fixture, false, $label );
 			self::assertContains( 'manage_options', $GLOBALS['ran_booster_test_capability_checks'], $label );
 			self::assertSame( $capability ? array( 'ran-booster-generate-support-report' ) : array(), $GLOBALS['ran_booster_test_nonce_checks'], $label );

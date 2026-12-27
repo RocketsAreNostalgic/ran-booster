@@ -24,11 +24,14 @@ function loadInitPortabilityExportDownload() {
 	assert.fail('initPortabilityExportDownload must be complete.');
 }
 
-const zipResponse = (headers) => ({
-	ok: true,
-	blob: async () => new Blob(['zip']),
-	headers: { get: (name) => headers[name.toLowerCase()] ?? null },
-});
+const zipResponse = (headers = {}) => {
+	const merged = { 'content-type': 'application/zip', ...headers };
+	return {
+		ok: true,
+		blob: async () => new Blob(['zip']),
+		headers: { get: (name) => merged[name.toLowerCase()] ?? null },
+	};
+};
 
 const jsonError = (data) => ({
 	ok: false,
@@ -40,10 +43,11 @@ async function runExport(responses, locationHref = null) {
 	const queue = Array.isArray(responses) ? responses : [responses];
 	let onSubmit = null;
 	let callIndex = 0;
-	const [links, revoked, intents, toasts, announcements] = Array.from(
-		{ length: 5 },
-		() => []
-	);
+	const links = [];
+	const revoked = [];
+	const intents = [];
+	const toasts = [];
+	const announcements = [];
 	const messageText = {
 		childNodes: [],
 		appendChild(node) {
@@ -53,9 +57,7 @@ async function runExport(responses, locationHref = null) {
 			return this.childNodes.map((n) => n.textContent).join('');
 		},
 		set textContent(value) {
-			this.childNodes = value
-				? [{ type: 'text', textContent: value }]
-				: [];
+			this.childNodes = value ? [{ textContent: value }] : [];
 		},
 	};
 	const message = {
@@ -81,9 +83,8 @@ async function runExport(responses, locationHref = null) {
 
 	globalThis.document = {
 		body: { appendChild: (link) => links.push(link) },
-		createTextNode: (text) => ({ type: 'text', textContent: text }),
+		createTextNode: (text) => ({ textContent: text }),
 		createElement: (tag) => ({
-			type: 'element',
 			tagName: tag.toUpperCase(),
 			href: '',
 			textContent: '',
@@ -134,10 +135,8 @@ async function runExport(responses, locationHref = null) {
 				messageHidden: message.hidden,
 				messageText: messageText.textContent,
 				childNodes: messageText.childNodes.map(
-					({ type, tagName, href, textContent }) =>
-						tagName
-							? { type, tagName, href, textContent }
-							: { type, textContent }
+					({ tagName, href, textContent }) =>
+						tagName ? { tagName, href, textContent } : textContent
 				),
 				lastIntent: intents.at(-1),
 			});
@@ -168,7 +167,6 @@ test('Blueprint export download allowlists valid server filenames and rejects tr
 	for (const filename of validFilenames) {
 		const r = await runExport(
 			zipResponse({
-				'content-type': 'application/zip',
 				'content-disposition': `attachment; filename="${filename}"`,
 			})
 		);
@@ -189,10 +187,7 @@ test('Blueprint export download allowlists valid server filenames and rejects tr
 	];
 	for (const disposition of invalidDispositions) {
 		const r = await runExport(
-			zipResponse({
-				'content-type': 'application/zip',
-				'content-disposition': disposition,
-			})
+			zipResponse({ 'content-disposition': disposition })
 		);
 		assert.equal(
 			r.download,
@@ -205,10 +200,7 @@ test('Blueprint export download allowlists valid server filenames and rejects tr
 test('Blueprint requirement warning header reports warning only for bounded positive integers 1..128', async () => {
 	for (const count of ['1', '128']) {
 		const r = await runExport(
-			zipResponse({
-				'content-type': 'application/zip',
-				'x-ran-blueprint-requirement-warnings': count,
-			})
+			zipResponse({ 'x-ran-blueprint-requirement-warnings': count })
 		);
 		assert.equal(r.messageHidden, false);
 		assert.equal(r.lastIntent, 'warning');
@@ -217,10 +209,10 @@ test('Blueprint requirement warning header reports warning only for bounded posi
 	}
 
 	for (const count of [null, '0', '-1', '129', '1.5', '01', '1x', '1e2']) {
-		const headers = { 'content-type': 'application/zip' };
-		if (count !== null) {
-			headers['x-ran-blueprint-requirement-warnings'] = count;
-		}
+		const headers =
+			count === null
+				? {}
+				: { 'x-ran-blueprint-requirement-warnings': count };
 		const r = await runExport(zipResponse(headers));
 		assert.equal(r.messageHidden, true);
 		assert.equal(r.toasts.length, 1);
@@ -244,7 +236,7 @@ test('Blueprint export error renders structured same-origin and relative admin l
 	const { snapshots, announcements } = await runExport(
 		[
 			storageError({ url: STORAGE_URL, label: STORAGE_LABEL }),
-			zipResponse({ 'content-type': 'application/zip' }),
+			zipResponse(),
 		],
 		TRANSPORTER_URL
 	);
@@ -253,17 +245,8 @@ test('Blueprint export error renders structured same-origin and relative admin l
 	assert.equal(snapshots[0].lastIntent, 'error');
 	assert.equal(snapshots[0].messageText, STORAGE_ERROR);
 	assert.deepEqual(snapshots[0].childNodes, [
-		{
-			type: 'element',
-			tagName: 'A',
-			href: STORAGE_URL,
-			textContent: STORAGE_LABEL,
-		},
-		{
-			type: 'text',
-			textContent:
-				' is unavailable, so Booster did not export credentials.',
-		},
+		{ tagName: 'A', href: STORAGE_URL, textContent: STORAGE_LABEL },
+		' is unavailable, so Booster did not export credentials.',
 	]);
 	assert.deepEqual(announcements, [
 		{ text: '', politeness: 'assertive' },
@@ -305,7 +288,7 @@ test('Blueprint export error falls back to plain text when link metadata is miss
 		assert.equal(r.messageHidden, false);
 		assert.equal(r.messageText, STORAGE_ERROR);
 		assert.equal(
-			r.childNodes.some((n) => n.tagName === 'A'),
+			r.childNodes.some((n) => n?.tagName === 'A'),
 			false,
 			`Expected no anchor for ${JSON.stringify(link)}`
 		);

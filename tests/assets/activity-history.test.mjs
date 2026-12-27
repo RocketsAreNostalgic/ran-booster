@@ -13,13 +13,12 @@ const cursor = (id, key = filterKey) =>
 const range = (n, start = 1) =>
 	Array.from({ length: n }, (_, i) => String(i + start));
 
-function el(attrs = {}) {
+function el(attrs = {}, extra = {}) {
 	const on = new Map();
 	const map = new Map(Object.entries(attrs));
 	return {
 		children: [],
 		dataset: {},
-		disabled: false,
 		hidden: false,
 		textContent: '',
 		addEventListener: (t, fn) => on.set(t, fn),
@@ -34,7 +33,6 @@ function el(attrs = {}) {
 			this.removed = true;
 		},
 		setAttribute: (k, v) => map.set(k, String(v)),
-		removeAttribute: (k) => map.delete(k),
 		trigger(type, fields = {}) {
 			let prevented = false;
 			on.get(type)?.({
@@ -44,6 +42,7 @@ function el(attrs = {}) {
 			});
 			return prevented;
 		},
+		...extra,
 	};
 }
 
@@ -64,8 +63,8 @@ function makeRoot(opts = {}) {
 	const list = el();
 	list.children = o.rows.map((id, i) => {
 		const summary = el();
-		return Object.assign(
-			el({ 'data-ran-booster-activity-row': String(id) }),
+		return el(
+			{ 'data-ran-booster-activity-row': String(id) },
 			{
 				details: { open: i === 0 },
 				summary,
@@ -75,15 +74,12 @@ function makeRoot(opts = {}) {
 	});
 	list.querySelectorAll = (s) => (s.includes('row') ? list.children : []);
 	const href = `https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity&activity_provider=${o.selectedProvider}&activity_package=${encodeURIComponent(o.selectedPackage)}&before=${o.cursor}`;
-	const loadOlder = o.cursor
-		? Object.assign(el({ href }), { parentElement: el() })
-		: null;
-	const progress = Object.assign(el(), { hidden: true });
-	const error = Object.assign(el(), { hidden: true });
+	const loadOlder = o.cursor ? el({ href }, { parentElement: el() }) : null;
+	const progress = el({}, { hidden: true });
+	const error = el({}, { hidden: true });
 	const announcement = el({ class: 'screen-reader-text' });
 	let runner = o.hasRunner ? el({ method: 'post' }) : null;
-	const table = el();
-	table.before = (node) => (runner = node);
+	const table = el({}, { before: (node) => (runner = node) });
 	const provider = { value: o.selectedProvider };
 	const map = {
 		'[data-ran-booster-activity-list]': o.includeList ? list : null,
@@ -96,20 +92,23 @@ function makeRoot(opts = {}) {
 		'[name="activity_provider"]': provider,
 		'[name="activity_package"]': { value: o.selectedPackage },
 	};
-	const root = Object.assign(el(), {
-		isConnected: true,
-		dataset: {
-			ranBoosterActivityFilter: o.filter,
-			ranBoosterActivityHasCursor: o.hasCursor ? '1' : '0',
-			ranBoosterActivityPackage: o.selectedPackage,
-			ranBoosterActivityProvider: o.selectedProvider,
-			ranBoosterActivityUnavailable: o.unavailable ? '1' : '0',
-		},
-		querySelector: (s) =>
-			s === '[data-ran-booster-activity-runner]'
-				? runner
-				: (map[s] ?? null),
-	});
+	const root = el(
+		{},
+		{
+			isConnected: true,
+			dataset: {
+				ranBoosterActivityFilter: o.filter,
+				ranBoosterActivityHasCursor: o.hasCursor ? '1' : '0',
+				ranBoosterActivityPackage: o.selectedPackage,
+				ranBoosterActivityProvider: o.selectedProvider,
+				ranBoosterActivityUnavailable: o.unavailable ? '1' : '0',
+			},
+			querySelector: (s) =>
+				s === '[data-ran-booster-activity-runner]'
+					? runner
+					: (map[s] ?? null),
+		}
+	);
 	return {
 		announcement,
 		error,
@@ -135,24 +134,22 @@ const ok = (responseURL = '', status = 200) => ({
 });
 
 function setup(responses, parsedRoots = [], htmxOn = true) {
-	const listeners = new Map();
 	const initial = makeRoot();
 	const requests = [];
 	const doc = {
 		activeElement: null,
 		readyState: 'loading',
 		querySelector: (s) => (s.includes('activity') ? initial.root : null),
-		addEventListener: (t, fn) =>
-			listeners.set(t, [...(listeners.get(t) ?? []), fn]),
+		addEventListener() {},
 		getElementById: () => null,
 		querySelectorAll: () => [],
 	};
 	initial.loadOlder.ownerDocument = doc;
+	// Simulate browser dropping activeElement when the focused Load Older wrapper is removed.
 	const origRemove = initial.loadOlder.parentElement.remove;
 	initial.loadOlder.parentElement.remove = function () {
-		const owner = initial.loadOlder.ownerDocument;
-		if (owner.activeElement === initial.loadOlder) {
-			owner.activeElement = owner;
+		if (doc.activeElement === initial.loadOlder) {
+			doc.activeElement = doc;
 		}
 		origRemove.call(this);
 	};
@@ -171,10 +168,7 @@ function setup(responses, parsedRoots = [], htmxOn = true) {
 				},
 			}
 		: undefined;
-	const wp = {
-		domReady: (cb) => doc.addEventListener('DOMContentLoaded', cb),
-		i18n: { __: (t) => t },
-	};
+	const wp = { domReady: (cb) => cb(), i18n: { __: (t) => t } };
 	const win = {
 		location: new URL(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
@@ -185,7 +179,6 @@ function setup(responses, parsedRoots = [], htmxOn = true) {
 		parseFromString() {
 			const r = parsedRoots.shift()?.root ?? null;
 			return {
-				querySelector: (s) => (s.includes('activity') ? r : null),
 				querySelectorAll: (s) =>
 					s.includes('activity') && r ? [r] : [],
 			};
@@ -201,7 +194,6 @@ function setup(responses, parsedRoots = [], htmxOn = true) {
 	};
 	ctx.globalThis = ctx;
 	vm.runInNewContext(source, ctx);
-	(listeners.get('DOMContentLoaded') ?? []).forEach((fn) => fn());
 	return { initial, requests, win };
 }
 
@@ -210,6 +202,12 @@ const settle = async () => {
 		await Promise.resolve();
 	}
 };
+
+async function clickLoadOlder(fx) {
+	const prevented = fx.initial.loadOlder.trigger('click');
+	await settle();
+	return prevented;
+}
 
 test('Load older appends rows, preserves nodes, upgrades rate limits, and manages focus', async () => {
 	const last = pageRoot({ cursor: null, rows: range(5, 51) });
@@ -222,26 +220,20 @@ test('Load older appends rows, preserves nodes, upgrades rate limits, and manage
 	const firstRow = fx.initial.list.children[0];
 	fx.initial.loadOlder.ownerDocument.activeElement = fx.initial.loadOlder;
 
-	assert.equal(fx.initial.loadOlder.trigger('click'), true);
-	await settle();
+	assert.equal(await clickLoadOlder(fx), true);
 	assert.equal(fx.initial.announcement.textContent, 'Older activity loaded.');
 	assert.equal(
 		fx.initial.loadOlder.ownerDocument.activeElement,
 		fx.initial.loadOlder
 	);
 
-	assert.equal(fx.initial.loadOlder.trigger('click'), true);
-	await settle();
+	assert.equal(await clickLoadOlder(fx), true);
 	assert.equal(fx.initial.list.children.length, 55);
 	assert.equal(fx.initial.list.children[0], firstRow);
 	assert.equal(firstRow.details.open, true);
-	assert.equal(
-		new URL(fx.requests[0].url).searchParams.get('before'),
-		cursor(25)
-	);
-	assert.equal(
-		new URL(fx.requests[1].url).searchParams.get('before'),
-		cursor(50)
+	assert.deepEqual(
+		fx.requests.map((r) => new URL(r.url).searchParams.get('before')),
+		[cursor(25), cursor(50)]
 	);
 	assert.equal(fx.initial.loadOlder.parentElement.removed, true);
 	assert.equal(last.list.children[0].summary.focused, true);
@@ -296,8 +288,7 @@ test('Load older rejects malformed, mismatched, duplicate, login, unavailable, a
 	];
 	for (const [http, parsed, url = ''] of bad) {
 		const fx = setup([ok(url, http)], parsed ? [parsed] : []);
-		fx.initial.loadOlder.trigger('click');
-		await settle();
+		await clickLoadOlder(fx);
 		assert.equal(fx.initial.list.children.length, 25);
 		assert.equal(fx.initial.error.hidden, false);
 		assert.equal(fx.initial.error.focused, true);
@@ -306,9 +297,11 @@ test('Load older rejects malformed, mismatched, duplicate, login, unavailable, a
 		[() => Promise.reject(new Error('offline')), ok()],
 		[pageRoot()]
 	);
-	offline.initial.loadOlder.trigger('click');
-	await settle();
-	assert.equal(offline.initial.loadOlder.disabled, false);
+	await clickLoadOlder(offline);
+	assert.equal(
+		offline.initial.loadOlder.getAttribute('aria-disabled'),
+		'false'
+	);
 	assert.equal(offline.initial.error.hidden, false);
 	offline.initial.loadOlder.trigger('click');
 	assert.equal(offline.initial.error.hidden, true);
@@ -320,10 +313,8 @@ test('Load older imports queued runner once and announces exhausted pages', asyn
 		[ok(), ok()],
 		[first, pageRoot({ cursor: null, hasRunner: true, rows: ['51'] })]
 	);
-	fx.initial.loadOlder.trigger('click');
-	await settle();
-	fx.initial.loadOlder.trigger('click');
-	await settle();
+	await clickLoadOlder(fx);
+	await clickLoadOlder(fx);
 	assert.equal(fx.initial.runner, first.runner);
 	assert.equal(fx.initial.list.children.length, 51);
 
@@ -335,8 +326,7 @@ test('Load older imports queued runner once and announces exhausted pages', asyn
 	});
 	const done = setup([ok()], [doneRoot]);
 	done.initial.loadOlder.ownerDocument.activeElement = done.initial.loadOlder;
-	done.initial.loadOlder.trigger('click');
-	await settle();
+	await clickLoadOlder(done);
 	assert.equal(done.initial.loadOlder.parentElement.removed, true);
 	assert.equal(
 		done.initial.announcement.textContent,

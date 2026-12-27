@@ -11,24 +11,29 @@ function loadInitShellOffset(dependencies) {
 	const start = source.indexOf('\tfunction initShellOffset(');
 	assert.notEqual(start, -1, 'The initShellOffset function must exist.');
 	let depth = 0;
-	let end = -1;
 	for (let i = source.indexOf('{', start); i < source.length; i++) {
 		if (source[i] === '{') {
 			depth += 1;
-		} else if (source[i] === '}') {
-			depth -= 1;
-			if (depth === 0) {
-				end = i + 1;
-				break;
-			}
+		} else if (source[i] === '}' && --depth === 0) {
+			return Function(
+				...Object.keys(dependencies),
+				`"use strict"; return (${source.slice(start, i + 1)});`
+			)(...Object.values(dependencies));
 		}
 	}
-	assert.notEqual(end, -1, 'The initShellOffset function must be complete.');
-	return Function(
-		...Object.keys(dependencies),
-		`"use strict"; return (${source.slice(start, end)});`
-	)(...Object.values(dependencies));
+	assert.fail('The initShellOffset function must be complete.');
 }
+
+const stickyShell = (height) => ({
+	position: 'sticky',
+	top: '32px',
+	height,
+});
+const assertOffset = (harness, expected) =>
+	assert.deepEqual(harness.writes.at(-1), [
+		'--ran-booster-shell-offset',
+		expected,
+	]);
 
 function createHarness({
 	shell,
@@ -40,24 +45,15 @@ function createHarness({
 	const observers = [];
 	const resizeListeners = [];
 	const docListeners = new Map();
-	const styles = new WeakMap();
 
-	const makeShell = (state) => {
-		if (!state) {
-			return null;
-		}
-		const el = {
-			isConnected: true,
-			state,
-			getBoundingClientRect: () => ({ height: state.height }),
-		};
-		styles.set(el, () =>
-			el.isConnected
-				? { position: state.position, top: state.top }
-				: { position: 'static', top: 'auto' }
-		);
-		return el;
-	};
+	const makeShell = (state) =>
+		state
+			? {
+					isConnected: true,
+					state,
+					getBoundingClientRect: () => ({ height: state.height }),
+				}
+			: null;
 
 	let liveShell = makeShell(shell);
 	const barEl = bar
@@ -67,9 +63,8 @@ function createHarness({
 		querySelector: (sel) =>
 			sel === 'header.ran-admin-shell' ? liveShell : null,
 		getElementById: (id) => (id === 'wpadminbar' ? barEl : null),
-		addEventListener(type, fn) {
-			docListeners.set(type, [...(docListeners.get(type) || []), fn]);
-		},
+		addEventListener: (type, fn) =>
+			docListeners.set(type, [...(docListeners.get(type) || []), fn]),
 		documentElement: {
 			style: {
 				setProperty: (name, value) => writes.push([name, value]),
@@ -77,8 +72,14 @@ function createHarness({
 		},
 	};
 	const window = {
-		getComputedStyle: (el) =>
-			styles.has(el) ? styles.get(el)() : { position: bar.position },
+		getComputedStyle: (el) => {
+			if (el === barEl) {
+				return { position: bar.position };
+			}
+			return el.isConnected
+				? { position: el.state.position, top: el.state.top }
+				: { position: 'static', top: 'auto' };
+		},
 		addEventListener(type, fn) {
 			if (type === 'resize') {
 				resizeListeners.push(fn);
@@ -136,7 +137,7 @@ function createHarness({
 
 test('sticky, non-sticky, and bar-less shells publish exact offsets and deduplicate writes', () => {
 	const sticky = createHarness({
-		shell: { position: 'sticky', top: '32px', height: 111.4 },
+		shell: stickyShell(111.4),
 		bar: { position: 'fixed', bottom: 32 },
 	});
 	assert.deepEqual(sticky.writes, [['--ran-booster-shell-offset', '144px']]);
@@ -148,17 +149,11 @@ test('sticky, non-sticky, and bar-less shells publish exact offsets and deduplic
 
 	sticky.shell.height = 160;
 	sticky.observers[0].callback();
-	assert.deepEqual(sticky.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'192px',
-	]);
+	assertOffset(sticky, '192px');
 
 	sticky.shell.position = 'relative';
 	sticky.resizeListeners[0]();
-	assert.deepEqual(sticky.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'32px',
-	]);
+	assertOffset(sticky, '32px');
 
 	const nonSticky = createHarness({
 		shell: { position: 'relative', top: 'auto', height: 120 },
@@ -178,68 +173,39 @@ test('sticky, non-sticky, and bar-less shells publish exact offsets and deduplic
 });
 
 test('HTMX swaps, disconnect-only observers, shell removal, and ResizeObserver-less re-init stay accurate', () => {
-	const swapped = createHarness({
-		shell: { position: 'sticky', top: '32px', height: 112 },
-	});
-	const { previous, current } = swapped.replaceShell({
-		position: 'sticky',
-		top: '32px',
-		height: 128,
-	});
+	const swapped = createHarness({ shell: stickyShell(112) });
+	const { previous, current } = swapped.replaceShell(stickyShell(128));
 	swapped.fireDocument('htmx:afterSwap');
 	assert.deepEqual(swapped.observers[0].unobserved, [previous]);
 	assert.equal(swapped.observers[0].target, current);
-	assert.deepEqual(swapped.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'160px',
-	]);
+	assertOffset(swapped, '160px');
 
 	current.state.height = 140;
 	swapped.fireDocument('htmx:afterSettle');
 	assert.deepEqual(swapped.observers[0].observed, [previous, current]);
-	assert.deepEqual(swapped.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'172px',
-	]);
+	assertOffset(swapped, '172px');
 
 	swapped.replaceShell(null);
 	swapped.fireDocument('htmx:afterSwap');
-	assert.deepEqual(swapped.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'32px',
-	]);
+	assertOffset(swapped, '32px');
 
-	const restored = swapped.replaceShell({
-		position: 'sticky',
-		top: '32px',
-		height: 100,
-	});
+	const restored = swapped.replaceShell(stickyShell(100));
 	swapped.fireDocument('htmx:afterSwap');
 	assert.equal(swapped.observers[0].target, restored.current);
-	assert.deepEqual(swapped.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'132px',
-	]);
+	assertOffset(swapped, '132px');
 
 	const disconnectOnly = createHarness({
-		shell: { position: 'sticky', top: '32px', height: 112 },
+		shell: stickyShell(112),
 		disconnectOnly: true,
 	});
-	const next = disconnectOnly.replaceShell({
-		position: 'sticky',
-		top: '32px',
-		height: 120,
-	});
+	const next = disconnectOnly.replaceShell(stickyShell(120));
 	disconnectOnly.observers[0].callback();
 	assert.equal(disconnectOnly.observers[0].disconnectCalls, 1);
 	assert.equal(disconnectOnly.observers[0].target, next.current);
-	assert.deepEqual(disconnectOnly.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'152px',
-	]);
+	assertOffset(disconnectOnly, '152px');
 
 	const noRo = createHarness({
-		shell: { position: 'sticky', top: '32px', height: 112 },
+		shell: stickyShell(112),
 		hasResizeObserver: false,
 	});
 	assert.equal(noRo.observers.length, 0);
@@ -247,10 +213,7 @@ test('HTMX swaps, disconnect-only observers, shell removal, and ResizeObserver-l
 	assert.equal(noRo.resizeListeners.length, 1);
 	assert.equal(noRo.docListeners.get('htmx:afterSwap').length, 1);
 	assert.equal(noRo.docListeners.get('htmx:afterSettle').length, 1);
-	noRo.replaceShell({ position: 'sticky', top: '32px', height: 136 });
+	noRo.replaceShell(stickyShell(136));
 	noRo.fireDocument('htmx:afterSwap');
-	assert.deepEqual(noRo.writes.at(-1), [
-		'--ran-booster-shell-offset',
-		'168px',
-	]);
+	assertOffset(noRo, '168px');
 });

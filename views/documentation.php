@@ -784,7 +784,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 					echo wp_kses_post(
 						sprintf(
 							/* translators: 1: Needs attention state label formatted as bold, 2: Unconfirmed state label formatted as bold, 3: .maintenance filename formatted as code. */
-							esc_html__( 'If an update stops after files may have changed, Activity marks it %1$s (Branch deployments) or %2$s (Releases updates). For a %1$s Branch deployment, Booster also blocks further deployments until you review it. For a Releases update or a failed %3$s attempt, nothing is blocked and only the first two steps apply.', 'ran-booster' ),
+							esc_html__( 'If an update stops after files may have changed, Activity marks it %1$s (Branch deployments) or %2$s (Releases updates). For a %1$s Branch deployment, Booster also blocks further deployments until you review it. For a Releases update or a failed %3$s attempt, there is no retry block to clear and only the first two steps apply.', 'ran-booster' ),
 							'<strong>' . esc_html__( 'Needs attention', 'ran-booster' ) . '</strong>',
 							'<strong>' . esc_html__( 'Unconfirmed', 'ran-booster' ) . '</strong>',
 							'<code>.maintenance</code>'
@@ -793,7 +793,18 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 					?>
 				</p>
 				<ol>
-					<li><strong><?php esc_html_e( 'Check the package first:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Open Plugins or Themes in WordPress and confirm the package is present, shows the expected version, has the expected activation state, and works on the site. If files are missing or broken, restore the package from a backup before you go on (Booster’s Reinstall stays blocked until you allow a retry).', 'ran-booster' ); ?></li>
+					<li>
+						<strong><?php esc_html_e( 'Check the package first:', 'ran-booster' ); ?></strong>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: %s: Needs attention state label formatted as bold. */
+								esc_html__( 'Open Plugins or Themes in WordPress and confirm the package is present, shows the expected version, has the expected activation state, and works on the site. If files are missing or broken, restore the package from a backup before you go on (for a %s Branch deployment, Booster’s Reinstall stays blocked until you allow a retry).', 'ran-booster' ),
+								'<strong>' . esc_html__( 'Needs attention', 'ran-booster' ) . '</strong>'
+							)
+						);
+						?>
+					</li>
 					<li>
 						<strong><?php esc_html_e( 'Check for a leftover maintenance file:', 'ran-booster' ); ?></strong>
 						<?php

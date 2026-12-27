@@ -683,11 +683,9 @@ final readonly class ReleaseDiagnosticPresenter {
 		if ( 'release_unavailable' === $normalized ) {
 			return match ( $reason ) {
 				'no_releases' => 'ran-booster-skipped-releases',
-				'digest_missing',
 				'package_asset_missing',
 				'package_asset_ambiguous',
 				'release_incompatible',
-				'package_type_mismatch',
 				'' => 'ran-booster-release-requirements',
 				default => 'release_unavailable' !== $reason ? $this->diagnostic_docs_anchor( $reason ) : '',
 			};

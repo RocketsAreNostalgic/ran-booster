@@ -792,22 +792,6 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		);
 	}
 
-	/** @param list<string> $needles */
-	#[\Override]
-	protected static function assert_contains_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack, $message );
-		}
-	}
-
-	/** @param list<string> $needles */
-	#[\Override]
-	protected static function assert_omits_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack, $message );
-		}
-	}
-
 	/** @return array<string, mixed> */
 	private function fixture_provider_model( string $provider_view, bool $rotation_mode = false ): array {
 		$repo_scope = array(

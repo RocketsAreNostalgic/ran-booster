@@ -201,26 +201,27 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		}
 
 		$dashboard           = $this->rendering_dashboard( $this->missing_secrets() );
-		$dashboard->messages = array_values(
-			array_filter(
-				array(
-					$has_error ? array(
-						'type'    => 'error',
-						'code'    => 'ran_booster_credentials_error',
-						'message' => 'Enter a label & try again.',
-					) : null,
-					array(
-						'type'    => 'warning',
-						'message' => 'Unrelated warning.',
-					),
-					array(
-						'type'     => 'success',
-						'feedback' => 'credential_test',
-						'message'  => 'Unrelated success.',
-					),
-				)
-			)
+		$dashboard->messages = array(
+			array(
+				'type'    => 'warning',
+				'message' => 'Unrelated warning.',
+			),
+			array(
+				'type'     => 'success',
+				'feedback' => 'credential_test',
+				'message'  => 'Unrelated success.',
+			),
 		);
+		if ( $has_error ) {
+			array_unshift(
+				$dashboard->messages,
+				array(
+					'type'    => 'error',
+					'code'    => 'ran_booster_credentials_error',
+					'message' => 'Enter a label & try again.',
+				)
+			);
+		}
 		try {
 			$html = $this->capture_output( static fn () => $dashboard->get_index() );
 		} finally {
@@ -228,12 +229,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'] );
 		}
 
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-		$xpath = new DOMXPath( $document );
+		$xpath = $this->xpath_of( $html );
 		$error = '//*[@id="ran-booster-access-profile-error"]';
 
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form/*[1][@id="ran-booster-access-profile-error"])' ) );
@@ -529,43 +525,11 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 	/** @return array<string, array{?string, ?string, ?string, bool, string, array<string, string>}> */
 	public static function conditional_confirm_cases(): array {
 		return array(
-			'current'           => array( 'Owner/Example', 'repo-42', null, true, 'verified', array( 'outcome' => 'current' ) ),
-			'renamed same ID'   => array(
-				'owner/renamed',
-				'repo-42',
-				null,
-				true,
-				'verified',
-				array(
-					'outcome'    => 'renamed',
-					'repository' => 'owner/renamed',
-				),
-			),
-			'recreated repo'    => array(
-				'owner/example',
-				'repo-99',
-				'repository_identity_changed',
-				false,
-				'repository_changed',
-				array(
-					'outcome'       => 'different',
-					'repository'    => 'owner/example',
-					'repository_id' => 'repo-99',
-				),
-			),
-			'padded ID differs' => array(
-				'owner/example',
-				'repo-42 ',
-				'repository_identity_changed',
-				false,
-				'repository_changed',
-				array(
-					'outcome'       => 'different',
-					'repository'    => 'owner/example',
-					'repository_id' => 'repo-42 ',
-				),
-			),
-			'lookup failure'    => array( null, null, 'repository_identity_changed', false, 'repository_changed', array( 'outcome' => 'unavailable' ) ),
+			'current'           => array( 'Owner/Example', 'repo-42', null, true, 'verified', self::confirm_result( 'current' ) ),
+			'renamed same ID'   => array( 'owner/renamed', 'repo-42', null, true, 'verified', self::confirm_result( 'renamed', 'owner/renamed' ) ),
+			'recreated repo'    => array( 'owner/example', 'repo-99', 'repository_identity_changed', false, 'repository_changed', self::confirm_result( 'different', 'owner/example', 'repo-99' ) ),
+			'padded ID differs' => array( 'owner/example', 'repo-42 ', 'repository_identity_changed', false, 'repository_changed', self::confirm_result( 'different', 'owner/example', 'repo-42 ' ) ),
+			'lookup failure'    => array( null, null, 'repository_identity_changed', false, 'repository_changed', self::confirm_result( 'unavailable' ) ),
 		);
 	}
 
@@ -573,7 +537,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 	#[DataProvider( 'conditional_confirm_cases' )]
 	public function test_combined_check_now_runs_conditional_confirm_and_replays_from_transient( ?string $locator, ?string $repository_id, ?string $prepare_failure, bool $has_conflict, string $expected_branch, array $expected_confirm ): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
-		$package   = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
+		$package   = $this->example_package();
 		$provider  = new DashboardRepositoryConfirmProvider( $locator, $repository_id, $prepare_failure );
 		$dashboard = $this->confirm_dashboard( $provider, $package, $has_conflict );
 		$_GET      = $this->branch_check_query( $package, '0000000000000002' );
@@ -613,7 +577,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 	#[DataProvider( 'check_now_skip_confirm_cases' )]
 	public function test_check_now_skips_identity_lookup_when_healthy_or_on_non_identity_failures( string $repository_id, ?string $prepare_failure, bool $has_conflict, ?string $expected_branch ): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
-		$package   = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
+		$package   = $this->example_package();
 		$provider  = new DashboardRepositoryConfirmProvider( 'owner/example', $repository_id, $prepare_failure );
 		$dashboard = $this->confirm_dashboard( $provider, $package, $has_conflict );
 		$_GET      = $this->branch_check_query( $package, '0000000000000001' );
@@ -630,8 +594,8 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 
 	public function test_check_now_gates_args_on_manage_options_and_releases_identity_check_uses_signed_get_landing_and_replay_cache(): void {
 		$provider = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99' );
-		$branch   = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
-		$release  = $this->managed_package( 'example/example.php', 'Example', 'repo-42', PackageSource::RELEASE_ASSET, repository: 'owner/example' );
+		$branch   = $this->example_package();
+		$release  = $this->example_package( PackageSource::RELEASE_ASSET );
 
 		// Without manage_options the package page offers no Check now args and no removed confirm args.
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = false;
@@ -659,11 +623,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		self::assertSame( 0, $provider->resolve_calls );
 
 		// Releases with repository_identity_conflict runs lookup once and replays from the 1-hour cache.
-		$expected_different = array(
-			'outcome'       => 'different',
-			'repository'    => 'owner/example',
-			'repository_id' => 'repo-99',
-		);
+		$expected_different = self::confirm_result( 'different', 'owner/example', 'repo-99' );
 		$conflicted_release = $this->confirm_dashboard( $provider, $release, has_conflict: true );
 		self::assertSame( $expected_different, $conflicted_release->get_plugins()['data']['repository_confirm_result'] );
 		self::assertSame( $expected_different, $conflicted_release->get_plugins()['data']['repository_confirm_result'], 'Reload replays from cache.' );
@@ -676,9 +636,12 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 	}
 
 	public function test_superseded_branch_check_replay_discards_cached_different_confirm_and_does_not_disable_actions(): void {
-		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
-		$GLOBALS['ran_booster_test_capabilities']['update_plugins'] = true;
-		$package          = $this->managed_package( 'example/example.php', 'Example', 'repo-42', repository: 'owner/example' );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+
+		$package          = $this->example_package();
 		$evidence         = new DashboardBranchCheckEvidenceStore();
 		$provider         = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99', 'repository_identity_changed' );
 		$release_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', revision: $package->get_source_revision() ) ) );
@@ -804,18 +767,9 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		$profiles = array();
 		foreach ( array( '01', '1', '301', '301 ' ) as $index => $authority ) {
 			$profile_id              = 'wh_' . str_repeat( (string) $index, 24 );
-			$profiles[ $profile_id ] = array(
-				'id'           => $profile_id,
-				'label'        => 'Secret ' . $index,
-				'scope'        => 'repository',
-				'target'       => 'owner/saved',
-				'authority_id' => $authority,
-				'source'       => 'file',
-				'configured'   => true,
-			);
+			$profiles[ $profile_id ] = self::webhook_profile( $profile_id, 'Secret ' . $index, 'repository', 'owner/saved', $authority );
 		}
-		$secrets = $this->createStub( SecretsFile::class );
-		$secrets->method( 'webhook_profiles' )->willReturn( $profiles );
+		$secrets = $this->secrets_with_webhooks( $profiles );
 
 		$slash = $this->repository_list_and_readiness( array( $this->managed_package( 'plugin/slash.php', 'Slash', '301', provider: 'bb', repository: '///' ) ), $secrets );
 		self::assertSame( array( 0, 0, 0, 0 ), array_column( $slash['webhook_rows'], 'usage_total' ) );
@@ -836,23 +790,10 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 
 	public function test_signing_secret_lists_the_same_push_to_deploy_link_in_either_package_order(): void {
 		$profile_id = 'wh_' . str_repeat( 'a', 24 );
-		$secrets    = $this->createStub( SecretsFile::class );
-		$secrets->method( 'webhook_profiles' )->willReturn(
-			array(
-				$profile_id => array(
-					'id'         => $profile_id,
-					'label'      => 'Owner secret',
-					'scope'      => 'owner',
-					'target'     => 'Owner',
-					'source'     => 'file',
-					'immutable'  => false,
-					'configured' => true,
-				),
-			)
-		);
-		$padded   = $this->managed_package( 'plugin/padded.php', 'Padded', '101', provider: 'bb', repository: ' /Owner/Repo/ ' );
-		$plain    = $this->managed_package( 'plugin/plain.php', 'Plain', '101', provider: 'bb', repository: 'owner/repo' );
-		$expected = array(
+		$secrets    = $this->secrets_with_webhooks( array( $profile_id => self::webhook_profile( $profile_id, 'Owner secret', 'owner', 'Owner' ) ) );
+		$padded     = $this->managed_package( 'plugin/padded.php', 'Padded', '101', provider: 'bb', repository: ' /Owner/Repo/ ' );
+		$plain      = $this->managed_package( 'plugin/plain.php', 'Plain', '101', provider: 'bb', repository: 'owner/repo' );
+		$expected   = array(
 			array(
 				'repository' => 'owner/repo',
 				'url'        => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
@@ -864,6 +805,46 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			self::assertCount( 1, $projection['webhook_rows'] );
 			self::assertSame( $expected, $projection['webhook_rows'][0]['push_repositories'] );
 		}
+	}
+
+	private function example_package( PackageSource $source = PackageSource::BRANCH ): Package {
+		return $this->managed_package( 'example/example.php', 'Example', 'repo-42', $source, repository: 'owner/example' );
+	}
+
+	/** @return array<string, string> */
+	private static function confirm_result( string $outcome, ?string $repository = null, ?string $repository_id = null ): array {
+		$result = array( 'outcome' => $outcome );
+		if ( null !== $repository ) {
+			$result['repository'] = $repository;
+		}
+		if ( null !== $repository_id ) {
+			$result['repository_id'] = $repository_id;
+		}
+		return $result;
+	}
+
+	/** @return array<string, mixed> */
+	private static function webhook_profile( string $id, string $label, string $scope, string $target, ?string $authority_id = null ): array {
+		$profile = array(
+			'id'         => $id,
+			'label'      => $label,
+			'scope'      => $scope,
+			'target'     => $target,
+			'source'     => 'file',
+			'immutable'  => false,
+			'configured' => true,
+		);
+		if ( null !== $authority_id ) {
+			$profile['authority_id'] = $authority_id;
+		}
+		return $profile;
+	}
+
+	/** @param array<string, array<string, mixed>> $profiles */
+	private function secrets_with_webhooks( array $profiles ): SecretsFile {
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturn( $profiles );
+		return $secrets;
 	}
 
 	private function missing_secrets(): SecretsFile {
@@ -921,6 +902,15 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		);
 	}
 
+	private function xpath_of( string $html ): DOMXPath {
+		$document = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$document->loadHTML( $html );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		return new DOMXPath( $document );
+	}
+
 	/** @param callable(): mixed $callback */
 	private function capture_output( callable $callback ): string {
 		ob_start();
@@ -973,16 +963,11 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 	 * @return array{rows:list<array<string,mixed>>,readiness:list<array<string,mixed>>,webhook_rows:list<array<string,mixed>>}
 	 */
 	private function repository_list_and_readiness( array $packages, ?SecretsFile $secrets = null ): array {
-		$_GET      = self::REPOSITORIES_QUERY;
-		$secrets ??= new class() extends SecretsFile {
-			public function __construct() {
-				parent::__construct( '/unused/test-secrets.php', array(), ShippedSecretPolicyCatalog::create() );
-			}
-
-			public function assert_managed_storage_ready(): void {
-				throw new RuntimeException( 'Signing secrets are outside these repository-matching proofs.' );
-			}
-		};
+		$_GET = self::REPOSITORIES_QUERY;
+		if ( null === $secrets ) {
+			$secrets = $this->createStub( SecretsFile::class );
+			$secrets->method( 'assert_managed_storage_ready' )->willThrowException( new RuntimeException( 'Signing secrets are outside these repository-matching proofs.' ) );
+		}
 		$plugins   = $this->plugin_repository( $packages );
 		$themes    = $this->theme_repository();
 		$evaluator = new WebhookReadiness( $plugins, $themes, $secrets, new ReadyDashboardDatabase(), static fn (): bool => true );

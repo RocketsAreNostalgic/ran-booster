@@ -18,6 +18,7 @@ use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsMarkupStrings;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
@@ -25,11 +26,24 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class SettingsStorageViewTest extends TestCase {
+	use AssertsMarkupStrings;
+
+	private const array BASE_STORAGE = array(
+		'candidate_path'      => '/private/.ran-booster/01/ran-booster-store.json',
+		'path_source'         => 'automatic',
+		'can_provision'       => false,
+		'action_url'          => '/admin',
+		'manual_preflight'    => null,
+		'directory_commands'  => array(),
+		'config_alternatives' => null,
+	);
+
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
 		unset(
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
-			$GLOBALS['ran_booster_package_mutation_guard_contexts']
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
+			$GLOBALS['ran_booster_test_capabilities']
 		);
 		parent::tearDown();
 	}
@@ -41,7 +55,6 @@ final class SettingsStorageViewTest extends TestCase {
 				'status'               => 'setup_available',
 				'message'              => 'Booster can create secure storage.',
 				'candidate_path'       => '/private/<canary>/ran-booster-store.json',
-				'path_source'          => 'automatic',
 				'can_provision'        => true,
 				'action_url'           => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview',
 				'manual_preflight'     => 'Verify components.',
@@ -60,52 +73,39 @@ final class SettingsStorageViewTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( 'name="ran_booster[action]" value="create-secure-storage"', $setup_html );
-		self::assertStringContainsString( 'value="ran-booster-create-secure-storage"', $setup_html );
-		self::assertStringNotContainsString( '<canary>', $setup_html );
-		self::assertStringNotContainsString( '<script>', $setup_html );
-		self::assertStringNotContainsString( '<account>', $setup_html );
-		self::assertStringNotContainsString( '<shared>', $setup_html );
-		self::assertStringNotContainsString( '<dt>Storage file</dt>', $setup_html );
-		self::assertStringContainsString( 'test ! -L &#039;/private/&lt;/textarea&gt;&lt;script&gt;&#039;</textarea>', $setup_html );
-		self::assertStringContainsString( '/var/www/&lt;account&gt;/.ran-booster/01', $setup_html );
-		self::assertStringContainsString( '/var/www/&lt;shared&gt;', $setup_html );
+		self::assert_contains_all(
+			$setup_html,
+			array(
+				'name="ran_booster[action]" value="create-secure-storage"',
+				'value="ran-booster-create-secure-storage"',
+				'test ! -L &#039;/private/&lt;/textarea&gt;&lt;script&gt;&#039;</textarea>',
+				'/var/www/&lt;account&gt;/.ran-booster/01',
+				'/var/www/&lt;shared&gt;',
+			)
+		);
+		self::assert_omits_all( $setup_html, array( '<canary>', '<script>', '<account>', '<shared>', '<dt>Storage file</dt>' ) );
 
 		// 2. Unconfirmed storage states never expose candidate paths or setup controls.
 		foreach ( array( 'pending_verification', 'unsupported' ) as $status ) {
 			$unconfirmed = $this->render_storage(
 				array(
-					'status'              => $status,
-					'reason_code'         => $status,
-					'message'             => 'Pathless.',
-					'candidate_path'      => '/private/canary/ran-booster-store.json',
-					'path_source'         => 'automatic',
-					'can_provision'       => false,
-					'action_url'          => '/admin',
-					'manual_preflight'    => null,
-					'directory_commands'  => array(),
-					'config_alternatives' => null,
+					'status'         => $status,
+					'reason_code'    => $status,
+					'message'        => 'Pathless.',
+					'candidate_path' => '/private/canary/ran-booster-store.json',
 				)
 			);
-			self::assertStringNotContainsString( '/private/canary/ran-booster-store.json', $unconfirmed, $status );
-			self::assertStringNotContainsString( 'Set up default storage', $unconfirmed, $status );
+			self::assert_omits_all( $unconfirmed, array( '/private/canary/ran-booster-store.json', 'Set up default storage' ), $status );
 		}
 
 		// 3. Adoption form uses pathless recovery token + nonce and never submits candidate_path.
 		$token      = str_repeat( 'b', 64 );
 		$adopt_html = $this->render_storage(
 			array(
-				'status'              => 'storage_needs_attention',
-				'reason_code'         => 'storage_directory_unavailable',
-				'message'             => 'Missing.',
-				'candidate_path'      => '/private/.ran-booster/01/ran-booster-store.json',
-				'path_source'         => 'automatic',
-				'can_provision'       => false,
-				'action_url'          => '/admin',
-				'manual_preflight'    => null,
-				'directory_commands'  => array(),
-				'config_alternatives' => null,
-				'recovery'            => array(
+				'status'      => 'storage_needs_attention',
+				'reason_code' => 'storage_directory_unavailable',
+				'message'     => 'Missing.',
+				'recovery'    => array(
 					'state'               => 'available',
 					'message'             => 'Prior storage found.',
 					'candidate_path'      => '/private/.ran-booster/02/ran-booster-store.json',
@@ -115,25 +115,23 @@ final class SettingsStorageViewTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( 'name="ran_booster[action]" value="adopt-secure-storage"', $adopt_html );
-		self::assertStringContainsString( 'value="ran-booster-adopt-secure-storage"', $adopt_html );
-		self::assertStringContainsString( 'name="ran_booster[recovery_token]" value="' . $token . '"', $adopt_html );
+		self::assert_contains_all(
+			$adopt_html,
+			array(
+				'name="ran_booster[action]" value="adopt-secure-storage"',
+				'value="ran-booster-adopt-secure-storage"',
+				'name="ran_booster[recovery_token]" value="' . $token . '"',
+			)
+		);
 		self::assertStringNotContainsString( 'name="ran_booster[candidate_path]"', $adopt_html );
 
 		// 4. Permanent reset requires typed confirmation pattern; blocked custom-path recovery omits reset controls.
 		$reset_html = $this->render_storage(
 			array(
-				'status'              => 'storage_needs_attention',
-				'reason_code'         => 'storage_file_missing',
-				'message'             => 'File missing.',
-				'candidate_path'      => '/private/.ran-booster/01/ran-booster-store.json',
-				'path_source'         => 'automatic',
-				'can_provision'       => false,
-				'action_url'          => '/admin',
-				'manual_preflight'    => null,
-				'directory_commands'  => array(),
-				'config_alternatives' => null,
-				'recovery'            => array(
+				'status'      => 'storage_needs_attention',
+				'reason_code' => 'storage_file_missing',
+				'message'     => 'File missing.',
+				'recovery'    => array(
 					'state'              => 'reset_available',
 					'message'            => 'Orphaned key.',
 					'can_adopt'          => false,
@@ -142,24 +140,24 @@ final class SettingsStorageViewTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( 'name="ran_booster[action]" value="reset-empty-storage"', $reset_html );
-		self::assertStringContainsString( 'value="ran-booster-reset-empty-storage"', $reset_html );
-		self::assertStringContainsString( 'pattern="' . SecretsStorageProvisioner::RESET_CONFIRMATION . '"', $reset_html );
+		self::assert_contains_all(
+			$reset_html,
+			array(
+				'name="ran_booster[action]" value="reset-empty-storage"',
+				'value="ran-booster-reset-empty-storage"',
+				'pattern="' . SecretsStorageProvisioner::RESET_CONFIRMATION . '"',
+			)
+		);
 		self::assertStringNotContainsString( 'adopt-secure-storage', $reset_html );
 
 		$blocked_html = $this->render_storage(
 			array(
-				'status'              => 'storage_needs_attention',
-				'reason_code'         => 'storage_file_missing',
-				'message'             => 'Custom missing.',
-				'candidate_path'      => '/private/custom/ran-booster-store.json',
-				'path_source'         => 'manual',
-				'can_provision'       => false,
-				'action_url'          => '/admin',
-				'manual_preflight'    => null,
-				'directory_commands'  => array(),
-				'config_alternatives' => null,
-				'recovery'            => array(
+				'status'         => 'storage_needs_attention',
+				'reason_code'    => 'storage_file_missing',
+				'message'        => 'Custom missing.',
+				'candidate_path' => '/private/custom/ran-booster-store.json',
+				'path_source'    => 'manual',
+				'recovery'       => array(
 					'state'              => 'blocked',
 					'message'            => 'Blocked.',
 					'can_adopt'          => false,
@@ -185,30 +183,29 @@ final class SettingsStorageViewTest extends TestCase {
 		};
 		$service     = new GeneralSettingsAdminService( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ), secrets_storage: $provisioner );
 		$status      = $provisioner->status();
+		$render      = fn ( SecretsStorageProvisioningResult $result, ?string $error_key = null, ?string $error_message = null ): string => $this->render_storage(
+			$service->storage_setup_payload( $result, '/admin', $root, true ),
+			null === $error_key ? null : array(
+				'key'     => $error_key,
+				'message' => (string) $error_message,
+			)
+		);
 
-		$html  = $this->render_storage( $service->storage_setup_payload( $status, '/admin', $root, true ) );
+		$html  = $render( $status );
 		$xpath = $this->xpath( $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@novalidate and @data-ran-booster-storage-reset-form and input[@name="ran_booster[action]" and @value="reset-database-key"] and input[@name="ran_booster[reset_confirmation]" and @required and @pattern="' . SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION . '"]]/button[@type="submit" and .="Reset database key"])' ) );
 		self::assertStringContainsString( 'value="ran-booster-reset-database-key"', $html );
 		self::assertStringNotContainsString( 'adopt-secure-storage', $html );
 
-		$invalid = $this->xpath( $this->render_storage( $service->storage_setup_payload( SecretsStorageProvisioningResult::manual_required( 'storage_reset_request_invalid', 'Invalid.' ), '/admin', $root, true ) ) );
+		$invalid = $this->xpath( $render( SecretsStorageProvisioningResult::manual_required( 'storage_reset_request_invalid', 'Invalid.' ) ) );
 		self::assertSame( 1.0, $invalid->evaluate( 'count(//input[@id="ran-booster-reset-confirmation" and @aria-invalid="true" and @autofocus])' ) );
 
-		$failed = $this->xpath(
-			$this->render_storage(
-				$service->storage_setup_payload( SecretsStorageProvisioningResult::manual_required( 'storage_reset_failed', 'Failed.' ), '/admin', $root, true ),
-				array(
-					'key'     => 'storage_reset_failed',
-					'message' => 'Failed <script>x</script>.',
-				)
-			)
-		);
+		$failed = $this->xpath( $render( SecretsStorageProvisioningResult::manual_required( 'storage_reset_failed', 'Failed.' ), 'storage_reset_failed', 'Failed <script>x</script>.' ) );
 		self::assertSame( 1.0, $failed->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open]//*[@id="ran-booster-storage-error" and @data-feedback-key="storage_reset_failed" and @role="alert"])' ) );
 		self::assertStringNotContainsString( '<script>', (string) $failed->document->saveHTML() );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		$disabled = $this->xpath( $this->render_storage( $service->storage_setup_payload( $status, '/admin', $root, true ) ) );
+		$disabled = $this->xpath( $render( $status ) );
 		self::assertSame( 1.0, $disabled->evaluate( 'count(//button[@disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and .="Reset database key"])' ) );
 		self::assertSame( 0.0, $disabled->evaluate( 'count(//form[input[@value="reset-database-key"]])' ) );
 	}
@@ -216,33 +213,25 @@ final class SettingsStorageViewTest extends TestCase {
 	/** @return array<string, array{array<string, mixed>, string, list<string>}> */
 	public static function file_mods_disabled_cases(): array {
 		$base = array(
-			'can_provision'       => false,
-			'file_mods_disabled'  => true,
-			'action_url'          => '/admin',
-			'manual_preflight'    => null,
-			'directory_commands'  => array(),
-			'config_alternatives' => null,
+			'file_mods_disabled' => true,
+			'candidate_path'     => '/private/c/ran-booster-store.json',
 		);
 		return array(
 			'setup' => array(
 				$base + array(
-					'status'         => 'setup_available',
-					'reason_code'    => 'setup_available',
-					'message'        => 'Setup.',
-					'candidate_path' => '/private/c/ran-booster-store.json',
-					'path_source'    => 'automatic',
+					'status'      => 'setup_available',
+					'reason_code' => 'setup_available',
+					'message'     => 'Setup.',
 				),
 				'Set up default storage',
 				array( 'create-secure-storage', 'ran-booster-create-secure-storage' ),
 			),
 			'adopt' => array(
 				$base + array(
-					'status'         => 'storage_needs_attention',
-					'reason_code'    => 'storage_directory_unavailable',
-					'message'        => 'Missing.',
-					'candidate_path' => '/private/c/ran-booster-store.json',
-					'path_source'    => 'automatic',
-					'recovery'       => array(
+					'status'      => 'storage_needs_attention',
+					'reason_code' => 'storage_directory_unavailable',
+					'message'     => 'Missing.',
+					'recovery'    => array(
 						'state'               => 'available',
 						'message'             => 'Found.',
 						'candidate_path'      => '/private/p/ran-booster-store.json',
@@ -258,12 +247,10 @@ final class SettingsStorageViewTest extends TestCase {
 			),
 			'reset' => array(
 				$base + array(
-					'status'         => 'storage_needs_attention',
-					'reason_code'    => 'storage_file_missing',
-					'message'        => 'Missing.',
-					'candidate_path' => '/private/c/ran-booster-store.json',
-					'path_source'    => 'automatic',
-					'recovery'       => array(
+					'status'      => 'storage_needs_attention',
+					'reason_code' => 'storage_file_missing',
+					'message'     => 'Missing.',
+					'recovery'    => array(
 						'state'              => 'reset_available',
 						'message'            => 'Missing half.',
 						'can_adopt'          => false,
@@ -283,12 +270,9 @@ final class SettingsStorageViewTest extends TestCase {
 	 */
 	#[DataProvider( 'file_mods_disabled_cases' )]
 	public function test_storage_view_omits_mutation_forms_and_nonces_when_file_mods_disabled( array $payload, string $button_label, array $forbidden ): void {
-		$html  = $this->render_storage( $payload );
-		$xpath = $this->xpath( $html );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="' . $button_label . '"])' ) );
-		foreach ( $forbidden as $token ) {
-			self::assertStringNotContainsString( $token, $html );
-		}
+		$html = $this->render_storage( $payload );
+		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="' . $button_label . '"])' ) );
+		self::assert_omits_all( $html, $forbidden );
 	}
 
 	/** @return array<string, array{string, string, bool, bool}> */
@@ -312,53 +296,50 @@ final class SettingsStorageViewTest extends TestCase {
 		bool $expect_warning,
 		bool $expect_card_open
 	): void {
-		$html  = $this->render_storage(
-			array(
-				'status'              => $status,
-				'reason_code'         => 'storage_needs_attention' === $status ? 'configured_path_unsafe' : '',
-				'message'             => 'Secure storage status.',
-				'candidate_path'      => '/private/canary-cli-cron/ran-booster-store.json',
-				'path_source'         => $path_source,
-				'can_provision'       => false,
-				'action_url'          => '/admin',
-				'manual_preflight'    => null,
-				'directory_commands'  => array(),
-				'config_alternatives' => null,
-				'recovery'            => null,
+		$xpath = $this->xpath(
+			$this->render_storage(
+				array(
+					'status'         => $status,
+					'reason_code'    => 'storage_needs_attention' === $status ? 'configured_path_unsafe' : '',
+					'message'        => 'Secure storage status.',
+					'candidate_path' => '/private/canary-cli-cron/ran-booster-store.json',
+					'path_source'    => $path_source,
+					'recovery'       => null,
+				)
 			)
 		);
-		$xpath = $this->xpath( $html );
-
-		self::assertSame(
-			$expect_card_open ? 1.0 : 0.0,
-			$xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' )
-		);
+		self::assertSame( $expect_card_open ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' ) );
 
 		if ( ! $expect_warning ) {
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-cli-cron-warning])' ) );
 			if ( 'storage_needs_attention' === $status ) {
-				$manual_text = trim( (string) $xpath->evaluate( 'string(//div[contains(@class,"ran-booster-onboarding__storage-manual")])' ) );
-				self::assertStringContainsString( 'A server cron job that runs wp-cron.php directly with PHP will refuse a getenv() path when PHP has no document root', $manual_text );
-				self::assertStringContainsString( 'before any require, computed definition, or custom PHP', $manual_text );
+				self::assert_contains_all(
+					trim( (string) $xpath->evaluate( 'string(//div[contains(@class,"ran-booster-onboarding__storage-manual")])' ) ),
+					array(
+						'A server cron job that runs wp-cron.php directly with PHP will refuse a getenv() path when PHP has no document root',
+						'before any require, computed definition, or custom PHP',
+					)
+				);
 			}
 			return;
 		}
 
-		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(//div[@id="ran-booster-storage-cli-cron-warning" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="warning" and @data-ran-booster-storage-cli-cron-warning and not(@role)])' )
-		);
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage-cli-cron-warning" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="warning" and @data-ran-booster-storage-cli-cron-warning and not(@role)])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-popover-content]//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
 		$warning_text = trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-storage-cli-cron-warning"])' ) );
-		self::assertStringContainsString( 'Some server cron jobs will refuse this storage path', $warning_text );
-		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $warning_text );
-		self::assertStringContainsString( 'wp-config.php', $warning_text );
-		self::assertStringContainsString( 'wp-cron.php', $warning_text );
-		self::assertStringContainsString( 'plain text', $warning_text );
-		self::assertStringContainsString( 'before any require, computed definition, or custom PHP', $warning_text );
-		self::assertStringNotContainsString( 'WP-CLI', $warning_text );
-		self::assertStringNotContainsString( 'canary-cli-cron', $warning_text );
+		self::assert_contains_all(
+			$warning_text,
+			array(
+				'Some server cron jobs will refuse this storage path',
+				'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR',
+				'wp-config.php',
+				'wp-cron.php',
+				'plain text',
+				'before any require, computed definition, or custom PHP',
+			)
+		);
+		self::assert_omits_all( $warning_text, array( 'WP-CLI', 'canary-cli-cron' ) );
 
 		// Ensure no duplicate id attributes exist anywhere in the rendered card (including alongside the pre-deletion warning).
 		$id_nodes = $xpath->query( '//*[@id]' );
@@ -373,8 +354,8 @@ final class SettingsStorageViewTest extends TestCase {
 	}
 
 	public function test_settings_view_links_unavailable_storage_status_only_for_authorized_admins(): void {
-		$render = static function ( array $capabilities ): string {
-			$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+		$render = static function ( bool $can_manage ): string {
+			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => $can_manage );
 			$secrets_storage                          = null;
 			$credential_storage_documentation_url     = 'https://example.test/docs#ran-booster-credential-storage';
 			$general_settings                         = array();
@@ -396,15 +377,10 @@ final class SettingsStorageViewTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/settings.php';
 			return (string) ob_get_clean();
 		};
-		try {
-			$allowed = $render( array( 'manage_options' => true ) );
-			self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation#ran-booster-installation-storage">Troubleshooting → Installation</a> for storage details and next steps.', $allowed );
-			$denied = $render( array( 'manage_options' => false ) );
-			self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check Troubleshooting → Installation for storage details and next steps.', $denied );
-			self::assertStringNotContainsString( 'panel=installation', $denied );
-		} finally {
-			unset( $GLOBALS['ran_booster_test_capabilities'] );
-		}
+		self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation#ran-booster-installation-storage">Troubleshooting → Installation</a> for storage details and next steps.', $render( true ) );
+		$denied = $render( false );
+		self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check Troubleshooting → Installation for storage details and next steps.', $denied );
+		self::assertStringNotContainsString( 'panel=installation', $denied );
 	}
 
 	private function xpath( string $html ): \DOMXPath {
@@ -419,6 +395,7 @@ final class SettingsStorageViewTest extends TestCase {
 	 */
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Caller-bound variables read by views/settings-storage.php.
 	private function render_storage( array $secrets_storage, ?array $secrets_storage_error = null ): string {
+		$secrets_storage                      = array_merge( self::BASE_STORAGE, $secrets_storage );
 		$credential_storage_documentation_url = 'https://example.test/docs#ran-booster-credential-storage';
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';

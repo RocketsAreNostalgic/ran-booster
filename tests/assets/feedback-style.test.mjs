@@ -25,10 +25,14 @@ const rule = (pattern) =>
 const listRules = rule(
 	/^\.ran-booster-snackbar-host \.components-snackbar-list$/
 );
-// The base list rule and the one inside the 782px media query, told apart by
-// content, not by order.
+// The base list rule and the one inside the 782px media query, told apart by content, not by order.
 const list = listRules.find(({ body }) => /position:\s*fixed/.test(body));
 const mobileList = listRules.find(({ body }) => /inset-inline:/.test(body));
+
+const matchAll = (text, patterns) =>
+	patterns.forEach((pattern) => assert.match(text, pattern));
+const omitAll = (text, patterns) =>
+	patterns.forEach((pattern) => assert.doesNotMatch(text, pattern));
 
 function token(name) {
 	const match = tokens.match(new RegExp(`wpds-${name}:\\s*(#[0-9a-f]+)`));
@@ -59,8 +63,7 @@ const page = foundations.match(
 	/--ran-booster-color-neutral-100:\s*(#[0-9a-f]+)/
 )[1];
 
-// The tokens each snackbar tone maps to, read back from the CSS so a changed
-// mapping is measured, not assumed.
+// The tokens each snackbar tone maps to, read back from the CSS so a changed mapping is measured, not assumed.
 function toneTokens(tone) {
 	const selectorPattern =
 		tone === 'default'
@@ -94,131 +97,108 @@ test('the host uses logical properties only, so the layout mirrors in RTL', () =
 	);
 });
 
-test('the list sits at the bottom of the viewport and is centred in the Booster frame', () => {
-	assert.match(list.body, /position:\s*fixed/);
-	assert.match(list.body, /inset-block-end:/);
-	assert.match(list.body, /env\(safe-area-inset-bottom\)/);
-	// The host measures the frame as a size container; the list starts at
-	// the static start of the frame and a start margin centres it, so no
-	// script measures and the writing direction mirrors the offset.
+test('the list sits at the bottom of the viewport, centres in the Booster frame, and stacks at 782px', () => {
 	const [host] = rule(/^\.ran-booster-snackbar-host$/);
-	assert.match(host.body, /container-type:\s*inline-size/);
-	assert.match(host.body, /inline-size:\s*100%/);
-	assert.match(
-		list.body,
-		/--ran-booster-snackbar-size:\s*min\(\s*600px,\s*100cqi\s*-\s*2\s*\*\s*var\(--ran-booster-snackbar-gutter\)/
-	);
-	assert.match(
-		list.body,
-		/inline-size:\s*var\(--ran-booster-snackbar-size\)/
-	);
-	assert.match(
-		list.body,
-		/margin-inline-start:\s*calc\(\s*\(\s*100cqi\s*-\s*var\(--ran-booster-snackbar-size\)\s*\)\s*\/\s*2\s*\)/
-	);
-	assert.doesNotMatch(list.body, /inset-inline(-start)?\s*:/);
-	// The cap holds where container query units are unsupported.
-	assert.match(list.body, /max-inline-size:\s*600px/);
-	// Containment, transform or filter on the host would make it the
-	// containing block of the fixed list and anchor it to the page.
-	assert.doesNotMatch(
-		host.body,
-		/(^|[\s;])(contain|transform|filter|backdrop-filter|perspective)\s*:|will-change:\s*[^;]*transform/
-	);
+	const [container] = rule(/__notice-container$/);
+
+	// The host measures the frame as a size container; a start margin centres the fixed list with no JS measurement.
+	matchAll(host.body, [
+		/container-type:\s*inline-size/,
+		/inline-size:\s*100%/,
+	]);
+	// Containment, transform or filter on the host would make it the containing block of the fixed list and anchor it to the page.
+	omitAll(host.body, [
+		/(^|[\s;])(contain|transform|filter|backdrop-filter|perspective)\s*:|will-change:\s*[^;]*transform/,
+		/max-inline-size|margin|padding/,
+	]);
+
+	matchAll(list.body, [
+		/position:\s*fixed/,
+		/inset-block-end:/,
+		/env\(safe-area-inset-bottom\)/,
+		/--ran-booster-snackbar-size:\s*min\(\s*600px,\s*100cqi\s*-\s*2\s*\*\s*var\(--ran-booster-snackbar-gutter\)/,
+		/inline-size:\s*var\(--ran-booster-snackbar-size\)/,
+		/margin-inline-start:\s*calc\(\s*\(\s*100cqi\s*-\s*var\(--ran-booster-snackbar-size\)\s*\)\s*\/\s*2\s*\)/,
+		// The cap holds where container query units are unsupported.
+		/max-inline-size:\s*600px/,
+		/--ran-booster-snackbar-gutter:\s*max\(\s*var\(--ran-booster-space-16\),\s*env\(safe-area-inset-left\),\s*env\(safe-area-inset-right\)/,
+		/pointer-events:\s*none/,
+	]);
 	assert.doesNotMatch(
 		list.body,
 		/overflow/,
 		'Overflow would clip the focus ring.'
 	);
-	assert.doesNotMatch(list.body, /(^|[\s;])(top|bottom)\s*:/);
+	omitAll(list.body, [
+		/inset-inline(-start)?\s*:/,
+		/(^|[\s;])(top|bottom)\s*:/,
+	]);
+
 	// Each toast is centred in the list, so a short one is not start-aligned.
-	const [container] = rule(/__notice-container$/);
 	assert.match(container.body, /justify-content:\s*center/);
 	assert.doesNotMatch(container.body, /flex-start/);
-});
 
-test('the centring box is the Booster frame, whose width the screens set', () => {
-	// The host mounts in the frame; it must be the same element that carries
-	// the per-screen width, so the host measures that box and no other.
+	// The host mounts in the per-screen width frame; no fixed frame width is copied into the toast rules.
 	assert.match(
 		hostSource,
 		/querySelector\(\s*'\.wrap\.ran-booster-admin'\s*\)[\s\S]*?\.append\(host\)/
 	);
-	assert.match(
-		foundations,
-		/\.ran-booster-admin\s*\{[^}]*max-inline-size:\s*var\(--ran-booster-width-standard\)/
-	);
-	assert.match(
-		foundations,
-		/\.ran-booster-admin--wide-collection\s*\{[^}]*max-inline-size:\s*var\(--ran-booster-width-wide\)/
-	);
-	// No fixed frame width is copied into the toast rules.
+	matchAll(foundations, [
+		/\.ran-booster-admin\s*\{[^}]*max-inline-size:\s*var\(--ran-booster-width-standard\)/,
+		/\.ran-booster-admin--wide-collection\s*\{[^}]*max-inline-size:\s*var\(--ran-booster-width-wide\)/,
+	]);
 	assert.doesNotMatch(hostCss, /1050|1400|width-(standard|wide)/);
-	const [host] = rule(/^\.ran-booster-snackbar-host$/);
-	assert.doesNotMatch(host.body, /max-inline-size|margin|padding/);
-});
 
-test('at 782px and below the list is centred in the viewport with a 16px gutter each side', () => {
 	assert.match(hostCss, /@media \(max-width: 782px\)/);
-	assert.match(
-		mobileList.body,
-		/--ran-booster-snackbar-size:\s*min\(\s*600px,\s*100%\s*-\s*2\s*\*\s*var\(--ran-booster-snackbar-gutter\)/
-	);
-	assert.match(mobileList.body, /inset-inline:\s*0/);
+	matchAll(mobileList.body, [
+		/--ran-booster-snackbar-size:\s*min\(\s*600px,\s*100%\s*-\s*2\s*\*\s*var\(--ran-booster-snackbar-gutter\)/,
+		/inset-inline:\s*0/,
+		/margin-inline:\s*auto/,
+	]);
 	assert.doesNotMatch(mobileList.body, /100vw|cqi|margin-inline-start/);
-	assert.match(mobileList.body, /margin-inline:\s*auto/);
 	assert.doesNotMatch(
 		mobileList.body,
 		/(^|[\s;])(left|right)\s*:/,
 		'Logical offsets only.'
 	);
-	assert.match(
-		list.body,
-		/--ran-booster-snackbar-gutter:\s*max\(\s*var\(--ran-booster-space-16\),\s*env\(safe-area-inset-left\),\s*env\(safe-area-inset-right\)/
+
+	const z = Number(list.body.match(/z-index:\s*(\d+)/)[1]);
+	const modal = Number(
+		foundations.match(/--ran-booster-layer-modal:\s*(\d+)/)[1]
 	);
+	assert.ok(z > 0 && z < modal);
 });
 
-test('each intent takes its colours from the Notice and Badge tokens, never a literal', () => {
+test('each intent maps to bundled WPDS tokens with zero literals and matches host classes', () => {
 	assert.deepEqual(toneTokens('default'), {
 		surface: 'color-background-surface-neutral-strong',
 		stroke: 'color-stroke-interactive-neutral-strong',
 		text: 'color-foreground-content-neutral',
 		icon: 'color-foreground-content-neutral-weak',
 	});
-	assert.deepEqual(toneTokens('success'), {
-		surface: 'color-background-surface-success-weak',
-		stroke: 'color-stroke-surface-success-strong',
-		text: 'color-foreground-content-success',
-		icon: 'color-foreground-content-success-weak',
-	});
-	// Info is the blue of the inline Notice info, so both resolve to one hue.
-	assert.deepEqual(toneTokens('info'), {
-		surface: 'color-background-surface-info-weak',
-		stroke: 'color-stroke-surface-info-strong',
-		text: 'color-foreground-content-info',
-		icon: 'color-foreground-content-info-weak',
-	});
-	assert.deepEqual(toneTokens('error'), {
-		surface: 'color-background-surface-error-weak',
-		stroke: 'color-stroke-surface-error-strong',
-		text: 'color-foreground-content-error',
-		icon: 'color-foreground-content-error-weak',
-	});
-	assert.deepEqual(toneTokens('warning'), {
-		surface: 'color-background-surface-warning-weak',
-		stroke: 'color-stroke-surface-warning-strong',
-		text: 'color-foreground-content-warning',
-		icon: 'color-foreground-content-warning-weak',
-	});
+	// Every intent (including info, matching inline Notice info blue) maps symmetrically onto its WPDS surface/stroke/content tokens.
+	for (const intent of INTENTS) {
+		assert.deepEqual(toneTokens(intent), {
+			surface: `color-background-surface-${intent}-weak`,
+			stroke: `color-stroke-surface-${intent}-strong`,
+			text: `color-foreground-content-${intent}`,
+			icon: `color-foreground-content-${intent}-weak`,
+		});
+		assert.match(hostSource, /ran-booster-snackbar--\$\{item\.intent\}/);
+		assert.equal(rule(new RegExp(`--${intent}$`)).length, 1, intent);
+	}
+	assert.match(
+		hostSource,
+		/const INTENTS = \['success', 'info', 'error', 'warning'\]/
+	);
 	for (const { selector, body } of rules) {
 		assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(/i, selector);
 	}
 	const [base] = rule(/^\.ran-booster-snackbar-host \.components-snackbar$/);
-	assert.match(
-		base.body,
-		/background:\s*var\(--ran-booster-snackbar-surface\)/
-	);
-	assert.match(base.body, /color:\s*var\(--ran-booster-snackbar-text\)/);
+	matchAll(base.body, [
+		/background:\s*var\(--ran-booster-snackbar-surface\)/,
+		/color:\s*var\(--ran-booster-snackbar-text\)/,
+	]);
 	assert.doesNotMatch(
 		base.body,
 		/rgba\(0,\s*0,\s*0/,
@@ -227,17 +207,6 @@ test('each intent takes its colours from the Notice and Badge tokens, never a li
 	for (const name of new Set(hostCss.match(/--wpds-[a-z-]+/g))) {
 		assert.match(tokens, new RegExp(`${name}:`), `${name} is bundled`);
 	}
-});
-
-test('the CSS intent classes are the ones the host applies', () => {
-	for (const intent of INTENTS) {
-		assert.match(hostSource, /ran-booster-snackbar--\$\{item\.intent\}/);
-		assert.equal(rule(new RegExp(`--${intent}$`)).length, 1, intent);
-	}
-	assert.match(
-		hostSource,
-		/const INTENTS = \['success', 'info', 'error', 'warning'\]/
-	);
 });
 
 test('text, icon, border and focus meet WCAG AA on default and every intent', () => {
@@ -262,7 +231,7 @@ test('text, icon, border and focus meet WCAG AA on default and every intent', ()
 	assert.ok(measured.success.text > 15 && measured.warning.text > 15);
 });
 
-test('reduced motion and forced colours: nothing animates here and the border and glyph survive', () => {
+test('reduced motion, forced colours, focus rings, 24px targets, and icon layout hold', () => {
 	for (const { selector, body } of rules) {
 		assert.doesNotMatch(body, /transition|animation/, selector);
 	}
@@ -272,62 +241,37 @@ test('reduced motion and forced colours: nothing animates here and the border an
 		base.body,
 		/border:\s*1px solid var\(--ran-booster-snackbar-stroke\)/
 	);
-});
 
-test('focus rings are drawn outside the item and the glyph never carries meaning alone', () => {
-	const [focus] = rule(/components-snackbar:focus-visible/);
-	assert.match(
-		focus.body,
-		/outline:\s*var\(--wpds-border-width-focus\)\s*solid\s*var\(--wpds-color-stroke-focus\)/
-	);
-	assert.match(focus.body, /outline-offset:\s*2px/);
-});
-
-test('action and dismiss controls keep a 24px target and the text colour', () => {
-	const [controls] = rule(/components-snackbar__action\.components-button/);
-	assert.match(
-		controls.body,
-		/min-inline-size:\s*var\(--wpds-dimension-size-sm\)/
-	);
-	assert.match(
-		controls.body,
-		/min-block-size:\s*var\(--wpds-dimension-size-sm\)/
-	);
-	assert.match(controls.body, /color:\s*var\(--ran-booster-snackbar-text\)/);
-	assert.match(tokens, /--wpds-dimension-size-sm:\s*24px/);
-});
-
-test('the notice icon stays at the top start at its native 24px size', () => {
-	const [content] = rule(/\.components-snackbar__content$/);
-	assert.match(content.body, /align-items:\s*flex-start/);
-	assert.match(content.body, /padding:\s*0/);
-	assert.match(
-		content.body,
-		/line-height:\s*var\(--wpds-dimension-size-sm\)/
-	);
-	const [slot] = rule(/\.components-snackbar__icon$/);
-	assert.match(slot.body, /position:\s*static/);
-	assert.match(slot.body, /color:\s*var\(--ran-booster-snackbar-icon\)/);
-	const [icon] = rule(/\.ran-wp-ui-notice__icon$/);
-	assert.match(icon.body, /inline-size:\s*var\(--wpds-dimension-size-sm\)/);
-	assert.match(icon.body, /block-size:\s*var\(--wpds-dimension-size-sm\)/);
-	assert.match(icon.body, /color:\s*inherit/);
-});
-
-test('forced colours keep a real CanvasText border and no background reliance', () => {
-	const block = css.match(
+	const forcedBlock = css.match(
 		/@media \(forced-colors: active\)\s*\{\s*\.ran-booster-snackbar-host \.components-snackbar\s*\{([^}]*)\}/
 	);
-	assert.ok(block, 'A forced-colors block exists.');
-	assert.match(block[1], /border-color:\s*CanvasText/);
-	assert.doesNotMatch(block[1], /background/);
-});
+	assert.ok(forcedBlock, 'A forced-colors block exists.');
+	assert.match(forcedBlock[1], /border-color:\s*CanvasText/);
+	assert.doesNotMatch(forcedBlock[1], /background/);
 
-test('the list ignores the pointer, sits above content and below every dialog', () => {
-	assert.match(list.body, /pointer-events:\s*none/);
-	const z = Number(list.body.match(/z-index:\s*(\d+)/)[1]);
-	const modal = Number(
-		foundations.match(/--ran-booster-layer-modal:\s*(\d+)/)[1]
-	);
-	assert.ok(z > 0 && z < modal);
+	matchAll(rule(/components-snackbar:focus-visible/)[0].body, [
+		/outline:\s*var\(--wpds-border-width-focus\)\s*solid\s*var\(--wpds-color-stroke-focus\)/,
+		/outline-offset:\s*2px/,
+	]);
+	matchAll(rule(/components-snackbar__action\.components-button/)[0].body, [
+		/min-inline-size:\s*var\(--wpds-dimension-size-sm\)/,
+		/min-block-size:\s*var\(--wpds-dimension-size-sm\)/,
+		/color:\s*var\(--ran-booster-snackbar-text\)/,
+	]);
+	assert.match(tokens, /--wpds-dimension-size-sm:\s*24px/);
+
+	matchAll(rule(/\.components-snackbar__content$/)[0].body, [
+		/align-items:\s*flex-start/,
+		/padding:\s*0/,
+		/line-height:\s*var\(--wpds-dimension-size-sm\)/,
+	]);
+	matchAll(rule(/\.components-snackbar__icon$/)[0].body, [
+		/position:\s*static/,
+		/color:\s*var\(--ran-booster-snackbar-icon\)/,
+	]);
+	matchAll(rule(/\.ran-wp-ui-notice__icon$/)[0].body, [
+		/inline-size:\s*var\(--wpds-dimension-size-sm\)/,
+		/block-size:\s*var\(--wpds-dimension-size-sm\)/,
+		/color:\s*inherit/,
+	]);
 });

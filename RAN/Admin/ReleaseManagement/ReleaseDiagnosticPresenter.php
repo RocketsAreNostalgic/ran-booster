@@ -816,7 +816,19 @@ final readonly class ReleaseDiagnosticPresenter {
 		if ( ! is_array( $hint ) || ! is_string( $hint['url'] ?? null ) || '' === $hint['url'] ) {
 			return '';
 		}
-		$link = '<a href="' . esc_url( $hint['url'] ) . '">' . esc_html__( 'provider settings', 'ran-booster' ) . '</a>';
+		$query = wp_parse_url( $hint['url'], PHP_URL_QUERY );
+		if ( is_string( $query ) ) {
+			$args = array();
+			parse_str( $query, $args );
+			if ( 'overview' === ( $args['tab'] ?? null ) ) {
+				return '';
+			}
+		}
+		$safe_url = esc_url( $hint['url'] );
+		if ( '' === $safe_url ) {
+			return '';
+		}
+		$link = '<a href="' . $safe_url . '">' . esc_html__( 'provider settings', 'ran-booster' ) . '</a>';
 
 		/* translators: %s: link to provider settings. */
 		return ' ' . sprintf( esc_html__( 'Or choose a dedicated lookup credential in %s.', 'ran-booster' ), $link );

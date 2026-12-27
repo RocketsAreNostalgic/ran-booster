@@ -18,6 +18,7 @@ use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\ProviderTabLinks;
+use RAN\Admin\ReleaseManagement\ReleaseDiagnosticPresenter;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
@@ -66,6 +67,31 @@ final class LookupCredentialHintTest extends TestCase {
 			),
 			ProviderTabLinks::lookup_hint( $this->links( 'bb' ), 'https://example.test/wp-admin/admin.php', 'gh' )
 		);
+	}
+
+	public function test_the_presenter_renders_provider_settings_when_available_and_omits_the_overview_fallback(): void {
+		$provider_hint = ProviderTabLinks::lookup_hint( $this->links(), 'https://example.test/wp-admin/admin.php', 'gh' );
+		self::assertSame(
+			' Or choose a dedicated lookup credential in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh#ran-booster-public-lookup-profile-region">provider settings</a>.',
+			ReleaseDiagnosticPresenter::lookup_hint_html( $provider_hint )
+		);
+
+		$overview_hint = ProviderTabLinks::lookup_hint( $this->links( 'bb' ), 'https://example.test/wp-admin/admin.php', 'gh' );
+		self::assertSame( '', ReleaseDiagnosticPresenter::lookup_hint_html( $overview_hint ) );
+
+		// Escapes special URL characters, ignores untrusted link markup, and rejects empty inputs.
+		$escaped = ReleaseDiagnosticPresenter::lookup_hint_html(
+			array(
+				'url'  => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&x="a"',
+				'link' => '<b>ignored</b>',
+			)
+		);
+		self::assertSame(
+			' Or choose a dedicated lookup credential in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;x=&quot;a&quot;">provider settings</a>.',
+			$escaped
+		);
+		self::assertSame( '', ReleaseDiagnosticPresenter::lookup_hint_html( null ) );
+		self::assertSame( '', ReleaseDiagnosticPresenter::lookup_hint_html( array( 'url' => '' ) ) );
 	}
 
 	public function test_the_release_track_card_listing_carries_the_hint_for_an_anonymous_rate_limit_only(): void {

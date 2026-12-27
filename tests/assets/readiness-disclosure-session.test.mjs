@@ -132,7 +132,13 @@ class MockElement {
 	}
 }
 
-function createHarness(sessionStorage) {
+function createHarness(
+	sessionStorage,
+	location = {
+		href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins',
+		origin: 'https://example.test',
+	}
+) {
 	const root = new MockElement('body');
 	const docListeners = new Map();
 	const documentObj = {
@@ -152,10 +158,12 @@ function createHarness(sessionStorage) {
 	const context = vm.createContext({
 		window: {
 			document: documentObj,
+			location,
 			sessionStorage,
 			addEventListener() {},
 		},
 		document: documentObj,
+		URL,
 		queueMicrotask,
 		Promise,
 		WeakSet,
@@ -174,6 +182,7 @@ function createHarness(sessionStorage) {
 		root,
 		documentObj,
 		run: () => vm.runInContext(source, context),
+		evaluate: (expression) => vm.runInContext(expression, context),
 	};
 }
 
@@ -302,5 +311,89 @@ test('server-rendered open and programmatic restore toggle events do not latch a
 	assert.equal(
 		store.get('ran-booster:readiness-open:release:plugin:a/a.php'),
 		'1'
+	);
+});
+
+test('sameOriginPostUrl returns normalized same-origin http/https href and fails closed otherwise', () => {
+	const emptyStorage = { getItem: () => null, setItem() {} };
+
+	const httpsHarness = createHarness(emptyStorage, {
+		href: 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins',
+		origin: 'https://example.test',
+	});
+	httpsHarness.run();
+	const sameOriginHttps = httpsHarness.evaluate('sameOriginPostUrl');
+
+	assert.equal(
+		sameOriginHttps('/wp-admin/admin-ajax.php?action=ran_booster#section'),
+		'https://example.test/wp-admin/admin-ajax.php?action=ran_booster#section'
+	);
+	assert.equal(
+		sameOriginHttps('admin-ajax.php?action=ran_booster'),
+		'https://example.test/wp-admin/admin-ajax.php?action=ran_booster'
+	);
+	assert.equal(
+		sameOriginHttps(
+			'https://example.test/wp-admin/admin-ajax.php?action=ran_booster'
+		),
+		'https://example.test/wp-admin/admin-ajax.php?action=ran_booster'
+	);
+
+	// Rejects cross-origin, scheme-mismatched, non-HTTP(S), empty, and malformed URLs.
+	for (const rejected of [
+		'https://other.example/wp-admin/admin-ajax.php',
+		'//other.example/wp-admin/admin-ajax.php',
+		'http://example.test/wp-admin/admin-ajax.php',
+		'blob:https://example.test/00000000-0000-0000-0000-000000000000',
+		'data:text/plain,ok',
+		'javascript:void(0)',
+		'http://[::1',
+		'',
+		'   ',
+		null,
+		undefined,
+	]) {
+		assert.equal(sameOriginHttps(rejected), '');
+	}
+
+	// Accepts same-origin http: URLs when the page itself is served over http:.
+	const httpHarness = createHarness(emptyStorage, {
+		href: 'http://example.test/wp-admin/admin.php',
+		origin: 'http://example.test',
+	});
+	httpHarness.run();
+	const sameOriginHttp = httpHarness.evaluate('sameOriginPostUrl');
+	assert.equal(
+		sameOriginHttp('http://example.test/wp-admin/admin-ajax.php'),
+		'http://example.test/wp-admin/admin-ajax.php'
+	);
+	assert.equal(
+		sameOriginHttp('https://example.test/wp-admin/admin-ajax.php'),
+		''
+	);
+
+	// Fails closed when URL parsing throws or the page has an opaque origin.
+	const invalidBaseHarness = createHarness(emptyStorage, {
+		href: 'not-a-valid-base-url',
+		origin: 'https://example.test',
+	});
+	invalidBaseHarness.run();
+	assert.equal(
+		invalidBaseHarness.evaluate('sameOriginPostUrl')(
+			'/wp-admin/admin-ajax.php'
+		),
+		''
+	);
+
+	const opaqueOriginHarness = createHarness(emptyStorage, {
+		href: 'https://example.test/wp-admin/admin.php',
+		origin: 'null',
+	});
+	opaqueOriginHarness.run();
+	assert.equal(
+		opaqueOriginHarness.evaluate('sameOriginPostUrl')(
+			'/wp-admin/admin-ajax.php'
+		),
+		''
 	);
 });

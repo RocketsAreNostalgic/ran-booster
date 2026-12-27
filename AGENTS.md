@@ -85,44 +85,29 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   concrete verification, and never invent private context. Use bounded subagents without obscuring
   ownership. Never treat unavailable `../ran-starter-plugin` as a standards authority.
 - **Production LoC & concept count (KISS):** Treat production LoC and concept count as a strict
-  reviewed restriction. Report production, test, and doc deltas separately (test/doc deletions never
-  offset production growth). Before adding Core production code, state the Core-owned invariant,
-  rejected smaller alternatives, and projected production-LoC, concrete-type, public-seam, and
-  persistent-state delta. Never add a service, DTO, registry, or facade for a hypothetical consumer.
-  Default to subtracting, reusing, and deduplicating (80/20 — net growth requires a concrete
-  security, bug-fix, perf, or user-visible reason); never shift complexity sideways via
-  pass-through trampolines or closure-bag splits just to shrink a single file.
-  Judge concept count by **net** concrete-type and seam delta, not a blanket ban on internal
-  helpers. Unconditionally—for **all** new or newly extracted `@internal` helpers and
-  collaborators, whether claiming subtraction or convergence—never take by-reference mutable
-  state-bag parameters (e.g. `&$status`, `&$descriptor`), never pass mutating callbacks or mode
-  flags to steer divergent callers, and never pass `> 2` host-state closures (closures that read
-  or mutate caller state; ordinary injected dependencies such as clocks, capability checks, or
-  WordPress readers do not count) or capture `> 2` host-state values across closures; existing
-  `@internal` classes do not require unrelated refactors until reworked. A cohesive `@internal`
-  helper or collaborator counts as net subtraction, not bloat, **only** when it also delivers a
-  net production-LoC and concept reduction without increasing call-stack depth or retaining 1-to-1
-  forwarding wrappers (including test-preservation shells), with callers invoking the single owner
-  directly. This full `@internal` / collaborator discipline must be mirrored into the satellite
-  updater `AGENTS.md` files (`ran-updater-support`, `ran-wp-branch-updater`,
-  `ran-wp-release-updater`).
-  New helpers or primitives in `ran-updater-support` require `>= 2` live runtime consumers across
-  the core and updater stack. Net-subtraction cross-repo extractions may add `+X` in a shared library
-  only when paired with a named Core deletion `-Y` verified at whole-product (`Core + Updaters`)
-  NCLOC for **both** de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into
-  `ran-wp-release-updater/src/Dependency/`) totals (`PU-021`); paired `-Y` Core deletions promised
-  by an extraction must complete in the lockstep adoption PR (any deferral requires explicit
-  maintainer approval and a tracked follow-up issue). For cross-package adapters over
-  `ran-updater-support` primitives, `<= 1` thin adapter layer is a strict ceiling (not an exemption
-  from the ban on 1-to-1 forwarding wrappers in subtraction refactors), and any additional layer
-  must own a distinct persisted or cross-runtime invariant. Keep execution engines separate where
-  required (`PU-001`), but align identical cross-cutting operational failure semantics (shared
-  locks, archive cleanup, ZIP validation, upgrader cleanup, diagnostics) rather than letting paths
-  drift into conflicting behavior; justify those safety-critical or convergence unifications
-  explicitly on correctness/convergence grounds under the budget gate rather than misclassifying
-  them as `-Y > +X` net subtraction. Enforce exact line-level deltas at implementation and
-  merge—not to block lightweight scope spikes or single-pair prototypes—and actively retire any
-  seam once its consumer is removed.
+  reviewed restriction. Before adding Core production code, state the Core-owned invariant, rejected
+  smaller alternatives, and projected production-LoC, concrete-type, public-seam, and
+  persistent-state delta. Report production, test, and doc deltas separately (test/doc deletions
+  never offset production growth). Default to deleting, reusing, and deduplicating; net growth needs
+  a concrete security, bug-fix, perf, or user-visible reason. Never add a service, DTO, registry, or
+  facade for a hypothetical consumer.
+  - **Split only at a one-way boundary.** A new helper or collaborator takes values in and returns a
+    result. It never changes its caller's state (by reference, callback, or shared mutable object),
+    never takes a flag that selects one caller's behavior, and never only forwards a call. Injected
+    dependencies such as clocks or WordPress readers are fine. If code can't be split this way, keep
+    it together; file size alone never justifies a split or a merge.
+  - **Shared code needs two users.** Add to `ran-updater-support` only what at least two shipped
+    packages use now with the same behavior. Wrap a shared primitive at most once, and only to add
+    behavior the primitive lacks.
+  - **Call it a reduction only if the shipped total falls.** Count every shipped copy across Core
+    and its bundled packages, before and after (`PU-021`). Delete the code it replaces in the PR
+    that adopts it; deferring that needs owner approval and a tracked issue.
+  - **Keep failure behavior the same across engines.** Engines stay separate (`PU-001`), but locks,
+    archive cleanup, ZIP validation, upgrader cleanup, and diagnostics must behave alike. Work that
+    aligns them may add lines: name the difference or defect it fixes, and don't call it a
+    reduction. The budget gate still applies.
+  - **Remove a seam when its last user goes.**
+
   **Pre-implementation LoC budget gate:** Before coding any PR projected to exceed **`+100` net
   production NCLOC** (or **`+400` net test NCLOC**), **any `perf` change exceeding `+50` net
   production NCLOC**, or **any work that would exceed an already-approved feature budget**, stop

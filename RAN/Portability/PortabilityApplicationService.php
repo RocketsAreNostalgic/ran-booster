@@ -748,8 +748,7 @@ final readonly class PortabilityApplicationService {
 	}
 
 	private static function paused( BlueprintPackage $package ): bool {
-		$release = $package->release_configuration;
-		return PackageSourceGate::pauses( null === $release ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET );
+		return null === $package->release_configuration && PackageSourceGate::pauses( PackageSource::BRANCH );
 	}
 
 	/** @return array{status:string,message:string,credential_state:string} */
@@ -805,11 +804,10 @@ final readonly class PortabilityApplicationService {
 				'package_already_exists' => __( 'The target package appeared during installation, so Booster refused to manage it. Review again before making another change.', 'ran-booster' ),
 				'release_repository_conflict' => __( 'The target has a conflicting managed package source, so Booster refused installation. Review again before making another change.', 'ran-booster' ),
 				'operation_in_progress' => __( 'Another deployment is still running or needs attention. No package was installed. Apply again when it has finished.', 'ran-booster' ),
-				DeploymentOutcome::CODE_SOURCE_PAUSED => __( 'Updates are paused by a site setting.', 'ran-booster' ),
 				'release_invalid', 'release_changed', 'package_identity_mismatch' => __( 'The reviewed release candidate is no longer valid. Review again before making another change.', 'ran-booster' ),
 				default => __( 'Booster could not confirm installation of the reviewed release. Review again before making another change.', 'ran-booster' ),
 			};
-			return $this->result( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ? 'skipped' : 'failed', $message, $credential_state );
+			return $this->result( 'failed', $message, $credential_state );
 		}
 		$managed = null;
 		try {

@@ -14,7 +14,6 @@ use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
-use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageSource;
@@ -712,7 +711,7 @@ final class ManagedReleaseTargetRegistrar {
 		$known_authority = $this->registered_authorities[ $key ] ?? null;
 		$is_switch       = isset( $this->switches[ $key ] );
 		try {
-			$snapshot = $this->native_authority_snapshot( $target['type'], $target['identifier'], true );
+			$snapshot = $this->native_authority_snapshot( $target['type'], $target['identifier'] );
 		} catch ( PluginNotFound | ThemeNotFound ) {
 			return isset( $this->registered_authorities[ $key ] ) || isset( $this->targets[ $key ] )
 				? $this->refuse_native_update( $target, $known_authority, $is_switch, 'authorize_native_download', 'authority_changed' )
@@ -880,7 +879,7 @@ final class ManagedReleaseTargetRegistrar {
 		$is_switch       = isset( $pending['switch_upgrader'] ) || isset( $this->switches[ $key ] );
 		if ( null === $pending ) {
 			try {
-				$snapshot = $this->native_authority_snapshot( $target['type'], $target['identifier'], true );
+				$snapshot = $this->native_authority_snapshot( $target['type'], $target['identifier'] );
 			} catch ( PluginNotFound | ThemeNotFound ) {
 				return isset( $this->registered_authorities[ $key ] ) || isset( $this->targets[ $key ] )
 					? $this->refuse_native_update( $target, $known_authority, $is_switch, 'fence_native_mutation', 'authority_changed' )
@@ -927,7 +926,7 @@ final class ManagedReleaseTargetRegistrar {
 			if ( null !== $guard && ! $guard() ) {
 				throw new \RuntimeException( 'The chosen release permission changed.' );
 			}
-			$snapshot = $this->native_authority_snapshot( $target['type'], $target['identifier'], true );
+			$snapshot = $this->native_authority_snapshot( $target['type'], $target['identifier'] );
 			$current  = $snapshot['authority'];
 			if ( ! $snapshot['release']
 				|| null === $current
@@ -997,7 +996,7 @@ final class ManagedReleaseTargetRegistrar {
 			|| ( $pending['automatic'] && ( ! function_exists( 'doing_action' ) || ! doing_action( 'wp_maybe_auto_update' ) ) ) ) {
 			throw new \RuntimeException( 'Managed release native authority is unavailable.' );
 		}
-		$snapshot = $this->native_authority_snapshot( $type, $identity, true );
+		$snapshot = $this->native_authority_snapshot( $type, $identity );
 		if ( ! $snapshot['release'] || $pending['authority'] !== $snapshot['authority'] || ! $this->native_target_is_active( $type, $identity ) ) {
 			throw new \RuntimeException( 'The managed release authority changed after staging.' );
 		}
@@ -1708,7 +1707,7 @@ final class ManagedReleaseTargetRegistrar {
 			$metadata_file,
 			$identifier,
 			$configuration->channel(),
-			self::effective_policy( $package )
+			$package->get_deployment_policy()->value
 		);
 		if ( ! $target->register() ) {
 			throw new \RuntimeException( 'The managed release target could not be registered.' );
@@ -1772,10 +1771,9 @@ final class ManagedReleaseTargetRegistrar {
 	}
 
 	/**
-	 * @param bool $fresh Mutation fences read the source setting past the request's option cache.
 	 * @return array{release: bool, authority: array<string, int|string>|null, cacheable?: bool}
 	 */
-	private function native_authority_snapshot( string $type, string $identifier, bool $fresh = false ): array {
+	private function native_authority_snapshot( string $type, string $identifier ): array {
 		$package = 'plugin' === $type
 			? $this->plugins->booster_plugin_from_file( $identifier )
 			: $this->themes->booster_theme_from_stylesheet( $identifier );
@@ -1836,7 +1834,7 @@ final class ManagedReleaseTargetRegistrar {
 
 		return array(
 			'release'   => true,
-			'authority' => $this->authority( $package, $configuration, $fresh ),
+			'authority' => $this->authority( $package, $configuration ),
 		);
 	}
 
@@ -2018,7 +2016,7 @@ final class ManagedReleaseTargetRegistrar {
 	}
 
 	/** @return array<string, int|string> */
-	private function authority( Package $package, ManagedReleaseConfiguration $configuration, bool $fresh = false ): array {
+	private function authority( Package $package, ManagedReleaseConfiguration $configuration ): array {
 		return array(
 			'adoption_token'         => \RAN\AdoptionIdentity::of( $package ) ?? throw new \RuntimeException( 'The adoption identity is unavailable.' ),
 			'provider'               => (string) $package->get_provider_code(),
@@ -2028,19 +2026,8 @@ final class ManagedReleaseTargetRegistrar {
 			'credential_id'          => $package->get_credential_id(),
 			'private'                => $package->get_private() ? 1 : 0,
 			'configuration'          => $configuration->to_json(),
-			'deployment_policy'      => self::effective_policy( $package, $fresh ),
+			'deployment_policy'      => $package->get_deployment_policy()->value,
 		);
-	}
-
-	/**
-	 * A paused pre-release track is carried to the updater as disabled, not forced-off, so the
-	 * read-only Check releases still answers. The saved policy is untouched and returns with the override.
-	 * The download-time snapshot reads fresh, so a pause saved after registration fails its authority match.
-	 */
-	private static function effective_policy( Package $package, bool $fresh = false ): string {
-		return PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, $fresh )
-			? DeploymentPolicy::DISABLED->value
-			: $package->get_deployment_policy()->value;
 	}
 
 	private function is_self_plugin_identifier( string $identifier ): bool {

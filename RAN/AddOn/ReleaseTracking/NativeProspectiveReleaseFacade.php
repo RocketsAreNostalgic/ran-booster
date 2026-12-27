@@ -23,7 +23,6 @@ use RAN\Deployment\ReleaseArtifactCleanupFailure;
 use RAN\Deployment\ReleaseArtifactCustodian;
 use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
-use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\ManagedRepository;
 use RAN\Package;
@@ -1023,21 +1022,6 @@ class NativeProspectiveReleaseFacade {
 		return $result;
 	}
 
-	private function paused_refusal(): ?ProspectiveReleaseResult {
-		if ( ! PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
-			return null;
-		}
-		BoosterLogger::log(
-			'release operation refused',
-			array(
-				'event'        => 'release_operation_refused',
-				'outcome_code' => DeploymentOutcome::CODE_SOURCE_PAUSED,
-			)
-		);
-
-		return ProspectiveReleaseResult::failure( DeploymentOutcome::CODE_SOURCE_PAUSED );
-	}
-
 	private function valid_package_identity( string $type, string $root, string $main_file ): bool {
 		return PackageDirectory::is_valid_name( $root )
 			&& ( 'plugin' === $type
@@ -1354,7 +1338,6 @@ class NativeProspectiveReleaseFacade {
 		$blocker = PackageMutationGuard::pre_install_blocker( $type, $package_root, PackageSource::RELEASE_ASSET, $identifier, check_destination: $check_destination, destination_exists: $this->destination_exists, unresolved_attempt: $this->unresolved_attempt, check_maintenance: $check_maintenance, maintenance_path: $this->maintenance_path );
 
 		return match ( $blocker ) {
-			'source_paused' => $this->refused( $type, DeploymentOutcome::CODE_SOURCE_PAUSED, 'source_paused' ),
 			'self_update_blocked' => $this->refused( $type, 'package_already_exists', 'self_update_blocked' ),
 			'destination_exists' => $this->refused( $type, 'package_already_exists', 'destination_exists' ),
 			'unresolved_attempt' => $this->refused( $type, 'operation_in_progress', 'unresolved_deployment' ),
@@ -1911,14 +1894,12 @@ class NativeProspectiveReleaseFacade {
 	}
 
 	private function admit_install_provider( mixed $provider ): RepositoryReleaseSupport|ProspectiveReleaseResult {
-		return $this->paused_refusal()
-			?? ( is_string( $provider ) ? $this->release_support( $provider ) : null )
+		return ( is_string( $provider ) ? $this->release_support( $provider ) : null )
 			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
 	private function admit_one_shot_install_provider( mixed $provider ): RepositoryReleaseSupport|ProspectiveReleaseResult {
-		return $this->paused_refusal()
-			?? ( is_string( $provider ) ? $this->release_one_shot_acquirer( $provider ) : null )
+		return ( is_string( $provider ) ? $this->release_one_shot_acquirer( $provider ) : null )
 			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
@@ -2041,9 +2022,6 @@ class NativeProspectiveReleaseFacade {
 			return;
 		}
 		$code = $result->code();
-		if ( DeploymentOutcome::CODE_SOURCE_PAUSED === $code ) {
-			return;
-		}
 		if ( in_array( $type, array( 'plugin', 'theme' ), true ) && ! $this->valid_package_identifier( $type, $identifier ) ) {
 			$type       = 'provider';
 			$identifier = $provider;

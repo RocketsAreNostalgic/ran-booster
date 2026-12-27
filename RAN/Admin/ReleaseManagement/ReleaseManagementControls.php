@@ -1795,7 +1795,7 @@ final class ReleaseManagementControls {
 		$raw_tag        = is_string( $request['release_tag'] ?? null ) ? trim( sanitize_text_field( wp_unslash( $request['release_tag'] ) ) ) : '';
 		$clean_ver      = ltrim( $raw_version, 'vV' );
 		$version_label  = '' !== $clean_ver ? 'v' . $clean_ver : $raw_tag;
-		$branch_paused  = \RAN\Deployment\PackageSourceGate::pauses( PackageSource::BRANCH );
+		$branch_paused  = PackageSourceGate::pauses( PackageSource::BRANCH );
 		$ran_booster    = is_array( $request['ran_booster'] ?? null ) ? $request['ran_booster'] : array();
 		$connect_id     = is_string( $ran_booster['connect'] ?? null ) ? trim( sanitize_text_field( wp_unslash( $ran_booster['connect'] ) ) ) : '';
 		$connecting     = '' !== $connect_id;
@@ -2814,8 +2814,7 @@ final class ReleaseManagementControls {
 	private function channel_change_requires_confirmation( ReleaseTrackingStatus $status, string $channel ): bool {
 		if ( 'release_asset' !== $status->source()
 			|| ! in_array( $channel, array( 'stable', 'prerelease' ), true )
-			|| $status->channel() === $channel
-			|| PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
+			|| $status->channel() === $channel ) {
 			return false;
 		}
 

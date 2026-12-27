@@ -1,26 +1,31 @@
 <?php
+/**
+ * Focused controller coverage for Branch Connect admission (#1424) and pinned older-build retry (#903).
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
-use RAN\PackageConnectionEligibility;
-use RAN\PackageRepositoryRequestResolver;
 use RAN\Dashboard;
 use RAN\Deployment\BranchArchiveTransfer;
 use RAN\Deployment\DeploymentCheckFailure;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Package;
+use RAN\PackageConnectionEligibility;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\PreparedArchive;
@@ -33,10 +38,14 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsExceptions;
+use RAN\Theme;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RuntimeException;
+use Throwable;
 use WP_Error;
 use ZipArchive;
 
@@ -45,6 +54,10 @@ use ZipArchive;
  */
 #[RunTestsInSeparateProcesses]
 final class PackageConnectControllerTest extends TestCase {
+
+	use AssertsExceptions;
+
+	private const string ALREADY_MANAGED_MESSAGE = 'That plugin or theme is already installed or managed. No package was overwritten.';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function setUp(): void {
@@ -57,18 +70,7 @@ final class PackageConnectControllerTest extends TestCase {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WordPress plugin directory for connect_facts().
 			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-connect-controller-nonexistent' );
 		}
-		$GLOBALS['ran_booster_connect_controller'] = array(
-			'status'       => 200,
-			'capabilities' => array(
-				'install_plugins' => true,
-				'install_themes'  => true,
-				'update_plugins'  => true,
-				'update_themes'   => true,
-				'manage_options'  => true,
-			),
-			'plugins'      => array(),
-			'checked'      => array(),
-		);
+		$this->reset_controller_globals();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
@@ -85,9 +87,8 @@ final class PackageConnectControllerTest extends TestCase {
 		);
 	}
 
-	/** @return array<string, array{0: 'install-plugin'|'install-theme', 1: string, 2: string, 3: bool, 4: bool}> */
-	public static function branch_connect_capability_provider(): array {
-		return array(
+	public function test_manage_requires_update_capability_for_connect_but_not_fresh_install(): void {
+		$cases = array(
 			'plugin connect without update_plugins'       => array( 'install-plugin', 'example/example.php', 'update_plugins', true, false ),
 			'theme connect without update_themes'         => array( 'install-theme', 'example-theme', 'update_themes', true, false ),
 			'plugin fresh install without update_plugins' => array( 'install-plugin', '', 'update_plugins', false, false ),
@@ -95,54 +96,42 @@ final class PackageConnectControllerTest extends TestCase {
 			'plugin raw dry-run without update_plugins'   => array( 'install-plugin', '', 'update_plugins', false, true ),
 			'theme raw dry-run without update_themes'     => array( 'install-theme', '', 'update_themes', false, true ),
 		);
-	}
 
-	#[DataProvider( 'branch_connect_capability_provider' )]
-	public function test_manage_requires_update_capability_for_connect_but_not_fresh_install( string $action, string $connect, string $missing_capability, bool $should_refuse, bool $forged_dry_run ): void {
-		$GLOBALS['ran_booster_connect_controller']['capabilities'][ $missing_capability ] = false;
-		$request = array(
-			'provider'          => 'gh',
-			'repository'        => 'owner/example',
-			'branch'            => 'main',
-			'deployment_policy' => 'manual',
-		);
-		if ( '' !== $connect ) {
-			$request['connect']         = $connect;
-			$request['confirm_replace'] = '1';
-		}
-		if ( $forged_dry_run ) {
-			$request['dry-run']          = '1';
-			$request['exact_identifier'] = '1';
-			$request['connect_verified'] = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
-			$request['connect_existing'] = '1';
-			$request[ 'install-plugin' === $action ? 'file' : 'stylesheet' ] = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
-		}
-		$captured  = null;
-		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( $should_refuse ? self::never() : self::once() )
-			->method( 'post_package_operation' )
-			->with(
-				$action,
-				self::callback(
-					static function ( array $resolved ) use ( &$captured ): bool {
-						$captured = $resolved;
-						return true;
-					}
-				)
-			)
-			->willReturn( 'https://example.test/redirect' );
-		if ( $should_refuse ) {
-			$this->expectException( \RuntimeException::class );
-			$this->expectExceptionMessage( 'wp_die:You do not have sufficient permissions to access this page.' );
-		}
-		self::assertSame( 'https://example.test/redirect', $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, $request, true ) );
-		if ( ! $should_refuse ) {
-			self::assertIsArray( $captured );
-			self::assertArrayNotHasKey( 'connect_verified', $captured );
-			self::assertArrayNotHasKey( 'connect_existing', $captured );
+		foreach ( $cases as $label => [ $action, $connect, $missing_capability, $should_refuse, $forged_dry_run ] ) {
+			$this->reset_controller_globals();
+			$GLOBALS['ran_booster_connect_controller']['capabilities'][ $missing_capability ] = false;
+			$request = $this->connect_request( $connect );
+			if ( $forged_dry_run ) {
+				$target                      = 'install-plugin' === $action ? 'example/example.php' : 'example-theme';
+				$field                       = 'install-plugin' === $action ? 'file' : 'stylesheet';
+				$request['dry-run']          = '1';
+				$request['exact_identifier'] = '1';
+				$request['connect_verified'] = $target;
+				$request['connect_existing'] = '1';
+				$request[ $field ]           = $target;
+			}
+			$captured  = null;
+			$dashboard = $this->capturing_dashboard( $action, $captured, ! $should_refuse );
+			if ( $should_refuse ) {
+				self::assert_throws(
+					RuntimeException::class,
+					fn () => $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, $request, true ),
+					$label,
+					'wp_die:You do not have sufficient permissions to access this page.'
+				);
+				continue;
+			}
+			self::assertSame(
+				'https://example.test/redirect',
+				$this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, $request, true ),
+				$label
+			);
+			self::assertIsArray( $captured, $label );
+			self::assertArrayNotHasKey( 'connect_verified', $captured, $label );
+			self::assertArrayNotHasKey( 'connect_existing', $captured, $label );
 			$operation = PackageOperation::from_input( $action, $captured );
-			self::assertFalse( $operation->connect_existing );
-			self::assertNull( $operation->identifier );
+			self::assertFalse( $operation->connect_existing, $label );
+			self::assertNull( $operation->identifier, $label );
 		}
 	}
 
@@ -153,44 +142,14 @@ final class PackageConnectControllerTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temp test directory outside WordPress.
 		mkdir( $git_dir, 0777, true );
 		try {
-			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
-				$identifier => array(
-					'Name'      => 'Working Copy',
-					'Version'   => '1.0.0',
-					'UpdateURI' => 'https://example.test/owner/example',
-				),
-			);
-			$GLOBALS['ran_booster_connect_controller']['checked'] = array(
-				$identifier => '1.0.0',
-			);
+			$this->seed_plugin( $identifier, 'Working Copy' );
 			$captured  = null;
-			$dashboard = $this->createMock( Dashboard::class );
-			$dashboard->expects( self::never() )->method( 'add_message' );
-			$dashboard->expects( self::once() )
-				->method( 'post_package_operation' )
-				->with(
-					'install-plugin',
-					self::callback(
-						static function ( array $resolved ) use ( &$captured ): bool {
-							$captured = $resolved;
-							return true;
-						}
-					)
-				)
-				->willReturn( 'https://example.test/redirect' );
+			$dashboard = $this->capturing_dashboard( 'install-plugin', $captured );
 
-			$result = $this->controller( str_repeat( 'a', 40 ) )->manage(
-				$dashboard,
-				'install-plugin',
-				array(
-					'connect'           => $identifier,
-					'provider'          => 'gh',
-					'repository'        => 'owner/example',
-					'branch'            => 'main',
-					'deployment_policy' => 'disabled',
-				),
-				true
-			);
+			$request = $this->connect_request( $identifier, array( 'deployment_policy' => 'disabled' ) );
+			unset( $request['confirm_replace'] );
+			$result = $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, 'install-plugin', $request, true );
+
 			self::assertSame( 'https://example.test/redirect', $result );
 			self::assertIsArray( $captured );
 			self::assertArrayNotHasKey( 'dry-run', $captured );
@@ -210,7 +169,7 @@ final class PackageConnectControllerTest extends TestCase {
 		}
 	}
 
-	public function test_admit_connect_accepts_mixed_case_valid_punctuation_and_over_191_byte_plugin_identifiers(): void {
+	public function test_admit_connect_enforces_safe_identifier_and_booster_self_protection_policies(): void {
 		$long_identifier = 'example/' . str_repeat( 'a', 190 ) . '.php';
 		self::assertGreaterThan( 191, strlen( $long_identifier ) );
 
@@ -219,100 +178,28 @@ final class PackageConnectControllerTest extends TestCase {
 			'my-plugin/v1.0_main-file.php',
 			$long_identifier,
 		) as $identifier ) {
-			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
-				$identifier => array(
-					'Name'      => 'Connect Target',
-					'Version'   => '1.0.0',
-					'UpdateURI' => 'https://example.test/owner/example',
-				),
-			);
-			$GLOBALS['ran_booster_connect_controller']['checked'] = array(
-				$identifier => '1.0.0',
-			);
-
+			$this->seed_plugin( $identifier );
 			$captured  = null;
-			$dashboard = $this->createMock( Dashboard::class );
-			$dashboard->expects( self::never() )->method( 'add_message' );
-			$dashboard->expects( self::once() )
-				->method( 'post_package_operation' )
-				->with(
-					'install-plugin',
-					self::callback(
-						static function ( array $resolved ) use ( &$captured ): bool {
-							$captured = $resolved;
-							return true;
-						}
-					)
-				)
-				->willReturn( 'https://example.test/redirect' );
-
-			$controller = $this->controller( str_repeat( 'a', 40 ) );
-			$result     = $controller->manage(
-				$dashboard,
-				'install-plugin',
-				array(
-					'connect'           => $identifier,
-					'provider'          => 'gh',
-					'repository'        => 'owner/example',
-					'branch'            => 'main',
-					'deployment_policy' => 'manual',
-					'confirm_replace'   => '1',
-				),
-				true
-			);
+			$dashboard = $this->capturing_dashboard( 'install-plugin', $captured );
+			$result    = $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, 'install-plugin', $this->connect_request( $identifier ), true );
 
 			self::assertSame( 'https://example.test/redirect', $result, $identifier );
-			self::assertIsArray( $captured );
+			self::assertIsArray( $captured, $identifier );
 			self::assertSame( $identifier, $captured['connect_verified'] ?? null, $identifier );
 		}
-	}
 
-	public function test_admit_connect_refuses_plugin_identifiers_unsupported_by_safe_identifier_policy(): void {
 		foreach ( array(
 			'my-plugin/a&b.php',
 			'my-plugin/m%20ain.php',
 			'my-plugin/a&amp;b.php',
 			'my-plugin/_bootstrap.php',
 		) as $identifier ) {
-			$GLOBALS['ran_booster_connect_controller']['status']  = 200;
-			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
-				$identifier => array(
-					'Name'      => 'Unsafe Connect Target',
-					'Version'   => '1.0.0',
-					'UpdateURI' => 'https://example.test/owner/example',
-				),
-			);
-			$GLOBALS['ran_booster_connect_controller']['checked'] = array(
-				$identifier => '1.0.0',
-			);
+			$GLOBALS['ran_booster_connect_controller']['status'] = 200;
+			$this->seed_plugin( $identifier, 'Unsafe Connect Target' );
 
 			$captured_error = null;
-			$dashboard      = $this->createMock( Dashboard::class );
-			$dashboard->expects( self::never() )->method( 'post_package_operation' );
-			$dashboard->expects( self::once() )
-				->method( 'add_message' )
-				->with(
-					self::callback(
-						static function ( mixed $message ) use ( &$captured_error ): bool {
-							$captured_error = $message;
-							return $message instanceof WP_Error;
-						}
-					)
-				);
-
-			$result = $this->controller( str_repeat( 'a', 40 ) )->manage(
-				$dashboard,
-				'install-plugin',
-				array(
-					'connect'           => $identifier,
-					'provider'          => 'gh',
-					'repository'        => 'owner/example',
-					'branch'            => 'main',
-					'deployment_policy' => 'manual',
-					'confirm_replace'   => '1',
-				),
-				true
-			);
+			$dashboard      = $this->refusing_dashboard( $captured_error );
+			$result         = $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, 'install-plugin', $this->connect_request( $identifier ), true );
 
 			self::assertFalse( $result, $identifier );
 			self::assertSame( 400, $GLOBALS['ran_booster_connect_controller']['status'], $identifier );
@@ -320,17 +207,9 @@ final class PackageConnectControllerTest extends TestCase {
 			self::assertSame( 'ran_booster_connect_refused', $captured_error->get_error_code(), $identifier );
 			self::assertSame( 'This plugin can\'t be connected. Choose another plugin, or refresh the page.', $captured_error->get_error_message(), $identifier );
 		}
-	}
 
-	public function test_connect_facts_refuses_booster_folder_case_insensitively(): void {
 		foreach ( array( 'ran-booster/ran-booster.php', 'RAN-Booster/ran-booster.php', 'ran-booster/extra.php' ) as $identifier ) {
-			$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
-				$identifier => array(
-					'Name'      => 'Booster',
-					'Version'   => '1.0.0',
-					'UpdateURI' => '',
-				),
-			);
+			$this->seed_plugin( $identifier, 'Booster', '1.0.0', '' );
 
 			self::assertNull( PackageConnectionEligibility::connect_facts( 'plugin', $identifier ), $identifier );
 		}
@@ -340,16 +219,7 @@ final class PackageConnectControllerTest extends TestCase {
 		$blocked_commit = str_repeat( 'a', 40 );
 		$moved_commit   = str_repeat( 'b', 40 );
 		$identifier     = 'example/example.php';
-		$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
-			$identifier => array(
-				'Name'      => 'Example',
-				'Version'   => '2.0.0',
-				'UpdateURI' => 'https://example.test/owner/example',
-			),
-		);
-		$GLOBALS['ran_booster_connect_controller']['checked'] = array(
-			$identifier => '2.0.0',
-		);
+		$this->seed_plugin( $identifier, 'Example', '2.0.0' );
 
 		// 1. A downgrade_blocked outcome in perform() returns 409 and records the exact blocked commit SHA.
 		$coordinator = new class( $blocked_commit ) extends DeploymentCoordinator {
@@ -364,35 +234,17 @@ final class PackageConnectControllerTest extends TestCase {
 				);
 			}
 		};
-		$plugins     = new class() extends PluginRepository {
-			public function __construct() {}
-			/** @phpstan-pure */
-			public function has_management_record( mixed $identifier ): bool {
-				unset( $identifier );
-				return false;
-			}
-		};
 		$operations  = $this->operations_service(
-			$plugins,
+			$this->unmanaged_plugins(),
 			$this->createStub( ThemeRepository::class ),
 			$coordinator
 		);
 		$controller  = $this->controller( $blocked_commit, $operations );
-		$dashboard   = $this->createStub( Dashboard::class );
 
 		$performed = $controller->perform(
-			$dashboard,
+			$this->createStub( Dashboard::class ),
 			'install-plugin',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example',
-				'provider_repository_id'              => 'R_example',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-				'connect_verified'                    => $identifier,
-			),
+			$this->perform_input( array( 'connect_verified' => $identifier ) ),
 			array(),
 			static function (): void {}
 		);
@@ -416,145 +268,41 @@ final class PackageConnectControllerTest extends TestCase {
 	}
 
 	public function test_direct_install_refusal_includes_escaped_connect_link_for_unmanaged_plugin_and_theme(): void {
-		$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
-			'example/example.php' => array(
-				'Name'        => 'Example <Widget> & Co',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example <Widget> & Co',
-				'AuthorName'  => '',
-				'UpdateURI'   => 'https://example.test/owner/example',
-			),
-		);
-		$GLOBALS['ran_booster_connect_controller']['checked'] = array(
-			'example/example.php' => '1.0.0',
-		);
-
-		$plugins     = new class() extends PluginRepository {
-			public function __construct() {}
-			/** @phpstan-pure */
-			public function has_managed_folder( string $slug ): bool {
-				unset( $slug );
-				return false;
-			}
-		};
-		$themes      = new class() extends ThemeRepository {
-			public function __construct() {}
-			/** @phpstan-pure */
-			public function has_managed_folder( string $slug ): bool {
-				unset( $slug );
-				return false;
-			}
-		};
-		$coordinator = new class() extends DeploymentCoordinator {
-			public function __construct() {}
-			public function execute_manual( PackageOperation $command ): array {
-				unset( $command );
-				throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS, 'Destination already exists.' );
-			}
-		};
-		$operations  = $this->operations_service( $plugins, $themes, $coordinator );
-
-		$controller = $this->controller( str_repeat( 'a', 40 ), $operations, $plugins, $themes );
-		$dashboard  = $this->createStub( Dashboard::class );
-
-		// 1. Unmanaged plugin refusal includes escaped Connect <Package Name> instead link with prefill args.
-		$captured = null;
-		$result   = $controller->perform(
-			$dashboard,
-			'install-plugin',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example',
-				'provider_repository_id'              => 'R_example',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$captured ): void {
-				$captured = $message;
-			}
-		);
-
-		self::assertFalse( $result );
-		self::assertInstanceOf( WP_Error::class, $captured );
-		self::assertSame( 'ran_booster_refused_deployment_destination_exists', $captured->get_error_code() );
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;connect=example%2Fexample.php&amp;provider=gh&amp;repository=owner%2Fexample">Connect Example &lt;Widget&gt; &amp; Co instead</a>',
-			$captured->get_error_message()
-		);
-
-		// 1b. package_already_exists refusal also preserves its non-overwrite text and appends Connect <Package Name> instead.
-		$folder_coordinator = new class() extends DeploymentCoordinator {
-			public function __construct() {}
-			public function execute_manual( PackageOperation $command ): array {
-				unset( $command );
-				throw \RAN\Deployment\DeploymentStorageFailure::folder_managed();
-			}
-		};
-		$folder_controller  = $this->controller(
+		$this->seed_plugin( 'example/example.php', 'Example <Widget> & Co' );
+		$plugins              = $this->unmanaged_plugins();
+		$themes               = $this->unmanaged_themes();
+		$controller           = $this->controller(
 			str_repeat( 'a', 40 ),
-			$this->operations_service( $plugins, $themes, $folder_coordinator ),
+			$this->operations_service( $plugins, $themes, $this->throwing_coordinator( new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_DESTINATION_EXISTS, 'Destination already exists.' ) ) ),
 			$plugins,
 			$themes
 		);
-		$already_captured   = null;
-		$folder_controller->perform(
-			$dashboard,
-			'install-plugin',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example',
-				'provider_repository_id'              => 'R_example',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$already_captured ): void {
-				$already_captured = $message;
-			}
+		$folder_controller    = $this->controller(
+			str_repeat( 'a', 40 ),
+			$this->operations_service( $plugins, $themes, $this->throwing_coordinator( DeploymentStorageFailure::folder_managed() ) ),
+			$plugins,
+			$themes
 		);
+		$expected_plugin_link = '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;connect=example%2Fexample.php&amp;provider=gh&amp;repository=owner%2Fexample">Connect Example &lt;Widget&gt; &amp; Co instead</a>';
+
+		// 1. Unmanaged plugin refusal includes escaped Connect <Package Name> instead link with prefill args.
+		$result   = true;
+		$captured = $this->perform_capturing_error( $controller, 'install-plugin', $this->perform_input(), $result );
+		self::assertFalse( $result );
+		self::assertInstanceOf( WP_Error::class, $captured );
+		self::assertSame( 'ran_booster_refused_deployment_destination_exists', $captured->get_error_code() );
+		self::assertStringContainsString( $expected_plugin_link, $captured->get_error_message() );
+
+		// 1b. package_already_exists refusal also preserves its non-overwrite text and appends Connect <Package Name> instead.
+		$already_captured = $this->perform_capturing_error( $folder_controller, 'install-plugin', $this->perform_input() );
 		self::assertInstanceOf( WP_Error::class, $already_captured );
 		self::assertSame( 'ran_booster_refused_package_already_exists', $already_captured->get_error_code() );
-		self::assertStringContainsString(
-			'That plugin or theme is already installed or managed. No package was overwritten.',
-			$already_captured->get_error_message()
-		);
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create&amp;connect=example%2Fexample.php&amp;provider=gh&amp;repository=owner%2Fexample">Connect Example &lt;Widget&gt; &amp; Co instead</a>',
-			$already_captured->get_error_message()
-		);
+		self::assertStringContainsString( self::ALREADY_MANAGED_MESSAGE, $already_captured->get_error_message() );
+		self::assertStringContainsString( $expected_plugin_link, $already_captured->get_error_message() );
 
 		// 2. Multisite builds the network admin Connect URL.
 		$GLOBALS['ran_booster_package_view_multisite'] = true;
-		$multisite_captured                            = null;
-		$controller->perform(
-			$dashboard,
-			'install-plugin',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example',
-				'provider_repository_id'              => 'R_example',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$multisite_captured ): void {
-				$multisite_captured = $message;
-			}
-		);
+		$multisite_captured                            = $this->perform_capturing_error( $controller, 'install-plugin', $this->perform_input() );
 		$GLOBALS['ran_booster_package_view_multisite'] = false;
 		self::assertInstanceOf( WP_Error::class, $multisite_captured );
 		self::assertStringContainsString(
@@ -564,40 +312,18 @@ final class PackageConnectControllerTest extends TestCase {
 
 		// 3. Unmanaged theme refusal links to themes-create with Connect <Theme Name> instead.
 		$GLOBALS['ran_booster_theme_repository_test_themes'] = array(
-			'example-theme' => new class() {
-				public function exists(): bool {
-					return true;
-				}
-				public function errors(): false {
-					return false;
-				}
-				public function get( string $header ): string {
-					return match ( $header ) {
-						'Name'      => 'Example Theme',
-						'UpdateURI' => 'https://example.test/owner/example-theme',
-						'Version'   => '1.0.0',
-						default     => '',
-					};
-				}
-			},
+			'example-theme' => $this->theme_stub( 'Example Theme' ),
 		);
-		$theme_captured                                      = null;
-		$controller->perform(
-			$dashboard,
+		$theme_captured                                      = $this->perform_capturing_error(
+			$controller,
 			'install-theme',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example-theme',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example-theme',
-				'provider_repository_id'              => 'R_theme',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$theme_captured ): void {
-				$theme_captured = $message;
-			}
+			$this->perform_input(
+				array(
+					'repository'             => 'owner/example-theme',
+					'package_slug'           => 'example-theme',
+					'provider_repository_id' => 'R_theme',
+				)
+			)
 		);
 		self::assertInstanceOf( WP_Error::class, $theme_captured );
 		self::assertStringContainsString(
@@ -606,92 +332,35 @@ final class PackageConnectControllerTest extends TestCase {
 		);
 
 		// 4. Update URI pointing to a different repository omits the Connect link.
-		$mismatch_captured = null;
-		$folder_controller->perform(
-			$dashboard,
+		$mismatch_captured = $this->perform_capturing_error(
+			$folder_controller,
 			'install-plugin',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'other/example',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example',
-				'provider_repository_id'              => 'R_other',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$mismatch_captured ): void {
-				$mismatch_captured = $message;
-			}
+			$this->perform_input(
+				array(
+					'repository'             => 'other/example',
+					'provider_repository_id' => 'R_other',
+				)
+			)
 		);
 		self::assertInstanceOf( WP_Error::class, $mismatch_captured );
-		self::assertSame(
-			'That plugin or theme is already installed or managed. No package was overwritten.',
-			$mismatch_captured->get_error_message()
-		);
+		self::assertSame( self::ALREADY_MANAGED_MESSAGE, $mismatch_captured->get_error_message() );
 
 		// 5. Missing install or update capability omits the Connect link.
 		foreach ( array( 'install_plugins', 'update_plugins' ) as $missing_capability ) {
 			$GLOBALS['ran_booster_connect_controller']['capabilities']['install_plugins']     = true;
 			$GLOBALS['ran_booster_connect_controller']['capabilities']['update_plugins']      = true;
 			$GLOBALS['ran_booster_connect_controller']['capabilities'][ $missing_capability ] = false;
-			$no_cap_captured = null;
-			$folder_controller->perform(
-				$dashboard,
-				'install-plugin',
-				array(
-					'provider'                            => 'gh',
-					'repository'                          => 'owner/example',
-					'branch'                              => 'main',
-					'package_slug'                        => 'example',
-					'provider_repository_id'              => 'R_example',
-					'provider_repository_identity_source' => 'resolved',
-					'deployment_policy'                   => 'manual',
-				),
-				array(),
-				static function ( mixed $message ) use ( &$no_cap_captured ): void {
-					$no_cap_captured = $message;
-				}
-			);
+			$no_cap_captured = $this->perform_capturing_error( $folder_controller, 'install-plugin', $this->perform_input() );
 			self::assertInstanceOf( WP_Error::class, $no_cap_captured, $missing_capability );
-			self::assertSame(
-				'That plugin or theme is already installed or managed. No package was overwritten.',
-				$no_cap_captured->get_error_message(),
-				$missing_capability
-			);
+			self::assertSame( self::ALREADY_MANAGED_MESSAGE, $no_cap_captured->get_error_message(), $missing_capability );
 		}
 	}
 
 	public function test_direct_install_refusal_omits_connect_link_when_managed_folder_has_renamed_main_file_or_theme_dirs_collide(): void {
-		$dashboard   = $this->createStub( Dashboard::class );
-		$coordinator = new class() extends DeploymentCoordinator {
-			public function __construct() {}
-			public function execute_manual( PackageOperation $command ): array {
-				unset( $command );
-				throw \RAN\Deployment\DeploymentStorageFailure::folder_managed();
-			}
-		};
+		$coordinator = $this->throwing_coordinator( DeploymentStorageFailure::folder_managed() );
 
 		// 1. A persisted managed row for example/old-main.php still owns folder "example" even when WordPress only sees example/new-main.php.
-		$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
-			'example/new-main.php' => array(
-				'Name'        => 'Renamed Example',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Renamed Example',
-				'AuthorName'  => '',
-				'UpdateURI'   => 'https://example.test/owner/example',
-			),
-		);
-		$GLOBALS['ran_booster_connect_controller']['checked'] = array(
-			'example/new-main.php' => '1.0.0',
-		);
+		$this->seed_plugin( 'example/new-main.php', 'Renamed Example' );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test process supplies a lightweight wpdb double for persisted-row folder checks.
 		$GLOBALS['wpdb']    = new class() {
 			public string $prefix     = 'wp_';
@@ -717,156 +386,79 @@ final class PackageConnectControllerTest extends TestCase {
 			public function ensure_ready(): void {}
 		};
 		$real_plugins       = new PluginRepository( $database );
-		$unmanaged_themes   = new class() extends ThemeRepository {
-			public function __construct() {}
-			/** @phpstan-pure */
-			public function has_managed_folder( string $slug ): bool {
-				unset( $slug );
-				return false;
-			}
-		};
+		$unmanaged_themes   = $this->unmanaged_themes();
 		$renamed_controller = $this->controller(
 			str_repeat( 'a', 40 ),
 			$this->operations_service( $real_plugins, $unmanaged_themes, $coordinator ),
 			$real_plugins,
 			$unmanaged_themes
 		);
-		$renamed_captured   = null;
-		$renamed_controller->perform(
-			$dashboard,
-			'install-plugin',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example',
-				'provider_repository_id'              => 'R_example',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$renamed_captured ): void {
-				$renamed_captured = $message;
-			}
-		);
+		$renamed_captured   = $this->perform_capturing_error( $renamed_controller, 'install-plugin', $this->perform_input() );
 		self::assertInstanceOf( WP_Error::class, $renamed_captured );
-		self::assertSame(
-			'That plugin or theme is already installed or managed. No package was overwritten.',
-			$renamed_captured->get_error_message()
-		);
+		self::assertSame( self::ALREADY_MANAGED_MESSAGE, $renamed_captured->get_error_message() );
 
 		// 2. Multiple case-colliding installed theme directories omit the Connect link rather than picking the first.
-		$make_theme  = static function ( string $name ): object {
-			return new class( $name ) {
-				public function __construct( private readonly string $name ) {}
-				public function exists(): bool {
-					return true;
-				}
-				public function errors(): false {
-					return false;
-				}
-				public function get( string $header ): string {
-					return match ( $header ) {
-						'Name'      => $this->name,
-						'UpdateURI' => 'https://example.test/owner/example-theme',
-						'Version'   => '1.0.0',
-						default     => '',
-					};
-				}
-			};
-		};
-		$lower_theme = $make_theme( 'Example Theme Lower' );
-		$upper_theme = $make_theme( 'Example Theme Upper' );
-		$GLOBALS['ran_booster_theme_repository_test_installed'] = array(
-			'example-theme' => $lower_theme,
-			'Example-Theme' => $upper_theme,
+		$colliding_themes                                       = array(
+			'example-theme' => $this->theme_stub( 'Example Theme Lower' ),
+			'Example-Theme' => $this->theme_stub( 'Example Theme Upper' ),
 		);
-		$GLOBALS['ran_booster_theme_repository_test_themes']    = array(
-			'example-theme' => $lower_theme,
-			'Example-Theme' => $upper_theme,
-		);
-		$unmanaged_plugins                                      = new class() extends PluginRepository {
-			public function __construct() {}
-			/** @phpstan-pure */
-			public function has_managed_folder( string $slug ): bool {
-				unset( $slug );
-				return false;
-			}
-		};
+		$GLOBALS['ran_booster_theme_repository_test_installed'] = $colliding_themes;
+		$GLOBALS['ran_booster_theme_repository_test_themes']    = $colliding_themes;
+		$unmanaged_plugins                                      = $this->unmanaged_plugins();
 		$theme_controller                                       = $this->controller(
 			str_repeat( 'a', 40 ),
 			$this->operations_service( $unmanaged_plugins, $unmanaged_themes, $coordinator ),
 			$unmanaged_plugins,
 			$unmanaged_themes
 		);
-		$colliding_theme_captured                               = null;
-		$theme_controller->perform(
-			$dashboard,
+		$colliding_theme_captured                               = $this->perform_capturing_error(
+			$theme_controller,
 			'install-theme',
-			array(
-				'provider'                            => 'gh',
-				'repository'                          => 'owner/example-theme',
-				'branch'                              => 'main',
-				'package_slug'                        => 'example-theme',
-				'provider_repository_id'              => 'R_theme',
-				'provider_repository_identity_source' => 'resolved',
-				'deployment_policy'                   => 'manual',
-			),
-			array(),
-			static function ( mixed $message ) use ( &$colliding_theme_captured ): void {
-				$colliding_theme_captured = $message;
-			}
+			$this->perform_input(
+				array(
+					'repository'             => 'owner/example-theme',
+					'package_slug'           => 'example-theme',
+					'provider_repository_id' => 'R_theme',
+				)
+			)
 		);
 		self::assertInstanceOf( WP_Error::class, $colliding_theme_captured );
-		self::assertSame(
-			'That plugin or theme is already installed or managed. No package was overwritten.',
-			$colliding_theme_captured->get_error_message()
-		);
+		self::assertSame( self::ALREADY_MANAGED_MESSAGE, $colliding_theme_captured->get_error_message() );
 	}
 
 	public function test_wordpress_org_branch_connect_enforces_source_gate_cache_refresh_transient_drift_and_main_file_match(): void {
 		$plugin_id = 'akismet/akismet.php';
 		$theme_id  = 'twentytwentyfive';
-		$wporg_p   = (object) json_decode( '{"id":"w.org/plugins/akismet","plugin":"akismet/akismet.php","new_version":"5.4","url":"https://wordpress.org/plugins/akismet/","package":"https://downloads.wordpress.org/plugin/akismet.5.4.zip"}', true, 512, JSON_THROW_ON_ERROR );
-		$wporg_t   = json_decode( '{"theme":"twentytwentyfive","new_version":"1.1","url":"https://wordpress.org/themes/twentytwentyfive/","package":""}', true, 512, JSON_THROW_ON_ERROR );
+		$wporg_p   = (object) array(
+			'id'          => 'w.org/plugins/akismet',
+			'plugin'      => $plugin_id,
+			'new_version' => '5.4',
+			'url'         => 'https://wordpress.org/plugins/akismet/',
+			'package'     => 'https://downloads.wordpress.org/plugin/akismet.5.4.zip',
+		);
+		$wporg_t   = array(
+			'theme'       => $theme_id,
+			'new_version' => '1.1',
+			'url'         => 'https://wordpress.org/themes/twentytwentyfive/',
+			'package'     => '',
+		);
 
-		$GLOBALS['ran_booster_connect_controller']['plugins']          = array( $plugin_id => array_combine( array( 'Name', 'Version', 'UpdateURI' ), array( 'Akismet', '5.0', '' ) ) );
-		$GLOBALS['ran_booster_connect_controller']['plugin_transient'] = (object) array_combine( array( 'last_checked', 'checked', 'response', 'no_update' ), array( 1700000000, array( $plugin_id => '5.0' ), array( $plugin_id => $wporg_p ), array() ) );
-		$GLOBALS['ran_booster_connect_controller']['theme_transient']  = (object) array_combine( array( 'last_checked', 'checked', 'response', 'no_update' ), array( 1700000000, array( $theme_id => '1.1' ), array(), array( $theme_id => $wporg_t ) ) );
+		$this->seed_plugin( $plugin_id, 'Akismet', '5.0', '' );
+		$GLOBALS['ran_booster_connect_controller']['plugin_transient'] = $this->update_transient( array( $plugin_id => '5.0' ), array( $plugin_id => $wporg_p ) );
+		$GLOBALS['ran_booster_connect_controller']['theme_transient']  = $this->update_transient( array( $theme_id => '1.1' ), array(), array( $theme_id => $wporg_t ) );
 		$GLOBALS['ran_booster_theme_repository_test_themes']           = array(
-			$theme_id => new class() {
-				public function exists(): bool {
-					return true;
-				}
-				public function errors(): false {
-					return false;
-				}
-				public function get( string $header ): string {
-					return match ( $header ) {
-						'Name'    => 'Twenty Twenty-Five',
-						'Version' => '1.1',
-						default   => '',
-					};
-				}
-			},
+			$theme_id => $this->theme_stub( 'Twenty Twenty-Five', '1.1', '' ),
 		);
 
 		// 1. Allowed branch sources admit both WordPress.org plugin and theme and refresh DB option caches.
-		foreach ( array( array( 'install-plugin', $plugin_id, '_site_transient_update_plugins' ), array( 'install-theme', $theme_id, '_site_transient_update_themes' ) ) as [ $action, $id, $option_key ] ) {
+		foreach ( array(
+			array( 'install-plugin', $plugin_id, '_site_transient_update_plugins' ),
+			array( 'install-theme', $theme_id, '_site_transient_update_themes' ),
+		) as [ $action, $id, $option_key ] ) {
 			$GLOBALS['ran_booster_connect_controller']['cache_deletes'] = array();
 			$captured  = null;
-			$dashboard = $this->createMock( Dashboard::class );
-			$dashboard->expects( self::never() )->method( 'add_message' );
-			$dashboard->expects( self::once() )->method( 'post_package_operation' )->with(
-				$action,
-				self::callback(
-					static function ( array $resolved ) use ( &$captured ): bool {
-						$captured = $resolved;
-						return true;
-					}
-				)
-			)->willReturn( 'https://example.test/redirect' );
-			self::assertSame( 'https://example.test/redirect', $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, array_combine( array( 'connect', 'provider', 'repository', 'branch', 'deployment_policy', 'confirm_replace' ), array( $id, 'gh', 'owner/example', 'main', 'manual', '1' ) ), true ), $action );
+			$dashboard = $this->capturing_dashboard( $action, $captured );
+			self::assertSame( 'https://example.test/redirect', $this->controller( str_repeat( 'a', 40 ) )->manage( $dashboard, $action, $this->connect_request( $id ), true ), $action );
 			self::assertSame( $id, $captured['connect_verified'] ?? null, $action );
 			self::assertSame( array( array( 'options', $option_key ), array( 'options', 'alloptions' ), array( 'options', 'notoptions' ) ), $GLOBALS['ran_booster_connect_controller']['cache_deletes'], $action );
 		}
@@ -879,31 +471,32 @@ final class PackageConnectControllerTest extends TestCase {
 			public function execute_connect( PackageOperation $command, string $identifier, \Closure $ready ): array {
 				unset( $command, $identifier );
 				$this->captured = $ready;
-				return array_combine( array( 'status', 'correlation_id', 'outcome_code' ), array( 'failed', str_repeat( 'c', 32 ), DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED ) );
+				return array(
+					'status'         => 'failed',
+					'correlation_id' => str_repeat( 'c', 32 ),
+					'outcome_code'   => DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED,
+				);
 			}
 		};
-		$plugins       = new class() extends PluginRepository {
-			public function __construct() {}
-			/** @phpstan-pure */
-			public function has_management_record( mixed $identifier ): bool {
-				unset( $identifier );
-				return false;
-			}
-		};
-		$themes        = new class() extends ThemeRepository {
-			public function __construct() {}
-			/** @phpstan-pure */
-			public function has_management_record( mixed $identifier ): bool {
-				unset( $identifier );
-				return false;
-			}
-		};
-		$controller    = $this->controller( str_repeat( 'a', 40 ), $this->operations_service( $plugins, $themes, $coordinator ) );
-		$base_input    = array_combine( array( 'provider', 'repository', 'branch', 'provider_repository_id', 'provider_repository_identity_source', 'deployment_policy' ), array( 'gh', 'owner/example', 'main', 'R_example', 'resolved', 'manual' ) );
+		$controller    = $this->controller(
+			str_repeat( 'a', 40 ),
+			$this->operations_service( $this->unmanaged_plugins(), $this->unmanaged_themes(), $coordinator )
+		);
 
-		$controller->perform( $this->createStub( Dashboard::class ), 'install-theme', $base_input + array_combine( array( 'package_slug', 'connect_verified' ), array( $theme_id, $theme_id ) ), array(), static function (): void {} );
+		$controller->perform(
+			$this->createStub( Dashboard::class ),
+			'install-theme',
+			$this->perform_input(
+				array(
+					'package_slug'     => $theme_id,
+					'connect_verified' => $theme_id,
+				)
+			),
+			array(),
+			static function (): void {}
+		);
 		self::assertInstanceOf( \Closure::class, $ready_closure );
-		$theme_pkg = new class( $theme_id ) extends \RAN\Theme {
+		$theme_pkg = new class( $theme_id ) extends Theme {
 			public function __construct( private readonly string $id = '' ) {}
 			public function get_identifier(): string {
 				return $this->id;
@@ -921,7 +514,10 @@ final class PackageConnectControllerTest extends TestCase {
 		self::assertSame( array( array( 'site-transient', 'update_themes', true ) ), $GLOBALS['ran_booster_connect_controller']['cache_gets'] );
 
 		// External object-cache forced persistent read governs over stale get_site_transient() and honors site_transient_* and pre_site_transient_* filters.
-		$rival_theme = (object) array_combine( array( 'last_checked', 'checked', 'response', 'no_update' ), array( 1700000000, array( $theme_id => '1.1' ), array( $theme_id => array( 'url' => 'https://vendor.example/t/' ) ), array() ) );
+		$rival_theme = $this->update_transient(
+			array( $theme_id => '1.1' ),
+			array( $theme_id => array( 'url' => 'https://vendor.example/t/' ) )
+		);
 		$GLOBALS['ran_booster_connect_controller']['ext_cache_value'] = $rival_theme;
 		$GLOBALS['ran_booster_connect_controller']['cache_gets']      = array();
 		self::assertFalse( $ready_closure( $theme_pkg ) );
@@ -944,7 +540,18 @@ final class PackageConnectControllerTest extends TestCase {
 		unset( $GLOBALS['ran_booster_connect_controller']['ext_cache_value'], $GLOBALS['ran_booster_admin_view_filters'] );
 		$GLOBALS['ran_booster_connect_controller']['ext_object_cache'] = false;
 
-		$controller->perform( $this->createStub( Dashboard::class ), 'install-plugin', $base_input + array_combine( array( 'package_slug', 'connect_verified' ), array( 'akismet', $plugin_id ) ), array(), static function (): void {} );
+		$controller->perform(
+			$this->createStub( Dashboard::class ),
+			'install-plugin',
+			$this->perform_input(
+				array(
+					'package_slug'     => 'akismet',
+					'connect_verified' => $plugin_id,
+				)
+			),
+			array(),
+			static function (): void {}
+		);
 		self::assertInstanceOf( \Closure::class, $ready_closure );
 		$plugin_pkg = new class( $plugin_id ) extends Plugin {
 			public function __construct( private readonly string $id = '' ) {}
@@ -959,7 +566,11 @@ final class PackageConnectControllerTest extends TestCase {
 		$GLOBALS['ran_booster_package_view_multisite'] = false;
 
 		// Rival transient drift under lock refuses connect_ready().
-		$GLOBALS['ran_booster_connect_controller']['plugin_transient']->response[ $plugin_id ] = (object) array_combine( array( 'id', 'url', 'package' ), array( 'w.org/plugins/akismet', 'https://wordpress.org/plugins/akismet/', 'https://vendor.example/akismet-pro.zip' ) );
+		$GLOBALS['ran_booster_connect_controller']['plugin_transient']->response[ $plugin_id ] = (object) array(
+			'id'      => 'w.org/plugins/akismet',
+			'url'     => 'https://wordpress.org/plugins/akismet/',
+			'package' => 'https://vendor.example/akismet-pro.zip',
+		);
 		self::assertFalse( $ready_closure( $plugin_pkg ) );
 
 		// Restored transient + paused PackageSourceGate refuses both connect_ready() and admit_connect().
@@ -968,17 +579,8 @@ final class PackageConnectControllerTest extends TestCase {
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		self::assertFalse( $ready_closure( $plugin_pkg ) );
 		$paused_error = null;
-		$paused_dash  = $this->createMock( Dashboard::class );
-		$paused_dash->expects( self::never() )->method( 'post_package_operation' );
-		$paused_dash->expects( self::once() )->method( 'add_message' )->with(
-			self::callback(
-				static function ( mixed $m ) use ( &$paused_error ): bool {
-					$paused_error = $m;
-					return $m instanceof WP_Error;
-				}
-			)
-		);
-		self::assertFalse( $this->controller( str_repeat( 'a', 40 ) )->manage( $paused_dash, 'install-plugin', array_combine( array( 'connect', 'provider', 'repository', 'branch', 'deployment_policy', 'confirm_replace' ), array( $plugin_id, 'gh', 'owner/example', 'main', 'manual', '1' ) ), true ) );
+		$paused_dash  = $this->refusing_dashboard( $paused_error );
+		self::assertFalse( $this->controller( str_repeat( 'a', 40 ) )->manage( $paused_dash, 'install-plugin', $this->connect_request( $plugin_id ), true ) );
 		self::assertSame( 400, $GLOBALS['ran_booster_connect_controller']['status'] );
 		self::assertInstanceOf( WP_Error::class, $paused_error );
 		self::assertSame( 'ran_booster_connect_refused', $paused_error->get_error_code() );
@@ -991,19 +593,239 @@ final class PackageConnectControllerTest extends TestCase {
 			self::assertTrue( true === $zip->open( $zip_path, ZipArchive::OVERWRITE ) );
 			$zip->addFromString( 'owner-akismet-abc1234/wrong-main.php', "<?php\n/**\n * Plugin Name: Akismet\n * Version: 5.5\n */\n" );
 			$zip->close();
-			try {
-				( new ArchiveValidator() )->validate( $zip_path, new BranchTarget( 'plugin', 'akismet', 'update', null, $plugin_id ), 10 * 1024 * 1024, 50 * 1024 * 1024, '6.5', '8.3' );
-				self::fail( 'ArchiveValidator must reject a mismatched main file.' );
-			} catch ( BranchFailure $failure ) {
-				$reason = null !== $failure->reason ? $failure->reason->value : '';
-				self::assertSame( DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH, BranchArchiveTransfer::REASON_OUTCOMES[ $reason ] ?? null );
-			}
+			$failure = self::assert_throws(
+				BranchFailure::class,
+				static fn () => ( new ArchiveValidator() )->validate( $zip_path, new BranchTarget( 'plugin', 'akismet', 'update', null, $plugin_id ), 10 * 1024 * 1024, 50 * 1024 * 1024, '6.5', '8.3' ),
+				'ArchiveValidator must reject a mismatched main file.'
+			);
+			$reason  = null !== $failure->reason ? $failure->reason->value : '';
+			self::assertSame( DeploymentOutcome::CODE_PACKAGE_IDENTITY_MISMATCH, BranchArchiveTransfer::REASON_OUTCOMES[ $reason ] ?? null );
 		} finally {
 			if ( is_file( $zip_path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temp ZIP fixture.
 				unlink( $zip_path );
 			}
 		}
+	}
+
+	private function reset_controller_globals(): void {
+		$GLOBALS['ran_booster_connect_controller'] = array(
+			'status'       => 200,
+			'capabilities' => array(
+				'install_plugins' => true,
+				'install_themes'  => true,
+				'update_plugins'  => true,
+				'update_themes'   => true,
+				'manage_options'  => true,
+			),
+			'plugins'      => array(),
+			'checked'      => array(),
+		);
+	}
+
+	private function seed_plugin(
+		string $identifier,
+		string $name = 'Connect Target',
+		string $version = '1.0.0',
+		string $update_uri = 'https://example.test/owner/example'
+	): void {
+		$GLOBALS['ran_booster_connect_controller']['plugins'] = array(
+			$identifier => array(
+				'Name'      => $name,
+				'Version'   => $version,
+				'UpdateURI' => $update_uri,
+			),
+		);
+		$GLOBALS['ran_booster_connect_controller']['checked'] = array(
+			$identifier => $version,
+		);
+	}
+
+	private function theme_stub(
+		string $name,
+		string $version = '1.0.0',
+		string $update_uri = 'https://example.test/owner/example-theme'
+	): object {
+		return new class( $name, $version, $update_uri ) {
+			public function __construct(
+				private readonly string $name,
+				private readonly string $version,
+				private readonly string $update_uri
+			) {}
+
+			public function exists(): bool {
+				return true;
+			}
+
+			public function errors(): false {
+				return false;
+			}
+
+			public function get( string $header ): string {
+				return match ( $header ) {
+					'Name'      => $this->name,
+					'UpdateURI' => $this->update_uri,
+					'Version'   => $this->version,
+					default     => '',
+				};
+			}
+		};
+	}
+
+	/**
+	 * @param array<string, string> $checked
+	 * @param array<string, mixed>  $response
+	 * @param array<string, mixed>  $no_update
+	 */
+	private function update_transient( array $checked, array $response = array(), array $no_update = array() ): object {
+		return (object) array(
+			'last_checked' => 1700000000,
+			'checked'      => $checked,
+			'response'     => $response,
+			'no_update'    => $no_update,
+		);
+	}
+
+	/**
+	 * @param array<string, string> $overrides
+	 * @return array<string, string>
+	 */
+	private function connect_request( string $connect = '', array $overrides = array() ): array {
+		$request = array(
+			'provider'          => 'gh',
+			'repository'        => 'owner/example',
+			'branch'            => 'main',
+			'deployment_policy' => 'manual',
+		);
+		if ( '' !== $connect ) {
+			$request['connect']         = $connect;
+			$request['confirm_replace'] = '1';
+		}
+
+		return array_merge( $request, $overrides );
+	}
+
+	/**
+	 * @param array<string, string> $overrides
+	 * @return array<string, string>
+	 */
+	private function perform_input( array $overrides = array() ): array {
+		return array_merge(
+			array(
+				'provider'                            => 'gh',
+				'repository'                          => 'owner/example',
+				'branch'                              => 'main',
+				'package_slug'                        => 'example',
+				'provider_repository_id'              => 'R_example',
+				'provider_repository_identity_source' => 'resolved',
+				'deployment_policy'                   => 'manual',
+			),
+			$overrides
+		);
+	}
+
+	private function capturing_dashboard( string $action, mixed &$captured, bool $expect_call = true ): Dashboard {
+		$dashboard = $this->createMock( Dashboard::class );
+		if ( $expect_call ) {
+			$dashboard->expects( self::never() )->method( 'add_message' );
+		}
+		$dashboard->expects( $expect_call ? self::once() : self::never() )
+			->method( 'post_package_operation' )
+			->with(
+				$action,
+				self::callback(
+					static function ( array $resolved ) use ( &$captured ): bool {
+						$captured = $resolved;
+						return true;
+					}
+				)
+			)
+			->willReturn( 'https://example.test/redirect' );
+
+		return $dashboard;
+	}
+
+	private function refusing_dashboard( mixed &$captured_error ): Dashboard {
+		$dashboard = $this->createMock( Dashboard::class );
+		$dashboard->expects( self::never() )->method( 'post_package_operation' );
+		$dashboard->expects( self::once() )
+			->method( 'add_message' )
+			->with(
+				self::callback(
+					static function ( mixed $message ) use ( &$captured_error ): bool {
+						$captured_error = $message;
+						return $message instanceof WP_Error;
+					}
+				)
+			);
+
+		return $dashboard;
+	}
+
+	/**
+	 * @param array<string, string> $input
+	 * @param-out bool|string       $performed
+	 */
+	private function perform_capturing_error(
+		PackageAdminController $controller,
+		string $action,
+		array $input,
+		bool|string &$performed = false
+	): mixed {
+		$captured  = null;
+		$performed = $controller->perform(
+			$this->createStub( Dashboard::class ),
+			$action,
+			$input,
+			array(),
+			static function ( mixed $message ) use ( &$captured ): void {
+				$captured = $message;
+			}
+		);
+
+		return $captured;
+	}
+
+	private function unmanaged_plugins(): PluginRepository {
+		return new class() extends PluginRepository {
+			public function __construct() {}
+			/** @phpstan-pure */
+			public function has_managed_folder( string $slug ): bool {
+				unset( $slug );
+				return false;
+			}
+			/** @phpstan-pure */
+			public function has_management_record( mixed $identifier ): bool {
+				unset( $identifier );
+				return false;
+			}
+		};
+	}
+
+	private function unmanaged_themes(): ThemeRepository {
+		return new class() extends ThemeRepository {
+			public function __construct() {}
+			/** @phpstan-pure */
+			public function has_managed_folder( string $slug ): bool {
+				unset( $slug );
+				return false;
+			}
+			/** @phpstan-pure */
+			public function has_management_record( mixed $identifier ): bool {
+				unset( $identifier );
+				return false;
+			}
+		};
+	}
+
+	private function throwing_coordinator( Throwable $failure ): DeploymentCoordinator {
+		return new class( $failure ) extends DeploymentCoordinator {
+			public function __construct( private readonly Throwable $failure ) {}
+			public function execute_manual( PackageOperation $command ): array {
+				unset( $command );
+				throw $this->failure;
+			}
+		};
 	}
 
 	private function operations_service(
@@ -1030,33 +852,16 @@ final class PackageConnectControllerTest extends TestCase {
 	/** @return array<string, mixed> */
 	private function run_manage_retry( string $current_head, string $submitted_commit ): array {
 		$captured  = null;
-		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::never() )->method( 'add_message' );
-		$dashboard->expects( self::once() )
-			->method( 'post_package_operation' )
-			->with(
-				'install-plugin',
-				self::callback(
-					static function ( array $resolved ) use ( &$captured ): bool {
-						$captured = $resolved;
-						return true;
-					}
-				)
-			)
-			->willReturn( 'https://example.test/redirect' );
-
-		$result = $this->controller( $current_head )->manage(
+		$dashboard = $this->capturing_dashboard( 'install-plugin', $captured );
+		$result    = $this->controller( $current_head )->manage(
 			$dashboard,
 			'install-plugin',
-			array(
-				'connect'              => 'example/example.php',
-				'provider'             => 'gh',
-				'repository'           => 'owner/example',
-				'branch'               => 'main',
-				'deployment_policy'    => 'manual',
-				'confirm_replace'      => '1',
-				'confirm_older'        => '1',
-				'connect_older_commit' => $submitted_commit,
+			$this->connect_request(
+				'example/example.php',
+				array(
+					'confirm_older'        => '1',
+					'connect_older_commit' => $submitted_commit,
+				)
 			),
 			true
 		);

@@ -2634,12 +2634,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$generic = 'Published release status needs attention.';
 		$codes   = array(
 			'github_updater_declaration_invalid'           => array( 'ran-booster-release-requirements', 'logging' ),
-			'github_updater_provider_code_invalid'         => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_provider_code_invalid'         => array( null, 'logging' ),
 			'github_updater_repository_locator_invalid'    => array( 'ran-booster-release-requirements', 'logging' ),
 			'github_updater_repository_identity_invalid'   => array( 'ran-booster-release-requirements', 'logging' ),
-			'github_updater_release_channel_invalid'       => array( 'ran-booster-release-requirements', 'logging' ),
-			'github_updater_update_policy_invalid'         => array( 'ran-booster-release-requirements', 'logging' ),
-			'github_updater_credential_resolver_invalid'   => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_release_channel_invalid'       => array( null, 'logging' ),
+			'github_updater_update_policy_invalid'         => array( null, 'logging' ),
+			'github_updater_credential_resolver_invalid'   => array( null, 'logging' ),
 			'github_updater_maximum_artifact_bytes_invalid' => array( 'ran-booster-release-requirements', 'logging' ),
 			'github_updater_installed_file_invalid'        => array( 'ran-booster-package-requirements', 'logging' ),
 			'github_updater_installed_file_missing'        => array( 'ran-booster-package-requirements', 'logging' ),
@@ -2657,9 +2657,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'github_updater_installed_header_invalid'      => array( 'ran-booster-release-requirements', 'logging' ),
 			'github_updater_installed_update_uri_mismatch' => array( 'ran-booster-release-requirements', 'logging' ),
 			'github_updater_installed_requirement_incompatible' => array( 'ran-booster-requirements', 'installation' ),
-			'github_updater_unsupported_provider'          => array( 'ran-booster-release-requirements', 'logging' ),
-			'github_updater_target_declaration_conflict'   => array( 'ran-booster-release-requirements', 'logging' ),
-			'github_updater_target_composition_failed'     => array( 'ran-booster-release-requirements', 'logging' ),
+			'github_updater_unsupported_provider'          => array( null, 'logging' ),
+			'github_updater_target_declaration_conflict'   => array( null, 'logging' ),
+			'github_updater_target_composition_failed'     => array( null, 'logging' ),
 			'github_updater_activation_boundary_missed'    => array( 'ran-booster-release-runtime', 'installation' ),
 			'github_updater_runtime_environment_invalid'   => array( 'ran-booster-release-runtime', 'installation' ),
 			'github_updater_runtime_selection_inactive'    => array( 'ran-booster-release-runtime', 'installation' ),
@@ -2683,7 +2683,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertNotSame( $generic, $rows[ $package->identifier() ]['status'], $code );
 			self::assertStringNotContainsString( $generic, $html, $code );
 			self::assertStringNotContainsString( 'Ask the site administrator', $html, $code );
-			self::assertStringContainsString( 'tab=documentation#' . $anchor, $html, $code );
+			if ( null === $anchor ) {
+				self::assertStringNotContainsString( 'Read documentation', $html, $code );
+				self::assertStringNotContainsString( 'tab=documentation#', $html, $code );
+			} else {
+				self::assertStringContainsString( 'tab=documentation#' . $anchor, $html, $code );
+			}
 			self::assertStringContainsString( 'tab=troubleshooting&amp;panel=' . $panel, $html, $code );
 			self::assertStringContainsString( '<code>' . $code . '</code>', $html, $code );
 			$unique[ $rows[ $package->identifier() ]['status'] ] = true;

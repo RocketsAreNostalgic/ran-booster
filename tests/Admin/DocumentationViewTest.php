@@ -101,6 +101,10 @@ final class DocumentationViewTest extends TestCase {
 			'ran-booster-requirements',
 			'ran-booster-working-copies',
 			'ran-booster-package-requirements',
+			'ran-booster-release-requirements',
+			'ran-booster-skipped-releases',
+			'ran-booster-release-runtime',
+			'ran-booster-deployment-recovery',
 			'ran-booster-connecting-packages',
 			'ran-booster-about',
 			'ran-booster-documentation-provider-bb',
@@ -738,6 +742,36 @@ final class DocumentationViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Booster → Extensions', $body );
 		self::assertStringNotContainsString( 'Add-on hijack paused entry', $html );
 		self::assertStringNotContainsString( 'Add-on hijack paused body.', $html );
+	}
+
+	public function test_deployment_recovery_article_covers_unconfirmed_deployments_and_maintenance(): void {
+		$html  = $this->render_view( $this->provider_documentation() );
+		$xpath = $this->create_xpath( $html );
+
+		self::assertSame(
+			'When a deployment stops part-way',
+			trim( (string) $xpath->evaluate( 'string(//h4[@id="ran-booster-deployment-recovery"])' ) )
+		);
+		self::assertSame(
+			3.0,
+			$xpath->evaluate( 'count(//h4[@id="ran-booster-deployment-recovery"]/following-sibling::ol[1]/li)' )
+		);
+		$lead  = (string) $xpath->evaluate( 'string(//h4[@id="ran-booster-deployment-recovery"]/following-sibling::p[1])' );
+		$steps = (string) $xpath->evaluate( 'string(//h4[@id="ran-booster-deployment-recovery"]/following-sibling::ol[1])' );
+		self::assertStringContainsString( 'Needs attention (Branch deployments) or Unconfirmed (Releases updates)', $lead );
+		self::assertStringContainsString( 'there is no retry block to clear and only the first two steps apply.', $lead );
+		self::assertStringNotContainsString( 'Needs attention (unconfirmed)', $lead );
+		self::assertStringContainsString( 'Open Plugins or Themes in WordPress', $steps );
+		self::assertStringContainsString( 'expected version', $steps );
+		self::assertStringContainsString( 'activation state', $steps );
+		self::assertStringContainsString( 'for a Needs attention Branch deployment, Booster’s Reinstall stays blocked until you allow a retry', $steps );
+		self::assertStringContainsString( '.maintenance', $steps );
+		self::assertStringContainsString( 'For a Needs attention Branch deployment', $steps );
+		self::assertStringContainsString( 'switch it to Manual first', $steps );
+		self::assertStringContainsString( 'Last activity → View details', $steps );
+		self::assertStringContainsString( 'Allow retry', $steps );
+		self::assertStringContainsString( 'This only clears the block; it does not change package files or replay missed pushes.', $steps );
+		self::assertContains( 'ran-booster-deployment-recovery', $this->extract_unique_ids( $xpath ) );
 	}
 
 	/**

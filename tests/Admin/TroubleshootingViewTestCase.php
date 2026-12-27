@@ -195,16 +195,16 @@ abstract class TroubleshootingViewTestCase extends TestCase {
 	}
 
 	/** @param list<string> $needles */
-	protected static function assert_contains_all( string $haystack, array $needles ): void {
+	protected static function assert_contains_all( string $haystack, array $needles, string $message = '' ): void {
 		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack );
+			self::assertStringContainsString( $needle, $haystack, $message );
 		}
 	}
 
 	/** @param list<string> $needles */
-	protected static function assert_omits_all( string $haystack, array $needles ): void {
+	protected static function assert_omits_all( string $haystack, array $needles, string $message = '' ): void {
 		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack );
+			self::assertStringNotContainsString( $needle, $haystack, $message );
 		}
 	}
 

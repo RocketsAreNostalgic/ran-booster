@@ -1433,22 +1433,6 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		self::assert_xpath_count( 1.0, $xpath, '//p[contains(@class,"ran-booster-page-heading__description")]/span[@id="' . self::CAPACITY_NOTE . '" and ' . $predicate . ']', $message );
 	}
 
-	/** @param list<string> $needles */
-	#[\Override]
-	protected static function assert_contains_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack, $message );
-		}
-	}
-
-	/** @param list<string> $needles */
-	#[\Override]
-	protected static function assert_omits_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack, $message );
-		}
-	}
-
 	private static function remove_temp_dir( string $directory ): void {
 		if ( ! is_dir( $directory ) ) {
 			return;

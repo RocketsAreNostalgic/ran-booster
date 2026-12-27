@@ -172,6 +172,7 @@ test('native failure callback leaves malformed and credential responses to WordP
 	assert.equal(credentials, 1);
 	assert.equal(validates, 2);
 	assert.deepEqual(env.calls, []);
+	assert.deepEqual(env.speaks, []);
 });
 
 test('native failure callback uses slug fallback, removes aria-label without pluginName, and ignores absent default', () => {

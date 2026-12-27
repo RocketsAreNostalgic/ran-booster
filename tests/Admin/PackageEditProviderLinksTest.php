@@ -22,9 +22,7 @@ use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Plugin;
-use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
@@ -479,8 +477,6 @@ final class PackageEditProviderLinksTest extends TestCase {
 	private function render_dashboard_plugin_edit( array $managed_plugins, string $package_file ): string {
 		$provider  = new ExternalFixtureProvider( 'fixture' );
 		$providers = new ProviderRegistry( array( $provider ) );
-		$policies  = new ProviderSecretPolicyCatalog();
-		$policies->register( ProviderCode::parse( 'fixture' ), $provider->get_credential_policy(), null );
 
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'credential_profiles' )->willReturn( array() );

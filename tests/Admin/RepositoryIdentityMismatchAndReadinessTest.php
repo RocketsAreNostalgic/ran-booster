@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for repository identity mismatch handling across preflight, registrar, refresh, readiness, and support reports.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -9,6 +14,7 @@ require_once dirname( __DIR__ ) . '/Support/WPError.php';
 require_once dirname( __DIR__ ) . '/WordPress/RuntimeReleaseProvider.php';
 require_once dirname( __DIR__ ) . '/WordPress/RuntimeReleaseStore.php';
 require_once dirname( __DIR__ ) . '/WordPress/RuntimeUpdaterFacade.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -36,6 +42,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\InMemoryActivityConnection;
+use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Tests\WordPress\RuntimeReleaseProvider;
 use RAN\Tests\WordPress\RuntimeReleaseStore;
 use RAN\Troubleshooting\SupportReport;
@@ -45,8 +52,6 @@ use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionMethod;
 use RuntimeException;
 use Throwable;
-
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 	private const PLUGIN_ID = 'example/example.php';
@@ -73,40 +78,29 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 	}
 
 	public function test_inspect_candidate_surfaces_repository_identity_changed_and_fails_closed_for_other_errors(): void {
-		$identity_failures = array(
-			'provider request failed' => new ProviderRequestFailed(
-				new ProviderFailure( 'repository_identity_changed', 409 )
-			),
+		$facade     = $this->facade_for_inspect_exception(
+			new ProviderRequestFailed( new ProviderFailure( 'repository_identity_changed', 409 ) )
 		);
+		$scope      = $facade->nonce_action( 'inspect_candidate', 'plugin', self::PLUGIN_ID, 1, 'stable' );
+		$preflight  = $facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable' );
+		$operations = new ManagedReleaseBrowserOperations( $facade );
+		$browser    = $operations->inspect( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $scope );
 
-		foreach ( $identity_failures as $label => $exception ) {
-			$facade     = $this->facade_for_inspect_exception( $exception );
-			$scope      = $facade->nonce_action( 'inspect_candidate', 'plugin', self::PLUGIN_ID, 1, 'stable' );
-			$preflight  = $facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable' );
-			$operations = new ManagedReleaseBrowserOperations( $facade );
-			$browser    = $operations->inspect( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable', $scope );
-
-			self::assertInstanceOf( ReleaseTrackingPreflight::class, $preflight, $label );
-			self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code(), $label );
-			self::assertSame( 'repository_identity_changed', $preflight->reason_code(), $label );
-			self::assertFalse( $preflight->ready(), $label );
-			self::assertSame( 'unable_to_check', $browser['code'], $label );
-			self::assertFalse( $browser['successful'], $label );
-			self::assertSame( 'repository_identity_changed', $browser['data']['rejection_reason'] ?? null, $label );
-		}
+		self::assertInstanceOf( ReleaseTrackingPreflight::class, $preflight );
+		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code() );
+		self::assertSame( 'repository_identity_changed', $preflight->reason_code() );
+		self::assertFalse( $preflight->ready() );
+		self::assertSame( 'unable_to_check', $browser['code'] );
+		self::assertFalse( $browser['successful'] );
+		self::assertSame( 'repository_identity_changed', $browser['data']['rejection_reason'] ?? null );
 
 		$fail_closed_exceptions = array(
 			'generic runtime'    => new RuntimeException( 'Unexpected provider error.' ),
-			'request failed 5xx' => new ProviderRequestFailed(
-				new ProviderFailure( 'http_5xx', 502 )
-			),
+			'request failed 5xx' => new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 502 ) ),
 		);
-
 		foreach ( $fail_closed_exceptions as $label => $exception ) {
-			$facade = $this->facade_for_inspect_exception( $exception );
-
 			self::assertNull(
-				$facade->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable' ),
+				$this->facade_for_inspect_exception( $exception )->inspect_candidate( 'plugin', self::PLUGIN_ID, 1, '101', 'v2.0.0', 'stable' ),
 				$label
 			);
 		}
@@ -120,38 +114,8 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 
 			$connection = new InMemoryActivityConnection();
-			$activity   = new ActivityStore( $connection );
-			$package    = $this->release_plugin();
-			$registrar  = $this->registered_registrar( $package, $activity );
-			$check_id   = str_repeat( (string) ( $index + 1 ), 32 );
-
-			$registrar->activity_check_started(
-				array(
-					'check_id'            => $check_id,
-					'network_id'          => 1,
-					'blog_id'             => 1,
-					'target_type'         => 'plugin',
-					'installed_identity'  => self::PLUGIN_ID,
-					'provider_code'       => 'github',
-					'repository_identity' => '123456789',
-					'channel'             => 'stable',
-					'binding_hash'        => str_repeat( 'b', 64 ),
-				)
-			);
-			$registrar->activity_check_completed(
-				array(
-					'check_id'                  => $check_id,
-					'status'                    => 'failed',
-					'reason'                    => $reason,
-					'relationship'              => null,
-					'installed_version'         => '1.0.0',
-					'candidate_version'         => null,
-					'offered_version'           => null,
-					'candidate_validation_code' => null,
-					'rejections'                => array(),
-					'fault'                     => null,
-				)
-			);
+			$registrar  = $this->registered_registrar( $this->release_plugin(), new ActivityStore( $connection ) );
+			$this->record_failed_check( $registrar, str_repeat( (string) ( $index + 1 ), 32 ), $reason );
 
 			self::assertSame(
 				array(
@@ -178,47 +142,11 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 		foreach ( array( DeploymentPolicy::MANUAL, DeploymentPolicy::DISABLED ) as $policy ) {
 			$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 
-			$connection = new InMemoryActivityConnection();
-			$activity   = new ActivityStore( $connection );
-			$package    = $this->release_plugin( $policy );
-			$registrar  = $this->registered_registrar( $package, $activity );
-			$plugins    = $this->createStub( PluginRepository::class );
-			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-			$themes    = $this->createStub( ThemeRepository::class );
-			$store     = new RuntimeReleaseStore(
-				array( "plugin\0" . self::PLUGIN_ID => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
-			);
-			$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
-			$providers->seal();
-			$report = static function () use ( $registrar ): array {
-				$check_id = str_repeat( 'c', 32 );
-				$registrar->activity_check_started(
-					array(
-						'check_id'            => $check_id,
-						'network_id'          => 1,
-						'blog_id'             => 1,
-						'target_type'         => 'plugin',
-						'installed_identity'  => self::PLUGIN_ID,
-						'provider_code'       => 'github',
-						'repository_identity' => '123456789',
-						'channel'             => 'stable',
-						'binding_hash'        => str_repeat( 'b', 64 ),
-					)
-				);
-				$registrar->activity_check_completed(
-					array(
-						'check_id'                  => $check_id,
-						'status'                    => 'failed',
-						'reason'                    => 'repository_identity_changed',
-						'relationship'              => null,
-						'installed_version'         => '1.0.0',
-						'candidate_version'         => null,
-						'offered_version'           => null,
-						'candidate_validation_code' => null,
-						'rejections'                => array(),
-						'fault'                     => null,
-					)
-				);
+			$package   = $this->release_plugin( $policy );
+			$registrar = $this->registered_registrar( $package, new ActivityStore( new InMemoryActivityConnection() ) );
+			$providers = $this->sealed_providers();
+			$report    = function () use ( $registrar ): array {
+				$this->record_failed_check( $registrar, str_repeat( 'c', 32 ), 'repository_identity_changed' );
 
 				return array(
 					'status'  => 'failed',
@@ -229,18 +157,14 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 
 			$GLOBALS['ran_booster_dashboard_test_transients'] = array();
 			$GLOBALS['ran_booster_dashboard_test_filters']    = array(
-				'ran_wp_release_updater_refresh_target_v1' => array(
-					static fn (): array => $report(),
-				),
-				'ran_wp_release_updater_check_releases_v1' => array(
-					static fn (): array => $report(),
-				),
+				'ran_wp_release_updater_refresh_target_v1' => array( $report ),
+				'ran_wp_release_updater_check_releases_v1' => array( $report ),
 			);
 
 			$facade = new NativeReleaseTrackingFacade(
-				$plugins,
-				$themes,
-				$store,
+				$this->plugin_repository( $package ),
+				$this->createStub( ThemeRepository::class ),
+				$this->release_store(),
 				$registrar,
 				$this->updater_lock(),
 				$providers,
@@ -326,7 +250,6 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			),
 			DeploymentPolicy::MANUAL
 		);
-
 		self::assertTrue( $ready['is_ready'] );
 		self::assertSame( 8, $ready['passed_count'] );
 		self::assertSame( 8, $ready['total_count'] );
@@ -344,7 +267,6 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			null,
 			array( 'checked' => true )
 		);
-
 		self::assertTrue( $install_ready['is_ready'] );
 		self::assertSame( 7, $install_ready['passed_count'] );
 		self::assertSame( 7, $install_ready['total_count'] );
@@ -355,28 +277,22 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 	public function test_support_report_preserves_repository_identity_changed_and_rate_limited_last_check_codes(): void {
 		$method = new ReflectionMethod( SupportReport::class, 'core_update_lines' );
 
-		foreach ( array( 'repository_identity_changed', 'rate_limited' ) as $code ) {
+		foreach ( array(
+			'repository_identity_changed' => 'repository_identity_changed',
+			'rate_limited'                => 'rate_limited',
+			'unexpected_private_reason'   => 'Unknown',
+		) as $input_code => $expected_code ) {
 			$lines = $method->invoke(
 				null,
 				array(
 					'last_check_outcome' => 'failed',
-					'last_check_code'    => $code,
+					'last_check_code'    => $input_code,
 				)
 			);
-			self::assertIsArray( $lines );
-			self::assertSame( 'failed', $lines['last_check_outcome'] );
-			self::assertSame( $code, $lines['last_check_code'] );
+			self::assertIsArray( $lines, $input_code );
+			self::assertSame( 'failed', $lines['last_check_outcome'], $input_code );
+			self::assertSame( $expected_code, $lines['last_check_code'], $input_code );
 		}
-
-		$unknown = $method->invoke(
-			null,
-			array(
-				'last_check_outcome' => 'failed',
-				'last_check_code'    => 'unexpected_private_reason',
-			)
-		);
-		self::assertIsArray( $unknown );
-		self::assertSame( 'Unknown', $unknown['last_check_code'] );
 	}
 
 	private function load_runtime_registrar_stubs(): void {
@@ -389,14 +305,40 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 		$GLOBALS['ran_booster_storage_test_options'] = array();
 	}
 
-	private function facade_for_inspect_exception( Throwable $exception ): NativeReleaseTrackingFacade {
-		$package = $this->release_plugin();
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore(
-			array( "plugin\0" . self::PLUGIN_ID => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
+	private function record_failed_check( ManagedReleaseTargetRegistrar $registrar, string $check_id, string $reason ): void {
+		$registrar->activity_check_started(
+			array(
+				'check_id'            => $check_id,
+				'network_id'          => 1,
+				'blog_id'             => 1,
+				'target_type'         => 'plugin',
+				'installed_identity'  => self::PLUGIN_ID,
+				'provider_code'       => 'github',
+				'repository_identity' => '123456789',
+				'channel'             => 'stable',
+				'binding_hash'        => str_repeat( 'b', 64 ),
+			)
 		);
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $check_id,
+				'status'                    => 'failed',
+				'reason'                    => $reason,
+				'relationship'              => null,
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => null,
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+				'rejections'                => array(),
+				'fault'                     => null,
+			)
+		);
+	}
+
+	private function facade_for_inspect_exception( Throwable $exception ): NativeReleaseTrackingFacade {
+		$plugins   = $this->plugin_repository( $this->release_plugin() );
+		$themes    = $this->createStub( ThemeRepository::class );
+		$store     = $this->release_store();
 		$lock      = $this->updater_lock();
 		$providers = new ProviderRegistry(
 			array(
@@ -424,20 +366,12 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 	}
 
 	private function registered_registrar( Package $package, ActivityStore $activity ): ManagedReleaseTargetRegistrar {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::PLUGIN_ID => $package ) );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$store     = new RuntimeReleaseStore(
-			array( "plugin\0" . self::PLUGIN_ID => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
-		);
-		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
-		$providers->seal();
+		$themes    = $this->createConfiguredStub( ThemeRepository::class, array( 'all_deployment_themes' => array() ) );
+		$providers = $this->sealed_providers();
 		$registrar = new ManagedReleaseTargetRegistrar(
-			$plugins,
+			$this->plugin_repository( $package, true ),
 			$themes,
-			$store,
+			$this->release_store(),
 			$this->updater_lock(),
 			$providers,
 			source_guard: $this->repository_guard(),
@@ -449,60 +383,62 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 		return $registrar;
 	}
 
+	private function plugin_repository( Package $package, bool $include_all = false ): PluginRepository {
+		$map = array( 'booster_plugin_from_file' => $package );
+		if ( $include_all ) {
+			$map['all_deployment_plugins'] = array( self::PLUGIN_ID => $package );
+		}
+
+		return $this->createConfiguredStub( PluginRepository::class, $map );
+	}
+
+	private function release_store(): RuntimeReleaseStore {
+		return new RuntimeReleaseStore(
+			array( "plugin\0" . self::PLUGIN_ID => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
+		);
+	}
+
+	private function sealed_providers(): ProviderRegistry {
+		$providers = new ProviderRegistry( array( new RuntimeReleaseProvider() ) );
+		$providers->seal();
+
+		return $providers;
+	}
+
 	private function repository_guard(): RepositorySourceGuard {
-		$database = new class( self::PLUGIN_ID ) {
-			public string $last_error = '';
-
-			public function __construct( private string $plugin_id ) {}
-
-			/** @return array<array-key, mixed> */
-			public function prepare( string $query, mixed ...$arguments ): array {
-				unset( $query );
-
-				return $arguments;
-			}
-
-			/**
-			 * @param array<array-key, mixed> $arguments
-			 * @return list<object>
-			 */
-			public function get_results( array $arguments ): array {
-				unset( $arguments );
-
-				return array(
-					(object) array(
-						'type'                   => '1',
-						'package'                => $this->plugin_id,
-						'source'                 => PackageSource::RELEASE_ASSET->value,
-						'provider'               => 'gh',
-						'provider_repository_id' => '123456789',
-					),
-				);
-			}
-		};
+		$database       = new RepositorySourceGuardDatabase();
+		$database->rows = array(
+			(object) array(
+				'type'                   => '1',
+				'package'                => self::PLUGIN_ID,
+				'source'                 => PackageSource::RELEASE_ASSET->value,
+				'provider'               => 'gh',
+				'provider_repository_id' => '123456789',
+			),
+		);
 
 		return new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
 	}
 
 	private function release_plugin( DeploymentPolicy $policy = DeploymentPolicy::MANUAL ): Package {
-		$package = $this->createStub( AbstractPackage::class );
-		$package->method( 'get_adoption_token' )->willReturn( 'gh:123456789:11111111-1111-4111-8111-111111111111' );
-		$package->method( 'get_identifier' )->willReturn( self::PLUGIN_ID );
-		$package->method( 'get_slug' )->willReturn( 'example' );
-		$package->method( 'get_deployment_policy' )->willReturn( $policy );
-		$package->method( 'get_source' )->willReturn( PackageSource::RELEASE_ASSET );
-		$package->method( 'get_source_revision' )->willReturn( 1 );
-		$package->method( 'get_provider_code' )->willReturn( 'gh' );
-		$package->method( 'get_repository' )->willReturn(
-			new ManagedRepository( 'gh', 'owner/example', '123456789', 'main' )
+		return $this->createConfiguredStub(
+			AbstractPackage::class,
+			array(
+				'get_adoption_token'         => 'gh:123456789:11111111-1111-4111-8111-111111111111',
+				'get_identifier'             => self::PLUGIN_ID,
+				'get_slug'                   => 'example',
+				'get_deployment_policy'      => $policy,
+				'get_source'                 => PackageSource::RELEASE_ASSET,
+				'get_source_revision'        => 1,
+				'get_provider_code'          => 'gh',
+				'get_repository'             => new ManagedRepository( 'gh', 'owner/example', '123456789', 'main' ),
+				'get_provider_repository_id' => '123456789',
+				'get_credential_id'          => '',
+				'get_private'                => false,
+				'get_version'                => '1.0.0',
+				'get_subdirectory'           => null,
+			)
 		);
-		$package->method( 'get_provider_repository_id' )->willReturn( '123456789' );
-		$package->method( 'get_credential_id' )->willReturn( '' );
-		$package->method( 'get_private' )->willReturn( false );
-		$package->method( 'get_version' )->willReturn( '1.0.0' );
-		$package->method( 'get_subdirectory' )->willReturn( null );
-
-		return $package;
 	}
 
 	private function release_status(): ReleaseTrackingStatus {
@@ -527,18 +463,12 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 	}
 
 	private function updater_lock(): WordPressUpdaterLock {
-		return new class() extends WordPressUpdaterLock {
-			public function acquire( string $owner_operation = self::DEFAULT_OPERATION ): string {
-				unset( $owner_operation );
-
-				return '1795000000.' . str_repeat( '0', 27 );
-			}
-
-			public function release( string $token ): bool {
-				unset( $token );
-
-				return true;
-			}
-		};
+		return $this->createConfiguredStub(
+			WordPressUpdaterLock::class,
+			array(
+				'acquire' => '1795000000.' . str_repeat( '0', 27 ),
+				'release' => true,
+			)
+		);
 	}
 }

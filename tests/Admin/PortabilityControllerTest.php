@@ -77,8 +77,6 @@ final class PortabilityControllerTest extends TestCase {
 	/** @var array<string, string> Immutable Blueprint ZIP fixtures keyed by canonical JSON + password. */
 	private static array $archive_cache = array();
 
-	private static bool $archive_shutdown_registered = false;
-
 	/** The Activity connection behind the latest export_controller(); refused and failed exports must leave it empty. */
 	private ?\RAN\Tests\Activity\ActivityConnection $export_activity = null;
 
@@ -360,12 +358,15 @@ final class PortabilityControllerTest extends TestCase {
 			$checkbox_predicate = 'adopt' === $expected['action'] ? '[not(@checked)]' : '[@checked]';
 			self::assert_xpath_counts(
 				$xpath,
-				array(
-					sprintf( './tr[@data-portability-row="%d"][@data-portability-action="%s"]', $index, $expected['action'] )                      => 1,
-					sprintf( './tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"]%s', $index, $index, $checkbox_predicate ) => 1,
-				),
+				array( sprintf( './tr[@data-portability-row="%d"][@data-portability-action="%s"]', $index, $expected['action'] ) => 1 ),
 				$group,
-				'Row ' . $index . ' state mismatch'
+				'Row ' . $index . ' action mismatch'
+			);
+			self::assert_xpath_counts(
+				$xpath,
+				array( sprintf( './tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"]%s', $index, $index, $checkbox_predicate ) => 1 ),
+				$group,
+				'Row ' . $index . ' Apply checkbox state mismatch'
 			);
 			$package_cell = trim( (string) $xpath->evaluate( sprintf( 'string(./tr[@data-portability-row="%d"]/td[1])', $index ), $group ) );
 			self::assertStringContainsString( $expected['summary'], $package_cell );
@@ -5192,7 +5193,7 @@ PHP,
 			$actual = null === $context
 				? $xpath->evaluate( 'count(' . $expression . ')' )
 				: $xpath->evaluate( 'count(' . $expression . ')', $context );
-			self::assertSame( (float) $count, $actual, '' !== $message ? $message : $expression );
+			self::assertSame( (float) $count, $actual, '' !== $message ? $message . ': ' . $expression : $expression );
 		}
 	}
 
@@ -5230,9 +5231,9 @@ PHP,
 	}
 
 	/** Create a temporary fixture directory and register it for automatic tearDown() cleanup. */
-	private function make_temp_dir( string $path, int $mode = 0700, bool $recursive = false ): string {
+	private function make_temp_dir( string $path, int $mode = 0700 ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates isolated fixture directory outside WordPress media handling.
-		self::assertTrue( mkdir( $path, $mode, $recursive ) );
+		self::assertTrue( mkdir( $path, $mode ) );
 		$this->temp_dirs[] = $path;
 
 		return $path;
@@ -5938,20 +5939,6 @@ PHP;
 		self::assertIsString( $file );
 		( new BlueprintArchive() )->write_to( $file, $blueprint, $password );
 		self::$archive_cache[ $key ] = $file;
-		if ( ! self::$archive_shutdown_registered ) {
-			self::$archive_shutdown_registered = true;
-			register_shutdown_function(
-				static function (): void {
-					foreach ( self::$archive_cache as $cached ) {
-						if ( is_file( $cached ) ) {
-							// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes cached read-only test archives on PHPUnit shutdown.
-							unlink( $cached );
-						}
-					}
-					self::$archive_cache = array();
-				}
-			);
-		}
 
 		return $file;
 	}
@@ -6114,6 +6101,13 @@ PHP;
 	}
 
 	private function set_uploaded_blueprint( string $file ): void {
+		if ( is_file( $file ) ) {
+			$upload = tempnam( sys_get_temp_dir(), 'ran-booster-portability-upload-' );
+			self::assertIsString( $upload );
+			self::assertTrue( copy( $file, $upload ) );
+			$this->temp_files[] = $upload;
+			$file               = $upload;
+		}
 		$GLOBALS['ran_booster_repository_admin_uploaded_files'] = array( $file );
 		$_FILES['blueprint']                                    = array(
 			'error'    => UPLOAD_ERR_OK,

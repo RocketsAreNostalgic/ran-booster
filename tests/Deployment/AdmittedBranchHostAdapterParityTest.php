@@ -385,14 +385,16 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			static fn () => $adapter->finish(
 				'success' === $scenario ? Outcome::DEPLOYED : Outcome::POLICY_BLOCKED,
 				$reason,
-				'ignored detail',
+				'Authorization: Bearer secret-canary',
 				'cleanup' === $scenario
 			)
 		);
 		$facts   = $this->activity_facts();
 		self::assertSame( 'valid' === $scenario ? 'target_is_working_copy' : null, $facts['branch_refusal'] ?? null );
 		self::assertSame( 'valid' === $scenario ? 1 : 0, substr_count( $lines, '"branch_refusal":"target_is_working_copy"' ) );
-		self::assertStringNotContainsString( 'ignored detail', $lines );
+		self::assertArrayNotHasKey( 'branch_detail', $facts );
+		self::assertStringNotContainsString( 'secret-canary', $lines );
+		self::assertStringNotContainsString( 'branch_detail', $lines );
 	}
 
 	public function test_reasoned_finish_commit_failure_leaves_no_fact_or_finished_log(): void {
@@ -1856,7 +1858,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertStringNotContainsString( 'secret-token-canary', $this->recorded_facts_json() );
 	}
 
-	public function test_finish_with_reason_preserves_carried_provider_failure_without_detail(): void {
+	public function test_finish_with_reason_preserves_carried_provider_failure_and_screened_detail(): void {
 		$this->enable_activity();
 		$fixed_now                 = new DateTimeImmutable( self::FIXED_NOW );
 		$provider                  = new ParityRepositoryProvider( null );
@@ -1875,54 +1877,54 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( 'api.secondary_limit', $facts['source_code'] ?? null );
 		self::assertSame( $fixed_now->getTimestamp() + 600, $facts['retry_at'] ?? null );
 		self::assertSame( 'cleanup_also_failed', $facts['branch_reason'] ?? null );
+		self::assertSame( 'detail_canary_value', $facts['branch_detail'] ?? null );
 		self::assertArrayNotHasKey( 'replaced_outcome', $facts );
-		self::assertStringNotContainsString( 'detail_canary_value', $this->recorded_facts_json() );
 	}
 
-	/** @return iterable<string, array{string, FailureReason, ?string, bool, ?string, string}> */
+	/** @return iterable<string, array{string, FailureReason, ?string, bool, ?string, ?string}> */
 	public static function finish_with_reason_direct_cases(): iterable {
-		yield 'upgrader failure logs and stores closed reason' => array(
+		yield 'upgrader failure logs and stores closed reason while dropping secret-word detail' => array(
 			DeploymentOutcome::CODE_UPGRADER_FAILED,
 			FailureReason::CORE_WORDPRESS_FAILED,
 			'secret_detail_canary',
 			false,
 			'core_wordpress_failed',
-			'secret_detail_canary',
+			null,
 		);
-		yield 'cleanup failure keeps closed reason' => array(
+		yield 'cleanup failure keeps closed reason and screened detail' => array(
 			DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED,
 			FailureReason::CORE_WORDPRESS_FAILED,
-			'secret_detail_canary',
+			'copy_failed',
 			true,
 			'core_wordpress_failed',
-			'secret_detail_canary',
+			'copy_failed',
 		);
-		yield 'needs-attention outcome' => array(
+		yield 'needs-attention outcome persists and logs screened detail' => array(
 			DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN,
 			FailureReason::ADOPT_FAILED,
-			'needs_attention_detail_canary',
+			'temp_backup_restore_failed',
 			false,
 			'adopt_failed',
-			'needs_attention_detail_canary',
+			'temp_backup_restore_failed',
 		);
-		yield 'succeeded outcome omits cause facts and logs' => array(
+		yield 'succeeded outcome omits cause facts, detail, and logs' => array(
 			DeploymentOutcome::CODE_DEPLOYED,
 			FailureReason::ADOPT_FAILED,
 			'success_detail_canary',
 			true,
 			null,
-			'success_detail_canary',
+			null,
 		);
 	}
 
 	#[DataProvider( 'finish_with_reason_direct_cases' )]
-	public function test_finish_with_reason_stores_and_logs_closed_cause_without_detail(
+	public function test_finish_with_reason_stores_and_logs_closed_cause_and_screened_detail(
 		string $outcome_code,
 		FailureReason $reason,
 		?string $detail,
 		bool $cleanup_failed,
 		?string $expected_reason,
-		string $detail_canary
+		?string $expected_detail
 	): void {
 		$this->enable_activity();
 		$adapter = $this->adapter( $this->running_update(), new ParityRepositoryProvider( null ) );
@@ -1930,22 +1932,33 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$facts   = $this->activity_facts();
 		if ( null === $expected_reason ) {
 			self::assertArrayNotHasKey( 'branch_reason', $facts );
+			self::assertArrayNotHasKey( 'branch_detail', $facts );
 			self::assertArrayNotHasKey( 'replaced_outcome', $facts );
 			self::assertArrayNotHasKey( 'retry_at', $facts );
 			self::assertStringNotContainsString( 'branch_reason', $lines );
+			self::assertStringNotContainsString( 'branch_detail', $lines );
 		} else {
 			self::assertSame( $expected_reason, $facts['branch_reason'] ?? null );
 			self::assertStringContainsString( '"branch_reason":"' . $expected_reason . '"', $lines );
 		}
-		self::assertStringNotContainsString( $detail_canary, $this->recorded_facts_json() );
-		self::assertStringNotContainsString( $detail_canary, $lines );
+		if ( null === $expected_detail ) {
+			self::assertArrayNotHasKey( 'branch_detail', $facts );
+			self::assertStringNotContainsString( 'branch_detail', $lines );
+			if ( is_string( $detail ) ) {
+				self::assertStringNotContainsString( $detail, $this->recorded_facts_json() );
+				self::assertStringNotContainsString( $detail, $lines );
+			}
+		} else {
+			self::assertSame( $expected_detail, $facts['branch_detail'] ?? null );
+			self::assertStringContainsString( '"branch_detail":"' . $expected_detail . '"', $lines );
+		}
 	}
 
 	/** @return iterable<string, array{FailureReason, ?string, bool, string, string, ?array{kind:string,code:string}, ?string}> */
 	public static function resolve_needs_attention_cause_cases(): iterable {
-		yield 'closed updater reason survives operator resolution' => array(
+		yield 'closed updater reason and screened detail survive operator resolution' => array(
 			FailureReason::ADOPT_FAILED,
-			'resolve_detail_canary',
+			'temp_backup_restore_failed',
 			false,
 			'adopt_failed',
 			'adopt_failed',
@@ -1953,7 +1966,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 				'kind' => 'code',
 				'code' => 'adopt_failed',
 			),
-			'resolve_detail_canary',
+			'temp_backup_restore_failed',
 		);
 		yield 'cleanup-also-failed reason survives operator resolution' => array(
 			FailureReason::CLEANUP_ALSO_FAILED,
@@ -1971,14 +1984,14 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	/** @param ?array{kind:string,code:string} $expected_branch_cause */
 	#[DataProvider( 'resolve_needs_attention_cause_cases' )]
-	public function test_resolve_needs_attention_preserves_branch_cause_in_activity_and_support_report(
+	public function test_resolve_needs_attention_preserves_branch_cause_and_screened_detail(
 		FailureReason $reason,
 		?string $detail,
 		bool $cleanup_failed,
 		string $expected_reason,
 		string $expected_report_cause,
 		?array $expected_branch_cause,
-		?string $detail_canary
+		?string $expected_detail
 	): void {
 		$this->enable_activity();
 		$adapter = $this->adapter( $this->running_update(), new ParityRepositoryProvider( null ) );
@@ -1989,17 +2002,205 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 		$facts = $this->activity_facts();
 		self::assertSame( $expected_reason, $facts['branch_reason'] ?? null );
+		self::assertSame( $expected_detail, $facts['branch_detail'] ?? null );
 		self::assertSame( '7', (string) ( $facts['deployment_resolved_by'] ?? '' ) );
 		self::assertNotEmpty( $facts['deployment_resolved_at'] ?? null );
-		if ( null !== $detail_canary ) {
-			self::assertStringNotContainsString( $detail_canary, $this->recorded_facts_json() );
-		}
 		if ( null !== $expected_branch_cause ) {
 			self::assertSame( $expected_branch_cause, ActivityStore::branch_cause( $this->database->activity_rows[0] ) );
 		}
 
 		$report = $this->support_report_snapshot();
 		self::assertSame( $expected_report_cause, $report['sections']['activity']['data']['records'][0]['cause'] ?? null );
+		if ( null !== $expected_detail ) {
+			self::assertStringNotContainsString( $expected_detail, (string) wp_json_encode( $report ) );
+		}
+	}
+
+	public function test_branch_archive_validator_detail_flows_end_to_end_to_activity_and_logs(): void {
+		$this->enable_activity();
+		$this->write_zip_fixture(
+			array( 'example/example.php' => "<?php\n/*\nPlugin Name: Example\n*/\n" )
+		);
+		$archive  = new ParityProviderArchive( self::COMMIT_A );
+		$provider = new ParityRepositoryProvider( $archive );
+		$attempt  = $this->running_update();
+		$adapter  = $this->adapter( $attempt, $provider );
+		$runner   = new \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner(
+			new ParityCoreExecutor(),
+			sys_get_temp_dir() . '/ran-booster-admitted-parity-maintenance',
+			$adapter->target_directory( ... )
+		);
+
+		$lines   = $this->captured_logs( static fn () => $runner->run( $adapter->target(), $adapter ) );
+		$facts   = $this->activity_facts();
+		$attempt = $adapter->terminal_attempt();
+
+		self::assertSame( DeploymentOutcome::CODE_PACKAGE_VERSION_MISSING, $attempt->get_outcome()?->get_code() );
+		self::assertSame( FailureReason::VERSION_MISSING->value, $facts['branch_reason'] ?? null );
+		self::assertSame( 'Version', $facts['branch_detail'] ?? null );
+		self::assertStringContainsString( '"branch_reason":"version_missing"', $lines );
+		self::assertStringContainsString( '"branch_detail":"Version"', $lines );
+		self::assertSame(
+			array( 'Branch detail' => 'Version' ),
+			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( $this->recorded_facts_json() )
+		);
+	}
+
+	public function test_post_fence_file_swap_failed_boundary_log_includes_screened_branch_detail(): void {
+		$this->enable_activity();
+		$attempt = $this->attempts->mark_mutation_started( $this->running_update()->get_id() );
+		self::assertInstanceOf( DeploymentAttempt::class, $attempt );
+		$adapter = $this->adapter( $attempt, new ParityRepositoryProvider( null ) );
+
+		$lines     = $this->captured_logs(
+			static fn () => $adapter->finish(
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				FailureReason::CORE_WORDPRESS_FAILED,
+				'copy_failed'
+			)
+		);
+		$swap_line = null;
+		foreach ( explode( "\n", $lines ) as $line ) {
+			if ( str_contains( $line, 'branch update file-swap failed' ) ) {
+				$swap_line = $line;
+				break;
+			}
+		}
+
+		self::assertNotNull( $swap_line, 'Expected branch update file-swap failed log line.' );
+		self::assertStringContainsString( '"branch_reason":"core_wordpress_failed"', $swap_line );
+		self::assertStringContainsString( '"branch_detail":"copy_failed"', $swap_line );
+	}
+
+	public function test_archive_cleanup_failure_omits_displaced_branch_detail(): void {
+		$this->enable_activity();
+		$this->download_fixture( 'example' );
+		$replaced_path                                     = null;
+		$GLOBALS['ran_booster_admitted_http_request_args'] = static function ( string $url, array $arguments ) use ( &$replaced_path ): void {
+			unset( $url );
+			if ( is_string( $arguments['filename'] ?? null ) ) {
+				$replaced_path = $arguments['filename'];
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace the staged file inode so custody and rejected-archive cleanup fail deterministically.
+				unlink( $replaced_path );
+			}
+		};
+
+		try {
+			$adapter = $this->adapter( $this->running_update(), new ParityRepositoryProvider( new ParityProviderArchive( self::COMMIT_A ) ) );
+			$runner  = new \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner(
+				new ParityCoreExecutor(),
+				sys_get_temp_dir() . '/ran-booster-admitted-parity-maintenance',
+				$adapter->target_directory( ... )
+			);
+			$lines   = $this->captured_logs( static fn () => $runner->run( $adapter->target(), $adapter ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_admitted_http_request_args'] );
+			if ( is_string( $replaced_path ) && is_file( $replaced_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the test-created replacement staging file.
+				unlink( $replaced_path );
+			}
+		}
+
+		$facts   = $this->activity_facts();
+		$attempt = $adapter->terminal_attempt();
+		self::assertSame( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, $attempt->get_outcome()?->get_code() );
+		self::assertSame( FailureReason::CLEANUP_ALSO_FAILED->value, $facts['branch_reason'] ?? null );
+		self::assertSame( DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED, $facts['replaced_outcome'] ?? null );
+		self::assertArrayNotHasKey( 'branch_detail', $facts );
+		self::assertStringNotContainsString( 'branch_detail', $this->recorded_facts_json() );
+		self::assertStringNotContainsString( '"branch_detail":"identity"', $lines );
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function hostile_branch_detail_corpus(): iterable {
+		yield 'github classic pat' => array( 'ghp_' . str_repeat( 'a', 36 ), 'ghp_aaaaaaaa' );
+		yield 'github fine-grained pat' => array( 'github_pat_' . str_repeat( 'a', 12 ) . '_' . str_repeat( 'b', 16 ), 'github_pat_aaaa' );
+		yield 'bitbucket app token' => array( 'ATBB' . str_repeat( 'a', 24 ), 'ATBBaaaaaaaa' );
+		yield 'bitbucket api token' => array( 'ATCTT3' . str_repeat( 'a', 24 ), 'ATCTT3aaaaaa' );
+		yield 'authorization bearer header' => array( 'Authorization: Bearer secret-bearer-canary-9876', 'secret-bearer-canary' );
+		yield 'authorization basic header' => array( 'Authorization: Basic ' . str_repeat( 'QUJD', 4 ), 'QUJDQUJD' );
+		yield 'basic token' => array( 'Basic ' . str_repeat( 'QUJD', 3 ), 'QUJDQUJD' );
+		yield 'webhook whsec secret' => array( 'whsec_' . str_repeat( 'Ab12', 8 ), 'whsec_Ab12' );
+		yield 'webhook prose secret' => array( 'webhook_secret_canary', 'webhook_secret_canary' );
+		yield 'webhook signature header' => array( 'X-Hub-Signature-256: sha256=' . str_repeat( 'ab', 8 ), str_repeat( 'ab', 8 ) );
+		yield '32-hex webhook secret' => array( str_repeat( '0123456789abcdef', 2 ), '0123456789abcdef' );
+		yield 'github signed url query token' => array( 'https://codeload.github.com/org/repo/zip/main?token=signed-url-canary', 'signed-url-canary' );
+		yield 'bitbucket signed url query token' => array( 'https://api.bitbucket.org/2.0/archive.zip?access_token=bb-signed-canary', 'bb-signed-canary' );
+		yield 'html script injection' => array( '<script>alert(1)</script>', '<script>' );
+		yield 'newline log injection' => array( "copy_failed\ninjected_line", 'injected_line' );
+		yield 'overlong 65-char detail' => array( str_repeat( 'a', 65 ), str_repeat( 'a', 65 ) );
+	}
+
+	#[DataProvider( 'hostile_branch_detail_corpus' )]
+	public function test_hostile_branch_detail_is_dropped_across_transfer_journal_logs_and_support_report( string $hostile_detail, string $canary ): void {
+		$this->enable_activity();
+		$staged = self::assert_throws(
+			BranchFailure::class,
+			static fn () => \RAN\Deployment\BranchArchiveTransfer::stage_outcome(
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				FailureReason::CORE_WORDPRESS_FAILED,
+				$hostile_detail
+			),
+			'Expected stage_outcome() to throw BranchFailure.'
+		);
+		self::assertNull( $staged->detail );
+
+		$attempt = $this->running_update();
+		$attempt = $this->attempts->mark_mutation_started( $attempt->get_id() );
+		self::assertInstanceOf( DeploymentAttempt::class, $attempt );
+		$adapter = $this->adapter( $attempt, new ParityRepositoryProvider( null ) );
+		$lines   = $this->captured_logs(
+			static fn () => $adapter->finish(
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				FailureReason::CORE_WORDPRESS_FAILED,
+				$hostile_detail
+			)
+		);
+
+		$facts = $this->activity_facts();
+		self::assertArrayNotHasKey( 'branch_detail', $facts );
+		self::assertStringNotContainsString( 'branch_detail', $this->recorded_facts_json() );
+		self::assertStringNotContainsString( $canary, $this->recorded_facts_json() );
+		self::assertStringNotContainsString( 'branch_detail', $lines );
+		self::assertStringNotContainsString( $canary, $lines );
+		self::assertSame(
+			array(),
+			\RAN\Admin\DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( array( 'branch_detail' => $hostile_detail ) ) )
+		);
+		self::assertStringNotContainsString( $canary, (string) wp_json_encode( $this->support_report_snapshot() ) );
+
+		$journal_facts = $this->attempts->activity_journal()->terminal_failure_facts(
+			DeploymentOutcome::from_code( DeploymentOutcome::CODE_UPGRADER_FAILED ),
+			new DateTimeImmutable( self::FIXED_NOW ),
+			false,
+			FailureReason::CORE_WORDPRESS_FAILED,
+			null,
+			$hostile_detail
+		);
+		self::assertArrayNotHasKey( 'branch_detail', $journal_facts );
+	}
+
+	public function test_branch_detail_parameters_carry_sensitive_parameter_attribute(): void {
+		foreach ( array(
+			array( \RAN\Deployment\BranchArchiveTransfer::class, 'stage_outcome', 'detail' ),
+			array( AdmittedBranchHostAdapter::class, 'finish', 'detail' ),
+			array( \RAN\Deployment\DeploymentAttemptRepository::class, 'finish', 'failure_detail' ),
+			array( \RAN\Deployment\DeploymentActivityJournal::class, 'terminal_failure_facts', 'failure_detail' ),
+		) as [ $class, $method, $parameter_name ] ) {
+			$reflection = new \ReflectionMethod( $class, $method );
+			$matched    = null;
+			foreach ( $reflection->getParameters() as $parameter ) {
+				if ( $parameter->getName() === $parameter_name ) {
+					$matched = $parameter;
+					break;
+				}
+			}
+			self::assertNotNull( $matched, $class . '::' . $method . '::$' . $parameter_name . ' must exist.' );
+			self::assertNotEmpty(
+				$matched->getAttributes( \SensitiveParameter::class ),
+				$class . '::' . $method . '::$' . $parameter_name . ' must carry #[\\SensitiveParameter].'
+			);
+		}
 	}
 
 	/** @return iterable<string, array{array<string, mixed>, int}> */

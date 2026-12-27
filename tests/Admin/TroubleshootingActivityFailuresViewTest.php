@@ -199,6 +199,85 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 		}
 	}
 
+	public function test_branch_deployment_rows_render_screened_branch_detail_and_drop_hostile_corpus(): void {
+		[ $presenter, $db, $journal ] = $this->presenter_fixture( array( self::attempt_row( 'upgrader_failed' ) ) );
+		try {
+			$_GET = array();
+			foreach ( array( 'temp_backup_restore_failed', 'Requires PHP' ) as $safe_detail ) {
+				$db->read_results = array(
+					array(),
+					array(),
+					array(
+						self::activity_record(
+							'upgrader_failed',
+							array(),
+							array(
+								'branch_reason' => 'core_wordpress_failed',
+								'branch_detail' => $safe_detail,
+							)
+						),
+					),
+				);
+				$html             = self::render_view( 'index', $presenter->activity() );
+				self::assertStringContainsString( '<dt>Cause</dt><dd><code>core_wordpress_failed</code></dd>', $html );
+				self::assertStringContainsString( '<div><dt>Branch detail</dt><dd>' . esc_html( $safe_detail ) . '</dd></div>', $html );
+			}
+
+			$journal->rows    = array( self::attempt_row( 'restoration_uncertain', array( 'state' => 'needs_attention' ) ) );
+			$db->read_results = array(
+				array(),
+				array(),
+				array(
+					self::activity_record(
+						'restoration_uncertain',
+						array( 'status' => 'incomplete' ),
+						array(
+							'deployment_state' => 'needs_attention',
+							'branch_reason'    => 'core_wordpress_uncertain',
+							'branch_detail'    => 'temp_backup_restore_failed',
+						)
+					),
+				),
+			);
+			$needs_html       = self::render_view( 'index', $presenter->activity() );
+			self::assertStringContainsString( '<div><dt>Branch detail</dt><dd>temp_backup_restore_failed</dd></div>', $needs_html );
+
+			$journal->rows = array( self::attempt_row( 'upgrader_failed' ) );
+			foreach ( array(
+				array( 'ghp_' . str_repeat( 'a', 36 ), 'ghp_aaaaaaaa' ),
+				array( 'github_pat_' . str_repeat( 'a', 12 ) . '_' . str_repeat( 'b', 16 ), 'github_pat_aaaa' ),
+				array( 'ATBB' . str_repeat( 'a', 24 ), 'ATBBaaaaaaaa' ),
+				array( 'ATCTT3' . str_repeat( 'a', 24 ), 'ATCTT3aaaaaa' ),
+				array( 'Authorization: Bearer secret-bearer-canary', 'secret-bearer-canary' ),
+				array( 'Authorization: Basic ' . str_repeat( 'QUJD', 4 ), 'QUJDQUJD' ),
+				array( 'whsec_' . str_repeat( 'Ab12', 8 ), 'whsec_Ab12' ),
+				array( 'webhook_secret_canary', 'webhook_secret_canary' ),
+				array( 'https://codeload.github.com/org/repo/zip/main?token=signed-url-canary', 'signed-url-canary' ),
+				array( '<script>alert(1)</script>', '<script>' ),
+			) as [ $hostile_detail, $canary ] ) {
+				$db->read_results = array(
+					array(),
+					array(),
+					array(
+						self::activity_record(
+							'upgrader_failed',
+							array(),
+							array(
+								'branch_reason' => 'core_wordpress_failed',
+								'branch_detail' => $hostile_detail,
+							)
+						),
+					),
+				);
+				$html             = self::render_view( 'index', $presenter->activity() );
+				self::assertStringNotContainsString( '<dt>Branch detail</dt>', $html );
+				self::assertStringNotContainsString( $canary, $html );
+			}
+		} finally {
+			$_GET = array();
+		}
+	}
+
 	/**
 	 * @param list<array<string, mixed>> $attempt_rows
 	 * @return array{\RAN\Admin\DeploymentAdminPresenter, \RAN\Tests\Activity\ActivityConnection, \RAN\Tests\Deployment\AttemptRepositoryDatabase}

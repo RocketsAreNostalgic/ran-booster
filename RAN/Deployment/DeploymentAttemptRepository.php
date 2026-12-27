@@ -536,12 +536,13 @@ final class DeploymentAttemptRepository {
 	 * Transition one running attempt to its terminal outcome, draining any queued
 	 * attempts for the same package when the outcome requires operator attention.
 	 */
-	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null, ?FailureReason $failure_reason = null, ?string $replaced_outcome = null ): DeploymentAttempt {
+	public function finish( int $attempt_id, DeploymentOutcome $outcome, ?DateTimeInterface $at = null, ?DeploymentAttempt $working_copy_observation = null, ?FailureReason $failure_reason = null, ?string $replaced_outcome = null, #[\SensitiveParameter] ?string $failure_detail = null ): DeploymentAttempt {
 		RuntimeSupport::assert_managed_operations_allowed();
-		$id           = $this->positive_id( $attempt_id );
-		$working_copy = false;
-		$drained      = array();
-		$package_hint = null;
+		$id              = $this->positive_id( $attempt_id );
+		$screened_detail = BoosterLogger::screened_branch_detail( $failure_detail );
+		$working_copy    = false;
+		$drained         = array();
+		$package_hint    = null;
 		if ( DeploymentState::NEEDS_ATTENTION === $outcome->get_state() ) {
 			$this->session->require_write_ready();
 			$package_hint = $this->package_key_hint( $id );
@@ -549,8 +550,8 @@ final class DeploymentAttemptRepository {
 				throw DeploymentStorageFailure::unavailable();
 			}
 		}
-		$attempt = $this->session->transaction(
-			function () use ( $id, $outcome, $at, $working_copy_observation, $failure_reason, $replaced_outcome, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
+		$attempt         = $this->session->transaction(
+			function () use ( $id, $outcome, $at, $working_copy_observation, $failure_reason, $replaced_outcome, $screened_detail, $package_hint, &$working_copy, &$drained ): DeploymentAttempt {
 				$working_copy = false;
 				$drained      = array();
 				$history      = null;
@@ -586,7 +587,7 @@ final class DeploymentAttemptRepository {
 						)
 					) === $working_copy_observation->safe_data()
 					&& $attempt->get_request()->to_json() === $working_copy_observation->get_request()->to_json();
-				$extra_facts  = $this->activity_journal->terminal_failure_facts( $outcome, $finished_at, $working_copy, $failure_reason, $replaced_outcome );
+				$extra_facts  = $this->activity_journal->terminal_failure_facts( $outcome, $finished_at, $working_copy, $failure_reason, $replaced_outcome, $screened_detail );
 				$this->activity_journal->record_outcome( $attempt, $outcome, extra_facts: $extra_facts );
 				if ( null !== $history ) {
 					$drained = $this->drain_queued_history_rows( $history, $id, $data['finished_at'] );
@@ -595,6 +596,15 @@ final class DeploymentAttemptRepository {
 			},
 			null !== $package_hint ? DeploymentAttemptSqlSession::ISOLATION_READ_COMMITTED : null
 		);
+		$failure_context = array();
+		if ( DeploymentState::SUCCEEDED !== $outcome->get_state() ) {
+			if ( null !== $failure_reason ) {
+				$failure_context['branch_reason'] = $failure_reason->value;
+			}
+			if ( null !== $screened_detail ) {
+				$failure_context['branch_detail'] = $screened_detail;
+			}
+		}
 		BoosterLogger::log(
 			'attempt finished',
 			$attempt->log_context() + array(
@@ -602,7 +612,7 @@ final class DeploymentAttemptRepository {
 				'outcome_code'   => $outcome->get_code(),
 				'peak_memory_mb' => round( memory_get_peak_usage( true ) / 1048576, 1 ),
 			) + ( $working_copy ? array( 'branch_refusal' => 'target_is_working_copy' ) : array() )
-			+ ( DeploymentState::SUCCEEDED !== $outcome->get_state() && null !== $failure_reason ? array( 'branch_reason' => $failure_reason->value ) : array() )
+			+ $failure_context
 		);
 		$this->log_drained_attempts( $drained );
 		return $attempt;

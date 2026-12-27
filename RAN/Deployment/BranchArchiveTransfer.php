@@ -206,7 +206,8 @@ final readonly class BranchArchiveTransfer {
 			}
 			$found  = BranchFailure::find( $failure );
 			$reason = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ? null : $found?->reason;
-			self::stage_outcome( $outcome, $reason );
+			$detail = DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED === $outcome ? null : BoosterLogger::screened_branch_detail( $found?->detail );
+			self::stage_outcome( $outcome, $reason, $detail );
 		}
 	}
 
@@ -600,9 +601,9 @@ final readonly class BranchArchiveTransfer {
 		return rtrim( get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-booster-branch-updater';
 	}
 
-	/** @internal Throw a closed branch stage outcome for the branch deployment runner. */
-	public static function stage_outcome( string $code, ?FailureReason $reason = null ): never {
+	/** @internal Throw a closed branch stage outcome and optional screened detail for the branch deployment runner. */
+	public static function stage_outcome( string $code, ?FailureReason $reason = null, #[\SensitiveParameter] ?string $detail = null ): never {
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text preserves durable failure mapping; it is not output.
-		throw BranchFailure::host_outcome( $code, $reason );
+		throw BranchFailure::host_outcome( $code, $reason, BoosterLogger::screened_branch_detail( $detail ) );
 	}
 }

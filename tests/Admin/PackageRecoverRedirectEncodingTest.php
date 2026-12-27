@@ -302,7 +302,16 @@ final class PackageRecoverRedirectEncodingTest extends TestCase {
 			$plugins,
 			new Booster(),
 			$themes,
-			new ProviderSettingsPresenter( $providers, $secrets, new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ), new InMemoryPublicRepositoryLookupProfileStore(), new InMemoryCredentialExpiryObservationStore(), null, $plugins, $themes ),
+			new ProviderSettingsPresenter(
+				$providers,
+				$secrets,
+				new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore(),
+				null,
+				$plugins,
+				$themes
+			),
 			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers ),
 			new AdminTabRegistry( $providers ),
 			new ProviderDocumentationPresenter( $providers )

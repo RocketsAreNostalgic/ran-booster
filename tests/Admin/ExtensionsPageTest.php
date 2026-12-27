@@ -68,6 +68,8 @@ final class ExtensionsPageTest extends TestCase {
 		);
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_registers_admin_routes_capabilities_and_troubleshooting_submenu_selection(): void {
 		$this->booster()->admin_menu();
 
@@ -376,11 +378,21 @@ final class ExtensionsPageTest extends TestCase {
 	}
 
 	private function render( ?CoreContainer $container = null ): string {
-		$controller = new ExtensionsController( $container ?? $this->container(), dirname( __DIR__, 2 ), 'https://example.test/wp-content/plugins/ran-booster' );
+		$resolved   = $container ?? $this->container();
+		$controller = new ExtensionsController( $resolved, dirname( __DIR__, 2 ), 'https://example.test/wp-content/plugins/ran-booster' );
 		ob_start();
 		$controller->render_page();
+		$output = (string) ob_get_clean();
 
-		return (string) ob_get_clean();
+		if ( null === $container ) {
+			$dashboard = $resolved->make( 'RAN\\Dashboard' );
+			foreach ( $dashboard->extension_calls as $call ) {
+				self::assertNotEmpty( $call['extensions'] );
+				self::assertNotSame( '', $call['plugins_url'] );
+			}
+		}
+
+		return $output;
 	}
 
 	/**
@@ -414,6 +426,8 @@ final class ExtensionsPageTest extends TestCase {
 		$container->bind(
 			'RAN\\Dashboard',
 			new class() {
+				/** @var list<array{extensions: list<array<string, mixed>>, plugins_url: string}> */
+				public array $extension_calls = array();
 				/** @param list<mixed> $arguments */
 				public function __call( string $name, array $arguments ): string {
 					unset( $arguments );
@@ -421,8 +435,10 @@ final class ExtensionsPageTest extends TestCase {
 				}
 				/** @param list<array<string, mixed>> $extensions */
 				public function get_extensions( array $extensions, string $plugins_url ): void {
-					ExtensionsPageTest::assertNotEmpty( $extensions );
-					ExtensionsPageTest::assertNotSame( '', $plugins_url );
+					$this->extension_calls[] = array(
+						'extensions'  => $extensions,
+						'plugins_url' => $plugins_url,
+					);
 					require dirname( __DIR__, 2 ) . '/views/extensions.php';
 				}
 			}

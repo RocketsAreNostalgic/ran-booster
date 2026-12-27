@@ -9,10 +9,11 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use LogicException;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\AdminTabRegistry;
@@ -48,6 +49,8 @@ require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 
 /** Contracts for WP Dashboard status widget registration, asset budget, projection, and rendering. */
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState( false )]
 final class DashboardWidgetTest extends TestCase {
 	use AssertsMarkupStrings;
 
@@ -67,8 +70,6 @@ final class DashboardWidgetTest extends TestCase {
 		unset( $GLOBALS['ran_booster_repository_admin_inline_styles'], $GLOBALS['ran_booster_runtime_actions'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_asset_test_enqueued_styles'], $GLOBALS['ran_booster_asset_test_enqueued_scripts'], $GLOBALS['ran_booster_package_view_multisite'] );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_init_hooks_dashboard_setup_and_non_admin_cannot_register_or_render(): void {
 		$booster = $this->widget_booster( new CoreContainer() );
 		$booster->init();
@@ -84,8 +85,6 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertSame( '', (string) ob_get_clean() );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_admin_registration_uses_plain_text_title_and_scoped_inline_css_budget(): void {
 		require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
 
@@ -340,6 +339,10 @@ final class DashboardWidgetTest extends TestCase {
 	/** @param list<Plugin>|null $items */
 	private function plugins_repo( ?array $items ): PluginRepository {
 		$repo = $this->createStub( PluginRepository::class );
+		$repo->method( 'unavailable_managed_records' )->willThrowException( new LogicException( 'The dashboard widget must not read unavailable records.' ) );
+		foreach ( array( 'unavailable_managed_adoption_records', 'all_deployment_plugins', 'support_snapshot', 'recovery_record', 'native_recovery_record', 'has_management_record', 'has_managed_folder' ) as $unused_method ) {
+			$repo->method( $unused_method )->willThrowException( new LogicException( 'The dashboard widget must not call ' . $unused_method . '().' ) );
+		}
 		if ( null === $items ) {
 			$repo->method( 'all_booster_plugins' )->willThrowException( new RuntimeException( 'Plugin store unavailable.' ) );
 		} else {
@@ -351,6 +354,10 @@ final class DashboardWidgetTest extends TestCase {
 	/** @param array<string, Theme>|null $items */
 	private function themes_repo( ?array $items ): ThemeRepository {
 		$repo = $this->createStub( ThemeRepository::class );
+		$repo->method( 'unavailable_managed_records' )->willThrowException( new LogicException( 'The dashboard widget must not read unavailable records.' ) );
+		foreach ( array( 'unavailable_managed_adoption_records', 'all_deployment_themes', 'support_snapshot', 'recovery_record', 'native_recovery_record', 'has_management_record', 'has_managed_folder' ) as $unused_method ) {
+			$repo->method( $unused_method )->willThrowException( new LogicException( 'The dashboard widget must not call ' . $unused_method . '().' ) );
+		}
 		if ( null === $items ) {
 			$repo->method( 'all_booster_themes' )->willThrowException( new RuntimeException( 'Theme store unavailable.' ) );
 		} else {

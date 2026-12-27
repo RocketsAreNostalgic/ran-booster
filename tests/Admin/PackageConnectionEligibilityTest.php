@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for PackageConnectionEligibility Update URI, update-check, identifier, and branch-connection rules.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -47,13 +52,13 @@ final class PackageConnectionEligibilityTest extends TestCase {
 	/** @param array{provider: string, repository: string}|null $expected */
 	#[DataProvider( 'update_uri_matrix' )]
 	public function test_an_update_uri_offers_a_link_only_for_an_active_provider_repository_or_false( string $update_uri, ?array $expected ): void {
-		$eligibility = new PackageConnectionEligibility( array( self::github(), self::bitbucket(), self::gitlab() ), self::record() );
+		$eligibility = new PackageConnectionEligibility( self::providers( 'gh', 'bb', 'gl' ), self::record() );
 
 		self::assertSame( $expected, $eligibility->connection( 'my-plugin/my-plugin.php', $update_uri ) );
 	}
 
 	public function test_an_inactive_provider_repository_gets_no_link(): void {
-		$eligibility = new PackageConnectionEligibility( array( self::github() ), self::record() );
+		$eligibility = new PackageConnectionEligibility( self::providers( 'gh' ), self::record() );
 
 		self::assertNull( $eligibility->connection( 'repo/repo.php', 'https://bitbucket.org/workspace/repo' ) );
 		self::assertSame( self::match( 'gh', 'owner/repo' ), $eligibility->connection( 'repo/repo.php', 'https://github.com/owner/repo' ) );
@@ -61,51 +66,52 @@ final class PackageConnectionEligibilityTest extends TestCase {
 
 	public function test_without_an_update_uri_only_a_checked_unlisted_plugin_gets_a_link(): void {
 		$eligibility = new PackageConnectionEligibility(
-			array( self::github() ),
-			self::record(
-				array( 'listed-update/listed-update.php' => (object) array( 'new_version' => '2.0' ) ),
-				array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) ),
+			self::providers( 'gh' ),
+			self::listed_plugins_record(
 				array(
-					'hand-built/hand-built.php'         => '1.2.3',
-					'no-version/no-version.php'         => '',
-					'listed-update/listed-update.php'   => '1.0',
-					'listed-current/listed-current.php' => '1.0',
+					'hand-built/hand-built.php' => '1.2.3',
+					'no-version/no-version.php' => '',
 				)
 			)
 		);
 
-		self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', '', '1.2.3' ) );
-		self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', '   ', '1.2.3' ) );
-		self::assertSame( self::NONE, $eligibility->connection( 'no-version/no-version.php', '', '' ), 'A checked plugin with an omitted Version header qualifies.' );
-		self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '', '1.2.4' ), 'A stale checked version must not qualify Rule 3.' );
-		self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '', null ), 'An unavailable Version header must not qualify Rule 3.' );
-		self::assertNull( $eligibility->connection( 'newly-installed/newly-installed.php', '', '1.0.0' ), 'A plugin absent from checked (e.g. failed HTTP check) must not qualify Rule 3.' );
-		self::assertNull( $eligibility->connection( 'listed-update/listed-update.php', '', '1.0' ), 'An offered update means someone else updates it.' );
-		self::assertNull( $eligibility->connection( 'listed-current/listed-current.php', '', '1.0' ), 'A current listing means someone else updates it.' );
+		$cases = array(
+			'checked unlisted'           => array( 'hand-built/hand-built.php', '', '1.2.3', self::NONE ),
+			'whitespace update uri'      => array( 'hand-built/hand-built.php', '   ', '1.2.3', self::NONE ),
+			'omitted Version header'     => array( 'no-version/no-version.php', '', '', self::NONE ),
+			'stale checked version'      => array( 'hand-built/hand-built.php', '', '1.2.4', null ),
+			'unavailable Version header' => array( 'hand-built/hand-built.php', '', null, null ),
+			'absent from checked'        => array( 'newly-installed/newly-installed.php', '', '1.0.0', null ),
+			'listed with offered update' => array( 'listed-update/listed-update.php', '', '1.0', null ),
+			'listed current'             => array( 'listed-current/listed-current.php', '', '1.0', null ),
+		);
+		foreach ( $cases as $label => [$plugin, $uri, $version, $expected] ) {
+			self::assertSame( $expected, $eligibility->connection( $plugin, $uri, $version ), $label );
+		}
 	}
 
 	public function test_listed_plugins_are_rejected_even_with_false_or_active_provider_update_uri(): void {
-		$eligibility = new PackageConnectionEligibility(
-			array( self::github(), self::bitbucket() ),
-			self::record(
-				array( 'listed-update/listed-update.php' => (object) array( 'new_version' => '2.0' ) ),
-				array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) ),
-				array(
-					'listed-update/listed-update.php'   => '1.0',
-					'listed-current/listed-current.php' => '1.0',
-				)
-			)
+		$eligibility = new PackageConnectionEligibility( self::providers( 'gh', 'bb' ), self::listed_plugins_record() );
+		$uris        = array(
+			'empty Update URI'     => '',
+			'Update URI: false'    => 'false',
+			'GitHub Update URI'    => 'https://github.com/owner/repo',
+			'Bitbucket Update URI' => 'https://bitbucket.org/workspace/repo',
 		);
-
 		foreach ( array( 'listed-update/listed-update.php', 'listed-current/listed-current.php' ) as $listed ) {
-			self::assertNull( $eligibility->connection( $listed, '', '1.0' ), $listed . ' with empty Update URI' );
-			self::assertNull( $eligibility->connection( $listed, 'false', '1.0' ), $listed . ' with Update URI: false' );
-			self::assertNull( $eligibility->connection( $listed, 'https://github.com/owner/repo', '1.0' ), $listed . ' with GitHub Update URI' );
-			self::assertNull( $eligibility->connection( $listed, 'https://bitbucket.org/workspace/repo', '1.0' ), $listed . ' with Bitbucket Update URI' );
+			foreach ( $uris as $label => $uri ) {
+				self::assertNull( $eligibility->connection( $listed, $uri, '1.0' ), $listed . ' with ' . $label );
+			}
 		}
 	}
 
 	public function test_before_wordpress_completes_an_update_check_a_plugin_without_an_update_uri_gets_no_link(): void {
+		$base               = array(
+			'last_checked' => 1764806400,
+			'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
+			'response'     => array(),
+			'no_update'    => array(),
+		);
 		$incomplete_records = array(
 			'false'               => false,
 			'null'                => null,
@@ -113,79 +119,22 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			'empty array'         => array(),
 			'empty object'        => (object) array(),
 			'in-flight check'     => (object) array( 'last_checked' => 1764806400 ),
-			'missing no_update'   => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'response'     => array(),
-			),
-			'missing response'    => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'no_update'    => array(),
-			),
-			'missing checked'     => (object) array(
-				'last_checked' => 1764806400,
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'non-array checked'   => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => 'invalid',
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'non-string version'  => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'hand-built/hand-built.php' => 100 ),
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'stale failed HTTP'   => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'other/other.php' => '1.0.0' ),
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'stale version'       => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'hand-built/hand-built.php' => '0.9.0' ),
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'last_checked false'  => (object) array(
-				'last_checked' => false,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'last_checked zero'   => (object) array(
-				'last_checked' => 0,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'last_checked neg'    => (object) array(
-				'last_checked' => -1,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'response'     => array(),
-				'no_update'    => array(),
-			),
-			'non-array response'  => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'response'     => 'invalid',
-				'no_update'    => array(),
-			),
-			'non-array no_update' => (object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'response'     => array(),
-				'no_update'    => (object) array(),
-			),
+			'missing no_update'   => (object) array_diff_key( $base, array( 'no_update' => true ) ),
+			'missing response'    => (object) array_diff_key( $base, array( 'response' => true ) ),
+			'missing checked'     => (object) array_diff_key( $base, array( 'checked' => true ) ),
+			'non-array checked'   => (object) array_replace( $base, array( 'checked' => 'invalid' ) ),
+			'non-string version'  => (object) array_replace( $base, array( 'checked' => array( 'hand-built/hand-built.php' => 100 ) ) ),
+			'stale failed HTTP'   => (object) array_replace( $base, array( 'checked' => array( 'other/other.php' => '1.0.0' ) ) ),
+			'stale version'       => (object) array_replace( $base, array( 'checked' => array( 'hand-built/hand-built.php' => '0.9.0' ) ) ),
+			'last_checked false'  => (object) array_replace( $base, array( 'last_checked' => false ) ),
+			'last_checked zero'   => (object) array_replace( $base, array( 'last_checked' => 0 ) ),
+			'last_checked neg'    => (object) array_replace( $base, array( 'last_checked' => -1 ) ),
+			'non-array response'  => (object) array_replace( $base, array( 'response' => 'invalid' ) ),
+			'non-array no_update' => (object) array_replace( $base, array( 'no_update' => (object) array() ) ),
 		);
 
 		foreach ( $incomplete_records as $label => $record ) {
-			$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
+			$eligibility = new PackageConnectionEligibility( self::providers( 'gh' ), $record );
 
 			self::assertNull( $eligibility->connection( 'hand-built/hand-built.php', '', '1.0.0' ), $label );
 			self::assertSame( self::NONE, $eligibility->connection( 'hand-built/hand-built.php', 'false', '1.0.0' ), 'Rule 2 needs no update check: ' . $label );
@@ -193,15 +142,7 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		}
 
 		// A completed check covering the installed version with empty lists qualifies an unlisted plugin.
-		$completed = new PackageConnectionEligibility(
-			array( self::github() ),
-			(object) array(
-				'last_checked' => 1764806400,
-				'checked'      => array( 'hand-built/hand-built.php' => '1.0.0' ),
-				'response'     => array(),
-				'no_update'    => array(),
-			)
-		);
+		$completed = new PackageConnectionEligibility( self::providers( 'gh' ), (object) $base );
 		self::assertSame( self::NONE, $completed->connection( 'hand-built/hand-built.php', '', '1.0.0' ) );
 	}
 
@@ -219,26 +160,20 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			self::assertFalse( PackageConnectionEligibility::is_supported_plugin_file( $file ), $file );
 		}
 
-		$long_repo = 'owner/' . str_repeat( 'r', 120 );
-		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'owner/repo.name_1' ) );
-		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'github/.github' ) );
-		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'group/team/site' ) );
-		self::assertTrue( PackageConnectionEligibility::is_supported_repository( 'org/dept/team/project' ) );
-		self::assertTrue( PackageConnectionEligibility::is_supported_repository( $long_repo ) );
+		foreach ( array( 'owner/repo.name_1', 'github/.github', 'group/team/site', 'org/dept/team/project', 'owner/' . str_repeat( 'r', 120 ) ) as $repository ) {
+			self::assertTrue( PackageConnectionEligibility::is_supported_repository( $repository ), $repository );
+		}
 		foreach ( array( 'owner', 'owner//repo', 'group/./repo', 'group/../repo', '../repo', './repo', 'owner/.', 'owner/..', 'owner/"><script>', "owner/repo\n", ' owner/repo', 'owner/ repo', 'owner/' . str_repeat( 'r', 510 ), '' ) as $repository ) {
 			self::assertFalse( PackageConnectionEligibility::is_supported_repository( $repository ), $repository );
 		}
 	}
 
 	public function test_theme_stylesheet_validation_and_update_themes_rules_share_the_same_eligibility(): void {
-		$folder_191 = str_repeat( 't', 191 );
-		$folder_192 = str_repeat( 't', 192 );
-
-		foreach ( array( 'my-theme', 'My_Theme.2', $folder_191 ) as $stylesheet ) {
+		foreach ( array( 'my-theme', 'My_Theme.2', str_repeat( 't', 191 ) ) as $stylesheet ) {
 			self::assertTrue( PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ), $stylesheet );
 			self::assertTrue( PackageConnectionEligibility::is_supported_identifier( 'theme', $stylesheet ), $stylesheet );
 		}
-		foreach ( array( '', 'nested/subtheme', '../theme', '.hidden', 'theme.', 'con', 'theme name', "theme\n", '<b>theme</b>', $folder_192 ) as $stylesheet ) {
+		foreach ( array( '', 'nested/subtheme', '../theme', '.hidden', 'theme.', 'con', 'theme name', "theme\n", '<b>theme</b>', str_repeat( 't', 192 ) ) as $stylesheet ) {
 			self::assertFalse( PackageConnectionEligibility::is_supported_theme_stylesheet( $stylesheet ), $stylesheet );
 			self::assertFalse( PackageConnectionEligibility::is_supported_identifier( 'theme', $stylesheet ), $stylesheet );
 		}
@@ -247,7 +182,7 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		self::assertFalse( PackageConnectionEligibility::is_supported_identifier( 'other', 'my-theme' ) );
 
 		$eligibility = new PackageConnectionEligibility(
-			array( self::github(), self::bitbucket() ),
+			self::providers( 'gh', 'bb' ),
 			self::record(
 				array( 'vendor-theme' => (object) array( 'new_version' => '2.0' ) ),
 				array( 'twentytwentyfive' => (object) array( 'new_version' => '1.1' ) ),
@@ -260,20 +195,25 @@ final class PackageConnectionEligibilityTest extends TestCase {
 			)
 		);
 
-		self::assertSame( self::match( 'gh', 'Owner/my-theme' ), $eligibility->connection( 'my-theme', 'https://github.com/Owner/my-theme', '1.0.0' ) );
-		self::assertSame( self::match( 'bb', 'workspace/bb-theme' ), $eligibility->connection( 'bb-theme', 'https://bitbucket.org/workspace/bb-theme', '1.0.0' ) );
-		self::assertSame( self::NONE, $eligibility->connection( 'private-theme', 'false', '1.0.0' ) );
-		self::assertSame( self::NONE, $eligibility->connection( 'custom-theme', '', '1.0.0' ) );
-		self::assertSame( self::NONE, $eligibility->connection( 'no-version-theme', '', '' ) );
-		self::assertNull( $eligibility->connection( 'custom-theme', '', '2.0.0' ) );
-		self::assertNull( $eligibility->connection( 'unchecked-theme', '', '1.0.0' ) );
-		self::assertNull( $eligibility->connection( 'twentytwentyfive', '', '1.1' ) );
-		self::assertNull( $eligibility->connection( 'twentytwentyfive', 'false', '1.1' ) );
-		self::assertNull( $eligibility->connection( 'twentytwentyfive', 'https://github.com/owner/twentytwentyfive', '1.1' ) );
-		self::assertNull( $eligibility->connection( 'vendor-theme', '', '1.0' ) );
-		self::assertNull( $eligibility->connection( 'vendor-theme', 'false', '1.0' ) );
-		self::assertNull( $eligibility->connection( 'wporg-theme', 'https://wordpress.org/themes/twentytwentyfive/', '1.0' ) );
-		self::assertNull( $eligibility->connection( 'third-party', 'https://vendor.example/theme-updates', '1.0' ) );
+		$cases = array(
+			'github theme'     => array( 'my-theme', 'https://github.com/Owner/my-theme', '1.0.0', self::match( 'gh', 'Owner/my-theme' ) ),
+			'bitbucket theme'  => array( 'bb-theme', 'https://bitbucket.org/workspace/bb-theme', '1.0.0', self::match( 'bb', 'workspace/bb-theme' ) ),
+			'update uri false' => array( 'private-theme', 'false', '1.0.0', self::NONE ),
+			'checked unlisted' => array( 'custom-theme', '', '1.0.0', self::NONE ),
+			'omitted version'  => array( 'no-version-theme', '', '', self::NONE ),
+			'stale version'    => array( 'custom-theme', '', '2.0.0', null ),
+			'unchecked theme'  => array( 'unchecked-theme', '', '1.0.0', null ),
+			'wporg empty uri'  => array( 'twentytwentyfive', '', '1.1', null ),
+			'wporg false uri'  => array( 'twentytwentyfive', 'false', '1.1', null ),
+			'wporg github uri' => array( 'twentytwentyfive', 'https://github.com/owner/twentytwentyfive', '1.1', null ),
+			'vendor empty uri' => array( 'vendor-theme', '', '1.0', null ),
+			'vendor false uri' => array( 'vendor-theme', 'false', '1.0', null ),
+			'wporg update uri' => array( 'wporg-theme', 'https://wordpress.org/themes/twentytwentyfive/', '1.0', null ),
+			'third-party uri'  => array( 'third-party', 'https://vendor.example/theme-updates', '1.0', null ),
+		);
+		foreach ( $cases as $label => [$theme, $uri, $version, $expected] ) {
+			self::assertSame( $expected, $eligibility->connection( $theme, $uri, $version ), $label );
+		}
 	}
 
 	/** @return array<string, array{0: string, 1: string, 2: bool, 3: bool, 4: string}> */
@@ -303,34 +243,39 @@ final class PackageConnectionEligibilityTest extends TestCase {
 	public function test_branch_connection_classifies_wordpress_org_vs_rival_entries_while_keeping_connection_strict( string $bucket, string $entry_json, bool $as_object, bool $is_wporg, string $reason ): void {
 		$id          = 'pkg/pkg.php';
 		$entry       = json_decode( $entry_json, ! $as_object, 512, JSON_THROW_ON_ERROR );
-		$record      = (object) array_merge( array_combine( array( 'last_checked', 'checked', 'response', 'no_update' ), array( 1764806400, array( $id => '1.0' ), array(), array() ) ), array( $bucket => array( $id => $entry ) ) );
-		$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
-		$wporg_match = array_combine( array( 'provider', 'repository', 'wordpress_org' ), array( '', '', true ) );
+		$record      = self::record( 'response' === $bucket ? array( $id => $entry ) : array(), 'no_update' === $bucket ? array( $id => $entry ) : array(), array( $id => '1.0' ) );
+		$eligibility = new PackageConnectionEligibility( self::providers( 'gh' ), $record );
+		$expected    = $is_wporg ? self::branch_match( true ) : null;
 
 		self::assertNull( $eligibility->connection( $id, '', '1.0' ) );
 		self::assertSame( $is_wporg, $eligibility->is_wordpress_org_listed( $id ) );
-		self::assertSame( $is_wporg ? $wporg_match : null, $eligibility->branch_connection( $id, '', '1.0', true ) );
-		self::assertSame( $is_wporg ? $wporg_match : null, $eligibility->branch_connection( $id, '   ', '1.0', true ) );
+		self::assertSame( $expected, $eligibility->branch_connection( $id, '', '1.0', true ) );
+		self::assertSame( $expected, $eligibility->branch_connection( $id, '   ', '1.0', true ) );
 		self::assertNull( $eligibility->branch_connection( $id, '', '1.0', false ) );
 		self::assertSame( $reason, $eligibility->branch_ineligible_reason( $id, '' ) );
 		foreach ( array( 'false', 'https://wordpress.org/plugins/akismet/', 'https://github.com/owner/repo' ) as $uri ) {
-			self::assertNull( $eligibility->branch_connection( $id, $uri, '1.0', true ) );
+			self::assertNull( $eligibility->branch_connection( $id, $uri, '1.0', true ), $uri );
 		}
 	}
 
 	public function test_branch_connection_rejects_conflicting_buckets_and_preserves_unlisted_rules(): void {
 		$conflict = new PackageConnectionEligibility(
-			array( self::github() ),
+			self::providers( 'gh' ),
 			self::record(
 				array( 'c/c.php' => (object) array( 'url' => 'https://vendor.example/c' ) ),
-				array( 'c/c.php' => (object) array_combine( array( 'id', 'url' ), array( 'w.org/plugins/c', 'https://wordpress.org/plugins/c/' ) ) ),
+				array(
+					'c/c.php' => (object) array(
+						'id'  => 'w.org/plugins/c',
+						'url' => 'https://wordpress.org/plugins/c/',
+					),
+				),
 				array( 'hand-built/hand-built.php' => '1.0.0' )
 			)
 		);
 		self::assertFalse( $conflict->is_wordpress_org_listed( 'c/c.php' ) );
 		self::assertNull( $conflict->branch_connection( 'c/c.php', '', '1.0', true ) );
 		self::assertSame( 'external_updater', $conflict->branch_ineligible_reason( 'c/c.php', '' ) );
-		self::assertSame( array_combine( array( 'provider', 'repository', 'wordpress_org' ), array( '', '', false ) ), $conflict->branch_connection( 'hand-built/hand-built.php', '', '1.0.0', false ) );
+		self::assertSame( self::branch_match( false ), $conflict->branch_connection( 'hand-built/hand-built.php', '', '1.0.0', false ) );
 		self::assertSame( 'external_updater', $conflict->branch_ineligible_reason( 'u/u.php', 'https://vendor.example/u' ) );
 		self::assertSame( 'external_updater', $conflict->branch_ineligible_reason( 'u/u.php', 'https://wordpress.org/plugins/u/' ) );
 		self::assertSame( '', $conflict->branch_ineligible_reason( 'unchecked/unchecked.php', '' ) );
@@ -340,13 +285,8 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		$plugin_id   = 'akismet/akismet.php';
 		$theme_id    = 'twentytwentyfive';
 		$unchecked   = 'classic-editor/classic-editor.php';
-		$record      = (object) array(
-			'last_checked' => 1764806400,
-			'checked'      => array(
-				$plugin_id => '5.0',
-				$theme_id  => '1.1',
-			),
-			'response'     => array(
+		$record      = self::record(
+			array(
 				$plugin_id => (object) array(
 					'id'  => 'w.org/plugins/akismet',
 					'url' => 'https://wordpress.org/plugins/akismet/',
@@ -356,22 +296,43 @@ final class PackageConnectionEligibilityTest extends TestCase {
 					'url' => 'https://wordpress.org/plugins/classic-editor/',
 				),
 			),
-			'no_update'    => array(
+			array(
 				$theme_id => array(
 					'theme' => $theme_id,
 					'url'   => 'https://wordpress.org/themes/twentytwentyfive/',
 				),
 			),
+			array(
+				$plugin_id => '5.0',
+				$theme_id  => '1.1',
+			)
 		);
-		$eligibility = new PackageConnectionEligibility( array( self::github() ), $record );
-		$wporg_match = array_combine( array( 'provider', 'repository', 'wordpress_org' ), array( '', '', true ) );
+		$eligibility = new PackageConnectionEligibility( self::providers( 'gh' ), $record );
+		$wporg_match = self::branch_match( true );
 
-		self::assertSame( $wporg_match, $eligibility->branch_connection( $plugin_id, '', '5.0', true ) );
-		self::assertSame( $wporg_match, $eligibility->branch_connection( $theme_id, '', '1.1', true ) );
-		self::assertNull( $eligibility->branch_connection( $plugin_id, '', '5.1', true ) );
-		self::assertNull( $eligibility->branch_connection( $theme_id, '', '1.2', true ) );
-		self::assertNull( $eligibility->branch_connection( $plugin_id, '', null, true ) );
-		self::assertNull( $eligibility->branch_connection( $unchecked, '', '1.6', true ) );
+		$cases = array(
+			'matched plugin'   => array( $plugin_id, '5.0', $wporg_match ),
+			'matched theme'    => array( $theme_id, '1.1', $wporg_match ),
+			'stale plugin'     => array( $plugin_id, '5.1', null ),
+			'stale theme'      => array( $theme_id, '1.2', null ),
+			'null version'     => array( $plugin_id, null, null ),
+			'unchecked plugin' => array( $unchecked, '1.6', null ),
+		);
+		foreach ( $cases as $label => [$id, $version, $expected] ) {
+			self::assertSame( $expected, $eligibility->branch_connection( $id, '', $version, true ), $label );
+		}
+	}
+
+	/** @param array<string, string> $extra_checked */
+	private static function listed_plugins_record( array $extra_checked = array() ): object {
+		return self::record(
+			array( 'listed-update/listed-update.php' => (object) array( 'new_version' => '2.0' ) ),
+			array( 'listed-current/listed-current.php' => (object) array( 'new_version' => '1.0' ) ),
+			$extra_checked + array(
+				'listed-update/listed-update.php'   => '1.0',
+				'listed-current/listed-current.php' => '1.0',
+			)
+		);
 	}
 
 	/** @return array{provider: string, repository: string} */
@@ -382,21 +343,34 @@ final class PackageConnectionEligibilityTest extends TestCase {
 		);
 	}
 
-	private static function github(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+	/** @return array{provider: string, repository: string, wordpress_org: bool} */
+	private static function branch_match( bool $wordpress_org ): array {
+		return array(
+			'provider'      => '',
+			'repository'    => '',
+			'wordpress_org' => $wordpress_org,
+		);
 	}
 
-	private static function bitbucket(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'bb' ), 'Bitbucket', 'https://bitbucket.org/', 'Workspace' );
-	}
+	/** @return list<ProviderMetadata> */
+	private static function providers( string ...$codes ): array {
+		$catalog = array(
+			'gh' => array( 'GitHub', 'https://github.com/', 'Owner' ),
+			'bb' => array( 'Bitbucket', 'https://bitbucket.org/', 'Workspace' ),
+			'gl' => array( 'GitLab', 'https://gitlab.com/', 'Group' ),
+		);
 
-	private static function gitlab(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gl' ), 'GitLab', 'https://gitlab.com/', 'Group' );
+		return array_values(
+			array_map(
+				static fn ( string $code ): ProviderMetadata => new ProviderMetadata( ProviderCode::parse( $code ), ...$catalog[ $code ] ),
+				$codes
+			)
+		);
 	}
 
 	/**
-	 * @param array<string, object> $response
-	 * @param array<string, object> $no_update
+	 * @param array<string, mixed>  $response
+	 * @param array<string, mixed>  $no_update
 	 * @param array<string, string> $checked
 	 */
 	private static function record( array $response = array(), array $no_update = array(), array $checked = array() ): object {

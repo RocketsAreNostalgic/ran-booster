@@ -32,34 +32,40 @@ proposals may link here, but this register must remain self-contained.
   supported by a current Core-owned invariant, rejected smaller alternatives
   and an exact projected delta.
 - Evaluate concept-count discipline on **net** concrete types, seams, and
-  whole-product (`Core + Updaters`) production NCLOC (`PU-021`). A small
-  `@internal` helper or collaborator is admissible as net subtraction only when
-  callers call it directly, call-stack depth does not grow, no 1-to-1 forwarding
-  or test-preservation wrapper remains, no mutating callbacks or mode flags are
-  needed to bridge divergent policies, and it takes neither by-reference mutable
-  state-bag parameters (e.g. `&$status`, `&$descriptor`) nor `> 2` host-state
-  closures; mirror this full `@internal` / collaborator discipline into the
-  satellite updater `AGENTS.md` files (`ran-updater-support`,
-  `ran-wp-branch-updater`, `ran-wp-release-updater`). Adding a helper or
-  primitive to `ran-updater-support` requires `>= 2` live runtime consumers
-  across the core + updater stack. A net-subtraction cross-repo extraction `+X`
-  is admissible only when paired with a named Core deletion `-Y` verified on
-  both de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into
-  `ran-wp-release-updater/src/Dependency/`) whole-product NCLOC, with the paired
-  `-Y` Core deletion completed in the lockstep adoption PR (or explicitly
-  tracked and justified when deferred). Cap adapter stacking over
-  `ran-updater-support` primitives at `<= 1` thin forwarding wrapper layer
-  unless each layer owns a distinct persisted or cross-runtime invariant.
-  Separate execution engines (`PU-001`, `PU-009`) do not license conflicting
-  operator semantics for identical cross-cutting failures (shared locks, ZIP
-  validation, upgrader cleanup, diagnostic codes); distinguish those
-  safety-critical and convergence unifications explicitly as
-  correctness/convergence work under the pre-implementation budget gate rather
-  than misclassifying them as `-Y > +X` net subtraction. Apply exact-delta
-  enforcement at implementation and merge—never to block lightweight scope
-  spikes or single-pair prototypes. This does not replace the pre-implementation
-  owner approval required above. Retire seams promptly once their
-  consumer-removal trigger is met.
+  whole-product (`Core + Updaters`) production NCLOC (`PU-021`).
+  Unconditionally—for all `@internal` helpers and collaborators, whether
+  claiming subtraction or convergence—ban by-reference mutable state-bag
+  parameters (e.g. `&$status`, `&$descriptor`), mutating callbacks or mode
+  flags steering divergent policies, `> 2` host-state closures (closures that
+  read or mutate caller state), and capturing `> 2` host-state values across
+  closures. A small `@internal` helper or collaborator counts as net
+  subtraction only when it also reduces net production LoC and concepts,
+  callers call the single owner directly, call-stack depth does not grow, and
+  no 1-to-1 forwarding or test-preservation wrapper remains. This full
+  `@internal` / collaborator discipline must be mirrored into the satellite
+  updater `AGENTS.md` files (`ran-updater-support`, `ran-wp-branch-updater`,
+  `ran-wp-release-updater`). Adding a helper or primitive to
+  `ran-updater-support` requires `>= 2` live runtime consumers across the core
+  + updater stack. A net-subtraction cross-repo extraction `+X` is admissible
+  only when paired with a named Core deletion `-Y` verified on both
+  de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into
+  `ran-wp-release-updater/src/Dependency/`) whole-product NCLOC, with the
+  paired `-Y` Core deletion completed in the lockstep adoption PR (any deferral
+  requires explicit maintainer approval and a tracked follow-up issue). For
+  cross-package adapters over `ran-updater-support` primitives, `<= 1` thin
+  adapter layer is a strict ceiling (not an exemption from the ban on 1-to-1
+  forwarding wrappers in subtraction refactors), and any additional layer must
+  own a distinct persisted or cross-runtime invariant. Separate execution
+  engines (`PU-001`, `PU-009`) do not license conflicting operator semantics
+  for identical cross-cutting failures (shared locks, archive cleanup, ZIP
+  validation, upgrader cleanup, diagnostics); align those semantics and justify
+  safety-critical or convergence unifications explicitly on
+  correctness/convergence grounds under the pre-implementation budget gate
+  rather than misclassifying them as `-Y > +X` net subtraction. Apply
+  exact-delta enforcement at implementation and merge—never to block
+  lightweight scope spikes or single-pair prototypes. This does not replace the
+  pre-implementation owner approval required above. Retire seams promptly once
+  their consumer-removal trigger is met.
 
 ## Current decisions
 
@@ -91,7 +97,7 @@ Release Deployments `main` at `986b8aa`, and updater `main` at `2d9300c`.
 | PU-018 | NO-GO                | Re-chmodding and rehashing a strict updater claim in Core                                                 | The updater already verifies mode `0600`, one link, identity, size, and SHA-256. Calling `chmod(0600)` again can change ctime, while recomputing the same digest discards trusted custody work.                                                                                                                             | API 3 carries and reasserts the frozen proof; Core constructs existing `PreparedArtifact` from it and keeps identity-checked cleanup on the claim until handoff.                                                                                                                                                                                                                                                                                               | A supported filesystem cannot preserve the updater proof through handoff, or a later untrusted boundary demonstrably requires another full digest.                                                                                           |
 | PU-019 | NO-GO                | Treating a Core-only repository-ID precheck as remote artifact identity                                   | A Core metadata check before download can prove local configuration and the then-live GitHub repository, but the updater can still describe/acquire by mutable owner/name after deletion and recreation. Calling that full binding would preserve a locator-recreation TOCTOU.                                              | Keep the Core local snapshot/lock fence, but require the updater itself to bind Booster-managed release description and acquisition to the stored stable repository ID before Phase 0B is complete.                                                                                                                                                                                                                                                            | GitHub supplies the stable repository ID in an already-required trusted response, or another existing updater request can carry the check without a parallel identity system.                                                                |
 | PU-020 | NO-GO                | Carrying every prerelease updater cache-key recipe in Core uninstall cleanup                              | Updater cache identity changes invalidate short-lived transients by design. Reproducing each historical private key recipe in Core creates permanent duplicate coupling and broke again when stable repository identity entered the cache key. Only four controlled test sites exist and there is no compatibility promise. | Delete only the current Core self-update cache keys; let superseded prerelease transients expire under their existing bounded TTL.                                                                                                                                                                                                                                                                                                                             | A durable non-transient cache is introduced, or external supported installations require verified historical cleanup that cannot be handled by a one-time migration.                                                                         |
-| PU-021 | NO-GO                | A hand-maintained production-LoC subset without a checked-in path manifest                                | The provisional 43-file “direct retained P0” count had no retained file list or counting command, so later agents could not reproduce or enforce its 16,693-line ceiling.                                                                                                                                                   | Use the reproducible whole-product Core-plus-Updater ceiling and repository test ceiling; prefer net deletion in each affected product. Measure cross-repo net-subtraction extractions against both de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into `ran-wp-release-updater/src/Dependency/`) NCLOC with `>= 2` live runtime consumers in `ran-updater-support`, complete paired `-Y` Core deletions in the lockstep adoption PR (or explicitly track and justify deferrals), cap adapter stacking over shared primitives at `<= 1` thin forwarding layer unless each layer owns a distinct persisted or cross-runtime invariant, ban by-reference mutable state-bag parameters and `> 2` host-state closures in `@internal` collaborators (mirrored across all three updater `AGENTS.md` files), and justify safety-critical/convergence unifications (shared locks, ZIP validation, upgrader cleanup) on correctness/convergence grounds under the budget gate rather than misclassifying them as `-Y > +X` net subtraction. | A checked-in generated manifest and one deterministic command make a narrower metric cheaper and more informative than the whole-product count.                                                                                              |
+| PU-021 | NO-GO                | A hand-maintained production-LoC subset without a checked-in path manifest                                | The provisional 43-file “direct retained P0” count had no retained file list or counting command, so later agents could not reproduce or enforce its 16,693-line ceiling.                                                                                                                                                   | Use the reproducible whole-product Core-plus-Updater ceiling and repository test ceiling; prefer net deletion in each affected product. Measure cross-repo net-subtraction extractions against both de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into `ran-wp-release-updater/src/Dependency/`) NCLOC with `>= 2` live runtime consumers in `ran-updater-support`, complete paired `-Y` Core deletions in the lockstep adoption PR (any deferral requires explicit maintainer approval and a tracked follow-up issue), and justify safety-critical/convergence unifications (shared locks, archive cleanup, ZIP validation, upgrader cleanup, diagnostics) on correctness/convergence grounds under the budget gate rather than misclassifying them as `-Y > +X` net subtraction. See "How to use this register" above and `AGENTS.md` for `@internal` collaborator and cross-package adapter-stacking rules. | A checked-in generated manifest and one deterministic command make a narrower metric cheaper and more informative than the whole-product count.                                                                                              |
 | PU-022 | Current boundary     | Hostname, localhost, `WP_ENVIRONMENT_TYPE`, `WP_DEBUG`, or `.git` alone as authority for Core self-update | Real users and contributors can run Booster under the same host and environment labels, and manual WordPress updates do not reliably honor VCS checks. Negative heuristics alone cannot prove that a directory is an official disposable release installation.                                                              | Default to `auto`: enable native Core discovery only for a strict build-generated release marker, retain `.git` and `composer.json` as defence in depth, allow only explicit `enabled` or `disabled` overrides, and keep disabled targets in updater runtime arbitration without native hooks.                                                                                                                                                                 | The release system provides a stronger installed provenance fact that remains available after installation and replaces this marker without adding a second release authority or weakening source-checkout protection.                       |
 | PU-023 | Current boundary     | Reusing an exact release descriptor within one synchronous operation                                      | Candidate validation and native pre-download already reconstructed and continuity-checked the exact descriptor before acquisition. Re-describing it inside acquisition repeated exact release and tag-to-commit requests without crossing a freshness boundary.                                                               | `acquireDescribed()` is retained at those two call sites. The native-ZIP contract needs five logical requests for offer validation and four for fresh pre-install acquisition, with unchanged ZIP, digest, repository-ID and custody checks and no cross-request reuse.                                                                                                                          | A caller cannot prove its descriptor was freshly reconstructed in the same operation, or a new untrusted callback/clock boundary appears between description and acquisition.                                                                |
 | PU-024 | NO-GO                | Persisting the discovery ZIP for later native installation                                                | Discovery and installation usually occur in different WordPress requests and may be hours apart. Reuse needs cross-request file custody, permissions, quotas, expiry, crash cleanup, stale-offer invalidation, and disk-exhaustion behavior to save one installation-time download.                                         | Delete the disposable validation ZIP after offer inspection and freshly acquire the exact installation ZIP immediately before filesystem mutation.                                                                                                                                                                                                                                                                                                             | Measured package size or transfer latency is material and a bounded updater-owned custody design removes more code and operational risk than it adds while preserving fresh exact-release authorization.                                     |

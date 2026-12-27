@@ -3,6 +3,7 @@
 // Real installed Core facade, public updater API, controlled GitHub responses.
 
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 
@@ -36,6 +37,7 @@ global $wp_filesystem;
 $ran_booster_assert( ! defined( 'FS_METHOD' ) && ! isset( $wp_filesystem ), 'Public release proof requires an unconfigured direct WordPress filesystem.' );
 $ran_booster_container = require __DIR__ . '/core-container-fixture.php';
 $ran_booster_facade    = $ran_booster_container->make( NativeProspectiveReleaseFacade::class );
+$ran_booster_reader    = $ran_booster_container->make( ProspectiveReleaseCandidateReader::class );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 $plugins            = $ran_booster_container->make( PluginRepository::class );
 $ran_booster_themes = $ran_booster_container->make( ThemeRepository::class );
@@ -171,7 +173,7 @@ try {
 			'branch'        => 'main',
 		);
 		$ran_booster_before  = $ran_booster_counts;
-		$ran_booster_list    = $ran_booster_facade->list_candidates( $type, $ran_booster_request, 'stable' );
+		$ran_booster_list    = $ran_booster_reader->read( $type, $ran_booster_request, 'stable' );
 		$ran_booster_successful( $ran_booster_list, 'release_candidates_available' );
 		$ran_booster_assert( $wp_filesystem instanceof WP_Filesystem_Direct, 'Core did not establish the direct WordPress filesystem for release operations.' );
 		$ran_booster_assert( '42' === ( $ran_booster_list->data()['candidates'][0]['release_id'] ?? null ) && $ran_booster_counts['zip'] === $ran_booster_before['zip'], 'Listing lost exact identity or downloaded a ZIP.' );

@@ -23,6 +23,7 @@ require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
@@ -134,6 +135,20 @@ abstract class NativeProspectiveReleaseFacadeTestCase extends TestCase {
 			$main_file
 		);
 		ProspectiveRepositoryProvider::$acquisition = $this->acquisition;
+	}
+
+	/** @param RepositoryProvider|iterable<RepositoryProvider>|null $provider */
+	protected function candidate_reader( RepositoryProvider|iterable|null $provider = null ): ProspectiveReleaseCandidateReader {
+		$providers = null === $provider
+			? array( new ProspectiveRepositoryProvider() )
+			: ( $provider instanceof RepositoryProvider ? array( $provider ) : $provider );
+		$registry  = new ProviderRegistry( $providers );
+
+		return new ProspectiveReleaseCandidateReader(
+			new PackageRepositoryRequestResolver( $registry ),
+			$registry,
+			$this->prospective_release_bridge( $registry )
+		);
 	}
 
 	/** @param RepositoryProvider|iterable<RepositoryProvider>|null $provider */

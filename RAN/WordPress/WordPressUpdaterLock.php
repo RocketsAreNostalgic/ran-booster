@@ -150,7 +150,7 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 	 */
 	public function recorded_owner(): ?array {
 		$options_table = $this->require_options_table();
-		$stored        = $this->read_option_row( $options_table );
+		$stored        = $this->guard_storage( fn (): ?string => parent::read_lock_value() );
 		$record        = $this->read_option_row( $options_table, self::OWNER_OPTION );
 		if ( null === $stored || null === $record || 1 !== preg_match( self::OWNER_PATTERN, $record, $matches ) || ! hash_equals( $stored, $matches[1] ) ) {
 			return null;
@@ -299,11 +299,8 @@ class WordPressUpdaterLock extends BranchWordPressUpdaterLock {
 
 	private function read_option_row( string $options_table, string $option_name = self::OPTION_NAME ): ?string {
 		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_row' ) ) {
-			throw DeploymentStorageFailure::unavailable();
-		}
 		try {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative uncached row read distinguishes absent rows from empty malformed values.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Authoritative uncached row read distinguishes absent rows from empty/NULL malformed values and reads Core's OWNER_OPTION.
 			$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $options_table, $option_name ), 'ARRAY_A' );
 		} catch ( Throwable $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed safe message with internal exception cause preserved for diagnostics; never rendered.

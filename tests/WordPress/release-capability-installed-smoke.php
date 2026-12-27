@@ -3,6 +3,7 @@
 // Executed by WP-CLI inside an isolated disposable WordPress installation.
 
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use RAN\PackageSource;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
@@ -89,6 +90,7 @@ foreach ( array( 'plugin', 'theme' ) as $ran_booster_archive_type ) {
 
 $ran_booster_container = require __DIR__ . '/core-container-fixture.php';
 $ran_booster_facade    = $ran_booster_container->make( NativeProspectiveReleaseFacade::class );
+$ran_booster_reader    = $ran_booster_container->make( ProspectiveReleaseCandidateReader::class );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 $plugins            = $ran_booster_container->make( PluginRepository::class );
 $ran_booster_themes = $ran_booster_container->make( ThemeRepository::class );
@@ -142,7 +144,7 @@ try {
 			'credential_id' => '',
 			'branch'        => 'main',
 		);
-		$ran_booster_list    = $ran_booster_facade->list_candidates(
+		$ran_booster_list    = $ran_booster_reader->read(
 			$type,
 			$ran_booster_request,
 			'stable'

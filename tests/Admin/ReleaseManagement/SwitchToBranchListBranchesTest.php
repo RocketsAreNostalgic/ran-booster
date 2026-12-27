@@ -45,7 +45,7 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 		return new ReleaseManagementControls(
 			$tracking,
 			$prospective,
-			static fn ( string $type, array $repository, string $channel ) => $prospective->list_candidates( $type, $repository, 'prerelease' === $channel ? 'prerelease' : 'stable' ),
+			static fn ( string $type, array $repository, string $channel ) => $prospective->read_candidates( $type, $repository, 'prerelease' === $channel ? 'prerelease' : 'stable' ),
 			null,
 			null,
 			null,

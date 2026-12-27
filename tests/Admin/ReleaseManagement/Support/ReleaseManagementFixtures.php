@@ -27,7 +27,7 @@ final class ReleaseManagementFixture {
 				if ( ! in_array( $channel, array( 'stable', 'prerelease' ), true ) ) {
 					\PHPUnit\Framework\Assert::fail( 'Release operations must validate the channel before invoking the reader.' );
 				}
-				return $prospective->list_candidates( $type, $repository, $channel );
+				return $prospective->read_candidates( $type, $repository, $channel );
 			},
 			$source_guard,
 			$links,

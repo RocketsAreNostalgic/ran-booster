@@ -239,7 +239,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$repository['provider'] = 'bb';
 
 		$results = array(
-			$facade->list_candidates( 'plugin', $repository, 'stable' ),
+			$this->candidate_reader()->read( 'plugin', $repository, 'stable' ),
 			$facade->inspect( 'plugin', $repository, '42', 'v1.2.3', 'stable' ),
 			$facade->install(
 				'plugin',
@@ -271,7 +271,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$facade     = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\\\id\\'42" ) );
 
-		$browser = $facade->list_candidates( 'plugin', $repository, 'stable' );
+		$browser = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
 		$typed   = $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable', null, "opaque\\id'42" );
 
 		self::assertTrue( $browser->successful() );
@@ -282,10 +282,11 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	public function test_reassigned_opaque_repository_locator_refuses_each_prospective_stage_before_release_activity(): void {
 		$plugins    = new ProspectivePluginRepository();
 		$executor   = new ProspectiveExecutor();
-		$facade     = $this->facade( $plugins, $executor, provider: new ProspectiveRepositoryProvider( repository_id: "opaqueid'42" ) );
+		$provider   = new ProspectiveRepositoryProvider( repository_id: "opaqueid'42" );
+		$facade     = $this->facade( $plugins, $executor, provider: $provider );
 		$repository = array_merge( $this->repository_request(), array( 'provider_repository_id' => "opaque\\\\id\\'42" ) );
 
-		$listing      = $facade->list_candidates( 'plugin', $repository, 'stable' );
+		$listing      = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
 		$inspection   = $facade->inspect( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 		$installation = $facade->install( 'plugin', $repository, '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 
@@ -312,7 +313,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		);
 
 		self::assertSame( array(), $facade->supported_provider_codes( 'plugin' ) );
-		$result = $facade->list_candidates(
+		$result = $this->candidate_reader( $provider )->read(
 			'plugin',
 			$this->repository_request(),
 			'stable'
@@ -334,7 +335,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 
 		self::assertSame( array(), $facade->supported_provider_codes( 'plugin' ) );
 
-		$listing = $facade->list_candidates( 'plugin', $repository, 'stable' );
+		$listing = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
 		self::assertFalse( $listing->successful() );
 		self::assertSame( 'unsupported_provider', $listing->code() );
 		self::assertSame( array(), $listing->data() );
@@ -372,7 +373,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 
 		self::assertSame( array(), $facade->supported_provider_codes( 'plugin' ) );
 
-		$result = $facade->list_candidates( 'plugin', $repository, 'stable' );
+		$result = $this->candidate_reader( $provider )->read( 'plugin', $repository, 'stable' );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'unsupported_provider', $result->code() );
@@ -429,7 +430,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			provider: $provider
 		);
 
-		$result = $facade->list_candidates(
+		$result = $this->candidate_reader( $provider )->read(
 			'plugin',
 			$this->repository_request(),
 			'stable'
@@ -462,11 +463,10 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$listed    = $provider->list_releases( $reference );
 		$plugins   = new ProspectivePluginRepository();
 		$executor  = new ProspectiveExecutor();
-		$facade    = $this->facade( $plugins, $executor, provider: $provider );
 
 		self::assertSame( $opaque_id, $listed['candidates'][0]['release_identity'] ?? null );
 
-		$result = $facade->list_candidates(
+		$result = $this->candidate_reader( $provider )->read(
 			'plugin',
 			$this->repository_request(),
 			'stable'
@@ -498,13 +498,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 				)
 			)
 		);
-		$facade   = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor(),
-			provider: $provider
-		);
 
-		$result = $facade->list_candidates(
+		$result = $this->candidate_reader( $provider )->read(
 			'plugin',
 			$this->repository_request(),
 			'stable'
@@ -532,13 +527,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 				)
 			)
 		);
-		$facade   = $this->facade(
-			new ProspectivePluginRepository(),
-			new ProspectiveExecutor(),
-			provider: $provider
-		);
 
-		$result = $facade->list_candidates(
+		$result = $this->candidate_reader( $provider )->read(
 			'plugin',
 			$this->repository_request(),
 			'stable'
@@ -568,7 +558,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			'ran-booster-prospective-release-list_candidates-plugin',
 			$facade->nonce_action( 'list_candidates', 'plugin' )
 		);
-		$result = $facade->list_candidates(
+		$result = $this->candidate_reader( $provider )->read(
 			'plugin',
 			$this->repository_request(),
 			'prerelease'
@@ -638,8 +628,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$provider = new ProspectiveRepositoryProvider( candidate_list: new RepositoryReleaseCandidateList( $candidates, $search, $observed ? $report : null ) );
 		$plugins  = new ProspectivePluginRepository();
 		$executor = new ProspectiveExecutor();
-		$facade   = $this->facade( $plugins, $executor, provider: $provider );
-		$result   = $facade->list_candidates( $type, $this->repository_request(), $channel );
+		$result   = $this->candidate_reader( $provider )->read( $type, $this->repository_request(), $channel );
 		self::assertSame( $count > 0, $result->successful() );
 		self::assertSame( 0 === $count ? 'no_releases' : 'release_candidates_available', $result->code() );
 		self::assertSame( $channel, $result->data()['channel'] ?? null );
@@ -687,8 +676,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		);
 
 		foreach ( $failures as $name => $provider ) {
-			$facade = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
-			$result = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable' );
+			$result = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 
 			self::assertFalse( $result->successful(), $name );
 			self::assertSame( 'unable_to_check', $result->code(), $name );
@@ -709,9 +697,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			$provider = new ProspectiveRepositoryProvider(
 				candidate_list: null === $failure ? new RuntimeException( 'listing-failure' ) : new ProviderRequestFailed( $failure )
 			);
-			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 			$before   = time();
-			$result   = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable' );
+			$result   = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 			$after    = time();
 
 			self::assertFalse( $result->successful(), $name );
@@ -756,8 +743,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			$provider = new ProspectiveRepositoryProvider(
 				candidate_list: new ProviderRequestFailed( new ProviderFailure( $reason ) )
 			);
-			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
-			$result   = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable' );
+			$result   = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 
 			self::assertFalse( $result->successful(), $reason );
 			self::assertSame( 'unable_to_check', $result->code(), $reason );
@@ -770,7 +756,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$provider = new ProspectiveRepositoryProvider( candidate_list: new RuntimeException( 'upstream failed with ' . $secret ) );
 		$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 
-		$browser_result = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable' );
+		$browser_result = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 		$repo_result    = $facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable' );
 
 		self::assertSame( 'unable_to_check', $browser_result->code() );
@@ -795,8 +781,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( candidate_list: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
-			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
-			$first    = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable' )->data();
+			$reader   = $this->candidate_reader( $provider );
+			$first    = $reader->read( 'plugin', $this->repository_request(), 'stable' )->data();
 			$retry_at = $first['rate_limit']['retry_at'] ?? null;
 			self::assertIsInt( $retry_at );
 			self::assertSame( $retry_at, $GLOBALS['ran_booster_cooldown_transients']['ran_booster_anonymous_cooldown_gh']['value'] ?? null );
@@ -804,7 +790,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			self::assertSame( 1, ProspectiveRepositoryProvider::$listing_calls );
 
 			// The next anonymous listing sends neither the repository resolution nor the listing, and reports the same limit.
-			$second = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable' );
+			$second = $reader->read( 'plugin', $this->repository_request(), 'stable' );
 			self::assertSame( 'unable_to_check', $second->code() );
 			self::assertSame(
 				array(
@@ -828,8 +814,8 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
 			$provider = new ProspectiveRepositoryProvider( resolve_failure: new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) ) );
-			$facade   = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
-			$first    = $facade->list_candidates( 'plugin', $this->repository_request(), 'stable' );
+			$reader   = $this->candidate_reader( $provider );
+			$first    = $reader->read( 'plugin', $this->repository_request(), 'stable' );
 			$retry_at = $first->data()['rate_limit']['retry_at'] ?? null;
 
 			self::assertSame( 'unable_to_check', $first->code() );
@@ -838,16 +824,16 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 			self::assertSame( 'Prospective provider', $first->data()['rate_limit']['provider'] ?? null );
 			self::assertSame( $retry_at, $GLOBALS['ran_booster_cooldown_transients']['ran_booster_anonymous_cooldown_gh']['value'] ?? null );
 
-			$facade->list_candidates( 'plugin', $this->repository_request(), 'stable' );
+			$reader->read( 'plugin', $this->repository_request(), 'stable' );
 			self::assertSame( 1, ProspectiveRepositoryProvider::$resolve_calls );
 			self::assertSame( 0, ProspectiveRepositoryProvider::$listing_calls );
 
 			// A slashed blank credential is anonymous to the resolver, so it waits too.
-			$facade->list_candidates( 'plugin', array( 'credential_id' => '\\' ) + $this->repository_request(), 'stable' );
+			$reader->read( 'plugin', array( 'credential_id' => '\\' ) + $this->repository_request(), 'stable' );
 			self::assertSame( 1, ProspectiveRepositoryProvider::$resolve_calls );
 
 			// A credentialed lookup still reaches the provider during the anonymous pause.
-			$facade->list_candidates( 'plugin', array( 'credential_id' => 'profile' ) + $this->repository_request(), 'stable' );
+			$reader->read( 'plugin', array( 'credential_id' => 'profile' ) + $this->repository_request(), 'stable' );
 			self::assertSame( 2, ProspectiveRepositoryProvider::$resolve_calls );
 		} finally {
 			unset( $GLOBALS['ran_booster_cooldown_transients'] );
@@ -864,11 +850,12 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 				$executor = new ProspectiveExecutor();
 				$facade   = $this->facade( new ProspectivePluginRepository(), $executor );
 				$request  = $this->repository_request();
+				$cred_id  = '' !== $field ? 'profile_1' : null;
 				if ( '' !== $field ) {
 					$request[ $field ] = 'profile_1';
 				}
 				$results = array(
-					$facade->list_candidates( 'plugin', $request, 'stable' ),
+					$facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/example', 'stable', $cred_id ),
 					$facade->inspect( 'plugin', $request, '42', 'v1.2.3', 'stable' ),
 					$facade->install( 'plugin', $request, '42', 'v1.2.3', self::FINGERPRINT, 'stable' ),
 				);
@@ -894,9 +881,10 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		);
 
 		$results = array(
-			$facade->list_candidates(
+			$facade->list_candidates_for_repository(
 				'plugin',
-				$this->repository_request(),
+				'gh',
+				'owner/example',
 				'preview' // @phpstan-ignore argument.type (Deliberately invalid channel proves rejection before prospective release work.)
 			),
 			$facade->inspect(

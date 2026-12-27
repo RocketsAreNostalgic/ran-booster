@@ -695,7 +695,7 @@ final class ReleaseSwitchWorkflowController {
 	 * Run read-only preflight before opening the interactive Branch-to-Releases confirmation dialog.
 	 *
 	 * @param array<string, mixed> $request
-	 * @return array{successful:bool,code:string,data:array<string, mixed>}
+	 * @return array{successful:true,code:string,data:SwitchOption&array{matching_release?:(SwitchOption&array{relationship:'same'|'older'})}}|SwitchError
 	 */
 	public function process_switch_preflight_request( array $request ): array {
 		$channel = self::release_channel_from( $request );

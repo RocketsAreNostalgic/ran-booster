@@ -528,13 +528,14 @@ function ran_booster_phase44_prospective( string $root, string $site, string $ty
 	update_option( 'ran_booster_p2_' . $type . '_archive', $archive, false );
 	$container = require $root . '/tests/WordPress/core-container-fixture.php';
 	$facade    = $container->make( RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade::class );
+	$reader    = $container->make( RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader::class );
 	$request   = array(
 		'provider'      => 'p2-release',
 		'repository'    => 'fixtures/' . $type,
 		'credential_id' => '',
 		'branch'        => 'main',
 	);
-	$list      = $facade->list_candidates( $type, $request, 'stable' );
+	$list      = $reader->read( $type, $request, 'stable' );
 	if ( ! $list->successful() ) {
 		throw new RuntimeException( 'Prospective listing failed.' );
 	}

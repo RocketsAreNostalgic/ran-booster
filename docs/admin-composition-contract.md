@@ -2209,7 +2209,7 @@ The internal service accepts:
 
 ```php
 $provider_codes = $prospective->supported_provider_codes( $type );
-$prospective->list_candidates( $type, $repository, $channel );
+$prospective->list_candidates_for_repository( $type, $provider, $repository_locator, $channel );
 $prospective->inspect( $type, $repository, $release_id, $tag, $channel );
 $prospective->install(
 	$type,

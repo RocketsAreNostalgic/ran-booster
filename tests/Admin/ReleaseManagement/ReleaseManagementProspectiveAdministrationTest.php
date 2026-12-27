@@ -479,12 +479,6 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 				return array( 'gh' );
 			}
 
-			public function list_candidates( string $type, array $repository_request, string $channel ): ProspectiveReleaseResult {
-				unset( $type, $repository_request, $channel );
-
-				return ProspectiveReleaseResult::failure( 'no_releases' );
-			}
-
 			public function inspect( string $type, array $repository_request, string $release_id, string $tag, string $channel, ?string $expected_identifier = null, \RAN\Deployment\DeploymentPolicy $initial_policy = \RAN\Deployment\DeploymentPolicy::MANUAL, bool $connect = false ): ProspectiveReleaseResult {
 				unset( $type, $repository_request, $release_id, $tag, $channel, $expected_identifier, $initial_policy, $connect );
 
@@ -558,12 +552,6 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 				unset( $type );
 
 				return array( 'gh' );
-			}
-
-			public function list_candidates( string $type, array $repository_request, string $channel ): ProspectiveReleaseResult {
-				unset( $type, $repository_request, $channel );
-
-				return ProspectiveReleaseResult::failure( 'operation_failed' );
 			}
 
 			public function inspect( string $type, array $repository_request, string $release_id, string $tag, string $channel, ?string $expected_identifier = null, \RAN\Deployment\DeploymentPolicy $initial_policy = \RAN\Deployment\DeploymentPolicy::MANUAL, bool $connect = false ): ProspectiveReleaseResult {

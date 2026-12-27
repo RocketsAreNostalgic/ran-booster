@@ -1,28 +1,36 @@
 <?php
+/**
+ * Unit tests for admin notice placement, feedback flash routing, and package view shells.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackagePagePresenter;
-
+use RAN\Tests\Support\AssertsMarkupStrings;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class PackageIndexNoticePlacementTest extends TestCase {
+	use AssertsMarkupStrings;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	public function reset_translations(): void {
 		$GLOBALS['ran_booster_admin_test_translations']   = array();
 		$GLOBALS['ran_booster_package_view_translations'] = array();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	public function clean_translations(): void {
 		unset( $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_package_view_translations'] );
 	}
 
@@ -43,21 +51,13 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 	}
 
 	public function test_structured_contention_info_notice_keeps_its_protected_activity_link(): void {
-		$messages = array(
-			array(
-				'type'    => 'info',
-				'code'    => 'ran_booster_deployment_active',
-				'message' => 'A deployment is active. <a href="https://example.test/activity?attempt=42">Review activity</a>.',
-			),
+		$html = $this->notice(
+			'info',
+			'A deployment is active. <a href="https://example.test/activity?attempt=42">Review activity</a>.',
+			array( 'code' => 'ran_booster_deployment_active' )
 		);
 
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/notices.php';
-		$html = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'notice notice-info inline', $html );
-		self::assertStringContainsString( 'attempt=42', $html );
-		self::assertStringContainsString( 'Review activity', $html );
+		self::assert_contains_all( $html, array( 'notice notice-info inline', 'attempt=42', 'Review activity' ) );
 	}
 
 	public function test_saved_package_marker_preserves_the_visible_notice_and_escapes_identity(): void {
@@ -85,7 +85,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 
 		// A warning or error qualifies the save (R12), so the enhanced save leaves it a static notice beside them.
 		foreach ( array( 'error', 'warning' ) as $intent ) {
-			$html = $this->notices(
+			$qualified = $this->notices(
 				array(
 					$saved,
 					array(
@@ -98,31 +98,15 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 				)
 			);
 
-			self::assertSame( 0, substr_count( $html, 'data-ran-booster-package-saved' ), $intent );
-			self::assertStringContainsString( 'class="notice notice-' . $intent . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-feedback-key="package_branch_check" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '"', $html, $intent );
-			self::assertStringContainsString( '<p>Plugin was successfully saved.</p>', $html, $intent );
-			self::assertStringContainsString( '<p><a href="#ran-booster-branch-readiness">Not saved as expected.</a></p>', $html, $intent );
+			self::assertSame( 0, substr_count( $qualified, 'data-ran-booster-package-saved' ), $intent );
+			self::assertStringContainsString( 'class="notice notice-' . $intent . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $intent . '" data-feedback-key="package_branch_check" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '"', $qualified, $intent );
+			self::assertStringContainsString( '<p>Plugin was successfully saved.</p>', $qualified, $intent );
+			self::assertStringContainsString( '<p><a href="#ran-booster-branch-readiness">Not saved as expected.</a></p>', $qualified, $intent );
 		}
 	}
 
-	/** @param list<array<string, mixed>> $queued */
-	private function notices( array $queued ): string {
-		$messages = $queued;
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/notices.php';
-		return (string) ob_get_clean();
-	}
-
 	public function test_a_confirmed_package_success_goes_to_the_host_as_its_only_static_result(): void {
-		$html = $this->notices(
-			array(
-				array(
-					'type'     => 'success',
-					'message'  => 'Plugin was successfully installed.',
-					'feedback' => 'package_install',
-				),
-			)
-		);
+		$html = $this->notice( 'success', 'Plugin was successfully installed.', array( 'feedback' => 'package_install' ) );
 
 		self::assertStringContainsString( '<div class="ran-booster-feedback" data-ran-booster-feedback>', $html );
 		self::assertStringContainsString( 'data-feedback-key="package_install" data-intent="success" role="status">Plugin was successfully installed.</div>', $html );
@@ -138,8 +122,9 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		);
 		$html    = $this->notices( array( $success ) );
 		self::assertStringContainsString( '<span hidden data-ran-booster-confirmed-package-result></span>', $html );
-		self::assertLessThan( strpos( $html, 'data-ran-booster-feedback>' ), strpos( $html, 'data-ran-booster-confirmed-package-result' ) );
-		$html = $this->notices(
+		self::assert_positions_in_order( $html, array( 'data-ran-booster-confirmed-package-result', 'data-ran-booster-feedback>' ) );
+
+		$with_error = $this->notices(
 			array(
 				$success,
 				array(
@@ -148,7 +133,8 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringNotContainsString( 'data-ran-booster-confirmed-package-result', $html );
+		self::assertStringContainsString( '<p>Failed.</p>', $with_error );
+		self::assertStringNotContainsString( 'data-ran-booster-confirmed-package-result', $with_error );
 	}
 
 	public function test_a_warning_suppresses_the_success_snackbar_and_is_its_own_record(): void {
@@ -167,8 +153,8 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		);
 
 		self::assertStringContainsString( '<p>Plugin was successfully saved.</p>', $html );
-		self::assertStringNotContainsString( 'data-intent="success"', $html );
 		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-feedback-key="package_edit_unverified" role="status"', $html );
+		self::assertStringNotContainsString( 'data-intent="success"', $html );
 		self::assertSame( 1, substr_count( $html, 'package_edit_unverified' ), 'The warning is one element, not a notice and a pointer.' );
 
 		$qualified = $this->notices(
@@ -188,37 +174,27 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		self::assertStringNotContainsString( 'data-ran-booster-feedback', $qualified );
 	}
 
-	public function test_a_failure_stays_inline_and_never_becomes_a_success_item(): void {
-		$html = $this->notices(
-			array(
-				array(
-					'type'     => 'error',
-					'message'  => 'A selected <b>package</b> changed.',
-					'feedback' => 'bulk_error',
-				),
-			)
-		);
-
-		// The inline record is the one element: it carries the key and the announcement.
-		self::assertStringContainsString( 'class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-feedback-key="bulk_error" role="alert"', $html );
-		self::assertSame( 1, substr_count( $html, 'bulk_error' ) );
-		self::assertStringNotContainsString( 'data-ran-booster-feedback', $html );
+	/** @return iterable<string, array{string, string, string, string}> */
+	public static function inline_feedback_notices(): iterable {
+		yield 'error stays inline with alert role' => array( 'error', 'A selected <b>package</b> changed.', 'bulk_error', 'alert' );
+		yield 'info stays inline with status role' => array( 'info', 'Nothing changed.', 'bulk_plugin_state', 'status' );
 	}
 
-	public function test_an_info_message_with_a_code_is_one_element_without_a_pointer(): void {
-		$html = $this->notices(
-			array(
-				array(
-					'type'     => 'info',
-					'message'  => 'Nothing changed.',
-					'feedback' => 'bulk_plugin_state',
-				),
-			)
-		);
+	#[DataProvider( 'inline_feedback_notices' )]
+	public function test_non_success_coded_notices_stay_inline_without_a_feedback_host_item(
+		string $type,
+		string $message,
+		string $feedback_key,
+		string $expected_role
+	): void {
+		$html = $this->notice( $type, $message, array( 'feedback' => $feedback_key ) );
 
-		// Without JavaScript this is the only visible result, and no stylesheet rule has to hide a duplicate.
-		self::assertStringContainsString( 'class="notice notice-info inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info" data-feedback-key="bulk_plugin_state" role="status"', $html );
-		self::assertSame( 1, substr_count( $html, 'bulk_plugin_state' ) );
+		// One inline element carries the key and role; no snackbar container duplicates it.
+		self::assertStringContainsString(
+			'class="notice notice-' . $type . ' inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $type . '" data-feedback-key="' . $feedback_key . '" role="' . $expected_role . '"',
+			$html
+		);
+		self::assertSame( 1, substr_count( $html, $feedback_key ) );
 		self::assertStringNotContainsString( 'data-ran-booster-feedback', $html );
 	}
 
@@ -226,15 +202,14 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		$activity = admin_url( 'admin.php?page=ran-booster&tab=troubleshooting&panel=activity' );
 
 		foreach ( array( 'success', 'warning' ) as $type ) {
-			$html = $this->notices(
+			$skipped = 'warning' === $type ? 1 : 0;
+			$html    = $this->notice(
+				$type,
+				'Queued 2 plugins for sequential branch reinstall. Skipped: ' . $skipped . '.',
 				array(
-					array(
-						'type'            => $type,
-						'message'         => 'Queued 2 plugins for sequential branch reinstall. Skipped: ' . ( 'warning' === $type ? '1' : '0' ) . '.',
-						'code'            => 'bulk_update_queue',
-						'queued_updates'  => 2,
-						'skipped_updates' => 'warning' === $type ? 1 : 0,
-					),
+					'code'            => 'bulk_update_queue',
+					'queued_updates'  => 2,
+					'skipped_updates' => $skipped,
 				)
 			);
 
@@ -242,25 +217,23 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 			self::assertStringContainsString( 'class="notice notice-' . $type . ' is-dismissible inline ran-wp-ui-notice ran-wp-ui-box-sizing is-' . $type . '" data-feedback-key="bulk_update_queue"', $html, $type );
 			self::assertStringContainsString( 'data-ran-booster-update-summary', $html, $type );
 			self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link ran-booster-feedback__activity" href="' . esc_url( $activity ) . '">View activity</a></div>', $html, $type );
-			self::assertStringNotContainsString( '<p><a class="ran-booster-feedback__activity"', $html, $type );
+			self::assert_omits_all(
+				$html,
+				array(
+					'<p><a class="ran-booster-feedback__activity"',
+					'data-ran-booster-feedback>',
+					'role=',
+					'data-ran-booster-confirmed-package-result',
+				),
+				$type
+			);
 			self::assertSame( 1, substr_count( $html, 'Queued 2 plugins' ), $type );
-			self::assertStringNotContainsString( 'data-ran-booster-feedback>', $html, $type );
-			self::assertStringNotContainsString( 'role=', $html, $type );
-			self::assertStringNotContainsString( 'data-ran-booster-confirmed-package-result', $html, $type );
 		}
 
 		// A message that only borrows the code, without the closed counts, is an ordinary notice.
-		$plain = $this->notices(
-			array(
-				array(
-					'type'    => 'success',
-					'message' => 'Queued 1 plugin.',
-					'code'    => 'bulk_update_queue',
-				),
-			)
-		);
-		self::assertStringNotContainsString( 'data-feedback-key', $plain );
-		self::assertStringNotContainsString( 'ran-booster-feedback__activity', $plain );
+		$plain = $this->notice( 'success', 'Queued 1 plugin.', array( 'code' => 'bulk_update_queue' ) );
+		self::assertStringContainsString( '<p>Queued 1 plugin.</p>', $plain );
+		self::assert_omits_all( $plain, array( 'data-feedback-key', 'ran-booster-feedback__activity' ) );
 	}
 
 	public function test_a_message_without_a_closed_feedback_code_keeps_its_notice_and_adds_no_item(): void {
@@ -278,8 +251,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 			)
 		);
 
-		self::assertStringContainsString( '<p>Plain result.</p>', $html );
-		self::assertStringContainsString( '<p>Another plain result.</p>', $html );
+		self::assert_contains_all( $html, array( '<p>Plain result.</p>', '<p>Another plain result.</p>' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-feedback', $html );
 	}
 
@@ -287,35 +259,22 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 		$root = dirname( __DIR__, 2 );
 		// R10: the stay-notice registrations never reach the host.
 		foreach ( array( 'RAN/Booster.php', 'RAN/Admin/CoreSelfUpdateDevelopmentNotice.php', 'RAN/WordPress/ExtensionUpdates.php' ) as $file ) {
-			self::assertStringNotContainsString( 'FeedbackFlash', (string) file_get_contents( $root . '/' . $file ), $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
+			$source = file_get_contents( $root . '/' . $file );
+			self::assertIsString( $source, $file );
+			self::assertStringNotContainsString( 'FeedbackFlash', $source, $file );
 		}
 	}
 
 	public function test_package_index_can_reorder_the_complete_managed_package_heading_without_changing_package_identity(): void {
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Managed %s'] = '%s administrés';
-		$package_view              = PackagePagePresenter::plugin();
-		$messages                  = array();
-		$name                      = 'RAN Booster';
-		$view                      = 'packages/index';
-		$development_safety_notice = false;
-		$packages                  = array();
-		$package_providers         = array();
-		$package_activity          = array(
-			'items'       => array(),
-			'unavailable' => false,
-		);
-		$tabs                      = array();
+		$package_view = PackagePagePresenter::plugin();
+		$html         = $this->render_base_view( $package_view, 'packages/index' );
 
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/base.php';
-		$html = (string) ob_get_clean();
-
-		self::assertStringContainsString( '>Plugins administrés</h2>', $html );
+		self::assert_contains_all( $html, array( '>Plugins administrés</h2>', 'ran-booster-admin--packages', 'page=ran-booster-plugins-create' ) );
 		self::assertStringNotContainsString( '>Managed Plugins</h2>', $html );
 		self::assertSame( 'plugin', $package_view->get_type() );
 		self::assertSame( 'ran-booster-plugins', $package_view->get_page_slug() );
-		self::assertStringContainsString( 'ran-booster-admin--packages', $html );
-		self::assertStringContainsString( 'page=ran-booster-plugins-create', $html );
 	}
 
 	/** @return array<string, array{PackagePagePresenter, string}> */
@@ -328,77 +287,63 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 
 	#[DataProvider( 'package_types' )]
 	public function test_package_index_places_notices_after_its_heading_and_description( PackagePagePresenter $package_view, string $heading ): void {
-		$messages                  = array(
+		$html = $this->render_base_view(
+			$package_view,
+			'packages/index',
 			array(
-				'type'            => 'success',
-				'message'         => 'Scoped package result.',
-				'code'            => 'bulk_update_queue',
-				'queued_updates'  => 2,
-				'skipped_updates' => 1,
-			),
-		);
-		$name                      = 'RAN Booster';
-		$view                      = 'packages/index';
-		$development_safety_notice = false;
-		$packages                  = array();
-		$package_providers         = array();
-		$package_activity          = array(
-			'items'       => array(),
-			'unavailable' => false,
-		);
-		$tabs                      = array(
-			array(
-				'key'    => 'overview',
-				'label'  => 'Overview',
-				'url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster',
-				'active' => false,
+				array(
+					'type'            => 'success',
+					'message'         => 'Scoped package result.',
+					'code'            => 'bulk_update_queue',
+					'queued_updates'  => 2,
+					'skipped_updates' => 1,
+				),
 			),
 			array(
-				'key'    => 'portability',
-				'label'  => 'Transporter',
-				'url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability',
-				'active' => false,
-			),
+				array(
+					'key'    => 'overview',
+					'label'  => 'Overview',
+					'url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster',
+					'active' => false,
+				),
+				array(
+					'key'    => 'portability',
+					'label'  => 'Transporter',
+					'url'    => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability',
+					'active' => false,
+				),
+			)
 		);
 
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/base.php';
-		$html = (string) ob_get_clean();
-
-		$masthead_position    = strpos( $html, 'Rockets Are Nostalgic' );
-		$heading_position     = strpos( $html, $heading );
-		$description_position = strpos( $html, 'Review package health, deploy saved branches and hand published releases to WordPress.' );
-		$result_position      = strpos( $html, 'Scoped package result.' );
-		$empty_state_position = strpos( $html, 'ran-booster-package-empty-state' );
+		self::assert_positions_in_order(
+			$html,
+			array(
+				'<hr class="wp-header-end">',
+				'Rockets Are Nostalgic',
+				$heading,
+				'Review package health, deploy saved branches and hand published releases to WordPress.',
+				'Scoped package result.',
+			)
+		);
 		// The bulk update summary changes its intent in place: one icon template.
 		self::assertSame( 1, substr_count( $html, 'id="ran-booster-notice-icons"' ) );
-
-		foreach ( array( $masthead_position, $heading_position, $description_position, $result_position, $empty_state_position ) as $position ) {
-			self::assertIsInt( $position );
-		}
-		self::assertTrue( $masthead_position < $heading_position );
-		self::assertTrue( $heading_position < $description_position );
-		self::assertTrue( $description_position < $result_position );
 		self::assertSame( 1, substr_count( $html, 'Scoped package result.' ) );
 		self::assertSame( 1, substr_count( $html, '<hr class="wp-header-end">' ) );
-		$marker_position = strpos( $html, '<hr class="wp-header-end">' );
-		self::assertIsInt( $marker_position );
-		self::assertTrue( $marker_position < $masthead_position );
 		self::assertSame( 1, substr_count( $html, 'class="ran-booster-package-intro"' ) );
 		self::assertSame( 1, substr_count( $html, 'is-dismissible' ) );
 		self::assertSame( 0, substr_count( $html, 'data-ran-booster-development-safety' ) );
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-update-summary data-queued' ) );
+		self::assertSame( 1, substr_count( $html, 'aria-current="page"' ) );
+		self::assertStringContainsString( 'ran-booster-package-empty-state', $html );
 		self::assertStringContainsString( 'data-queued="2" data-skipped="1"', $html );
 		self::assertStringContainsString( 'data-ran-booster-update-summary-message', $html );
-		self::assertStringNotContainsString( 'data-ran-booster-package-success', $html );
-		self::assertStringNotContainsString( 'class="nav-tab-wrapper"', $html );
-		self::assertMatchesRegularExpression( '/class="[^"]*\bran-admin-shell__navigation\b[^"]*"/', $html );
 		self::assertStringContainsString( 'class="ran-admin-shell__logo"', $html );
-		self::assertMatchesRegularExpression( '/>Overview(?:<span[^>]*><\/span>)?<\/a>/', $html );
-		self::assertMatchesRegularExpression( '/>Plugins(?:<span[^>]*><\/span>)?<\/a>/', $html );
-		self::assertMatchesRegularExpression( '/>Themes(?:<span[^>]*><\/span>)?<\/a>/', $html );
-		self::assertStringNotContainsString( '>Transporter</a>', $html );
-		self::assertSame( 1, substr_count( $html, 'aria-current="page"' ) );
+		self::assert_omits_all( $html, array( 'data-ran-booster-package-success', 'class="nav-tab-wrapper"', '>Transporter</a>' ) );
+		self::assertMatchesRegularExpression( '/class="[^"]*\bran-admin-shell__navigation\b[^"]*"/', $html );
+		foreach ( array( 'Overview', 'Plugins', 'Themes' ) as $label ) {
+			self::assertMatchesRegularExpression( '/>' . $label . '(?:<span[^>]*><\/span>)?<\/a>/', $html, $label );
+		}
+
 		$document = new \DOMDocument();
 		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath    = new \DOMXPath( $document );
@@ -413,14 +358,75 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 
 	#[DataProvider( 'package_types' )]
 	public function test_package_recovery_places_each_refusal_notice_once_below_its_heading( PackagePagePresenter $package_view ): void {
-		$messages                  = array(
+		$html = $this->render_base_view(
+			$package_view,
+			'packages/recovery',
 			array(
-				'type'    => 'error',
-				'message' => 'Booster refused this package operation.',
-			),
+				array(
+					'type'    => 'error',
+					'message' => 'Booster refused this package operation.',
+				),
+			)
 		);
+
+		self::assert_positions_in_order( $html, array( 'Booster can’t open settings for Refused package', 'Booster refused this package operation.' ) );
+		self::assertSame( 1, substr_count( $html, 'id="ran-booster-notice-icons"' ) );
+		self::assertSame( 1, substr_count( $html, 'Booster refused this package operation.' ) );
+		self::assertSame( 0, substr_count( $html, 'data-ran-booster-development-safety' ) );
+	}
+
+	public function test_bulk_skip_notice_renders_short_title_separate_from_live_progress_paragraph(): void {
+		$html = $this->notice(
+			'warning',
+			'Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).',
+			array(
+				'code'            => 'bulk_update_queue',
+				'title'           => '2 plugins skipped.',
+				'queued_updates'  => 0,
+				'skipped_updates' => 2,
+			)
+		);
+
+		self::assertStringContainsString( 'data-feedback-key="bulk_update_queue"', $html );
+		self::assertStringContainsString( 'ran-wp-ui-notice__title">2 plugins skipped.</div>', $html );
+		self::assertStringContainsString( '<p aria-live="polite" data-ran-booster-update-summary-message>Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).</p>', $html );
+	}
+
+	/** @param array<string, mixed> $extra */
+	private function notice( string $type, string $message, array $extra = array() ): string {
+		return $this->notices(
+			array(
+				array(
+					'type'    => $type,
+					'message' => $message,
+				) + $extra,
+			)
+		);
+	}
+
+	/** @param list<array<string, mixed>> $queued */
+	private function notices( array $queued ): string {
+		$messages = $queued;
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/notices.php';
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $queued
+	 * @param list<array<string, mixed>> $nav_tabs
+	 */
+	private function render_base_view(
+		PackagePagePresenter $presenter,
+		string $template,
+		array $queued = array(),
+		array $nav_tabs = array()
+	): string {
+		$package_view              = $presenter;
+		$view                      = $template;
+		$messages                  = $queued;
+		$tabs                      = $nav_tabs;
 		$name                      = 'RAN Booster';
-		$view                      = 'packages/recovery';
 		$development_safety_notice = false;
 		$packages                  = array();
 		$package_providers         = array();
@@ -428,46 +434,28 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 			'items'       => array(),
 			'unavailable' => false,
 		);
-		$tabs                      = array();
-		$recovery_identifier       = 'plugin' === $package_view->get_type() ? 'example-plugin/example.php' : 'example-theme';
-		$recovery_name             = 'Refused package';
-		$recovery_state            = 'blocked';
-		$recovery_reason           = 'The supplied package management state cannot be used.';
-		$recovery_blocker          = 'The requested operation was refused.';
-		$recovery_confirmation     = null;
+		if ( 'packages/recovery' === $template ) {
+			$recovery_identifier   = 'plugin' === $presenter->get_type() ? 'example-plugin/example.php' : 'example-theme';
+			$recovery_name         = 'Refused package';
+			$recovery_state        = 'blocked';
+			$recovery_reason       = 'The supplied package management state cannot be used.';
+			$recovery_blocker      = 'The requested operation was refused.';
+			$recovery_confirmation = null;
+		}
 
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/base.php';
-		$html = (string) ob_get_clean();
-
-		$heading_position = strpos( $html, 'Booster can’t open settings for Refused package' );
-		$refusal_position = strpos( $html, 'Booster refused this package operation.' );
-		self::assertSame( 1, substr_count( $html, 'id="ran-booster-notice-icons"' ) );
-
-		foreach ( array( $heading_position, $refusal_position ) as $position ) {
-			self::assertIsInt( $position );
-		}
-		self::assertTrue( $heading_position < $refusal_position );
-		self::assertSame( 1, substr_count( $html, 'Booster refused this package operation.' ) );
-		self::assertSame( 0, substr_count( $html, 'data-ran-booster-development-safety' ) );
+		return (string) ob_get_clean();
 	}
 
-	public function test_bulk_skip_notice_renders_short_title_separate_from_live_progress_paragraph(): void {
-		$html = $this->notices(
-			array(
-				array(
-					'type'            => 'warning',
-					'code'            => 'bulk_update_queue',
-					'title'           => '2 plugins skipped.',
-					'message'         => 'Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).',
-					'queued_updates'  => 0,
-					'skipped_updates' => 2,
-				),
-			)
-		);
-
-		self::assertStringContainsString( 'data-feedback-key="bulk_update_queue"', $html );
-		self::assertStringContainsString( 'ran-wp-ui-notice__title">2 plugins skipped.</div>', $html );
-		self::assertStringContainsString( '<p aria-live="polite" data-ran-booster-update-summary-message>Queued 0 plugin updates. Skipped: 2. Reasons: deployment disabled (2).</p>', $html );
+	/** @param list<string> $needles */
+	private static function assert_positions_in_order( string $html, array $needles ): void {
+		$previous = -1;
+		foreach ( $needles as $needle ) {
+			$position = strpos( $html, $needle );
+			self::assertIsInt( $position, 'Missing expected marker: ' . $needle );
+			self::assertGreaterThan( $previous, $position, 'Out-of-order marker: ' . $needle );
+			$previous = $position;
+		}
 	}
 }

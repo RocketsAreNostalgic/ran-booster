@@ -17,8 +17,10 @@ final class DocumentationHookRenderer {
 	/**
 	 * Resolve structured add-on documentation sections once, before output.
 	 *
-	 * @param non-empty-string $filter_hook
-	 * @param ProviderMetadata|null $provider_metadata Exact registered provider metadata for a provider-specific hook.
+	 * @param non-empty-string                         $filter_hook
+	 * @param ProviderMetadata|null                    $provider_metadata Exact registered provider metadata for a provider-specific hook.
+	 * @param array<string, true>                      $reserved_ids      Page anchor IDs external add-ons may not claim.
+	 * @param (callable(): ?array<string, mixed>)|null $take_core_section Optional Core snapshot consumer for reserved Core guides.
 	 * @return list<array{id: string, summary: string, content: string, open: bool, chapter: ?string}>
 	 */
 	public function prepare_sections(
@@ -26,8 +28,14 @@ final class DocumentationHookRenderer {
 		string $documentation_url,
 		string $scope,
 		?string $provider_code = null,
-		?ProviderMetadata $provider_metadata = null
+		?ProviderMetadata $provider_metadata = null,
+		array $reserved_ids = array(),
+		?callable $take_core_section = null
 	): array {
+		if ( null !== $take_core_section ) {
+			$take_core_section();
+		}
+
 		try {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Filter is a validated Core-owned documentation extension point. Public named parameters are retained.
 			$sections = apply_filters( $filter_hook, array(), $documentation_url, $scope, $provider_metadata );
@@ -42,17 +50,39 @@ final class DocumentationHookRenderer {
 					'provider' => $provider_code ?? '',
 				)
 			);
-			return array();
+			$sections = array();
 		}
-		$prepared = array();
+
+		$core_section = null !== $take_core_section ? $take_core_section() : null;
+		$core_id      = is_array( $core_section ) && is_string( $core_section['id'] ?? null ) ? $core_section['id'] : null;
+		$prepared     = array();
+		$core_placed  = false;
 
 		if ( is_array( $sections ) ) {
 			foreach ( $sections as $section ) {
+				$id = is_array( $section ) && is_string( $section['id'] ?? null ) ? $section['id'] : null;
+				if ( null !== $id && isset( $reserved_ids[ $id ] ) ) {
+					if ( ! $core_placed && null !== $core_section && $id === $core_id && $section === $core_section ) {
+						$core_placed = true;
+						$normalized  = $this->normalize_section( $core_section, $provider_code );
+						if ( null !== $normalized ) {
+							$prepared[] = $normalized;
+						}
+					}
+					continue;
+				}
 
 				$normalized = $this->normalize_section( $section, $provider_code );
 				if ( null !== $normalized ) {
 					$prepared[] = $normalized;
 				}
+			}
+		}
+
+		if ( ! $core_placed && null !== $core_section && null !== $core_id && isset( $reserved_ids[ $core_id ] ) ) {
+			$normalized = $this->normalize_section( $core_section, $provider_code );
+			if ( null !== $normalized ) {
+				$prepared[] = $normalized;
 			}
 		}
 

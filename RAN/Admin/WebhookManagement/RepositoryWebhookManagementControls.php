@@ -39,6 +39,9 @@ final class RepositoryWebhookManagementControls {
 	private readonly WebhookReadiness $readiness;
 	private bool $enabled = false;
 
+	/** @var array<string, array{id: string, summary: string, content: callable(): null}> */
+	private static array $core_documentation_sections = array();
+
 	public function __construct(
 		WebhookReadiness $readiness,
 		WebhookStateStore $state,
@@ -773,6 +776,20 @@ final class RepositoryWebhookManagementControls {
 	}
 
 	/**
+	 * Consume Core's provider webhook documentation snapshot so add-on filter mutations cannot drop or override it.
+	 *
+	 * @internal
+	 * @return array{id: string, summary: string, content: callable(): null}|null
+	 */
+	public static function take_core_documentation_section( string $provider_code ): ?array {
+		$section = self::$core_documentation_sections[ $provider_code ] ?? null;
+		unset( self::$core_documentation_sections[ $provider_code ] );
+		return $section;
+	}
+
+	/**
+	 * Append Core's provider webhook guide and snapshot it for reserved-anchor rendering.
+	 *
 	 * @param array<array-key, mixed> $sections
 	 * @return array<array-key, mixed>
 	 */
@@ -781,12 +798,14 @@ final class RepositoryWebhookManagementControls {
 			return $sections;
 		}
 		/* translators: %s: repository provider name. */
-		$summary    = sprintf( __( '%s webhook management', 'ran-booster' ), $provider_label );
-		$sections[] = array(
+		$summary = sprintf( __( '%s webhook management', 'ran-booster' ), $provider_label );
+		$section = array(
 			'id'      => 'ran-booster-repository-webhook-management-guide-' . $provider_code,
 			'summary' => $summary,
 			'content' => fn (): null => $this->render_documentation_content( $provider_label ),
 		);
+		self::$core_documentation_sections[ $provider_code ] = $section;
+		$sections[] = $section;
 
 		return $sections;
 	}

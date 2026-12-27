@@ -71,6 +71,7 @@ $reserved_documentation_ids = array_fill_keys(
 		'ran-booster-push-to-deploy',
 		'ran-booster-webhook-cleanup',
 		'ran-booster-fix-addon-paused',
+		'ran-booster-documentation-published-releases',
 		'ran-booster-about',
 	),
 	true
@@ -83,9 +84,10 @@ $reserved_chapter_heading_ids = array(
 
 foreach ( $provider_documentation as $provider_guide ) {
 	if ( isset( $provider_guide['code'] ) && is_string( $provider_guide['code'] ) && '' !== $provider_guide['code'] ) {
-		$reserved_documentation_ids[ 'ran-booster-documentation-provider-' . $provider_guide['code'] ]           = true;
-		$reserved_documentation_ids[ 'ran-booster-documentation-webhook-' . $provider_guide['code'] ]            = true;
-		$reserved_chapter_heading_ids[ 'ran-booster-documentation-chapter-provider-' . $provider_guide['code'] ] = true;
+		$reserved_documentation_ids[ 'ran-booster-documentation-provider-' . $provider_guide['code'] ]              = true;
+		$reserved_documentation_ids[ 'ran-booster-documentation-webhook-' . $provider_guide['code'] ]               = true;
+		$reserved_documentation_ids[ 'ran-booster-repository-webhook-management-guide-' . $provider_guide['code'] ] = true;
+		$reserved_chapter_heading_ids[ 'ran-booster-documentation-chapter-provider-' . $provider_guide['code'] ]    = true;
 	}
 }
 $reserved_documentation_ids += $reserved_chapter_heading_ids;
@@ -122,13 +124,19 @@ foreach ( $provider_documentation as $provider_guide ) {
 		continue;
 	}
 
-	$sections                          = $documentation_hooks->prepare_sections( 'ran_booster_documentation_sections_after_provider_' . $provider_code, $documentation_url, $documentation_scope, $provider_code, $provider_guide['metadata'] ?? null );
+	$sections                          = $documentation_hooks->prepare_sections(
+		'ran_booster_documentation_sections_after_provider_' . $provider_code,
+		$documentation_url,
+		$documentation_scope,
+		$provider_code,
+		$provider_guide['metadata'] ?? null,
+		$reserved_documentation_ids,
+		static fn (): ?array => \RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls::take_core_documentation_section( $provider_code )
+	);
 	$sections                          = array_values(
 		array_filter(
 			$sections,
-			static function ( array $section ) use ( $add_documentation_item, $reserved_documentation_ids ): bool {
-				return ! isset( $reserved_documentation_ids[ $section['id'] ] ) && $add_documentation_item( $section['id'], $section['summary'] );
-			}
+			static fn ( array $section ): bool => $add_documentation_item( $section['id'], $section['summary'] )
 		)
 	);
 	$prepared_provider_documentation[] = array(
@@ -140,13 +148,19 @@ foreach ( $provider_documentation as $provider_guide ) {
 $add_documentation_item( 'ran-booster-installing-and-managing-packages', __( 'Installing and managing packages', 'ran-booster' ) );
 $add_documentation_item( 'ran-booster-push-to-deploy', __( 'Push-to-Deploy', 'ran-booster' ) );
 $add_documentation_item( 'ran-booster-fix-addon-paused', __( 'When an add-on is paused', 'ran-booster' ) );
-$prepared_global_sections = $documentation_hooks->prepare_sections( 'ran_booster_documentation_sections_before_about', $documentation_url, $documentation_scope );
+$prepared_global_sections = $documentation_hooks->prepare_sections(
+	'ran_booster_documentation_sections_before_about',
+	$documentation_url,
+	$documentation_scope,
+	null,
+	null,
+	$reserved_documentation_ids,
+	static fn (): ?array => \RAN\Admin\ReleaseManagement\ReleaseManagementControls::take_core_documentation_section()
+);
 $prepared_global_sections = array_values(
 	array_filter(
 		$prepared_global_sections,
-		static function ( array $section ) use ( $add_documentation_item, $reserved_documentation_ids ): bool {
-			return ! isset( $reserved_documentation_ids[ $section['id'] ] ) && $add_documentation_item( $section['id'], $section['summary'] );
-		}
+		static fn ( array $section ): bool => $add_documentation_item( $section['id'], $section['summary'] )
 	)
 );
 // Keep saved migration links useful when no extension guide was accepted.

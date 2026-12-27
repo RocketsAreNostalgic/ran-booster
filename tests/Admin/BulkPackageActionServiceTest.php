@@ -254,69 +254,63 @@ final class BulkPackageActionServiceTest extends TestCase {
 		);
 	}
 
-	/** @return iterable<string, array{string, DeploymentPolicy}> */
-	public static function enabled_policy_cases(): iterable {
-		yield 'manual' => array( 'policy-manual', DeploymentPolicy::MANUAL );
-		yield 'automatic' => array( 'policy-automatic', DeploymentPolicy::AUTOMATIC );
+	/** @return iterable<string, array{string, bool, ?DeploymentPolicy}> */
+	public static function unavailable_provider_policy_cases(): iterable {
+		yield 'manual updates eligible and skips missing' => array( 'policy-manual', true, DeploymentPolicy::MANUAL );
+		yield 'automatic updates eligible and skips missing' => array( 'policy-automatic', true, DeploymentPolicy::AUTOMATIC );
+		yield 'manual skips without writing when all unavailable' => array( 'policy-manual', false, null );
 	}
 
-	#[DataProvider( 'enabled_policy_cases' )]
-	public function test_manual_and_automatic_policy_skip_unavailable_providers_while_updating_eligible_packages(
+	#[DataProvider( 'unavailable_provider_policy_cases' )]
+	public function test_enabled_policies_skip_unavailable_providers_without_blocking_eligible_or_writing_empty_batches(
 		string $operation,
-		DeploymentPolicy $expected
+		bool $include_eligible,
+		?DeploymentPolicy $expected_policy
 	): void {
-		$plugins = self::plugins(
-			BulkActionPackage::make( 'eligible/eligible.php', source: PackageSource::RELEASE_ASSET ),
-			BulkActionPackage::make( 'missing/missing.php', 'missing-provider' )
+		$missing  = BulkActionPackage::make(
+			'missing/missing.php',
+			'missing-provider',
+			source: $include_eligible ? null : PackageSource::RELEASE_ASSET,
+			policy: $include_eligible ? null : DeploymentPolicy::DISABLED
 		);
+		$packages = $include_eligible
+			? array( BulkActionPackage::make( 'eligible/eligible.php', source: PackageSource::RELEASE_ASSET ), $missing )
+			: array( $missing );
+		$ids      = $include_eligible ? array( 'eligible/eligible.php', 'missing/missing.php' ) : array( 'missing/missing.php' );
+		$plugins  = self::plugins( ...$packages );
 
-		$result = $this->service( $plugins, true )->execute(
-			self::bulk_action( $operation, array( 'eligible/eligible.php', 'missing/missing.php' ) )
-		);
+		$result = $this->service( $plugins, true )->execute( self::bulk_action( $operation, $ids ) );
 
-		self::assertSame( 2, $result->selected, $operation );
-		self::assertSame( 1, $result->changed, $operation );
+		self::assertSame( count( $ids ), $result->selected, $operation );
+		self::assertSame( $include_eligible ? 1 : 0, $result->changed, $operation );
 		self::assertSame( 0, $result->unchanged, $operation );
 		self::assertSame( array( 'provider_unavailable' => 1 ), $result->skipped_by_reason, $operation );
-		self::assertSame( $expected, $plugins->policy, $operation );
-		self::assertCount( 1, $plugins->snapshots, $operation );
-		self::assertSame( 'eligible/eligible.php', $plugins->snapshots[0]['package'], $operation );
-	}
-
-	public function test_manual_and_automatic_policy_skip_without_writing_when_every_selection_has_an_unavailable_provider(): void {
-		$plugins = self::plugins(
-			BulkActionPackage::make( 'missing/missing.php', 'missing-provider', source: PackageSource::RELEASE_ASSET, policy: DeploymentPolicy::DISABLED )
-		);
-
-		$result = $this->service( $plugins, true )->execute(
-			self::bulk_action( 'policy-manual', array( 'missing/missing.php' ) )
-		);
-
-		self::assertSame( 1, $result->selected );
-		self::assertSame( 0, $result->changed );
-		self::assertSame( 0, $result->unchanged );
-		self::assertSame( array( 'provider_unavailable' => 1 ), $result->skipped_by_reason );
-		self::assertSame( array(), $plugins->snapshots );
-		self::assertNull( $plugins->policy );
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertSame( $expected_policy, $plugins->policy, $operation );
+		if ( $include_eligible ) {
+			self::assertCount( 1, $plugins->snapshots, $operation );
+			self::assertSame( 'eligible/eligible.php', $plugins->snapshots[0]['package'], $operation );
+		} else {
+			self::assertSame( array(), $plugins->snapshots );
+			self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		}
 	}
 
 	public function test_wordpress_plugin_activation_remains_available_when_the_provider_is_unavailable(): void {
 		$plugins = self::plugins( BulkActionPackage::make( 'missing/missing.php', 'missing-provider' ) );
 
-		$enabled = $this->service( $plugins )->execute(
-			self::bulk_action( BulkPackageAction::ACTIVATE_PLUGINS, array( 'missing/missing.php' ) )
-		);
-		self::assertSame( 1, $enabled->changed );
-		self::assertSame( array(), $enabled->skipped_by_reason );
-		self::assertContains( 'missing/missing.php', $GLOBALS['ran_booster_bulk_active_plugins'] );
-
-		$disabled = $this->service( $plugins )->execute(
-			self::bulk_action( BulkPackageAction::DEACTIVATE_PLUGINS, array( 'missing/missing.php' ) )
-		);
-		self::assertSame( 1, $disabled->changed );
-		self::assertSame( array(), $disabled->skipped_by_reason );
-		self::assertNotContains( 'missing/missing.php', $GLOBALS['ran_booster_bulk_active_plugins'] );
+		foreach ( array(
+			array( BulkPackageAction::ACTIVATE_PLUGINS, true ),
+			array( BulkPackageAction::DEACTIVATE_PLUGINS, false ),
+		) as [ $operation, $expect_active ] ) {
+			$result = $this->service( $plugins )->execute( self::bulk_action( $operation, array( 'missing/missing.php' ) ) );
+			self::assertSame( 1, $result->changed, $operation );
+			self::assertSame( array(), $result->skipped_by_reason, $operation );
+			if ( $expect_active ) {
+				self::assertContains( 'missing/missing.php', $GLOBALS['ran_booster_bulk_active_plugins'] );
+			} else {
+				self::assertNotContains( 'missing/missing.php', $GLOBALS['ran_booster_bulk_active_plugins'] );
+			}
+		}
 	}
 
 	public function test_manual_and_automatic_policy_fail_atomically_when_readiness_is_unavailable(): void {
@@ -347,75 +341,118 @@ final class BulkPackageActionServiceTest extends TestCase {
 		self::assertSame( PackageSource::RELEASE_ASSET->value, $plugins->snapshots[0]['source'] );
 	}
 
-	public function test_queue_updates_admits_eligible_packages_and_reports_skips_and_busy_rows(): void {
-		$plugins             = self::plugins(
-			BulkActionPackage::make( 'disabled/disabled.php', policy: DeploymentPolicy::DISABLED ),
-			BulkActionPackage::make( 'eligible/eligible.php' ),
-			BulkActionPackage::make( 'missing/missing.php', 'missing-provider' )
-		);
-		$coordinator         = new BulkActionCoordinator();
-		$coordinator->result = array(
-			'queued'        => 0,
-			'busy'          => 1,
-			'runner_status' => 'not_required',
-		);
-
-		$result = $this->service( $plugins, true, $coordinator )->execute(
-			self::bulk_action(
-				'queue-update',
-				array( 'eligible/eligible.php', 'disabled/disabled.php', 'missing/missing.php' )
-			)
-		);
-
-		self::assertSame( 0, $result->queued );
-		self::assertSame(
+	/**
+	 * @return iterable<string, array{
+	 *     callable(): list<BulkActionPackage>,
+	 *     list<string>,
+	 *     bool,
+	 *     ?array{queued: int, busy: int, runner_status: string},
+	 *     int,
+	 *     string,
+	 *     array<string, int>,
+	 *     ?string
+	 * }>
+	 */
+	public static function queue_update_cases(): iterable {
+		yield 'admits eligible and reports busy, disabled, and missing provider' => array(
+			static fn (): array => array(
+				BulkActionPackage::make( 'disabled/disabled.php', policy: DeploymentPolicy::DISABLED ),
+				BulkActionPackage::make( 'eligible/eligible.php' ),
+				BulkActionPackage::make( 'missing/missing.php', 'missing-provider' ),
+			),
+			array( 'eligible/eligible.php', 'disabled/disabled.php', 'missing/missing.php' ),
+			true,
+			array(
+				'queued'        => 0,
+				'busy'          => 1,
+				'runner_status' => 'not_required',
+			),
+			0,
+			'not_required',
 			array(
 				'busy'                 => 1,
 				'disabled'             => 1,
 				'provider_unavailable' => 1,
 			),
-			$result->skipped_by_reason
+			'eligible',
 		);
-		self::assertCount( 1, $coordinator->targets );
-		self::assertSame( 'eligible', $coordinator->targets[0]['request']->package_slug );
-		self::assertSame( 'manual', $coordinator->targets[0]['request']->deployment_policy->value );
-	}
-
-	public function test_queue_updates_does_not_admit_anything_when_every_selection_is_ineligible(): void {
-		$plugins     = self::plugins(
-			BulkActionPackage::make( 'disabled/disabled.php', policy: DeploymentPolicy::DISABLED ),
-			BulkActionPackage::make( 'missing/missing.php', 'missing-provider' )
-		);
-		$coordinator = new BulkActionCoordinator();
-
-		$result = $this->service( $plugins, true, $coordinator )->execute(
-			self::bulk_action( 'queue-update', array( 'disabled/disabled.php', 'missing/missing.php' ) )
-		);
-
-		self::assertSame( 0, $result->queued );
-		self::assertSame( 'not_required', $result->runner_status );
-		self::assertSame(
+		yield 'does not admit when every selection is ineligible' => array(
+			static fn (): array => array(
+				BulkActionPackage::make( 'disabled/disabled.php', policy: DeploymentPolicy::DISABLED ),
+				BulkActionPackage::make( 'missing/missing.php', 'missing-provider' ),
+			),
+			array( 'disabled/disabled.php', 'missing/missing.php' ),
+			true,
+			null,
+			0,
+			'not_required',
 			array(
 				'disabled'             => 1,
 				'provider_unavailable' => 1,
 			),
-			$result->skipped_by_reason
+			null,
 		);
-		self::assertSame( array(), $coordinator->targets );
+		yield 'skips release-managed packages without provider or credential work' => array(
+			static fn (): array => array(
+				BulkActionPackage::make( 'release/release.php', 'missing-provider', true, 'missing-profile', PackageSource::RELEASE_ASSET ),
+			),
+			array( 'release/release.php' ),
+			false,
+			null,
+			0,
+			'not_required',
+			array( 'release_source' => 1 ),
+			null,
+		);
+		yield 'skips booster self-selection without blocking eligible packages' => array(
+			static fn (): array => array( BulkActionPackage::make( 'eligible/eligible.php' ) ),
+			array( 'ran-booster/ran-booster.php', 'eligible/eligible.php' ),
+			true,
+			null,
+			1,
+			'scheduled',
+			array( 'self_update' => 1 ),
+			'eligible',
+		);
 	}
 
-	public function test_queue_update_skips_release_managed_packages_without_provider_or_credential_work(): void {
-		$plugins     = self::plugins(
-			BulkActionPackage::make( 'release/release.php', 'missing-provider', true, 'missing-profile', PackageSource::RELEASE_ASSET )
-		);
+	/**
+	 * @param callable(): list<BulkActionPackage>                   $make_packages
+	 * @param list<string>                                          $identifiers
+	 * @param ?array{queued: int, busy: int, runner_status: string} $coordinator_result
+	 * @param array<string, int>                                    $expected_skips
+	 */
+	#[DataProvider( 'queue_update_cases' )]
+	public function test_queue_updates_admit_eligible_packages_and_report_skip_reasons(
+		callable $make_packages,
+		array $identifiers,
+		bool $register_provider,
+		?array $coordinator_result,
+		int $expected_queued,
+		string $expected_runner_status,
+		array $expected_skips,
+		?string $expected_target_slug
+	): void {
+		$plugins     = self::plugins( ...$make_packages() );
 		$coordinator = new BulkActionCoordinator();
+		if ( null !== $coordinator_result ) {
+			$coordinator->result = $coordinator_result;
+		}
 
-		$result = $this->service( $plugins, false, $coordinator )->execute(
-			self::bulk_action( 'queue-update', array( 'release/release.php' ) )
+		$result = $this->service( $plugins, $register_provider, $coordinator )->execute(
+			self::bulk_action( 'queue-update', $identifiers )
 		);
 
-		self::assertSame( array( 'release_source' => 1 ), $result->skipped_by_reason );
-		self::assertSame( array(), $coordinator->targets );
+		self::assertSame( $expected_queued, $result->queued );
+		self::assertSame( $expected_runner_status, $result->runner_status );
+		self::assertSame( $expected_skips, $result->skipped_by_reason );
+		if ( null === $expected_target_slug ) {
+			self::assertSame( array(), $coordinator->targets );
+		} else {
+			self::assertCount( 1, $coordinator->targets );
+			self::assertSame( $expected_target_slug, $coordinator->targets[0]['request']->package_slug );
+			self::assertSame( 'manual', $coordinator->targets[0]['request']->deployment_policy->value );
+		}
 	}
 
 	/** @return iterable<string, array{string, string, list<string>, string}> */
@@ -445,11 +482,11 @@ final class BulkPackageActionServiceTest extends TestCase {
 		array $identifiers,
 		string $expected_message
 	): void {
-		$failure = self::assert_throws_exact(
+		self::assert_throws_exact(
 			InvalidArgumentException::class,
-			static fn (): BulkPackageAction => self::bulk_action( $operation, $identifiers, $package_type )
+			static fn (): BulkPackageAction => self::bulk_action( $operation, $identifiers, $package_type ),
+			expected_message: $expected_message
 		);
-		self::assertStringContainsString( $expected_message, $failure->getMessage() );
 	}
 
 	/** @return iterable<string, array{string, int}> */
@@ -467,11 +504,11 @@ final class BulkPackageActionServiceTest extends TestCase {
 		$rejected = array_map( static fn ( int $index ): string => "package-$index/package-$index.php", range( 1, $limit + 1 ) );
 
 		self::assertCount( $limit, self::bulk_action( $operation, $accepted )->identifiers );
-		$failure = self::assert_throws_exact(
+		self::assert_throws_exact(
 			InvalidArgumentException::class,
-			static fn (): BulkPackageAction => self::bulk_action( $operation, $rejected )
+			static fn (): BulkPackageAction => self::bulk_action( $operation, $rejected ),
+			expected_message: 'Select a supported number of managed packages.'
 		);
-		self::assertStringContainsString( 'Select a supported number of managed packages.', $failure->getMessage() );
 	}
 
 	public function test_bracketed_plugin_and_theme_identifiers_survive_form_parsing(): void {
@@ -488,8 +525,8 @@ final class BulkPackageActionServiceTest extends TestCase {
 					'ran_booster[adoption_tokens][' . hash( 'sha256', 'unselected' ) . ']' => 'unselected-value',
 				)
 			);
-			self::assertSame( array( $identifier ), $action->identifiers );
-			self::assertSame( array( $identifier => $token ), $action->adoption_tokens );
+			self::assertSame( array( $identifier ), $action->identifiers, $type );
+			self::assertSame( array( $identifier => $token ), $action->adoption_tokens, $type );
 		}
 	}
 
@@ -497,16 +534,17 @@ final class BulkPackageActionServiceTest extends TestCase {
 		$identifier = 'example/a[b].php';
 		$token      = 'fixture:R_example:11111111-1111-4111-8111-111111111111';
 		foreach ( array(
-			array(),
-			array( 'ran_booster[adoption_tokens][' . hash( 'sha256', 'other/other.php' ) . ']' => $token ),
-			array( 'ran_booster[adoption_tokens][' . $identifier . ']' => $token ),
-			array( 'ran_booster[adoption_tokens][' . hash( 'sha256', $identifier ) . '][injected]' => $token ),
-		) as $fields ) {
-			$failure = self::assert_throws_exact(
+			'missing'   => array(),
+			'wrong key' => array( 'ran_booster[adoption_tokens][' . hash( 'sha256', 'other/other.php' ) . ']' => $token ),
+			'raw key'   => array( 'ran_booster[adoption_tokens][' . $identifier . ']' => $token ),
+			'nested'    => array( 'ran_booster[adoption_tokens][' . hash( 'sha256', $identifier ) . '][injected]' => $token ),
+		) as $case => $fields ) {
+			self::assert_throws_exact(
 				InvalidArgumentException::class,
-				fn (): BulkPackageAction => $this->parsed_form_action( 'plugin', $identifier, $fields )
+				fn (): BulkPackageAction => $this->parsed_form_action( 'plugin', $identifier, $fields ),
+				failure_message: $case,
+				expected_message: 'Refresh the managed package selection.'
 			);
-			self::assertStringContainsString( 'Refresh the managed package selection.', $failure->getMessage() );
 		}
 	}
 
@@ -524,19 +562,6 @@ final class BulkPackageActionServiceTest extends TestCase {
 		$this->assert_bulk_failure( fn () => $this->service( $plugins )->execute( $action ), 'stale' );
 		self::assertSame( array(), $plugins->snapshots );
 		self::assertNull( $plugins->policy );
-	}
-
-	public function test_queue_update_skips_booster_self_selection_without_blocking_eligible_packages(): void {
-		$plugins     = self::fixture_plugins( 'eligible/eligible.php' );
-		$coordinator = new BulkActionCoordinator();
-
-		$result = $this->service( $plugins, true, $coordinator )->execute(
-			self::bulk_action( 'queue-update', array( 'ran-booster/ran-booster.php', 'eligible/eligible.php' ) )
-		);
-
-		self::assertSame( 1, $result->queued );
-		self::assertSame( array( 'self_update' => 1 ), $result->skipped_by_reason );
-		self::assertCount( 1, $coordinator->targets );
 	}
 
 	#[RunInSeparateProcess]
@@ -583,38 +608,35 @@ final class BulkPackageActionServiceTest extends TestCase {
 		$activation = $service->execute( self::bulk_action( BulkPackageAction::ACTIVATE_PLUGINS, array( 'active/active.php' ) ) );
 		$queue      = $service->execute( self::bulk_action( BulkPackageAction::QUEUE_UPDATE, array( 'queue/queue.php' ) ) );
 
-		self::assertTrue( '' === $policy->error_code );
-		self::assertTrue( '' === $activation->error_code );
+		self::assertSame( '', $policy->error_code );
+		self::assertSame( '', $activation->error_code );
 		self::assertSame( 1, $queue->queued );
 		self::assertCount( 1, $coordinator->targets );
 	}
 
-	public function test_updater_lock_contention_fails_closed_before_bulk_policy_mutation(): void {
-		$plugins = self::fixture_plugins( 'policy/policy.php' );
-		$lock    = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )
-			->method( 'acquire' )
-			->willThrowException( new RuntimeException( 'busy' ) );
-		$lock->expects( self::never() )->method( 'release' );
-		$this->updater_lock = $lock;
-
-		$result = $this->service( $plugins )->execute( self::bulk_action( 'policy-disabled', array( 'policy/policy.php' ) ) );
-
-		self::assertSame( 'unavailable', $result->error_code );
-		self::assertSame( array(), $plugins->snapshots );
+	/** @return iterable<string, array{bool, int}> */
+	public static function updater_lock_failure_cases(): iterable {
+		yield 'acquire contention blocks mutation' => array( true, 0 );
+		yield 'release failure reports unavailable after mutation' => array( false, 1 );
 	}
 
-	public function test_updater_lock_release_failure_does_not_report_bulk_mutation_success(): void {
+	#[DataProvider( 'updater_lock_failure_cases' )]
+	public function test_updater_lock_failures_report_unavailable( bool $acquire_throws, int $expected_snapshots ): void {
 		$plugins = self::fixture_plugins( 'policy/policy.php' );
 		$lock    = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'bulk-lock' );
-		$lock->expects( self::once() )->method( 'release' )->with( 'bulk-lock' )->willReturn( false );
+		if ( $acquire_throws ) {
+			$lock->expects( self::once() )->method( 'acquire' )->willThrowException( new RuntimeException( 'busy' ) );
+			$lock->expects( self::never() )->method( 'release' );
+		} else {
+			$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'bulk-lock' );
+			$lock->expects( self::once() )->method( 'release' )->with( 'bulk-lock' )->willReturn( false );
+		}
 		$this->updater_lock = $lock;
 
 		$result = $this->service( $plugins )->execute( self::bulk_action( 'policy-disabled', array( 'policy/policy.php' ) ) );
 
 		self::assertSame( 'unavailable', $result->error_code );
-		self::assertCount( 1, $plugins->snapshots );
+		self::assertCount( $expected_snapshots, $plugins->snapshots );
 	}
 
 	/** @return iterable<string, array{DeploymentPolicy, string}> */
@@ -659,49 +681,33 @@ final class BulkPackageActionServiceTest extends TestCase {
 		self::assertSame( '1.0.0', $stored->checked['release/release.php'] );
 	}
 
-	/** @return iterable<string, array{PackageSource, DeploymentPolicy, string}> */
+	/** @return iterable<string, array{PackageSource, DeploymentPolicy, string, ?int}> */
 	public static function no_recheck_cases(): iterable {
-		yield 'disabling a branch package' => array( PackageSource::BRANCH, DeploymentPolicy::MANUAL, 'policy-disabled' );
-		yield 'disabled to disabled' => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::DISABLED, 'policy-disabled' );
-		yield 'manual to automatic' => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL, 'policy-automatic' );
-		yield 'enabling a branch package' => array( PackageSource::BRANCH, DeploymentPolicy::DISABLED, 'policy-manual' );
+		yield 'disabling a branch package' => array( PackageSource::BRANCH, DeploymentPolicy::MANUAL, 'policy-disabled', null );
+		yield 'disabled to disabled' => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::DISABLED, 'policy-disabled', null );
+		yield 'manual to automatic' => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL, 'policy-automatic', null );
+		yield 'enabling a branch package' => array( PackageSource::BRANCH, DeploymentPolicy::DISABLED, 'policy-manual', null );
+		yield 'unchanged release enable' => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::DISABLED, 'policy-manual', 0 );
+		yield 'unchanged release disable' => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL, 'policy-disabled', 0 );
 	}
 
 	#[DataProvider( 'no_recheck_cases' )]
-	public function test_other_policy_changes_do_not_request_a_check(
+	public function test_other_or_unchanged_policy_changes_do_not_touch_the_update_cache(
 		PackageSource $source,
 		DeploymentPolicy $before,
-		string $bulk_action
+		string $bulk_action,
+		?int $changed_override
 	): void {
 		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
 			'response' => array( 'release/release.php' => (object) array( 'new_version' => '1.1.0' ) ),
 		);
-		$plugins = self::plugins( BulkActionPackage::make( 'release/release.php', source: $source, policy: $before ) );
+		$plugins          = self::plugins( BulkActionPackage::make( 'release/release.php', source: $source, policy: $before ) );
+		$plugins->changed = $changed_override;
 
 		$this->service( $plugins, true )->execute( self::bulk_action( $bulk_action, array( 'release/release.php' ) ) );
 
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_set'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
-	}
-
-	/** @return iterable<string, array{DeploymentPolicy, string}> */
-	public static function unchanged_release_policy_cases(): iterable {
-		yield 'unchanged enable' => array( DeploymentPolicy::DISABLED, 'policy-manual' );
-		yield 'unchanged disable' => array( DeploymentPolicy::MANUAL, 'policy-disabled' );
-	}
-
-	#[DataProvider( 'unchanged_release_policy_cases' )]
-	public function test_unchanged_release_policy_does_not_touch_the_update_cache(
-		DeploymentPolicy $before,
-		string $bulk_action
-	): void {
-		$plugins          = self::plugins( BulkActionPackage::make( 'release/release.php', source: PackageSource::RELEASE_ASSET, policy: $before ) );
-		$plugins->changed = 0;
-
-		$this->service( $plugins, true )->execute( self::bulk_action( $bulk_action, array( 'release/release.php' ) ) );
-
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_set'] );
 	}
 
 	/** @return iterable<string, array{DeploymentPolicy, string, DeploymentPolicy}> */
@@ -817,8 +823,7 @@ final class BulkPackageActionServiceTest extends TestCase {
 		try {
 			$policies = new ProviderSecretPolicyCatalog();
 			$policies->register( ProviderCode::parse( 'fixture' ), self::bulk_credential_policy(), null );
-			$codec = new EncryptedSecretsEnvelopeCodec();
-
+			$codec   = new EncryptedSecretsEnvelopeCodec();
 			$plugins = self::plugins(
 				BulkActionPackage::make( 'default/default.php', is_private: true, credential_id: '' ),
 				BulkActionPackage::make( 'constant/constant.php', is_private: true, credential_id: SecretsFile::CONSTANT_PROFILE ),
@@ -831,19 +836,15 @@ final class BulkPackageActionServiceTest extends TestCase {
 				$secrets = new SecretsFile( $path, $constants, $override_policies ?? $policies, $spy_keys, $codec );
 				return $this->service( $plugins, true, new BulkActionCoordinator(), $secrets );
 			};
-			$constant     = array( 'RAN_BOOSTER_FIXTURE_TOKEN' => 'synthetic-constant-token' );
+			$run_manual   = static fn ( array $constants, ?ProviderSecretPolicyCatalog $override_policies, string ...$ids ): int => $make_service( $constants, $override_policies )->execute( self::bulk_action( 'policy-manual', array_values( $ids ) ) )->changed;
+			$constant     = array( 'RAN_BOOSTER_FIXTURE_TOKEN' => 'synth-' . str_repeat( 'c', 12 ) );
 
 			// 0 stored credentials and no constant: default refuses with credential_unavailable.
 			$this->assert_unavailable_credential( $make_service(), 'default/default.php' );
 
 			// Explicit constant and default-with-constant succeed with zero site-key loads (and zero decryptions).
 			$key_loads = 0;
-			self::assertSame(
-				2,
-				$make_service( $constant )->execute(
-					self::bulk_action( 'policy-manual', array( 'constant/constant.php', 'default/default.php' ) )
-				)->changed
-			);
+			self::assertSame( 2, $run_manual( $constant, null, 'constant/constant.php', 'default/default.php' ) );
 			self::assertSame( 0, $key_loads );
 
 			// Seed one live stored credential and one expired self-destruct credential.
@@ -860,11 +861,11 @@ final class BulkPackageActionServiceTest extends TestCase {
 					$secret
 				);
 			};
-			$save_credential( 'stored-one', 'Stored one', 'synthetic-stored-one' );
+			$save_credential( 'stored-one', 'Stored one', 'synth-' . str_repeat( '1', 12 ) );
 			$save_credential(
 				'expired-one',
 				'Expired one',
-				'synthetic-expired-one',
+				'synth-' . str_repeat( 'e', 12 ),
 				array(
 					'self_destruct' => true,
 					'destroy_on'    => '2020-01-01',
@@ -872,31 +873,23 @@ final class BulkPackageActionServiceTest extends TestCase {
 			);
 
 			// Sole live stored credential satisfies explicit ID only; default/null never falls back to stored credentials.
-			self::assertSame(
-				1,
-				$make_service()->execute( self::bulk_action( 'policy-manual', array( 'stored/stored.php' ) ) )->changed
-			);
+			self::assertSame( 1, $run_manual( array(), null, 'stored/stored.php' ) );
 			$key_loads = 0;
 			$this->assert_unavailable_credential( $make_service(), 'default/default.php' );
 			self::assertSame( 0, $key_loads );
 
 			// Missing and expired credentials refuse with credential_unavailable.
-			$this->assert_unavailable_credential( $make_service(), 'missing/missing.php' );
-			$this->assert_unavailable_credential( $make_service(), 'expired/expired.php' );
+			foreach ( array( 'missing/missing.php', 'expired/expired.php' ) as $unavailable_id ) {
+				$this->assert_unavailable_credential( $make_service(), $unavailable_id );
+			}
 
 			// Adding a second live stored credential keeps default unavailable without a constant, while explicit ID and constant still succeed.
-			$save_credential( 'stored-two', 'Stored two', 'synthetic-stored-two' );
+			$save_credential( 'stored-two', 'Stored two', 'synth-' . str_repeat( '2', 12 ) );
 			$this->assert_unavailable_credential( $make_service(), 'default/default.php' );
-			self::assertSame(
-				1,
-				$make_service()->execute( self::bulk_action( 'policy-manual', array( 'stored/stored.php' ) ) )->changed
-			);
+			self::assertSame( 1, $run_manual( array(), null, 'stored/stored.php' ) );
 
 			$key_loads = 0;
-			self::assertSame(
-				1,
-				$make_service( $constant )->execute( self::bulk_action( 'policy-manual', array( 'default/default.php' ) ) )->changed
-			);
+			self::assertSame( 1, $run_manual( $constant, null, 'default/default.php' ) );
 			self::assertSame( 0, $key_loads );
 
 			// Policy drift on a stored credential preserves current RuntimeException propagation.
@@ -904,9 +897,7 @@ final class BulkPackageActionServiceTest extends TestCase {
 			$drift_policies->register( ProviderCode::parse( 'fixture' ), self::bulk_credential_policy( true ), null );
 			$failure = self::assert_throws_exact(
 				RuntimeException::class,
-				static fn () => $make_service( array(), $drift_policies )->execute(
-					self::bulk_action( 'policy-manual', array( 'stored/stored.php' ) )
-				)
+				static fn () => $run_manual( array(), $drift_policies, 'stored/stored.php' )
 			);
 			self::assertStringContainsString( 'Provider credential material could not be validated.', $failure->getMessage() );
 			self::assertNotInstanceOf( BulkPackageActionFailure::class, $failure );
@@ -1042,9 +1033,11 @@ final class BulkPackageActionServiceTest extends TestCase {
 		if ( $register_provider ) {
 			$registry->register( new ExternalFixtureProvider( 'fixture' ) );
 		}
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound( 'Missing fixture theme.' ) );
 		return new BulkPackageActionService(
 			$plugins,
-			new BulkActionThemeRepository(),
+			$themes,
 			$registry,
 			$secrets,
 			$coordinator ?? new BulkActionCoordinator(),
@@ -1135,15 +1128,6 @@ final class BulkActionPluginRepository extends PluginRepository {
 			'changed'   => $this->changed ?? count( $snapshots ),
 			'unchanged' => count( $snapshots ) - ( $this->changed ?? count( $snapshots ) ),
 		);
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused service fixtures stay beside the contract tests.
-final class BulkActionThemeRepository extends ThemeRepository {
-
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of booster_theme_from_stylesheet retains the production method contract; these inputs do not affect this controlled result.
-	public function booster_theme_from_stylesheet( mixed $stylesheet ): Package {
-		throw new ThemeNotFound( 'Missing fixture theme.' );
 	}
 }
 

@@ -33,11 +33,13 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionMethod;
 
 #[RunTestsInSeparateProcesses]
 final class PortabilityViewTest extends TestCase {
+	use AssertsMarkupStrings;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -58,8 +60,6 @@ final class PortabilityViewTest extends TestCase {
 							'label'         => 'Deployment <PAT>',
 							'kind_label'    => 'Personal access token (classic)',
 							'available'     => true,
-							'reason'        => '',
-							'destroy_on'    => null,
 							'configuration' => 'configuration-canary',
 							'secret'        => 'secret-canary',
 							'expiry'        => 'expiry-canary',
@@ -74,20 +74,15 @@ final class PortabilityViewTest extends TestCase {
 						array(
 							'id'         => 'temporary-profile',
 							'label'      => 'Temporary administrator token',
-							'kind_label' => 'Fine-grained token',
 							'available'  => false,
 							'reason'     => 'self_destruct',
 							'destroy_on' => '2026-08-31',
-							'packages'   => array(),
 						),
 						array(
-							'id'         => 'constant',
-							'label'      => 'Configuration credential',
-							'kind_label' => 'Classic token',
-							'available'  => false,
-							'reason'     => 'configuration',
-							'destroy_on' => null,
-							'packages'   => array(),
+							'id'        => 'constant',
+							'label'     => 'Configuration credential',
+							'available' => false,
+							'reason'    => 'configuration',
 						),
 					),
 				),
@@ -213,15 +208,10 @@ final class PortabilityViewTest extends TestCase {
 				'target_choices'       => array(),
 			),
 		);
-		$xpath           = $this->xpath(
-			$this->render_view(
-				native_state: array(
-					'portability_native_review_html'     => $this->render_review_fragment( $review_rows, $credential_rows ),
-					'portability_native_review_rows'     => $review_rows,
-					'portability_native_review_lookups'  => array( 0 => 'current-lookup' ),
-					'portability_native_preview_message' => 'Blueprint reviewed.',
-				)
-			)
+		$xpath           = $this->render_native_review_xpath(
+			$review_rows,
+			$this->render_review_fragment( $review_rows, $credential_rows ),
+			array( 'portability_native_review_lookups' => array( 0 => 'current-lookup' ) )
 		);
 
 		$form   = '//form[@data-portability-native-apply-form]';
@@ -254,15 +244,7 @@ final class PortabilityViewTest extends TestCase {
 			$this->row( 'Adopt Plugin', 'adopt/plugin.php', 'adopt', 'Verified.' ) + array( 'adopt_unavailable_reason' => 'Missing <script>update</script> permission.' ),
 		);
 		$review_html = $this->render_review_fragment( $rows, selected_rows: array( 0 ) );
-		$xpath       = $this->xpath(
-			$this->render_view(
-				native_state: array(
-					'portability_native_review_html'     => $review_html,
-					'portability_native_review_rows'     => $rows,
-					'portability_native_preview_message' => 'Blueprint reviewed.',
-				)
-			)
-		);
+		$xpath       = $this->render_native_review_xpath( $rows, $review_html );
 
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@data-portability-select or @name="selected_rows[]"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@type="checkbox" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-review-adopt-unavailable-0"])' ) );
@@ -342,26 +324,17 @@ final class PortabilityViewTest extends TestCase {
 		array $native_state = array()
 	): string {
 		$defaults = array(
-			'portability_review_rows'                    => $rows,
-			'portability_credential_rows'                => $credential_rows,
-			'non_bundled_provider_trust_notices'         => $provider_trust_notices,
-			'portability_export_rows'                    => array(
+			'portability_review_rows'              => $rows,
+			'portability_credential_rows'          => $credential_rows,
+			'non_bundled_provider_trust_notices'   => $provider_trust_notices,
+			'portability_export_rows'              => array(
 				array(
 					'name'       => 'Example <Plugin>',
 					'identifier' => 'example/example.php',
 					'type'       => 'plugin',
 				),
 			),
-			'portability_export_unavailable'             => false,
-			'portability_export_credential_groups'       => $export_credential_groups,
-			'portability_export_credentials_unavailable' => false,
-			'portability_native_review_html'             => '',
-			'portability_native_review_rows'             => array(),
-			'portability_native_review_lookups'          => array(),
-			'portability_native_preview_message'         => '',
-			'portability_native_preview_error'           => '',
-			'portability_native_apply_results'           => array(),
-			'portability_native_apply_error'             => '',
+			'portability_export_credential_groups' => $export_credential_groups,
 		);
 		return $this->render_template( 'portability.php', array_merge( $defaults, $native_state ) );
 	}
@@ -394,23 +367,30 @@ final class PortabilityViewTest extends TestCase {
 		return new DOMXPath( $document );
 	}
 
-	/** @param list<string> $needles */
-	private static function assert_contains_all( string $haystack, array $needles ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack );
-		}
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_omits_all( string $haystack, array $needles ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack );
-		}
+	/**
+	 * @param list<array<string, mixed>> $rows
+	 * @param array<string, mixed>       $extra
+	 */
+	private function render_native_review_xpath( array $rows, string $review_html, array $extra = array() ): DOMXPath {
+		return $this->xpath(
+			$this->render_view(
+				native_state: array(
+					'portability_native_review_html'     => $review_html,
+					'portability_native_review_rows'     => $rows,
+					'portability_native_preview_message' => 'Blueprint reviewed.',
+				) + $extra
+			)
+		);
 	}
 
 	/** @return array<string, string> */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- compact() reads all four parameters to construct the expected row model.
 	private function row( string $name, string $identifier, string $action, string $reason ): array {
-		return compact( 'name', 'identifier', 'action', 'reason' ) + array( 'type' => 'Plugin' );
+		return array(
+			'name'       => $name,
+			'identifier' => $identifier,
+			'action'     => $action,
+			'reason'     => $reason,
+			'type'       => 'Plugin',
+		);
 	}
 }

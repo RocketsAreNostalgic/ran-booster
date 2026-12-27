@@ -33,7 +33,6 @@ function boot() {
 		querySelector: () => (notices.length > 0 ? {} : null),
 	});
 	const document = {
-		readyState: 'complete',
 		body: node(),
 		querySelectorAll: (sel) =>
 			sel === '[data-ran-booster-feedback]'
@@ -58,7 +57,6 @@ function boot() {
 		clearTimeout() {},
 		wp: {
 			domReady: (cb) => cb(),
-			i18n: { __: (text) => text },
 			element: {
 				createElement: (component, props) => ({ component, props }),
 				flushSync: (cb) => cb(),
@@ -90,87 +88,71 @@ function boot() {
 		get notices() {
 			return notices;
 		},
-		staticContainer(items) {
+		staticItem(spec) {
+			const text = { textContent: spec.text };
+			const link = spec.link
+				? { textContent: spec.link.text, ...resolve(spec.link.href) }
+				: null;
+			let active = {
+				childNodes: link ? [text, link] : [text],
+				hasAttribute: () => false,
+				getAttribute: (name) =>
+					({
+						'data-feedback-key': spec.key,
+						'data-intent': spec.intent,
+					})[name] ?? null,
+				querySelector: (sel) =>
+					sel === 'a.ran-booster-feedback__activity' ? link : null,
+				remove() {
+					active = null;
+				},
+			};
 			const container = {
 				removed: false,
-				items: [],
-				querySelectorAll: () => [...container.items],
-				querySelector: () => container.items[0] ?? null,
+				querySelectorAll: () => (active ? [active] : []),
+				querySelector: () => active,
 				remove() {
 					container.removed = true;
 				},
 			};
-			for (const spec of items) {
-				const text = { textContent: spec.text };
-				const link = spec.link
-					? {
-							textContent: spec.link.text,
-							...resolve(spec.link.href),
-						}
-					: null;
-				const item = {
-					childNodes: link ? [text, link] : [text],
-					hasAttribute: () => false,
-					getAttribute: (name) =>
-						({
-							'data-feedback-key': spec.key,
-							'data-intent': spec.intent,
-						})[name] ?? null,
-					querySelector: (sel) =>
-						sel === 'a.ran-booster-feedback__activity'
-							? link
-							: null,
-					remove() {
-						container.items = container.items.filter(
-							(candidate) => candidate !== item
-						);
-					},
-				};
-				container.items.push(item);
-			}
 			containers.push(container);
 			return container;
 		},
 	};
 }
 
+function consumeItem(spec, search = '') {
+	const env = boot();
+	if (search) {
+		env.window.location.search = search;
+	}
+	env.staticItem({ key: 'k', intent: 'success', ...spec });
+	env.feedback.consume();
+	return env.notices[0];
+}
+
 test('Activity actions accept same-origin http/https links and drop cross-origin, script, or non-HTTP URLs', () => {
-	const rejected = [
+	for (const href of [
 		'https://evil.test/x',
 		'javascript:alert(1)',
 		'http://[bad',
 		'blob:https://example.test/abc',
 		'ftp://example.test/x',
-	];
-	for (const href of rejected) {
-		const env = boot();
-		env.staticContainer([
-			{
-				key: 'k',
-				intent: 'success',
-				text: 'Done.',
-				link: { text: 'Open', href },
-			},
-		]);
-		env.feedback.consume();
-		assert.deepEqual(env.notices[0].actions, [], href);
+	]) {
+		const notice = consumeItem({
+			text: 'Done.',
+			link: { text: 'Open', href },
+		});
+		assert.deepEqual(notice.actions, [], href);
 	}
 
-	const allowed = boot();
 	const activityHref =
 		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=activity';
-	allowed.staticContainer([
-		{
-			key: 'k',
-			intent: 'success',
-			text: 'Done.',
-			link: { text: 'Open', href: activityHref },
-		},
-	]);
-	allowed.feedback.consume();
-	assert.deepEqual(allowed.notices[0].actions, [
-		{ label: 'Open', url: activityHref },
-	]);
+	const allowed = consumeItem({
+		text: 'Done.',
+		link: { text: 'Open', href: activityHref },
+	});
+	assert.deepEqual(allowed.actions, [{ label: 'Open', url: activityHref }]);
 });
 
 test('the message is only the fixed item text, not the URL, storage or any other source', () => {
@@ -183,11 +165,8 @@ test('the message is only the fixed item text, not the URL, storage or any other
 		),
 		/location\.(search|hash)|URLSearchParams|document\.cookie|localStorage|sessionStorage|innerHTML|insertAdjacentHTML|fetch\(|XMLHttpRequest/
 	);
-	const env = boot();
-	env.window.location.search = '?message=Injected';
-	env.staticContainer([{ key: 'k', intent: 'success', text: 'Fixed copy.' }]);
-	env.feedback.consume();
-	assert.equal(env.notices[0].content, 'Fixed copy.');
+	const notice = consumeItem({ text: 'Fixed copy.' }, '?message=Injected');
+	assert.equal(notice.content, 'Fixed copy.');
 });
 
 test('the public entry cannot be replaced or changed', () => {

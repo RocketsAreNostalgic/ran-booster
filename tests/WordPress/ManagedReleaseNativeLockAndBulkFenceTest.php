@@ -88,21 +88,18 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		// WordPress may still restore a failed update, so its lock is released at shutdown.
 		$registrar->complete_native_mutation( $upgrader, $extra );
 		self::assertSame( array(), $lock->releases );
-		$invalidated = new \ArrayObject();
-		[ $facade ]  = $this->switch_facade(
-			static fn (): string => 'failed',
-			invalidate_native: static function ( string $type, string $identifier = '' ) use ( $invalidated ): void {
-				$invalidated->append( "{$type} {$identifier}" );
-			}
-		);
+		$this->seed_update_transient( 'plugin', 'example/example.php' );
+		[ $facade ] = $this->switch_facade( static fn (): string => 'failed' );
 		self::assertFalse( $facade->enable( 'plugin', 'example/example.php', 1, 'stable' )->successful() );
 		// An outcome still held at shutdown, whose listener throws.
 		$seen = new \ArrayObject();
 		( new \ReflectionProperty( \RAN\Activity\ActivityStore::class, 'held' ) )->setValue(
 			null,
 			array(
-				static function () use ( $seen, $lock, $invalidated ): never {
-					$seen->exchangeArray( array( $lock->releases, $invalidated->getArrayCopy() ) );
+				static function () use ( $seen, $lock ): never {
+					$transient = $GLOBALS['ran_booster_recheck_transients']['update_plugins'] ?? null;
+					$evicted   = is_object( $transient ) && ! array_key_exists( 'example/example.php', $transient->response ?? array() ) && ! property_exists( $transient, 'last_checked' );
+					$seen->exchangeArray( array( $lock->releases, $evicted ) );
 					throw new \DomainException( 'Listener failure.' );
 				},
 			)
@@ -132,7 +129,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		} catch ( \DomainException $exception ) {
 			self::assertSame( 'Listener failure.', $exception->getMessage() );
 		}
-		self::assertSame( array( array( '1700000002' ), array( 'plugin example/example.php' ) ), $seen->getArrayCopy() );
+		self::assertSame( array( array( '1700000002' ), true ), $seen->getArrayCopy() );
 	}
 
 	public function test_native_begin_refuses_a_second_owner_and_keeps_the_first(): void {

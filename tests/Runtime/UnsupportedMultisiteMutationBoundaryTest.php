@@ -169,7 +169,8 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 	}
 
 	public function test_release_tracking_mutations_reject_before_authorization_or_storage(): void {
-		$facade = $this->release_tracking_facade();
+		$GLOBALS['ran_booster_test_capability_checks'] = array();
+		$facade                                        = $this->release_tracking_facade();
 		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' ) );
 		$results = array(
 			$facade->enable( 'plugin', 'example/example.php', 1, 'stable' ),
@@ -183,6 +184,7 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 			self::assertSame( UnsupportedRuntimeException::ERROR_CODE, $result->code() );
 			self::assertSame( 'Release tracking is unavailable on WordPress Multisite.', $result->message() );
 		}
+		self::assertSame( array(), $GLOBALS['ran_booster_test_capability_checks'], 'Capabilities must not be checked on unsupported Multisite.' );
 	}
 
 	public function test_release_tracking_status_reads_are_unavailable_before_storage(): void {
@@ -303,8 +305,7 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 			$this->release_store,
 			new ManagedReleaseTargetRegistrar( $this->plugins, $this->themes, $this->release_store, $this->lock, $this->providers ),
 			$this->lock,
-			$this->providers,
-			static fn (): never => throw new \RuntimeException( 'Capabilities must not be checked.' )
+			$this->providers
 		);
 	}
 

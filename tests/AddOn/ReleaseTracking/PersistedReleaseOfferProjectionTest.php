@@ -173,9 +173,26 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		bool $configured = true,
 		PackageSource $source = PackageSource::RELEASE_ASSET
 	): ReleaseTrackingStatus {
+		require_once dirname( __DIR__, 2 ) . '/WordPress/ManagedReleaseRuntimeWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$identifier = 'plugin' === $type ? self::PLUGIN : self::THEME;
-		$package    = $this->package( $identifier, $policy, $subdirectory, $source );
-		$plugins    = $this->createStub( PluginRepository::class );
+		$root       = 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root( $identifier );
+		$path       = 'plugin' === $type
+			? rtrim( $root, '/\\' ) . '/' . $identifier
+			: rtrim( $root, '/\\' ) . '/' . $identifier . '/style.css';
+		if ( $eligible ) {
+			if ( ! is_dir( dirname( $path ) ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp package header directory.
+				mkdir( dirname( $path ), 0700, true );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated temp header fixture.
+			file_put_contents( $path, "<?php\n/*\nUpdate URI: https://github.com/owner/example\n*/\n" );
+		} elseif ( is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated temp header fixture to test ineligible path.
+			unlink( $path );
+		}
+		$package = $this->package( $identifier, $policy, $subdirectory, $source );
+		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$themes = $this->createStub( ThemeRepository::class );
 		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
@@ -206,9 +223,6 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 			$registrar,
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			$reads,
-			static fn (): bool => $eligible,
 			source_guard: $guard
 		);
 

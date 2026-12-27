@@ -281,15 +281,14 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$providers
 		);
 		$scope  = $facade->nonce_action( 'inspect_candidate', 'plugin', 'example/example.php', 1, 'stable' );
 
@@ -371,9 +370,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$store,
 			$this->registrar( $branch_plugins, $themes, $store, $lock, $providers ),
 			$lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$providers
 		);
 		$rejection->throwable = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) );
 		$branch_preflight     = $branch_facade->preflight( 'plugin', 'example/example.php', 2, 'stable' );
@@ -513,6 +510,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
@@ -520,8 +518,6 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn (): string => 'public-profile'
 		);
 
@@ -1107,8 +1103,6 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			release_bridge: $bridge
 		);
 		$operations = new \RAN\Admin\ReleaseManagement\ManagedReleaseBrowserOperations( $facade );

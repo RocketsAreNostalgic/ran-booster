@@ -677,19 +677,10 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 		[$registrar, $activity, $connection, $package] = $this->recording_world();
 		$plugins                                       = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
-			static function (): void {},
-			null,
-			static fn (): bool => true,
-			check_without_offer: function () use ( $registrar ): array {
+		$store = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$this->stub_filter(
+			'ran_wp_release_updater_check_releases_v1',
+			function () use ( $registrar ): array {
 				$this->emit_check( $registrar, 'skipped', 'policy_disabled' );
 
 				return array(
@@ -698,6 +689,14 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 					'offered' => false,
 				);
 			}
+		);
+		$facade = $this->facade(
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$store,
+			$registrar,
+			new RuntimeUpdaterLock(),
+			$this->release_metadata_registry()
 		);
 		$this->emit_check( $registrar, 'skipped', 'policy_disabled' );
 		self::assertCount( 1, $connection->rows );

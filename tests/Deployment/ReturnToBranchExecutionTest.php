@@ -223,8 +223,17 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				$lock_held_during_exec = null !== $lock->current_token();
 			}
 		);
-		$invalidated                = array();
-		$lock_held_when_announced   = array();
+		require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.php';
+		$transient_name                               = 'plugin' === $type ? 'update_plugins' : 'update_themes';
+		$GLOBALS['ran_booster_recheck_transients']    = array(
+			$transient_name => (object) array(
+				'last_checked' => 1700000000,
+				'response'     => array( $identifier => (object) array( 'new_version' => '9.9.9' ) ),
+			),
+		);
+		$GLOBALS['ran_booster_recheck_write_failure'] = true;
+		$GLOBALS['ran_booster_recheck_deleted']       = array();
+		$lock_held_when_announced                     = array();
 		Recorder::listen(
 			static function () use ( $lock, &$lock_held_when_announced ): void {
 				$lock_held_when_announced[] = null !== $lock->current_token();
@@ -236,14 +245,18 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			store: $store,
 			executor: $executor,
 			public_profiles: static fn ( string $code ): ?string => 'gh' === $code ? 'pub-profile-1' : null,
-			lock: $lock,
-			invalidate_native: static function ( string $t, string $id = '' ) use ( &$invalidated ): void {
-				$invalidated[] = array( $t, $id );
-				throw new RuntimeException( 'native cache cleanup failed' );
-			}
+			lock: $lock
 		);
 
-		$result = $facade->return_to_branch( $type, $identifier, 1, $this->confirmation( 'develop' ) );
+		try {
+			$result = $facade->return_to_branch( $type, $identifier, 1, $this->confirmation( 'develop' ) );
+		} finally {
+			unset(
+				$GLOBALS['ran_booster_recheck_transients'],
+				$GLOBALS['ran_booster_recheck_write_failure'],
+				$GLOBALS['ran_booster_recheck_deleted']
+			);
+		}
 
 		self::assertTrue( $result->successful(), $type . ': ' . $result->code() );
 		self::assertSame( 'branch_restored', $result->code() );
@@ -253,7 +266,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		self::assertCount( 1, $store->transitions );
 		self::assertSame( PackageSource::BRANCH, $store->transitions[0]['new_source'] );
 		self::assertSame( 'develop', $store->transitions[0]['branch'] );
-		self::assertSame( array( array( $type, $identifier ) ), $invalidated );
 		self::assertSame( array(), $this->database->rows, 'Return to Branch must create NO DeploymentAttempt row (PU-003).' );
 		self::assertSame( array(), $this->remaining_temp_files() );
 		self::assertSame( array( false ), $lock_held_when_announced, $type . ': announced once, after the lock is released.' );
@@ -393,7 +405,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			);
 			$this->stage_archive_download( $this->package_zip( $type, '1.3.0' ) );
 
-			$result = $this->build_facade( package: $this->package( $type ), use_default_invalidate: true )
+			$result = $this->build_facade( package: $this->package( $type ) )
 				->return_to_branch( $type, $identifier, 1, $this->confirmation() );
 
 			self::assertTrue( $result->successful(), $type . ': ' . $result->code() );
@@ -792,9 +804,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		?RuntimeReleaseStore $store = null,
 		?WordPressCorePackageExecutor $executor = null,
 		?callable $public_profiles = null,
-		?WordPressUpdaterLock $lock = null,
-		?callable $invalidate_native = null,
-		bool $use_default_invalidate = false
+		?WordPressUpdaterLock $lock = null
 	): NativeReleaseTrackingFacade {
 		$package                    ??= $this->package();
 		$provider                   ??= $this->archive_provider();
@@ -833,8 +843,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			$registrar,
 			$lock,
 			$registry,
-			static fn (): bool => true,
-			invalidate_native: $use_default_invalidate ? null : ( $invalidate_native ?? static function (): void {} ),
 			public_lookup_profile: $public_profiles,
 			source_guard: $this->source_guard,
 			branch_executor: $executor,

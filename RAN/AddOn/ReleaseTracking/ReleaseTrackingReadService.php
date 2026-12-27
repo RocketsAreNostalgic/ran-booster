@@ -99,9 +99,6 @@ final readonly class ReleaseTrackingReadService {
 		'anonymous_rate_limit_provider' => null,
 	);
 
-	/** @var (\Closure(): bool)|null */
-	private ?\Closure $metadata_eligible;
-
 	/** @var (\Closure(string): ?string)|null */
 	private ?\Closure $public_lookup_profile;
 
@@ -111,7 +108,8 @@ final readonly class ReleaseTrackingReadService {
 	private ?ManagedReleaseSourceBridge $release_bridge;
 
 	/**
-	 * @param (callable(): bool)|null                                                                          $metadata_eligible
+	 * Initialise the read-only release-tracking projector with Core repositories and optional lookup hooks.
+	 *
 	 * @param (callable(string): ?string)|null                                                                 $public_lookup_profile
 	 * @param (callable(array<string, mixed>, ?array{profile_id: string}): (array<string, mixed>|string))|null $resolve_branch
 	 */
@@ -124,13 +122,10 @@ final readonly class ReleaseTrackingReadService {
 		private ProviderRegistry $providers,
 		private RepositorySourceGuard $source_guard,
 		private string $maintenance_path,
-		?callable $metadata_eligible = null,
-		private bool $check_cooldown = true,
 		?callable $public_lookup_profile = null,
 		?callable $resolve_branch = null,
 		?ManagedReleaseSourceBridge $release_bridge = null
 	) {
-		$this->metadata_eligible     = null === $metadata_eligible ? null : \Closure::fromCallable( $metadata_eligible );
 		$this->public_lookup_profile = null === $public_lookup_profile ? null : \Closure::fromCallable( $public_lookup_profile );
 		$this->resolve_branch        = null === $resolve_branch ? null : \Closure::fromCallable( $resolve_branch );
 		$this->release_bridge        = $release_bridge ?? $registrar->release_bridge();
@@ -343,14 +338,11 @@ final readonly class ReleaseTrackingReadService {
 			$package_root = $parts[0];
 		}
 
-		if ( null !== $this->metadata_eligible && ( $this->metadata_eligible )() ) {
-			return $this->eligible_or_self_managed_target( $type, $identifier, $package, $expected, $package_root );
-		}
 		$update_uri = $this->update_uri( $type, $identifier );
 		if ( '' === $update_uri ) {
 			return new ReleaseTrackingEligibility( ReleaseTrackingEligibility::MISSING_UPDATE_URI, $expected, $package_root );
 		}
-		if ( ! hash_equals( $expected, $update_uri ) || ( null !== $this->metadata_eligible && ! ( $this->metadata_eligible )() ) ) {
+		if ( ! hash_equals( $expected, $update_uri ) ) {
 			return new ReleaseTrackingEligibility( ReleaseTrackingEligibility::MISMATCHED_UPDATE_URI, $expected, $package_root );
 		}
 
@@ -585,7 +577,7 @@ final readonly class ReleaseTrackingReadService {
 		);
 
 		$cooldown_key = self::switch_check_cooldown_key( $type, $identifier, $channel );
-		if ( $this->check_cooldown && ! $bypass_check_cooldown && function_exists( 'get_transient' ) && false !== get_transient( $cooldown_key ) ) {
+		if ( ! $bypass_check_cooldown && function_exists( 'get_transient' ) && false !== get_transient( $cooldown_key ) ) {
 			return array(
 				array_merge(
 					$base,
@@ -600,7 +592,7 @@ final readonly class ReleaseTrackingReadService {
 		}
 
 		$record_cooldown = function () use ( $cooldown_key ): void {
-			if ( $this->check_cooldown && function_exists( 'set_transient' ) ) {
+			if ( function_exists( 'set_transient' ) ) {
 				set_transient( $cooldown_key, 1, defined( 'MINUTE_IN_SECONDS' ) ? MINUTE_IN_SECONDS : 60 );
 			}
 		};

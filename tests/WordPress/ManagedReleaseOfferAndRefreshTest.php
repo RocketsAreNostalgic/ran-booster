@@ -541,20 +541,21 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		$answer        = new \stdClass();
 		$answer->value = self::scoped_report();
 		$lock          = new RuntimeUpdaterLock();
-		$facade        = $this->facade(
+		$this->stub_filter(
+			'ran_wp_release_updater_refresh_target_v1',
+			static function ( mixed $value, string $type, string $identifier ) use ( &$refreshes, $answer ): mixed {
+				unset( $value );
+				$refreshes[] = array( $type, $identifier );
+				return $answer->value;
+			}
+		);
+		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			$lock,
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
-			static function ( string $type, string $identifier ) use ( &$refreshes, $answer ): mixed {
-				$refreshes[] = array( $type, $identifier );
-				return $answer->value;
-			},
-			null,
-			static fn (): bool => true
+			$this->release_metadata_registry()
 		);
 
 		$status = $facade->status( 'theme', 'example-theme' );
@@ -658,15 +659,9 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		[$registrar] = $this->native_plugin_registrar( $package );
 		$plugins     = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
+		$store = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$this->stub_filter(
+			'ran_wp_release_updater_refresh_target_v1',
 			static function () use ( $registrar, $status, $reason, $rate_limited ): array {
 				$check_id = str_repeat( 'c', 32 );
 				$registrar->activity_check_started(
@@ -702,9 +697,15 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				);
 
 				return self::scoped_report( $status, $reason );
-			},
-			null,
-			static fn (): bool => true
+			}
+		);
+		$facade = $this->facade(
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$store,
+			$registrar,
+			new RuntimeUpdaterLock(),
+			$this->release_metadata_registry()
 		);
 
 		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
@@ -723,14 +724,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		$updater           = new \stdClass();
 		$updater->observed = array( 'skipped', 'policy_disabled' );
 		$updater->report   = self::scoped_report( 'skipped', 'policy_disabled' );
-		$facade            = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
+		$this->stub_filter(
+			'ran_wp_release_updater_refresh_target_v1',
 			static function () use ( $registrar, $updater ): array {
 				if ( null === $updater->observed ) {
 					return $updater->report;
@@ -765,9 +760,15 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				);
 
 				return $updater->report;
-			},
-			null,
-			static fn (): bool => true
+			}
+		);
+		$facade = $this->facade(
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$store,
+			$registrar,
+			new RuntimeUpdaterLock(),
+			$this->release_metadata_registry()
 		);
 
 		self::assertSame( 'refresh_skipped_disabled', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
@@ -851,11 +852,10 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		[$registrar, , $target]                      = $this->native_plugin_registrar( $package, activity: $activity );
 		$plugins                                     = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store       = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$asked       = 0;
-		$native      = 0;
-		$invalidated = 0;
-		$identity    = array(
+		$store    = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$asked    = 0;
+		$native   = 0;
+		$identity = array(
 			'network_id'          => 1,
 			'blog_id'             => 1,
 			'target_type'         => 'plugin',
@@ -865,14 +865,9 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			'channel'             => 'stable',
 			'binding_hash'        => str_repeat( 'b', 64 ),
 		);
-		$facade      = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
+		$this->seed_update_transient( 'plugin', self::NATIVE_PLUGIN );
+		$this->stub_filter(
+			'ran_wp_release_updater_refresh_target_v1',
 			static function () use ( &$native, $registrar, $identity ): array {
 				++$native;
 				// The scoped refresh emits its own observation, as a native check does.
@@ -892,12 +887,11 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 					)
 				);
 				return self::scoped_report( 'succeeded', 'no_newer_candidate' );
-			},
-			null,
-			static function () use ( &$invalidated ): void {
-				++$invalidated;
-			},
-			check_without_offer: static function () use ( &$asked, $registrar, $report, $identity, $rate_limited ): ?array {
+			}
+		);
+		$this->stub_filter(
+			'ran_wp_release_updater_check_releases_v1',
+			static function () use ( &$asked, $registrar, $report, $identity, $rate_limited ): ?array {
 				++$asked;
 				// The updater emits the same observation actions as a native check.
 				if ( null !== $report && ! isset( $report['unobserved'] ) && ! in_array( $report['reason'], array( 'policy_forced_off', 'runtime_busy', 'Bad Reason', 'something_new' ), true ) ) {
@@ -925,6 +919,14 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				return $report;
 			}
 		);
+		$facade = $this->facade(
+			$plugins,
+			$this->createStub( ThemeRepository::class ),
+			$store,
+			$registrar,
+			new RuntimeUpdaterLock(),
+			$this->release_metadata_registry()
+		);
 
 		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 
@@ -936,7 +938,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		// Check releases never refreshes the whole target, whose refresh clears WordPress's cached
 		// update check, nor uses the facade's own cache invalidation on any path.
 		self::assertSame( 0, $target->refreshes() );
-		self::assertSame( 0, $invalidated );
+		$this->assert_recheck_not_requested( 'plugin', self::NATIVE_PLUGIN );
 		if ( 'release_refreshed' === $code ) {
 			// Nothing answered, or updates are on: the scoped refresh, never an up-to-date claim.
 			self::assertTrue( $result->successful() );
@@ -986,8 +988,9 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		[$registrar]                            = $this->native_plugin_registrar( $package );
 		$plugins                                = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, self::observed_refresh( $registrar ), null, static fn (): bool => true );
+		$store = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$this->stub_filter( 'ran_wp_release_updater_refresh_target_v1', static fn (): array => ( self::observed_refresh( $registrar ) )() );
+		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
 		$state  = &$GLOBALS['ran_booster_read_only_check'];
 
 		// An updater that does not answer, or answers with something that is not a report, is not
@@ -1116,7 +1119,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		$plugins                                = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, metadata_eligible: static fn (): bool => true );
+		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
 
 		self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 		self::assertSame( array( array( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', self::NATIVE_PLUGIN ) ), $GLOBALS['ran_booster_read_only_check']['calls'] );
@@ -1132,9 +1135,10 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		[$registrar] = $this->native_plugin_registrar( $package );
 		$plugins     = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store   = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$answer  = new \stdClass();
-		$facade  = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry(), static fn (): bool => true, static fn (): mixed => $answer->value, null, static fn (): bool => true );
+		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$answer = new \stdClass();
+		$this->stub_filter( 'ran_wp_release_updater_refresh_target_v1', static fn (): mixed => $answer->value );
+		$facade  = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
 		$reports = array(
 			'empty reason'        => array_replace( self::scoped_report( 'failed' ), array( 'reason' => '' ) ),
 			'empty success'       => array_replace( self::scoped_report(), array( 'reason' => '' ) ),
@@ -1174,21 +1178,18 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		[$registrar] = $this->native_plugin_registrar( $package );
 		$plugins     = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$store = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		// The scoped refresh claims the same success but emits no observation of its own.
+		$this->stub_filter( 'ran_wp_release_updater_refresh_target_v1', static fn (): array => self::scoped_report( 'succeeded', 'no_newer_candidate' ) );
+		// The read-only check is observed, but its answer claims an offer, so it is refused.
+		$this->stub_filter( 'ran_wp_release_updater_check_releases_v1', static fn (): array => array_replace( ( self::observed_refresh( $registrar ) )(), array( 'offered' => true ) ) );
 		$facade = $this->facade(
 			$plugins,
 			$this->createStub( ThemeRepository::class ),
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
-			// The scoped refresh claims the same success but emits no observation of its own.
-			static fn (): array => self::scoped_report( 'succeeded', 'no_newer_candidate' ),
-			null,
-			static fn (): bool => true,
-			// The read-only check is observed, but its answer claims an offer, so it is refused.
-			check_without_offer: static fn (): array => array_replace( ( self::observed_refresh( $registrar ) )(), array( 'offered' => true ) )
+			$this->release_metadata_registry()
 		);
 
 		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );

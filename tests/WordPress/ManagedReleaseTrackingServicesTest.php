@@ -62,9 +62,7 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$providers,
 			new RepositorySourceGuard(),
-			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
-			static fn (): bool => true,
-			false
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance'
 		);
 
 		// First lookup fails with an anonymous rate limit; second lookup succeeds with an empty list.
@@ -118,9 +116,7 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$store,
 			$registrar,
 			$lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$providers
 		);
 		$nonce     = $facade->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 4, 'stable' );
 
@@ -153,11 +149,10 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$providers,
 			new RepositorySourceGuard(),
-			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
-			static fn (): bool => true,
-			false
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance'
 		);
 
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$subdir_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, subdirectory: 'packages/example' );
 		self::assertSame(
 			ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED,
@@ -195,13 +190,11 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$providers,
 			new RepositorySourceGuard(),
-			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
-			static fn (): bool => true,
-			false
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance'
 		);
 
-		$invalidated = array();
-		$mutations   = new ReleaseTrackingMutationService(
+		$this->seed_update_transient( 'plugin', 'example/example.php' );
+		$mutations = new ReleaseTrackingMutationService(
 			$plugins,
 			$themes,
 			$store,
@@ -210,20 +203,13 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$providers,
 			new WordPressCorePackageExecutor(),
 			$reader,
-			static fn (): mixed => null,
-			static function ( string $type, string $identifier ) use ( &$invalidated ): void {
-				$invalidated[] = array( $type, $identifier );
-			},
-			null,
-			false,
-			static fn (): string => 'unsupported',
 			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance'
 		);
 
 		$noop = $mutations->change_channel( 'plugin', 'example/example.php', 3, 'stable', $package, 42 );
 		self::assertTrue( $noop->successful() );
 		self::assertSame( 'release_channel_current', $noop->code() );
-		self::assertSame( array(), $invalidated );
+		$this->assert_recheck_not_requested( 'plugin', 'example/example.php' );
 
 		$changed = $mutations->change_channel( 'plugin', 'example/example.php', 3, 'prerelease', $package, 42 );
 		self::assertTrue( $changed->successful() );
@@ -231,7 +217,7 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 		self::assertCount( 1, $store->channel_changes );
 		self::assertSame( 'prerelease', $store->channel_changes[0]['channel'] );
 		self::assertSame( 42, $store->channel_changes[0]['user_id'] );
-		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
+		$this->assert_recheck_requested( 'plugin', 'example/example.php' );
 	}
 
 	public function test_facade_set_deployment_policy_manual_enforces_can_manage_defense_in_depth(): void {
@@ -239,18 +225,19 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 		$denied_plugins = $this->createMock( PluginRepository::class );
 		$denied_plugins->method( 'booster_plugin_from_file' )->willReturn( $denied_package );
 		$denied_plugins->expects( self::never() )->method( 'set_plugin_deployment_policies' );
-		$themes        = $this->createStub( ThemeRepository::class );
-		$store         = new RuntimeReleaseStore(
+		$themes      = $this->createStub( ThemeRepository::class );
+		$store       = new RuntimeReleaseStore(
 			array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
 		);
-		$denied_lock   = new RuntimeUpdaterLock();
-		$providers     = $this->release_metadata_registry(
+		$denied_lock = new RuntimeUpdaterLock();
+		$providers   = $this->release_metadata_registry(
 			target_factory: static function ( mixed ...$options ): object {
 				unset( $options );
 
 				return new RuntimeUpdaterFacade();
 			}
 		);
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$denied_reg    = $this->registrar( $denied_plugins, $themes, $store, $denied_lock, $providers );
 		$denied_facade = $this->facade(
 			$denied_plugins,
@@ -258,18 +245,20 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$store,
 			$denied_reg,
 			$denied_lock,
-			$providers,
-			static fn (): bool => false,
-			metadata_eligible: static fn (): bool => true,
-			invalidate_native: static function (): void {}
+			$providers
 		);
 
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		self::assertSame( 'failed', $denied_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
 		self::assertSame( 0, $denied_lock->acquires );
 
-		// Identical setup with $can_manage => true transitions the policy to Manual and acquires the lock once.
-		$allowed_package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source: PackageSource::RELEASE_ASSET, source_revision: 3 );
-		$allowed_plugins = $this->createMock( PluginRepository::class );
+		// Identical setup with administrator capabilities transitions the policy to Manual and acquires the lock once.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+		$allowed_package                          = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source: PackageSource::RELEASE_ASSET, source_revision: 3 );
+		$allowed_plugins                          = $this->createMock( PluginRepository::class );
 		$allowed_plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
 			static function () use ( &$allowed_package ): Package {
 				return $allowed_package;
@@ -295,10 +284,7 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$store,
 			$allowed_reg,
 			$allowed_lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
-			invalidate_native: static function (): void {}
+			$providers
 		);
 
 		self::assertSame( 'changed', $allowed_facade->set_deployment_policy_manual( 'plugin', 'example/example.php', 3, 'stable' ) );
@@ -324,9 +310,7 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$lock,
 			$providers,
 			new RepositorySourceGuard(),
-			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance',
-			static fn (): bool => true,
-			false
+			sys_get_temp_dir() . '/ran-booster-nonexistent.maintenance'
 		);
 
 		$mutations = new ReleaseTrackingMutationService(

@@ -285,8 +285,10 @@ final class FeedbackFlashTest extends TestCase {
 				),
 				'scalar record' => 'release_check_current',
 			) as $label => $tampered ) {
+				$warnings = 0;
 				$GLOBALS['ran_booster_feedback_test']['meta'][1][ self::KEY ] = $tampered;
 				self::assertSame( '', $this->render(), $label );
+				self::assertSame( 0, $warnings, $label );
 				if ( 'null codes' === $label ) {
 					self::assertSame( array(), $this->meta()[1], $label );
 				}
@@ -294,8 +296,6 @@ final class FeedbackFlashTest extends TestCase {
 		} finally {
 			restore_error_handler();
 		}
-
-		self::assertSame( 0, $warnings );
 	}
 
 	public function test_flash_is_isolated_by_user_capability_site_and_login_state(): void {

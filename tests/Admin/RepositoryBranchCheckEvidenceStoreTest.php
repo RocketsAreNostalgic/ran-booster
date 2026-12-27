@@ -352,7 +352,9 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 
 		$capped = new InMemoryRepositoryBranchCheckEvidenceStore();
 		for ( $index = 0; $index < 201; ++$index ) {
-			self::record_check( $capped, self::package( identifier: 'example/' . $index . '.php' ), 'verified' );
+			$identifier = 'example/' . $index . '.php';
+			$capped->begin_check( 'plugin', self::package( identifier: $identifier ), 'profile-a' );
+			$capped->record( 'plugin', self::package( identifier: $identifier ), 'profile-a', 'verified' );
 		}
 		self::assertCount( 200, $capped->records['records'] );
 		self::assertNull( $capped->find( 'plugin', self::package( identifier: 'example/0.php' ), 'profile-a' ) );
@@ -441,7 +443,7 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 
 		$store->records = array(
 			'records' => array(
-				hash( 'sha256', "plugin\\0example/example.php" ) => array(
+				hash( 'sha256', "plugin\\0example/example.php\\0gh:42:11111111-1111-4111-8111-111111111111" ) => array(
 					'outcome'    => 'verified',
 					'checked_at' => '2026-08-22T00:00:00Z',
 					'target'     => array(),

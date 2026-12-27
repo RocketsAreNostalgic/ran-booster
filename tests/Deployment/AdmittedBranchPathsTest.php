@@ -12,7 +12,7 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunTestsInSeparateProcesses};
+use PHPUnit\Framework\Attributes\{After, Before, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
 use RAN\{ManagedRepository, PackageSource, Plugin, Theme};
 use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttemptRepository, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, PackageMutationGuard, ReleaseArtifactCleanupFailure, ReleaseArtifactCustodian};
@@ -21,41 +21,38 @@ use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeReposit
 use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase, TestReleaseArtifactCustody};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, BranchTarget};
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 
 /** Theme roots, exact managed identity and archive temp paths (#1188). */
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
 final class AdmittedBranchPathsTest extends TestCase {
 	use AssertsExceptions;
 
 	private string $base;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up_admitted_branch_paths_fixture(): void {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
 		$this->base = sys_get_temp_dir() . '/ran-booster-admitted-paths-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable default and secondary theme roots.
-		mkdir( $this->base . '/secondary/registered', 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable default and secondary theme roots.
-		mkdir( $this->base . '/themes', 0700 );
+		$this->make_dir( $this->base . '/secondary/registered', true );
+		$this->make_dir( $this->base . '/themes' );
 		$GLOBALS['ran_booster_paths_theme_roots'] = array(
 			''           => $this->base . '/themes',
 			'registered' => $this->base . '/secondary',
 		);
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down_admitted_branch_paths_fixture(): void {
 		foreach ( array( '/secondary/registered', '/secondary', '/themes', '' ) as $directory ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable test-owned directories.
-			rmdir( $this->base . $directory );
+			$this->remove_dir( $this->base . $directory );
 		}
 	}
 
-	public function test_theme_destination_and_collision_use_the_theme_own_registered_root(): void {
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_theme_roots_shared_plugin_identity_and_local_readiness(): void {
+		// Theme destination and collision use the theme's own registered root.
 		$theme = Theme::from_wp_theme_object( new \WP_Theme( 'registered' ) );
 		$this->configure_managed_package( $theme, 'registered' );
 		$themes = $this->createStub( ThemeRepository::class );
@@ -68,13 +65,10 @@ final class AdmittedBranchPathsTest extends TestCase {
 		self::assertSame( $this->base . '/secondary/registered', $install_adapter->target_directory( $install_adapter->target() ) );
 		self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'registered' ), 'An install must not overwrite a theme in a secondary root.' );
 		self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'absent' ) );
-	}
 
-	public function test_theme_destination_collision_detects_mixed_case_folders_across_default_and_secondary_roots(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable mixed-case theme folders in default and secondary roots.
-		mkdir( $this->base . '/themes/Mixed-Default', 0700 );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable mixed-case theme folders in default and secondary roots.
-		mkdir( $this->base . '/secondary/Mixed-Secondary', 0700 );
+		// Theme destination collision detects mixed-case folders across default and secondary roots.
+		$this->make_dir( $this->base . '/themes/Mixed-Default' );
+		$this->make_dir( $this->base . '/secondary/Mixed-Secondary' );
 		$GLOBALS['ran_booster_paths_theme_roots']['Mixed-Secondary'] = $this->base . '/secondary';
 		// Irreducible private-method boundary: on case-insensitive filesystems, file_exists() short-circuits root_has_destination_entry() before this scandir() check runs.
 		$scan = new \ReflectionMethod( PackageMutationGuard::class, 'directory_has_colliding_entry' );
@@ -95,15 +89,12 @@ final class AdmittedBranchPathsTest extends TestCase {
 			self::assertTrue( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary' ) );
 			self::assertFalse( PackageMutationGuard::install_destination_exists( 'theme', 'mixed-secondary-child' ) );
 		} finally {
-			unset( $GLOBALS['ran_booster_paths_theme_roots_map'], $GLOBALS['wp_theme_directories'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable mixed-case theme folders.
-			rmdir( $this->base . '/themes/Mixed-Default' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable mixed-case theme folders.
-			rmdir( $this->base . '/secondary/Mixed-Secondary' );
+			unset( $GLOBALS['ran_booster_paths_theme_roots_map'], $GLOBALS['wp_theme_directories'], $GLOBALS['ran_booster_paths_theme_roots']['Mixed-Secondary'] );
+			$this->remove_dir( $this->base . '/themes/Mixed-Default' );
+			$this->remove_dir( $this->base . '/secondary/Mixed-Secondary' );
 		}
-	}
 
-	public function test_a_managed_plugin_in_a_shared_folder_is_resolved_by_its_exact_identifier(): void {
+		// A managed plugin in a shared folder is resolved by its exact identifier.
 		$plugins = new PathsPluginRepository();
 		foreach ( array( 'shared/one.php', 'shared/two.php' ) as $identifier ) {
 			$plugins->managed[ $identifier ] = $this->plugin( $identifier );
@@ -114,14 +105,42 @@ final class AdmittedBranchPathsTest extends TestCase {
 		self::assertSame( 'shared/two.php', $adapter->read_target( 'locked' )['identifier'] ?? null );
 		// The postcondition reads the exact admitted file, never the folder, where the sibling would be found first.
 		self::assertSame( 'shared/two.php', $adapter->read_target( 'installed' )['identifier'] ?? null );
+
+		// Local readiness accepts non-direct WP_Filesystem when initialized and rejects unavailable.
+		$wp_includes = ABSPATH . 'wp-admin/includes';
+		if ( ! is_dir( $wp_includes ) ) {
+			$this->make_dir( $wp_includes, true );
+		}
+		if ( ! file_exists( $wp_includes . '/file.php' ) ) {
+			$this->write_file( $wp_includes . '/file.php', "<?php\n" );
+		}
+		$target = new BranchTarget( 'theme', 'registered', 'install' );
+
+		$GLOBALS['ran_booster_admitted_temp_root']           = $this->base . '/themes';
+		$GLOBALS['ran_booster_admitted_filesystem_method']   = 'ssh2';
+		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = true;
+		AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true );
+		$this->addToAssertionCount( 1 );
+
+		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = false;
+
+		$failure = self::assert_throws(
+			BranchFailure::class,
+			static fn () => AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true ),
+			'Unavailable WP_Filesystem must fail readiness cleanly.'
+		);
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome );
 	}
 
-	public function test_release_custody_copies_under_the_word_press_temp_directory_without_a_doubled_separator(): void {
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_release_custody_temp_path_and_symlink_swap_rejection(): void {
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 1048576 );
+
+		// Release custody copies under the WordPress temp directory without a doubled separator.
 		$GLOBALS['ran_booster_admitted_temp_root'] = $this->base . '/themes/';
 		$source                                    = $this->base . '/secondary/registered/release.zip';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable provider custody bytes.
-		file_put_contents( $source, 'release bytes' );
+		$this->write_file( $source, 'release bytes' );
 
 		$prepared = ReleaseArtifactCustodian::claim( TestReleaseArtifactCustody::from_path( $source, str_repeat( 'a', 40 ), '1.0.0' ) );
 		try {
@@ -129,25 +148,19 @@ final class AdmittedBranchPathsTest extends TestCase {
 		} finally {
 			$prepared->cleanup();
 		}
-	}
 
-	public function test_release_custody_rejects_symlink_swapped_directory_before_opening_destination_copy(): void {
-		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 1048576 );
+		// Release custody rejects a symlink-swapped directory before opening the destination copy.
 		$temp_root                  = $this->base . '/themes';
 		$replacement                = $this->base . '/replacement';
 		$sentinel                   = $replacement . '/sentinel.txt';
-		$source                     = $this->base . '/secondary/registered/release.zip';
 		$swapped                    = null;
 		$destination_open_attempted = false;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable replacement target outside the Core custody directory.
-		mkdir( $replacement, 0700 );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Sentinel verifies the replacement target stays untouched.
-		file_put_contents( $sentinel, 'keep' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable provider custody bytes.
-		file_put_contents( $source, 'release bytes' );
+		$this->make_dir( $replacement );
+		$this->write_file( $sentinel, 'keep' );
+		$this->write_file( $source, 'release bytes' );
 
 		$GLOBALS['ran_booster_admitted_temp_root'] = $temp_root;
-		$GLOBALS['ran_booster_paths_before_fopen'] = static function ( string $filename, string $mode ) use ( $source, $temp_root, $replacement, &$swapped, &$destination_open_attempted ): void {
+		$GLOBALS['ran_booster_paths_before_fopen'] = function ( string $filename, string $mode ) use ( $source, $temp_root, $replacement, &$swapped, &$destination_open_attempted ): void {
 			if ( 'x+b' === $mode ) {
 				$destination_open_attempted = true;
 				return;
@@ -159,8 +172,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 			if ( ! is_array( $directories ) || 1 !== count( $directories ) ) {
 				return;
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Replace the freshly created custody directory with a symlink before Core opens archive.zip.
-			if ( rmdir( $directories[0] ) && symlink( $replacement, $directories[0] ) ) {
+			if ( $this->remove_dir( $directories[0] ) && symlink( $replacement, $directories[0] ) ) {
 				$swapped = $directories[0];
 			}
 		};
@@ -188,38 +200,24 @@ final class AdmittedBranchPathsTest extends TestCase {
 				}
 			}
 			if ( is_dir( $replacement ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable replacement directory.
-				rmdir( $replacement );
+				$this->remove_dir( $replacement );
 			}
 		}
 	}
 
-	public function test_local_readiness_accepts_non_direct_wp_filesystem_when_initialized_and_rejects_unavailable(): void {
-		$wp_includes = ABSPATH . 'wp-admin/includes';
-		if ( ! is_dir( $wp_includes ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Stub WordPress file.php include for readiness test.
-			mkdir( $wp_includes, 0700, true );
-		}
-		if ( ! file_exists( $wp_includes . '/file.php' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Stub WordPress file.php include for readiness test.
-			file_put_contents( $wp_includes . '/file.php', "<?php\n" );
-		}
-		$target = new BranchTarget( 'theme', 'registered', 'install' );
+	private function make_dir( string $path, bool $recursive = false ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable test-owned fixture directories.
+		mkdir( $path, 0700, $recursive );
+	}
 
-		$GLOBALS['ran_booster_admitted_temp_root']           = $this->base . '/themes';
-		$GLOBALS['ran_booster_admitted_filesystem_method']   = 'ssh2';
-		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = true;
-		AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true );
-		$this->addToAssertionCount( 1 );
+	private function remove_dir( string $path ): bool {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable test-owned fixture directories.
+		return rmdir( $path );
+	}
 
-		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = false;
-
-		$failure = self::assert_throws(
-			BranchFailure::class,
-			static fn () => AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true ),
-			'Unavailable WP_Filesystem must fail readiness cleanly.'
-		);
-		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome );
+	private function write_file( string $path, string $contents ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable test-owned fixture files.
+		file_put_contents( $path, $contents );
 	}
 
 	private function host_adapter(
@@ -293,17 +291,8 @@ final class AdmittedBranchPathsTest extends TestCase {
 		$plugin = Plugin::from_wp_array(
 			$identifier,
 			array(
-				'Name'        => 'Shared',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Shared',
-				'AuthorName'  => '',
+				'Name'    => 'Shared',
+				'Version' => '1.0.0',
 			)
 		);
 		$this->configure_managed_package( $plugin, 'shared' );
@@ -322,8 +311,8 @@ final class PathsPluginRepository extends PluginRepository {
 
 	public function __construct() {}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Every managed plugin shares one folder; the source filter does not apply.
 	public function all_deployment_plugins( ?PackageSource $source = null ): array {
+		unset( $source );
 		return $this->managed;
 	}
 

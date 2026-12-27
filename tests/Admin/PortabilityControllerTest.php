@@ -1,4 +1,9 @@
 <?php
+/**
+ * Behavioral, security, and rendering tests for the Transporter PortabilityController.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -65,7 +70,12 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 
 final class PortabilityControllerTest extends TestCase {
+	use \RAN\Tests\Support\AssertsExceptions;
+	use \RAN\Tests\Support\AssertsMarkupStrings;
 	use \RAN\Tests\Support\CapturesBoosterLog;
+
+	/** @var array<string, string> Immutable Blueprint ZIP fixtures keyed by canonical JSON + password. */
+	private static array $archive_cache = array();
 
 	/** The Activity connection behind the latest export_controller(); refused and failed exports must leave it empty. */
 	private ?\RAN\Tests\Activity\ActivityConnection $export_activity = null;
@@ -75,6 +85,9 @@ final class PortabilityControllerTest extends TestCase {
 
 	/** @var list<string> Temporary test files unlinked automatically in tearDown(). */
 	private array $temp_files = array();
+
+	/** @var list<string> Temporary test directories removed in reverse order in tearDown(). */
+	private array $temp_dirs = array();
 
 	#[DataProvider( 'export_filename_sites' )]
 	public function test_export_filename_uses_the_site_host_and_utc( string $site_url, string $host ): void {
@@ -131,7 +144,7 @@ final class PortabilityControllerTest extends TestCase {
 	}
 
 	public function test_mixed_preview_compares_release_configuration_without_enabling_apply(): void {
-		$release = new BlueprintPackage( 'plugin', 'release/release.php', 'Release', 'gh', 'release-id', 'owner/release', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'release', 'release.php', 'stable' ) );
+		$release = $this->release_package( 'release', 'release.php', 'stable', repo_id: 'release-id' );
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::never() )->method( 'credential_material' );
 		$secrets->expects( self::never() )->method( 'assert_managed_storage_ready' );
@@ -144,8 +157,13 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertSame( 2, substr_count( $html, 'Not installed on this site.' ) );
 		self::assertSame( 2, substr_count( $html, 'The Blueprint specifies no exact version or commit; the latest has not been determined.' ) );
 		self::assertStringNotContainsString( 'This settings comparison does not inspect package files.', $html );
-		self::assertStringContainsString( 'data-portability-row="1" data-portability-action="blocked"', $html );
-		self::assertStringContainsString( 'Booster does not check compatibility or installed files. Dependencies are not installed automatically.', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'data-portability-row="1" data-portability-action="blocked"',
+				'Booster does not check compatibility or installed files. Dependencies are not installed automatically.',
+			)
+		);
 		self::assertNotNull( $provider );
 		self::assertSame( array( null, null ), $provider->credential_ids );
 	}
@@ -155,8 +173,7 @@ final class PortabilityControllerTest extends TestCase {
 		$branch_record['selection'] = array( 'commit' => str_repeat( 'a', 40 ) );
 		$packages                   = array( BlueprintPackage::from_array( $branch_record ) );
 		foreach ( array( 'b', 'c' ) as $digest ) {
-			$release             = new BlueprintPackage( 'plugin', $digest . '/plugin.php', 'Release', 'gh', 'release-' . $digest, 'owner/' . $digest, '', null, new \RAN\WordPress\ManagedReleaseConfiguration( $digest, 'plugin.php' ) );
-			$record              = $release->to_array();
+			$record              = $this->release_package( $digest, 'plugin.php', 'stable', repo_id: 'release-' . $digest )->to_array();
 			$record['selection'] = array(
 				'release_id'      => 'release<id>',
 				'tag'             => 'tag<script>',
@@ -178,18 +195,21 @@ final class PortabilityControllerTest extends TestCase {
 		);
 
 		self::assertSame( 3, substr_count( $html, 'Requested version or commit' ) );
-		self::assertStringNotContainsString( 'This settings comparison does not inspect package files.', $html );
 		self::assertSame( 3, substr_count( $html, 'data-portability-action="blocked"' ) );
-		foreach ( array( str_repeat( 'a', 40 ), str_repeat( 'b', 64 ), str_repeat( 'c', 64 ), str_repeat( 'd', 40 ), 'release&lt;id&gt;', 'tag&lt;script&gt;', '1.0.0&lt;version&gt;', 'artifact&lt;id&gt;', '1234' ) as $value ) {
-			self::assertStringContainsString( '<code>' . $value . '</code>', $html );
-		}
-		self::assertStringNotContainsString( '<script>', $html );
+		self::assert_contains_all(
+			$html,
+			array_map(
+				static fn ( string $value ): string => '<code>' . $value . '</code>',
+				array( str_repeat( 'a', 40 ), str_repeat( 'b', 64 ), str_repeat( 'c', 64 ), str_repeat( 'd', 40 ), 'release&lt;id&gt;', 'tag&lt;script&gt;', '1.0.0&lt;version&gt;', 'artifact&lt;id&gt;', '1234' )
+			)
+		);
+		self::assert_omits_all( $html, array( 'This settings comparison does not inspect package files.', '<script>' ) );
 		self::assertNotNull( $provider );
 		self::assertSame( array(), $provider->credential_ids );
 	}
 
 	public function test_release_preview_displays_different_local_branch_configuration(): void {
-		$release = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) );
+		$release = $this->release_package( 'example', 'example.php', 'stable', name: 'Example' );
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( true );
 		$plugins->method( 'has_management_record' )->willReturn( true );
@@ -199,12 +219,17 @@ final class PortabilityControllerTest extends TestCase {
 		$controller = $this->make_controller( plugins: $plugins, registry: new ProviderRegistry(), secrets: $secrets );
 		$html       = $this->preview_blueprint_html( $controller, new PackageBlueprint( array( $release ) ) );
 
-		self::assertStringContainsString( 'Settings differ from the Blueprint.', $html );
-		self::assertStringContainsString( 'old&lt;branch&gt;', $html );
-		self::assertStringContainsString( 'Release asset', $html );
-		self::assertStringContainsString( 'Release track', $html );
-		self::assertStringContainsString( 'data-portability-action="protected"', $html );
-		self::assertStringContainsString( 'Leave unchanged', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'Settings differ from the Blueprint.',
+				'old&lt;branch&gt;',
+				'Release asset',
+				'Release track',
+				'data-portability-action="protected"',
+				'Leave unchanged',
+			)
+		);
 	}
 
 	public function test_comparison_details_escape_current_and_requested_configuration(): void {
@@ -236,14 +261,18 @@ final class PortabilityControllerTest extends TestCase {
 			)
 		);
 
-		self::assertStringContainsString( 'Settings differ from the Blueprint.', $html );
-		self::assertStringContainsString( 'Current configuration', $html );
-		self::assertStringContainsString( 'Requested configuration', $html );
-		self::assertStringContainsString( '&lt;script&gt;current&lt;/script&gt;', $html );
-		self::assertStringContainsString( '&lt;img src=x&gt;', $html );
-		self::assertStringContainsString( 'Release track', $html );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringNotContainsString( '<img src=x>', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'Settings differ from the Blueprint.',
+				'Current configuration',
+				'Requested configuration',
+				'&lt;script&gt;current&lt;/script&gt;',
+				'&lt;img src=x&gt;',
+				'Release track',
+			)
+		);
+		self::assert_omits_all( $html, array( '<script>', '<img src=x>' ) );
 	}
 
 	public function test_install_and_adopt_rows_show_source_and_verified_repository_before_apply(): void {
@@ -274,9 +303,9 @@ final class PortabilityControllerTest extends TestCase {
 		$blueprint = new PackageBlueprint(
 			array(
 				new BlueprintPackage( 'plugin', 'demo/plugin.php', 'Install Branch', 'gh', 'repository-id', 'owner/mono', 'release-v2', 'plugins/demo' ),
-				new BlueprintPackage( 'plugin', 'install-rel/plugin.php', 'Install Release', 'gh', 'repository-id', 'owner/rel', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'install-rel', 'plugin.php', 'prerelease' ) ),
+				$this->release_package( 'install-rel', 'plugin.php', 'prerelease', locator: 'owner/rel', name: 'Install Release' ),
 				new BlueprintPackage( 'plugin', 'adopted-branch/plugin.php', 'Adopt Branch', 'gh', 'repository-id', 'owner/adopted-branch', 'main', null ),
-				new BlueprintPackage( 'plugin', 'adopted-release/plugin.php', 'Adopt Release', 'gh', 'repository-id', 'owner/adopted-release', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'adopted-release', 'plugin.php', 'stable' ) ),
+				$this->release_package( 'adopted-release', 'plugin.php', 'stable', locator: 'owner/adopted-release', name: 'Adopt Release' ),
 				new BlueprintPackage( 'plugin', 'adopted-cached/plugin.php', 'Adopt Cached', 'gh', 'repository-id', 'owner/adopted-branch', 'develop', null ),
 			)
 		);
@@ -326,17 +355,17 @@ final class PortabilityControllerTest extends TestCase {
 		foreach ( $expectations as $index => $expected ) {
 			$group = $groups->item( $index );
 			self::assertInstanceOf( \DOMElement::class, $group );
-			self::assertSame(
-				1.0,
-				$xpath->evaluate( sprintf( 'count(./tr[@data-portability-row="%d"][@data-portability-action="%s"])', $index, $expected['action'] ), $group ),
+			$checkbox_predicate = 'adopt' === $expected['action'] ? '[not(@checked)]' : '[@checked]';
+			self::assert_xpath_counts(
+				$xpath,
+				array( sprintf( './tr[@data-portability-row="%d"][@data-portability-action="%s"]', $index, $expected['action'] ) => 1 ),
+				$group,
 				'Row ' . $index . ' action mismatch'
 			);
-			$checkbox_xpath = 'adopt' === $expected['action']
-				? sprintf( 'count(./tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"][not(@checked)])', $index, $index )
-				: sprintf( 'count(./tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"][@checked])', $index, $index );
-			self::assertSame(
-				1.0,
-				$xpath->evaluate( $checkbox_xpath, $group ),
+			self::assert_xpath_counts(
+				$xpath,
+				array( sprintf( './tr[@data-portability-row="%d"]//input[@data-portability-select][@value="%d"]%s', $index, $index, $checkbox_predicate ) => 1 ),
+				$group,
 				'Row ' . $index . ' Apply checkbox state mismatch'
 			);
 			$package_cell = trim( (string) $xpath->evaluate( sprintf( 'string(./tr[@data-portability-row="%d"]/td[1])', $index ), $group ) );
@@ -347,10 +376,7 @@ final class PortabilityControllerTest extends TestCase {
 				self::assertStringNotContainsString( 'Repository owner/adopted-', $state_cell );
 			}
 			$details_text = trim( (string) $xpath->evaluate( sprintf( 'string(./tr[@data-portability-details-for="%d"])', $index ), $group ) );
-			self::assertStringContainsString( 'Requested configuration', $details_text );
-			foreach ( $expected['details'] as $detail ) {
-				self::assertStringContainsString( $detail, $details_text );
-			}
+			self::assert_contains_all( $details_text, array_merge( array( 'Requested configuration' ), $expected['details'] ) );
 		}
 		// Row 4 reused the preview observation cached by Row 2 instead of resolving a 5th time.
 		self::assertCount( 4, $provider->credential_ids );
@@ -407,13 +433,15 @@ final class PortabilityControllerTest extends TestCase {
 			)
 		);
 
-		self::assertStringContainsString( 'Git&lt;Hub&gt;: owner/&lt;script&gt;repo&lt;/script&gt; · Branch: feat/&lt;img src=x&gt; · Subdirectory: sub/&lt;b&gt;dir&lt;/b&gt;', $html );
-		self::assertStringContainsString( 'Repository owner/&lt;script&gt;repo&lt;/script&gt; verified; ready to adopt.', $html );
-		self::assertStringContainsString( 'GitHub: owner/rel · Releases (nightly&lt;script&gt;)', $html );
-		self::assertStringNotContainsString( 'Releases (Stable)', $html );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringNotContainsString( '<img src=x>', $html );
-		self::assertStringNotContainsString( '<b>dir</b>', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'Git&lt;Hub&gt;: owner/&lt;script&gt;repo&lt;/script&gt; · Branch: feat/&lt;img src=x&gt; · Subdirectory: sub/&lt;b&gt;dir&lt;/b&gt;',
+				'Repository owner/&lt;script&gt;repo&lt;/script&gt; verified; ready to adopt.',
+				'GitHub: owner/rel · Releases (nightly&lt;script&gt;)',
+			)
+		);
+		self::assert_omits_all( $html, array( 'Releases (Stable)', '<script>', '<img src=x>', '<b>dir</b>' ) );
 	}
 
 	public function test_requirement_reports_show_uncertainty_conflicts_and_escape_dependencies(): void {
@@ -447,23 +475,28 @@ final class PortabilityControllerTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( 'Minimum versions reported for all packages in this Blueprint', $html );
-		self::assertStringContainsString( '<summary>Minimum requirements</summary>', $html );
-		self::assertStringContainsString( '<strong>PHP minimum</strong>: <code>99.0</code>.', $html );
-		self::assertStringContainsString( 'missing observations: 1', $html );
-		self::assertStringContainsString( 'Declared minimum not met', $html );
-		self::assertStringContainsString( 'Observation not supplied', $html );
-		self::assertStringContainsString( '<ul class="ran-booster-portability__requirements-exceptions">', $html );
-		self::assertStringContainsString( 'Dependencies are not installed automatically.', $html );
-		self::assertStringContainsString( 'requested package may differ', $html );
-		self::assertStringContainsString( 'conflicting sources', $html );
-		self::assertStringContainsString( 'Selected; installation and activation not verified.', $html );
-		self::assertStringContainsString( '&lt;script&gt;parent&lt;/script&gt;', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'Minimum versions reported for all packages in this Blueprint',
+				'<summary>Minimum requirements</summary>',
+				'<strong>PHP minimum</strong>: <code>99.0</code>.',
+				'missing observations: 1',
+				'Declared minimum not met',
+				'Observation not supplied',
+				'<ul class="ran-booster-portability__requirements-exceptions">',
+				'Dependencies are not installed automatically.',
+				'requested package may differ',
+				'conflicting sources',
+				'Selected; installation and activation not verified.',
+				'&lt;script&gt;parent&lt;/script&gt;',
+			)
+		);
 		self::assertStringNotContainsString( '<script>', $html );
 	}
 
 	public function test_release_review_is_projected_as_escaped_row_bound_evidence(): void {
-		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) );
+		$package    = $this->release_package( 'example', 'example.php', 'stable', name: 'Example' );
 		$review     = array(
 			'release_id'   => '366',
 			'tag'          => 'v1.2.3<script>',
@@ -480,14 +513,19 @@ final class PortabilityControllerTest extends TestCase {
 		$row['release_review_nonce'] = 'nonce<review>';
 		$html                        = (string) $this->invoke_private( $controller, 'render_review', array( $row ) );
 
-		self::assertStringContainsString( 'data-portability-release-review="{&quot;release_id&quot;:&quot;366&quot;', $html );
-		self::assertStringContainsString( 'data-portability-release-review-nonce="nonce&lt;review&gt;"', $html );
-		self::assertStringContainsString( 'Reviewed release 1.2.3 (v1.2.3&lt;script&gt;). Booster installs the Git provider’s first candidate, which may not be the newest.', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'data-portability-release-review="{&quot;release_id&quot;:&quot;366&quot;',
+				'data-portability-release-review-nonce="nonce&lt;review&gt;"',
+				'Reviewed release 1.2.3 (v1.2.3&lt;script&gt;). Booster installs the Git provider’s first candidate, which may not be the newest.',
+			)
+		);
 	}
 
 	#[DataProvider( 'invalid_release_review_evidence' )]
 	public function test_apply_refuses_missing_or_forged_release_review_evidence_before_provider_work( ?string $nonce ): void {
-		$package  = new BlueprintPackage( 'plugin', 'release/release.php', 'Release', 'gh', 'repository-id', 'owner/release', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'release', 'release.php', 'stable' ) );
+		$package  = $this->release_package( 'release', 'release.php', 'stable' );
 		$secrets  = $this->createMock( SecretsFile::class );
 		$provider = null;
 		$_POST    = array(
@@ -528,11 +566,10 @@ final class PortabilityControllerTest extends TestCase {
 	}
 
 	public function test_controller_generated_release_review_nonce_accepts_its_exact_apply_round_trip_and_refuses_changed_intent(): void {
-		$release       = new \RAN\WordPress\ManagedReleaseConfiguration( 'release', 'release.php', 'stable' );
 		$blueprint     = new PackageBlueprint(
 			array(
-				new BlueprintPackage( 'plugin', 'release/release.php', 'Release', 'gh', 'repository-id', 'owner/repository', '', null, $release ),
-				new BlueprintPackage( 'theme', 'release-theme', 'Release theme', 'gh', 'repository-id', 'owner/repository', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'release-theme', 'style.css', 'stable' ) ),
+				$this->release_package( 'release', 'release.php', 'stable', locator: 'owner/repository' ),
+				$this->release_package( 'release-theme', 'style.css', 'stable', 'theme', 'owner/repository', 'Release theme' ),
 			)
 		);
 		$install_calls = 0;
@@ -542,29 +579,7 @@ final class PortabilityControllerTest extends TestCase {
 			'v1.2.3',
 			'1.2.3',
 			false,
-			inspect_override: static function ( string $p, string $type, string $l, string $id, string $tag, string $ch, array $context ): array {
-				unset( $p, $l, $id, $tag, $ch );
-				return array(
-					'ok'             => true,
-					'code'           => 'release_inspected',
-					'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts(
-						$context,
-						new RepositoryReleaseInspection(
-							'366',
-							'v1.2.3',
-							'1.2.3',
-							str_repeat( 'c', 40 ),
-							'plugin' === $type ? 'release' : 'release-theme',
-							'plugin' === $type ? 'release.php' : 'style.css',
-							'v2:' . str_repeat( 'a', 64 )
-						)
-					),
-					'retry_after'    => null,
-					'cleanup_status' => 'complete',
-					'rejections'     => null,
-					'fault'          => null,
-				);
-			},
+			inspect_override: self::release_inspect_callback( 'release', 'release.php', 'v1.2.3', '1.2.3', 'release-theme', 'style.css' ),
 			acquire_override: static function () use ( &$install_calls ): array {
 				++$install_calls;
 				return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'invalid_release' ), 'complete' );
@@ -572,12 +587,9 @@ final class PortabilityControllerTest extends TestCase {
 		);
 		$controller    = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), provider: $provider, prospective: $facade );
 		$html          = $this->preview_blueprint_html( $controller, $blueprint );
-		self::assertSame( 1, preg_match( '/data-portability-release-review="([^"]+)"/', $html, $review_match ) );
-		self::assertSame( 1, preg_match( '/data-portability-release-review-nonce="([^"]+)"/', $html, $nonce_match ) );
-		$review_json  = html_entity_decode( $review_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-		$review_nonce = html_entity_decode( $nonce_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		$review_json   = self::extract_attr( $html, '/data-portability-release-review="([^"]+)"/' );
+		$review_nonce  = self::extract_attr( $html, '/data-portability-release-review-nonce="([^"]+)"/' );
 		self::assertIsArray( json_decode( $review_json, true ) );
-		self::assertNotSame( '', $review_nonce );
 
 		$file = $this->blueprint_archive( $blueprint );
 		$this->set_uploaded_blueprint( $file );
@@ -605,7 +617,7 @@ final class PortabilityControllerTest extends TestCase {
 		$changed_artifact = $this->blueprint_archive(
 			new PackageBlueprint(
 				array(
-					new BlueprintPackage( 'plugin', 'release/release.php', 'Changed release', 'gh', 'repository-id', 'owner/repository', '', null, $release ),
+					$this->release_package( 'release', 'release.php', 'stable', locator: 'owner/repository', name: 'Changed release' ),
 					$blueprint->packages[1],
 				)
 			)
@@ -759,19 +771,7 @@ final class PortabilityControllerTest extends TestCase {
 	public function test_review_nonces_reject_secret_only_replacement_in_uploaded_blueprint(): void {
 		$password    = 'correct-horse-battery-staple';
 		$branch_pkg  = $this->blueprint_package();
-		$make_cred   = static fn ( BlueprintPackage $pkg, string $secret ): BlueprintCredential => new BlueprintCredential(
-			'gh',
-			'Portable token',
-			'classic',
-			array( 'owner' => '' ),
-			$secret,
-			array(
-				array(
-					'type'       => $pkg->type,
-					'identifier' => $pkg->identifier,
-				),
-			)
-		);
+		$make_cred   = fn ( BlueprintPackage $pkg, string $secret ): BlueprintCredential => $this->blueprint_credential( 'gh', 'Portable token', $secret, array( $pkg ), 'classic', array( 'owner' => '' ) );
 		$branch_base = new PackageBlueprint( array( $branch_pkg ), array( $make_cred( $branch_pkg, 'ghp_' . str_repeat( 'a', 36 ) ) ) );
 		$branch_swap = new PackageBlueprint( array( $branch_pkg ), array( $make_cred( $branch_pkg, 'ghp_' . str_repeat( 'z', 36 ) ) ) );
 		self::assertSame( $branch_base->artifact_identity(), $branch_swap->artifact_identity() );
@@ -786,21 +786,7 @@ final class PortabilityControllerTest extends TestCase {
 			'v1.2.3',
 			'1.2.3',
 			false,
-			inspect_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $ch, array $context ): array {
-				unset( $p, $t, $l, $id, $tag, $ch );
-				return array(
-					'ok'             => true,
-					'code'           => 'release_inspected',
-					'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts(
-						$context,
-						new RepositoryReleaseInspection( '366', 'v1.2.3', '1.2.3', str_repeat( 'c', 40 ), 'release', 'release.php', 'v2:' . str_repeat( 'a', 64 ) )
-					),
-					'retry_after'    => null,
-					'cleanup_status' => 'complete',
-					'rejections'     => null,
-					'fault'          => null,
-				);
-			}
+			inspect_override: self::release_inspect_callback( 'release', 'release.php' )
 		);
 		$controller = $this->preview_controller( $secrets, false, provider: $provider, prospective: $facade, provider_credentials: $store, catalog: $catalog );
 		$import     = array( array( 'action' => 'import' ) );
@@ -825,16 +811,14 @@ final class PortabilityControllerTest extends TestCase {
 		);
 
 		// Verify release review nonces also refuse a secret-only replacement under the same secret-free artifact_identity().
-		$release_pkg  = new BlueprintPackage( 'plugin', 'release/release.php', 'Release', 'gh', 'repository-id', 'owner/repository', '', null, new \RAN\WordPress\ManagedReleaseConfiguration( 'release', 'release.php', 'stable' ) );
+		$release_pkg  = $this->release_package( 'release', 'release.php', 'stable', locator: 'owner/repository' );
 		$release_base = new PackageBlueprint( array( $release_pkg ), array( $make_cred( $release_pkg, 'ghp_' . str_repeat( 'a', 36 ) ) ) );
 		$release_swap = new PackageBlueprint( array( $release_pkg ), array( $make_cred( $release_pkg, 'ghp_' . str_repeat( 'z', 36 ) ) ) );
 		self::assertSame( $release_base->artifact_identity(), $release_swap->artifact_identity() );
 
-		$release_html = $this->preview_blueprint_html( $controller, $release_base, array( 'credential_decisions' => $import ), $password );
-		self::assertSame( 1, preg_match( '/data-portability-release-review="([^"]+)"/', $release_html, $review_match ) );
-		self::assertSame( 1, preg_match( '/data-portability-release-review-nonce="([^"]+)"/', $release_html, $nonce_match ) );
-		$release_review_json = html_entity_decode( $review_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-		$release_nonce       = html_entity_decode( $nonce_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		$release_html        = $this->preview_blueprint_html( $controller, $release_base, array( 'credential_decisions' => $import ), $password );
+		$release_review_json = self::extract_attr( $release_html, '/data-portability-release-review="([^"]+)"/' );
+		$release_nonce       = self::extract_attr( $release_html, '/data-portability-release-review-nonce="([^"]+)"/' );
 
 		$this->with_uploaded_blueprint(
 			$release_swap,
@@ -983,21 +967,7 @@ final class PortabilityControllerTest extends TestCase {
 		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'fixture', 'source-id', 'owner/example', 'main', null );
 		$blueprint  = new PackageBlueprint(
 			array( $package ),
-			array(
-				new BlueprintCredential(
-					'fixture',
-					'Imported',
-					'api-key',
-					array(),
-					'synthetic-secret-canary',
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'example/example.php',
-						),
-					)
-				),
-			)
+			array( $this->blueprint_credential( 'fixture', 'Imported', 'synthetic-secret-canary', array( $package ), 'api-key' ) )
 		);
 		$password   = 'correct-horse-battery-staple';
 		$controller = $this->make_controller( registry: $registry, secrets: $secrets, provider_settings: $settings );
@@ -1014,12 +984,15 @@ final class PortabilityControllerTest extends TestCase {
 			),
 			$password
 		);
-		self::assertStringContainsString( 'value="saved_one" selected=', $html );
-		self::assertStringContainsString( 'Saved &lt;one&gt;', $html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=fixture&amp;view=credentials"', $html );
-		foreach ( array( 'constant_two', 'configuration-canary', 'synthetic-secret-canary', 'No saved credentials are available' ) as $excluded ) {
-			self::assertStringNotContainsString( $excluded, $html );
-		}
+		self::assert_contains_all(
+			$html,
+			array(
+				'value="saved_one" selected=',
+				'Saved &lt;one&gt;',
+				'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=fixture&amp;view=credentials"',
+			)
+		);
+		self::assert_omits_all( $html, array( 'constant_two', 'configuration-canary', 'synthetic-secret-canary', 'No saved credentials are available' ) );
 
 		// Unregistered provider tab falls back to overview URL on both credential cards and package-row pickers.
 		$unregistered = new \RAN\Admin\ProviderTabLinks( static fn (): \RAN\Admin\AdminTabRegistry => new \RAN\Admin\AdminTabRegistry( new ProviderRegistry() ) );
@@ -1039,13 +1012,23 @@ final class PortabilityControllerTest extends TestCase {
 			array( 'target_credentials' => array( 0 => 'saved_one' ) )
 		);
 		$xpath       = $this->xpath_for_html( $picker_html );
-		self::assertStringContainsString( 'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview"', $picker_html );
-		self::assertStringContainsString( '<option value="saved_one" selected="selected">Saved &lt;one&gt;</option>', $picker_html );
+		self::assert_contains_all(
+			$picker_html,
+			array(
+				'href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview"',
+				'<option value="saved_one" selected="selected">Saved &lt;one&gt;</option>',
+			)
+		);
 		self::assertStringNotContainsString( 'constant_two', $picker_html );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0"]//option[@value="saved_one"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0"]//option[@value="other_saved"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//tr[@data-portability-row="1"]//option[@value="other_saved"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//tr[@data-portability-row="1"]//option[@value="saved_one"])' ) );
+		self::assert_xpath_counts(
+			$xpath,
+			array(
+				'//tr[@data-portability-row="0"]//option[@value="saved_one"]'   => 1,
+				'//tr[@data-portability-row="0"]//option[@value="other_saved"]' => 0,
+				'//tr[@data-portability-row="1"]//option[@value="other_saved"]' => 1,
+				'//tr[@data-portability-row="1"]//option[@value="saved_one"]'   => 0,
+			)
+		);
 	}
 
 	public function test_preview_credential_settings_urls_use_network_admin_url_on_multisite_and_admin_url_on_single_site(): void {
@@ -1069,26 +1052,13 @@ final class PortabilityControllerTest extends TestCase {
 		);
 		$registry   = new ProviderRegistry( array( new TemporaryCredentialProvider( $provider_store, 404, 'repository-id', true ) ), new ProviderSecretPolicyCatalog() );
 		$controller = $this->make_controller( registry: $registry, secrets: $secrets );
+		$imported   = $this->blueprint_package( 'plugin', 'imported/imported.php', 'gh' );
 		$blueprint  = new PackageBlueprint(
 			array(
 				$this->blueprint_package( 'plugin', 'selected/selected.php', 'gh' ),
-				$this->blueprint_package( 'plugin', 'imported/imported.php', 'gh' ),
+				$imported,
 			),
-			array(
-				new BlueprintCredential(
-					'gh',
-					'Imported',
-					'pat',
-					array(),
-					'sentinel-portability-token',
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'imported/imported.php',
-						),
-					)
-				),
-			)
+			array( $this->blueprint_credential( 'gh', 'Imported', 'sentinel-portability-token', array( $imported ), 'pat' ) )
 		);
 		$password   = 'correct-horse-battery-staple';
 
@@ -1167,21 +1137,7 @@ final class PortabilityControllerTest extends TestCase {
 		$password  = 'correct-horse-battery-staple';
 		$blueprint = new PackageBlueprint(
 			$packages,
-			array(
-				new BlueprintCredential(
-					'second',
-					'Imported',
-					'api-key',
-					array(),
-					'synthetic-secret',
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'example-127/plugin.php',
-						),
-					)
-				),
-			)
+			array( $this->blueprint_credential( 'second', 'Imported', 'synthetic-secret', array( $packages[127] ), 'api-key' ) )
 		);
 		$html      = $this->preview_blueprint_html( $controller, $blueprint, array( 'target_credentials' => $selected ), $password );
 		self::assertSame( array( 'fixture', 'second' ), $reads );
@@ -1190,8 +1146,7 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertSame( 64, substr_count( $html, '<option value="fixture-saved" selected="selected">Saved</option>' ) );
 		self::assertSame( 63, substr_count( $html, '<option value="second-saved" selected="selected">Saved</option>' ) );
 		self::assertStringContainsString( 'value="second-saved"', $html );
-		self::assertStringNotContainsString( 'fixture-constant', $html );
-		self::assertStringNotContainsString( 'second-constant', $html );
+		self::assert_omits_all( $html, array( 'fixture-constant', 'second-constant' ) );
 		$profiles = array();
 		$html     = $this->preview_blueprint_html( $controller, $blueprint, array( 'target_credentials' => $selected ), $password );
 		self::assertSame( array( 'fixture', 'second', 'fixture', 'second' ), $reads );
@@ -1215,12 +1170,19 @@ final class PortabilityControllerTest extends TestCase {
 	protected function tearDown(): void {
 		$this->stop_log_capture();
 		foreach ( $this->temp_files as $path ) {
-			if ( is_file( $path ) ) {
+			if ( is_file( $path ) || is_link( $path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes temporary test fixtures created outside WordPress media handling.
 				unlink( $path );
 			}
 		}
 		$this->temp_files = array();
+		foreach ( array_reverse( $this->temp_dirs ) as $dir ) {
+			if ( is_dir( $dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes temporary fixture directories created outside WordPress media handling.
+				rmdir( $dir );
+			}
+		}
+		$this->temp_dirs = array();
 		$this->reset_test_globals();
 		if ( null === $this->original_request_method ) {
 			unset( $_SERVER['REQUEST_METHOD'] );
@@ -1300,8 +1262,7 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertIsArray( $result );
 		self::assertTrue( $result['success'] ?? false );
 		self::assertIsString( $result['data']['html'] ?? null );
-		self::assertStringContainsString( 'data-portability-row="0"', $result['data']['html'] );
-		self::assertStringContainsString( 'data-portability-action="install"', $result['data']['html'] );
+		self::assert_contains_all( $result['data']['html'], array( 'data-portability-row="0"', 'data-portability-action="install"' ) );
 	}
 
 	public function test_native_no_js_preview_returns_html_review_locals_for_valid_upload_and_escaped_error_for_missing_upload(): void {
@@ -1325,8 +1286,13 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertArrayHasKey( 'portability_native_review_rows', $reviewed );
 		self::assertSame( 'Blueprint reviewed.', $reviewed['portability_native_preview_message'] ?? null );
 		self::assertIsString( $reviewed['portability_native_review_html'] );
-		self::assertStringContainsString( 'data-portability-row="0"', $reviewed['portability_native_review_html'] );
-		self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="0" checked', $reviewed['portability_native_review_html'] );
+		self::assert_contains_all(
+			$reviewed['portability_native_review_html'],
+			array(
+				'data-portability-row="0"',
+				'name="selected_rows[]" data-portability-select value="0" checked',
+			)
+		);
 		self::assertIsArray( $reviewed['portability_native_review_rows'] );
 		self::assertCount( 1, $reviewed['portability_native_review_rows'] );
 		self::assertSame( 'install', $reviewed['portability_native_review_rows'][0]['action'] ?? null );
@@ -1359,41 +1325,11 @@ final class PortabilityControllerTest extends TestCase {
 		$password        = 'correct-horse-battery-staple';
 		$public_package  = new BlueprintPackage( 'plugin', 'alpha/alpha.php', 'Public Plugin', 'gh', 'repo-public', 'owner/public', 'main', null );
 		$managed_package = new BlueprintPackage( 'plugin', 'zeta/zeta.php', 'Managed Plugin', 'gh', 'repo-managed', 'owner/managed', 'main', null );
-		$credential      = new BlueprintCredential(
-			'gh',
-			'Mixed PAT',
-			'classic',
-			array( 'owner' => '' ),
-			'ghp_' . str_repeat( 'b', 36 ),
-			array(
-				array(
-					'type'       => 'plugin',
-					'identifier' => 'zeta/zeta.php',
-				),
-			),
-			true
-		);
+		$credential      = $this->blueprint_credential( 'gh', 'Mixed PAT', 'ghp_' . str_repeat( 'b', 36 ), array( $managed_package ), 'classic', array( 'owner' => '' ), true );
 		$file            = $this->blueprint_archive( new PackageBlueprint( array( $public_package, $managed_package ), array( $credential ) ), $password );
 		$secrets         = $this->saved_profile_secrets( secret: 'ghp_' . str_repeat( 'c', 36 ), imported_profile_id: 'imported-profile-id' );
 		$lookups         = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
-		$managed         = Plugin::from_wp_array(
-			'zeta/zeta.php',
-			array(
-				'Name'        => 'Managed Plugin',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Managed Plugin',
-				'AuthorName'  => '',
-			)
-		);
-		$managed->set_repository( new ManagedRepository( 'gh', 'owner/managed', 'repo-managed', 'main', true, null ) );
-		$managed->set_deployment_policy( DeploymentPolicy::DISABLED );
+		$managed         = $this->managed_plugin( DeploymentPolicy::DISABLED, 'owner/managed', 'repo-managed', is_private: true, identifier: 'zeta/zeta.php', name: 'Managed Plugin' );
 
 		$plugins = $strict_no_writes ? $this->createMock( PluginRepository::class ) : $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturnCallback(
@@ -1415,7 +1351,7 @@ final class PortabilityControllerTest extends TestCase {
 			$coordinator->expects( self::never() )->method( 'execute_manual' );
 		}
 
-		$policy     = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repo-public' ) )->get_credential_policy();
+		$policy     = $this->provider_policy( $secrets );
 		$provider   = $this->make_browsable_provider(
 			'gh',
 			'GitHub',
@@ -1476,359 +1412,315 @@ final class PortabilityControllerTest extends TestCase {
 			$_POST = $payload;
 			return $controller->handle_native_request();
 		};
+		$apply_rows      = static fn ( array $resp ): array => is_array( $resp['portability_native_apply_results'] ?? null ) ? $resp['portability_native_apply_results'] : array();
+		$lookup_nonce_re = '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/';
 
-		try {
-			// 1. Initial native Preview with encrypted Blueprint + empty untouched target_id select.
-			$initial = $post(
-				array(
-					'action'   => PortabilityController::PREVIEW_ACTION,
-					'nonce'    => 'preview-nonce',
-					'password' => $password,
-				)
-			);
-			self::assertSame( 'Blueprint reviewed.', $initial['portability_native_preview_message'] ?? null );
-			self::assertSame( array( 0 => '' ), $initial['portability_native_review_lookups'] ?? null );
-			self::assertStringContainsString( '<label class="ran-booster-portability__toolbar-select" hidden>', (string) ( $initial['portability_native_review_html'] ?? '' ) );
-			self::assertSame( 1, preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', (string) ( $initial['portability_native_review_html'] ?? '' ), $initial_lookup_nonce_match ) );
-			$initial_lookup_nonce = $initial_lookup_nonce_match[1] ?? '';
-			$initial_rows         = is_array( $initial['portability_native_review_rows'] ?? null ) ? $initial['portability_native_review_rows'] : array();
-			$initial_nonce        = $initial_rows[0]['review_nonce'] ?? '';
-			self::assertIsString( $initial_nonce );
-			self::assertSame( 'adopt', $initial_rows[0]['action'] ?? null );
-			self::assertSame( 'managed', $initial_rows[1]['action'] ?? null );
-			self::assertArrayNotHasKey( 'credential_recovery', $initial_rows[1] ?? array() );
+		// 1. Initial native Preview with encrypted Blueprint + empty untouched target_id select.
+		$initial = $post(
+			array(
+				'action'   => PortabilityController::PREVIEW_ACTION,
+				'nonce'    => 'preview-nonce',
+				'password' => $password,
+			)
+		);
+		self::assertSame( 'Blueprint reviewed.', $initial['portability_native_preview_message'] ?? null );
+		self::assertSame( array( 0 => '' ), $initial['portability_native_review_lookups'] ?? null );
+		$initial_html = (string) ( $initial['portability_native_review_html'] ?? '' );
+		self::assertStringContainsString( '<label class="ran-booster-portability__toolbar-select" hidden>', $initial_html );
+		$initial_lookup_nonce = self::extract_attr( $initial_html, $lookup_nonce_re );
+		$initial_rows         = is_array( $initial['portability_native_review_rows'] ?? null ) ? $initial['portability_native_review_rows'] : array();
+		$initial_nonce        = $initial_rows[0]['review_nonce'] ?? '';
+		self::assertIsString( $initial_nonce );
+		self::assertSame( 'adopt', $initial_rows[0]['action'] ?? null );
+		self::assertSame( 'managed', $initial_rows[1]['action'] ?? null );
+		self::assertArrayNotHasKey( 'credential_recovery', $initial_rows[1] ?? array() );
 
-			// 2. Native Update review via preview_nonce: choose "Import this credential" + public lookup target, and uncheck Row 0.
-			$update_base = array(
-				'action'                  => PortabilityController::PREVIEW_ACTION,
-				'preview_nonce'           => 'preview-nonce',
-				'nonce'                   => 'apply-nonce',
-				'password'                => $password,
-				'selected_rows_submitted' => '1',
-				'credential_decisions'    => $import_decision,
-			);
-			$updated     = $post(
-				$update_base + array(
-					'selected_rows'    => array( '1' ),
-					'lookup_decisions' => array(
-						0 => array(
-							'action'       => 'target',
-							'target_id'    => 'saved-profile',
-							'expected'     => '',
-							'review_nonce' => $initial_lookup_nonce,
-						),
-					),
-				)
-			);
-			self::assertSame( 'Blueprint reviewed.', $updated['portability_native_preview_message'] ?? null );
-			$updated_rows = is_array( $updated['portability_native_review_rows'] ?? null ) ? $updated['portability_native_review_rows'] : array();
-			$updated_html = (string) ( $updated['portability_native_review_html'] ?? '' );
-			self::assertNotSame( $initial_nonce, $updated_rows[0]['review_nonce'] ?? '' );
-			self::assertTrue( (bool) ( $updated_rows[1]['credential_recovery'] ?? false ) );
-			self::assertIsString( $updated_rows[1]['review_nonce'] ?? null );
-			self::assertSame( 1, preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', $updated_html, $updated_lookup_nonce_match ) );
-			$updated_lookup_nonce = $updated_lookup_nonce_match[1] ?? '';
-			self::assertNotSame( '', $updated_lookup_nonce );
-			self::assertNotSame( $initial_lookup_nonce, $updated_lookup_nonce );
-			self::assertStringContainsString( 'name="lookup_decisions[0][action]" value="target" data-portability-lookup-action checked', $updated_html );
-			self::assertStringContainsString( 'value="saved-profile" selected', $updated_html );
-			// Submitted selected_rows[]=1 is preserved: Row 0 unchecked, Row 1 checked.
-			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="0">', $updated_html );
-			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="1" checked', $updated_html );
-			self::assertStringContainsString( '<span data-portability-selected-count>1 selected</span>', $updated_html );
-
-			// 2b. Native Update review with selected_rows_submitted=1 and NO selected_rows[] keeps all actionable rows unchecked.
-			$reviewed_lookup   = array(
-				0 => array(
-					'action'       => 'target',
-					'target_id'    => 'saved-profile',
-					'expected'     => '',
-					'review_nonce' => $updated_lookup_nonce,
-				),
-			);
-			$all_unchecked     = $post( $update_base + array( 'lookup_decisions' => $reviewed_lookup ) );
-			$all_unchecked_htm = (string) ( $all_unchecked['portability_native_review_html'] ?? '' );
-			self::assertSame( 'Blueprint reviewed.', $all_unchecked['portability_native_preview_message'] ?? null );
-			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="0">', $all_unchecked_htm );
-			self::assertStringContainsString( 'name="selected_rows[]" data-portability-select value="1">', $all_unchecked_htm );
-			self::assertStringContainsString( '<span data-portability-selected-count>0 selected</span>', $all_unchecked_htm );
-
-			// 3. Native Update review also accepts "Use a saved credential" submitted directly from the enabled <select>.
-			$saved_cred_check = $post(
-				array(
-					'action'               => PortabilityController::PREVIEW_ACTION,
-					'preview_nonce'        => 'preview-nonce',
-					'password'             => $password,
-					'credential_decisions' => array(
-						0 => array(
-							'action'    => 'target',
-							'target_id' => 'saved-profile',
-						),
-					),
-					'lookup_decisions'     => array(
-						0 => array(
-							'action'    => 'leave',
-							'target_id' => '',
-							'expected'  => '',
-						),
-					),
-				)
-			);
-			self::assertSame( 'Blueprint reviewed.', $saved_cred_check['portability_native_preview_message'] ?? null );
-			self::assertArrayNotHasKey( 'portability_native_preview_error', $saved_cred_check );
-
-			// 4. Native Apply with stale Step 1 nonce after changing credential decision is rejected cleanly (PT-019).
-			$stale_resp = $post(
-				array(
-					'action'               => PortabilityController::APPLY_ACTION,
-					'nonce'                => 'apply-nonce',
-					'password'             => $password,
-					'selected_rows'        => array( '0' ),
-					'row_actions'          => array( 0 => 'adopt' ),
-					'row_review_nonces'    => array( 0 => $initial_nonce ),
-					'credential_decisions' => $import_decision,
-				)
-			);
-			self::assertSame( 'skipped', $stale_resp['portability_native_apply_results'][0]['status'] ?? null );
-
-			// 4b. Native Apply refuses switched Blueprint ZIP for BOTH package rows AND public lookup with zero credential writes.
-			$replacement_credential = new BlueprintCredential(
-				'gh',
-				'Replacement PAT',
-				'classic',
-				array( 'owner' => '' ),
-				'ghp_' . str_repeat( 'z', 36 ),
-				array(
-					array(
-						'type'       => 'plugin',
-						'identifier' => 'zeta/zeta.php',
+		// 2. Native Update review via preview_nonce: choose "Import this credential" + public lookup target, and uncheck Row 0.
+		$update_base = array(
+			'action'                  => PortabilityController::PREVIEW_ACTION,
+			'preview_nonce'           => 'preview-nonce',
+			'nonce'                   => 'apply-nonce',
+			'password'                => $password,
+			'selected_rows_submitted' => '1',
+			'credential_decisions'    => $import_decision,
+		);
+		$updated     = $post(
+			$update_base + array(
+				'selected_rows'    => array( '1' ),
+				'lookup_decisions' => array(
+					0 => array(
+						'action'       => 'target',
+						'target_id'    => 'saved-profile',
+						'expected'     => '',
+						'review_nonce' => $initial_lookup_nonce,
 					),
 				),
-				true
-			);
-			$apply_post             = array(
+			)
+		);
+		self::assertSame( 'Blueprint reviewed.', $updated['portability_native_preview_message'] ?? null );
+		$updated_rows = is_array( $updated['portability_native_review_rows'] ?? null ) ? $updated['portability_native_review_rows'] : array();
+		$updated_html = (string) ( $updated['portability_native_review_html'] ?? '' );
+		self::assertNotSame( $initial_nonce, $updated_rows[0]['review_nonce'] ?? '' );
+		self::assertTrue( (bool) ( $updated_rows[1]['credential_recovery'] ?? false ) );
+		self::assertIsString( $updated_rows[1]['review_nonce'] ?? null );
+		$updated_lookup_nonce = self::extract_attr( $updated_html, $lookup_nonce_re );
+		self::assertNotSame( $initial_lookup_nonce, $updated_lookup_nonce );
+		// Submitted selected_rows[]=1 is preserved: Row 0 unchecked, Row 1 checked.
+		self::assert_contains_all(
+			$updated_html,
+			array(
+				'name="lookup_decisions[0][action]" value="target" data-portability-lookup-action checked',
+				'value="saved-profile" selected',
+				'name="selected_rows[]" data-portability-select value="0">',
+				'name="selected_rows[]" data-portability-select value="1" checked',
+				'<span data-portability-selected-count>1 selected</span>',
+			)
+		);
+
+		// 2b. Native Update review with selected_rows_submitted=1 and NO selected_rows[] keeps all actionable rows unchecked.
+		$reviewed_lookup   = array(
+			0 => array(
+				'action'       => 'target',
+				'target_id'    => 'saved-profile',
+				'expected'     => '',
+				'review_nonce' => $updated_lookup_nonce,
+			),
+		);
+		$all_unchecked     = $post( $update_base + array( 'lookup_decisions' => $reviewed_lookup ) );
+		$all_unchecked_htm = (string) ( $all_unchecked['portability_native_review_html'] ?? '' );
+		self::assertSame( 'Blueprint reviewed.', $all_unchecked['portability_native_preview_message'] ?? null );
+		self::assert_contains_all(
+			$all_unchecked_htm,
+			array(
+				'name="selected_rows[]" data-portability-select value="0">',
+				'name="selected_rows[]" data-portability-select value="1">',
+				'<span data-portability-selected-count>0 selected</span>',
+			)
+		);
+
+		// 3. Native Update review also accepts "Use a saved credential" submitted directly from the enabled <select>.
+		$saved_cred_check = $post(
+			array(
+				'action'               => PortabilityController::PREVIEW_ACTION,
+				'preview_nonce'        => 'preview-nonce',
+				'password'             => $password,
+				'credential_decisions' => array(
+					0 => array(
+						'action'    => 'target',
+						'target_id' => 'saved-profile',
+					),
+				),
+				'lookup_decisions'     => array(
+					0 => array(
+						'action'    => 'leave',
+						'target_id' => '',
+						'expected'  => '',
+					),
+				),
+			)
+		);
+		self::assertSame( 'Blueprint reviewed.', $saved_cred_check['portability_native_preview_message'] ?? null );
+		self::assertArrayNotHasKey( 'portability_native_preview_error', $saved_cred_check );
+
+		// 4. Native Apply with stale Step 1 nonce after changing credential decision is rejected cleanly (PT-019).
+		$stale_resp = $post(
+			array(
 				'action'               => PortabilityController::APPLY_ACTION,
 				'nonce'                => 'apply-nonce',
 				'password'             => $password,
-				'selected_rows'        => array( '1' ),
-				'row_actions'          => array(
-					0 => 'adopt',
-					1 => 'managed',
-				),
-				'row_review_nonces'    => array(
-					0 => $updated_rows[0]['review_nonce'],
-					1 => $updated_rows[1]['review_nonce'],
-				),
+				'selected_rows'        => array( '0' ),
+				'row_actions'          => array( 0 => 'adopt' ),
+				'row_review_nonces'    => array( 0 => $initial_nonce ),
 				'credential_decisions' => $import_decision,
-				'lookup_decisions'     => $reviewed_lookup,
-			);
-			$this->with_uploaded_blueprint(
-				new PackageBlueprint( array( $public_package, $managed_package ), array( $replacement_credential ) ),
-				static function () use ( $apply_post, $lookups, $post, $secrets ): void {
-					$switched_resp = $post( $apply_post );
-					$switched_rows = is_array( $switched_resp['portability_native_apply_results'] ?? null ) ? $switched_resp['portability_native_apply_results'] : array();
-					self::assertCount( 2, $switched_rows );
-					self::assertSame( 'skipped', $switched_rows[0]['status'] ?? null );
-					self::assertSame( 'skipped', $switched_rows[1]['status'] ?? null );
-					self::assertSame( 0, $secrets->import_calls );
-					self::assertNull( $lookups->get( 'gh' ) );
-				},
-				$password
-			);
-			$this->set_uploaded_blueprint( $file );
+			)
+		);
+		self::assertSame( 'skipped', $stale_resp['portability_native_apply_results'][0]['status'] ?? null );
 
-			// 4c. Native Apply also refuses a lookup choice tampered after review or missing review_nonce with zero writes.
-			foreach ( array(
-				array(
-					'action'       => 'import',
-					'target_id'    => '',
-					'expected'     => '',
-					'review_nonce' => $updated_lookup_nonce,
-				),
-				array(
-					'action'    => 'target',
-					'target_id' => 'saved-profile',
-					'expected'  => '',
-				),
-			) as $tampered_lookup ) {
-				$tampered_choice  = $post(
+		// 4b. Native Apply refuses switched Blueprint ZIP for BOTH package rows AND public lookup with zero credential writes.
+		$replacement_credential = $this->blueprint_credential( 'gh', 'Replacement PAT', 'ghp_' . str_repeat( 'z', 36 ), array( $managed_package ), 'classic', array( 'owner' => '' ), true );
+		$apply_post             = array(
+			'action'               => PortabilityController::APPLY_ACTION,
+			'nonce'                => 'apply-nonce',
+			'password'             => $password,
+			'selected_rows'        => array( '1' ),
+			'row_actions'          => array(
+				0 => 'adopt',
+				1 => 'managed',
+			),
+			'row_review_nonces'    => array(
+				0 => $updated_rows[0]['review_nonce'],
+				1 => $updated_rows[1]['review_nonce'],
+			),
+			'credential_decisions' => $import_decision,
+			'lookup_decisions'     => $reviewed_lookup,
+		);
+		$this->with_uploaded_blueprint(
+			new PackageBlueprint( array( $public_package, $managed_package ), array( $replacement_credential ) ),
+			static function () use ( $apply_post, $apply_rows, $lookups, $post, $secrets ): void {
+				$switched_rows = $apply_rows( $post( $apply_post ) );
+				self::assertCount( 2, $switched_rows );
+				self::assertSame( array( 'skipped', 'skipped' ), array_column( $switched_rows, 'status' ) );
+				self::assertSame( 0, $secrets->import_calls );
+				self::assertNull( $lookups->get( 'gh' ) );
+			},
+			$password
+		);
+		$this->set_uploaded_blueprint( $file );
+
+		// 4c. Native Apply also refuses a lookup choice tampered after review or missing review_nonce with zero writes.
+		foreach ( array(
+			array(
+				'action'       => 'import',
+				'target_id'    => '',
+				'expected'     => '',
+				'review_nonce' => $updated_lookup_nonce,
+			),
+			array(
+				'action'    => 'target',
+				'target_id' => 'saved-profile',
+				'expected'  => '',
+			),
+		) as $tampered_lookup ) {
+			$tampered_results = $apply_rows(
+				$post(
 					array(
 						'action'           => PortabilityController::APPLY_ACTION,
 						'nonce'            => 'apply-nonce',
 						'password'         => $password,
 						'lookup_decisions' => array( 0 => $tampered_lookup ),
 					)
-				);
-				$tampered_results = is_array( $tampered_choice['portability_native_apply_results'] ?? null ) ? $tampered_choice['portability_native_apply_results'] : array();
-				self::assertCount( 1, $tampered_results );
-				self::assertSame( 'skipped', $tampered_results[0]['status'] ?? null );
-				self::assertSame( 0, $secrets->import_calls );
-				self::assertNull( $lookups->get( 'gh' ) );
-			}
-
-			// 5. Native Apply with Step 2 fresh nonces, selecting ONLY Row 1 (Row 0 unchecked) + public lookup target.
-			$applied = $post( $apply_post );
-			$results = is_array( $applied['portability_native_apply_results'] ?? null ) ? $applied['portability_native_apply_results'] : array();
-			self::assertCount( 2, $results );
-			// Exact user selection honored: only Row 1 (credential_available) and Lookup 0 (lookup_set), NOT Row 0.
-			self::assertSame( 'Managed Plugin (zeta/zeta.php)', $results[0]['label'] ?? null );
-			self::assertSame( 'credential_available', $results[0]['status'] ?? null );
-			self::assertSame( 'Public repository lookup “Mixed PAT”', $results[1]['label'] ?? null );
-			self::assertSame( 'lookup_set', $results[1]['status'] ?? null );
-			self::assertSame( 'saved-profile', $lookups->get( 'gh' ) );
-			self::assertSame( 1, $secrets->import_calls );
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary archive is outside WordPress media handling.
-			unlink( $file );
+				)
+			);
+			self::assertCount( 1, $tampered_results );
+			self::assertSame( 'skipped', $tampered_results[0]['status'] ?? null );
+			self::assertSame( 0, $secrets->import_calls );
+			self::assertNull( $lookups->get( 'gh' ) );
 		}
+
+		// 5. Native Apply with Step 2 fresh nonces, selecting ONLY Row 1 (Row 0 unchecked) + public lookup target.
+		$results = $apply_rows( $post( $apply_post ) );
+		self::assertCount( 2, $results );
+		// Exact user selection honored: only Row 1 (credential_available) and Lookup 0 (lookup_set), NOT Row 0.
+		self::assertSame( 'Managed Plugin (zeta/zeta.php)', $results[0]['label'] ?? null );
+		self::assertSame( 'credential_available', $results[0]['status'] ?? null );
+		self::assertSame( 'Public repository lookup “Mixed PAT”', $results[1]['label'] ?? null );
+		self::assertSame( 'lookup_set', $results[1]['status'] ?? null );
+		self::assertSame( 'saved-profile', $lookups->get( 'gh' ) );
+		self::assertSame( 1, $secrets->import_calls );
 	}
 
 	public function test_native_no_js_apply_refuses_mixed_submission_with_unreviewed_lookup_or_row_before_any_writes(): void {
 		$fixture    = $this->mixed_native_fixture( strict_no_writes: true );
-		$file       = $fixture['file'];
 		$controller = $fixture['controller'];
 		$secrets    = $fixture['secrets'];
 		$lookups    = $fixture['lookups'];
 		$password   = $fixture['password'];
 
 		$_SERVER['REQUEST_METHOD'] = 'POST';
-		$this->set_uploaded_blueprint( $file );
+		$this->set_uploaded_blueprint( $fixture['file'] );
+		$import_decision = array(
+			0 => array(
+				'action'    => 'import',
+				'target_id' => '',
+			),
+		);
 
-		try {
-			// Review with credential import (Row 1 recovery) + adoptable Row 0 + public lookup target on the SAME ZIP.
-			$_POST       = array(
-				'action'                  => PortabilityController::PREVIEW_ACTION,
-				'preview_nonce'           => 'preview-nonce',
-				'password'                => $password,
-				'selected_rows_submitted' => '1',
-				'selected_rows'           => array( '0', '1' ),
-				'credential_decisions'    => array(
-					0 => array(
-						'action'    => 'import',
-						'target_id' => '',
-					),
-				),
-				'lookup_decisions'        => array(
-					0 => array(
-						'action'    => 'target',
-						'target_id' => 'saved-profile',
-						'expected'  => '',
-					),
-				),
+		$lookup_decision = static function ( string $action = 'target', string $target_id = 'saved-profile', ?string $review_nonce = null ): array {
+			$entry = array(
+				'action'    => $action,
+				'target_id' => $target_id,
+				'expected'  => '',
 			);
-			$reviewed    = $controller->handle_native_request();
-			$review_rows = is_array( $reviewed['portability_native_review_rows'] ?? null ) ? $reviewed['portability_native_review_rows'] : array();
-			$review_html = (string) ( $reviewed['portability_native_review_html'] ?? '' );
-			$row_0_nonce = is_string( $review_rows[0]['review_nonce'] ?? null ) ? $review_rows[0]['review_nonce'] : '';
-			$row_1_nonce = is_string( $review_rows[1]['review_nonce'] ?? null ) ? $review_rows[1]['review_nonce'] : '';
-			self::assertNotSame( '', $row_0_nonce );
-			self::assertNotSame( '', $row_1_nonce );
-			self::assertSame( 1, preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', $review_html, $lookup_nonce_match ) );
-			$lookup_nonce = $lookup_nonce_match[1] ?? '';
-			self::assertNotSame( '', $lookup_nonce );
-
-			$base_apply = array(
-				'action'               => PortabilityController::APPLY_ACTION,
-				'nonce'                => 'apply-nonce',
-				'password'             => $password,
-				'row_actions'          => array(
-					0 => 'adopt',
-					1 => 'managed',
-				),
-				'row_review_nonces'    => array(
-					0 => $row_0_nonce,
-					1 => $row_1_nonce,
-				),
-				'credential_decisions' => array(
-					0 => array(
-						'action'    => 'import',
-						'target_id' => '',
-					),
-				),
-				'lookup_decisions'     => array(
-					0 => array(
-						'action'       => 'target',
-						'target_id'    => 'saved-profile',
-						'expected'     => '',
-						'review_nonce' => $lookup_nonce,
-					),
-				),
-			);
-
-			$cases = array(
-				'changed lookup choice'               => array(
-					'expected_label' => 'Public repository lookup “Mixed PAT”',
-					'overrides'      => array(
-						'selected_rows'    => array( '1' ),
-						'lookup_decisions' => array(
-							0 => array(
-								'action'       => 'import',
-								'target_id'    => '',
-								'expected'     => '',
-								'review_nonce' => $lookup_nonce,
-							),
-						),
-					),
-				),
-				'missing lookup nonce'                => array(
-					'expected_label' => 'Public repository lookup “Mixed PAT”',
-					'overrides'      => array(
-						'selected_rows'    => array( '1' ),
-						'lookup_decisions' => array(
-							0 => array(
-								'action'    => 'target',
-								'target_id' => 'saved-profile',
-								'expected'  => '',
-							),
-						),
-					),
-				),
-				'invalid lookup nonce'                => array(
-					'expected_label' => 'Public repository lookup “Mixed PAT”',
-					'overrides'      => array(
-						'selected_rows'    => array( '0', '1' ),
-						'lookup_decisions' => array(
-							0 => array(
-								'action'       => 'target',
-								'target_id'    => 'saved-profile',
-								'expected'     => '',
-								'review_nonce' => 'invalid-lookup-review-nonce',
-							),
-						),
-					),
-				),
-				'invalid row nonce with valid lookup' => array(
-					'expected_label' => 'Managed Plugin (zeta/zeta.php)',
-					'overrides'      => array(
-						'selected_rows'     => array( '1' ),
-						'row_review_nonces' => array(
-							0 => $row_0_nonce,
-							1 => 'invalid-row-review-nonce',
-						),
-					),
-				),
-				'missing row nonce with valid sibling row and valid lookup' => array(
-					'expected_label' => 'Public Plugin (alpha/alpha.php)',
-					'overrides'      => array(
-						'selected_rows'     => array( '0', '1' ),
-						'row_review_nonces' => array( 1 => $row_1_nonce ),
-					),
-				),
-			);
-			foreach ( $cases as $case => $spec ) {
-				$_POST    = array_replace( $base_apply, $spec['overrides'] );
-				$response = $controller->handle_native_request();
-				$results  = is_array( $response['portability_native_apply_results'] ?? null ) ? $response['portability_native_apply_results'] : array();
-				self::assertCount( 1, $results, $case );
-				self::assertSame( $spec['expected_label'], $results[0]['label'] ?? null, $case );
-				self::assertSame( 'skipped', $results[0]['status'] ?? null, $case );
-				self::assertStringContainsString( 'No changes were applied. Update the review before applying.', (string) ( $results[0]['message'] ?? '' ), $case );
-				self::assertSame( 0, $secrets->import_calls, $case );
-				self::assertNull( $lookups->get( 'gh' ), $case );
+			if ( null !== $review_nonce ) {
+				$entry['review_nonce'] = $review_nonce;
 			}
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary archive is outside WordPress media handling.
-			unlink( $file );
+			return array( 0 => $entry );
+		};
+
+		// Review with credential import (Row 1 recovery) + adoptable Row 0 + public lookup target on the SAME ZIP.
+		$_POST       = array(
+			'action'                  => PortabilityController::PREVIEW_ACTION,
+			'preview_nonce'           => 'preview-nonce',
+			'password'                => $password,
+			'selected_rows_submitted' => '1',
+			'selected_rows'           => array( '0', '1' ),
+			'credential_decisions'    => $import_decision,
+			'lookup_decisions'        => $lookup_decision(),
+		);
+		$reviewed    = $controller->handle_native_request();
+		$review_rows = is_array( $reviewed['portability_native_review_rows'] ?? null ) ? $reviewed['portability_native_review_rows'] : array();
+		$row_0_nonce = is_string( $review_rows[0]['review_nonce'] ?? null ) ? $review_rows[0]['review_nonce'] : '';
+		$row_1_nonce = is_string( $review_rows[1]['review_nonce'] ?? null ) ? $review_rows[1]['review_nonce'] : '';
+		self::assertNotSame( '', $row_0_nonce );
+		self::assertNotSame( '', $row_1_nonce );
+		$lookup_nonce = self::extract_attr( (string) ( $reviewed['portability_native_review_html'] ?? '' ), '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/' );
+
+		$base_apply = array(
+			'action'               => PortabilityController::APPLY_ACTION,
+			'nonce'                => 'apply-nonce',
+			'password'             => $password,
+			'row_actions'          => array(
+				0 => 'adopt',
+				1 => 'managed',
+			),
+			'row_review_nonces'    => array(
+				0 => $row_0_nonce,
+				1 => $row_1_nonce,
+			),
+			'credential_decisions' => $import_decision,
+			'lookup_decisions'     => $lookup_decision( review_nonce: $lookup_nonce ),
+		);
+
+		$cases = array(
+			'changed lookup choice'               => array(
+				'expected_label' => 'Public repository lookup “Mixed PAT”',
+				'overrides'      => array(
+					'selected_rows'    => array( '1' ),
+					'lookup_decisions' => $lookup_decision( 'import', '', $lookup_nonce ),
+				),
+			),
+			'missing lookup nonce'                => array(
+				'expected_label' => 'Public repository lookup “Mixed PAT”',
+				'overrides'      => array(
+					'selected_rows'    => array( '1' ),
+					'lookup_decisions' => $lookup_decision(),
+				),
+			),
+			'invalid lookup nonce'                => array(
+				'expected_label' => 'Public repository lookup “Mixed PAT”',
+				'overrides'      => array(
+					'selected_rows'    => array( '0', '1' ),
+					'lookup_decisions' => $lookup_decision( review_nonce: 'invalid-lookup-review-nonce' ),
+				),
+			),
+			'invalid row nonce with valid lookup' => array(
+				'expected_label' => 'Managed Plugin (zeta/zeta.php)',
+				'overrides'      => array(
+					'selected_rows'     => array( '1' ),
+					'row_review_nonces' => array(
+						0 => $row_0_nonce,
+						1 => 'invalid-row-review-nonce',
+					),
+				),
+			),
+			'missing row nonce with valid sibling row and valid lookup' => array(
+				'expected_label' => 'Public Plugin (alpha/alpha.php)',
+				'overrides'      => array(
+					'selected_rows'     => array( '0', '1' ),
+					'row_review_nonces' => array( 1 => $row_1_nonce ),
+				),
+			),
+		);
+		foreach ( $cases as $case => $spec ) {
+			$_POST    = array_replace( $base_apply, $spec['overrides'] );
+			$response = $controller->handle_native_request();
+			$results  = is_array( $response['portability_native_apply_results'] ?? null ) ? $response['portability_native_apply_results'] : array();
+			self::assertCount( 1, $results, $case );
+			self::assertSame( $spec['expected_label'], $results[0]['label'] ?? null, $case );
+			self::assertSame( 'skipped', $results[0]['status'] ?? null, $case );
+			self::assertStringContainsString( 'No changes were applied. Update the review before applying.', (string) ( $results[0]['message'] ?? '' ), $case );
+			self::assertSame( 0, $secrets->import_calls, $case );
+			self::assertNull( $lookups->get( 'gh' ), $case );
 		}
 	}
 
@@ -1839,17 +1731,17 @@ final class PortabilityControllerTest extends TestCase {
 		$this->with_uploaded_blueprint(
 			new PackageBlueprint( array( $this->blueprint_package() ) ),
 			function () use ( &$output ): void {
-				$failure = null;
 				ob_start();
 				try {
-					$this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_preview();
-				} catch ( RuntimeException $caught ) {
-					$failure = $caught;
+					self::assert_throws(
+						RuntimeException::class,
+						fn (): mixed => $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_preview(),
+						'The HTMX response must terminate through wp_die after writing the review HTML.',
+						'ran_booster_test_wp_die'
+					);
 				} finally {
 					$output = (string) ob_get_clean();
 				}
-				self::assertInstanceOf( RuntimeException::class, $failure, 'The HTMX response must terminate through wp_die after writing the review HTML.' );
-				self::assertSame( 'ran_booster_test_wp_die', $failure->getMessage() );
 			}
 		);
 
@@ -1870,31 +1762,27 @@ final class PortabilityControllerTest extends TestCase {
 	public function test_apply_result_notice_markup_maps_intents_and_escapes_html( string $status, string $label, string $message, string $expected_class ): void {
 		$html = PortabilityController::apply_result_notice_markup( $status, $label, $message, 'transferred_available', false );
 
-		self::assertStringContainsString( $expected_class, $html );
-		self::assertStringContainsString( 'data-portability-apply-status="' . $status . '"', $html );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringNotContainsString( '<img', $html );
-		self::assertStringNotContainsString( '<b>', $html );
+		self::assert_contains_all( $html, array( $expected_class, 'data-portability-apply-status="' . $status . '"' ) );
+		self::assert_omits_all( $html, array( '<script>', '<img', '<b>' ) );
 	}
 
 	public function test_handle_preview_htmx_refuses_unauthorized_before_upload_read(): void {
 		$_SERVER['HTTP_HX_REQUEST']                      = 'true';
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
 
-		$failure = null;
 		ob_start();
 		try {
-			$this->controller()->handle_preview();
-		} catch ( RuntimeException $caught ) {
-			$failure = $caught;
+			self::assert_throws(
+				RuntimeException::class,
+				fn (): mixed => $this->controller()->handle_preview(),
+				'Expected wp_die() for HTMX preview error.',
+				'ran_booster_test_wp_die'
+			);
 		} finally {
 			$output = (string) ob_get_clean();
 		}
-		self::assertInstanceOf( RuntimeException::class, $failure, 'Expected wp_die() for HTMX preview error.' );
-		self::assertSame( 'ran_booster_test_wp_die', $failure->getMessage() );
 
-		self::assertStringContainsString( 'id="ran-booster-portability-import-preview-message"', $output );
-		self::assertStringContainsString( 'is-error', $output );
+		self::assert_contains_all( $output, array( 'id="ran-booster-portability-import-preview-message"', 'is-error' ) );
 	}
 
 	public function test_apply_recomputes_and_skips_astale_submitted_action(): void {
@@ -2023,8 +1911,7 @@ final class PortabilityControllerTest extends TestCase {
 		$password   = 'correct-horse-battery-staple';
 		$catalog    = new ProviderSecretPolicyCatalog();
 		$secrets    = $this->saved_profile_secrets( $catalog );
-		$policy     = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id' ) )->get_credential_policy();
-		$registry   = new ProviderRegistry( array( $this->make_browsable_provider( 'gh', 'GitHub', $policy ) ), $catalog );
+		$registry   = new ProviderRegistry( array( $this->make_browsable_provider( 'gh', 'GitHub', $this->provider_policy( $secrets ) ) ), $catalog );
 		$controller = $this->make_controller( registry: $registry, secrets: $secrets );
 		$html       = $this->preview_blueprint_html(
 			$controller,
@@ -2040,8 +1927,7 @@ final class PortabilityControllerTest extends TestCase {
 			$password
 		);
 
-		self::assertStringContainsString( 'value="target" data-portability-credential-action', $html );
-		self::assertStringContainsString( 'value="saved-profile" selected', $html );
+		self::assert_contains_all( $html, array( 'value="target" data-portability-credential-action', 'value="saved-profile" selected' ) );
 	}
 
 	#[DataProvider( 'invalid_credential_decisions' )]
@@ -2188,12 +2074,11 @@ final class PortabilityControllerTest extends TestCase {
 
 		self::assertSame( 'complete-archive-bytes', $this->invoke_private( $this->controller(), 'archive_bytes', $path ) );
 		$GLOBALS['ran_booster_repository_admin_file_read'] = static fn(): string => 'short';
-		try {
-			$this->invoke_private( $this->controller(), 'archive_bytes', $path );
-			self::fail( 'A short archive read must fail before download headers are sent.' );
-		} catch ( InvalidArgumentException ) {
-			$this->addToAssertionCount( 1 );
-		}
+		self::assert_throws(
+			InvalidArgumentException::class,
+			fn (): mixed => $this->invoke_private( $this->controller(), 'archive_bytes', $path ),
+			'A short archive read must fail before download headers are sent.'
+		);
 
 		$GLOBALS['ran_booster_repository_admin_file_read'] = false;
 		$this->expectException( InvalidArgumentException::class );
@@ -2289,13 +2174,11 @@ final class PortabilityControllerTest extends TestCase {
 		$facts = $this->assert_one_site_row( $database );
 		self::assertSame( array( 2, 'Work account', "Alpha\x1FGamma", 'Beta' ), array( $facts['credential_count'], $facts['exported_credentials'], $facts['exported_plugins'], $facts['exported_themes'] ) );
 		self::assertSame( '2 (Work account and 1 more)', \RAN\Admin\DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( $facts ) )['Credentials'] );
-		$recorded = $this->recorded_text( array( $lines, $database->inserted, $database->prepared ) );
-		foreach ( array( 'secret-', 'hidden-label-canary', 'one/one.php', 'three/three.php', 'owner/repository', 'repository-id' ) as $private ) {
-			self::assertStringNotContainsString( $private, $recorded );
-		}
-		foreach ( array( 'Alpha', 'Beta', 'Gamma', 'Work account' ) as $name ) {
-			self::assertStringNotContainsString( $name, $this->recorded_text( $lines ) );
-		}
+		self::assert_omits_all(
+			$this->recorded_text( array( $lines, $database->inserted, $database->prepared ) ),
+			array( 'secret-', 'hidden-label-canary', 'one/one.php', 'three/three.php', 'owner/repository', 'repository-id' )
+		);
+		self::assert_omits_all( $this->recorded_text( $lines ), array( 'Alpha', 'Beta', 'Gamma', 'Work account' ) );
 	}
 
 	public function test_long_non_ascii_names_stay_within_budget_and_keep_the_details_visible(): void {
@@ -2475,18 +2358,16 @@ final class PortabilityControllerTest extends TestCase {
 		$level = ob_get_level();
 		ob_start();
 		echo $zip; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Stands in for the ZIP the export emits.
-		$thrown = null;
 		try {
-			$this->invoke_private( $controller, 'record_export', new PackageBlueprint( array( $this->blueprint_package() ) ) );
-		} catch ( \DomainException $exception ) {
-			$thrown = $exception;
+			self::assert_throws(
+				\DomainException::class,
+				fn (): mixed => $this->invoke_private( $controller, 'record_export', new PackageBlueprint( array( $this->blueprint_package() ) ) )
+			);
 		} finally {
 			$open    = ob_get_level();
 			$printed = (string) ob_get_clean();
-			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
 		}
 
-		self::assertInstanceOf( \DomainException::class, $thrown );
 		self::assertSame( $level + 1, $open );
 		self::assertSame( $zip, $printed );
 	}
@@ -2667,21 +2548,18 @@ PHP;
 		$level = ob_get_level();
 		ob_start();
 		echo 'ZIP-BYTES';
-		$thrown = null;
 		try {
-			$this->invoke_private( $controller, 'record_export', new PackageBlueprint( array( $this->blueprint_package() ) ) );
-		} catch ( \DomainException $exception ) {
-			$thrown = $exception;
+			// The listener's exception reaches the caller instead of being logged as an unrecorded export.
+			self::assert_throws(
+				\DomainException::class,
+				fn (): mixed => $this->invoke_private( $controller, 'record_export', new PackageBlueprint( array( $this->blueprint_package() ) ) )
+			);
 		} finally {
 			$lines   = $this->captured_log_lines();
 			$open    = ob_get_level();
 			$printed = (string) ob_get_clean();
-			$this->stop_log_capture();
-			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
 		}
 
-		// The listener's exception reaches the caller instead of being logged as an unrecorded export.
-		self::assertInstanceOf( \DomainException::class, $thrown );
 		self::assertSame( array( 'blueprint.export blueprint.exported' ), $heard->getArrayCopy() );
 		self::assertSame( $level + 1, $open, 'Only the buffer opened around the listeners is closed.' );
 		self::assertSame( 'ZIP-BYTES', $printed );
@@ -2757,6 +2635,22 @@ PHP;
 		);
 	}
 
+	/** @param array{controller: PortabilityController, blueprint: PackageBlueprint, review_nonce: string} $fixture */
+	private function apply_activity_row( array $fixture ): mixed {
+		return $this->with_uploaded_blueprint(
+			$fixture['blueprint'],
+			static function () use ( $fixture ): mixed {
+				$_POST = array(
+					'row'           => '0',
+					'review_action' => 'install',
+					'selected_rows' => array( '0' ),
+					'review_nonce'  => $fixture['review_nonce'],
+				);
+				return $fixture['controller']->handle_apply();
+			}
+		);
+	}
+
 	public function test_a_throwing_activity_listener_runs_after_the_apply_result_and_never_becomes_a_failed_install(): void {
 		$database               = new \RAN\Tests\Activity\ActivityConnection();
 		$database->read_results = array( array( $this->failed_install_activity_row( str_repeat( 'b', 32 ) ) ) );
@@ -2767,35 +2661,11 @@ PHP;
 			throw new \DomainException( 'Listener failure.' );
 		};
 		$this->start_log_capture();
-		$thrown = null;
-		try {
-			$this->with_uploaded_blueprint(
-				$fixture['blueprint'],
-				static function () use ( $fixture, &$thrown ): void {
-					$_POST = array(
-						'row'           => '0',
-						'review_action' => 'install',
-						'selected_rows' => array( '0' ),
-						'review_nonce'  => $fixture['review_nonce'],
-					);
-					try {
-						$fixture['controller']->handle_apply();
-					} catch ( \DomainException $exception ) {
-						$thrown = $exception;
-					}
-				}
-			);
-		} finally {
-			$lines = $this->captured_log_lines();
-			$this->stop_log_capture();
-			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
-		}
-
 		// The package's own result is settled and logged first; the listener's exception then reaches the caller
 		// instead of being converted into a generic failed apply.
-		self::assertInstanceOf( \DomainException::class, $thrown );
+		self::assert_throws( \DomainException::class, fn (): mixed => $this->apply_activity_row( $fixture ) );
 		self::assertSame( array( 'package.install failed provider_unavailable' ), $heard->getArrayCopy() );
-		self::assertSame( array( '[ran-booster] Blueprint package apply finished. {"operation":"portability_apply","outcome_code":"failed","state":"none","package_slug":"example"}' ), $lines );
+		self::assertSame( array( '[ran-booster] Blueprint package apply finished. {"operation":"portability_apply","outcome_code":"failed","state":"none","package_slug":"example"}' ), $this->captured_log_lines() );
 	}
 
 	public function test_a_throwing_activity_readback_during_apply_announcement_still_delivers_the_json_response(): void {
@@ -2806,24 +2676,8 @@ PHP;
 			// Listener presence triggers ActivityStore::fire() readback.
 		};
 		$this->start_log_capture();
-		try {
-			$response = $this->with_uploaded_blueprint(
-				$fixture['blueprint'],
-				static function () use ( $fixture ): mixed {
-					$_POST = array(
-						'row'           => '0',
-						'review_action' => 'install',
-						'selected_rows' => array( '0' ),
-						'review_nonce'  => $fixture['review_nonce'],
-					);
-					return $fixture['controller']->handle_apply();
-				}
-			);
-		} finally {
-			$lines = $this->captured_log_lines();
-			$this->stop_log_capture();
-			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
-		}
+		$response = $this->apply_activity_row( $fixture );
+		$lines    = $this->captured_log_lines();
 
 		self::assertIsArray( $response );
 		self::assertTrue( $response['success'] ?? false );
@@ -2842,29 +2696,8 @@ PHP;
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function () use ( $preconstructed ): void {
 			throw $preconstructed;
 		};
-		$thrown = null;
-		try {
-			$this->with_uploaded_blueprint(
-				$fixture['blueprint'],
-				static function () use ( $fixture, &$thrown ): void {
-					$_POST = array(
-						'row'           => '0',
-						'review_action' => 'install',
-						'selected_rows' => array( '0' ),
-						'review_nonce'  => $fixture['review_nonce'],
-					);
-					try {
-						$fixture['controller']->handle_apply();
-					} catch ( \DomainException $exception ) {
-						$thrown = $exception;
-					}
-				}
-			);
-		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_options'] );
-		}
 
-		self::assertSame( $preconstructed, $thrown );
+		self::assertSame( $preconstructed, self::assert_throws( \DomainException::class, fn (): mixed => $this->apply_activity_row( $fixture ) ) );
 	}
 
 	/** @return array<string, mixed> The one completed row's facts. */
@@ -2999,17 +2832,20 @@ PHP;
 
 	#[DataProvider( 'actionable_archive_refusals' )]
 	public function test_preview_and_apply_explain_actionable_archive_refusals( bool $legacy, string $message ): void {
-		$file = $this->blueprint_archive( $this->credential_blueprint(), 'correct-horse-battery-staple' );
 		if ( $legacy ) {
 			if ( ! \ZipArchive::isEncryptionMethodSupported( \ZipArchive::EM_AES_256, true ) ) {
 				self::markTestSkipped( 'This libzip cannot write an AES-256 fixture.' );
 			}
-			$zip = new \ZipArchive();
+			$file = tempnam( sys_get_temp_dir(), 'ran-booster-legacy-archive-' );
+			self::assertIsString( $file );
+			$this->temp_files[] = $file;
+			$zip                = new \ZipArchive();
 			self::assertTrue( $zip->open( $file, \ZipArchive::OVERWRITE ) );
 			self::assertTrue( $zip->addFromString( BlueprintArchive::ENTRY, '{}' ) );
 			self::assertTrue( $zip->setEncryptionName( BlueprintArchive::ENTRY, \ZipArchive::EM_AES_256, 'archive-test-password' ) );
 			self::assertTrue( $zip->close() );
 		} else {
+			$file = $this->blueprint_archive( $this->credential_blueprint(), 'correct-horse-battery-staple' );
 			$GLOBALS['ran_booster_test_without_blueprint_sodium'] = true;
 		}
 		$this->set_uploaded_blueprint( $file );
@@ -3249,10 +3085,7 @@ PHP;
 		$roots      = array( sys_get_temp_dir() . '/ran-booster-missing-' . bin2hex( random_bytes( 4 ) ) . '/' );
 		$restricted = array();
 		foreach ( array( 0500, 0600 ) as $mode ) {
-			$directory = sys_get_temp_dir() . '/ran-booster-restricted-' . bin2hex( random_bytes( 4 ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native restricted fixture directory; no WordPress filesystem is loaded.
-			self::assertTrue( mkdir( $directory, $mode ) );
-			$restricted[] = $directory;
+			$restricted[] = $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-restricted-' . bin2hex( random_bytes( 4 ) ), $mode );
 		}
 		// A root user ignores these modes, so the restricted cases apply only where they really restrict: read-only, then writable but not searchable.
 		if ( ! is_writable( $restricted[0] ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Native fixture probe.
@@ -3264,50 +3097,32 @@ PHP;
 		$missing_target = sys_get_temp_dir() . '/blueprint-missing-target-' . bin2hex( random_bytes( 4 ) );
 		$link           = sys_get_temp_dir() . '/blueprint-broken-root-link-' . bin2hex( random_bytes( 4 ) );
 		self::assertTrue( symlink( $missing_target, $link ) );
-		$roots[] = $link . '/';
-		$shared  = sys_get_temp_dir() . '/blueprint-unsafe-root';
-		self::assertTrue( mkdir( $shared, 0700 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a root with controlled permissions.
+		$this->temp_files[] = $link;
+		$roots[]            = $link . '/';
+		$shared             = $this->make_temp_dir( sys_get_temp_dir() . '/blueprint-unsafe-root' );
 		self::assertTrue( chmod( $shared, 0777 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a shared root without the sticky bit.
 		$roots[] = $shared;
-		$notices = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Checks that staging failures do not leak native paths in PHP warnings.
-		set_error_handler(
-			static function ( int $level, string $message ) use ( &$notices ): bool {
-				$notices[] = $level . ':' . $message;
-				return true;
-			},
-			E_NOTICE | E_WARNING
-		);
 		$this->start_log_capture();
-		try {
-			foreach ( $roots as $root ) {
-				$GLOBALS['ran_booster_repository_admin_temp_dir'] = $root;
-				$result = $this->export_controller()->handle_export();
-				self::assertSame( array( 500, 'Booster could not create the Blueprint ZIP. Try again.' ), array( $result['status'], $result['data']['message'] ) );
+		$notices = $this->capture_warnings(
+			function () use ( $roots ): void {
+				foreach ( $roots as $root ) {
+					$GLOBALS['ran_booster_repository_admin_temp_dir'] = $root;
+					$result = $this->export_controller()->handle_export();
+					self::assertSame( array( 500, 'Booster could not create the Blueprint ZIP. Try again.' ), array( $result['status'], $result['data']['message'] ) );
+				}
 			}
-			$lines = $this->captured_log_lines();
-		} finally {
-			$this->stop_log_capture();
-			restore_error_handler();
-			unset( $GLOBALS['ran_booster_repository_admin_temp_dir'] );
-			unlink( $link ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only the fixture symlink.
-			rmdir( $shared ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only the fixture directory.
-			foreach ( $restricted as $directory ) {
-				rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes this test's own directory.
-			}
-		}
+		);
 
-		self::assertSame( array_fill( 0, count( $roots ), '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"temp_dir","http_status":"500"}' ), $lines );
+		self::assertSame( array_fill( 0, count( $roots ), '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"temp_dir","http_status":"500"}' ), $this->captured_log_lines() );
 		self::assertSame( array(), $notices );
 	}
 
 	public function test_export_stages_under_canonical_target_for_symlinked_temp_root(): void {
-		$target = sys_get_temp_dir() . '/ran-booster-canonical-root-' . bin2hex( random_bytes( 4 ) );
+		$target = $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-canonical-root-' . bin2hex( random_bytes( 4 ) ) );
 		$alias  = sys_get_temp_dir() . '/ran-booster-alias-root-' . bin2hex( random_bytes( 4 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a private canonical staging root fixture.
-		self::assertTrue( mkdir( $target, 0700 ) );
 		self::assertTrue( symlink( $target, $alias ) );
-		$canonical = realpath( $target );
+		$this->temp_files[] = $alias;
+		$canonical          = realpath( $target );
 		self::assertIsString( $canonical );
 		$staged_dir = '';
 		$blueprint  = new PackageBlueprint( array( $this->blueprint_package() ) );
@@ -3318,30 +3133,19 @@ PHP;
 			$staged_dir = dirname( $path );
 			return file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only this test's temporary ZIP fixture.
 		};
-		try {
-			$bytes = $this->invoke_private_args( $controller, 'staged_export_bytes', array( $blueprint, null, &$step ) );
-			self::assertIsString( $bytes );
-			self::assertStringStartsWith( 'PK', $bytes );
-			self::assertSame( $canonical, dirname( $staged_dir ) );
-			self::assertDirectoryDoesNotExist( $staged_dir );
-		} finally {
-			unset( $GLOBALS['ran_booster_repository_admin_temp_dir'], $GLOBALS['ran_booster_repository_admin_file_read'] );
-			unlink( $alias ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this test's fixture symlink.
-			rmdir( $target ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's fixture directory.
-		}
+
+		$bytes = $this->invoke_private_args( $controller, 'staged_export_bytes', array( $blueprint, null, &$step ) );
+		self::assertIsString( $bytes );
+		self::assertStringStartsWith( 'PK', $bytes );
+		self::assertSame( $canonical, dirname( $staged_dir ) );
+		self::assertDirectoryDoesNotExist( $staged_dir );
 	}
 
 	public function test_export_succeeds_under_site_scoped_open_basedir(): void {
-		$outer = sys_get_temp_dir() . '/ran-booster-open-basedir-' . bin2hex( random_bytes( 4 ) );
-		$root  = $outer . '/site-tmp';
-		$space = $outer . '/site-tmp ';
-		$bad   = $root . '/unsafe-777';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates isolated open_basedir fixture roots.
-		self::assertTrue( mkdir( $root, 0700, true ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates an open_basedir root whose name ends in a space.
-		self::assertTrue( mkdir( $space, 0700 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates an unsafe child root inside open_basedir.
-		self::assertTrue( mkdir( $bad, 0700 ) );
+		$outer = $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-open-basedir-' . bin2hex( random_bytes( 4 ) ) );
+		$root  = $this->make_temp_dir( $outer . '/site-tmp' );
+		$space = $this->make_temp_dir( $outer . '/site-tmp ' );
+		$bad   = $this->make_temp_dir( $root . '/unsafe-777' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a world-writable non-sticky root inside open_basedir.
 		self::assertTrue( chmod( $bad, 0777 ) );
 		$canonical_root  = realpath( $root );
@@ -3350,13 +3154,13 @@ PHP;
 		self::assertIsString( $canonical_root );
 		self::assertIsString( $canonical_space );
 		self::assertIsString( $repo_root );
-		$probe = <<<'PHP'
-namespace RAN\Admin {
+		$actual = $this->run_staged_export_probe(
+			<<<'PHP'
 	function get_temp_dir(): string {
 		return $GLOBALS['probe_temp_dir'];
 	}
-}
-namespace {
+PHP,
+			<<<'PHP'
 	$warnings = array();
 	set_error_handler(
 		static function ( int $level, string $message ) use ( &$warnings ): bool {
@@ -3365,11 +3169,6 @@ namespace {
 		},
 		E_WARNING | E_NOTICE
 	);
-	require $argv[1] . '/vendor/autoload.php';
-	$blueprint = new \RAN\Portability\PackageBlueprint(
-		array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) )
-	);
-PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<<'PHP'
 	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
 	$step = 'temp_dir';
 	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
@@ -3394,35 +3193,25 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 			'warnings'    => $warnings,
 		)
 	);
-}
-PHP;
-		try {
-			$result = $this->run_php_probe(
-				$probe,
-				array( $canonical_root, $bad, $canonical_space ),
-				array( 'open_basedir=' . $canonical_root . PATH_SEPARATOR . $canonical_space . PATH_SEPARATOR . $repo_root )
-			);
-			self::assertSame( '', $result['stderr'] );
-			self::assertSame(
-				array(
-					'ok'          => true,
-					'space_ok'    => true,
-					'bad_refused' => true,
-					'warnings'    => array(),
-				),
-				json_decode( $result['stdout'], true, 4, JSON_THROW_ON_ERROR )
-			);
-		} finally {
-			rmdir( $bad ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's unsafe child directory.
-			rmdir( $canonical_space ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's trailing-space temp root.
-			rmdir( $canonical_root ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's allowed temp root.
-			rmdir( $outer ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's outer fixture directory.
-		}
+PHP,
+			array( $canonical_root, $bad, $canonical_space ),
+			array( 'open_basedir=' . $canonical_root . PATH_SEPARATOR . $canonical_space . PATH_SEPARATOR . $repo_root )
+		);
+
+		self::assertSame(
+			array(
+				'ok'          => true,
+				'space_ok'    => true,
+				'bad_refused' => true,
+				'warnings'    => array(),
+			),
+			$actual
+		);
 	}
 
 	public function test_export_evaluates_configured_posix_root_instead_of_discarding_slash(): void {
-		$probe  = <<<'PHP'
-namespace RAN\Admin {
+		$actual = $this->run_staged_export_probe(
+			<<<'PHP'
 	function get_temp_dir(): string {
 		return '/';
 	}
@@ -3438,15 +3227,10 @@ namespace RAN\Admin {
 		$GLOBALS['probe_mkdirs'][] = $directory;
 		return false;
 	}
-}
-namespace {
-	require $argv[1] . '/vendor/autoload.php';
+PHP,
+			<<<'PHP'
 	$GLOBALS['probe_lstats'] = array();
 	$GLOBALS['probe_mkdirs'] = array();
-	$blueprint = new \RAN\Portability\PackageBlueprint(
-		array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) )
-	);
-PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<<'PHP'
 	$step   = 'temp_dir';
 	$failed = false;
 	try {
@@ -3462,17 +3246,16 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 				&& 1 === preg_match( '/^\/ran-booster-blueprint-[0-9a-f]{32}$/D', $GLOBALS['probe_mkdirs'][0] ),
 		)
 	);
-}
-PHP;
-		$result = $this->run_php_probe( $probe );
-		self::assertSame( '', $result['stderr'] );
+PHP
+		);
+
 		self::assertSame(
 			array(
 				'failed'            => true,
 				'lstats'            => array( '/' ),
 				'mkdir_single_root' => true,
 			),
-			json_decode( $result['stdout'], true, 4, JSON_THROW_ON_ERROR )
+			$actual
 		);
 	}
 
@@ -3480,13 +3263,9 @@ PHP;
 		if ( 'Windows' === PHP_OS_FAMILY || '\\' === DIRECTORY_SEPARATOR ) {
 			self::markTestSkipped( 'Backslash is a path separator on Windows.' );
 		}
-		$outer     = sys_get_temp_dir() . '/ran-booster-backslash-' . bin2hex( random_bytes( 4 ) );
-		$sibling   = $outer . '/ending';
-		$backslash = $outer . '/ending\\';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates isolated sibling and trailing-backslash fixture roots.
-		self::assertTrue( mkdir( $sibling, 0700, true ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a POSIX root whose name literally ends in a backslash.
-		self::assertTrue( mkdir( $backslash, 0700 ) );
+		$outer               = $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-backslash-' . bin2hex( random_bytes( 4 ) ) );
+		$sibling             = $this->make_temp_dir( $outer . '/ending' );
+		$backslash           = $this->make_temp_dir( $outer . '/ending\\' );
 		$canonical_backslash = realpath( $backslash );
 		$canonical_sibling   = realpath( $sibling );
 		$repo_root           = realpath( dirname( __DIR__, 2 ) );
@@ -3502,13 +3281,16 @@ PHP;
 			$staged_dir = dirname( $path );
 			return file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only this test's temporary ZIP fixture.
 		};
-		$probe            = <<<'PHP'
-namespace RAN\Admin {
-	function get_temp_dir(): string {
-		// Mirror WordPress Core's trailingslashit( WP_TEMP_DIR ) behavior, which strips a literal trailing backslash.
-		return rtrim( (string) constant( 'WP_TEMP_DIR' ), '/\\' ) . '/';
-	}
 
+		$bytes = $this->invoke_private_args( $controller, 'staged_export_bytes', array( $blueprint, null, &$step ) );
+		self::assertIsString( $bytes );
+		self::assertStringStartsWith( 'PK', $bytes );
+		self::assertSame( $canonical_backslash, dirname( $staged_dir ) );
+		self::assertDirectoryDoesNotExist( $staged_dir );
+		self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_backslash ), array( '.', '..' ) ) ) );
+		self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_sibling ), array( '.', '..' ) ) ) );
+
+		$observe_archive = <<<'PHP'
 	function file_get_contents( string $filename ): string|false {
 		$GLOBALS['probe_observed_archive'] = array(
 			'exists' => is_file( $filename ),
@@ -3518,14 +3300,17 @@ namespace RAN\Admin {
 		);
 		return \file_get_contents( $filename );
 	}
-}
-namespace {
+PHP;
+		$wp_temp_ns      = <<<'PHP'
+	function get_temp_dir(): string {
+		// Mirror WordPress Core's trailingslashit( WP_TEMP_DIR ) behavior, which strips a literal trailing backslash.
+		return rtrim( (string) constant( 'WP_TEMP_DIR' ), '/\\' ) . '/';
+	}
+PHP . "\n" . $observe_archive;
+		$wp_temp_actual  = $this->run_staged_export_probe(
+			$wp_temp_ns,
+			<<<'PHP'
 	define( 'WP_TEMP_DIR', $argv[2] );
-	require $argv[1] . '/vendor/autoload.php';
-	$blueprint = new \RAN\Portability\PackageBlueprint(
-		array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) )
-	);
-PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<<'PHP'
 	$wp_temp_stripped = ( $argv[3] . '/' ) === \RAN\Admin\get_temp_dir();
 	$step  = 'temp_dir';
 	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
@@ -3541,10 +3326,24 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 			'root_clean'       => array() === $root_entries,
 		)
 	);
-}
-PHP;
-		$precedence_probe = <<<'PHP'
-namespace RAN\Admin {
+PHP,
+			array( $canonical_backslash, $canonical_sibling ),
+			array( 'open_basedir=' . $canonical_backslash . PATH_SEPARATOR . $repo_root )
+		);
+		self::assertSame(
+			array(
+				'wp_temp_stripped' => true,
+				'archive_existed'  => true,
+				'archive_parent'   => $canonical_backslash,
+				'observed_removed' => true,
+				'ok'               => true,
+				'root_clean'       => true,
+			),
+			$wp_temp_actual
+		);
+		self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_sibling ), array( '.', '..' ) ) ) );
+
+		$precedence_ns   = <<<'PHP'
 	function get_temp_dir(): string {
 		if ( function_exists( 'sys_get_temp_dir' ) ) {
 			$temp = sys_get_temp_dir();
@@ -3558,23 +3357,8 @@ namespace RAN\Admin {
 		}
 		return '/tmp/';
 	}
-
-	function file_get_contents( string $filename ): string|false {
-		$GLOBALS['probe_observed_archive'] = array(
-			'exists' => is_file( $filename ),
-			'file'   => $filename,
-			'dir'    => dirname( $filename ),
-			'parent' => dirname( dirname( $filename ) ),
-		);
-		return \file_get_contents( $filename );
-	}
-}
-namespace {
-	require $argv[1] . '/vendor/autoload.php';
-	$blueprint = new \RAN\Portability\PackageBlueprint(
-		array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) )
-	);
-PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<<'PHP'
+PHP . "\n" . $observe_archive;
+		$precedence_body = <<<'PHP'
 	$step     = 'temp_dir';
 	$bytes    = $method->invokeArgs( $controller, array( $blueprint, null, &$step ) );
 	$observed = $GLOBALS['probe_observed_archive'] ?? array();
@@ -3588,67 +3372,31 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 			'sibling_clean'    => array() === array_values( array_diff( (array) scandir( $argv[3] ), array( '.', '..' ) ) ),
 		)
 	);
-}
 PHP;
-		try {
-			$bytes = $this->invoke_private_args( $controller, 'staged_export_bytes', array( $blueprint, null, &$step ) );
-			self::assertIsString( $bytes );
-			self::assertStringStartsWith( 'PK', $bytes );
-			self::assertSame( $canonical_backslash, dirname( $staged_dir ) );
-			self::assertDirectoryDoesNotExist( $staged_dir );
-			self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_backslash ), array( '.', '..' ) ) ) );
-			self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_sibling ), array( '.', '..' ) ) ) );
-
-			$wp_temp_res = $this->run_php_probe(
-				$probe,
-				array( $canonical_backslash, $canonical_sibling ),
-				array( 'open_basedir=' . $canonical_backslash . PATH_SEPARATOR . $repo_root )
-			);
-			self::assertSame( '', $wp_temp_res['stderr'] );
+		// Higher-priority sys_temp_dir (ending) must win over lower-priority upload_tmp_dir (ending\);
+		// disabled sys_get_temp_dir must fall through cleanly to upload_tmp_dir (ending\).
+		foreach ( array(
+			array(
+				array( 'sys_temp_dir=' . $canonical_sibling, 'upload_tmp_dir=' . $canonical_backslash ),
+				$canonical_sibling,
+			),
+			array(
+				array( 'disable_functions=sys_get_temp_dir', 'upload_tmp_dir=' . $canonical_backslash ),
+				$canonical_backslash,
+			),
+		) as list( $ini_options, $expected_parent ) ) {
+			$prec_actual = $this->run_staged_export_probe( $precedence_ns, $precedence_body, array( $canonical_backslash, $canonical_sibling ), $ini_options );
 			self::assertSame(
 				array(
-					'wp_temp_stripped' => true,
-					'archive_existed'  => true,
-					'archive_parent'   => $canonical_backslash,
-					'observed_removed' => true,
 					'ok'               => true,
-					'root_clean'       => true,
+					'archive_existed'  => true,
+					'archive_parent'   => $expected_parent,
+					'observed_removed' => true,
+					'backslash_clean'  => true,
+					'sibling_clean'    => true,
 				),
-				json_decode( $wp_temp_res['stdout'], true, 4, JSON_THROW_ON_ERROR )
+				$prec_actual
 			);
-			self::assertSame( array(), array_values( array_diff( (array) scandir( $canonical_sibling ), array( '.', '..' ) ) ) );
-
-			// Higher-priority sys_temp_dir (ending) must win over lower-priority upload_tmp_dir (ending\);
-			// disabled sys_get_temp_dir must fall through cleanly to upload_tmp_dir (ending\).
-			foreach ( array(
-				array(
-					array( 'sys_temp_dir=' . $canonical_sibling, 'upload_tmp_dir=' . $canonical_backslash ),
-					$canonical_sibling,
-				),
-				array(
-					array( 'disable_functions=sys_get_temp_dir', 'upload_tmp_dir=' . $canonical_backslash ),
-					$canonical_backslash,
-				),
-			) as list( $ini_options, $expected_parent ) ) {
-				$prec_res = $this->run_php_probe( $precedence_probe, array( $canonical_backslash, $canonical_sibling ), $ini_options );
-				self::assertSame( '', $prec_res['stderr'] );
-				self::assertSame(
-					array(
-						'ok'               => true,
-						'archive_existed'  => true,
-						'archive_parent'   => $expected_parent,
-						'observed_removed' => true,
-						'backslash_clean'  => true,
-						'sibling_clean'    => true,
-					),
-					json_decode( $prec_res['stdout'], true, 4, JSON_THROW_ON_ERROR )
-				);
-			}
-		} finally {
-			unset( $GLOBALS['ran_booster_repository_admin_temp_dir'], $GLOBALS['ran_booster_repository_admin_file_read'] );
-			rmdir( $canonical_backslash ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's trailing-backslash root.
-			rmdir( $canonical_sibling ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's sibling root.
-			rmdir( $outer ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's outer fixture directory.
 		}
 	}
 
@@ -3660,111 +3408,73 @@ PHP;
 
 	#[DataProvider( 'export_staging_cleanup_failure_cases' )]
 	public function test_export_reports_archive_cleanup_and_refuses_delivery_when_staging_cleanup_fails( bool $read_succeeds ): void {
-		$_POST['packages']        = array( 'plugin' => array( 'example/example.php' ) );
-		$_POST['response_format'] = 'json';
-		$staged_dir               = '';
-		$blocker                  = '';
-		$warnings                 = array();
-		$GLOBALS['ran_booster_repository_admin_file_read'] = static function ( string $path ) use ( &$staged_dir, &$blocker, $read_succeeds ): string|false {
-			$staged_dir = dirname( $path );
-			$blocker    = $staged_dir . '/blocker';
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Forces deterministic rmdir failure even when running as root.
-			mkdir( $blocker, 0700 );
+		$_POST['packages']                                 = array( 'plugin' => array( 'example/example.php' ) );
+		$_POST['response_format']                          = 'json';
+		$staged_dir                                        = '';
+		$GLOBALS['ran_booster_repository_admin_file_read'] = function ( string $path ) use ( &$staged_dir, $read_succeeds ): string|false {
+			$staged_dir        = dirname( $path );
+			$this->temp_dirs[] = $staged_dir;
+			// Forces deterministic rmdir failure even when running as root.
+			$this->make_temp_dir( $staged_dir . '/blocker' );
 			return $read_succeeds
 				? file_get_contents( $path ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only this test's temporary ZIP fixture.
 				: false;
 		};
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verifies staging cleanup warnings remain contained.
-		set_error_handler(
-			static function ( int $level, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $level . ':' . $message;
-				return true;
-			},
-			E_NOTICE | E_WARNING
-		);
 		$this->start_log_capture();
-		try {
-			$result = $this->export_controller()->handle_export();
-			self::assertSame( 500, $result['status'] );
-			self::assertSame( 'Booster could not create the Blueprint ZIP. Try again.', $result['data']['message'] );
-			self::assertSame( array(), $warnings );
-			self::assertNotSame( '', $staged_dir );
-			self::assertDirectoryExists( $staged_dir );
-			self::assertSame( array( '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"archive_cleanup","http_status":"500","exception_class":"InvalidArgumentException","exception_code":"0"}' ), $this->captured_log_lines() );
-		} finally {
-			$this->stop_log_capture();
-			restore_error_handler();
-			unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
-			if ( '' !== $blocker && is_dir( $blocker ) ) {
-				rmdir( $blocker ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes blocker so cleanup can finish.
+		$result   = null;
+		$warnings = $this->capture_warnings(
+			function () use ( &$result ): void {
+				$result = $this->export_controller()->handle_export();
 			}
-			if ( '' !== $staged_dir && is_dir( $staged_dir ) ) {
-				rmdir( $staged_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleans up this test's staging directory.
-			}
-		}
+		);
+
+		self::assertIsArray( $result );
+		self::assertSame( 500, $result['status'] );
+		self::assertSame( 'Booster could not create the Blueprint ZIP. Try again.', $result['data']['message'] );
+		self::assertSame( array(), $warnings );
+		self::assertNotSame( '', $staged_dir );
+		self::assertDirectoryExists( $staged_dir );
+		self::assertSame( array( '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"archive_cleanup","http_status":"500","exception_class":"InvalidArgumentException","exception_code":"0"}' ), $this->captured_log_lines() );
 	}
 
 	public function test_export_refuses_delivery_when_staging_directory_loses_private_mode_or_vanishes(): void {
-		$probe = sys_get_temp_dir() . '/ran-booster-identity-probe-' . bin2hex( random_bytes( 4 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a real private staging directory probe.
-		self::assertTrue( mkdir( $probe, 0700 ) );
+		$probe    = $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-identity-probe-' . bin2hex( random_bytes( 4 ) ) );
 		$expected = lstat( $probe );
 		self::assertIsArray( $expected );
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verifies missing-directory identity checks emit no escaping warnings.
-		set_error_handler(
-			static function ( int $level, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $level . ':' . $message;
-				return true;
-			},
-			E_NOTICE | E_WARNING
-		);
-		try {
-			self::assertSame( 'private', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a directory whose mode widened after creation.
-			self::assertTrue( chmod( $probe, 0750 ) );
-			self::assertSame( 'widened', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Models a vanished staging directory.
-			self::assertTrue( rmdir( $probe ) );
-			self::assertSame( 'mismatch', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
-			self::assertSame( array(), $warnings );
-		} finally {
-			restore_error_handler();
-			if ( is_dir( $probe ) ) {
-				rmdir( $probe ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes probe directory on early assertion failure.
+		$warnings = $this->capture_warnings(
+			function () use ( $probe, $expected ): void {
+				self::assertSame( 'private', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a directory whose mode widened after creation.
+				self::assertTrue( chmod( $probe, 0750 ) );
+				self::assertSame( 'widened', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Models a vanished staging directory.
+				self::assertTrue( rmdir( $probe ) );
+				self::assertSame( 'mismatch', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
 			}
-		}
+		);
+		self::assertSame( array(), $warnings );
 
 		$_POST['packages']                                 = array( 'plugin' => array( 'example/example.php' ) );
 		$_POST['response_format']                          = 'json';
 		$staged_dir                                        = '';
-		$GLOBALS['ran_booster_repository_admin_file_read'] = static function ( string $path ) use ( &$staged_dir ): string|false {
-			$staged_dir = dirname( $path );
+		$GLOBALS['ran_booster_repository_admin_file_read'] = function ( string $path ) use ( &$staged_dir ): string|false {
+			$staged_dir        = dirname( $path );
+			$this->temp_dirs[] = $staged_dir;
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Widens permissions before delivery to confirm best-effort removal still refuses delivery.
 			chmod( $staged_dir, 0750 );
 			return file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads only this test's temporary ZIP fixture.
 		};
-		try {
-			$result = $this->export_controller()->handle_export();
-			self::assertSame( 500, $result['status'] );
-			self::assertNotSame( '', $staged_dir );
-			self::assertDirectoryDoesNotExist( $staged_dir );
-		} finally {
-			unset( $GLOBALS['ran_booster_repository_admin_file_read'] );
-			if ( '' !== $staged_dir && is_dir( $staged_dir ) ) {
-				rmdir( $staged_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes staging directory on assertion failure.
-			}
-		}
+		$result = $this->export_controller()->handle_export();
+		self::assertSame( 500, $result['status'] );
+		self::assertNotSame( '', $staged_dir );
+		self::assertDirectoryDoesNotExist( $staged_dir );
 	}
 
 	public function test_export_enforces_root_ownership_when_posix_geteuid_is_disabled(): void {
-		$root = sys_get_temp_dir() . '/ran-booster-no-posix-' . bin2hex( random_bytes( 4 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a private staging root fixture for the no-posix child process.
-		self::assertTrue( mkdir( $root, 0700 ) );
-		$canonical_root = realpath( $root );
+		$canonical_root = realpath( $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-no-posix-' . bin2hex( random_bytes( 4 ) ) ) );
 		self::assertIsString( $canonical_root );
-		$probe = <<<'PHP'
-namespace RAN\Admin {
+		$actual = $this->run_staged_export_probe(
+			<<<'PHP'
 	function get_temp_dir(): string {
 		return $GLOBALS['probe_temp_dir'];
 	}
@@ -3777,13 +3487,8 @@ namespace RAN\Admin {
 		}
 		return $stat;
 	}
-}
-namespace {
-	require $argv[1] . '/vendor/autoload.php';
-	$blueprint = new \RAN\Portability\PackageBlueprint(
-		array( new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null ) )
-	);
-PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<<'PHP'
+PHP,
+			<<<'PHP'
 	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
 	$posix_disabled = ! function_exists( 'posix_geteuid' );
 	$step = 'temp_dir';
@@ -3804,32 +3509,26 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 			'foreign_refused' => $foreign_refused,
 		)
 	);
-}
-PHP;
-		try {
-			$result = $this->run_php_probe( $probe, array( $canonical_root ), array( 'disable_functions=posix_geteuid' ) );
-			self::assertSame( '', $result['stderr'] );
-			self::assertSame(
-				array(
-					'posix_disabled'  => true,
-					'owned_ok'        => true,
-					'foreign_refused' => true,
-				),
-				json_decode( $result['stdout'], true, 4, JSON_THROW_ON_ERROR )
-			);
-		} finally {
-			rmdir( $canonical_root ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's fixture directory.
-		}
+PHP,
+			array( $canonical_root ),
+			array( 'disable_functions=posix_geteuid' )
+		);
+
+		self::assertSame(
+			array(
+				'posix_disabled'  => true,
+				'owned_ok'        => true,
+				'foreign_refused' => true,
+			),
+			$actual
+		);
 	}
 
 	public function test_export_preserves_package_only_exports_on_windows_without_relaxing_credential_custody(): void {
-		$root = sys_get_temp_dir() . '/ran-booster-win-model-' . bin2hex( random_bytes( 4 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates a fixture staging root for modeled Windows stat attributes.
-		self::assertTrue( mkdir( $root, 0700 ) );
-		$canonical_root = realpath( $root );
+		$canonical_root = realpath( $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-win-model-' . bin2hex( random_bytes( 4 ) ) ) );
 		self::assertIsString( $canonical_root );
-		$probe = <<<'PHP'
-namespace RAN\Admin {
+		$actual = $this->run_staged_export_probe(
+			<<<'PHP'
 	function get_temp_dir(): string {
 		return $GLOBALS['probe_temp_dir'];
 	}
@@ -3851,10 +3550,8 @@ namespace RAN\Admin {
 		}
 		return $stat;
 	}
-}
-namespace {
-	require $argv[1] . '/vendor/autoload.php';
-	$package = new \RAN\Portability\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null );
+PHP,
+			<<<'PHP'
 	$credential = new \RAN\Portability\BlueprintCredential(
 		'gh',
 		'Token',
@@ -3863,14 +3560,12 @@ namespace {
 		'secret-value-for-test',
 		array( array( 'type' => 'plugin', 'identifier' => 'example/example.php' ) )
 	);
-	$package_only = new \RAN\Portability\PackageBlueprint( array( $package ) );
-	$with_creds   = new \RAN\Portability\PackageBlueprint( array( $package ), array( $credential ) );
-PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<<'PHP'
+	$with_creds = new \RAN\Portability\PackageBlueprint( array( $package ), array( $credential ) );
 	$GLOBALS['probe_temp_dir'] = $argv[2] . '/';
 
 	$win_pkg_step = 'temp_dir';
 	$GLOBALS['probe_unstatable_parent'] = dirname( $argv[2] );
-	$bytes = $method->invokeArgs( $controller, array( $package_only, null, &$win_pkg_step, true ) );
+	$bytes = $method->invokeArgs( $controller, array( $blueprint, null, &$win_pkg_step, true ) );
 	$win_package_only_ok = is_string( $bytes ) && str_starts_with( $bytes, 'PK' ) && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
 	unset( $GLOBALS['probe_unstatable_parent'] );
 
@@ -3878,7 +3573,7 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 	$win_zero_step = 'temp_dir';
 	$win_zero_refused = false;
 	try {
-		$method->invokeArgs( $controller, array( $package_only, null, &$win_zero_step, true ) );
+		$method->invokeArgs( $controller, array( $blueprint, null, &$win_zero_step, true ) );
 	} catch ( \InvalidArgumentException ) {
 		$win_zero_refused = 'temp_dir' === $win_zero_step && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
 	}
@@ -3907,7 +3602,7 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 	$posix_step = 'temp_dir';
 	$posix_777_refused = false;
 	try {
-		$method->invokeArgs( $controller, array( $package_only, null, &$posix_step, false ) );
+		$method->invokeArgs( $controller, array( $blueprint, null, &$posix_step, false ) );
 	} catch ( \InvalidArgumentException ) {
 		$posix_777_refused = 'temp_dir' === $posix_step && array() === glob( $argv[2] . '/ran-booster-blueprint-*' );
 	}
@@ -3921,24 +3616,20 @@ PHP . "\n" . $this->probe_controller_php( bind_staged_export: true ) . "\n" . <<
 			'posix_777_refused'       => $posix_777_refused,
 		)
 	);
-}
-PHP;
-		try {
-			$result = $this->run_php_probe( $probe, array( $canonical_root ) );
-			self::assertSame( '', $result['stderr'] );
-			self::assertSame(
-				array(
-					'win_package_only_ok'     => true,
-					'win_zero_refused'        => true,
-					'win_zero_state_mismatch' => true,
-					'win_creds_refused'       => true,
-					'posix_777_refused'       => true,
-				),
-				json_decode( $result['stdout'], true, 4, JSON_THROW_ON_ERROR )
-			);
-		} finally {
-			rmdir( $canonical_root ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this test's fixture directory.
-		}
+PHP,
+			array( $canonical_root )
+		);
+
+		self::assertSame(
+			array(
+				'win_package_only_ok'     => true,
+				'win_zero_refused'        => true,
+				'win_zero_state_mismatch' => true,
+				'win_creds_refused'       => true,
+				'posix_777_refused'       => true,
+			),
+			$actual
+		);
 	}
 
 	public function test_malformed_sealed_entry_without_sodium_returns_generic_refusal(): void {
@@ -4024,10 +3715,10 @@ PHP;
 	}
 
 	public function test_portability_apply_canary_never_enters_the_json_result_or_debug_capture(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-portability-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Focused temporary-file tests exercise the native archive and debug-capture boundaries.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new TemporaryDebugCapture(
+		$directory          = $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-portability-log-' . bin2hex( random_bytes( 8 ) ) );
+		$this->temp_files[] = $directory . '/ran-booster-debug.php';
+		$this->temp_files[] = $directory . '/ran-booster-debug.php.lock';
+		$capture            = new TemporaryDebugCapture(
 			$directory . '/secrets.json',
 			static fn(): int => strtotime( '2026-08-08T12:00:00Z' )
 		);
@@ -4041,20 +3732,9 @@ PHP;
 
 			self::assertStringNotContainsString( 'portability-apply-secret-canary', $json );
 			self::assertStringNotContainsString( 'portability-apply-secret-canary', $line );
-			self::assertStringContainsString( '"operation":"portability_apply"', $line );
-			self::assertStringContainsString( '"exception_code":"73"', $line );
+			self::assert_contains_all( $line, array( '"operation":"portability_apply"', '"exception_code":"73"' ) );
 		} finally {
 			BoosterLogger::configure_capture( null );
-			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
-				if ( is_file( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Focused temporary-file tests exercise the native archive and debug-capture boundaries.
-					unlink( $path );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Focused temporary-file tests exercise the native archive and debug-capture boundaries.
-				rmdir( $directory );
-			}
 		}
 	}
 
@@ -4093,10 +3773,14 @@ PHP;
 
 		self::assertSame( 0, $secrets->readiness_checks );
 		self::assertSame( 0, $secrets->import_calls );
-		self::assertStringContainsString( 'Repository credentials', $html );
-		self::assertStringContainsString( 'name="credential_decisions[0][action]" value="import"', $html );
-		self::assertStringNotContainsString( 'value="import" data-portability-credential-action aria-describedby="ran-booster-portability-credential-description-0" checked', $html );
-		self::assertStringNotContainsString( 'sentinel-portability-token', $html );
+		self::assert_contains_all( $html, array( 'Repository credentials', 'name="credential_decisions[0][action]" value="import"' ) );
+		self::assert_omits_all(
+			$html,
+			array(
+				'value="import" data-portability-credential-action aria-describedby="ran-booster-portability-credential-description-0" checked',
+				'sentinel-portability-token',
+			)
+		);
 	}
 
 	public function test_credential_upload_with_wrong_password_does_not_disclose_or_persist_secrets(): void {
@@ -4112,8 +3796,7 @@ PHP;
 		self::assertSame( 400, $result['status'] );
 		self::assertSame( 0, $secrets->readiness_checks );
 		self::assertSame( 0, $secrets->import_calls );
-		self::assertStringNotContainsString( 'sentinel-portability-token', (string) wp_json_encode( $result ) );
-		self::assertStringNotContainsString( 'wrong-password-value', (string) wp_json_encode( $result ) );
+		self::assert_omits_all( (string) wp_json_encode( $result ), array( 'sentinel-portability-token', 'wrong-password-value' ) );
 	}
 
 	public function test_credential_projection_offers_recovery_for_associated_managed_packages(): void {
@@ -4122,23 +3805,7 @@ PHP;
 		$blueprint          = new PackageBlueprint(
 			array( $managed, $protected ),
 			array(
-				new BlueprintCredential(
-					'gh',
-					'Imported credential',
-					'classic',
-					array( 'configuration' => 'configuration-canary' ),
-					'secret-canary',
-					array(
-						array(
-							'type'       => $managed->type,
-							'identifier' => $managed->identifier,
-						),
-						array(
-							'type'       => $protected->type,
-							'identifier' => $protected->identifier,
-						),
-					)
-				),
+				$this->blueprint_credential( 'gh', 'Imported credential', 'secret-canary', array( $managed, $protected ), 'classic', array( 'configuration' => 'configuration-canary' ) ),
 			)
 		);
 		$items              = array(
@@ -4169,15 +3836,19 @@ PHP;
 		);
 		self::assertArrayNotHasKey( 'secret', $rows[0] );
 		self::assertArrayNotHasKey( 'configuration', $rows[0] );
-		$projection = (string) wp_json_encode( $rows );
-		self::assertStringNotContainsString( 'secret-canary', $projection );
-		self::assertStringNotContainsString( 'configuration-canary', $projection );
-		self::assertStringNotContainsString( 'managed-source-id-canary', $projection );
-		self::assertStringNotContainsString( 'protected-source-id-canary', $projection );
+		self::assert_omits_all(
+			(string) wp_json_encode( $rows ),
+			array( 'secret-canary', 'configuration-canary', 'managed-source-id-canary', 'protected-source-id-canary' )
+		);
 		$html = (string) $this->invoke_private( $this->controller(), 'render_review', array(), $rows );
-		self::assertStringContainsString( 'Used by 2 packages; credential recovery is available for 1 managed package', $html );
-		self::assertStringContainsString( 'Managed &lt;Plugin&gt;', $html );
-		self::assertStringContainsString( 'Protected Theme', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'Used by 2 packages; credential recovery is available for 1 managed package',
+				'Managed &lt;Plugin&gt;',
+				'Protected Theme',
+			)
+		);
 
 		$items[0] = new BlueprintPlanItem( $managed, TargetPackageAction::PROTECTED, TargetPackageReason::MANAGEMENT_CONFLICT );
 		$rows     = $this->invoke_private( $preview_controller, 'credential_rows', $blueprint, array(), $items );
@@ -4197,22 +3868,12 @@ PHP;
 		int $expected_proposed,
 		bool $expected_decision_required
 	): void {
-		$package    = $this->blueprint_package();
-		$credential = new BlueprintCredential(
-			'gh',
-			'Team Token',
-			'classic',
-			array(),
-			'secret-canary',
-			array(
-				array(
-					'type'       => $package->type,
-					'identifier' => $package->identifier,
-				),
-			)
+		$package   = $this->blueprint_package();
+		$blueprint = new PackageBlueprint(
+			array( $package ),
+			array( $this->blueprint_credential( 'gh', 'Team Token', 'secret-canary', array( $package ) ) )
 		);
-		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
-		$rows       = $this->invoke_private(
+		$rows      = $this->invoke_private(
 			$this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) ),
 			'credential_rows',
 			$blueprint,
@@ -4254,8 +3915,6 @@ PHP;
 		string $update_uri,
 		bool $expect_warning
 	): void {
-		$previous_plugins = $GLOBALS['ran_booster_plugin_repository_test_plugins'] ?? null;
-		$previous_themes  = $GLOBALS['ran_booster_theme_repository_test_themes'] ?? null;
 		if ( 'plugin' === $type ) {
 			$GLOBALS['ran_booster_plugin_repository_test_plugins'] = array(
 				$identifier => array(
@@ -4279,27 +3938,37 @@ PHP;
 				},
 			);
 		}
-		try {
-			$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), true, $type );
-			$blueprint  = new PackageBlueprint( array( new BlueprintPackage( $type, $identifier, 'Blueprint Label', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) );
-			$html       = $this->preview_blueprint_html( $controller, $blueprint );
+		$controller = $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ), true, $type );
+		$blueprint  = new PackageBlueprint( array( new BlueprintPackage( $type, $identifier, 'Blueprint Label', 'gh', 'repository-id', 'owner/repository', 'main', null ) ) );
+		$html       = $this->preview_blueprint_html( $controller, $blueprint );
 
-			self::assertStringContainsString( 'Installed on this site: ' . htmlspecialchars( $installed_name, ENT_QUOTES, 'UTF-8' ), $html );
-			self::assertStringContainsString( 'Connect with Booster<span class="screen-reader-text">: Blueprint Label</span>', $html );
-			self::assertStringNotContainsString( '<script>', $html );
-			if ( $expect_warning ) {
-				self::assertStringContainsString( 'id="ran-booster-portability-review-update-uri-warning-0"', $html );
-				self::assertStringContainsString( 'aria-describedby="ran-booster-portability-review-update-uri-warning-0" data-portability-select value="0">', $html );
-				self::assertStringContainsString( 'Warning: the installed package’s Update URI (', $html );
-				self::assertStringContainsString( 'points to a different source than owner/repository.', $html );
-			} else {
-				self::assertStringNotContainsString( 'ran-booster-portability-review-update-uri-warning-0', $html );
-				self::assertStringNotContainsString( 'aria-describedby=', $html );
-				self::assertStringNotContainsString( 'Warning: the installed package’s Update URI', $html );
-			}
-		} finally {
-			$GLOBALS['ran_booster_plugin_repository_test_plugins'] = $previous_plugins;
-			$GLOBALS['ran_booster_theme_repository_test_themes']   = $previous_themes;
+		self::assert_contains_all(
+			$html,
+			array(
+				'Installed on this site: ' . htmlspecialchars( $installed_name, ENT_QUOTES, 'UTF-8' ),
+				'Connect with Booster<span class="screen-reader-text">: Blueprint Label</span>',
+			)
+		);
+		self::assertStringNotContainsString( '<script>', $html );
+		if ( $expect_warning ) {
+			self::assert_contains_all(
+				$html,
+				array(
+					'id="ran-booster-portability-review-update-uri-warning-0"',
+					'aria-describedby="ran-booster-portability-review-update-uri-warning-0" data-portability-select value="0">',
+					'Warning: the installed package’s Update URI (',
+					'points to a different source than owner/repository.',
+				)
+			);
+		} else {
+			self::assert_omits_all(
+				$html,
+				array(
+					'ran-booster-portability-review-update-uri-warning-0',
+					'aria-describedby=',
+					'Warning: the installed package’s Update URI',
+				)
+			);
 		}
 	}
 
@@ -4501,38 +4170,25 @@ PHP;
 		$themes->method( 'has_management_record' )->willReturn( false );
 		$store = $this->createStub( \RAN\RepositoryProvider\ProviderCredentialStore::class );
 		$store->method( 'credential_material' )->willReturn( array( 'secret' => 'sentinel-portability-token' ) );
-		$registry   = new ProviderRegistry( array( new TemporaryCredentialProvider( $store, 0, 'repository-id' ) ), new ProviderSecretPolicyCatalog() );
-		$controller = $this->make_controller(
+		$registry     = new ProviderRegistry( array( new TemporaryCredentialProvider( $store, 0, 'repository-id' ) ), new ProviderSecretPolicyCatalog() );
+		$controller   = $this->make_controller(
 			plugins: $plugins,
 			themes: $themes,
 			registry: $registry,
 			secrets: $secrets,
 			operations: $this->package_operations( $plugins, $themes, lock: new WordPressUpdaterLock() )
 		);
-		$blueprint  = new PackageBlueprint(
+		$adopt_plugin = new BlueprintPackage( 'plugin', 'adopt-plugin/plugin.php', 'Adopt Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/adopt-plugin' );
+		$blueprint    = new PackageBlueprint(
 			array(
-				new BlueprintPackage( 'plugin', 'adopt-plugin/plugin.php', 'Adopt Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/adopt-plugin' ),
+				$adopt_plugin,
 				new BlueprintPackage( 'plugin', 'install-plugin/plugin.php', 'Install Plugin', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/install-plugin' ),
 				new BlueprintPackage( 'theme', 'adopt-theme', 'Adopt Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/adopt-theme' ),
 				new BlueprintPackage( 'theme', 'install-theme', 'Install Theme', 'gh', 'repository-id', 'owner/repository', 'main', 'themes/install-theme' ),
 			),
-			array(
-				new BlueprintCredential(
-					'gh',
-					'Adopt Plugin Credential',
-					'classic',
-					array(),
-					'sentinel-portability-token',
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'adopt-plugin/plugin.php',
-						),
-					)
-				),
-			)
+			array( $this->blueprint_credential( 'gh', 'Adopt Plugin Credential', 'sentinel-portability-token', array( $adopt_plugin ) ) )
 		);
-		$password   = 'adopt-capability-test-password-0123456789';
+		$password     = 'adopt-capability-test-password-0123456789';
 		$GLOBALS['ran_booster_repository_admin_capabilities'] = $capabilities;
 		$html  = $this->preview_blueprint_html(
 			$controller,
@@ -4543,9 +4199,13 @@ PHP;
 		$xpath = $this->xpath_for_html( $html );
 
 		// Install rows (1 and 3 after canonical sort) stay selectable regardless of update_* capabilities.
-		foreach ( array( 1, 3 ) as $install_row ) {
-			self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and @checked and not(@disabled)])', $install_row ) ) );
-		}
+		self::assert_xpath_counts(
+			$xpath,
+			array(
+				'//tr[@data-portability-row="1"]//input[@data-portability-select and @name="selected_rows[]" and @checked and not(@disabled)]' => 1,
+				'//tr[@data-portability-row="3"]//input[@data-portability-select and @name="selected_rows[]" and @checked and not(@disabled)]' => 1,
+			)
+		);
 
 		foreach ( array(
 			array( 0, $plugin_adopt_selectable, 'Connecting an existing plugin requires permission to install and update plugins on this site.' ),
@@ -4554,18 +4214,25 @@ PHP;
 			$reason_id  = 'ran-booster-portability-review-adopt-unavailable-' . $row_index;
 			$state_cell = trim( (string) $xpath->evaluate( sprintf( 'string(//tr[@data-portability-row="%d"]/td[3])', $row_index ) ) );
 			if ( $selectable ) {
-				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and not(@checked) and not(@disabled)])', $row_index ) ) );
-				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//*[@id="%s"])', $reason_id ) ) );
-				self::assertStringContainsString( 'Available to connect', $state_cell );
-				self::assertStringContainsString( 'ready to connect', $state_cell );
+				self::assert_xpath_counts(
+					$xpath,
+					array(
+						sprintf( '//tr[@data-portability-row="%d"]//input[@data-portability-select and @name="selected_rows[]" and not(@checked) and not(@disabled)]', $row_index ) => 1,
+						sprintf( '//*[@id="%s"]', $reason_id ) => 0,
+					)
+				);
+				self::assert_contains_all( $state_cell, array( 'Available to connect', 'ready to connect' ) );
 			} else {
-				self::assertSame( 0.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@data-portability-select or @name="selected_rows[]"])', $row_index ) ) );
-				self::assertSame( 1.0, $xpath->evaluate( sprintf( 'count(//tr[@data-portability-row="%d"]//input[@type="checkbox" and @disabled and not(@checked) and contains(concat(" ", @aria-describedby, " "), " %s ")])', $row_index, $reason_id ) ) );
+				self::assert_xpath_counts(
+					$xpath,
+					array(
+						sprintf( '//tr[@data-portability-row="%d"]//input[@data-portability-select or @name="selected_rows[]"]', $row_index ) => 0,
+						sprintf( '//tr[@data-portability-row="%d"]//input[@type="checkbox" and @disabled and not(@checked) and contains(concat(" ", @aria-describedby, " "), " %s ")]', $row_index, $reason_id ) => 1,
+					)
+				);
 				self::assertSame( $expected_reason, trim( (string) $xpath->evaluate( sprintf( 'string(//p[@id="%s"])', $reason_id ) ) ) );
-				self::assertStringContainsString( 'Cannot connect', $state_cell );
-				self::assertStringContainsString( 'Repository owner/repository verified; existing files and activation remain unchanged.', $state_cell );
-				self::assertStringNotContainsString( 'Available to connect', $state_cell );
-				self::assertStringNotContainsString( 'ready to connect', $state_cell );
+				self::assert_contains_all( $state_cell, array( 'Cannot connect', 'Repository owner/repository verified; existing files and activation remain unchanged.' ) );
+				self::assert_omits_all( $state_cell, array( 'Available to connect', 'ready to connect' ) );
 			}
 		}
 
@@ -4722,8 +4389,7 @@ PHP;
 		unset( $_POST['target_credentials'] );
 		$initial = $controller->handle_preview();
 		self::assertTrue( $initial['success'] );
-		self::assertStringContainsString( 'data-portability-action="blocked"', $initial['data']['html'] );
-		self::assertStringContainsString( 'data-portability-target-credential', $initial['data']['html'] );
+		self::assert_contains_all( $initial['data']['html'], array( 'data-portability-action="blocked"', 'data-portability-target-credential' ) );
 		self::assertStringNotContainsString( 'selected="selected"', $initial['data']['html'] );
 		$_POST['target_credentials'] = array( 0 => 'saved-profile' );
 		$html                        = $controller->handle_preview();
@@ -4749,8 +4415,7 @@ PHP;
 		self::assertSame( 'skipped', $stale['data']['status'] );
 		$stale_html = $controller->handle_preview();
 		self::assertTrue( $stale_html['success'] );
-		self::assertStringContainsString( 'value="saved-profile" selected>Previously selected credential is unavailable.', $stale_html['data']['html'] );
-		self::assertStringContainsString( 'data-portability-action="blocked"', $stale_html['data']['html'] );
+		self::assert_contains_all( $stale_html['data']['html'], array( 'value="saved-profile" selected>Previously selected credential is unavailable.', 'data-portability-action="blocked"' ) );
 	}
 
 	/** @return iterable<string, array{bool,bool}> */
@@ -4764,7 +4429,7 @@ PHP;
 	public function test_public_repository_input_keeps_its_credential_association(): void {
 		$package     = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', 'main', null );
 		$item        = new BlueprintPlanItem( $package, TargetPackageAction::INSTALL, TargetPackageReason::NONE );
-		$application = $this->application();
+		$application = $this->make_application();
 
 		$operation = $this->invoke_private( $application, 'package_operation', $item, 'imported-pat', false );
 		self::assertInstanceOf( \RAN\PackageOperation::class, $operation );
@@ -4778,7 +4443,7 @@ PHP;
 
 	public function test_blueprint_success_requires_an_exact_disabled_read_back(): void {
 		$blueprint   = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', 'main', null );
-		$application = $this->application();
+		$application = $this->make_application();
 
 		$this->invoke_private( $application, 'assert_disabled_result', array( 'package' => $this->managed_plugin( DeploymentPolicy::DISABLED ) ), $blueprint, null, false );
 		$this->invoke_private(
@@ -4794,7 +4459,7 @@ PHP;
 
 	public function test_exact_target_predicate_supports_only_verified_managed_retry(): void {
 		$blueprint   = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', 'main', null );
-		$application = $this->application();
+		$application = $this->make_application();
 
 		self::assertTrue( $this->invoke_private( $application, 'target_verified', $this->managed_plugin( DeploymentPolicy::DISABLED ), $blueprint, null, false ) );
 		self::assertFalse( $this->invoke_private( $application, 'target_verified', $this->managed_plugin( DeploymentPolicy::MANUAL ), $blueprint, null, false ) );
@@ -4803,7 +4468,7 @@ PHP;
 
 	public function test_blueprint_success_rejects_any_mismatched_management_field(): void {
 		$blueprint   = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/example', 'main', null );
-		$application = $this->application();
+		$application = $this->make_application();
 		$mismatches  = array(
 			'manual policy' => array( $this->managed_plugin( DeploymentPolicy::MANUAL ), null, false ),
 			'provider'      => array( $this->managed_plugin( DeploymentPolicy::DISABLED, is_private: true, credential_id: 'target-profile', provider: 'gitlab' ), 'target-profile', true ),
@@ -4818,13 +4483,11 @@ PHP;
 		);
 
 		foreach ( $mismatches as $label => list( $package, $credential_id, $is_private ) ) {
-			$rejected = null;
-			try {
-				$this->invoke_private( $application, 'assert_disabled_result', array( 'package' => $package ), $blueprint, $credential_id, $is_private );
-			} catch ( RuntimeException $caught ) {
-				$rejected = $caught;
-			}
-			self::assertInstanceOf( RuntimeException::class, $rejected, $label . ' mismatch must fail exact target verification.' );
+			self::assert_throws(
+				RuntimeException::class,
+				fn (): mixed => $this->invoke_private( $application, 'assert_disabled_result', array( 'package' => $package ), $blueprint, $credential_id, $is_private ),
+				$label . ' mismatch must fail exact target verification.'
+			);
 		}
 	}
 
@@ -4974,15 +4637,14 @@ PHP;
 		array $contains,
 		array $excludes
 	): void {
-		$result = $this->deployment_result( $input );
+		$result = $this->invoke_private( $this->make_application(), 'deployment_result', $input );
+		self::assertIsArray( $result );
+		self::assertIsString( $result['status'] ?? null );
+		self::assertIsString( $result['message'] ?? null );
 
 		self::assertSame( $expected_status, $result['status'] );
-		foreach ( $contains as $expected ) {
-			self::assertStringContainsString( $expected, $result['message'] );
-		}
-		foreach ( $excludes as $forbidden ) {
-			self::assertStringNotContainsString( $forbidden, $result['message'] );
-		}
+		self::assert_contains_all( $result['message'], $contains );
+		self::assert_omits_all( $result['message'], $excludes );
 	}
 
 	public function test_it_reads_only_bounded_plugin_and_theme_selections(): void {
@@ -5067,21 +4729,8 @@ PHP;
 		$blueprint  = new PackageBlueprint(
 			array( $package ),
 			array(
-				new BlueprintCredential(
-					'fixture',
-					'Dual token',
-					'api-key',
-					array(),
-					'dual-secret-canary',
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'example/example.php',
-						),
-					),
-					true
-				),
-				new BlueprintCredential( 'missing', 'Orphan token', 'api-key', array(), 'orphan-secret-canary', array(), true ),
+				$this->blueprint_credential( 'fixture', 'Dual token', 'dual-secret-canary', array( $package ), 'api-key', public_lookup: true ),
+				$this->blueprint_credential( 'missing', 'Orphan token', 'orphan-secret-canary', array(), 'api-key', public_lookup: true ),
 			)
 		);
 		$profiles   = array(
@@ -5096,7 +4745,7 @@ PHP;
 			has_available_callback: static fn ( string $provider, ?string $id ): bool => 'fixture' === $provider && 'wrong_kind' !== $id
 		);
 		$catalog    = new ProviderSecretPolicyCatalog();
-		$policy     = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'fixture' ), 0, 'repository-id', provider_code: 'fixture' ) )->get_credential_policy();
+		$policy     = $this->provider_policy( $secrets, 'fixture' );
 		$provider   = $this->make_browsable_provider( 'fixture', 'Fixture', $policy, null, 'api-key', 'API key', 'API key' );
 		$registry   = new ProviderRegistry( array( $provider ), $catalog );
 		$lookups    = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
@@ -5112,11 +4761,21 @@ PHP;
 		};
 
 		$unset = $render( '' );
-		self::assertStringContainsString( 'name="credential_decisions[0][action]"', $unset );
 		self::assertSame( 2, substr_count( $unset, 'data-portability-lookup ' ) );
-		foreach ( array( 'Import this credential', 'Use a saved credential', 'Leave unset', 'value="saved_one"', 'value="constant"', 'From wp-config' ) as $expected ) {
-			self::assertStringContainsString( $expected, $unset );
-		}
+		self::assert_contains_all(
+			$unset,
+			array(
+				'name="credential_decisions[0][action]"',
+				'Import this credential',
+				'Use a saved credential',
+				'Leave unset',
+				'value="saved_one"',
+				'value="constant"',
+				'From wp-config',
+				'id="ran-booster-portability-credentials-lookup-0"',
+				'data-portability-lookup-current="" data-portability-credential-provider="fixture"',
+			)
+		);
 		self::assertMatchesRegularExpression( '/name="lookup_decisions\[0\]\[action\]" value="leave" data-portability-lookup-action\s+checked/', $unset );
 		// Only the package card lists these; lookup choices are configured profiles the current policy accepts.
 		self::assertSame( 1, substr_count( $unset, 'value="unconfigured"' ) );
@@ -5125,13 +4784,9 @@ PHP;
 		self::assertStringNotContainsString( 'lookup_decisions[1]', $unset );
 		// A narrow credential refresh swaps both lookup cards out of band, keyed by provider for the saved-credential count.
 		self::assertSame( 3, substr_count( $unset, 'hx-select-oob="#ran-booster-portability-credentials-lookup-0,#ran-booster-portability-credentials-lookup-1"' ) );
-		self::assertStringContainsString( 'id="ran-booster-portability-credentials-lookup-0"', $unset );
-		self::assertStringContainsString( 'data-portability-lookup-current="" data-portability-credential-provider="fixture"', $unset );
 
 		$set = $render( 'saved_one' );
-		foreach ( array( 'Keep current: Saved one', 'Replace with this credential', 'Replace with a saved credential', 'data-portability-lookup-current="saved_one"', 'value="constant"' ) as $expected ) {
-			self::assertStringContainsString( $expected, $set );
-		}
+		self::assert_contains_all( $set, array( 'Keep current: Saved one', 'Replace with this credential', 'Replace with a saved credential', 'data-portability-lookup-current="saved_one"', 'value="constant"' ) );
 		self::assertSame( 1, substr_count( $set, 'value="saved_one"' ) );
 		self::assertMatchesRegularExpression( '/value="leave" data-portability-lookup-action\s+checked/', $set );
 
@@ -5147,14 +4802,13 @@ PHP;
 
 	public function test_lookup_apply_runs_without_package_rows_and_refuses_unauthorised_or_changed_decisions(): void {
 		$password   = 'correct-horse-battery-staple';
-		$credential = new BlueprintCredential( 'gh', 'Lookup token', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'a', 36 ), array(), true );
+		$credential = $this->blueprint_credential( 'gh', 'Lookup token', 'ghp_' . str_repeat( 'a', 36 ), array(), 'classic', array( 'owner' => '' ), true );
 		$blueprint  = new PackageBlueprint( array( $this->blueprint_package() ), array( $credential ) );
 		$catalog    = new ProviderSecretPolicyCatalog();
 		$secrets    = new PortabilityReadinessSpySecretsFile( true, has_available_callback: static fn (): bool => true, catalog: $catalog );
 		$lookups    = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
-		$evidence   = $this->evidence_store_spy( throw_on_bump: true );
-		$policy     = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repository-id' ) )->get_credential_policy();
-		$registry   = new ProviderRegistry( array( $this->make_browsable_provider( 'gh', 'GitHub', $policy ) ), $catalog );
+		$evidence   = new PortabilityEvidenceSpyStore( true );
+		$registry   = new ProviderRegistry( array( $this->make_browsable_provider( 'gh', 'GitHub', $this->provider_policy( $secrets ) ) ), $catalog );
 		$controller = $this->make_controller(
 			registry: $registry,
 			secrets: $secrets,
@@ -5166,10 +4820,9 @@ PHP;
 		// Render controller-issued lookup review nonces for each expected-state snapshot before running apply cases.
 		$lookup_nonces = array();
 		foreach ( array( '', 'other-profile', 'saved-profile' ) as $expected_state ) {
-			$lookups->profiles = '' === $expected_state ? array() : array( 'gh' => $expected_state );
-			$preview_html      = $this->preview_blueprint_html( $controller, $blueprint, array(), $password );
-			self::assertSame( 1, preg_match( '/id="ran-booster-portability-credentials-lookup-0"[^>]*\sdata-portability-lookup-review-nonce="([^"]+)"/', $preview_html, $match ) );
-			$lookup_nonces[ $expected_state ] = html_entity_decode( $match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+			$lookups->profiles                = '' === $expected_state ? array() : array( 'gh' => $expected_state );
+			$preview_html                     = $this->preview_blueprint_html( $controller, $blueprint, array(), $password );
+			$lookup_nonces[ $expected_state ] = self::extract_attr( $preview_html, '/id="ran-booster-portability-credentials-lookup-0"[^>]*\sdata-portability-lookup-review-nonce="([^"]+)"/' );
 		}
 		$lookups->profiles = array();
 
@@ -5227,8 +4880,8 @@ PHP;
 
 	public function test_ajax_lookup_review_nonce_admits_reviewed_apply_and_refuses_missing_tampered_or_cross_scope_nonces(): void {
 		$password     = 'correct-horse-battery-staple';
-		$credential_0 = new BlueprintCredential( 'gh', 'GitHub lookup', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'a', 36 ), array(), true );
-		$credential_1 = new BlueprintCredential( 'bb', 'Bitbucket lookup', 'token', array( 'workspace' => 'acme' ), 'bb_' . str_repeat( 'b', 36 ), array(), true );
+		$credential_0 = $this->blueprint_credential( 'gh', 'GitHub lookup', 'ghp_' . str_repeat( 'a', 36 ), array(), 'classic', array( 'owner' => '' ), true );
+		$credential_1 = $this->blueprint_credential( 'bb', 'Bitbucket lookup', 'bb_' . str_repeat( 'b', 36 ), array(), 'token', array( 'workspace' => 'acme' ), true );
 		$blueprint    = new PackageBlueprint( array( $this->blueprint_package() ), array( $credential_0, $credential_1 ) );
 		$file         = $this->blueprint_archive( $blueprint, $password );
 
@@ -5241,7 +4894,7 @@ PHP;
 				new PackageBlueprint(
 					array( $this->blueprint_package() ),
 					array(
-						new BlueprintCredential( 'gh', 'GitHub lookup', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'z', 36 ), array(), true ),
+						$this->blueprint_credential( 'gh', 'GitHub lookup', 'ghp_' . str_repeat( 'z', 36 ), array(), 'classic', array( 'owner' => '' ), true ),
 						$credential_1,
 					)
 				),
@@ -5250,9 +4903,7 @@ PHP;
 			'changed provider'            => $this->blueprint_archive(
 				new PackageBlueprint(
 					array( $this->blueprint_package() ),
-					array(
-						new BlueprintCredential( 'bb', 'GitHub lookup', 'classic', array( 'owner' => '' ), 'ghp_' . str_repeat( 'a', 36 ), array(), true ),
-					)
+					array( $this->blueprint_credential( 'bb', 'GitHub lookup', 'ghp_' . str_repeat( 'a', 36 ), array(), 'classic', array( 'owner' => '' ), true ) )
 				),
 				$password
 			),
@@ -5264,17 +4915,15 @@ PHP;
 			has_available_callback: static fn ( string $provider, ?string $id ): bool => ( 'gh' === $provider && 'saved-profile' === $id ) || ( 'bb' === $provider && 'saved-bb' === $id ),
 			catalog: $catalog
 		);
-		$gh_pol     = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 0, 'repo-public', provider_code: 'gh' ) )->get_credential_policy();
-		$bb_pol     = ( new TemporaryCredentialProvider( $secrets->credentials_for( 'bb' ), 0, 'repo-public', provider_code: 'bb' ) )->get_credential_policy();
 		$registry   = new ProviderRegistry(
 			array(
-				$this->make_browsable_provider( 'gh', 'GitHub', $gh_pol ),
-				$this->make_browsable_provider( 'bb', 'Bitbucket', $bb_pol ),
+				$this->make_browsable_provider( 'gh', 'GitHub', $this->provider_policy( $secrets, 'gh' ) ),
+				$this->make_browsable_provider( 'bb', 'Bitbucket', $this->provider_policy( $secrets, 'bb' ) ),
 			),
 			$catalog
 		);
 		$lookups    = new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore();
-		$evidence   = $this->evidence_store_spy();
+		$evidence   = new PortabilityEvidenceSpyStore();
 		$controller = $this->make_controller(
 			registry: $registry,
 			secrets: $secrets,
@@ -5283,18 +4932,9 @@ PHP;
 			branch_check_evidence: $evidence
 		);
 
-		$html = $this->preview_blueprint_html( $controller, $blueprint, array(), $password );
-		self::assertSame(
-			1,
-			preg_match( '/id="ran-booster-portability-credentials-lookup-0"[^>]*\sdata-portability-lookup-review-nonce="([^"]+)"/', $html, $card_nonce_match )
-		);
-		self::assertSame(
-			1,
-			preg_match( '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/', $html, $native_nonce_match )
-		);
-		$card_nonce_0 = html_entity_decode( $card_nonce_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-		$native_nonce = html_entity_decode( $native_nonce_match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-		self::assertNotSame( '', $card_nonce_0 );
+		$html         = $this->preview_blueprint_html( $controller, $blueprint, array(), $password );
+		$card_nonce_0 = self::extract_attr( $html, '/id="ran-booster-portability-credentials-lookup-0"[^>]*\sdata-portability-lookup-review-nonce="([^"]+)"/' );
+		$native_nonce = self::extract_attr( $html, '/name="lookup_decisions\[0\]\[review_nonce\]" value="([^"]+)"/' );
 		self::assertNotSame( $native_nonce, $card_nonce_0 );
 
 		$reviewed = static fn (): array => array(
@@ -5409,12 +5049,16 @@ PHP;
 		// 1. Initial review (no decisions yet): public-lookup import is already disabled with Settings link and no dead native lookup apply.
 		$initial = $this->native_preview_blueprint( $controller, $blueprint, array(), $password );
 		self::assertSame( array(), $initial['portability_native_review_lookups'] ?? null );
-		$initial_html  = (string) ( $initial['portability_native_review_html'] ?? '' );
-		$initial_xpath = $this->xpath_for_html( $initial_html );
-		self::assertSame( 1.0, $initial_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-credential-lookup-storage-0"])' ) );
-		self::assertSame( 1.0, $initial_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//p[@id="ran-booster-portability-credential-lookup-storage-0"]/a[@href="' . $expected . '" and .="secure storage"])' ) );
+		$initial_html = (string) ( $initial['portability_native_review_html'] ?? '' );
+		self::assert_xpath_counts(
+			$this->xpath_for_html( $initial_html ),
+			array(
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked) and @aria-describedby="ran-booster-portability-credential-lookup-storage-0"]' => 1,
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//p[@id="ran-booster-portability-credential-lookup-storage-0"]/a[@href="' . $expected . '" and .="secure storage"]' => 1,
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked]' => 1,
+			)
+		);
 		self::assertStringNotContainsString( 'Review Secure credential storage in Settings', $initial_html );
-		self::assertSame( 1.0, $initial_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked])' ) );
 
 		// 2. Review choosing IMPORT on package and lookup: package row is blocked with Settings link, and lookup stays disabled/defaulted to leave.
 		$with_import = $this->native_preview_blueprint(
@@ -5440,23 +5084,32 @@ PHP;
 		self::assertSame( array(), $with_import['portability_native_review_lookups'] ?? null );
 		$import_html  = (string) ( $with_import['portability_native_review_html'] ?? '' );
 		$import_xpath = $this->xpath_for_html( $import_html );
-		self::assertSame( 1.0, $import_xpath->evaluate( 'count(//tr[@data-portability-row="0" and @data-portability-action="blocked"])' ) );
-		self::assertSame( 0.0, $import_xpath->evaluate( 'count(//tr[@data-portability-row="0"]//input[@data-portability-select])' ) );
 		self::assertSame( 'Target credential storage is unavailable. Configure secure storage, then review and apply this row again.', trim( (string) $import_xpath->evaluate( 'string(//tr[@data-portability-row="0"]//td[contains(@class,"ran-booster-portability__review-state")]/span[@class="ran-booster-portability__status-detail"])' ) ) );
-		self::assertSame( 1.0, $import_xpath->evaluate( 'count(//tr[@data-portability-row="0"]//td[contains(@class,"ran-booster-portability__review-state")]/span[@class="ran-booster-portability__status-detail"]/a[@href="' . $expected . '" and .="secure storage"])' ) );
-		self::assertSame( 0.0, $import_xpath->evaluate( 'count(//tr[@data-portability-row="0"]//td[contains(@class,"ran-booster-portability__review-state")]/p[@class="description"]/a)' ) );
+		self::assert_xpath_counts(
+			$import_xpath,
+			array(
+				'//tr[@data-portability-row="0" and @data-portability-action="blocked"]' => 1,
+				'//tr[@data-portability-row="0"]//input[@data-portability-select]' => 0,
+				'//tr[@data-portability-row="0"]//td[contains(@class,"ran-booster-portability__review-state")]/span[@class="ran-booster-portability__status-detail"]/a[@href="' . $expected . '" and .="secure storage"]' => 1,
+				'//tr[@data-portability-row="0"]//td[contains(@class,"ran-booster-portability__review-state")]/p[@class="description"]/a' => 0,
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked)]' => 1,
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked]' => 1,
+			)
+		);
 		self::assertStringNotContainsString( 'Review Secure credential storage in Settings', $import_html );
-		self::assertSame( 1.0, $import_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled and not(@checked)])' ) );
-		self::assertSame( 1.0, $import_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="leave" and @checked])' ) );
 
 		// 3. When a constant-backed saved credential exists, lookup import stays disabled with the Settings link while target remains selectable.
 		$constant_state[ SecretsFile::CONSTANT_PROFILE ] = $constant_profile;
 		$with_constant                                   = $this->native_preview_blueprint( $controller, $blueprint, array(), $password );
 		self::assertSame( array( 0 => '' ), $with_constant['portability_native_review_lookups'] ?? null );
-		$constant_xpath = $this->xpath_for_html( (string) ( $with_constant['portability_native_review_html'] ?? '' ) );
-		self::assertSame( 1.0, $constant_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled])' ) );
-		self::assertSame( 1.0, $constant_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="target" and not(@disabled)])' ) );
-		self::assertSame( 1.0, $constant_xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//select[@name="lookup_decisions[0][target_id]"]/option[@value="constant" and .="From wp-config"])' ) );
+		self::assert_xpath_counts(
+			$this->xpath_for_html( (string) ( $with_constant['portability_native_review_html'] ?? '' ) ),
+			array(
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and @disabled]' => 1,
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="target" and not(@disabled)]' => 1,
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//select[@name="lookup_decisions[0][target_id]"]/option[@value="constant" and .="From wp-config"]' => 1,
+			)
+		);
 	}
 
 	/** @return iterable<string, array{bool, ?string, ?string, ?string}> */
@@ -5496,10 +5149,14 @@ PHP;
 		);
 
 		self::assertSame( array( 0 => '' ), $built['portability_native_review_lookups'] ?? null );
-		$xpath = $this->xpath_for_html( (string) ( $built['portability_native_review_html'] ?? '' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//tr[@data-portability-row="0" and @data-portability-action="install"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and not(@disabled) and not(@aria-describedby)])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//a[contains(@href,"ran-booster-settings#ran-booster-storage")])' ) );
+		self::assert_xpath_counts(
+			$this->xpath_for_html( (string) ( $built['portability_native_review_html'] ?? '' ) ),
+			array(
+				'//tr[@data-portability-row="0" and @data-portability-action="install"]' => 1,
+				'//fieldset[@id="ran-booster-portability-credentials-lookup-0"]//input[@name="lookup_decisions[0][action]" and @value="import" and not(@disabled) and not(@aria-describedby)]' => 1,
+				'//a[contains(@href,"ran-booster-settings#ran-booster-storage")]' => 0,
+			)
+		);
 	}
 
 	private function storage_guidance_review_controller( SecretsFile $secrets, SecretsStorageProvisioner $provisioner, ?ProviderSecretPolicyCatalog $catalog = null ): PortabilityController {
@@ -5524,6 +5181,95 @@ PHP;
 		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
 
 		return new \DOMXPath( $document );
+	}
+
+	/**
+	 * Assert XPath node counts against a parsed HTML document or context element.
+	 *
+	 * @param array<string, int|float> $expected
+	 */
+	private static function assert_xpath_counts( \DOMXPath $xpath, array $expected, ?\DOMNode $context = null, string $message = '' ): void {
+		foreach ( $expected as $expression => $count ) {
+			$actual = null === $context
+				? $xpath->evaluate( 'count(' . $expression . ')' )
+				: $xpath->evaluate( 'count(' . $expression . ')', $context );
+			self::assertSame( (float) $count, $actual, '' !== $message ? $message . ': ' . $expression : $expression );
+		}
+	}
+
+	/** Extract and HTML-decode the first capturing group from a rendered markup attribute. */
+	private static function extract_attr( string $html, string $pattern ): string {
+		self::assertSame( 1, preg_match( $pattern, $html, $match ), $pattern );
+		$value = html_entity_decode( $match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+		self::assertNotSame( '', $value, $pattern );
+
+		return $value;
+	}
+
+	/**
+	 * Run a callback while capturing PHP warnings and notices so tests prove none escape.
+	 *
+	 * @return list<string>
+	 */
+	private function capture_warnings( callable $callback ): array {
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verifies staging and filesystem checks emit no escaping PHP warnings.
+		set_error_handler(
+			static function ( int $level, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $level . ':' . $message;
+				return true;
+			},
+			E_NOTICE | E_WARNING
+		);
+		try {
+			$callback();
+		} finally {
+			restore_error_handler();
+		}
+
+		return $warnings;
+	}
+
+	/** Create a temporary fixture directory and register it for automatic tearDown() cleanup. */
+	private function make_temp_dir( string $path, int $mode = 0700 ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Creates isolated fixture directory outside WordPress media handling.
+		self::assertTrue( mkdir( $path, $mode ) );
+		$this->temp_dirs[] = $path;
+
+		return $path;
+	}
+
+	/**
+	 * Build a Protocol 13 inspect_override closure returning verified release facts for plugin (and optional theme) targets.
+	 *
+	 * @return \Closure(string, string, string, string, string, string, array<string, mixed>): array<string, mixed>
+	 */
+	private static function release_inspect_callback(
+		string $slug,
+		string $main_file,
+		string $tag = 'v1.2.3',
+		string $version = '1.2.3',
+		?string $theme_slug = null,
+		?string $theme_main_file = null
+	): \Closure {
+		return static function ( string $p, string $type, string $l, string $id, string $tg, string $ch, array $context ) use ( $slug, $main_file, $tag, $version, $theme_slug, $theme_main_file ): array {
+			unset( $p, $l, $id, $tg, $ch );
+			$root = 'plugin' === $type ? $slug : ( $theme_slug ?? $slug );
+			$file = 'plugin' === $type ? $main_file : ( $theme_main_file ?? $main_file );
+
+			return array(
+				'ok'             => true,
+				'code'           => 'release_inspected',
+				'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts(
+					$context,
+					new RepositoryReleaseInspection( '366', $tag, $version, str_repeat( 'c', 40 ), $root, $file, 'v2:' . str_repeat( 'a', 64 ) )
+				),
+				'retry_after'    => null,
+				'cleanup_status' => 'complete',
+				'rejections'     => null,
+				'fault'          => null,
+			);
+		};
 	}
 
 	/** @param object|class-string $target */
@@ -5576,10 +5322,21 @@ PHP;
 			$lock->method( 'release' )->willReturn( true );
 		}
 
+		if ( null === $coordinator ) {
+			$coordinator = $this->createStub( \RAN\Deployment\DeploymentCoordinator::class );
+			$coordinator->method( 'execute_manual' )->willReturn(
+				array(
+					'status'         => 'failed',
+					'correlation_id' => '',
+					'outcome_code'   => '',
+				)
+			);
+		}
+
 		return new PackageOperationService(
 			$plugins,
 			$themes,
-			$coordinator ?? $this->createStub( \RAN\Deployment\DeploymentCoordinator::class ),
+			$coordinator,
 			new \RAN\PackageRemoval\PackageRemovalService(
 				$plugins,
 				$themes,
@@ -5699,6 +5456,10 @@ PHP;
 		?\RAN\Activity\ActivityStore $activity = null
 	): PortabilityController {
 		return $this->make_controller( provider_settings: $provider_settings, links: $links, activity: $activity );
+	}
+
+	private function provider_policy( SecretsFile $secrets, string $provider = 'gh' ): \RAN\RepositoryProvider\ProviderCredentialPolicy {
+		return ( new TemporaryCredentialProvider( $secrets->credentials_for( $provider ), 0, 'repository-id', provider_code: $provider ) )->get_credential_policy();
 	}
 
 	private function make_browsable_provider(
@@ -5835,30 +5596,31 @@ PHP;
 			)
 		);
 		self::assertInstanceOf( RepositoryProvider::class, $release_provider );
-		$bridge = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
-			inspect_override: $inspect_override ?? static function ( string $p, string $t, string $l, string $id, string $tg, string $ch, array $context ) use ( $slug, $tag, $version ): array {
-				unset( $p, $t, $l, $id, $tg, $ch );
-				return array(
-					'ok'             => true,
-					'code'           => 'release_inspected',
-					'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_to_facts(
-						$context,
-						new RepositoryReleaseInspection( '366', $tag, $version, str_repeat( 'c', 40 ), $slug, 'plugin.php', 'v2:' . str_repeat( 'a', 64 ) )
-					),
-					'retry_after'    => null,
-					'cleanup_status' => 'complete',
-					'rejections'     => null,
-					'fault'          => null,
-				);
-			},
+		$bridge   = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
+			inspect_override: $inspect_override ?? self::release_inspect_callback( $slug, 'plugin.php', $tag, $version ),
 			acquire_override: $acquire_override
 		) )->bridge();
+		$registry = new ProviderRegistry( array( $release_provider ), new ProviderSecretPolicyCatalog() );
 
-		return $this->native_prospective_facade( $release_provider, $bridge );
+		return new NativeProspectiveReleaseFacade(
+			new PackageRepositoryRequestResolver( $registry ),
+			$this->createStub( WordPressCorePackageExecutor::class ),
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( ThemeRepository::class ),
+			$this->createStub( WordPressUpdaterLock::class ),
+			$registry,
+			can_manage: static fn ( string $type ): bool => \current_user_can( 'manage_options' )
+				&& \current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
+			current_user_id: static fn (): int => 7,
+			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
+			unresolved_attempt: static fn (): bool => false,
+			destination_exists: static fn (): bool => false,
+			release_bridge: $bridge
+		);
 	}
 
 	/**
-	 * Writes a Blueprint archive, runs the callback with its path uploaded, and unlinks the archive afterwards.
+	 * Runs a callback with a cached Blueprint archive path configured as the uploaded file.
 	 *
 	 * @template T
 	 * @param callable(string): T $callback
@@ -5867,14 +5629,8 @@ PHP;
 	private function with_uploaded_blueprint( PackageBlueprint $blueprint, callable $callback, ?string $password = null ): mixed {
 		$file = $this->blueprint_archive( $blueprint, $password );
 		$this->set_uploaded_blueprint( $file );
-		try {
-			return $callback( $file );
-		} finally {
-			if ( is_file( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test temporary archive is outside WordPress media handling.
-				unlink( $file );
-			}
-		}
+
+		return $callback( $file );
 	}
 
 	/**
@@ -5994,6 +5750,28 @@ PHP;
 	}
 
 	/**
+	 * Runs a child PHP staged_export_bytes() probe, asserting empty stderr and returning decoded JSON output.
+	 *
+	 * @param list<string> $args
+	 * @param list<string> $ini_options
+	 * @return array<string, mixed>
+	 */
+	private function run_staged_export_probe( string $admin_ns_body, string $main_body, array $args = array(), array $ini_options = array() ): array {
+		$probe  = "namespace RAN\\Admin {\n" . $admin_ns_body . "\n}\nnamespace {\n"
+			. "\trequire \$argv[1] . '/vendor/autoload.php';\n"
+			. "\t\$package = new \\RAN\\Portability\\BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'R_example', 'owner/example', 'main', null );\n"
+			. "\t\$blueprint = new \\RAN\\Portability\\PackageBlueprint( array( \$package ) );\n"
+			. $this->probe_controller_php( bind_staged_export: true ) . "\n"
+			. $main_body . "\n}";
+		$result = $this->run_php_probe( $probe, $args, $ini_options );
+		self::assertSame( '', $result['stderr'] );
+		$decoded = json_decode( $result['stdout'], true, 4, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $decoded );
+
+		return $decoded;
+	}
+
+	/**
 	 * Builds a standard display-safe saved credential profile record for test fixtures.
 	 *
 	 * @param array<string, mixed> $configuration
@@ -6078,22 +5856,7 @@ PHP;
 
 		return new PackageBlueprint(
 			array( $package ),
-			array(
-				new BlueprintCredential(
-					'gh',
-					$label,
-					'classic',
-					array( 'owner' => '' ),
-					'ghp_' . str_repeat( 'a', 36 ),
-					array(
-						array(
-							'type'       => $package->type,
-							'identifier' => $package->identifier,
-						),
-					),
-					true
-				),
-			)
+			array( $this->blueprint_credential( 'gh', $label, 'ghp_' . str_repeat( 'a', 36 ), array( $package ), 'classic', array( 'owner' => '' ), true ) )
 		);
 	}
 
@@ -6150,25 +5913,6 @@ PHP;
 		);
 	}
 
-	private function native_prospective_facade( RepositoryProvider $provider, ?\RAN\WordPress\ManagedReleaseSourceBridge $release_bridge = null ): NativeProspectiveReleaseFacade {
-		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
-		return new NativeProspectiveReleaseFacade(
-			new PackageRepositoryRequestResolver( $registry ),
-			$this->createStub( WordPressCorePackageExecutor::class ),
-			$this->createStub( PluginRepository::class ),
-			$this->createStub( ThemeRepository::class ),
-			$this->createStub( WordPressUpdaterLock::class ),
-			$registry,
-			can_manage: static fn ( string $type ): bool => \current_user_can( 'manage_options' )
-				&& \current_user_can( 'plugin' === $type ? 'install_plugins' : 'install_themes' ),
-			current_user_id: static fn (): int => 7,
-			source_guard: new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ),
-			unresolved_attempt: static fn (): bool => false,
-			destination_exists: static fn (): bool => false,
-			release_bridge: $release_bridge ?? ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge()
-		);
-	}
-
 	/** @param-out TemporaryCredentialProvider $provider */
 	private function preview_controller( SecretsFile $secrets, bool $installed = false, string $type = 'plugin', ?TemporaryCredentialProvider &$provider = null, ?NativeProspectiveReleaseFacade $prospective = null, ?\RAN\RepositoryProvider\ProviderCredentialStore $provider_credentials = null, ?ProviderSecretPolicyCatalog $catalog = null ): PortabilityController {
 		$plugins   = $this->default_plugins_stub( $installed && 'plugin' === $type );
@@ -6186,15 +5930,15 @@ PHP;
 		);
 	}
 
-	private function evidence_store_spy( bool $throw_on_bump = false ): PortabilityEvidenceSpyStore {
-		return new PortabilityEvidenceSpyStore( $throw_on_bump );
-	}
-
 	private function blueprint_archive( PackageBlueprint $blueprint, ?string $password = null ): string {
+		$key = hash( 'sha256', $blueprint->canonical_json() . "\0" . (string) $password );
+		if ( isset( self::$archive_cache[ $key ] ) && is_file( self::$archive_cache[ $key ] ) ) {
+			return self::$archive_cache[ $key ];
+		}
 		$file = tempnam( sys_get_temp_dir(), 'ran-booster-portability-controller-' );
 		self::assertIsString( $file );
-		$this->temp_files[] = $file;
 		( new BlueprintArchive() )->write_to( $file, $blueprint, $password );
+		self::$archive_cache[ $key ] = $file;
 
 		return $file;
 	}
@@ -6212,27 +5956,60 @@ PHP;
 		);
 	}
 
+	private function release_package(
+		string $slug,
+		string $main_file = 'plugin.php',
+		string $channel = 'stable',
+		string $type = 'plugin',
+		?string $locator = null,
+		?string $name = null,
+		?string $repo_id = null
+	): BlueprintPackage {
+		$identifier = 'plugin' === $type ? $slug . '/' . $main_file : $slug;
+
+		return new BlueprintPackage(
+			$type,
+			$identifier,
+			$name ?? 'Release',
+			'gh',
+			$repo_id ?? 'repository-id',
+			$locator ?? 'owner/' . $slug,
+			'',
+			null,
+			new \RAN\WordPress\ManagedReleaseConfiguration( $slug, $main_file, $channel )
+		);
+	}
+
+	/**
+	 * Build a BlueprintCredential attached to zero or more BlueprintPackage fixtures.
+	 *
+	 * @param list<BlueprintPackage> $packages
+	 * @param array<string, mixed>   $configuration
+	 */
+	private function blueprint_credential(
+		string $provider = 'gh',
+		string $label = 'Imported credential',
+		string $secret = 'sentinel-portability-token',
+		array $packages = array(),
+		string $kind = 'classic',
+		array $configuration = array(),
+		bool $public_lookup = false
+	): BlueprintCredential {
+		$refs = array_map(
+			static fn ( BlueprintPackage $pkg ): array => array(
+				'type'       => $pkg->type,
+				'identifier' => $pkg->identifier,
+			),
+			$packages
+		);
+
+		return new BlueprintCredential( $provider, $label, $kind, $configuration, $secret, $refs, $public_lookup );
+	}
+
 	private function credential_blueprint(): PackageBlueprint {
 		$package = $this->blueprint_package();
 
-		return new PackageBlueprint(
-			array( $package ),
-			array(
-				new BlueprintCredential(
-					'gh',
-					'Imported credential',
-					'classic',
-					array(),
-					'sentinel-portability-token',
-					array(
-						array(
-							'type'       => $package->type,
-							'identifier' => $package->identifier,
-						),
-					)
-				),
-			)
-		);
+		return new PackageBlueprint( array( $package ), array( $this->blueprint_credential( packages: array( $package ) ) ) );
 	}
 
 	private function managed_plugin(
@@ -6244,12 +6021,14 @@ PHP;
 		?string $credential_id = null,
 		?string $subdirectory = null,
 		string $provider = 'gh',
-		PackageSource $source = PackageSource::BRANCH
+		PackageSource $source = PackageSource::BRANCH,
+		string $identifier = 'example/example.php',
+		string $name = 'Example'
 	): Plugin {
 		$plugin = Plugin::from_wp_array(
-			'example/example.php',
+			$identifier,
 			array(
-				'Name'        => 'Example',
+				'Name'        => $name,
 				'PluginURI'   => '',
 				'Version'     => '1.0.0',
 				'Description' => '',
@@ -6258,7 +6037,7 @@ PHP;
 				'TextDomain'  => '',
 				'DomainPath'  => '',
 				'Network'     => false,
-				'Title'       => 'Example',
+				'Title'       => $name,
 				'AuthorName'  => '',
 			)
 		);
@@ -6296,23 +6075,6 @@ PHP;
 		return $result;
 	}
 
-	/**
-	 * @param array<string, mixed> $result
-	 * @return array<mixed>&array{status:string,message:string}
-	 */
-	private function deployment_result( array $result ): array {
-		$mapped = $this->invoke_private( $this->application(), 'deployment_result', $result );
-		self::assertIsArray( $mapped );
-		self::assertIsString( $mapped['status'] ?? null );
-		self::assertIsString( $mapped['message'] ?? null );
-
-		return $mapped;
-	}
-
-	private function application(): PortabilityApplicationService {
-		return $this->make_application();
-	}
-
 	/** Signs the request as sent, as a review that agreed with it would have; the Blueprint must match the upload. */
 	private function sign_row_review( PortabilityController $controller, PackageBlueprint $blueprint ): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test-owned request fixture is signed as the review nonce the controller would issue.
@@ -6335,14 +6097,17 @@ PHP;
 	}
 
 	private function rendered_review_nonce( string $html, int $row ): string {
-		self::assertSame( 1, preg_match( '/<tr data-portability-row="' . $row . '"[^>]*\sdata-portability-review-nonce="([^"]+)"/', $html, $match ) );
-		$nonce = html_entity_decode( $match[1] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-		self::assertNotSame( '', $nonce );
-
-		return $nonce;
+		return self::extract_attr( $html, '/<tr data-portability-row="' . $row . '"[^>]*\sdata-portability-review-nonce="([^"]+)"/' );
 	}
 
 	private function set_uploaded_blueprint( string $file ): void {
+		if ( is_file( $file ) ) {
+			$upload = tempnam( sys_get_temp_dir(), 'ran-booster-portability-upload-' );
+			self::assertIsString( $upload );
+			self::assertTrue( copy( $file, $upload ) );
+			$this->temp_files[] = $upload;
+			$file               = $upload;
+		}
 		$GLOBALS['ran_booster_repository_admin_uploaded_files'] = array( $file );
 		$_FILES['blueprint']                                    = array(
 			'error'    => UPLOAD_ERR_OK,
@@ -6455,12 +6220,16 @@ PHP;
 			),
 		);
 		$partial_html   = (string) $this->invoke_private( $controller, 'render_review', $partial_rows, $partial_lookup );
-		$partial_xpath  = $this->xpath_for_html( $partial_html );
-		self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="0"]//span[@class="ran-booster-portability__status-detail"]//a)' ) );
-		self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="1"]//span[@class="ran-booster-portability__status-detail"]//a)' ) );
-		self::assertSame( 1.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="2"]//span[@class="ran-booster-portability__status-detail"]/a[@href="https://example.test/wp-admin/plugins.php"])' ) );
-		self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//tr[@data-portability-row="3"]//span[@class="ran-booster-portability__status-detail"]//a)' ) );
-		self::assertSame( 0.0, $partial_xpath->evaluate( 'count(//p[@id="ran-booster-portability-credential-lookup-storage-0"]//a)' ) );
+		self::assert_xpath_counts(
+			$this->xpath_for_html( $partial_html ),
+			array(
+				'//tr[@data-portability-row="0"]//span[@class="ran-booster-portability__status-detail"]//a' => 0,
+				'//tr[@data-portability-row="1"]//span[@class="ran-booster-portability__status-detail"]//a' => 0,
+				'//tr[@data-portability-row="2"]//span[@class="ran-booster-portability__status-detail"]/a[@href="https://example.test/wp-admin/plugins.php"]' => 1,
+				'//tr[@data-portability-row="3"]//span[@class="ran-booster-portability__status-detail"]//a' => 0,
+				'//p[@id="ran-booster-portability-credential-lookup-storage-0"]//a' => 0,
+			)
+		);
 		self::assertStringContainsString( 'Configure or recover secure storage, then review the Blueprint again.', $partial_html );
 
 		// View strips disallowed tags from reason_html while keeping safe <a href>.
@@ -6479,7 +6248,10 @@ PHP;
 			)
 		);
 		self::assertStringNotContainsString( '<script>', $untrusted_html );
-		self::assertSame( 1.0, $this->xpath_for_html( $untrusted_html )->evaluate( 'count(//span[@class="ran-booster-portability__status-detail"]/a[@href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage" and .="secure storage"])' ) );
+		self::assert_xpath_counts(
+			$this->xpath_for_html( $untrusted_html ),
+			array( '//span[@class="ran-booster-portability__status-detail"]/a[@href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage" and .="secure storage"]' => 1 )
+		);
 	}
 
 	public function test_export_storage_unavailable_links_storage_setting_with_network_and_capability_guards(): void {
@@ -6515,16 +6287,13 @@ PHP;
 
 			// 2. Non-JS wp_die export renders the linked HTML message directly.
 			unset( $_POST['response_format'] );
-			$die = null;
-			try {
-				$this->export_controller( new PortabilityReadinessSpySecretsFile( false ) )->handle_export();
-			} catch ( RuntimeException $caught ) {
-				$die = $caught;
-			}
-			self::assertInstanceOf( RuntimeException::class, $die, 'Expected non-JS export failure to invoke wp_die().' );
-			$die_html  = $die->getMessage();
-			$die_xpath = $this->xpath_for_html( $die_html );
-			self::assertSame( 1.0, $die_xpath->evaluate( 'count(//a[@href="' . $expected_url . '" and .="Encrypted credential storage"])' ) );
+			$die      = self::assert_throws(
+				RuntimeException::class,
+				fn (): mixed => $this->export_controller( new PortabilityReadinessSpySecretsFile( false ) )->handle_export(),
+				'Expected non-JS export failure to invoke wp_die().'
+			);
+			$die_html = $die->getMessage();
+			self::assert_xpath_counts( $this->xpath_for_html( $die_html ), array( '//a[@href="' . $expected_url . '" and .="Encrypted credential storage"]' => 1 ) );
 			self::assertSame( 'Encrypted credential storage is unavailable, so Booster did not export credentials.', trim( html_entity_decode( wp_strip_all_tags( $die_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 		}
 
@@ -6541,13 +6310,11 @@ PHP;
 		self::assertArrayNotHasKey( 'message_html', $unlinked_json['data'] );
 
 		unset( $_POST['response_format'] );
-		$die = null;
-		try {
-			$this->invoke_private( $controller, 'export_failure', $plain, 409, null, null, null, null, $template, null );
-		} catch ( RuntimeException $caught ) {
-			$die = $caught;
-		}
-		self::assertInstanceOf( RuntimeException::class, $die, 'Expected unlinked non-JS export failure to invoke wp_die().' );
+		$die = self::assert_throws(
+			RuntimeException::class,
+			fn (): mixed => $this->invoke_private( $controller, 'export_failure', $plain, 409, null, null, null, null, $template, null ),
+			'Expected unlinked non-JS export failure to invoke wp_die().'
+		);
 		self::assertSame( $plain, $die->getMessage() );
 		self::assertStringNotContainsString( '<a', $die->getMessage() );
 	}

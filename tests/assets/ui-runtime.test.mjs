@@ -99,15 +99,18 @@ test('host React loads the foundation once and overlay extends the same object',
 			'createSectionNavigation',
 			'version',
 		]);
+		assert.ok(ui.Switch);
+		assert.deepEqual(Object.keys(ui.CollapsibleCard).sort(), [
+			'Content',
+			'Header',
+			'Root',
+		]);
 
 		await loadAsset(entries.overlay);
 		assert.equal(globalThis.window.ranBoosterUI, ui);
 		assert.equal(ui.CardRoot, undefined);
-		for (const name of ['Switch', 'Input']) {
-			assert.ok(ui[name], `ui.${name} must be exported`);
-		}
+		assert.ok(ui.Input);
 		for (const [obj, keys] of [
-			[ui.CollapsibleCard, ['Content', 'Header', 'Root']],
 			[ui.AlertDialog, ['Popup', 'Portal', 'Root']],
 			[
 				ui.Dialog,

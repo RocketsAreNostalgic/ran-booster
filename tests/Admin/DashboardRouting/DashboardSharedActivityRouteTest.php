@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\DashboardRouting;
 
+use DateTimeImmutable;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentOutcome;
@@ -23,43 +25,25 @@ use RAN\WordPress\WordPressUpdaterLock;
 final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCase {
 
 	public function test_invalid_activity_queries_with_available_storage_never_read_history_or_write(): void {
-		$reference = str_repeat( 'a', 32 );
-		$cases     = array(
+		$ref      = str_repeat( 'a', 32 );
+		$overflow = (string) PHP_INT_MAX . '0';
+		$pair     = static fn ( mixed $attempt, mixed $reference ): array => array(
+			'attempt'   => $attempt,
+			'reference' => $reference,
+		);
+		$cases    = array_merge(
 			array(
-				'attempt'   => '01',
-				'reference' => $reference,
+				$pair( '01', $ref ),
+				array( 'attempt' => '1' ),
+				array( 'reference' => $ref ),
+				$pair( array( '1' ), $ref ),
+				$pair( '1', array( $ref ) ),
+				$pair( $overflow, $ref ),
+				$pair( '1', strtoupper( $ref ) ),
+				$pair( '1', $ref . 'a' ),
+				$pair( null, $ref ),
 			),
-			array( 'attempt' => '1' ),
-			array( 'reference' => $reference ),
-			array(
-				'attempt'   => array( '1' ),
-				'reference' => $reference,
-			),
-			array(
-				'attempt'   => '1',
-				'reference' => array( $reference ),
-			),
-			array(
-				'attempt'   => (string) PHP_INT_MAX . '0',
-				'reference' => $reference,
-			),
-			array(
-				'attempt'   => '1',
-				'reference' => strtoupper( $reference ),
-			),
-			array(
-				'attempt'   => '1',
-				'reference' => $reference . 'a',
-			),
-			array(
-				'attempt'   => null,
-				'reference' => $reference,
-			),
-			array( 'before' => '01' ),
-			array( 'before' => array( '1' ) ),
-			array( 'before' => (string) PHP_INT_MAX . '0' ),
-			array( 'before' => '' ),
-			array( 'before' => null ),
+			array_map( static fn ( mixed $before ): array => array( 'before' => $before ), array( '01', array( '1' ), $overflow, '', null ) )
 		);
 		foreach ( $cases as $query ) {
 			$database       = new DashboardActivityWpdb();
@@ -85,21 +69,17 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 	}
 
 	public function test_shared_activity_page_uses_the_activity_store_and_bounds_the_page(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
-		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
+		$GLOBALS['ran_booster_storage_test_options'][ ActivityStore::VERSION_OPTION ] = ActivityStore::SCHEMA_VERSION;
 		$database       = new DashboardActivityWpdb();
 		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'succeeded' ), DashboardActivityWpdb::attempt( 2, 'failed' ) );
 		$time           = (string) $database->rows[0]['created_at'];
-		for ( $id = 26; $id > 0; --$id ) {
-			$database->activity_rows[] = array(
-				'id'               => $id,
-				'sort_at'          => $time,
-				'status'           => 'failed',
-				'provider'         => 'gh',
-				'subject_type'     => 'plugin',
-				'subject_identity' => 'example/example.php',
-				'correlation'      => str_repeat( 'a', 32 ),
+		foreach ( range( 26, 1 ) as $id ) {
+			$database->activity_rows[] = self::activity_row(
+				$id,
+				array(
+					'sort_at' => $time,
+					'status'  => 'failed',
+				)
 			);
 		}
 		$requested_ref = str_repeat( 'r', 255 );
@@ -116,10 +96,13 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		);
 		self::assertIsString( $facts );
 		$database->activity_rows[0]['facts'] = $facts;
-		$plugins                             = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'example/example.php' => $this->managed_package( 'example/example.php', 'Example Plugin', 'repository-1' ) ) );
-		$presenter = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), plugins: $plugins, activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
-		$page      = $presenter->activity();
+		$plugins                             = self::createConfiguredStub(
+			PluginRepository::class,
+			array( 'all_deployment_plugins' => array( 'example/example.php' => $this->managed_package( 'example/example.php', 'Example Plugin', 'repository-1' ) ) )
+		);
+		$presenter                           = $this->activity_presenter( $database, $plugins );
+		$page                                = $presenter->activity();
+
 		self::assertFalse( $page['unavailable'] );
 		self::assertCount( 25, $page['items'] );
 		self::assertSame( 'deployment', $page['items'][0]['record_source'] );
@@ -136,12 +119,14 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertSame( hash( 'sha256', '' ), $page['activity_filter_key'] );
 		self::assertSame( 'v1|' . hash( 'sha256', '' ) . '|' . $time . '|activity|2', $page['next_cursor'] );
 		self::assertStringNotContainsString( 'package_type IN', implode( "\n", $database->reads ) );
+
 		$_GET  = array( 'before' => $page['next_cursor'] );
 		$older = $presenter->activity();
 		self::assertFalse( $older['unavailable'] );
 		self::assertSame( $page['activity_filter_key'], $older['activity_filter_key'] );
 		self::assertSame( array( 1 ), array_column( $older['items'], 'id' ) );
 		self::assertNull( $older['next_cursor'] );
+
 		foreach ( array(
 			'activity_provider'         => 'bb',
 			'activity_subject_identity' => 'example/other.php',
@@ -160,55 +145,40 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		$_GET = array( 'before' => str_replace( 'v1|', 'v2|', $page['next_cursor'] ) );
 		self::assertTrue( $presenter->activity()['unavailable'] );
 		self::assertSame( 0, $database->writes );
-		unset( $GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] );
+		unset( $GLOBALS['ran_booster_storage_test_options'][ ActivityStore::VERSION_OPTION ] );
 	}
 
 	public function test_activity_history_filters_the_exact_installed_plugin_identifier(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database = new DashboardActivityWpdb();
 		foreach ( array( 'example/first.php', 'example/second.php', 'example/Second.php' ) as $index => $identifier ) {
-			$database->activity_rows[] = array(
-				'id'               => $index + 1,
-				'sort_at'          => '2026-10-12 17:00:00',
-				'status'           => 'succeeded',
-				'subject_type'     => 'plugin',
-				'subject_identity' => $identifier,
-				'correlation'      => str_repeat( 'a', 32 ),
-			);
+			$database->activity_rows[] = self::activity_row( $index + 1, array( 'subject_identity' => $identifier ) );
 		}
-		foreach ( $database->activity_rows as &$row ) {
-			$row['provider'] = 'gh';
-		}
-		unset( $row );
-		$_GET = array( 'activity_package' => wp_json_encode( array( 'gh', 'plugin', 'example/second.php' ) ) );
-		$page = ( new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) ) )->activity();
+		$_GET  = array( 'activity_package' => wp_json_encode( array( 'gh', 'plugin', 'example/second.php' ) ) );
+		$page  = $this->activity_presenter( $database )->activity();
+		$reads = implode( "\n", $database->reads );
+
 		self::assertFalse( $page['unavailable'] );
 		self::assertCount( 1, $page['items'] );
 		self::assertSame( 'example/second.php', $page['items'][0]['subject_identity'] );
-		self::assertStringContainsString( "CAST(subject_identity AS BINARY) = CAST('example/second.php' AS BINARY)", implode( "\n", $database->reads ) );
-		self::assertStringContainsString( 'SELECT DISTINCT CAST(provider AS BINARY) AS provider', implode( "\n", $database->reads ) );
-		self::assertStringContainsString( 'SELECT DISTINCT CAST(provider AS BINARY) AS provider, CAST(subject_type AS BINARY) AS subject_type, CAST(subject_identity AS BINARY) AS subject_identity', implode( "\n", $database->reads ) );
+		self::assertStringContainsString( "CAST(subject_identity AS BINARY) = CAST('example/second.php' AS BINARY)", $reads );
+		self::assertStringContainsString( 'SELECT DISTINCT CAST(provider AS BINARY) AS provider', $reads );
+		self::assertStringContainsString( 'SELECT DISTINCT CAST(provider AS BINARY) AS provider, CAST(subject_type AS BINARY) AS subject_type, CAST(subject_identity AS BINARY) AS subject_identity', $reads );
 		self::assertStringNotContainsString( 'SELECT * FROM wp_ran_booster_activity WHERE', implode( "\n", array_slice( $database->reads, 0, 2 ) ) );
-		self::assertStringNotContainsString( 'package_type IN', implode( "\n", $database->reads ) );
+		self::assertStringNotContainsString( 'package_type IN', $reads );
 	}
 
 	public function test_site_rows_offer_non_package_events_and_show_only_without_a_provider_filter(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database                  = new DashboardActivityWpdb();
-		$database->activity_rows[] = array(
-			'id'               => 1,
-			'sort_at'          => '2026-10-12 17:00:00',
-			'provider'         => '',
-			'subject_type'     => 'site',
-			'subject_identity' => 'site',
-			'status'           => 'succeeded',
-			'correlation'      => str_repeat( 'a', 32 ),
-			'operation'        => 'blueprint.export',
+		$database->activity_rows[] = self::activity_row(
+			1,
+			array(
+				'provider'         => '',
+				'subject_type'     => 'site',
+				'subject_identity' => 'site',
+				'operation'        => 'blueprint.export',
+			)
 		);
-		$presenter                 = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
-		$_GET                      = array();
+		$presenter                 = $this->activity_presenter( $database );
 		$page                      = $presenter->activity( array( 'gh' => 'GitHub' ) );
 		self::assertSame(
 			array(
@@ -221,25 +191,21 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		);
 		self::assertSame( array( 'Non-package events' ), array_column( $page['filter_options']['packages'], 'label' ) );
 
-		$database->activity_rows[] = array(
-			'id'               => 2,
-			'sort_at'          => '2026-10-12 17:00:00',
-			'provider'         => 'gh',
-			'subject_type'     => 'plugin',
-			'subject_identity' => 'example/example.php',
-			'status'           => 'succeeded',
-			'correlation'      => str_repeat( 'b', 32 ),
-			'operation'        => 'release.check',
+		$database->activity_rows[] = self::activity_row(
+			2,
+			array(
+				'correlation' => str_repeat( 'b', 32 ),
+				'operation'   => 'release.check',
+			)
 		);
-		$database->activity_rows[] = array(
-			'id'               => 3,
-			'sort_at'          => '2026-10-12 17:00:00',
-			'provider'         => 'core',
-			'subject_type'     => 'plugin',
-			'subject_identity' => 'custom/custom.php',
-			'status'           => 'succeeded',
-			'correlation'      => str_repeat( 'c', 32 ),
-			'operation'        => 'package.adopt',
+		$database->activity_rows[] = self::activity_row(
+			3,
+			array(
+				'provider'         => 'core',
+				'subject_identity' => 'custom/custom.php',
+				'correlation'      => str_repeat( 'c', 32 ),
+				'operation'        => 'package.adopt',
+			)
 		);
 		$labels                    = array(
 			'gh'   => 'GitHub',
@@ -248,6 +214,7 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		$page                      = $presenter->activity( $labels );
 		self::assertSame( array( 'GitHub', 'Custom Core Provider', 'Booster Core (system activity)' ), array_column( $page['filter_options']['providers'], 'label' ) );
 		self::assertSame( array( 'blueprint.export', 'release.check', 'package.adopt' ), array_column( $page['items'], 'operation' ) );
+
 		$_GET = array( 'activity_package' => 'non-package' );
 		self::assertSame( array( 'blueprint.export' ), array_column( $presenter->activity( $labels )['items'], 'operation' ) );
 		$_GET = array( 'activity_provider' => 'gh' );
@@ -263,30 +230,27 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 	}
 
 	public function test_activity_filter_choices_are_exact_retained_tuples_and_reset_stale_controls(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database = new DashboardActivityWpdb();
-		foreach ( array(
-			array( 'gh', 'plugin', 'same/package.php' ),
-			array( 'gh', 'plugin', 'same/Package.php' ),
-			array( 'bb', 'theme', 'same/package.php' ),
-			array( 'bb', 'repository', 'org/example' ),
-			array( 'bb', 'provider', 'bb' ),
-			array( 'bb', 'provider', 'bb' ),
-		) as $index => $row ) {
-			$database->activity_rows[] = array(
-				'id'               => $index + 1,
-				'sort_at'          => '2026-10-12 17:00:00',
-				'provider'         => $row[0],
-				'subject_type'     => $row[1],
-				'subject_identity' => $row[2],
-				'status'           => 'succeeded',
-				'correlation'      => str_repeat( 'a', 32 ),
-				'operation'        => 4 === $index ? 'credential.validate' : ( 5 === $index ? 'diagnostics.run' : 'repository.check' ),
+		$tuples   = array(
+			array( 'gh', 'plugin', 'same/package.php', 'repository.check' ),
+			array( 'gh', 'plugin', 'same/Package.php', 'repository.check' ),
+			array( 'bb', 'theme', 'same/package.php', 'repository.check' ),
+			array( 'bb', 'repository', 'org/example', 'repository.check' ),
+			array( 'bb', 'provider', 'bb', 'credential.validate' ),
+			array( 'bb', 'provider', 'bb', 'diagnostics.run' ),
+		);
+		foreach ( $tuples as $index => list( $provider, $subject_type, $subject_identity, $operation ) ) {
+			$database->activity_rows[] = self::activity_row(
+				$index + 1,
+				array(
+					'provider'         => $provider,
+					'subject_type'     => $subject_type,
+					'subject_identity' => $subject_identity,
+					'operation'        => $operation,
+				)
 			);
 		}
-		$presenter = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
-		$_GET      = array();
+		$presenter = $this->activity_presenter( $database );
 		$page      = $presenter->activity(
 			array(
 				'gh' => 'GitHub',
@@ -301,12 +265,14 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertSame( array( 'credential.validate', 'diagnostics.run' ), array_slice( array_column( $page['items'], 'operation' ), 4 ) );
 		self::assertStringContainsString( 'SELECT CAST(provider AS BINARY) AS provider, MAX(CASE WHEN CAST(subject_type AS BINARY) IN', $database->reads[0] );
 		self::assertStringNotContainsString( 'SELECT *', $database->reads[0] );
+
 		$_GET = array( 'activity_package' => wp_json_encode( array( 'gh', 'plugin', 'same/Package.php' ) ) );
 		$page = $presenter->activity();
 		self::assertSame( 'gh', $page['filters']['provider'] );
 		self::assertSame( 'plugin', $page['filters']['subject_type'] );
 		self::assertSame( 'same/Package.php', $page['filters']['subject_identity'] );
 		self::assertSame( array( 'same/Package.php' ), array_column( $page['items'], 'subject_identity' ) );
+
 		$_GET = array(
 			'activity_provider' => 'bb',
 			'activity_package'  => wp_json_encode( array( 'gh', 'plugin', 'same/package.php' ) ),
@@ -318,6 +284,7 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertFalse( $page['has_cursor'] );
 		self::assertStringContainsString( 'does not match', (string) $page['filter_notice'] );
 		self::assertCount( 2, $page['filter_options']['packages'] );
+
 		$_GET = array(
 			'activity_provider' => 'bb',
 			'activity_package'  => 'non-package',
@@ -333,10 +300,12 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		);
 		self::assertSame( array( 'org/example', 'bb', 'bb' ), array_column( $page['items'], 'subject_identity' ) );
 		self::assertFalse( $page['has_cursor'] );
+
 		$_GET = array( 'activity_package' => 'non-package' );
 		$page = $presenter->activity();
 		self::assertSame( array( 'non_package' => '1' ), $page['filters'] );
 		self::assertSame( array( 'org/example', 'bb', 'bb' ), array_column( $page['items'], 'subject_identity' ) );
+
 		$_GET = array(
 			'activity_provider' => 'gh',
 			'activity_package'  => 'non-package',
@@ -347,10 +316,12 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertSame( '', $page['filter_state']['package'] );
 		self::assertFalse( $page['has_cursor'] );
 		self::assertStringContainsString( 'no longer available', (string) $page['filter_notice'] );
+
 		$_GET = array( 'activity_package' => array( 'malformed' ) );
 		$page = $presenter->activity();
 		self::assertSame( array(), $page['filters'] );
 		self::assertStringContainsString( 'cleared', (string) $page['filter_notice'] );
+
 		foreach ( array( 'activity_subject_type', 'activity_subject_identity', 'activity_operation', 'activity_outcome' ) as $legacy ) {
 			$_GET = array( $legacy => 'ignored' );
 			$page = $presenter->activity();
@@ -360,51 +331,24 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 	}
 
 	public function test_activity_filtered_to_a_package_with_zero_retained_rows_never_falls_through_to_other_packages(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database                  = new DashboardActivityWpdb();
-		$database->activity_rows[] = array(
-			'id'               => 1,
-			'sort_at'          => '2026-10-12 17:00:00',
-			'provider'         => 'gh',
-			'subject_type'     => 'plugin',
-			'subject_identity' => 'other/plugin.php',
-			'status'           => 'succeeded',
-			'correlation'      => str_repeat( 'a', 32 ),
-			'operation'        => 'branch.check',
-		);
-		$quiet_plugin              = \RAN\Plugin::from_wp_array(
-			'quiet/quiet.php',
+		$database->activity_rows[] = self::activity_row(
+			1,
 			array(
-				'Name'        => 'Quiet Plugin',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Quiet Plugin',
-				'AuthorName'  => '',
+				'subject_identity' => 'other/plugin.php',
+				'operation'        => 'branch.check',
 			)
 		);
-		$quiet_plugin->set_repository( new \RAN\ManagedRepository( 'gh', 'org/quiet', 'R_quiet', 'main' ) );
-		$plugins = $this->createStub( \RAN\Storage\PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( 'quiet/quiet.php' => $quiet_plugin ) );
-		$themes = $this->createStub( \RAN\Storage\ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-
-		$presenter    = new DeploymentAdminPresenter(
-			attempts: $this->deployment_attempts( $database ),
-			plugins: $plugins,
-			themes: $themes,
-			activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' )
+		$plugins                   = self::createConfiguredStub(
+			PluginRepository::class,
+			array( 'all_deployment_plugins' => array( 'quiet/quiet.php' => $this->managed_package( 'quiet/quiet.php', 'Quiet Plugin', 'R_quiet', repository: 'org/quiet' ) ) )
 		);
+		$themes                    = self::createConfiguredStub( ThemeRepository::class, array( 'all_deployment_themes' => array() ) );
+		$presenter                 = $this->activity_presenter( $database, $plugins, $themes );
+
 		$quiet_filter = (string) wp_json_encode( array( 'gh', 'plugin', 'quiet/quiet.php' ) );
 		$_GET         = array( 'activity_package' => $quiet_filter );
 		$managed_page = $presenter->activity( array( 'gh' => 'GitHub' ) );
-
 		self::assertFalse( $managed_page['unavailable'] );
 		self::assertSame( array(), $managed_page['items'] );
 		self::assertSame(
@@ -420,17 +364,16 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertStringContainsString( 'No activity has been recorded for this package yet.', (string) $managed_page['filter_notice'] );
 		self::assertStringNotContainsString( 'no longer available in retained activity', (string) $managed_page['filter_notice'] );
 
+		$labels         = array(
+			'gh' => 'GitHub',
+			'bb' => 'Bitbucket',
+		);
 		$unknown_filter = (string) wp_json_encode( array( 'bb', 'theme', 'removed-theme' ) );
 		$_GET           = array(
 			'activity_provider' => 'bb',
 			'activity_package'  => $unknown_filter,
 		);
-		$unknown_page   = $presenter->activity(
-			array(
-				'gh' => 'GitHub',
-				'bb' => 'Bitbucket',
-			)
-		);
+		$unknown_page   = $presenter->activity( $labels );
 		self::assertSame( array(), $unknown_page['items'] );
 		self::assertSame( 'removed-theme', $unknown_page['filters']['subject_identity'] );
 		self::assertSame( $unknown_filter, $unknown_page['filter_state']['package'] );
@@ -446,12 +389,7 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		) as $malformed_subject ) {
 			$malformed_filter = (string) wp_json_encode( $malformed_subject );
 			$_GET             = array( 'activity_package' => $malformed_filter );
-			$rejected_page    = $presenter->activity(
-				array(
-					'gh' => 'GitHub',
-					'bb' => 'Bitbucket',
-				)
-			);
+			$rejected_page    = $presenter->activity( $labels );
 			self::assertSame( '', $rejected_page['filter_state']['package'], $malformed_filter );
 			self::assertNotContains( $malformed_filter, array_column( $rejected_page['filter_options']['packages'], 'value' ), $malformed_filter );
 			self::assertSame( 'That Activity subject is no longer available in retained activity.', $rejected_page['filter_notice'], $malformed_filter );
@@ -460,38 +398,35 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 	}
 
 	public function test_non_package_subject_keeps_a_matching_cursor_and_resets_when_changed(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
 		$database = new DashboardActivityWpdb();
 		foreach ( range( 26, 1 ) as $id ) {
-			$database->activity_rows[] = array(
-				'id'               => $id,
-				'sort_at'          => '2026-10-12 17:00:00',
-				'provider'         => 'bb',
-				'subject_type'     => 'provider',
-				'subject_identity' => 'bb',
-				'status'           => 'succeeded',
-				'correlation'      => str_repeat( 'b', 32 ),
-				'operation'        => 0 === $id % 2 ? 'credential.validate' : 'diagnostics.run',
+			$database->activity_rows[] = self::activity_row(
+				$id,
+				array(
+					'provider'         => 'bb',
+					'subject_type'     => 'provider',
+					'subject_identity' => 'bb',
+					'correlation'      => str_repeat( 'b', 32 ),
+					'operation'        => 0 === $id % 2 ? 'credential.validate' : 'diagnostics.run',
+				)
 			);
 		}
-		$database->activity_rows[] = array(
-			'id'               => 27,
-			'sort_at'          => '2026-10-12 17:00:00',
-			'provider'         => 'bb',
-			'subject_type'     => 'plugin',
-			'subject_identity' => 'example/example.php',
-			'status'           => 'succeeded',
-			'correlation'      => str_repeat( 'c', 32 ),
+		$database->activity_rows[] = self::activity_row(
+			27,
+			array(
+				'provider'    => 'bb',
+				'correlation' => str_repeat( 'c', 32 ),
+			)
 		);
-		$presenter                 = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
-		$_GET                      = array( 'activity_package' => 'non-package' );
-		$first                     = $presenter->activity();
+		$presenter                 = $this->activity_presenter( $database );
 
+		$_GET  = array( 'activity_package' => 'non-package' );
+		$first = $presenter->activity();
 		self::assertCount( 25, $first['items'] );
 		self::assertNotNull( $first['next_cursor'] );
 		self::assertContains( 'credential.validate', array_column( $first['items'], 'operation' ) );
 		self::assertContains( 'diagnostics.run', array_column( $first['items'], 'operation' ) );
+
 		$_GET  = array(
 			'activity_package' => 'non-package',
 			'before'           => $first['next_cursor'],
@@ -500,6 +435,7 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertFalse( $older['unavailable'] );
 		self::assertTrue( $older['has_cursor'] );
 		self::assertSame( array( 'bb' ), array_column( $older['items'], 'subject_identity' ) );
+
 		$_GET    = array(
 			'activity_package' => wp_json_encode( array( 'bb', 'plugin', 'example/example.php' ) ),
 			'before'           => $first['next_cursor'],
@@ -510,24 +446,18 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertSame( array( 'example/example.php' ), array_column( $changed['items'], 'subject_identity' ) );
 	}
 
-	public function test_missing_activity_store_does_not_fall_back_to_deployment_only_history(): void {
+	public function test_missing_or_unavailable_activity_store_does_not_fall_back_to_deployment_only_history(): void {
 		$database       = new DashboardActivityWpdb();
 		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'succeeded' ) );
-		$page           = ( new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ) ) )->activity();
-		self::assertTrue( $page['unavailable'] );
-		self::assertSame( array(), $page['items'] );
+		$missing        = ( new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ) ) )->activity();
+		self::assertTrue( $missing['unavailable'] );
+		self::assertSame( array(), $missing['items'] );
 		self::assertSame( array(), $database->reads );
-	}
 
-	public function test_shared_activity_does_not_present_a_partial_page_when_record_storage_is_unavailable(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = '0';
-		unset( $GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] );
-		$database       = new DashboardActivityWpdb();
-		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'succeeded' ) );
-		$page           = ( new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) ) )->activity();
-		self::assertTrue( $page['unavailable'] );
-		self::assertSame( array(), $page['items'] );
+		unset( $GLOBALS['ran_booster_storage_test_options'][ ActivityStore::VERSION_OPTION ] );
+		$unavailable = $this->activity_presenter( $database, schema_version: '0' )->activity();
+		self::assertTrue( $unavailable['unavailable'] );
+		self::assertSame( array(), $unavailable['items'] );
 		self::assertSame( array(), $database->reads );
 	}
 
@@ -535,15 +465,13 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		$attempt        = DashboardActivityWpdb::attempt( 1, 'succeeded' );
 		$database       = new DashboardActivityWpdb();
 		$database->rows = array( $attempt, DashboardActivityWpdb::attempt( 2, 'failed' ) );
-		$attempts       = $this->deployment_attempts( $database );
 		$_GET           = array(
 			'tab'       => 'troubleshooting',
 			'panel'     => 'activity',
 			'attempt'   => '1',
 			'reference' => $attempt['correlation_id'],
 		);
-
-		$data = $this->dashboard( $this->throwing_secrets(), null, null, $attempts )->get_index()['data']['deployment_activity'];
+		$data           = $this->dashboard( $this->throwing_secrets(), null, null, $this->deployment_attempts( $database ) )->get_index()['data']['deployment_activity'];
 
 		self::assertFalse( $data['unavailable'] );
 		self::assertSame( 1, $data['detail']->get_id() );
@@ -560,7 +488,7 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		$attempts                = new DeploymentAttemptRepository(
 			$attempt_database,
 			'wp_ran_booster_deployment_attempts',
-			static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-07-27 12:00:00 UTC' ),
+			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-27 12:00:00 UTC' ),
 			static fn ( int $length ): string => str_repeat( "\x0b", $length ),
 			new ReadyDashboardDatabase()
 		);
@@ -573,20 +501,10 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 			$plugins,
 			$themes,
 			$coordinator,
-			new PackageRemovalService(
-				$plugins,
-				$themes,
-				$this->createStub( PackageRemovalGateway::class ),
-				null,
-				$updater_lock
-			),
+			new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $updater_lock ),
 			$updater_lock
 		);
-		$dashboard    = $this->dashboard(
-			$this->throwing_secrets(),
-			package_operations: $operations,
-			deployment_attempts: $attempts
-		);
+		$dashboard    = $this->dashboard( $this->throwing_secrets(), package_operations: $operations, deployment_attempts: $attempts );
 		$request      = array(
 			'provider'                            => 'gh',
 			'repository'                          => 'owner/example',
@@ -595,12 +513,8 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 			'provider_repository_id'              => 'R_example',
 			'provider_repository_identity_source' => 'manual',
 		);
-		self::assertFalse(
-			$dashboard->post_package_operation(
-				'install-plugin',
-				$request
-			)
-		);
+
+		self::assertFalse( $dashboard->post_package_operation( 'install-plugin', $request ) );
 		self::assertSame( 1, $coordinator->calls );
 		self::assertSame( 409, $GLOBALS['ran_booster_test_status_header'] );
 		self::assertStringContainsString( 'attempt=43', $dashboard->messages[0]['message'] );
@@ -631,5 +545,41 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 		self::assertSame( 43, $activity['detail']->get_id() );
 		self::assertSame( $attempt['correlation_id'], $activity['detail']->get_correlation_id() );
 		unset( $GLOBALS['ran_booster_test_status_header'] );
+	}
+
+	private function activity_presenter(
+		DashboardActivityWpdb $database,
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null,
+		string $schema_version = ActivityStore::SCHEMA_VERSION
+	): DeploymentAdminPresenter {
+		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
+		$GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ] = $schema_version;
+
+		return new DeploymentAdminPresenter(
+			attempts: $this->deployment_attempts( $database ),
+			plugins: $plugins,
+			themes: $themes,
+			activity_store: new ActivityStore( $database, 'wp_ran_booster_activity' )
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, mixed>
+	 */
+	private static function activity_row( int $id, array $overrides = array() ): array {
+		return array_merge(
+			array(
+				'id'               => $id,
+				'sort_at'          => '2026-10-12 17:00:00',
+				'status'           => 'succeeded',
+				'provider'         => 'gh',
+				'subject_type'     => 'plugin',
+				'subject_identity' => 'example/example.php',
+				'correlation'      => str_repeat( 'a', 32 ),
+			),
+			$overrides
+		);
 	}
 }

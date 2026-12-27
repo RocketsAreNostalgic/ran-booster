@@ -36,7 +36,7 @@ use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, Package
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, ExternalFixtureProvider, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{AssertsExceptions, BuildsStubDashboard, CapturesBoosterLog, HtmxResponseCapture, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, BuildsStubDashboard, CapturesBoosterLog, HtmxResponseCapture, InMemoryPublicRepositoryLookupProfileStore};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\WordPress\WordPressUpdaterLock;
 use WP_Error;
@@ -46,6 +46,7 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	use AssertsExceptions;
+	use AssertsMarkupStrings;
 	use BuildsStubDashboard;
 	use CapturesBoosterLog;
 
@@ -86,7 +87,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	#[DataProvider( 'unavailable_save_branches' )]
 	public function test_missing_and_redirected_branches_refuse_save_without_fallback( string $reason, bool $after_lookup, string $type ): void {
-		$package   = EditBoundaryPackage::make( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', 'gh' );
 		$provider  = new FailingLookupProvider( 503, new ProviderFailure( $reason, 503 ), $after_lookup );
 		$expected  = 'ref_not_found' === $reason
 			? 'The selected branch could not be found. Check the branch name on the provider.'
@@ -95,7 +95,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			static fn ( mixed $message ): bool => $message instanceof WP_Error && $expected === $message->get_error_message()
 		);
 
-		self::assertFalse( $this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-' . $type, $this->unchanged_edit_request() + array( 'stylesheet' => 'fixture' ), true ) );
+		self::assertFalse( $this->manage_edit( $provider, self::fixture_package( $type ), $dashboard, type: $type ) );
 	}
 
 	/** @return array<string, array{FailingLookupProvider, array<string, string>, ?string, ?string}> */
@@ -116,39 +116,34 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	/** @param array<string, string> $overrides */
 	#[DataProvider( 'blocked_edit_saves' )]
 	public function test_blocked_provider_lookup_answers_refuse_saving_the_package( FailingLookupProvider $provider, array $overrides, ?string $expected_message, ?string $expected_reason ): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
 		$dashboard = $this->expecting_failure_dashboard(
 			null === $expected_message ? null : static fn ( mixed $message ): bool => $message instanceof WP_Error && $expected_message === $message->get_error_message(),
 			null === $expected_reason ? null : static fn ( array $context ): bool => isset( $context['reason'] ) && $expected_reason === $context['reason']
 		);
 
-		self::assertFalse( $this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request( $overrides ), true ) );
+		self::assertFalse( $this->manage_edit( $provider, dashboard: $dashboard, overrides: $overrides ) );
 	}
 
 	public function test_a_release_managed_package_saves_without_branch_verification(): void {
-		$package = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
+		$package = self::fixture_package();
 		$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 		$provider = new FailingLookupProvider( 404, new ProviderFailure( 'ref_not_found', 404 ), true );
 
-		self::assertSame( 'https://example.test/redirect', $this->edit_controller( $provider, $package )->manage( $this->expecting_save_dashboard(), 'edit-plugin', $this->unchanged_edit_request(), true ) );
+		self::assertSame( 'https://example.test/redirect', $this->manage_edit( $provider, $package ) );
 	}
 
 	#[TestWith( array( 'plugin' ) )]
 	#[TestWith( array( 'theme' ) )]
 	public function test_release_managed_credential_edit_refuses_a_definite_failure_for_plugins_and_themes( string $type ): void {
-		$package = EditBoundaryPackage::make( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', 'gh', true, 'old-profile' );
+		$package = self::fixture_package( $type, is_private: true, credential_id: 'old-profile' );
 		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
-		$provider = new FailingLookupProvider( 401 );
-		$request  = $this->unchanged_edit_request(
-			array(
-				'action'                 => 'edit-' . $type,
-				'stylesheet'             => 'fixture',
-				'credential_id'          => 'new-rejected-profile',
-				'expected_credential_id' => 'old-profile',
-			)
+		$provider  = new FailingLookupProvider( 401 );
+		$overrides = array(
+			'credential_id'          => 'new-rejected-profile',
+			'expected_credential_id' => 'old-profile',
 		);
 
-		self::assertFalse( $this->edit_controller( $provider, $package )->manage( $this->expecting_failure_dashboard(), 'edit-' . $type, $request, true ), $type );
+		self::assertFalse( $this->manage_edit( $provider, $package, $this->expecting_failure_dashboard(), $overrides, $type ), $type );
 		self::assertSame( 1, $provider->lookups, $type );
 	}
 
@@ -164,7 +159,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	#[DataProvider( 'disabled_unchanged_saves' )]
 	public function test_choosing_disabled_saves_an_unchanged_source_from_the_stored_record_without_asking_the_provider( string $type, string $source, int $code, ?string $reason ): void {
-		$package = EditBoundaryPackage::make( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', 'gh' );
+		$package = self::fixture_package( $type );
 		if ( 'release_asset' === $source ) {
 			$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 		}
@@ -176,16 +171,9 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				&& 'repository-id' === $resolved['provider_repository_id']
 				&& 'main' === $resolved['branch']
 		);
-		$request   = $this->unchanged_edit_request(
-			array(
-				'action'            => 'edit-' . $type,
-				'stylesheet'        => 'fixture',
-				'deployment_policy' => 'disabled',
-			)
-		);
 
 		[ $result, $lines ] = $this->capture_logs(
-			fn (): bool|string => $this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-' . $type, $request, true )
+			fn (): bool|string => $this->manage_edit( $provider, $package, $dashboard, array( 'deployment_policy' => 'disabled' ), $type )
 		);
 
 		self::assertSame( 'https://example.test/redirect', $result );
@@ -214,60 +202,53 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	}
 
 	public function test_a_changed_branch_on_a_disabled_save_refuses_before_asking_the_provider(): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', true, 'deployment-profile' );
+		$package   = self::fixture_package( is_private: true, credential_id: 'deployment-profile' );
 		$provider  = new FailingLookupProvider( 401 );
-		$captured  = null;
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::once() )
 			->method( 'add_message' )
 			->with(
 				self::callback(
-					static function ( mixed $message ) use ( &$captured ): bool {
-						$captured = $message;
-						return $message instanceof WP_Error;
-					}
+					static fn ( mixed $message ): bool => $message instanceof WP_Error
+						&& 'ran_booster_branch_change_updates_disabled' === $message->get_error_code()
+						&& str_contains( $message->get_error_message(), 'Updates are set to Disabled' )
 				)
 			);
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
-		$request = $this->unchanged_edit_request(
-			array(
-				'branch'            => 'renamed',
-				'credential_id'     => 'deployment-profile',
-				'deployment_policy' => 'disabled',
+
+		self::assertFalse(
+			$this->manage_edit(
+				$provider,
+				$package,
+				$dashboard,
+				array(
+					'branch'            => 'renamed',
+					'credential_id'     => 'deployment-profile',
+					'deployment_policy' => 'disabled',
+				)
 			)
 		);
-
-		self::assertFalse( $this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-plugin', $request, true ) );
 		self::assertSame( 0, $provider->lookups, 'An explicit branch change under Disabled refuses before asking the provider.' );
-		self::assertInstanceOf( WP_Error::class, $captured );
-		self::assertSame( 'ran_booster_branch_change_updates_disabled', $captured->get_error_code() );
-		self::assertStringContainsString( 'Updates are set to Disabled', $captured->get_error_message() );
 	}
 
 	/** @param array<string, string> $change */
 	#[DataProvider( 'saves_that_still_check' )]
 	public function test_a_changed_source_or_another_policy_still_checks_the_provider_and_logs_no_skipped_check( array $change, bool $is_private ): void {
-		$package  = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', $is_private, $is_private ? 'deployment-profile' : null );
-		$provider = new FailingLookupProvider( 401 );
-		$request  = $this->unchanged_edit_request(
-			array_merge(
-				array(
-					'credential_id'     => $is_private ? 'deployment-profile' : '',
-					'deployment_policy' => 'disabled',
-				),
-				$change
-			)
+		$package   = self::fixture_package( is_private: $is_private, credential_id: $is_private ? 'deployment-profile' : null );
+		$provider  = new FailingLookupProvider( 401 );
+		$overrides = array_merge(
+			array(
+				'credential_id'     => $is_private ? 'deployment-profile' : '',
+				'deployment_policy' => 'disabled',
+			),
+			$change
 		);
 
 		$_POST['_ran_booster_reinstall_nonce'] = 'test-nonce'; // The reinstall form carries its own nonce field.
-		try {
-			[ $result, $lines ] = $this->capture_logs(
-				fn (): bool|string => $this->edit_controller( $provider, $package )->manage( $this->expecting_failure_dashboard(), 'edit-plugin', $request, true )
-			);
-		} finally {
-			unset( $_POST['_ran_booster_reinstall_nonce'] );
-		}
+		[ $result, $lines ]                    = $this->capture_logs(
+			fn (): bool|string => $this->manage_edit( $provider, $package, $this->expecting_failure_dashboard(), $overrides )
+		);
 
 		self::assertFalse( $result );
 		self::assertSame( 1, $provider->lookups );
@@ -370,12 +351,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 			$html = $this->render_notices( array( $captured[0] ) );
 
-			foreach ( array( 'notice-warning', 'is-warning', 'data-ran-booster-ui-notice-intent="warning"', 'role="status"' ) as $present ) {
-				self::assertStringContainsString( $present, $html, $action );
-			}
-			foreach ( array( 'notice-error', 'is-error', 'data-ran-booster-ui-notice-intent="error"', 'role="alert"' ) as $absent ) {
-				self::assertStringNotContainsString( $absent, $html, $action );
-			}
+			self::assert_contains_all( $html, array( 'notice-warning', 'is-warning', 'data-ran-booster-ui-notice-intent="warning"', 'role="status"' ), $action );
+			self::assert_omits_all( $html, array( 'notice-error', 'is-error', 'data-ran-booster-ui-notice-intent="error"', 'role="alert"' ), $action );
 		}
 	}
 
@@ -588,8 +565,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		);
 		if ( $allowed ) {
 			self::assertIsString( $result );
-			self::assertStringContainsString( 'connect=' . rawurlencode( $identifier ), $result );
-			self::assertStringContainsString( 'ran_booster_package=' . rawurlencode( $identifier ), $result );
+			self::assert_contains_all( $result, array( 'connect=' . rawurlencode( $identifier ), 'ran_booster_package=' . rawurlencode( $identifier ) ) );
 		}
 		self::assertSame( $allowed ? null : $original, $record );
 	}
@@ -625,9 +601,14 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			);
 			if ( $allowed ) {
 				self::assertIsString( $result );
-				self::assertStringContainsString( 'page=ran-booster-' . $type . 's', $result );
-				self::assertStringContainsString( 'ran_booster_result=' . ( $folder_absent ? 'unlink-absent' : 'unlink-on-disk' ), $result );
-				self::assertStringContainsString( 'ran_booster_package=' . rawurlencode( $identifier ), $result );
+				self::assert_contains_all(
+					$result,
+					array(
+						'page=ran-booster-' . $type . 's',
+						'ran_booster_result=' . ( $folder_absent ? 'unlink-absent' : 'unlink-on-disk' ),
+						'ran_booster_package=' . rawurlencode( $identifier ),
+					)
+				);
 				self::assertStringNotContainsString( 'connect=', $result );
 			}
 			self::assertNotSame(
@@ -638,7 +619,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	}
 
 	public function test_unhydrated_package_retains_generic_provider_failure_without_lookup(): void {
-		$package              = new EditBoundaryPackage( 'fixture/fixture.php' );
 		$submitted            = new ExternalFixtureProvider( 'gh' );
 		$_POST['ran_booster'] = array(
 			'action'   => 'edit-plugin',
@@ -651,7 +631,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				&& 'Booster could not verify the managed package Git provider. No changes were made.' === $message->get_error_message(),
 			failure_matcher: self::isInstanceOf( \TypeError::class )
 		);
-		$this->dispatcher( $dashboard, new ProviderRegistry( array( $submitted ) ), new EditBoundaryPluginRepository( $package ), new EditBoundaryThemeRepository( $package ) )->dispatch_post_requests();
+		$this->dispatch_post_for( $dashboard, new EditBoundaryPackage( 'fixture/fixture.php' ), array( $submitted ) );
 		self::assertSame( 0, $submitted->get_client()->get_requests() );
 	}
 
@@ -698,9 +678,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	/** @param array<string, string> $request */
 	#[DataProvider( 'unavailable_stored_provider_rejections' )]
 	public function test_unavailable_stored_provider_rejects_edit_before_resolving_the_submitted_provider( string $action, string $identifier, array $request, ?string $expected_message ): void {
-		$package              = EditBoundaryPackage::make( $identifier, 'temporarily-offline' );
-		$plugins              = new EditBoundaryPluginRepository( $package );
-		$themes               = new EditBoundaryThemeRepository( $package );
 		$submitted            = new ExternalFixtureProvider( 'gh' );
 		$_POST['ran_booster'] = array_merge( array( 'action' => $action ), $request );
 		$dashboard            = $this->expecting_failure_dashboard(
@@ -710,10 +687,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				&& ( null === $expected_message || $expected_message === $message->get_error_message() )
 		);
 
-		$this->dispatcher( $dashboard, new ProviderRegistry( array( $submitted ) ), $plugins, $themes )->dispatch_post_requests();
+		$lookups = $this->dispatch_post_for( $dashboard, EditBoundaryPackage::make( $identifier, 'temporarily-offline' ), array( $submitted ) );
 
 		self::assertSame( 0, $submitted->get_client()->get_requests() );
-		self::assertSame( 1, $plugins->lookups + $themes->lookups );
+		self::assertSame( 1, $lookups );
 	}
 
 	#[TestWith( array( 'edit-plugin', 'file', 'fixture/fixture.php' ) )]
@@ -727,16 +704,15 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$plugins                                  = new EditBoundaryPluginRepository( $package );
 		$themes                                   = new EditBoundaryThemeRepository( $package );
 		$submitted                                = new ExternalFixtureProvider( 'gh' );
-		$request                                  = array(
-			'action'                 => $action,
-			$identifier_field        => $identifier,
-			'provider'               => 'temporarily-offline',
-			'repository'             => 'owner/original',
-			'credential_id'          => 'deployment-profile',
-			'expected_credential_id' => 'deployment-profile',
-			'branch'                 => 'main',
-			'subdirectory'           => '',
-			'deployment_policy'      => 'disabled',
+		$request                                  = $this->unchanged_edit_request(
+			array(
+				'action'                 => $action,
+				$identifier_field        => $identifier,
+				'provider'               => 'temporarily-offline',
+				'credential_id'          => 'deployment-profile',
+				'expected_credential_id' => 'deployment-profile',
+				'deployment_policy'      => 'disabled',
+			)
 		);
 		$dashboard                                = $this->expecting_save_dashboard(
 			$action,
@@ -757,9 +733,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	#[TestWith( array( 'unlink-plugin', 'file', 'fixture/fixture.php' ) )]
 	#[TestWith( array( 'unlink-theme', 'stylesheet', 'fixture-theme' ) )]
 	public function test_unlink_remains_available_when_the_stored_provider_is_unavailable( string $action, string $identifier_field, string $identifier ): void {
-		$package              = EditBoundaryPackage::make( $identifier, 'temporarily-offline' );
-		$plugins              = new EditBoundaryPluginRepository( $package );
-		$themes               = new EditBoundaryThemeRepository( $package );
 		$unlink_input         = array(
 			'action'          => $action,
 			$identifier_field => $identifier,
@@ -770,9 +743,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$dashboard->expects( self::never() )->method( 'add_message' );
 		$dashboard->expects( self::once() )->method( 'post_package_operation' )->with( $action, $unlink_input );
 
-		$this->dispatcher( $dashboard, new ProviderRegistry(), $plugins, $themes )->dispatch_post_requests();
-
-		self::assertSame( 0, $plugins->lookups + $themes->lookups );
+		self::assertSame( 0, $this->dispatch_post_for( $dashboard, EditBoundaryPackage::make( $identifier, 'temporarily-offline' ) ) );
 	}
 
 	/** @return array<string, array{bool, ?string, ?string, bool, bool, string, ?string, bool}> */
@@ -795,19 +766,11 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 			'manage_options'   => true,
 			'activate_plugins' => $authority,
 		);
-		$package                                  = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', $is_private, $package_credential );
+		$package                                  = self::fixture_package( is_private: $is_private, credential_id: $package_credential );
 		if ( 'release_asset' === $source ) {
 			$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 		}
 		$provider  = new CapturingPublicLookupProvider( $supports_default_profile );
-		$request   = $this->unchanged_edit_request(
-			null === $package_credential
-				? array()
-				: array(
-					'credential_id'          => $package_credential,
-					'expected_credential_id' => $package_credential,
-				)
-		);
 		$dashboard = $this->expecting_save_dashboard(
 			'edit-plugin',
 			static fn ( array $resolved ): bool => ( $package_credential ?? '' ) === $resolved['credential_id']
@@ -815,7 +778,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				&& ! array_key_exists( 'public_lookup_profile_id', $resolved )
 		);
 
-		$result = $this->edit_controller( $provider, $package, $this->lookup_store( $lookup_profile ) )->manage( $dashboard, 'edit-plugin', $request, true );
+		$result = $this->manage_edit( $provider, $package, $dashboard, self::credential_overrides( $package_credential ), lookup: $this->lookup_store( $lookup_profile ) );
 
 		self::assertSame( 'https://example.test/redirect', $result );
 		self::assertCount( 1, $provider->requests );
@@ -831,19 +794,17 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	}
 
 	public function test_changing_the_branch_on_a_public_package_rechecks_with_the_saved_lookup_profile_and_checks_the_branch(): void {
-		$package          = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
+		$package          = self::fixture_package();
 		$provider         = new CapturingPublicLookupProvider();
 		$confirmed_commit = str_repeat( 'a', 40 );
 		$confirm_nonce    = wp_create_nonce( PackageAdminController::branch_switch_confirm_nonce_action( 'plugin', 'fixture/fixture.php', $package->get_source_revision(), 'repository-id', 'release/next', '', $confirmed_commit ) );
-		$request          = $this->unchanged_edit_request(
-			array(
-				'branch'                        => 'release/next',
-				'confirm_branch_switch'         => '1',
-				'confirmed_branch'              => 'release/next',
-				'confirmed_commit'              => $confirmed_commit,
-				'confirmed_subdirectory'        => '',
-				'confirmed_branch_switch_nonce' => $confirm_nonce,
-			)
+		$overrides        = array(
+			'branch'                        => 'release/next',
+			'confirm_branch_switch'         => '1',
+			'confirmed_branch'              => 'release/next',
+			'confirmed_commit'              => $confirmed_commit,
+			'confirmed_subdirectory'        => '',
+			'confirmed_branch_switch_nonce' => $confirm_nonce,
 		);
 		$dashboard        = $this->expecting_save_dashboard(
 			'edit-plugin',
@@ -856,7 +817,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				&& ! array_key_exists( 'repository_check_skipped', $resolved )
 		);
 
-		$result = $this->edit_controller( $provider, $package, $this->lookup_store( 'public-profile' ) )->manage( $dashboard, 'edit-plugin', $request, true );
+		$result = $this->manage_edit( $provider, $package, $dashboard, $overrides, lookup: $this->lookup_store( 'public-profile' ) );
 
 		self::assertSame( 'https://example.test/redirect', $result );
 		self::assertCount( 1, $provider->requests );
@@ -878,21 +839,13 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 
 	#[DataProvider( 'rejected_save_credentials' )]
 	public function test_a_rejected_package_credential_or_lookup_profile_does_not_fall_through( ?string $package_credential, ?ProviderFailure $failure, string $expected_credential, bool $expected_public_only, string $expected_message ): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', false, $package_credential );
+		$package   = self::fixture_package( credential_id: $package_credential );
 		$provider  = new FailingLookupProvider( 401, $failure );
-		$request   = $this->unchanged_edit_request(
-			null === $package_credential
-				? array()
-				: array(
-					'credential_id'          => $package_credential,
-					'expected_credential_id' => $package_credential,
-				)
-		);
 		$dashboard = $this->expecting_failure_dashboard(
 			static fn ( mixed $message ): bool => $message instanceof WP_Error && $expected_message === $message->get_error_message()
 		);
 
-		self::assertFalse( $this->edit_controller( $provider, $package, $this->lookup_store( 'public-profile' ) )->manage( $dashboard, 'edit-plugin', $request, true ) );
+		self::assertFalse( $this->manage_edit( $provider, $package, $dashboard, self::credential_overrides( $package_credential ), lookup: $this->lookup_store( 'public-profile' ) ) );
 		self::assertSame( 1, $provider->lookups );
 		self::assertSame( $expected_credential, $provider->requests[0]->credential_id );
 		self::assertSame( $expected_public_only, $provider->requests[0]->public_only );
@@ -944,19 +897,21 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	}
 
 	public function test_invalid_subdirectory_names_the_field_before_provider_resolution(): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
 		$provider  = new CapturingPublicLookupProvider();
-		$request   = $this->unchanged_edit_request(
-			array(
-				'repository'   => 'owner/replacement',
-				'subdirectory' => '../fixture',
-			)
-		);
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 
-		self::assertFalse( $this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-plugin', $request, true ) );
+		self::assertFalse(
+			$this->manage_edit(
+				$provider,
+				dashboard: $dashboard,
+				overrides: array(
+					'repository'   => 'owner/replacement',
+					'subdirectory' => '../fixture',
+				)
+			)
+		);
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] ?? null );
 		self::assertSame(
 			array(
@@ -968,18 +923,19 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	}
 
 	public function test_a_public_package_saves_on_a_provider_without_a_default_public_lookup(): void {
-		$package = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', false, 'deployment-profile' );
-		$request = array(
-			'action'            => 'edit-plugin',
-			'file'              => 'fixture/fixture.php',
-			'provider'          => 'gh',
-			'repository'        => 'owner/replacement',
-			'credential_id'     => 'deployment-profile',
-			'branch'            => 'main',
-			'deployment_policy' => 'manual',
-		);
+		$package = self::fixture_package( credential_id: 'deployment-profile' );
 
-		self::assertSame( 'https://example.test/redirect', $this->edit_controller( new CapturingPublicLookupProvider( false ), $package )->manage( $this->expecting_save_dashboard(), 'edit-plugin', $request, true ) );
+		self::assertSame(
+			'https://example.test/redirect',
+			$this->manage_edit(
+				new CapturingPublicLookupProvider( false ),
+				$package,
+				overrides: array(
+					'repository'    => 'owner/replacement',
+					'credential_id' => 'deployment-profile',
+				)
+			)
+		);
 	}
 
 	#[TestWith( array( 429 ), 'rate limited' )]
@@ -987,7 +943,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	#[TestWith( array( 503 ), 'service unavailable' )]
 	#[TestWith( array( 504 ), 'gateway timeout' )]
 	public function test_rate_limited_provider_does_not_block_saving_an_unchanged_repository( int $code ): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
 		$provider  = new FailingLookupProvider( $code );
 		$dashboard = $this->expecting_save_dashboard(
 			'edit-plugin',
@@ -997,44 +952,34 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 				&& 'owner/original' === $resolved['repository']
 		);
 
-		[ $result, $lines ] = $this->capture_logs(
-			fn (): bool|string => $this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true )
-		);
+		[ $result, $lines ] = $this->capture_logs( fn (): bool|string => $this->manage_edit( $provider, dashboard: $dashboard ) );
 
 		self::assertSame( 'https://example.test/redirect', $result );
 		self::assertSame( 1, $provider->lookups, 'The provider is still asked first; only a failure falls back.' );
 		self::assertSame( array( '[ran-booster] package repository check skipped {"event":"package_repository_check_skipped","operation":"edit-plugin","outcome_code":"http_' . $code . '","step":"package_repository_resolve"}' ), $lines );
 	}
 
-	/** @param array<string, string> $flag */
-	#[TestWith( array( array( 'reinstall_after_save' => '1' ), false ), 'reinstall, public package' )]
-	#[TestWith( array( array( 'reinstall_after_save' => '1' ), true ), 'reinstall, private package' )]
-	public function test_a_save_that_goes_on_to_use_the_provider_does_not_fall_back( array $flag, bool $is_private ): void {
-		$package = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh', $is_private, $is_private ? 'deployment-profile' : null );
-		$request = $this->unchanged_edit_request( array_merge( $is_private ? array( 'credential_id' => 'deployment-profile' ) : array(), $flag ) );
-
+	#[TestWith( array( false ), 'reinstall, public package' )]
+	#[TestWith( array( true ), 'reinstall, private package' )]
+	public function test_a_save_that_goes_on_to_use_the_provider_does_not_fall_back( bool $is_private ): void {
+		$package                               = self::fixture_package( is_private: $is_private, credential_id: $is_private ? 'deployment-profile' : null );
+		$overrides                             = array( 'reinstall_after_save' => '1' ) + ( $is_private ? array( 'credential_id' => 'deployment-profile' ) : array() );
 		$_POST['_ran_booster_reinstall_nonce'] = 'test-nonce'; // The reinstall form carries its own nonce field.
-		try {
-			$result = $this->edit_controller( new FailingLookupProvider( 429 ), $package )->manage( $this->expecting_failure_dashboard(), 'edit-plugin', $request, true );
-		} finally {
-			unset( $_POST['_ran_booster_reinstall_nonce'] );
-		}
 
-		self::assertFalse( $result );
+		self::assertFalse( $this->manage_edit( new FailingLookupProvider( 429 ), $package, $this->expecting_failure_dashboard(), $overrides ) );
 	}
 
 	#[TestWith( array( 'rate_limited', 403 ) )]
 	#[TestWith( array( 'rate_limited_secondary', 403 ) )]
 	#[TestWith( array( 'rate_limited', null ) )]
 	public function test_a_carried_rate_limit_still_lets_an_unchanged_settings_save_proceed( string $reason, ?int $status ): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
 		$provider  = new FailingLookupProvider( 0, new ProviderFailure( $reason, $status, retry_after: 60 ) );
 		$dashboard = $this->expecting_save_dashboard(
 			'edit-plugin',
 			static fn ( array $resolved ): bool => 'rate_limited' === $resolved['repository_check_skipped']
 		);
 
-		self::assertSame( 'https://example.test/redirect', $this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true ) );
+		self::assertSame( 'https://example.test/redirect', $this->manage_edit( $provider, dashboard: $dashboard ) );
 	}
 
 	#[TestWith( array( 401 ), 'credential rejected' )]
@@ -1042,14 +987,13 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	#[TestWith( array( 404 ), 'not found' )]
 	#[TestWith( array( 0 ), 'no code' )]
 	public function test_a_provider_failure_notice_never_carries_the_provider_text( int $code ): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
 		$provider  = new FailingLookupProvider( $code, text: 'sntl-cred-7c1d https://signed.example.test/a.zip?token=sntl-cred-7c1d' );
 		$dashboard = $this->expecting_failure_dashboard(
 			static fn ( WP_Error $notice ): bool => ! str_contains( $notice->get_error_message() . print_r( $notice->get_error_data(), true ), 'sntl-cred' ), // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- Flattens the notice data for the leak assertion.
 			static fn ( array $context ): bool => ! str_contains( implode( ' ', $context ), 'sntl-cred' )
 		);
 
-		$this->edit_controller( $provider, $package )->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request(), true );
+		$this->manage_edit( $provider, dashboard: $dashboard );
 	}
 
 	/** @return iterable<string, array{string, string, string}> */
@@ -1330,13 +1274,12 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	#[TestWith( array( 'rate_limited' ) )]
 	#[TestWith( array( 'updates_disabled' ) )]
 	public function test_a_browser_supplied_skipped_check_marker_is_discarded( string $marker ): void {
-		$package   = EditBoundaryPackage::make( 'fixture/fixture.php', 'gh' );
 		$dashboard = $this->expecting_save_dashboard(
 			'edit-plugin',
 			static fn ( array $resolved ): bool => ! array_key_exists( 'repository_check_skipped', $resolved )
 		);
 
-		$this->edit_controller( new CapturingPublicLookupProvider(), $package )->manage( $dashboard, 'edit-plugin', $this->unchanged_edit_request( array( 'repository_check_skipped' => $marker ) ), true );
+		$this->manage_edit( new CapturingPublicLookupProvider(), dashboard: $dashboard, overrides: array( 'repository_check_skipped' => $marker ) );
 	}
 
 	public function test_scoped_package_edit_htmx_redirect_emits_hx_location_without_pushing_history(): void {
@@ -1468,10 +1411,10 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		}
 	}
 
-	/** @return array<string, array{string, array<string, mixed>, int, array<string, bool>, bool, bool}> */
+	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: int, 3?: array<string, bool>, 4?: bool, 5?: bool}> */
 	public static function package_post_error_status_paths(): array {
 		return array(
-			'mutation guard multisite refusal'       => array( 'install-plugin', array( 'action' => 'install-plugin' ), 403, array(), true, false ),
+			'mutation guard multisite refusal'       => array( 'install-plugin', array( 'action' => 'install-plugin' ), 403, array(), true ),
 			'credential authority missing'           => array(
 				'install-plugin',
 				array(
@@ -1485,10 +1428,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 					'manage_options'   => true,
 					'activate_plugins' => false,
 				),
-				false,
-				false,
 			),
-			'recovery missing fields'                => array( 'recover-plugin', array(), 400, array(), false, false ),
+			'recovery missing fields'                => array( 'recover-plugin', array(), 400 ),
 			'recovery missing confirmation checkbox' => array(
 				'recover-plugin',
 				array(
@@ -1498,9 +1439,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 					'installed_digest' => 'files',
 				),
 				400,
-				array(),
-				false,
-				false,
 			),
 			'unavailable stored provider'            => array(
 				'edit-plugin',
@@ -1524,9 +1462,6 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 					'repository' => 'owner/repo',
 				),
 				400,
-				array(),
-				false,
-				false,
 			),
 		);
 	}
@@ -1536,7 +1471,7 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 	 * @param array<string, bool>  $capabilities
 	 */
 	#[DataProvider( 'package_post_error_status_paths' )]
-	public function test_package_post_error_paths_emit_non_200_http_status_headers( string $action, array $request, int $expected_status, array $capabilities, bool $multisite, bool $with_unavailable_stored_package ): void {
+	public function test_package_post_error_paths_emit_non_200_http_status_headers( string $action, array $request, int $expected_status, array $capabilities = array(), bool $multisite = false, bool $with_unavailable_stored_package = false ): void {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 
@@ -1717,6 +1652,50 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers, public_lookup_profiles: $public_lookup_profiles, repository_picker: $repository_picker );
 	}
 
+	private static function fixture_package( string $type = 'plugin', string $provider = 'gh', bool $is_private = false, ?string $credential_id = null ): EditBoundaryPackage {
+		return EditBoundaryPackage::make( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', $provider, $is_private, $credential_id );
+	}
+
+	/** @return array<string, string> */
+	private static function credential_overrides( ?string $credential_id ): array {
+		return null === $credential_id
+			? array()
+			: array(
+				'credential_id'          => $credential_id,
+				'expected_credential_id' => $credential_id,
+			);
+	}
+
+	/** @param array<string, mixed> $overrides */
+	private function manage_edit(
+		RepositoryProvider $provider,
+		?Package $package = null,
+		?Dashboard $dashboard = null,
+		array $overrides = array(),
+		string $type = 'plugin',
+		?PublicRepositoryLookupProfileStore $lookup = null
+	): bool|string {
+		$package   ??= self::fixture_package( $type );
+		$dashboard ??= $this->expecting_save_dashboard( 'edit-' . $type );
+		$base        = 'theme' === $type
+			? array(
+				'action'     => 'edit-theme',
+				'stylesheet' => 'fixture',
+			)
+			: array();
+
+		return $this->edit_controller( $provider, $package, $lookup )->manage( $dashboard, 'edit-' . $type, $this->unchanged_edit_request( array_merge( $base, $overrides ) ), true );
+	}
+
+	/** @param list<RepositoryProvider> $providers */
+	private function dispatch_post_for( Dashboard $dashboard, Package $package, array $providers = array() ): int {
+		$plugins = new EditBoundaryPluginRepository( $package );
+		$themes  = new EditBoundaryThemeRepository( $package );
+		$this->dispatcher( $dashboard, new ProviderRegistry( $providers ), $plugins, $themes )->dispatch_post_requests();
+
+		return $plugins->lookups + $themes->lookups;
+	}
+
 	private function edit_controller( ProviderRegistry|RepositoryProvider $providers, Package $package, ?PublicRepositoryLookupProfileStore $public_lookup_profiles = null ): PackageAdminController {
 		$registry = $providers instanceof ProviderRegistry ? $providers : new ProviderRegistry( array( $providers ) );
 
@@ -1732,17 +1711,17 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 		$expectation = $dashboard->expects( self::once() )->method( 'add_failure_message' );
-		$args        = array();
+		if ( null === $notice_check && null === $failure_matcher && null === $context_check ) {
+			return $dashboard;
+		}
+		$args = array( null !== $notice_check ? self::callback( $notice_check ) : self::anything() );
+		if ( null !== $failure_matcher || null !== $context_check ) {
+			$args[] = $failure_matcher ?? self::anything();
+		}
 		if ( null !== $context_check ) {
-			$args = array( null !== $notice_check ? self::callback( $notice_check ) : self::anything(), $failure_matcher ?? self::anything(), self::callback( $context_check ) );
-		} elseif ( null !== $failure_matcher ) {
-			$args = array( null !== $notice_check ? self::callback( $notice_check ) : self::anything(), $failure_matcher );
-		} elseif ( null !== $notice_check ) {
-			$args = array( self::callback( $notice_check ) );
+			$args[] = self::callback( $context_check );
 		}
-		if ( array() !== $args ) {
-			$expectation->with( ...$args );
-		}
+		$expectation->with( ...$args );
 
 		return $dashboard;
 	}

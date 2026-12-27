@@ -346,6 +346,7 @@ final class PackageRepositoryRequestResolverTest extends TestCase {
 		self::assertSame( $expected_branch, $result['branch'] );
 		self::assertSame( $expected_branch, $operation->branch );
 		self::assertSame( $expected_subdir, $operation->subdirectory );
+		self::assertSame( $expected_subdir ?? $descriptor_slug, $result['package_slug'] );
 		self::assertSame( $expected_op_slug, $operation->package_slug );
 		self::assertSame( $repo_id, $operation->provider_repository_id );
 	}

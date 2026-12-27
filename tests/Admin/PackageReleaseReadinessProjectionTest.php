@@ -162,6 +162,7 @@ final class PackageReleaseReadinessProjectionTest extends PackageStatusProjectio
 			'target_is_working_copy'            => array( 'is-error', 'high' ),
 			'outcome_uncertain'                 => array( 'is-warning', 'medium' ),
 			'remote_release_changed'            => array( 'is-warning', 'medium' ),
+			'release_changed'                   => array( 'is-warning', 'medium' ),
 			'synthetic_future_failure_code'     => array( 'is-warning', 'medium' ),
 		) as $code => list( $state, $intent ) ) {
 			$s = $status( $code );

@@ -597,7 +597,7 @@ final class SupportReportTest extends TestCase {
 
 	public function test_candidate_check_completion_reasons_project_in_core_update_lines_and_activity(): void {
 		$this->environment();
-		$reasons = array( 'candidate_admission_rejected', 'candidate_list_invalid', 'candidate_not_newer' );
+		$reasons = array( 'candidate_admission_rejected', 'candidate_list_invalid', 'candidate_not_newer', 'not_modified', 'search_exhausted' );
 		$rows    = array();
 		foreach ( $reasons as $index => $reason ) {
 			self::assertSame( $reason, self::core_update_lines( array( 'last_check_code' => $reason ) )['last_check_code'] );

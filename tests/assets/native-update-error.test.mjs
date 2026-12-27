@@ -8,279 +8,68 @@ const source = fs.readFileSync(
 	'utf8'
 );
 
-function jqueryHarness() {
+function bootUpdateError({ pagenow = 'plugins', updates = {}, i18n } = {}) {
 	const handlers = new Map();
 	const calls = [];
 	const rowSelectors = [];
-	const row = {
-		addClass(value) {
-			calls.push(['row.addClass', value]);
-			return this;
-		},
-		find() {
-			return message;
-		},
-		removeClass(value) {
-			calls.push(['row.removeClass', value]);
-			return this;
-		},
-	};
+	const speaks = [];
+	const defaultError = () => {};
+	const record = (prefix, methods) =>
+		Object.fromEntries(
+			methods.map((method) => [
+				method,
+				function (...args) {
+					calls.push([`${prefix}.${method}`, ...args]);
+					return this;
+				},
+			])
+		);
 	const message = {
-		addClass(value) {
-			calls.push(['message.addClass', value]);
-			return this;
-		},
-		attr(name, value) {
-			calls.push(['message.attr', name, value]);
-			return this;
-		},
+		...record('message', [
+			'addClass',
+			'attr',
+			'html',
+			'removeAttr',
+			'removeClass',
+		]),
 		find() {
 			return this;
 		},
-		html(value) {
-			calls.push(['message.html', value]);
-			return this;
-		},
-		removeAttr(name) {
-			calls.push(['message.removeAttr', name]);
-			return this;
-		},
-		removeClass(value) {
-			calls.push(['message.removeClass', value]);
-			return this;
-		},
 	};
-	const $ = (target) => ({
-		on(event, callback) {
-			for (const name of event.split(/\s+/)) {
-				handlers.set(name, callback);
-			}
-			return this;
-		},
-		removeClass(value) {
-			calls.push([target + '.removeClass', value]);
-			return this;
-		},
-		trigger(event, value) {
-			calls.push(['trigger', event, value]);
-			return this;
-		},
-	});
-	const original$ = $;
-	const wrapped$ = (target) => {
-		if ('string' === typeof target && target.startsWith('tr[data-')) {
+	const row = {
+		...record('row', ['addClass', 'removeClass']),
+		find: () => message,
+	};
+	const $ = (target) => {
+		if (typeof target === 'string' && target.startsWith('tr[data-')) {
 			rowSelectors.push(target);
 			return row;
 		}
-		return original$(target);
+		return {
+			on(event, callback) {
+				for (const name of event.split(/\s+/)) {
+					handlers.set(name, callback);
+				}
+				return this;
+			},
+			removeClass(value) {
+				calls.push([`${target}.removeClass`, value]);
+				return this;
+			},
+			trigger(event, value) {
+				calls.push(['trigger', event, value]);
+				return this;
+			},
+		};
 	};
-
-	return { $: wrapped$, calls, handlers, rowSelectors };
-}
-
-test('native Plugin-table failure callback replaces only the WordPress default and keeps WordPress cleanup', () => {
-	const harness = jqueryHarness();
-	const speaks = [];
-	const defaultError = () => {};
-	globalThis.window = {
+	const win = {
 		CSS: {
 			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
 		},
-		pagenow: 'plugins',
+		pagenow,
 		wp: {
 			a11y: { speak: (...args) => speaks.push(args) },
-			i18n: {
-				__: (text, domain) => {
-					assert.equal(domain, 'ran-booster');
-					return text;
-				},
-				_x: (text, context, domain) => {
-					assert.equal(context, 'plugin');
-					assert.equal(domain, 'ran-booster');
-					return text;
-				},
-				sprintf: (text, value) => text.replace('%s', value),
-			},
-			updates: {
-				isValidResponse: () => true,
-				maybeHandleCredentialError: () => false,
-				updatePluginError: defaultError,
-			},
-		},
-	};
-	globalThis.document = {};
-	globalThis.jQuery = harness.$;
-
-	try {
-		vm.runInNewContext(source, {
-			document: globalThis.document,
-			jQuery: globalThis.jQuery,
-			window: globalThis.window,
-		});
-		const args = { error: defaultError };
-		harness.handlers.get('wp-plugin-updating')({}, args);
-		assert.notEqual(args.error, defaultError);
-		const response = {
-			errorMessage: 'The update failed.',
-			plugin: 'example/example.php',
-			pluginName: 'Example',
-		};
-		args.error(response);
-		assert.deepEqual(speaks, [
-			['Update failed: The update failed.', 'assertive'],
-		]);
-		assert.deepEqual(harness.calls, [
-			['row.removeClass', 'is-enqueued'],
-			['message.removeClass', 'updating-message notice-warning'],
-			['message.addClass', 'notice-error'],
-			['message.html', 'Update failed: The update failed.'],
-			['message.attr', 'aria-label', 'Example update failed.'],
-			['#wp-admin-bar-updates.removeClass', 'spin'],
-			['trigger', 'wp-plugin-update-error', response],
-		]);
-	} finally {
-		delete globalThis.document;
-		delete globalThis.jQuery;
-		delete globalThis.window;
-	}
-});
-
-test('native failure callback preserves custom callbacks and routes only Plugin tables', () => {
-	const harness = jqueryHarness();
-	const customError = () => {};
-	globalThis.window = {
-		pagenow: 'plugin-install',
-		wp: { updates: { updatePluginError: () => {} } },
-	};
-	globalThis.document = {};
-	globalThis.jQuery = harness.$;
-
-	try {
-		vm.runInNewContext(source, {
-			document: globalThis.document,
-			jQuery: globalThis.jQuery,
-			window: globalThis.window,
-		});
-		const customArgs = { error: customError };
-		harness.handlers.get('wp-plugin-updating')({}, customArgs);
-		assert.equal(customArgs.error, customError);
-		globalThis.window.pagenow = 'plugins-network';
-		const defaultArgs = {
-			error: globalThis.window.wp.updates.updatePluginError,
-		};
-		harness.handlers.get('wp-plugin-updating')({}, defaultArgs);
-		assert.notEqual(
-			defaultArgs.error,
-			globalThis.window.wp.updates.updatePluginError
-		);
-	} finally {
-		delete globalThis.document;
-		delete globalThis.jQuery;
-		delete globalThis.window;
-	}
-});
-
-test('native failure callback leaves malformed and credential responses to WordPress', () => {
-	const harness = jqueryHarness();
-	let validates = 0;
-	let credentials = 0;
-	const defaultError = () => {};
-	globalThis.window = {
-		pagenow: 'plugins',
-		wp: {
-			updates: {
-				isValidResponse: () => {
-					validates++;
-					return 1 !== validates;
-				},
-				maybeHandleCredentialError: () => {
-					credentials++;
-					return true;
-				},
-				updatePluginError: defaultError,
-			},
-		},
-	};
-	globalThis.document = {};
-	globalThis.jQuery = harness.$;
-
-	try {
-		vm.runInNewContext(source, {
-			document: globalThis.document,
-			jQuery: globalThis.jQuery,
-			window: globalThis.window,
-		});
-		const args = { error: defaultError };
-		harness.handlers.get('wp-plugin-updating')({}, args);
-		args.error({ errorMessage: 'Credentials required.' });
-		args.error('malformed response');
-		assert.equal(credentials, 1);
-		assert.equal(validates, 2);
-		assert.deepEqual(harness.calls, []);
-	} finally {
-		delete globalThis.document;
-		delete globalThis.jQuery;
-		delete globalThis.window;
-	}
-});
-
-test('native failure callback uses the WordPress slug fallback and ignores an absent default callback', () => {
-	const harness = jqueryHarness();
-	const defaultError = () => {};
-	globalThis.window = {
-		CSS: {
-			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
-		},
-		pagenow: 'plugins',
-		wp: {
-			a11y: { speak() {} },
-			i18n: {
-				__: (text) => text,
-				sprintf: (text, value) => text.replace('%s', value),
-			},
-			updates: {
-				isValidResponse: () => true,
-				maybeHandleCredentialError: () => false,
-				updatePluginError: defaultError,
-			},
-		},
-	};
-	globalThis.document = {};
-	globalThis.jQuery = harness.$;
-
-	try {
-		vm.runInNewContext(source, {
-			document: globalThis.document,
-			jQuery: globalThis.jQuery,
-			window: globalThis.window,
-		});
-		const args = { error: defaultError };
-		harness.handlers.get('wp-plugin-updating')({}, args);
-		args.error({ errorMessage: 'Failed.', slug: 'example' });
-		assert.deepEqual(harness.rowSelectors, ['tr[data-slug="example"]']);
-		globalThis.window.wp.updates.updatePluginError = undefined;
-		const missingDefault = {};
-		harness.handlers.get('wp-plugin-updating')({}, missingDefault);
-		assert.equal(missingDefault.error, undefined);
-	} finally {
-		delete globalThis.document;
-		delete globalThis.jQuery;
-		delete globalThis.window;
-	}
-});
-
-test('native failure callback escapes special selector values and guards missing row identifiers', () => {
-	const harness = jqueryHarness();
-	const speaks = [];
-	const defaultError = () => {};
-	globalThis.window = {
-		CSS: {
-			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
-		},
-		pagenow: 'plugins',
-		wp: {
-			a11y: { speak: (...args) => speaks.push(args) },
-			i18n: {
+			i18n: i18n ?? {
 				__: (text) => text,
 				_x: (text) => text,
 				sprintf: (text, value) => text.replace('%s', value),
@@ -289,52 +78,152 @@ test('native failure callback escapes special selector values and guards missing
 				isValidResponse: () => true,
 				maybeHandleCredentialError: () => false,
 				updatePluginError: defaultError,
+				...updates,
 			},
 		},
 	};
-	globalThis.document = {};
-	globalThis.jQuery = harness.$;
+	vm.runInNewContext(source, { document: {}, jQuery: $, window: win });
+	return {
+		calls,
+		defaultError,
+		rowSelectors,
+		speaks,
+		window: win,
+		updating: (args) => handlers.get('wp-plugin-updating')({}, args),
+	};
+}
 
-	try {
-		vm.runInNewContext(source, {
-			document: globalThis.document,
-			jQuery: globalThis.jQuery,
-			window: globalThis.window,
-		});
-		const args = { error: defaultError };
-		harness.handlers.get('wp-plugin-updating')({}, args);
+test('native Plugin-table failure callback replaces only the WordPress default and keeps WordPress cleanup', () => {
+	const env = bootUpdateError({
+		i18n: {
+			__(text, domain) {
+				assert.equal(domain, 'ran-booster');
+				return text;
+			},
+			_x(text, context, domain) {
+				assert.equal(context, 'plugin');
+				assert.equal(domain, 'ran-booster');
+				return text;
+			},
+			sprintf: (text, value) => text.replace('%s', value),
+		},
+	});
+	const args = { error: env.defaultError };
+	env.updating(args);
+	assert.notEqual(args.error, env.defaultError);
 
-		// Escapes plugin and slug values via window.CSS.escape.
-		args.error({
-			errorMessage: 'Quoted failure.',
-			plugin: 'bad"plugin/file.php',
-		});
-		args.error({
-			errorMessage: 'Slug failure.',
-			slug: 'bad"slug\\name',
-		});
-		assert.deepEqual(harness.rowSelectors, [
-			'tr[data-plugin="bad\\"plugin\\/file\\.php"]',
-			'tr[data-slug="bad\\"slug\\\\name"]',
-		]);
+	const response = {
+		errorMessage: 'The update failed.',
+		plugin: 'example/example.php',
+		pluginName: 'Example',
+	};
+	args.error(response);
+	assert.deepEqual(env.speaks, [
+		['Update failed: The update failed.', 'assertive'],
+	]);
+	assert.deepEqual(env.calls, [
+		['row.removeClass', 'is-enqueued'],
+		['message.removeClass', 'updating-message notice-warning'],
+		['message.addClass', 'notice-error'],
+		['message.html', 'Update failed: The update failed.'],
+		['message.attr', 'aria-label', 'Example update failed.'],
+		['#wp-admin-bar-updates.removeClass', 'spin'],
+		['trigger', 'wp-plugin-update-error', response],
+	]);
+});
 
-		// Missing both plugin and slug avoids querying tr[data-slug="undefined"] while preserving cleanup/a11y.
-		const selectorCountBefore = harness.rowSelectors.length;
-		const callsBefore = harness.calls.length;
-		const bareResponse = { errorMessage: 'Missing row id.' };
-		args.error(bareResponse);
-		assert.equal(harness.rowSelectors.length, selectorCountBefore);
-		assert.deepEqual(harness.calls.slice(callsBefore), [
-			['#wp-admin-bar-updates.removeClass', 'spin'],
-			['trigger', 'wp-plugin-update-error', bareResponse],
-		]);
-		assert.deepEqual(speaks.at(-1), [
-			'Update failed: Missing row id.',
-			'assertive',
-		]);
-	} finally {
-		delete globalThis.document;
-		delete globalThis.jQuery;
-		delete globalThis.window;
-	}
+test('native failure callback preserves custom callbacks and routes only Plugin tables', () => {
+	const env = bootUpdateError({ pagenow: 'plugin-install' });
+	const customError = () => {};
+	const customArgs = { error: customError };
+	env.updating(customArgs);
+	assert.equal(customArgs.error, customError);
+
+	const nonPluginDefaultArgs = { error: env.defaultError };
+	env.updating(nonPluginDefaultArgs);
+	assert.equal(nonPluginDefaultArgs.error, env.defaultError);
+
+	env.window.pagenow = 'plugins-network';
+	const networkCustomArgs = { error: customError };
+	env.updating(networkCustomArgs);
+	assert.equal(networkCustomArgs.error, customError);
+
+	const networkArgs = { error: env.defaultError };
+	env.updating(networkArgs);
+	assert.notEqual(networkArgs.error, env.defaultError);
+});
+
+test('native failure callback leaves malformed and credential responses to WordPress', () => {
+	let validates = 0;
+	let credentials = 0;
+	const env = bootUpdateError({
+		updates: {
+			isValidResponse: () => ++validates !== 1,
+			maybeHandleCredentialError: () => {
+				credentials += 1;
+				return true;
+			},
+		},
+	});
+	const args = { error: env.defaultError };
+	env.updating(args);
+	args.error({ errorMessage: 'Credentials required.' });
+	args.error('malformed response');
+	assert.equal(credentials, 1);
+	assert.equal(validates, 2);
+	assert.deepEqual(env.calls, []);
+	assert.deepEqual(env.speaks, []);
+});
+
+test('native failure callback uses slug fallback, removes aria-label without pluginName, and ignores absent default', () => {
+	const env = bootUpdateError();
+	const args = { error: env.defaultError };
+	env.updating(args);
+	args.error({ errorMessage: 'Failed.', slug: 'example' });
+	assert.deepEqual(env.rowSelectors, ['tr[data-slug="example"]']);
+	assert.ok(
+		env.calls.some(
+			([name, attr]) =>
+				name === 'message.removeAttr' && attr === 'aria-label'
+		)
+	);
+
+	env.window.wp.updates.updatePluginError = undefined;
+	const missingDefault = {};
+	env.updating(missingDefault);
+	assert.equal(missingDefault.error, undefined);
+});
+
+test('native failure callback escapes special selector values and guards missing row identifiers', () => {
+	const env = bootUpdateError();
+	const args = { error: env.defaultError };
+	env.updating(args);
+
+	args.error({
+		errorMessage: 'Quoted failure.',
+		plugin: 'bad"plugin/file.php',
+	});
+	args.error({
+		errorMessage: 'Slug failure.',
+		slug: 'bad"slug\\name',
+	});
+	assert.deepEqual(env.rowSelectors, [
+		'tr[data-plugin="bad\\"plugin\\/file\\.php"]',
+		'tr[data-slug="bad\\"slug\\\\name"]',
+	]);
+
+	// Missing both plugin and slug avoids querying tr[data-slug="undefined"] while preserving cleanup and a11y.
+	const selectorCountBefore = env.rowSelectors.length;
+	const callsBefore = env.calls.length;
+	const bareResponse = { errorMessage: 'Missing row id.' };
+	args.error(bareResponse);
+	assert.equal(env.rowSelectors.length, selectorCountBefore);
+	assert.deepEqual(env.calls.slice(callsBefore), [
+		['#wp-admin-bar-updates.removeClass', 'spin'],
+		['trigger', 'wp-plugin-update-error', bareResponse],
+	]);
+	assert.deepEqual(env.speaks.at(-1), [
+		'Update failed: Missing row id.',
+		'assertive',
+	]);
 });

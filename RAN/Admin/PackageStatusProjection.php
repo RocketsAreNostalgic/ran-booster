@@ -2088,11 +2088,12 @@ final class PackageStatusProjection {
 			? trim( $context['provider_access_reason'] )
 			: null;
 
-		$check_code      = is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_off ) : '';
-		$check_status    = is_array( $last_check ) ? $last_check['status'] : '';
-		$check_reason    = is_array( $last_check ) ? $last_check['reason'] : '';
-		$check_no_result = in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true );
-		$checked_at      = is_array( $last_check ) && ! $check_no_result && is_int( $last_check['checked_at'] ?? null ) && $last_check['checked_at'] > 0
+		$check_code         = is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_off ) : '';
+		$check_status       = is_array( $last_check ) ? $last_check['status'] : '';
+		$check_reason       = is_array( $last_check ) ? $last_check['reason'] : '';
+		$check_not_modified = 'not_modified' === $check_reason && 'succeeded' === $check_status;
+		$check_no_result    = ! $check_not_modified && in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true );
+		$checked_at         = is_array( $last_check ) && ! $check_no_result && is_int( $last_check['checked_at'] ?? null ) && $last_check['checked_at'] > 0
 			? $last_check['checked_at']
 			: null;
 
@@ -2613,6 +2614,8 @@ final class PackageStatusProjection {
 		);
 		$access_failure_codes       = array(
 			'release_list_failed',
+			'repository_access_unavailable',
+			'operation_failed',
 			'preflight_unavailable',
 			'unable_to_check',
 			'provider_failed',
@@ -2670,24 +2673,33 @@ final class PackageStatusProjection {
 				'is-warning',
 				$provider_access_reason ?? __( 'The Git provider rate-limited this lookup. Try again later.', 'ran-booster' )
 			);
-		} elseif ( 'refresh_check_failed' === $check_code
+		} elseif ( ( 'refresh_check_failed' === $check_code && 'search_exhausted' !== $check_reason )
 			|| in_array( $failure_code, $access_failure_codes, true )
 			|| $has_any_reason( $access_failure_codes )
 			|| in_array( $check_reason, $access_failure_codes, true ) ) {
-			$identity_changed = 'provider_repository_changed' === $failure_code
+			$identity_changed   = 'provider_repository_changed' === $failure_code
 				|| 'repository_identity_changed' === $failure_code
 				|| $has_any_reason( array( 'repository_identity_changed' ) )
 				|| 'repository_identity_changed' === $check_reason;
-			$state            = $identity_changed || 'provider_repository_missing' === $failure_code
+			$access_unavailable = 'repository_access_unavailable' === $failure_code
+				|| 'repository_access_unavailable' === $check_reason
+				|| $has_any_reason( array( 'repository_access_unavailable' ) );
+			$state              = $identity_changed || $access_unavailable || 'provider_repository_missing' === $failure_code
 				? 'is-error'
 				: 'is-warning';
-			$message          = $provider_access_reason ?? match ( true ) {
+			$message            = $provider_access_reason ?? match ( true ) {
 				$has_any_reason( array( 'operation_in_progress' ) ) => __( 'Another deployment is still running or needs attention.', 'ran-booster' ),
 				'provider_repository_missing' === $failure_code => __( 'The configured repository could not be found on the Git provider.', 'ran-booster' ),
+				$access_unavailable => __( 'The Git provider could not access this repository. Check that the repository exists and the saved credential has access.', 'ran-booster' ),
 				$identity_changed => __( 'The live repository no longer matches the saved repository identity.', 'ran-booster' ),
 				default => __( 'Booster could not finish the repository check. Try again.', 'ran-booster' ),
 			};
-			$failures['repository_access'] = $make( $state, $message );
+			$failures['repository_access'] = $make(
+				$state,
+				$message,
+				$access_unavailable ? $manage_credentials_url : null,
+				$access_unavailable && null !== $manage_credentials_url ? __( 'Manage credentials', 'ran-booster' ) : null
+			);
 		} elseif ( false === $last_check && ! $remote_checked ) {
 			$failures['repository_access'] = $make(
 				'is-warning',
@@ -2700,12 +2712,16 @@ final class PackageStatusProjection {
 		}
 
 		// Gate 3: Repository has published releases.
+		$search_exhausted = 'search_exhausted' === $check_reason || $has_any_reason( array( 'search_exhausted' ) );
 		if ( 'no_candidates' === $check_reason
+			|| $search_exhausted
 			|| $has_any_reason( array( 'no_releases' ) )
 			|| ( 'release_unavailable' === $failure_code && array() === $all_reasons ) ) {
 			$failures['published_releases'] = $make(
-				'is-error',
-				__( 'No eligible published releases were found for this track.', 'ran-booster' )
+				$search_exhausted ? 'is-warning' : 'is-error',
+				$search_exhausted
+					? __( 'Booster reached its search limit before finding an eligible release for this track.', 'ran-booster' )
+					: __( 'No eligible published releases were found for this track.', 'ran-booster' )
 			);
 
 			return $result( $failures );
@@ -2875,7 +2891,7 @@ final class PackageStatusProjection {
 				'github_updater_status_unavailable' => __( 'Published release status is temporarily unavailable. Try again.', 'ran-booster' ),
 				'target_is_working_copy'            => __( 'This installed package is a version-control working copy, so Booster will not overwrite it.', 'ran-booster' ),
 				'outcome_uncertain'                 => __( 'Booster could not confirm the previous release operation. Review the installed package before trying again.', 'ran-booster' ),
-				'remote_release_changed'            => __( 'The published release changed during validation. Use Check now and try again.', 'ran-booster' ),
+				'remote_release_changed', 'release_changed' => __( 'The published release changed during validation. Use Check now and try again.', 'ran-booster' ),
 				default                             => __( 'Published release readiness could not be confirmed. Use Check now and try again.', 'ran-booster' ),
 			};
 			$failures['repository_access'] = $make( $state, $message );

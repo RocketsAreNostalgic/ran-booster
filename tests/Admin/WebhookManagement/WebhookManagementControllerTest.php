@@ -13,11 +13,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Admin\Interaction\AdminInteractionFacade;
-use RAN\Admin\Interaction\AdminInteractionOutcome;
-use RAN\Admin\Interaction\AdminInteractionRequest;
 use RAN\Admin\WebhookManagement\WebhookManagementController;
-use RAN\Webhook\WebhookStateStore;
 use RAN\PackageSource;
+use RAN\Webhook\WebhookStateStore;
 
 final class WebhookManagementControllerTest extends WebhookManagementControllerTestCase {
 	/** @return iterable<string, array{string}> */
@@ -46,16 +44,7 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 
 		$since = $query['webhook_management_since'] ?? null;
 		self::assertIsString( $since );
-		self::assertFalse(
-			$controller->delivery_status(
-				array(
-					'provider_code' => 'gh',
-					'repository_id' => $repository_id,
-					'since'         => $since,
-					'_wpnonce'      => $this->nonce_for_action( WebhookManagementController::delivery_nonce_action( 'gh', $repository_id, $since ) ),
-				)
-			)
-		);
+		self::assertFalse( $controller->delivery_status( $this->delivery_request( $repository_id, $since ) ) );
 	}
 
 	public function test_upsert_runs_explicit_ping_and_records_state_and_listen_since(): void {
@@ -64,12 +53,7 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 			ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' )
 		);
 		$harness  = $this->harness( $provider );
-
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
-			$this->nonce( 'upsert' )
-		);
-		$query    = $this->query_of( $redirect );
+		$query    = $this->post_query( $harness['controller'], 'upsert', self::SECRET_ID );
 
 		self::assertSame( array( 'upsert', 'ping' ), $provider->calls );
 		self::assertSame( 'upsert', $query['webhook_management_operation'] ?? null );
@@ -90,13 +74,7 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 
 	public function test_upsert_with_missing_secret_selection_is_rejected_without_remote_calls(): void {
 		$provider = new ControllerTestLifecycleProvider();
-		$harness  = $this->harness( $provider );
-
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( 'upsert', 'cred_1', '' ),
-			$this->nonce( 'upsert' )
-		);
-		$query    = $this->query_of( $redirect );
+		$query    = $this->post_query( $this->harness( $provider )['controller'], 'upsert' );
 
 		self::assertSame( array(), $provider->calls );
 		self::assertSame( 'missing_webhook_secret', $query['webhook_management_result'] ?? null );
@@ -108,23 +86,8 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 			check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
 			ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' )
 		);
-		$harness   = $this->harness(
-			$confirmed,
-			array(
-				'gh:101' => array(
-					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-					'last_verified_at'        => gmdate( 'Y-m-d\TH:i:s\Z', time() + 60 ),
-					'last_verified_secret_id' => null,
-					'created_secret_id'       => null,
-					'created_secret_revision' => null,
-				),
-			)
-		);
-		$redirect  = $harness['controller']->handle_admin_post(
-			$this->post_request( 'validate', 'cred_1', '' ),
-			$this->nonce( 'validate' )
-		);
-		$query     = $this->query_of( $redirect );
+		$harness   = $this->harness( $confirmed, self::state_rows( gmdate( 'Y-m-d\TH:i:s\Z', time() + 60 ) ) );
+		$query     = $this->post_query( $harness['controller'], 'validate' );
 
 		self::assertSame( array( 'check', 'ping' ), $confirmed->calls );
 		self::assertSame( 'validate', $query['webhook_management_operation'] ?? null );
@@ -134,59 +97,26 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		// Prior verification timestamp is strictly older than listen_since so delivery_status starts false.
 		self::assertFalse( $harness['display']->delivery_confirmed( 'gh', '101', (string) $query['webhook_management_since'] ) );
 
-		// Drift -> calls check only, skips ping.
-		$drift          = new ControllerTestLifecycleProvider(
-			check_result: self::op_result( 'succeeded', 'configuration_drift', 'unverified', 'mismatched' )
-		);
-		$drift_harness  = $this->harness( $drift );
-		$drift_redirect = $drift_harness['controller']->handle_admin_post(
-			$this->post_request( 'validate', 'cred_1', '' ),
-			$this->nonce( 'validate' )
-		);
-		$drift_query    = $this->query_of( $drift_redirect );
+		// Drift or hook absence -> calls check only, skips ping.
+		foreach ( array(
+			'configuration_drift' => self::op_result( 'succeeded', 'configuration_drift', 'unverified', 'mismatched' ),
+			'hook_absent'         => self::op_result( 'succeeded', 'hook_absent', 'absent', 'unknown', null ),
+		) as $expected_result => $check_result ) {
+			$provider = new ControllerTestLifecycleProvider( check_result: $check_result );
+			$skip_qry = $this->post_query( $this->harness( $provider )['controller'], 'validate' );
 
-		self::assertSame( array( 'check' ), $drift->calls );
-		self::assertSame( 'configuration_drift', $drift_query['webhook_management_result'] ?? null );
-		self::assertSame( 'skipped', $drift_query['webhook_management_ping'] ?? null );
-
-		// Hook absent -> calls check only, skips ping.
-		$absent          = new ControllerTestLifecycleProvider(
-			check_result: self::op_result( 'succeeded', 'hook_absent', 'absent', 'unknown', null )
-		);
-		$absent_harness  = $this->harness( $absent );
-		$absent_redirect = $absent_harness['controller']->handle_admin_post(
-			$this->post_request( 'validate', 'cred_1', '' ),
-			$this->nonce( 'validate' )
-		);
-		$absent_query    = $this->query_of( $absent_redirect );
-
-		self::assertSame( array( 'check' ), $absent->calls );
-		self::assertSame( 'hook_absent', $absent_query['webhook_management_result'] ?? null );
-		self::assertSame( 'skipped', $absent_query['webhook_management_ping'] ?? null );
+			self::assertSame( array( 'check' ), $provider->calls, $expected_result );
+			self::assertSame( $expected_result, $skip_qry['webhook_management_result'] ?? null, $expected_result );
+			self::assertSame( 'skipped', $skip_qry['webhook_management_ping'] ?? null, $expected_result );
+		}
 	}
 
 	public function test_remove_deletes_remote_hook_local_state_and_created_secret_at_matching_revision(): void {
 		$provider = new ControllerTestLifecycleProvider(
 			delete_result: self::op_result( 'succeeded', 'removed', 'absent', 'unknown', null )
 		);
-		$harness  = $this->harness(
-			$provider,
-			array(
-				'gh:101' => array(
-					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-					'last_verified_at'        => '2026-09-05T12:00:00Z',
-					'last_verified_secret_id' => self::SECRET_ID,
-					'created_secret_id'       => self::SECRET_ID,
-					'created_secret_revision' => 3,
-				),
-			)
-		);
-
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( 'remove', 'cred_1', '' ),
-			$this->nonce( 'remove' )
-		);
-		$query    = $this->query_of( $redirect );
+		$harness  = $this->harness( $provider, self::state_rows( '2026-09-05T12:00:00Z', self::SECRET_ID, self::SECRET_ID, 3 ) );
+		$query    = $this->post_query( $harness['controller'], 'remove' );
 
 		self::assertSame( array( 'delete' ), $provider->calls );
 		self::assertSame( 'remove', $query['webhook_management_operation'] ?? null );
@@ -201,43 +131,17 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		);
 		$harness  = $this->harness(
 			$provider,
-			array(
-				'gh:101' => array(
-					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-					'last_verified_at'        => '2026-09-05T12:00:00Z',
-					'last_verified_secret_id' => self::SECRET_ID,
-					'created_secret_id'       => self::SECRET_ID,
-					'created_secret_revision' => 3,
-				),
-			),
+			self::state_rows( '2026-09-05T12:00:00Z', self::SECRET_ID, self::SECRET_ID, 3 ),
 			source: PackageSource::RELEASE_ASSET
 		);
 
 		// Upsert and validate stay rejected on Releases-only repositories.
-		$upsert_query = $this->query_of(
-			$harness['controller']->handle_admin_post(
-				$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
-				$this->nonce( 'upsert' )
-			)
-		);
-		self::assertSame( 'invalid_request', $upsert_query['webhook_management_result'] ?? null );
-
-		$validate_query = $this->query_of(
-			$harness['controller']->handle_admin_post(
-				$this->post_request( 'validate', 'cred_1', '' ),
-				$this->nonce( 'validate' )
-			)
-		);
-		self::assertSame( 'invalid_request', $validate_query['webhook_management_result'] ?? null );
+		self::assertSame( 'invalid_request', $this->post_query( $harness['controller'], 'upsert', self::SECRET_ID )['webhook_management_result'] ?? null );
+		self::assertSame( 'invalid_request', $this->post_query( $harness['controller'], 'validate' )['webhook_management_result'] ?? null );
 		self::assertSame( array(), $provider->calls );
 
 		// Confirmed remove cleans up remote hook, local verification state, and unchanged Booster-created secret.
-		$remove_query = $this->query_of(
-			$harness['controller']->handle_admin_post(
-				$this->post_request( 'remove', 'cred_1', '' ),
-				$this->nonce( 'remove' )
-			)
-		);
+		$remove_query = $this->post_query( $harness['controller'], 'remove' );
 		self::assertSame( array( 'delete' ), $provider->calls );
 		self::assertSame( 'remove', $remove_query['webhook_management_operation'] ?? null );
 		self::assertSame( 'removed', $remove_query['webhook_management_result'] ?? null );
@@ -251,25 +155,8 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 			check_result: self::op_result( 'succeeded', 'configuration_confirmed', 'unverified', 'matched' ),
 			ping_result: self::op_result( 'succeeded', 'ping_requested', 'unverified', 'unknown' )
 		);
-		$harness       = $this->harness(
-			$provider,
-			array(
-				'gh:101' => array(
-					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-					'last_verified_at'        => $future_second . '.100000Z',
-					'last_verified_secret_id' => null,
-					'created_secret_id'       => null,
-					'created_secret_revision' => null,
-				),
-			)
-		);
-
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( 'validate', 'cred_1', '' ),
-			$this->nonce( 'validate' )
-		);
-		$query    = $this->query_of( $redirect );
-		$since    = (string) ( $query['webhook_management_since'] ?? '' );
+		$harness       = $this->harness( $provider, self::state_rows( $future_second . '.100000Z' ) );
+		$since         = (string) ( $this->post_query( $harness['controller'], 'validate' )['webhook_management_since'] ?? '' );
 
 		self::assertSame( $future_second . '.100001Z', $since );
 		self::assertFalse( $harness['display']->delivery_confirmed( 'gh', '101', $since ) );
@@ -286,46 +173,21 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		$provider = new ControllerTestLifecycleProvider(
 			delete_result: self::op_result( 'succeeded', 'removed', 'absent', 'unknown', null )
 		);
-		$harness  = $this->harness(
-			$provider,
-			array(
-				'gh:101' => array(
-					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-					'last_verified_at'        => '2026-09-05T12:00:00.000000Z',
-					'last_verified_secret_id' => self::SECRET_ID,
-					'created_secret_id'       => self::SECRET_ID,
-					'created_secret_revision' => 3,
-				),
-			)
-		);
+		$harness  = $this->harness( $provider, self::state_rows( '2026-09-05T12:00:00.000000Z', self::SECRET_ID, self::SECRET_ID, 3 ) );
 
 		$harness['secrets']->fail_delete = true;
-		$first_redirect                  = $harness['controller']->handle_admin_post(
-			$this->post_request( 'remove', 'cred_1', '' ),
-			$this->nonce( 'remove' )
-		);
-		$first_query                     = $this->query_of( $first_redirect );
+		$first_query                     = $this->post_query( $harness['controller'], 'remove' );
 
 		self::assertSame( 'local_profile_release_failed', $first_query['webhook_management_result'] ?? null );
 		self::assertSame( 'partial', $first_query['webhook_management_state'] ?? null );
 		self::assertSame(
-			array(
-				'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-				'last_verified_at'        => null,
-				'last_verified_secret_id' => null,
-				'created_secret_id'       => self::SECRET_ID,
-				'created_secret_revision' => 3,
-			),
+			self::state_row( null, null, self::SECRET_ID, 3 ),
 			$harness['state']->find( 'gh', '101' )
 		);
 
 		// Once secret storage recovers, a retry Remove deletes the unchanged secret and clears state.
 		$harness['secrets']->fail_delete = false;
-		$retry_redirect                  = $harness['controller']->handle_admin_post(
-			$this->post_request( 'remove', 'cred_1', '' ),
-			$this->nonce( 'remove' )
-		);
-		$retry_query                     = $this->query_of( $retry_redirect );
+		$retry_query                     = $this->post_query( $harness['controller'], 'remove' );
 
 		self::assertSame( 'removed', $retry_query['webhook_management_result'] ?? null );
 		self::assertSame( 'succeeded', $retry_query['webhook_management_state'] ?? null );
@@ -338,106 +200,47 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 	public function test_file_mods_disabled_refuses_remove_and_secret_creating_upsert_before_remote_calls(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Defines WordPress core DISALLOW_FILE_MODS inside an isolated test process.
 		define( 'DISALLOW_FILE_MODS', true );
-		$provider = new ControllerTestLifecycleProvider();
-		$harness  = $this->harness( $provider );
+		$provider   = new ControllerTestLifecycleProvider();
+		$controller = $this->harness( $provider )['controller'];
 
-		$remove = $this->query_of(
-			$harness['controller']->handle_admin_post(
-				$this->post_request( 'remove', 'cred_1', '' ),
-				$this->nonce( 'remove' )
-			)
-		);
-		self::assertSame( 'forbidden', $remove['webhook_management_result'] ?? null );
-
-		$create_secret = $this->query_of(
-			$harness['controller']->handle_admin_post(
-				$this->post_request( 'upsert', 'cred_1', WebhookManagementController::CREATE_REPOSITORY_SECRET ),
-				$this->nonce( 'upsert' )
-			)
-		);
-		self::assertSame( 'forbidden', $create_secret['webhook_management_result'] ?? null );
+		self::assertSame( 'forbidden', $this->post_query( $controller, 'remove' )['webhook_management_result'] ?? null );
+		self::assertSame( 'forbidden', $this->post_query( $controller, 'upsert', WebhookManagementController::CREATE_REPOSITORY_SECRET )['webhook_management_result'] ?? null );
 		self::assertSame( array(), $provider->calls );
 
 		// Reusing an existing secret on upsert is still permitted when file_mods_disabled is true.
-		$reuse = $this->query_of(
-			$harness['controller']->handle_admin_post(
-				$this->post_request( 'upsert', 'cred_1', self::SECRET_ID ),
-				$this->nonce( 'upsert' )
-			)
-		);
-		self::assertSame( 'configured_pending_delivery', $reuse['webhook_management_result'] ?? null );
+		self::assertSame( 'configured_pending_delivery', $this->post_query( $controller, 'upsert', self::SECRET_ID )['webhook_management_result'] ?? null );
 		self::assertSame( array( 'upsert', 'ping' ), $provider->calls );
 	}
 
 	public function test_delivery_status_verifies_capability_nonce_and_since_without_remote_calls(): void {
-		$provider = new ControllerTestLifecycleProvider();
-		$harness  = $this->harness(
-			$provider,
-			array(
-				'gh:101' => array(
-					'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
-					'last_verified_at'        => '2026-09-05T12:00:05Z',
-					'last_verified_secret_id' => null,
-					'created_secret_id'       => null,
-					'created_secret_revision' => null,
-				),
-			)
-		);
+		$provider   = new ControllerTestLifecycleProvider();
+		$controller = $this->harness( $provider, self::state_rows( '2026-09-05T12:00:05Z' ) )['controller'];
+		$since      = '2026-09-05T12:00:00Z';
 
-		$since = '2026-09-05T12:00:00Z';
-		$nonce = $this->nonce_for_action( WebhookManagementController::delivery_nonce_action( 'gh', '101', $since ) );
-		self::assertTrue(
-			$harness['controller']->delivery_status(
-				array(
-					'provider_code' => 'gh',
-					'repository_id' => '101',
-					'since'         => $since,
-					'_wpnonce'      => $nonce,
-				)
-			)
-		);
-		self::assertNull(
-			$harness['controller']->delivery_status(
-				array(
-					'provider_code' => 'gh',
-					'repository_id' => '101',
-					'since'         => $since,
-					'_wpnonce'      => 'bad-nonce',
-				)
-			)
-		);
+		self::assertTrue( $controller->delivery_status( $this->delivery_request( '101', $since ) ) );
+		self::assertNull( $controller->delivery_status( $this->delivery_request( '101', $since, 'bad-nonce' ) ) );
 		self::assertSame( array(), $provider->calls );
 	}
 
 	public function test_unconfirmed_remove_refuses_execution_and_redirects_to_signed_confirm_step(): void {
-		$provider = new ControllerTestLifecycleProvider();
-		$harness  = $this->harness( $provider );
+		$provider      = new ControllerTestLifecycleProvider();
+		$controller    = $this->harness( $provider )['controller'];
+		$respond_calls = 0;
 		// Even with the AdminInteractionFacade registered (as in production), a plain no-JS POST redirects to confirm.
-		$harness['controller']->use_admin_interaction_facade(
-			new class() implements AdminInteractionFacade {
-				public function render_form_attributes( AdminInteractionRequest $request ): void {
-					unset( $request );
-				}
-
-				public function is_enhanced_request( AdminInteractionRequest $request ): bool {
-					unset( $request );
-
-					return false;
-				}
-
-				public function respond( AdminInteractionOutcome $outcome ): never {
-					unset( $outcome );
-					throw new \RuntimeException( 'Non-enhanced unconfirmed remove must redirect instead of responding inline.' );
-				}
+		$facade = $this->createStub( AdminInteractionFacade::class );
+		$facade->method( 'is_enhanced_request' )->willReturn( false );
+		$facade->method( 'respond' )->willReturnCallback(
+			static function () use ( &$respond_calls ): never {
+				++$respond_calls;
+				throw new \RuntimeException( 'Non-enhanced unconfirmed remove must redirect instead of responding inline.' );
 			}
 		);
-		$redirect = $harness['controller']->handle_admin_post(
-			$this->post_request( 'remove', 'cred_1', '', false ),
-			$this->nonce( 'remove' )
-		);
+		$controller->use_admin_interaction_facade( $facade );
 
+		$query = $this->post_query( $controller, 'remove', confirmed: false );
+
+		self::assertSame( 0, $respond_calls, 'Non-enhanced unconfirmed remove must redirect instead of responding inline.' );
 		self::assertSame( array(), $provider->calls, 'Unconfirmed remove must never invoke provider delete.' );
-		$query = $this->query_of( $redirect );
 		self::assertSame( 'ran-booster', $query['page'] ?? null );
 		self::assertSame( 'gh', $query['tab'] ?? null );
 		self::assertSame( 'repositories', $query['panel'] ?? null );
@@ -447,10 +250,9 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 		self::assertSame( 'cred_1', $query['confirm_credential'] ?? null );
 		self::assertNotEmpty( $query['_ran_booster_confirm_nonce'] ?? '' );
 
-		$previous_get = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Test saves and restores $_GET around signed confirm verification.
-		$_GET         = $query;
+		$_GET = $query;
 		try {
-			$context = $harness['controller']->confirm_remove_context( 'gh', '101' );
+			$context = $controller->confirm_remove_context( 'gh', '101' );
 			self::assertNotNull( $context );
 			self::assertSame( 'gh', $context['provider_code'] );
 			self::assertSame( '101', $context['repository_id'] );
@@ -458,9 +260,66 @@ final class WebhookManagementControllerTest extends WebhookManagementControllerT
 			self::assertStringContainsString( 'page=ran-booster&tab=gh&panel=repositories&repository=101', $context['return_url'] );
 
 			$_GET['_ran_booster_confirm_nonce'] = 'tampered';
-			self::assertNull( $harness['controller']->confirm_remove_context( 'gh', '101' ) );
+			self::assertNull( $controller->confirm_remove_context( 'gh', '101' ) );
 		} finally {
-			$_GET = $previous_get;
+			$_GET = array();
 		}
+	}
+
+	/** @return array<string, string> */
+	private function post_query(
+		WebhookManagementController $controller,
+		string $operation,
+		string $profile_id = '',
+		bool $confirmed = true
+	): array {
+		return $this->query_of(
+			$controller->handle_admin_post(
+				$this->post_request( $operation, 'cred_1', $profile_id, $confirmed ),
+				$this->nonce( $operation )
+			)
+		);
+	}
+
+	/** @return array<string, string> */
+	private function delivery_request( string $repository_id, string $since, ?string $nonce = null ): array {
+		return array(
+			'provider_code' => 'gh',
+			'repository_id' => $repository_id,
+			'since'         => $since,
+			'_wpnonce'      => $nonce ?? $this->nonce_for_action( WebhookManagementController::delivery_nonce_action( 'gh', $repository_id, $since ) ),
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private static function state_row(
+		?string $last_verified_at = null,
+		?string $last_verified_secret_id = null,
+		?string $created_secret_id = null,
+		?int $created_secret_revision = null
+	): array {
+		return array(
+			'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
+			'last_verified_at'        => $last_verified_at,
+			'last_verified_secret_id' => $last_verified_secret_id,
+			'created_secret_id'       => $created_secret_id,
+			'created_secret_revision' => $created_secret_revision,
+		);
+	}
+
+	/**
+	 * @return array<string, array<string, mixed>>
+	 */
+	private static function state_rows(
+		?string $last_verified_at = null,
+		?string $last_verified_secret_id = null,
+		?string $created_secret_id = null,
+		?int $created_secret_revision = null
+	): array {
+		return array(
+			'gh:101' => self::state_row( $last_verified_at, $last_verified_secret_id, $created_secret_id, $created_secret_revision ),
+		);
 	}
 }

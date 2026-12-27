@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for Switch-to-branch field validation, ARIA wiring, and autofocus behavior.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -16,6 +21,7 @@ use DOMNodeList;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
@@ -23,6 +29,8 @@ use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 
 final class SwitchToBranchValidationTest extends TestCase {
+
+	private const INVALID_BRANCH_MESSAGE = 'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.';
 
 	#[Before]
 	public function reset_word_press(): void {
@@ -38,7 +46,6 @@ final class SwitchToBranchValidationTest extends TestCase {
 	}
 
 	public function test_switch_to_branch_renders_hidden_validity_indicator_directly_above_hint_and_status_below(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
 		ReleaseManagementControls::configure_branch_lister(
 			static fn (): bool => true,
 			static fn (): array => array(
@@ -47,11 +54,9 @@ final class SwitchToBranchValidationTest extends TestCase {
 				'data'    => array( 'branches' => array( 'main' ) ),
 			)
 		);
-		$controls = ReleaseManagementFixture::controls( $tracking );
-		$package  = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
+		[, $controls, $package] = $this->fixture();
 
-		$html  = $this->render_release_section( $controls, $package );
-		$xpath = $this->xpath( $html );
+		$xpath = $this->xpath( $this->render_release_section( $controls, $package ) );
 
 		$input = $this->first_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
 		self::assertSame( 'ran-booster-release-return-branch-hint', $input->getAttribute( 'aria-describedby' ) );
@@ -73,197 +78,127 @@ final class SwitchToBranchValidationTest extends TestCase {
 		);
 
 		// Dynamic Return-to-Branch lookup and picker status hosts must not hardcode role="status"/aria-live so ranBoosterAnnounce() owns assertive errors.
-		$lookup_status = $this->first_element( $xpath, '//p[@data-ran-booster-return-lookup-status]' );
-		self::assertTrue( $lookup_status->hasAttribute( 'hidden' ) );
-		self::assertFalse( $lookup_status->hasAttribute( 'role' ) );
-		self::assertFalse( $lookup_status->hasAttribute( 'aria-live' ) );
-
-		$picker_status = $this->first_element( $xpath, '//div[@data-ran-booster-branch-picker-status]' );
-		self::assertTrue( $picker_status->hasAttribute( 'hidden' ) );
-		self::assertFalse( $picker_status->hasAttribute( 'role' ) );
-		self::assertFalse( $picker_status->hasAttribute( 'aria-live' ) );
+		foreach ( array(
+			'lookup status' => '//p[@data-ran-booster-return-lookup-status]',
+			'picker status' => '//div[@data-ran-booster-branch-picker-status]',
+		) as $label => $query ) {
+			$host = $this->first_element( $xpath, $query );
+			self::assertTrue( $host->hasAttribute( 'hidden' ), $label );
+			self::assertFalse( $host->hasAttribute( 'role' ), $label );
+			self::assertFalse( $host->hasAttribute( 'aria-live' ), $label );
+		}
 	}
 
-	public function test_no_js_field_caused_lookup_and_preflight_errors_render_validity_indicator_above_hint_with_aria_and_autofocus(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
-		$controls = ReleaseManagementFixture::controls( $tracking );
-		$package  = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
-		$nonce    = 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', 'example/example.php', 3 );
+	/**
+	 * @return iterable<string, array{string, ?string, ?string, ?string, string, ?string}>
+	 */
+	public static function field_error_cases(): iterable {
+		yield 'invalid branch syntax on lookup' => array(
+			'bad..branch',
+			'lookup',
+			null,
+			null,
+			self::INVALID_BRANCH_MESSAGE,
+			null,
+		);
+		yield 'missing branch on lookup' => array(
+			'missing-branch',
+			'lookup',
+			'provider_reference_unavailable',
+			null,
+			'Branch not found in the repository. Check the branch name and try again.',
+			'name="target_branch" value="missing-branch"',
+		);
+		yield 'package type mismatch on choose preflight' => array(
+			'theme-branch',
+			null,
+			null,
+			'package_type_mismatch',
+			'The selected branch holds a theme, not a plugin. Check the branch and subdirectory. No files were changed.',
+			null,
+		);
+		yield 'package type mismatch on direct lookup' => array(
+			'theme-branch',
+			'lookup',
+			'package_type_mismatch',
+			null,
+			'The selected branch holds a theme, not a plugin. Check the branch and subdirectory. No files were changed.',
+			null,
+		);
+	}
 
-		// 1. Invalid branch syntax on no-JS Look up POST.
-		$invalid_url = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'target_branch'            => 'bad..branch',
-				'return_branch_action'     => 'lookup',
-				'_wpnonce'                 => $nonce,
-			)
-		);
-		$_GET        = $this->query_of( $invalid_url );
-		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $invalid_url );
-		$invalid_html = $this->render_release_section( $controls, $package );
-		$_GET         = array();
+	#[DataProvider( 'field_error_cases' )]
+	public function test_no_js_field_caused_lookup_and_preflight_errors_render_validity_indicator_above_hint_with_aria_and_autofocus(
+		string $target_branch,
+		?string $branch_action,
+		?string $lookup_error_code,
+		?string $preview_error_code,
+		string $expected_message,
+		?string $expected_preserved_markup
+	): void {
+		[$tracking, $controls, $package] = $this->fixture();
+		if ( null !== $lookup_error_code ) {
+			$tracking->return_lookup_result = array(
+				'successful' => false,
+				'code'       => $lookup_error_code,
+			);
+		}
+		if ( null !== $preview_error_code ) {
+			$tracking->return_preview_result = array(
+				'successful' => false,
+				'code'       => $preview_error_code,
+			);
+		}
 
-		$this->assert_target_branch_field_error(
-			$invalid_html,
-			'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.'
-		);
+		$redirect_url = $this->post_return_to_branch( $controls, $tracking, $target_branch, $branch_action );
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $redirect_url );
 
-		// 2. Missing branch on no-JS Look up POST (provider_reference_unavailable).
-		$tracking->return_lookup_result = array(
-			'successful' => false,
-			'code'       => 'provider_reference_unavailable',
-		);
-		$missing_url                    = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'target_branch'            => 'missing-branch',
-				'return_branch_action'     => 'lookup',
-				'_wpnonce'                 => $nonce,
-			)
-		);
-		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $missing_url );
-		$_GET         = $this->query_of( $missing_url );
-		$missing_html = $this->render_release_section( $controls, $package );
-		$_GET         = array();
-
-		$this->assert_target_branch_field_error(
-			$missing_html,
-			'Branch not found in the repository. Check the branch name and try again.'
-		);
-		self::assertStringContainsString( 'name="target_branch" value="missing-branch"', $missing_html );
-
-		// 3. Wrong package type on no-JS Use branch preflight (return_choose -> package_type_mismatch).
-		$tracking->return_lookup_result  = null;
-		$tracking->return_preview_result = array(
-			'successful' => false,
-			'code'       => 'package_type_mismatch',
-		);
-		$choose_url                      = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'target_branch'            => 'theme-branch',
-				'_wpnonce'                 => $nonce,
-			)
-		);
-		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $choose_url );
-		$_GET       = $this->query_of( $choose_url );
-		$build_html = $this->render_release_section( $controls, $package );
-		$_GET       = array();
-
-		$this->assert_target_branch_field_error(
-			$build_html,
-			'The selected branch holds a theme, not a plugin. Check the branch and subdirectory. No files were changed.'
-		);
-
-		// 4. Direct package_type_mismatch lookup failure also omits the fragment so autofocus works.
-		$tracking->return_lookup_result = array(
-			'successful' => false,
-			'code'       => 'package_type_mismatch',
-		);
-		$mismatch_url                   = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'target_branch'            => 'theme-branch',
-				'return_branch_action'     => 'lookup',
-				'_wpnonce'                 => $nonce,
-			)
-		);
-		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $mismatch_url );
+		$html = $this->render_from_redirect( $controls, $package, $redirect_url );
+		$this->assert_target_branch_field_error( $html, $expected_message );
+		if ( null !== $expected_preserved_markup ) {
+			self::assertStringContainsString( $expected_preserved_markup, $html );
+		}
 	}
 
 	public function test_htmx_fragment_render_omits_autofocus_while_full_page_render_keeps_it(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
-		$controls = ReleaseManagementFixture::controls( $tracking );
-		$package  = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
-		$nonce    = 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', 'example/example.php', 3 );
-
-		$invalid_url = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'target_branch'            => 'bad..branch',
-				'return_branch_action'     => 'lookup',
-				'_wpnonce'                 => $nonce,
-			)
-		);
-		$query       = $this->query_of( $invalid_url );
+		[$tracking, $controls, $package] = $this->fixture();
+		$invalid_url                     = $this->post_return_to_branch( $controls, $tracking, 'bad..branch' );
 
 		// Full-page render includes autofocus.
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
-		$_GET           = $query;
-		$full_page_html = $this->render_release_section( $controls, $package );
-		$_GET           = array();
 		$this->assert_target_branch_field_error(
-			$full_page_html,
-			'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.',
+			$this->render_from_redirect( $controls, $package, $invalid_url ),
+			self::INVALID_BRANCH_MESSAGE,
 			true
 		);
 
 		// HTMX fragment render keeps ValidityIndicator and ARIA wiring but omits autofocus.
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		try {
-			$_GET      = $query;
-			$htmx_html = $this->render_release_section( $controls, $package );
-			$_GET      = array();
+			$htmx_html = $this->render_from_redirect( $controls, $package, $invalid_url );
 		} finally {
 			unset( $_SERVER['HTTP_HX_REQUEST'] );
 		}
-		$this->assert_target_branch_field_error(
-			$htmx_html,
-			'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.',
-			false
-		);
+		$this->assert_target_branch_field_error( $htmx_html, self::INVALID_BRANCH_MESSAGE, false );
 	}
 
 	public function test_no_js_non_field_panel_notice_and_informational_lookup_status_keep_target_branch_valid(): void {
-		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
-		$controls                       = ReleaseManagementFixture::controls( $tracking );
-		$package                        = new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' );
-		$nonce                          = 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', 'example/example.php', 3 );
-		$tracking->return_lookup_result = array(
+		[$tracking, $controls, $package] = $this->fixture();
+		$tracking->return_lookup_result  = array(
 			'successful' => false,
 			'code'       => 'provider_failed',
 		);
 
-		$failed_url = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'target_branch'            => 'develop',
-				'return_branch_action'     => 'lookup',
-				'_wpnonce'                 => $nonce,
-			)
-		);
+		$failed_url = $this->post_return_to_branch( $controls, $tracking, 'develop' );
 		self::assertStringEndsWith( '#ran-booster-advanced-source-settings', $failed_url );
-		$_GET        = $this->query_of( $failed_url );
-		$failed_html = $this->render_release_section( $controls, $package );
-		$_GET        = array();
+		$failed_html = $this->render_from_redirect( $controls, $package, $failed_url );
 		$xpath       = $this->xpath( $failed_html );
 
 		$input = $this->first_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
 		self::assertFalse( $input->hasAttribute( 'aria-invalid' ) );
 		self::assertFalse( $input->hasAttribute( 'autofocus' ) );
 		self::assertSame( 'ran-booster-release-return-branch-hint', $input->getAttribute( 'aria-describedby' ) );
-
-		$indicator = $this->first_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' );
-		self::assertTrue( $indicator->hasAttribute( 'hidden' ) );
+		self::assertTrue( $this->first_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' )->hasAttribute( 'hidden' ) );
 		self::assertSame(
 			1.0,
 			$xpath->evaluate( 'count(//div[@data-ran-booster-return-step="choose"]//div[@data-ran-booster-release-notices]//div[contains(@class,"notice-error")])' )
@@ -272,22 +207,9 @@ final class SwitchToBranchValidationTest extends TestCase {
 
 		// Successful lookup keeps informational status below hint and ValidityIndicator hidden.
 		$tracking->return_lookup_result = null;
-		$ok_url                         = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'expected_type'            => 'plugin',
-				'expected_identifier'      => 'example/example.php',
-				'expected_source_revision' => '3',
-				'target_branch'            => 'develop',
-				'return_branch_action'     => 'lookup',
-				'_wpnonce'                 => $nonce,
-			)
-		);
+		$ok_url                         = $this->post_return_to_branch( $controls, $tracking, 'develop' );
 		self::assertStringEndsWith( '#ran-booster-advanced-source-settings', $ok_url );
-		$_GET     = $this->query_of( $ok_url );
-		$ok_html  = $this->render_release_section( $controls, $package );
-		$_GET     = array();
-		$ok_xpath = $this->xpath( $ok_html );
+		$ok_xpath = $this->xpath( $this->render_from_redirect( $controls, $package, $ok_url ) );
 
 		self::assertFalse( $this->first_element( $ok_xpath, '//input[@id="ran-booster-return-target-branch"]' )->hasAttribute( 'aria-invalid' ) );
 		self::assertTrue( $this->first_element( $ok_xpath, '//p[@id="ran-booster-return-target-branch-error"]' )->hasAttribute( 'hidden' ) );
@@ -295,6 +217,46 @@ final class SwitchToBranchValidationTest extends TestCase {
 		self::assertFalse( $status->hasAttribute( 'hidden' ) );
 		self::assertStringContainsString( 'is-ok', $status->getAttribute( 'class' ) );
 		self::assertSame( 'Branch develop found @ abcdef1.', trim( (string) $ok_xpath->evaluate( 'string(//p[@data-ran-booster-return-lookup-status])' ) ) );
+	}
+
+	/** @return array{ReleaseTrackingFacadeDouble, ReleaseManagementControls, PackageProjection} */
+	private function fixture(): array {
+		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+
+		return array(
+			$tracking,
+			ReleaseManagementFixture::controls( $tracking ),
+			new PackageProjection( 'release_asset', 'plugin', 3, '', 'main' ),
+		);
+	}
+
+	private function post_return_to_branch(
+		ReleaseManagementControls $controls,
+		ReleaseTrackingFacadeDouble $tracking,
+		string $target_branch,
+		?string $branch_action = 'lookup'
+	): string {
+		$post = array(
+			'expected_type'            => 'plugin',
+			'expected_identifier'      => 'example/example.php',
+			'expected_source_revision' => '3',
+			'target_branch'            => $target_branch,
+			'_wpnonce'                 => 'nonce-for-' . $tracking->nonce_action( 'return_to_branch', 'plugin', 'example/example.php', 3 ),
+		);
+		if ( null !== $branch_action ) {
+			$post['return_branch_action'] = $branch_action;
+		}
+
+		return $controls->process_admin_post_request( 'return_to_branch', $post );
+	}
+
+	private function render_from_redirect( ReleaseManagementControls $controls, PackageProjection $package, string $url ): string {
+		$_GET = $this->query_of( $url );
+		try {
+			return $this->render_release_section( $controls, $package );
+		} finally {
+			$_GET = array();
+		}
 	}
 
 	private function assert_target_branch_field_error( string $html, string $expected_message, bool $expect_autofocus = true ): void {

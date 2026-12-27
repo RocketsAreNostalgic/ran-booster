@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for the standalone tag-triggered GitHub Actions release workflow snippet.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -15,8 +20,11 @@ use RAN\Admin\AdminPackageProjection;
 use RAN\Admin\Component\ExternalLinkMarker;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\Admin\ReleaseManagement\TagReleaseWorkflowSnippet;
+use RAN\Tests\Support\AssertsMarkupStrings;
 
 final class TagReleaseWorkflowSnippetTest extends TestCase {
+	use AssertsMarkupStrings;
+
 	public function test_builds_pinned_standalone_plugin_yaml_and_github_new_file_link(): void {
 		$built = TagReleaseWorkflowSnippet::build(
 			'plugin',
@@ -37,31 +45,33 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		);
 
 		$yaml = $built['yaml'];
-		self::assertStringContainsString( 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0', $yaml );
-		self::assertStringContainsString( 'persist-credentials: false', $yaml );
-		self::assertStringContainsString( "permissions:\n  contents: write", $yaml );
-		self::assertStringContainsString( "on:\n  push:\n    tags:\n      - 'v*'", $yaml );
-		self::assertStringContainsString( 'runs-on: ubuntu-24.04', $yaml );
-		self::assertStringContainsString( "SLUG='my-plugin'", $yaml );
-		self::assertStringContainsString( 'Packages committed files only and ignores untracked/generated build output.', $yaml );
-		self::assertStringContainsString( 'replace git archive by staging and zipping the built directory (e.g., zip).', $yaml );
-		self::assertStringContainsString( 'git archive --format=zip --prefix="${SLUG}/" -o "$ZIP" HEAD', $yaml );
-		self::assertStringContainsString( '${STAGE}/${SLUG}/my-plugin.php', $yaml );
-		self::assertStringContainsString( "'https://github.com/acme-org/my-plugin'", $yaml );
-		self::assertStringContainsString( 'php -l >/dev/null', $yaml );
-		self::assertStringContainsString( 'CREATE_ARGS=(--draft --verify-tag --generate-notes)', $yaml );
-		self::assertStringContainsString( 'CREATE_ARGS+=(--prerelease)', $yaml );
-		self::assertStringContainsString( 'gh release create "$GITHUB_REF_NAME" "$ZIP" "${CREATE_ARGS[@]}"', $yaml );
-		self::assertStringContainsString( 'gh release edit "$GITHUB_REF_NAME" --draft=false', $yaml );
-		self::assertStringNotContainsString( 'pull_request_target', $yaml );
-		self::assertStringNotContainsString( 'RocketsAreNostalgic/.github', $yaml );
+		self::assert_contains_all(
+			$yaml,
+			array(
+				'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0',
+				'persist-credentials: false',
+				"permissions:\n  contents: write",
+				"on:\n  push:\n    tags:\n      - 'v*'",
+				'runs-on: ubuntu-24.04',
+				"SLUG='my-plugin'",
+				'Packages committed files only and ignores untracked/generated build output.',
+				'replace git archive by staging and zipping the built directory (e.g., zip).',
+				'git archive --format=zip --prefix="${SLUG}/" -o "$ZIP" HEAD',
+				'${STAGE}/${SLUG}/my-plugin.php',
+				"'https://github.com/acme-org/my-plugin'",
+				'php -l >/dev/null',
+				'CREATE_ARGS=(--draft --verify-tag --generate-notes)',
+				'CREATE_ARGS+=(--prerelease)',
+				'gh release create "$GITHUB_REF_NAME" "$ZIP" "${CREATE_ARGS[@]}"',
+				'gh release edit "$GITHUB_REF_NAME" --draft=false',
+			)
+		);
+		self::assert_omits_all( $yaml, array( 'pull_request_target', 'RocketsAreNostalgic/.github' ) );
 		self::assertDoesNotMatchRegularExpression( '/uses:\s*[^@\s]+@v[0-9]/', $yaml );
 	}
 
 	public function test_checkout_sha_matches_quality_workflow_pin(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local workflow contract comparison.
-		$quality = file_get_contents( dirname( __DIR__, 3 ) . '/.github/workflows/quality.yml' );
-		self::assertIsString( $quality );
+		$quality = self::read_file( dirname( __DIR__, 3 ) . '/.github/workflows/quality.yml' );
 		self::assertStringContainsString( TagReleaseWorkflowSnippet::CHECKOUT_ACTION, $quality );
 	}
 
@@ -81,8 +91,7 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 			'https://github.com/acme-org/starter-theme/new/main?filename=.github/workflows/release.yml',
 			$built['github_url']
 		);
-		self::assertStringContainsString( '${STAGE}/${SLUG}/style.css', $built['yaml'] );
-		self::assertStringContainsString( "SLUG='starter-theme'", $built['yaml'] );
+		self::assert_contains_all( $built['yaml'], array( '${STAGE}/${SLUG}/style.css', "SLUG='starter-theme'" ) );
 	}
 
 	public function test_preserves_nested_branch_segments_in_github_new_file_url(): void {
@@ -101,66 +110,21 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		);
 	}
 
-	public function test_omits_non_github_providers_and_subdirectory_packages(): void {
-		self::assertNull(
-			TagReleaseWorkflowSnippet::build(
-				'plugin',
-				'my-plugin/my-plugin.php',
-				'https://bitbucket.org/acme-org/my-plugin',
-				'my-plugin',
-				'main'
-			)
-		);
-		self::assertNull(
-			TagReleaseWorkflowSnippet::build(
-				'plugin',
-				'my-plugin/my-plugin.php',
-				'https://git.example.test/acme-org/my-plugin',
-				'my-plugin',
-				'main'
-			)
-		);
-		self::assertNull(
-			TagReleaseWorkflowSnippet::build(
-				'plugin',
-				'my-plugin/my-plugin.php',
-				'https://github.com/acme-org/my-plugin',
-				'my-plugin',
-				'main',
-				'packages/my-plugin'
-			)
-		);
-
-		$package = new AdminPackageProjection(
-			'plugin',
-			'my-plugin/my-plugin.php',
-			'My Plugin',
-			'gh',
-			'branch',
-			1,
-			'manual',
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=my-plugin%2Fmy-plugin.php',
-			'packages/my-plugin',
-			'main'
-		);
-		$status  = new ReleaseTrackingStatus(
-			'plugin',
-			'my-plugin/my-plugin.php',
-			'branch',
-			1,
-			'101',
-			'manual',
-			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED )
-		);
+	public function test_for_package_omits_subdirectory_packages_and_missing_status(): void {
+		$package = self::package( identifier: 'my-plugin/my-plugin.php', subdirectory: 'packages/my-plugin' );
+		$status  = self::tracking_status( identifier: 'my-plugin/my-plugin.php', eligibility_code: ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, update_uri: '', slug: '' );
 
 		self::assertNull( TagReleaseWorkflowSnippet::for_package( $package, $status ) );
 		self::assertNull( TagReleaseWorkflowSnippet::for_package( $package, null ) );
 	}
 
 	/**
-	 * @return iterable<string, array{string, string, string, string, string}>
+	 * @return iterable<string, array{string, string, string, string, string, 5?: string}>
 	 */
-	public static function unsafe_inputs(): iterable {
+	public static function omitted_or_unsafe_inputs(): iterable {
+		yield 'bitbucket provider' => array( 'plugin', 'my-plugin/my-plugin.php', 'https://bitbucket.org/acme-org/my-plugin', 'my-plugin', 'main' );
+		yield 'custom git host' => array( 'plugin', 'my-plugin/my-plugin.php', 'https://git.example.test/acme-org/my-plugin', 'my-plugin', 'main' );
+		yield 'subdirectory package' => array( 'plugin', 'my-plugin/my-plugin.php', 'https://github.com/acme-org/my-plugin', 'my-plugin', 'main', 'packages/my-plugin' );
 		yield 'newline in update uri' => array( 'plugin', 'my-plugin/my-plugin.php', "https://github.com/acme/repo\nmalicious", 'my-plugin', 'main' );
 		yield 'shell metachar in repo' => array( 'plugin', 'my-plugin/my-plugin.php', 'https://github.com/acme/repo$(id)', 'my-plugin', 'main' );
 		yield 'dot git suffix in repo' => array( 'plugin', 'my-plugin/my-plugin.php', 'https://github.com/acme/repo.git', 'my-plugin', 'main' );
@@ -179,112 +143,60 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		yield 'query injection in branch' => array( 'plugin', 'my-plugin/my-plugin.php', 'https://github.com/acme/repo', 'my-plugin', 'main?foo=bar' );
 	}
 
-	#[DataProvider( 'unsafe_inputs' )]
-	public function test_rejects_unsafe_or_injection_inputs(
+	#[DataProvider( 'omitted_or_unsafe_inputs' )]
+	public function test_rejects_unsupported_and_unsafe_inputs(
 		string $type,
 		string $identifier,
 		string $expected_update_uri,
 		string $slug,
-		string $branch
+		string $branch,
+		string $subdirectory = ''
 	): void {
 		self::assertNull(
-			TagReleaseWorkflowSnippet::build( $type, $identifier, $expected_update_uri, $slug, $branch )
+			TagReleaseWorkflowSnippet::build( $type, $identifier, $expected_update_uri, $slug, $branch, $subdirectory )
 		);
 	}
 
 	public function test_renders_copy_yaml_disclosure_and_github_link_inside_release_management_display(): void {
-		$package = new AdminPackageProjection(
-			'plugin',
-			'example/example.php',
-			'Example Plugin',
-			'gh',
-			'branch',
-			1,
-			'manual',
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
-			'',
-			'trunk'
+		$html = self::render_display(
+			branch: 'trunk',
+			eligibility_code: ReleaseTrackingEligibility::MISSING_UPDATE_URI
 		);
-		$status  = new ReleaseTrackingStatus(
-			'plugin',
-			'example/example.php',
-			'branch',
-			1,
-			'101',
-			'manual',
-			new ReleaseTrackingEligibility(
-				ReleaseTrackingEligibility::MISSING_UPDATE_URI,
-				'https://github.com/acme-org/example-plugin',
-				'example'
-			)
-		);
-
-		ob_start();
-		( new ReleaseManagementDisplay() )->render_settings(
-			$package,
-			$status,
-			$package->settings_url()
-		);
-		$html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'package-release-workflow-yaml', $html );
-		self::assertStringContainsString( 'data-ran-booster-release-setup-guide-open="switch_panel"', $html );
-		self::assertStringContainsString( 'data-ran-booster-release-setup-guide-source', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'data-ran-booster-release-setup-guide-open="switch_panel"',
+				'data-ran-booster-release-setup-guide-source',
+				'Release setup guide',
+				'aria-label="Copy Update URI header"',
+				'aria-label="Copy YAML"',
+				'aria-label="Copy tag command"',
+				'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0',
+				'<code>git archive</code> packages committed files only and ignores untracked or generated build output',
+				'replace <code>git archive</code> by staging and zipping the built directory (for example with <code>zip</code>).',
+				'href="https://github.com/acme-org/example-plugin/new/trunk?filename=.github/workflows/release.yml"',
+				'target="_blank" rel="noopener noreferrer"',
+				ExternalLinkMarker::markup(),
+				'To publish a new release, push a version tag:',
+				'<code data-copy-value>git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code>',
+			)
+		);
+		self::assertSame( 3, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
 		$cancel_pos = strpos( $html, 'data-ran-booster-switch-releases-cancel' );
 		$guide_pos  = strpos( $html, 'data-ran-booster-release-setup-guide-open="switch_panel"' );
 		self::assertIsInt( $cancel_pos );
 		self::assertIsInt( $guide_pos );
 		self::assertGreaterThan( $cancel_pos, $guide_pos );
-		self::assertStringContainsString( 'Release setup guide', $html );
-		self::assertStringContainsString( 'aria-label="Copy Update URI header"', $html );
-		self::assertStringContainsString( 'aria-label="Copy YAML"', $html );
-		self::assertSame( 3, substr_count( $html, 'class="button ran-booster-copy-value__button hide-if-no-js" data-copy-value-button' ) );
-		self::assertStringContainsString( 'aria-label="Copy tag command"', $html );
-		self::assertStringContainsString( 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0', $html );
-		self::assertStringContainsString( '<code>git archive</code> packages committed files only and ignores untracked or generated build output', $html );
-		self::assertStringContainsString( 'replace <code>git archive</code> by staging and zipping the built directory (for example with <code>zip</code>).', $html );
-		self::assertStringContainsString(
-			'href="https://github.com/acme-org/example-plugin/new/trunk?filename=.github/workflows/release.yml"',
-			$html
-		);
-		self::assertStringContainsString( 'target="_blank" rel="noopener noreferrer"', $html );
-		self::assertStringContainsString( ExternalLinkMarker::markup(), $html );
-		self::assertStringContainsString( 'To publish a new release, push a version tag:', $html );
-		self::assertStringContainsString( '<code data-copy-value>git tag vX.Y.Z &amp;&amp; git push origin vX.Y.Z</code>', $html );
 
 		// Releases package places Release setup guide right-aligned in the Release readiness footer band.
-		$release_package = new AdminPackageProjection(
-			'plugin',
-			'example/example.php',
-			'Example Plugin',
-			'gh',
-			'release_asset',
-			2,
-			'manual',
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
-			'',
-			'trunk'
+		$release_html = self::render_display(
+			source: 'release_asset',
+			revision: 2,
+			branch: 'trunk',
+			eligibility_code: ReleaseTrackingEligibility::ELIGIBLE
 		);
-		$release_status  = new ReleaseTrackingStatus(
-			'plugin',
-			'example/example.php',
-			'release_asset',
-			2,
-			'101',
-			'manual',
-			new ReleaseTrackingEligibility(
-				ReleaseTrackingEligibility::ELIGIBLE,
-				'https://github.com/acme-org/example-plugin',
-				'example'
-			)
-		);
-		ob_start();
-		( new ReleaseManagementDisplay() )->render_settings(
-			$release_package,
-			$release_status,
-			$release_package->settings_url()
-		);
-		$release_html = (string) ob_get_clean();
 
 		self::assertStringNotContainsString( 'package-release-workflow-yaml', $release_html );
 		self::assertStringContainsString( 'data-ran-booster-release-setup-guide-open="readiness"', $release_html );
@@ -299,112 +211,40 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 	}
 
 	public function test_display_omits_workflow_disclosure_for_non_github_and_subdirectory_packages(): void {
-		$bitbucket_package = new AdminPackageProjection(
-			'plugin',
-			'example/example.php',
-			'Example Plugin',
-			'bb',
-			'branch',
-			1,
-			'manual',
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
-			'',
-			'main'
-		);
-		$bitbucket_status  = new ReleaseTrackingStatus(
-			'plugin',
-			'example/example.php',
-			'branch',
-			1,
-			'101',
-			'manual',
-			new ReleaseTrackingEligibility(
-				ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER,
-				'https://bitbucket.org/acme-org/example-plugin',
-				'example'
-			)
+		$cases = array(
+			'bitbucket provider'   => self::render_display(
+				provider: 'bb',
+				eligibility_code: ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER,
+				update_uri: 'https://bitbucket.org/acme-org/example-plugin'
+			),
+			'subdirectory package' => self::render_display(
+				subdirectory: 'packages/example',
+				eligibility_code: ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED,
+				update_uri: '',
+				slug: ''
+			),
 		);
 
-		ob_start();
-		( new ReleaseManagementDisplay() )->render_settings(
-			$bitbucket_package,
-			$bitbucket_status,
-			$bitbucket_package->settings_url()
-		);
-		$bitbucket_html = (string) ob_get_clean();
-
-		self::assertStringNotContainsString( 'package-release-workflow-yaml', $bitbucket_html );
-		self::assertStringNotContainsString( 'Open in GitHub', $bitbucket_html );
-
-		$subdir_package = new AdminPackageProjection(
-			'plugin',
-			'example/example.php',
-			'Example Plugin',
-			'gh',
-			'branch',
-			1,
-			'manual',
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
-			'packages/example',
-			'main'
-		);
-		$subdir_status  = new ReleaseTrackingStatus(
-			'plugin',
-			'example/example.php',
-			'branch',
-			1,
-			'101',
-			'manual',
-			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED )
-		);
-
-		ob_start();
-		( new ReleaseManagementDisplay() )->render_settings(
-			$subdir_package,
-			$subdir_status,
-			$subdir_package->settings_url()
-		);
-		$subdir_html = (string) ob_get_clean();
-
-		self::assertStringNotContainsString( 'package-release-workflow-yaml', $subdir_html );
-		self::assertStringNotContainsString( 'Open in GitHub', $subdir_html );
+		foreach ( $cases as $label => $html ) {
+			self::assertStringContainsString( 'data-ran-booster-ui-disclosure="package-switch-to-releases"', $html, $label );
+			self::assert_omits_all( $html, array( 'package-release-workflow-yaml', 'Open in GitHub' ), $label );
+		}
 	}
 
 	public function test_generated_build_and_verify_script_validates_headers_and_rejects_mismatches(): void {
-		$built = TagReleaseWorkflowSnippet::build(
-			'plugin',
-			'demo-plugin/demo-plugin.php',
-			'https://github.com/acme-org/demo-plugin',
-			'demo-plugin',
-			'main'
-		);
-		self::assertNotNull( $built );
+		$script = self::extract_workflow_script( '/- name: Build and verify package ZIP\n\s+run: \|\n((?: {10}.*\n)+)/' );
+		$root   = sys_get_temp_dir() . '/ran-tag-yaml-proof-' . bin2hex( random_bytes( 6 ) );
+		self::make_dir( $root );
 
-		$matches = array();
-		self::assertSame(
-			1,
-			preg_match( '/- name: Build and verify package ZIP\n\s+run: \|\n((?: {10}.*\n)+)/', $built['yaml'], $matches )
-		);
-		if ( ! isset( $matches[1] ) ) {
-			self::fail( 'Expected the generated build and verify shell script.' );
-		}
-		$script = preg_replace( '/^ {10}/m', '', $matches[1] );
-		self::assertIsString( $script );
-
-		$root = sys_get_temp_dir() . '/ran-tag-yaml-proof-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary Git repository fixture.
-		self::assertTrue( mkdir( $root, 0700, true ) );
 		try {
 			$this->run_process( array( 'git', 'init', '--quiet' ), $root );
-			$this->run_process( array( 'git', 'config', 'user.email', 'test@example.test' ), $root );
-			$this->run_process( array( 'git', 'config', 'user.name', 'Test' ), $root );
 
-			$valid_plugin = "<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.3\n * Update URI: https://github.com/acme-org/demo-plugin\n */\n";
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary fixture plugin header.
-			self::assertNotFalse( file_put_contents( $root . '/demo-plugin.php', $valid_plugin ) );
-			$this->run_process( array( 'git', 'add', 'demo-plugin.php' ), $root );
-			$this->run_process( array( 'git', 'commit', '--quiet', '-m', 'Initial release' ), $root );
-
+			$this->commit_plugin(
+				$root,
+				"<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.3\n * Update URI: https://github.com/acme-org/demo-plugin\n */\n",
+				'Initial release',
+				true
+			);
 			$ok = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v1.2.3' ) );
 			self::assertSame( 0, $ok['code'], $ok['stderr'] );
 			self::assertFileExists( $root . '/demo-plugin-1.2.3.zip' );
@@ -413,22 +253,20 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 			self::assertNotSame( 0, $mismatch['code'] );
 			self::assertStringContainsString( '::error::Header Version mismatch', $mismatch['stdout'] );
 
-			$wp_variant_plugin = "<?php\n/*\n * plugin name: Demo\n * version: 2.0.0-beta.1\n * update uri: https://github.com/acme-org/demo-plugin */\n";
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary WordPress header variation fixture.
-			self::assertNotFalse( file_put_contents( $root . '/demo-plugin.php', $wp_variant_plugin ) );
-			$this->run_process( array( 'git', 'add', 'demo-plugin.php' ), $root );
-			$this->run_process( array( 'git', 'commit', '--quiet', '-m', 'Lowercase headers and inline comment close' ), $root );
-
+			$this->commit_plugin(
+				$root,
+				"<?php\n/*\n * plugin name: Demo\n * version: 2.0.0-beta.1\n * update uri: https://github.com/acme-org/demo-plugin */\n",
+				'Lowercase headers and inline comment close'
+			);
 			$variant_ok = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v2.0.0-beta.1' ) );
 			self::assertSame( 0, $variant_ok['code'], $variant_ok['stderr'] );
 			self::assertFileExists( $root . '/demo-plugin-2.0.0-beta.1.zip' );
 
-			$bad_php = "<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.4\n * Update URI: https://github.com/acme-org/demo-plugin\n */\nfunction broken( {\n";
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary invalid PHP fixture.
-			self::assertNotFalse( file_put_contents( $root . '/demo-plugin.php', $bad_php ) );
-			$this->run_process( array( 'git', 'add', 'demo-plugin.php' ), $root );
-			$this->run_process( array( 'git', 'commit', '--quiet', '-m', 'Syntax error' ), $root );
-
+			$this->commit_plugin(
+				$root,
+				"<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.4\n * Update URI: https://github.com/acme-org/demo-plugin\n */\nfunction broken( {\n",
+				'Syntax error'
+			);
 			$syntax_fail = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v1.2.4' ) );
 			self::assertNotSame( 0, $syntax_fail['code'] );
 		} finally {
@@ -437,55 +275,25 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 	}
 
 	public function test_generated_publish_script_marks_prerelease_tags_and_keeps_stable_tags_regular(): void {
-		$built = TagReleaseWorkflowSnippet::build(
-			'plugin',
-			'demo-plugin/demo-plugin.php',
-			'https://github.com/acme-org/demo-plugin',
-			'demo-plugin',
-			'main'
-		);
-		self::assertNotNull( $built );
+		$script = self::extract_workflow_script( '/- name: Publish GitHub Release\n\s+env:\n\s+GH_TOKEN: [^\n]+\n\s+run: \|\n((?: {10}.*\n)+)/' );
+		$root   = sys_get_temp_dir() . '/ran-tag-yaml-publish-' . bin2hex( random_bytes( 6 ) );
+		self::make_dir( $root . '/bin' );
 
-		$matches = array();
-		self::assertSame(
-			1,
-			preg_match( '/- name: Publish GitHub Release\n\s+env:\n\s+GH_TOKEN: [^\n]+\n\s+run: \|\n((?: {10}.*\n)+)/', $built['yaml'], $matches )
-		);
-		if ( ! isset( $matches[1] ) ) {
-			self::fail( 'Expected the generated publish shell script.' );
-		}
-		$script = preg_replace( '/^ {10}/m', '', $matches[1] );
-		self::assertIsString( $script );
-
-		$root = sys_get_temp_dir() . '/ran-tag-yaml-publish-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary publish fixture.
-		self::assertTrue( mkdir( $root . '/bin', 0700, true ) );
 		try {
 			$log_file = $root . '/gh.log';
-			$gh_stub  = "#!/bin/sh\n" . 'printf \'%s\n\' "$*" >> ' . escapeshellarg( $log_file ) . "\n";
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary gh stub binary.
-			self::assertNotFalse( file_put_contents( $root . '/bin/gh', $gh_stub ) );
+			self::write_file( $root . '/bin/gh', "#!/bin/sh\n" . 'printf \'%s\n\' "$*" >> ' . escapeshellarg( $log_file ) . "\n" );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make temporary gh stub executable.
 			self::assertTrue( chmod( $root . '/bin/gh', 0700 ) );
 
 			$path = getenv( 'PATH' );
-			$env  = array(
-				'PATH' => $root . '/bin:' . ( is_string( $path ) && '' !== $path ? $path : '/usr/bin:/bin' ),
-			);
+			$env  = array( 'PATH' => $root . '/bin:' . ( is_string( $path ) && '' !== $path ? $path : '/usr/bin:/bin' ) );
 
-			$stable = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => 'v1.2.3' ) );
-			self::assertSame( 0, $stable['code'], $stable['stderr'] );
+			foreach ( array( 'v1.2.3', 'v2.0.0-beta.1', 'v1.2.3+build-1' ) as $tag ) {
+				$result = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => $tag ) );
+				self::assertSame( 0, $result['code'], $tag . ': ' . $result['stderr'] );
+			}
 
-			$preview = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => 'v2.0.0-beta.1' ) );
-			self::assertSame( 0, $preview['code'], $preview['stderr'] );
-
-			$build_meta = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => 'v1.2.3+build-1' ) );
-			self::assertSame( 0, $build_meta['code'], $build_meta['stderr'] );
-
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read temporary gh invocation log.
-			$log = file_get_contents( $log_file );
-			self::assertIsString( $log );
-			$lines = array_values( array_filter( explode( "\n", trim( $log ) ), static fn ( string $line ): bool => '' !== $line ) );
+			$lines = array_values( array_filter( explode( "\n", trim( self::read_file( $log_file ) ) ), static fn ( string $line ): bool => '' !== $line ) );
 			self::assertSame(
 				array(
 					'release create v1.2.3 demo-plugin-1.2.3.zip --draft --verify-tag --generate-notes',
@@ -500,6 +308,113 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		} finally {
 			$this->remove_tree( $root );
 		}
+	}
+
+	private static function package(
+		string $identifier = 'example/example.php',
+		string $provider = 'gh',
+		string $source = 'branch',
+		int $revision = 1,
+		string $subdirectory = '',
+		string $branch = 'main'
+	): AdminPackageProjection {
+		return new AdminPackageProjection(
+			'plugin',
+			$identifier,
+			'Example Plugin',
+			$provider,
+			$source,
+			$revision,
+			'manual',
+			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=' . rawurlencode( $identifier ),
+			$subdirectory,
+			$branch
+		);
+	}
+
+	private static function tracking_status(
+		string $identifier = 'example/example.php',
+		string $source = 'branch',
+		int $revision = 1,
+		string $eligibility_code = ReleaseTrackingEligibility::ELIGIBLE,
+		string $update_uri = 'https://github.com/acme-org/example-plugin',
+		string $slug = 'example'
+	): ReleaseTrackingStatus {
+		return new ReleaseTrackingStatus(
+			'plugin',
+			$identifier,
+			$source,
+			$revision,
+			'101',
+			'manual',
+			new ReleaseTrackingEligibility( $eligibility_code, $update_uri, $slug )
+		);
+	}
+
+	private static function render_display(
+		string $provider = 'gh',
+		string $source = 'branch',
+		int $revision = 1,
+		string $subdirectory = '',
+		string $branch = 'main',
+		string $eligibility_code = ReleaseTrackingEligibility::ELIGIBLE,
+		string $update_uri = 'https://github.com/acme-org/example-plugin',
+		string $slug = 'example'
+	): string {
+		$package = self::package( provider: $provider, source: $source, revision: $revision, subdirectory: $subdirectory, branch: $branch );
+		$status  = self::tracking_status( source: $source, revision: $revision, eligibility_code: $eligibility_code, update_uri: $update_uri, slug: $slug );
+
+		ob_start();
+		( new ReleaseManagementDisplay() )->render_settings( $package, $status, $package->settings_url() );
+		return (string) ob_get_clean();
+	}
+
+	private static function extract_workflow_script( string $pattern ): string {
+		$built = TagReleaseWorkflowSnippet::build(
+			'plugin',
+			'demo-plugin/demo-plugin.php',
+			'https://github.com/acme-org/demo-plugin',
+			'demo-plugin',
+			'main'
+		);
+		self::assertNotNull( $built );
+
+		$matches = array();
+		self::assertSame( 1, preg_match( $pattern, $built['yaml'], $matches ) );
+		self::assertArrayHasKey( 1, $matches );
+		$script = preg_replace( '/^ {10}/m', '', $matches[1] );
+		self::assertIsString( $script );
+
+		return $script;
+	}
+
+	private function commit_plugin( string $root, string $contents, string $message, bool $stage = false ): void {
+		self::write_file( $root . '/demo-plugin.php', $contents );
+		if ( $stage ) {
+			$this->run_process( array( 'git', 'add', 'demo-plugin.php' ), $root );
+		}
+		$this->run_process(
+			array( 'git', '-c', 'user.email=test@example.test', '-c', 'user.name=Test', 'commit', '--quiet', '-a', '-m', $message ),
+			$root
+		);
+	}
+
+	private static function make_dir( string $path ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary workflow fixture directory.
+		self::assertTrue( mkdir( $path, 0700, true ) );
+	}
+
+	private static function write_file( string $path, string $contents ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated temporary workflow fixture file.
+		self::assertNotFalse( file_put_contents( $path, $contents ) );
+	}
+
+	private static function read_file( string $path ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads local workflow contract or temporary stub log.
+		$contents = file_get_contents( $path );
+		self::assertIsString( $contents );
+
+		return $contents;
 	}
 
 	/**
@@ -527,14 +442,13 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		self::assertIsResource( $process );
 		$stdout = (string) stream_get_contents( $pipes[1] );
 		$stderr = (string) stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close isolated fixture pipe.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close isolated fixture pipe.
-		fclose( $pipes[2] );
-		$code = proc_close( $process );
+		foreach ( $pipes as $pipe ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close isolated fixture pipe.
+			fclose( $pipe );
+		}
 
 		return array(
-			'code'   => $code,
+			'code'   => proc_close( $process ),
 			'stdout' => $stdout,
 			'stderr' => $stderr,
 		);

@@ -18,11 +18,15 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\BackgroundDeploymentFailureEmail;
 use RAN\Admin\BackgroundDeploymentFailureMonitor;
+use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\DeploymentAdminController;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\ManagedPluginFailureRows;
@@ -40,10 +44,13 @@ use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\ActivityConnection;
+use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Theme;
 
 final class BackgroundDeploymentFailureTest extends TestCase {
-	use \RAN\Tests\Support\CapturesBoosterLog;
+	use AssertsMarkupStrings;
+	use CapturesBoosterLog;
 
 	private ActivityConnection $activity_db;
 	/** @var array<string, Plugin> */
@@ -197,13 +204,9 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 	}
 
 	public function test_notice_is_administrator_only_escaped_request_deduplicated_and_dismissible_per_user(): void {
-		$plugin                          = $this->plugin( 'affected' );
-		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
-		$this->activity_db->read_results = array(
-			array( $this->activity_row( 1, 'affected', 'plugin', $plugin, 'failed', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, 'webhook' ) ),
-		);
-		$monitor                         = $this->monitor();
-		$notice                          = new DeploymentAdminPresenter( $monitor );
+		$this->seed_plugin_failure( 'affected', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED );
+		$monitor = $this->monitor();
+		$notice  = new DeploymentAdminPresenter( $monitor );
 
 		self::assertTrue( $notice->should_render() );
 		$this->activity_db->read_results = array();
@@ -214,26 +217,27 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$html = (string) ob_get_clean();
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-background-failure-notice' ) );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">RAN Booster update failed</div>', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $html );
-		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'solid', true, true ) . ' ran-wp-ui-notice__action-button" href="', $html );
-		self::assertStringContainsString( 'class="' . \RAN\Admin\Component\ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button" href="', $html );
-		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=activity', $html );
-		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=profile_123', $html );
-		self::assertStringNotContainsString( 'secret-canary', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">RAN Booster update failed</div>',
+				'<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>',
+				'<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>',
+				'class="' . ButtonClasses::for( 'neutral', 'solid', true, true ) . ' ran-wp-ui-notice__action-button" href="',
+				'class="' . ButtonClasses::for( 'neutral', 'outline', true, true ) . ' ran-wp-ui-notice__action-button" href="',
+				'tab=troubleshooting&amp;panel=activity',
+				'tab=gh&amp;view=credentials&amp;replace_credential=profile_123',
+				'<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>',
+			)
+		);
+		self::assert_omits_all( $html, array( 'secret-canary', 'Acknowledge this incident', 'class="button', 'hide-if-no-js' ) );
 
-		self::assertMatchesRegularExpression( '/data-ran-booster-notice-state="([^"]+)"/', $html );
-		preg_match( '/data-ran-booster-notice-state="([^"]+)"/', $html, $matches );
+		self::assertSame( 1, preg_match( '/data-ran-booster-notice-state="([^"]+)"/', $html, $matches ), 'The rendered notice did not include its state nonce.' );
 		if ( ! isset( $matches[1] ) ) {
 			self::fail( 'The rendered notice did not include its state nonce.' );
 		}
 		$_POST['state'] = $matches[1];
-		self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>', $html );
-		self::assertStringNotContainsString( 'Acknowledge this incident', $html );
-		self::assertStringNotContainsString( 'class="button', $html );
-		self::assertSame( 0, substr_count( $html, 'hide-if-no-js' ) );
-		$result = ( new DeploymentAdminController( $this->createStub( Dashboard::class ), monitor: $monitor ) )->handle();
+		$result         = ( new DeploymentAdminController( $this->createStub( Dashboard::class ), monitor: $monitor ) )->handle();
 
 		self::assertTrue( $result['success'] );
 		self::assertFalse( ( new DeploymentAdminPresenter( $monitor ) )->should_render() );
@@ -241,64 +245,41 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertTrue( ( new DeploymentAdminPresenter( $monitor ) )->should_render() );
 
 		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = false;
-		ob_start();
-		( new DeploymentAdminPresenter( $monitor ) )->render();
-		self::assertSame( '', (string) ob_get_clean() );
+		self::assertSame( '', $this->render_notice( $monitor ) );
 	}
 
 	public function test_stuck_running_run_renders_still_running_copy_in_notice_and_plugin_row_without_credential_link(): void {
-		$plugin                          = $this->plugin( 'example' );
-		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
-		$this->activity_db->read_results = array(
-			array( $this->activity_row( 4, 'stuck', 'plugin', $plugin, 'incomplete', null, 'webhook', deployment_state: 'running' ) ),
-		);
-		$monitor                         = $this->monitor();
+		$this->seed_plugin_failure( 'example', null, id: 4, correlation: 'stuck', status: 'incomplete', deployment_state: 'running' );
+		$monitor     = $this->monitor();
+		$notice_html = $this->render_notice( $monitor );
 
-		ob_start();
-		( new DeploymentAdminPresenter( $monitor ) )->render();
-		$notice_html = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'RAN Booster update failed', $notice_html );
-		self::assertStringContainsString( 'Still running. Review it in Activity.', $notice_html );
-		self::assertStringContainsString( 'Review deployment</a>', $notice_html );
+		self::assert_contains_all( $notice_html, array( 'RAN Booster update failed', 'Still running. Review it in Activity.', 'Review deployment</a>' ) );
 		self::assertStringNotContainsString( 'Replace credential</a>', $notice_html );
 
-		$rows = new ManagedPluginFailureRows( $this->plugin_repository(), $monitor );
-		$rows->register();
-		$registrations = $GLOBALS['ran_booster_background_failure_actions']['after_plugin_row_example/example.php'] ?? array();
-		self::assertCount( 1, $registrations );
-		ob_start();
-		$registrations[0]['callback']( 'example/example.php' );
-		$row_html = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'RAN Booster update failed', $row_html );
-		self::assertStringContainsString( 'Still running. Review it in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;attempt=4&amp;reference=', $row_html );
-		self::assertStringContainsString( '>Activity</a>.', $row_html );
-		self::assertStringNotContainsString( 'Review deployment</a>', $row_html );
-		self::assertStringNotContainsString( 'Replace credential</a>', $row_html );
+		$row_html = $this->render_plugin_row( 'example/example.php', $monitor );
+		self::assert_contains_all(
+			$row_html,
+			array(
+				'RAN Booster update failed',
+				'Still running. Review it in <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;attempt=4&amp;reference=',
+				'>Activity</a>.',
+			)
+		);
+		self::assert_omits_all( $row_html, array( 'Review deployment</a>', 'Replace credential</a>' ) );
 
 		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = false;
-		ob_start();
-		$registrations[0]['callback']( 'example/example.php' );
-		$unauthorized_row_html = (string) ob_get_clean();
+		$unauthorized_row_html = $this->invoke_plugin_row_hook( 'example/example.php' );
 		self::assertStringContainsString( 'Still running. Review it in Activity.', $unauthorized_row_html );
 		self::assertStringNotContainsString( '<a ', $unauthorized_row_html );
 	}
 
 	public function test_file_mods_disabled_keeps_the_failure_notice_deployment_link(): void {
-		$plugin                          = $this->plugin( 'example' );
-		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
-		$this->activity_db->read_results = array(
-			array( $this->activity_row( 1, 'affected', 'plugin', $plugin, 'failed', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, 'webhook' ) ),
-		);
+		$this->seed_plugin_failure( 'example', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED );
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		ob_start();
-		( new DeploymentAdminPresenter( $this->monitor() ) )->render();
-		$html = (string) ob_get_clean();
+		$html = $this->render_notice();
 
 		self::assertStringContainsString( 'Review deployment</a>', $html );
-		self::assertStringNotContainsString( 'replace_credential=', $html );
-		self::assertStringNotContainsString( 'Replace credential</a>', $html );
+		self::assert_omits_all( $html, array( 'replace_credential=', 'Replace credential</a>' ) );
 	}
 
 	public function test_stale_incident_state_cannot_acknowledge_a_new_failure(): void {
@@ -335,14 +316,10 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 	}
 
 	public function test_dismissal_rejects_unauthorized_invalid_nonce_and_persistence_failure(): void {
-		$plugin                          = $this->plugin( 'affected' );
-		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
-		$this->activity_db->read_results = array(
-			array( $this->activity_row( 1, 'affected', 'plugin', $plugin, 'failed', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, 'webhook' ) ),
-		);
-		$monitor                         = $this->monitor();
-		$controller                      = new DeploymentAdminController( $this->createStub( Dashboard::class ), monitor: $monitor );
-		$_POST['state']                  = \wp_create_nonce( DeploymentAdminController::NONCE_ACTION . ':' . $monitor->fingerprint() );
+		$this->seed_plugin_failure( 'affected', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED );
+		$monitor        = $this->monitor();
+		$controller     = new DeploymentAdminController( $this->createStub( Dashboard::class ), monitor: $monitor );
+		$_POST['state'] = \wp_create_nonce( DeploymentAdminController::NONCE_ACTION . ':' . $monitor->fingerprint() );
 
 		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = false;
 		self::assertSame( 403, $controller->handle()['status'] );
@@ -355,41 +332,30 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 	}
 
 	public function test_plugin_screen_registers_and_renders_aword_press_native_failure_row(): void {
-		$plugin                          = $this->plugin( 'example' );
-		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
-		$this->activity_db->read_results = array(
-			array( $this->activity_row( 1, 'affected', 'plugin', $plugin, 'failed', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, 'webhook' ) ),
+		$this->seed_plugin_failure( 'example', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED );
+		$html = $this->render_plugin_row( 'example/example.php' );
+
+		self::assert_contains_all(
+			$html,
+			array(
+				'plugin-update-tr',
+				'notice-error',
+				'class="notice notice-error update-message inline notice-alt"',
+				'RAN Booster update failed',
+				'Git provider rejected',
+				'Replace credential',
+				'tab=gh&amp;view=credentials&amp;replace_credential=profile_123',
+			)
 		);
-		$rows                            = new ManagedPluginFailureRows( $this->plugin_repository(), $this->monitor() );
-
-		$rows->register();
-
-		$registrations = $GLOBALS['ran_booster_background_failure_actions']['after_plugin_row_example/example.php'] ?? array();
-		self::assertCount( 1, $registrations );
-		ob_start();
-		$registrations[0]['callback']( 'example/example.php' );
-		$html = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'plugin-update-tr', $html );
-		self::assertStringContainsString( 'notice-error', $html );
-		self::assertStringContainsString( 'class="notice notice-error update-message inline notice-alt"', $html );
-		self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $html );
-		self::assertStringContainsString( 'RAN Booster update failed', $html );
-		self::assertStringContainsString( 'Git provider rejected', $html );
-		self::assertStringContainsString( 'Replace credential', $html );
-		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=profile_123', $html );
 		self::assertSame( 1, substr_count( $html, '<a ' ) );
-		self::assertStringNotContainsString( 'Review deployment</a>', $html );
+		self::assert_omits_all( $html, array( 'data-ran-booster-ui-notice', 'Review deployment</a>' ) );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		ob_start();
-		$registrations[0]['callback']( 'example/example.php' );
-		$locked = (string) ob_get_clean();
+		$locked = $this->invoke_plugin_row_hook( 'example/example.php' );
 
 		self::assertStringContainsString( 'Review deployment</a>', $locked );
 		self::assertSame( 1, substr_count( $locked, '<a ' ) );
-		self::assertStringNotContainsString( 'replace_credential=', $locked );
-		self::assertStringNotContainsString( 'Replace credential</a>', $locked );
+		self::assert_omits_all( $locked, array( 'replace_credential=', 'Replace credential</a>' ) );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
@@ -399,24 +365,15 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 				'update_plugins'   => true,
 				'activate_plugins' => $manage_options,
 			);
-			$GLOBALS['ran_booster_background_failure_actions']    = array();
+			$this->seed_plugin_failure( 'example', $code, id: 2, correlation: 'row-' . $code );
 
-			$plugin                          = $this->plugin( 'example' );
-			$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
-			$this->activity_db->read_results = array( array( $this->activity_row( 2, 'row-' . $code, 'plugin', $plugin, 'failed', $code, 'webhook' ) ) );
-			( new ManagedPluginFailureRows( $this->plugin_repository(), $this->monitor() ) )->register();
-			$hooks = $GLOBALS['ran_booster_background_failure_actions']['after_plugin_row_example/example.php'] ?? array();
-			self::assertCount( 1, $hooks );
-			ob_start();
-			$hooks[0]['callback']( 'example/example.php' );
-			return (string) ob_get_clean();
+			return $this->render_plugin_row( 'example/example.php' );
 		};
 
 		$linked_explanation = $render_outcome( DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE );
 		self::assertStringContainsString( 'Download limits in Booster Settings</a>', $linked_explanation );
 		self::assertSame( 1, substr_count( $linked_explanation, '<a ' ) );
-		self::assertStringNotContainsString( 'Review deployment</a>', $linked_explanation );
-		self::assertStringNotContainsString( 'Replace credential</a>', $linked_explanation );
+		self::assert_omits_all( $linked_explanation, array( 'Review deployment</a>', 'Replace credential</a>' ) );
 
 		foreach ( array( DeploymentOutcome::CODE_UPGRADER_FAILED, DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, DeploymentOutcome::CODE_PROVIDER_REPOSITORY_MISSING ) as $activity_fallback_code ) {
 			$unlinked_explanation = $render_outcome( $activity_fallback_code );
@@ -436,28 +393,14 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 			'update_plugins'   => true,
 			'activate_plugins' => true,
 		);
-		$GLOBALS['ran_booster_background_failure_actions']    = array();
-
-		$bb_plugin                       = $this->plugin( 'bb-plugin', 'bb' );
-		$this->managed_plugins           = array( (string) $bb_plugin->get_identifier() => $bb_plugin );
-		$this->activity_db->read_results = array( array( $this->activity_row( 3, 'bb-rejected', 'plugin', $bb_plugin, 'failed', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, 'webhook' ) ) );
-		( new ManagedPluginFailureRows( $this->plugin_repository(), $this->monitor(), $deactivated_links ) )->register();
-		$bb_hooks = $GLOBALS['ran_booster_background_failure_actions']['after_plugin_row_bb-plugin/bb-plugin.php'] ?? array();
-		self::assertCount( 1, $bb_hooks );
-		ob_start();
-		$bb_hooks[0]['callback']( 'bb-plugin/bb-plugin.php' );
-		$deactivated_row = (string) ob_get_clean();
-		self::assertStringContainsString( 'Review deployment</a>', $deactivated_row );
-		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=activity&amp;attempt=3&amp;reference=', $deactivated_row );
+		$this->seed_plugin_failure( 'bb-plugin', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, id: 3, correlation: 'bb-rejected', provider: 'bb' );
+		$deactivated_row = $this->render_plugin_row( 'bb-plugin/bb-plugin.php', links: $deactivated_links );
+		self::assert_contains_all( $deactivated_row, array( 'Review deployment</a>', 'tab=troubleshooting&amp;panel=activity&amp;attempt=3&amp;reference=' ) );
 		self::assertSame( 1, substr_count( $deactivated_row, '<a ' ) );
-		self::assertStringNotContainsString( 'Replace credential</a>', $deactivated_row );
-		self::assertStringNotContainsString( 'tab=overview', $deactivated_row );
+		self::assert_omits_all( $deactivated_row, array( 'Replace credential</a>', 'tab=overview' ) );
 
 		$GLOBALS['ran_booster_repository_admin_capabilities']['manage_options'] = false;
-		ob_start();
-		$bb_hooks[0]['callback']( 'bb-plugin/bb-plugin.php' );
-		$deactivated_restricted = (string) ob_get_clean();
-		self::assertStringNotContainsString( '<a ', $deactivated_restricted );
+		self::assertStringNotContainsString( '<a ', $this->invoke_plugin_row_hook( 'bb-plugin/bb-plugin.php' ) );
 	}
 
 	public function test_email_sends_for_unattended_webhook_and_bulk_runs_with_neutral_copy_and_respects_toggle(): void {
@@ -471,12 +414,16 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$sent = $GLOBALS['ran_booster_background_failure_mail'][0];
 		self::assertSame( 'admin@example.test', $sent['to'] );
 		self::assertSame( '[Example & Site] A RAN Booster update failed', $sent['subject'] );
-		self::assertStringContainsString( 'RAN Booster could not deploy example (plugin) from GH.', $sent['message'] );
-		self::assertStringContainsString( 'Git provider rejected', $sent['message'] );
-		self::assertStringContainsString( 'Activity ID:', $sent['message'] );
-		self::assertStringContainsString( 'Review deployment activity:', $sent['message'] );
-		self::assertStringNotContainsString( 'profile_123', $sent['message'] );
-		self::assertStringNotContainsString( 'secret-canary', $sent['message'] );
+		self::assert_contains_all(
+			$sent['message'],
+			array(
+				'RAN Booster could not deploy example (plugin) from GH.',
+				'Git provider rejected',
+				'Activity ID:',
+				'Review deployment activity:',
+			)
+		);
+		self::assert_omits_all( $sent['message'], array( 'profile_123', 'secret-canary' ) );
 
 		// Interactive single manual Reinstall sends no email.
 		$manual = DeploymentAttempt::from_database(
@@ -512,11 +459,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		self::assertFalse( $email->notify( $manual ) );
 		self::assertCount( 2, $GLOBALS['ran_booster_background_failure_mail'] );
 
-		$plugin                          = $this->plugin( 'example' );
-		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
-		$this->activity_db->read_results = array(
-			array( $this->activity_row( 1, 'affected', 'plugin', $plugin, 'failed', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, 'webhook' ) ),
-		);
+		$this->seed_plugin_failure( 'example', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED );
 		self::assertTrue( ( new DeploymentAdminPresenter( $this->monitor() ) )->should_render() );
 	}
 
@@ -530,9 +473,9 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		);
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'failure_email_constant_cases' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	#[DataProvider( 'failure_email_constant_cases' )]
 	public function test_failure_email_constant_controls_notification_delivery( mixed $constant_value, bool $saved_value, bool $expected_sent ): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
@@ -550,33 +493,23 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 	}
 
 	public function test_email_filter_receives_no_source_code_even_from_an_extended_row(): void {
-		$previous = $GLOBALS['ran_booster_background_failure_email_filter'] ?? null;
-		try {
-			foreach ( array( 'api.abuse_detected', 'secret_orchid' ) as $sentinel ) {
-				$inputs = null;
-				$GLOBALS['ran_booster_background_failure_email_filter'] = static function ( mixed $email, mixed $context ) use ( &$inputs ): mixed {
-					$inputs = array( $email, $context );
-					return $email;
-				};
-				$row                = $this->row( 1, 'affected', 'example', 'webhook', DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID );
-				$row['source_code'] = $sentinel;
-				self::assertTrue( ( new BackgroundDeploymentFailureEmail() )->notify( DeploymentAttempt::from_database( $row ) ) );
-				self::assertIsArray( $inputs );
-				self::assertStringContainsString( 'example', $inputs[0]['message'] );
-				self::assertSame( 'example', $inputs[1]['package_slug'] );
-				self::assertSame( 'provider_request_invalid', $inputs[1]['outcome_code'] );
-				foreach ( array( $inputs[0], $inputs[1], $GLOBALS['ran_booster_background_failure_mail'] ) as $sink ) {
-					$export = \RAN\Admin\wp_json_encode( $sink );
-					self::assertIsString( $export );
-					self::assertStringNotContainsString( 'source_code', $export );
-					self::assertStringNotContainsString( $sentinel, $export );
-				}
-			}
-		} finally {
-			if ( null === $previous ) {
-				unset( $GLOBALS['ran_booster_background_failure_email_filter'] );
-			} else {
-				$GLOBALS['ran_booster_background_failure_email_filter'] = $previous;
+		foreach ( array( 'api.abuse_detected', 'secret_orchid' ) as $sentinel ) {
+			$inputs = null;
+			$GLOBALS['ran_booster_background_failure_email_filter'] = static function ( mixed $email, mixed $context ) use ( &$inputs ): mixed {
+				$inputs = array( $email, $context );
+				return $email;
+			};
+			$row                = $this->row( 1, 'affected', 'example', 'webhook', DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID );
+			$row['source_code'] = $sentinel;
+			self::assertTrue( ( new BackgroundDeploymentFailureEmail() )->notify( DeploymentAttempt::from_database( $row ) ) );
+			self::assertIsArray( $inputs );
+			self::assertStringContainsString( 'example', $inputs[0]['message'] );
+			self::assertSame( 'example', $inputs[1]['package_slug'] );
+			self::assertSame( 'provider_request_invalid', $inputs[1]['outcome_code'] );
+			foreach ( array( $inputs[0], $inputs[1], $GLOBALS['ran_booster_background_failure_mail'] ) as $sink ) {
+				$export = \RAN\Admin\wp_json_encode( $sink );
+				self::assertIsString( $export );
+				self::assert_omits_all( $export, array( 'source_code', $sentinel ) );
 			}
 		}
 	}
@@ -594,38 +527,20 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		);
 		$this->activity_db->read_results = array(
 			array(
-				(object) array(
-					'id'               => 12,
-					'correlation'      => substr( hash( 'sha256', 'missing-disk' ), 0, 32 ),
-					'sort_at'          => '2026-07-23 12:12:30',
-					'started_at'       => '2026-07-23 12:12:00',
-					'completed_at'     => '2026-07-23 12:12:30',
-					'provider'         => 'gh',
-					'subject_type'     => 'plugin',
-					'subject_identity' => 'missing-plugin/missing-plugin.php',
-					'adoption_token'   => $token,
-					'context'          => '',
-					'context_key'      => hash( 'sha256', "plugin\0missing-plugin/missing-plugin.php\0{$token}\0" ),
-					'operation'        => 'update',
-					'purpose'          => null,
-					'provenance'       => 'core',
-					'actor'            => 0,
-					'status'           => 'incomplete',
-					'stage'            => 'deployment.needs_attention',
-					'reason'           => DeploymentOutcome::CODE_RESTORATION_UNCERTAIN,
-					'message'          => '',
-					'remediation'      => '',
-					'facts'            => (string) \RAN\Admin\wp_json_encode(
-						array(
-							'deployment_attempt_id'   => 12,
-							'deployment_package_slug' => 'missing-plugin',
-							'deployment_source'       => 'webhook',
-							'deployment_state'        => 'needs_attention',
-							'deployment_outcome'      => DeploymentOutcome::CODE_RESTORATION_UNCERTAIN,
-							'deployment_resolved_at'  => null,
-						)
-					),
-					'effect'           => 'none',
+				$this->raw_activity_row(
+					12,
+					'missing-disk',
+					'plugin',
+					'missing-plugin/missing-plugin.php',
+					'missing-plugin',
+					'gh',
+					$token,
+					'incomplete',
+					DeploymentOutcome::CODE_RESTORATION_UNCERTAIN,
+					'webhook',
+					state: 'needs_attention',
+					stage: 'deployment.needs_attention',
+					completed_at: '2026-07-23 12:12:30'
 				),
 			),
 		);
@@ -640,13 +555,10 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 
 		$presenter = new DeploymentAdminPresenter( $monitor );
 		self::assertTrue( $presenter->should_render() );
-		ob_start();
-		$presenter->render();
-		$html = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'RAN Booster update failed', $html );
-		self::assertStringContainsString( 'missing-plugin', $html );
-		self::assertStringContainsString( 'Review deployment', $html );
+		self::assert_contains_all(
+			$this->render_notice( $monitor ),
+			array( 'RAN Booster update failed', 'missing-plugin', 'Review deployment' )
+		);
 	}
 
 	public function test_monitor_preserves_unavailable_activity_signal_and_logs_bounded_diagnostic(): void {
@@ -667,9 +579,57 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 
 		$lines = $this->captured_log_lines();
 		self::assertCount( 1, $lines );
-		self::assertStringContainsString( 'background deployment failure status unavailable', $lines[0] );
-		self::assertStringContainsString( '"step":"background_failure_status"', $lines[0] );
-		self::assertStringContainsString( '"outcome_code":"activity_unavailable"', $lines[0] );
+		self::assert_contains_all(
+			$lines[0],
+			array(
+				'background deployment failure status unavailable',
+				'"step":"background_failure_status"',
+				'"outcome_code":"activity_unavailable"',
+			)
+		);
+	}
+
+	private function seed_plugin_failure(
+		string $slug,
+		?string $outcome,
+		int $id = 1,
+		string $correlation = 'affected',
+		string $status = 'failed',
+		?string $deployment_state = null,
+		string $provider = 'gh'
+	): void {
+		$plugin                          = $this->plugin( $slug, $provider );
+		$this->managed_plugins           = array( (string) $plugin->get_identifier() => $plugin );
+		$this->activity_db->read_results = array(
+			array( $this->activity_row( $id, $correlation, 'plugin', $plugin, $status, $outcome, 'webhook', $deployment_state ) ),
+		);
+	}
+
+	private function render_notice( ?BackgroundDeploymentFailureMonitor $monitor = null ): string {
+		ob_start();
+		( new DeploymentAdminPresenter( $monitor ?? $this->monitor() ) )->render();
+
+		return (string) ob_get_clean();
+	}
+
+	private function render_plugin_row(
+		string $plugin_file,
+		?BackgroundDeploymentFailureMonitor $monitor = null,
+		?ProviderTabLinks $links = null
+	): string {
+		$GLOBALS['ran_booster_background_failure_actions'] = array();
+		( new ManagedPluginFailureRows( $this->plugin_repository(), $monitor ?? $this->monitor(), $links ) )->register();
+
+		return $this->invoke_plugin_row_hook( $plugin_file );
+	}
+
+	private function invoke_plugin_row_hook( string $plugin_file ): string {
+		$hooks = $GLOBALS['ran_booster_background_failure_actions'][ 'after_plugin_row_' . $plugin_file ] ?? array();
+		self::assertCount( 1, $hooks );
+		ob_start();
+		$hooks[0]['callback']( $plugin_file );
+
+		return (string) ob_get_clean();
 	}
 
 	private function monitor(): BackgroundDeploymentFailureMonitor {
@@ -686,7 +646,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$unavailable = $this->unavailable_plugins;
 		return new class( $plugins, $unavailable ) extends PluginRepository {
 			/**
-			 * @param array<string, Plugin> $plugins
+			 * @param array<string, Plugin>                                                                          $plugins
 			 * @param list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> $unavailable
 			 */
 			public function __construct( private array $plugins, private array $unavailable ) {
@@ -709,7 +669,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		$unavailable = $this->unavailable_themes;
 		return new class( $themes, $unavailable ) extends ThemeRepository {
 			/**
-			 * @param array<string, Theme> $themes
+			 * @param array<string, Theme>                                                                           $themes
 			 * @param list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> $unavailable
 			 */
 			public function __construct( private array $themes, private array $unavailable ) {
@@ -744,9 +704,7 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 				'AuthorName'  => '',
 			)
 		);
-		$plugin->set_repository( new ManagedRepository( $provider, 'owner/' . $slug, 'R_' . $slug, 'main', true, 'profile_123' ) );
-		$plugin->set_adoption_token( AdoptionIdentity::create( $provider, 'R_' . $slug ) );
-		$plugin->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+		$this->configure_managed_package( $plugin, $slug, $provider );
 
 		return $plugin;
 	}
@@ -762,11 +720,15 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 			'errors'   => false,
 		);
 		$theme = Theme::from_wp_theme_object( new \WP_Theme( $slug ) );
-		$theme->set_repository( new ManagedRepository( 'gh', 'owner/' . $slug, 'R_' . $slug, 'main', true, 'profile_123' ) );
-		$theme->set_adoption_token( AdoptionIdentity::create( 'gh', 'R_' . $slug ) );
-		$theme->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
+		$this->configure_managed_package( $theme, $slug, 'gh' );
 
 		return $theme;
+	}
+
+	private function configure_managed_package( Plugin|Theme $package, string $slug, string $provider ): void {
+		$package->set_repository( new ManagedRepository( $provider, 'owner/' . $slug, 'R_' . $slug, 'main', true, 'profile_123' ) );
+		$package->set_adoption_token( AdoptionIdentity::create( $provider, 'R_' . $slug ) );
+		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 	}
 
 	private function activity_row(
@@ -779,18 +741,47 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 		string $source,
 		?string $deployment_state = null
 	): object {
-		$identifier = (string) $package->get_identifier();
-		$token      = (string) AdoptionIdentity::of( $package );
-		$state      = $deployment_state ?? ( 'succeeded' === $status ? 'succeeded' : 'failed' );
-		$timestamp  = sprintf( '2026-07-23 12:%02d:30', $id );
+		return $this->raw_activity_row(
+			$id,
+			$correlation_seed,
+			$type,
+			(string) $package->get_identifier(),
+			(string) $package->get_slug(),
+			(string) ( $package->get_provider_code() ?? 'gh' ),
+			(string) AdoptionIdentity::of( $package ),
+			$status,
+			$outcome,
+			$source,
+			state: $deployment_state
+		);
+	}
+
+	private function raw_activity_row(
+		int $id,
+		string $correlation_seed,
+		string $type,
+		string $identifier,
+		string $slug,
+		string $provider,
+		string $token,
+		string $status,
+		?string $outcome,
+		string $source,
+		?string $state = null,
+		?string $stage = null,
+		?string $completed_at = null
+	): object {
+		$resolved_state = $state ?? ( 'succeeded' === $status ? 'succeeded' : 'failed' );
+		$timestamp      = sprintf( '2026-07-23 12:%02d:30', $id );
+		$completed      = $completed_at ?? ( 'running' === $resolved_state || 'needs_attention' === $resolved_state ? null : $timestamp );
 
 		return (object) array(
 			'id'               => $id,
 			'correlation'      => substr( hash( 'sha256', $correlation_seed ), 0, 32 ),
 			'sort_at'          => $timestamp,
 			'started_at'       => sprintf( '2026-07-23 12:%02d:00', $id ),
-			'completed_at'     => 'running' === $state || 'needs_attention' === $state ? null : $timestamp,
-			'provider'         => (string) ( $package->get_provider_code() ?? 'gh' ),
+			'completed_at'     => $completed,
+			'provider'         => $provider,
 			'subject_type'     => $type,
 			'subject_identity' => $identifier,
 			'adoption_token'   => $token,
@@ -801,16 +792,16 @@ final class BackgroundDeploymentFailureTest extends TestCase {
 			'provenance'       => 'core',
 			'actor'            => 0,
 			'status'           => $status,
-			'stage'            => 'running' === $state ? 'deployment.running' : 'completed',
+			'stage'            => $stage ?? ( 'running' === $resolved_state ? 'deployment.running' : 'completed' ),
 			'reason'           => $outcome ?? '',
 			'message'          => '',
 			'remediation'      => '',
 			'facts'            => (string) \RAN\Admin\wp_json_encode(
 				array(
 					'deployment_attempt_id'   => $id,
-					'deployment_package_slug' => (string) $package->get_slug(),
+					'deployment_package_slug' => $slug,
 					'deployment_source'       => $source,
-					'deployment_state'        => $state,
+					'deployment_state'        => $resolved_state,
 					'deployment_outcome'      => $outcome,
 					'deployment_resolved_at'  => null,
 				)

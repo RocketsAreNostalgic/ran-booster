@@ -11,22 +11,28 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\DeploymentOutcomeMessage;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentState;
-
+use RAN\Tests\Support\AssertsMarkupStrings;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class DeploymentOutcomeMessageTest extends TestCase {
+	use AssertsMarkupStrings;
 
 	public function test_only_failed_source_paused_and_stale_event_runs_display_as_skipped(): void {
-		self::assertSame( 'skipped', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
-		self::assertSame( 'skipped', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_STALE_EVENT ) );
-		self::assertSame( 'failed', DeploymentOutcome::display_state( 'failed', DeploymentOutcome::CODE_POLICY_BLOCKED ) );
-		self::assertSame( 'failed', DeploymentOutcome::display_state( 'failed', null ) );
-		self::assertSame( 'needs_attention', DeploymentOutcome::display_state( 'needs_attention', DeploymentOutcome::CODE_SOURCE_PAUSED ) );
-		self::assertSame( 'needs_attention', DeploymentOutcome::display_state( 'needs_attention', DeploymentOutcome::CODE_STALE_EVENT ) );
-		self::assertSame( 'queued', DeploymentOutcome::display_state( 'queued', null ) );
+		foreach ( array(
+			array( 'failed', DeploymentOutcome::CODE_SOURCE_PAUSED, 'skipped' ),
+			array( 'failed', DeploymentOutcome::CODE_STALE_EVENT, 'skipped' ),
+			array( 'failed', DeploymentOutcome::CODE_POLICY_BLOCKED, 'failed' ),
+			array( 'failed', null, 'failed' ),
+			array( 'needs_attention', DeploymentOutcome::CODE_SOURCE_PAUSED, 'needs_attention' ),
+			array( 'needs_attention', DeploymentOutcome::CODE_STALE_EVENT, 'needs_attention' ),
+			array( 'queued', null, 'queued' ),
+		) as [$state, $code, $expected] ) {
+			self::assertSame( $expected, DeploymentOutcome::display_state( $state, $code ), $state . ':' . ( $code ?? 'null' ) );
+		}
 
 		// Persisted schema and stored outcome state stay unchanged (presentation-only).
 		self::assertSame( DeploymentState::FAILED, DeploymentOutcome::from_code( DeploymentOutcome::CODE_STALE_EVENT )->get_state() );
@@ -36,8 +42,13 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		);
 
 		$stale_copy = DeploymentOutcome::message_for_code( DeploymentOutcome::CODE_STALE_EVENT );
-		self::assertStringContainsString( 'a newer commit or an earlier attempt that needs review replaced this queued run', $stale_copy );
-		self::assertStringContainsString( 'latest Activity entry, then run Reinstall if needed', $stale_copy );
+		self::assert_contains_all(
+			$stale_copy,
+			array(
+				'a newer commit or an earlier attempt that needs review replaced this queued run',
+				'latest Activity entry, then run Reinstall if needed',
+			)
+		);
 		self::assertStringNotContainsString( 'newer commit was deployed', $stale_copy );
 	}
 
@@ -66,11 +77,23 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			array( 'deployment_settled_by' => 'runner_throw' ),
 			array( 'deployment_resolved_by' => 7 ),
 		) as $invalid ) {
-			self::assertSame( $generic, DeploymentOutcome::message_for_code( 'policy_blocked', wp_json_encode( array_replace( $facts, $invalid ) ) ) );
+			self::assertSame(
+				$generic,
+				DeploymentOutcome::message_for_code( 'policy_blocked', wp_json_encode( array_replace( $facts, $invalid ) ) ),
+				'Invalid override: ' . (string) wp_json_encode( $invalid )
+			);
 		}
 		unset( $facts['deployment_mutation_started_at'] );
-		foreach ( array( wp_json_encode( $facts ), null, false, array(), '{invalid', '[]', str_repeat( 'x', 4097 ) ) as $invalid ) {
-			self::assertSame( $generic, DeploymentOutcome::message_for_code( 'policy_blocked', $invalid ) );
+		foreach ( array(
+			'missing_mutation_started_at' => wp_json_encode( $facts ),
+			'null'                        => null,
+			'false'                       => false,
+			'array'                       => array(),
+			'malformed_json'              => '{invalid',
+			'empty_list'                  => '[]',
+			'oversized'                   => str_repeat( 'x', 4097 ),
+		) as $label => $invalid ) {
+			self::assertSame( $generic, DeploymentOutcome::message_for_code( 'policy_blocked', $invalid ), 'Malformed facts: ' . $label );
 		}
 		self::assertSame( DeploymentOutcome::message_for_code( 'deployed' ), DeploymentOutcome::message_for_code( 'deployed', wp_json_encode( $facts ) ) );
 	}
@@ -97,33 +120,47 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_branch_check_provider_failure_activity_reasons_reuse_actionable_outcome_messages(): void {
-		self::assertSame( DeploymentOutcome::message_for_code( 'provider_credential_rejected' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_rejected' ) );
+		foreach ( array(
+			array( 'rejected', 'credential_rejected', 'provider_credential_rejected' ),
+			array( 'failed', 'credential_store_unavailable', 'provider_credential_unavailable' ),
+			array( 'rejected', 'permission_denied', 'provider_access_denied' ),
+			array( 'rejected', 'repository_not_found_or_no_access', 'provider_repository_missing' ),
+			array( 'rejected', 'repository_identity_changed', 'provider_repository_changed' ),
+			array( 'rejected', 'redirect_blocked', 'provider_redirected' ),
+		) as [$status, $reason, $outcome_code] ) {
+			self::assertSame(
+				DeploymentOutcome::message_for_code( $outcome_code ),
+				DeploymentOutcomeMessage::for_activity( $status, $reason ),
+				$status . ':' . $reason
+			);
+		}
 		self::assertSame( 'The selected credential has expired. Replace or update it.', DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_expired' ) );
-		self::assertSame( DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'credential_store_unavailable' ) );
-		self::assertSame( DeploymentOutcome::message_for_code( 'provider_access_denied' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'permission_denied' ) );
-		self::assertSame( DeploymentOutcome::message_for_code( 'provider_repository_missing' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_not_found_or_no_access' ) );
-		self::assertSame( DeploymentOutcome::message_for_code( 'provider_repository_changed' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'repository_identity_changed' ) );
-		self::assertSame( DeploymentOutcome::message_for_code( 'provider_redirected' ), DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
-		self::assertStringContainsString( 'stop managing the package without deleting it, and connect it again under the new repository name', DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
-		self::assertStringContainsString( 'update the branch in package settings', DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ) );
+		self::assert_contains_all(
+			DeploymentOutcomeMessage::for_activity( 'rejected', 'redirect_blocked' ),
+			array(
+				'stop managing the package without deleting it, and connect it again under the new repository name',
+				'update the branch in package settings',
+			)
+		);
+		$unreachable = DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' );
 		self::assertSame(
 			'The Git provider could not be reached during the branch check. Check outbound HTTPS access, WP_HTTP_BLOCK_EXTERNAL and host firewall rules, then run the check again.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' )
+			$unreachable
 		);
-		self::assertStringNotContainsString( 'Try again later', DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
-		self::assertNotSame( DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ), DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unreachable' ) );
+		self::assertStringNotContainsString( 'Try again later', $unreachable );
+		self::assertNotSame( DeploymentOutcomeMessage::for_activity( 'failed', 'provider_unavailable' ), $unreachable );
 	}
 
 	public function test_each_unmatched_push_reason_has_its_own_sentence_and_the_shared_note(): void {
 		$note      = ' Repeats within an hour are not listed; turn on debug logging to see them.';
 		$sentences = array();
-		foreach ( \RAN\Deployment\DeploymentCoordinator::UNMATCHED_REASONS as $reason ) {
+		foreach ( DeploymentCoordinator::UNMATCHED_REASONS as $reason ) {
 			$copy = DeploymentOutcomeMessage::for_activity( 'skipped', 'webhook.unmatched.' . $reason );
 			self::assertStringStartsWith( 'Push received; ', $copy, $reason );
 			self::assertStringEndsWith( $note, $copy, $reason );
 			$sentences[] = $copy;
 		}
-		self::assertCount( count( \RAN\Deployment\DeploymentCoordinator::UNMATCHED_REASONS ), array_unique( $sentences ) );
+		self::assertCount( count( DeploymentCoordinator::UNMATCHED_REASONS ), array_unique( $sentences ) );
 		self::assertSame(
 			'Push received; the repository appears to have been renamed or moved. Confirm the current name on the provider, then stop managing the package without deleting it and connect it again under the new repository name.' . $note,
 			DeploymentOutcomeMessage::for_activity( 'skipped', 'webhook.unmatched.repository_renamed' )
@@ -138,7 +175,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	public function test_each_recorded_delivery_refusal_has_its_approved_sentence_and_the_shared_note(): void {
 		$note = ' Repeats within an hour are not listed; turn on debug logging to see them.';
 		$copy = array();
-		foreach ( \RAN\Deployment\DeploymentCoordinator::REJECTED_DELIVERY_REASONS as $reason ) {
+		foreach ( DeploymentCoordinator::REJECTED_DELIVERY_REASONS as $reason ) {
 			$copy[ $reason ] = DeploymentOutcomeMessage::for_activity( 'rejected', 'webhook.rejected.' . $reason );
 		}
 		self::assertSame(
@@ -161,8 +198,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	public function test_rate_limit_message_is_actionable_and_contains_no_provider_evidence(): void {
 		$message = DeploymentOutcome::message_for_code( 'provider_rate_limited' );
 
-		self::assertStringContainsString( 'rate limit', $message );
-		self::assertStringContainsString( 'quota to reset', $message );
+		self::assert_contains_all( $message, array( 'rate limit', 'quota to reset' ) );
 		self::assertStringNotContainsString( 'Authorization', $message );
 	}
 
@@ -335,125 +371,114 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_branch_compatibility_outcomes_include_site_php_and_wordpress_versions(): void {
-		$had_wp   = array_key_exists( 'wp_version', $GLOBALS );
-		$prev_wp  = $GLOBALS['wp_version'] ?? null;
 		$site_php = 1 === preg_match( '/\A(\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc)\d*(?:\.\d+)*)?)/i', trim( PHP_VERSION ), $match )
 			? $match[1]
 			: PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
 
-		try {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for branch compatibility assertions.
-			$GLOBALS['wp_version'] = '6.8.1';
-			self::assertSame(
-				'The package required a newer PHP version than this site had. This site currently runs PHP ' . $site_php . '. Update the site PHP version or use a compatible package, then retry.',
-				DeploymentOutcome::message_for_code( 'package_requires_newer_php' )
-			);
-			self::assertSame(
-				'The package required a newer WordPress version than this site had. This site currently runs WordPress 6.8.1. Update WordPress or use a compatible package, then retry.',
-				DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' )
-			);
-			self::assertStringContainsString( 'This site currently runs WordPress 6.8.1.', DeploymentOutcomeMessage::for_code_html( 'package_requires_newer_wordpress' ) );
-
-			// Invalid or unparseable site WordPress version falls back cleanly without leaking raw strings.
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins invalid WordPress version fixture to verify fallback.
-			$GLOBALS['wp_version'] = '6.8-evil.example';
-			$fallback_wp           = DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' );
-			self::assertSame(
-				'The package required a newer WordPress version than this site had. Update WordPress or use a compatible package, then retry.',
-				$fallback_wp
-			);
-			self::assertStringNotContainsString( 'evil.example', $fallback_wp );
-		} finally {
-			if ( $had_wp ) {
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores prior WordPress version fixture.
-				$GLOBALS['wp_version'] = $prev_wp;
-			} else {
-				unset( $GLOBALS['wp_version'] );
+		self::with_wp_version(
+			'6.8.1',
+			static function () use ( $site_php ): void {
+				self::assertSame(
+					'The package required a newer PHP version than this site had. This site currently runs PHP ' . $site_php . '. Update the site PHP version or use a compatible package, then retry.',
+					DeploymentOutcome::message_for_code( 'package_requires_newer_php' )
+				);
+				self::assertSame(
+					'The package required a newer WordPress version than this site had. This site currently runs WordPress 6.8.1. Update WordPress or use a compatible package, then retry.',
+					DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' )
+				);
+				self::assertStringContainsString( 'This site currently runs WordPress 6.8.1.', DeploymentOutcomeMessage::for_code_html( 'package_requires_newer_wordpress' ) );
 			}
-		}
+		);
+
+		// Invalid or unparseable site WordPress version falls back cleanly without leaking raw strings.
+		self::with_wp_version(
+			'6.8-evil.example',
+			static function (): void {
+				$fallback_wp = DeploymentOutcome::message_for_code( 'package_requires_newer_wordpress' );
+				self::assertSame(
+					'The package required a newer WordPress version than this site had. Update WordPress or use a compatible package, then retry.',
+					$fallback_wp
+				);
+				self::assertStringNotContainsString( 'evil.example', $fallback_wp );
+			}
+		);
 	}
 
 	public function test_generic_failures_escalate_without_leaking_input(): void {
 		$preflight = DeploymentOutcome::message_for_code( 'preflight_failed' );
 		$unknown   = DeploymentOutcome::message_for_code( 'Authorization: Bearer secret-canary' );
 
-		self::assertStringContainsString( 'no exact failed check was recorded', $preflight );
-		self::assertStringContainsString( 'Troubleshooting logging', $preflight );
-		self::assertStringContainsString( 'retry to capture the cause', $preflight );
+		self::assert_contains_all( $preflight, array( 'no exact failed check was recorded', 'Troubleshooting logging', 'retry to capture the cause' ) );
 		self::assertStringNotContainsString( 'report', $preflight );
 		self::assertStringContainsString( 'Verify the package state', $unknown );
-		self::assertStringNotContainsString( 'Authorization', $unknown );
-		self::assertStringNotContainsString( 'secret-canary', $unknown );
+		self::assert_omits_all( $unknown, array( 'Authorization', 'secret-canary' ) );
 	}
 
 	public function test_html_surfaces_link_only_troubleshooting_logging_and_only_for_those_who_can_open_it(): void {
 		foreach ( array( 'provider_failed', 'preflight_failed', 'Authorization: Bearer secret-canary' ) as $code ) {
-			$html = DeploymentOutcomeMessage::for_code_html( $code );
-			self::assertSame( 1, substr_count( $html, '<a ' ), $code );
-			self::assertStringContainsString( 'panel=logging">Troubleshooting logging</a>', $html, $code );
-			self::assertStringNotContainsString( 'secret-canary', $html );
+			self::assert_single_link_html(
+				DeploymentOutcomeMessage::for_code_html( $code ),
+				'panel=logging">Troubleshooting logging</a>',
+				array( 'secret-canary' ),
+				$code
+			);
 		}
 		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_code_html( 'lock_unavailable' ) );
 		foreach ( array( 'archive_compressed_too_large', 'archive_expanded_too_large' ) as $code ) {
-			$html = DeploymentOutcomeMessage::for_code_html( $code );
-			self::assertSame( 1, substr_count( $html, '<a ' ), $code );
-			self::assertStringContainsString( 'review <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>;', $html, $code );
-			self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( $code ) );
+			self::assert_single_link_html(
+				DeploymentOutcomeMessage::for_code_html( $code ),
+				'review <a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>;',
+				label: $code
+			);
+			self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( $code ), $code );
 		}
-		$storage_html = DeploymentOutcomeMessage::for_code_html( 'provider_credential_unavailable' );
-		self::assertSame( 1, substr_count( $storage_html, '<a ' ) );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage in Settings</a>', $storage_html );
+		self::assert_single_link_html(
+			DeploymentOutcomeMessage::for_code_html( 'provider_credential_unavailable' ),
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage in Settings</a>'
+		);
 		self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( 'provider_credential_unavailable' ) );
 		self::assertStringNotContainsString( 'Try again later', DeploymentOutcome::message_for_code( 'provider_unavailable' ) );
 
-		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
-
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		try {
-			$plain = DeploymentOutcomeMessage::for_code_html( 'provider_failed' );
-		} finally {
-			if ( null === $capabilities ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+		self::with_capabilities(
+			array( 'manage_options' => false ),
+			static function (): void {
+				$plain = DeploymentOutcomeMessage::for_code_html( 'provider_failed' );
+				self::assertStringNotContainsString( '<a ', $plain );
+				self::assertStringContainsString( 'turn on Troubleshooting logging and retry', $plain );
 			}
-		}
-		self::assertStringNotContainsString( '<a ', $plain );
-		self::assertStringContainsString( 'turn on Troubleshooting logging and retry', $plain );
+		);
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_troubleshooting_logging_link_follows_the_network_admin_on_multisite(): void {
 		// Booster's pages exist only in the network admin on multisite.
-		$GLOBALS['ran_booster_package_view_multisite'] = true;
-
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Troubleshooting logging</a>',
-			DeploymentOutcomeMessage::for_code_html( 'provider_failed' )
-		);
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>',
-			DeploymentOutcomeMessage::for_code_html( 'archive_compressed_too_large' )
-		);
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a>',
-			DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true )
+		self::with_multisite(
+			static function (): void {
+				self::assertStringContainsString(
+					'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Troubleshooting logging</a>',
+					DeploymentOutcomeMessage::for_code_html( 'provider_failed' )
+				);
+				self::assertStringContainsString(
+					'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-general-numeric">Download limits in Booster Settings</a>',
+					DeploymentOutcomeMessage::for_code_html( 'archive_compressed_too_large' )
+				);
+				self::assertStringContainsString(
+					'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a>',
+					DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true )
+				);
+			}
 		);
 	}
 
 	public function test_opt_in_activity_links_respect_authority_and_keep_plain_text_copy(): void {
-		$lock_html = DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true );
 		self::assertStringContainsString(
 			'check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Activity</a> for a pending recovery',
-			$lock_html
+			DeploymentOutcomeMessage::for_code_html( 'lock_unavailable', link_activity: true )
 		);
 		self::assertStringNotContainsString( '<a ', DeploymentOutcome::message_for_code( 'lock_unavailable' ) );
 
-		$persistence_html = DeploymentOutcomeMessage::for_code_html( 'persistence_uncertain', link_activity: true );
 		self::assertStringContainsString(
 			'Review the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">deployment activity</a>',
-			$persistence_html
+			DeploymentOutcomeMessage::for_code_html( 'persistence_uncertain', link_activity: true )
 		);
 	}
 
@@ -462,12 +487,9 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 		$expanded   = DeploymentOutcome::message_for_code( 'archive_expanded_too_large' );
 		$invalid    = DeploymentOutcome::message_for_code( 'archive_limit_invalid' );
 
-		self::assertStringContainsString( 'repository ZIP', $compressed );
-		self::assertStringContainsString( 'Download limits in Booster Settings', $compressed );
-		self::assertStringContainsString( 'expands beyond', $expanded );
-		self::assertStringContainsString( 'stricter extraction safeguards', $expanded );
-		self::assertStringContainsString( '1 MiB and 536,870,911 bytes', $invalid );
-		self::assertStringContainsString( 'just under 512 MiB', $invalid );
+		self::assert_contains_all( $compressed, array( 'repository ZIP', 'Download limits in Booster Settings' ) );
+		self::assert_contains_all( $expanded, array( 'expands beyond', 'stricter extraction safeguards' ) );
+		self::assert_contains_all( $invalid, array( '1 MiB and 536,870,911 bytes', 'just under 512 MiB' ) );
 		self::assertStringNotContainsString( 'Authorization', $compressed . $expanded . $invalid );
 	}
 
@@ -478,11 +500,10 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_persistence_uncertain_message_directs_the_operator_to_both_recovery_surfaces(): void {
-		$message = DeploymentOutcome::message_for_code( 'persistence_uncertain' );
-
-		self::assertStringContainsString( 'activity', $message );
-		self::assertStringContainsString( 'existing package settings', $message );
-		self::assertStringContainsString( 'before retrying', $message );
+		self::assert_contains_all(
+			DeploymentOutcome::message_for_code( 'persistence_uncertain' ),
+			array( 'activity', 'existing package settings', 'before retrying' )
+		);
 	}
 
 	public function test_already_managed_outcome_does_not_claim_the_requested_bytes_were_installed(): void {
@@ -493,107 +514,66 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_install_subdirectory_copy_names_missing_folder_and_missing_headers(): void {
-		self::assertSame(
-			'No folder plugins/my-plugn on main.',
-			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'plugin', 'plugins/my-plugn', 'main' )
-		);
-		self::assertSame(
-			'No folder themes/my-them on release/1.0.',
-			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'theme', 'themes/my-them', 'release/1.0' )
-		);
-		self::assertSame(
-			'No folder plugins/my-plugn in the repository archive.',
-			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'plugin', 'plugins/my-plugn', '' )
-		);
-		self::assertNull(
-			DeploymentOutcomeMessage::for_install_subdirectory( 'package_subdirectory_missing', 'plugin', '', 'main' )
+		$cases = array(
+			array( 'package_subdirectory_missing', 'plugin', 'plugins/my-plugn', 'main', 'No folder plugins/my-plugn on main.' ),
+			array( 'package_subdirectory_missing', 'theme', 'themes/my-them', 'release/1.0', 'No folder themes/my-them on release/1.0.' ),
+			array( 'package_subdirectory_missing', 'plugin', 'plugins/my-plugn', '', 'No folder plugins/my-plugn in the repository archive.' ),
+			array( 'package_subdirectory_missing', 'plugin', '', 'main', null ),
+			array( 'package_header_missing', 'plugin', 'plugins/forms', 'main', 'plugins/forms has no plugin header. Enter the folder that holds the main plugin file.' ),
+			array( 'package_plugin_missing', 'plugin', 'plugins/forms', 'main', 'plugins/forms has no plugin header. Enter the folder that holds the main plugin file.' ),
+			array( 'package_header_missing', 'plugin', null, 'main', 'The repository root has no plugin. Enter the folder that contains it.' ),
+			array( 'package_plugin_missing', 'plugin', null, 'main', 'The repository root has no plugin. Enter the folder that contains it.' ),
+			array( 'package_header_missing', 'theme', 'themes/starter', 'main', 'themes/starter has no theme header. Enter the folder that holds the main stylesheet (style.css).' ),
+			array( 'package_theme_missing', 'theme', 'themes/starter', 'main', 'themes/starter has no theme header. Enter the folder that holds the main stylesheet (style.css).' ),
+			array( 'package_header_missing', 'theme', '', 'main', 'The repository root has no theme. Enter the folder that contains it.' ),
+			array( 'package_theme_missing', 'theme', '', 'main', 'The repository root has no theme. Enter the folder that contains it.' ),
+			array( 'package_plugin_missing', 'theme', 'themes/starter', 'main', null ),
+			array( 'package_theme_missing', 'plugin', 'plugins/forms', 'main', null ),
+			array( 'archive_zip_invalid', 'plugin', 'plugins/forms', 'main', null ),
+			array( 'package_header_missing', 'other', 'plugins/forms', 'main', null ),
+			array( 'package_type_mismatch', 'plugin', 'plugins/forms', 'main', null ),
 		);
 
-		foreach ( array( 'package_header_missing', 'package_plugin_missing' ) as $plugin_code ) {
+		foreach ( $cases as [$code, $type, $subdirectory, $branch, $expected] ) {
 			self::assertSame(
-				'plugins/forms has no plugin header. Enter the folder that holds the main plugin file.',
-				DeploymentOutcomeMessage::for_install_subdirectory( $plugin_code, 'plugin', 'plugins/forms', 'main' ),
-				$plugin_code
-			);
-			self::assertSame(
-				'The repository root has no plugin. Enter the folder that contains it.',
-				DeploymentOutcomeMessage::for_install_subdirectory( $plugin_code, 'plugin', null, 'main' ),
-				$plugin_code
+				$expected,
+				DeploymentOutcomeMessage::for_install_subdirectory( $code, $type, $subdirectory, $branch ),
+				$code . ':' . $type . ':' . ( $subdirectory ?? 'null' )
 			);
 		}
-
-		foreach ( array( 'package_header_missing', 'package_theme_missing' ) as $theme_code ) {
-			self::assertSame(
-				'themes/starter has no theme header. Enter the folder that holds the main stylesheet (style.css).',
-				DeploymentOutcomeMessage::for_install_subdirectory( $theme_code, 'theme', 'themes/starter', 'main' ),
-				$theme_code
-			);
-			self::assertSame(
-				'The repository root has no theme. Enter the folder that contains it.',
-				DeploymentOutcomeMessage::for_install_subdirectory( $theme_code, 'theme', '', 'main' ),
-				$theme_code
-			);
-		}
-
-		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_plugin_missing', 'theme', 'themes/starter', 'main' ) );
-		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_theme_missing', 'plugin', 'plugins/forms', 'main' ) );
-		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'archive_zip_invalid', 'plugin', 'plugins/forms', 'main' ) );
-		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_header_missing', 'other', 'plugins/forms', 'main' ) );
-		self::assertNull( DeploymentOutcomeMessage::for_install_subdirectory( 'package_type_mismatch', 'plugin', 'plugins/forms', 'main' ) );
 	}
 
 	public function test_other_package_type_copy_links_only_the_install_form(): void {
 		$url = 'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create&provider=gh&return_repository=owner%2Frepo';
-		self::assertSame(
-			'This repository holds a theme. Install it from <a href="' . esc_url( $url ) . '">Install a theme</a>.',
-			DeploymentOutcomeMessage::for_package_type_mismatch( 'plugin', $url )
-		);
-		self::assertSame(
-			'This repository holds a plugin. Install it from <a href="https://example.test/p">Install a plugin</a>.',
-			DeploymentOutcomeMessage::for_package_type_mismatch( 'theme', 'https://example.test/p' )
-		);
-		self::assertSame(
-			'This branch holds a theme, not a plugin. Check the branch and subdirectory settings.',
-			DeploymentOutcomeMessage::for_package_type_mismatch( 'plugin', null )
-		);
-		self::assertSame(
-			'This branch holds a plugin, not a theme. Check the branch and subdirectory settings.',
-			DeploymentOutcomeMessage::for_package_type_mismatch( 'theme', null )
-		);
+		foreach ( array(
+			array( 'plugin', $url, 'This repository holds a theme. Install it from <a href="' . esc_url( $url ) . '">Install a theme</a>.' ),
+			array( 'theme', 'https://example.test/p', 'This repository holds a plugin. Install it from <a href="https://example.test/p">Install a plugin</a>.' ),
+			array( 'plugin', null, 'This branch holds a theme, not a plugin. Check the branch and subdirectory settings.' ),
+			array( 'theme', null, 'This branch holds a plugin, not a theme. Check the branch and subdirectory settings.' ),
+		) as [$type, $install_url, $expected] ) {
+			self::assertSame( $expected, DeploymentOutcomeMessage::for_package_type_mismatch( $type, $install_url ), $type );
+		}
 	}
 
 	public function test_addon_failure_reasons_use_core_owned_copy_and_bounded_facts(): void {
-		self::assertSame(
-			'The add-on could not find the expected source plugin database tables.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_tables_missing' )
-		);
-		self::assertSame(
-			'The installed source plugin schema or API version is not supported by this add-on.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_schema_unsupported' )
-		);
-		self::assertSame(
-			'The add-on encountered a database error while reading source plugin records.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'addon.source_read_failed' )
-		);
-		self::assertSame(
-			array(
+		foreach ( array(
+			'addon.source_tables_missing'     => 'The add-on could not find the expected source plugin database tables.',
+			'addon.source_schema_unsupported' => 'The installed source plugin schema or API version is not supported by this add-on.',
+			'addon.source_read_failed'        => 'The add-on encountered a database error while reading source plugin records.',
+		) as $reason => $expected ) {
+			self::assertSame( $expected, DeploymentOutcomeMessage::for_activity( 'failed', $reason ), $reason );
+		}
+		foreach ( array(
+			'{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}' => array(
 				'Add-on'     => 'wp-pusher-migrator',
 				'Error code' => '1146',
 			),
-			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"wp-pusher-migrator","error_code":1146,"reason":"addon.source_read_failed"}' )
-		);
-		self::assertSame(
-			array( 'Add-on' => 'unknown' ),
-			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"unknown"}' )
-		);
-		self::assertSame(
-			array(),
-			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"Bad Slug","error_code":"SELECT * FROM wp_users"}' )
-		);
-		self::assertSame(
-			array(),
-			DeploymentOutcomeMessage::activity_facts( '{"addon_slug":"ghp-0123456789abcdef","error_code":-1}' )
-		);
+			'{"addon_slug":"unknown"}' => array( 'Add-on' => 'unknown' ),
+			'{"addon_slug":"Bad Slug","error_code":"SELECT * FROM wp_users"}' => array(),
+			'{"addon_slug":"ghp-0123456789abcdef","error_code":-1}' => array(),
+		) as $json => $expected ) {
+			self::assertSame( $expected, DeploymentOutcomeMessage::activity_facts( $json ), $json );
+		}
 	}
 
 	public function test_activity_html_links_tr2_through_tr6_with_single_link_discipline_and_plain_fallbacks(): void {
@@ -601,75 +581,67 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 
 		// TR2: links earlier deployment to package-filtered Activity and suppresses TR5 debug logging link.
 		$tr2 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' );
-		self::assertSame( 1, substr_count( $tr2, '<a ' ) );
-		self::assertStringContainsString(
+		self::assert_single_link_html(
+			$tr2,
 			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . $package_param . '">earlier deployment</a>',
-			$tr2
+			array( 'panel=logging' ),
+			'TR2'
 		);
 		self::assertStringContainsString( 'turn on debug logging to see them.', $tr2 );
-		self::assertStringNotContainsString( 'panel=logging', $tr2 );
 		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_activity( 'skipped', 'webhook.skipped.needs_attention' ) );
 
 		// TR2 without package context falls back to plain sentence 1 so TR5 links debug logging.
 		$tr2_no_pkg = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'repository', 'owner/repo' );
-		self::assertSame( 1, substr_count( $tr2_no_pkg, '<a ' ) );
-		self::assertStringContainsString( 'an earlier deployment needs review first.', $tr2_no_pkg );
-		self::assertStringContainsString(
+		self::assert_single_link_html(
+			$tr2_no_pkg,
 			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">debug logging</a>',
-			$tr2_no_pkg
+			label: 'TR2 fallback'
 		);
+		self::assertStringContainsString( 'an earlier deployment needs review first.', $tr2_no_pkg );
 
 		// TR3: links webhook secrets to Storage and suppresses TR5 debug logging link.
-		$tr3 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' );
-		self::assertSame( 1, substr_count( $tr3, '<a ' ) );
-		self::assertStringContainsString(
+		self::assert_single_link_html(
+			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' ),
 			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">webhook secrets</a>',
-			$tr3
+			array( 'panel=logging' ),
+			'TR3'
 		);
-		self::assertStringNotContainsString( 'panel=logging', $tr3 );
 		self::assertStringNotContainsString( '<a ', DeploymentOutcomeMessage::for_activity( 'rejected', 'webhook.rejected.secret_store_unavailable' ) );
 
 		// TR4: links Save it again / Remove secrets to provider Webhook secrets and suppresses TR5.
 		foreach ( array( 'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid' ) as $reason ) {
-			$tr4 = DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'gh' );
-			self::assertSame( 1, substr_count( $tr4, '<a ' ), $reason );
-			self::assertStringContainsString(
+			self::assert_single_link_html(
+				DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'gh' ),
 				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets">Save it again</a>',
-				$tr4,
+				array( 'panel=logging' ),
 				$reason
 			);
-			self::assertStringNotContainsString( 'panel=logging', $tr4, $reason );
 
 			// Missing or invalid provider falls back to plain sentence 1 so TR5 links debug logging.
 			$tr4_no_provider = DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'overview' );
-			self::assertSame( 1, substr_count( $tr4_no_provider, '<a ' ), $reason );
+			self::assert_single_link_html( $tr4_no_provider, 'panel=logging">debug logging</a>', label: $reason . ' fallback' );
 			self::assertStringContainsString( 'Save it again.', $tr4_no_provider, $reason );
-			self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr4_no_provider, $reason );
 		}
 
-		$tr4_limit = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.profiles_over_limit', '', 'bb' );
-		self::assertSame( 1, substr_count( $tr4_limit, '<a ' ) );
-		self::assertStringContainsString(
+		self::assert_single_link_html(
+			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.profiles_over_limit', '', 'bb' ),
 			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=bb&amp;view=signing-secrets">Remove secrets</a>',
-			$tr4_limit
+			array( 'panel=logging' ),
+			'TR4 limit'
 		);
-		self::assertStringNotContainsString( 'panel=logging', $tr4_limit );
 
 		$tr4_limit_no_provider = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.profiles_over_limit' );
-		self::assertSame( 1, substr_count( $tr4_limit_no_provider, '<a ' ) );
+		self::assert_single_link_html( $tr4_limit_no_provider, 'panel=logging">debug logging</a>', label: 'TR4 limit fallback' );
 		self::assertStringContainsString( 'Remove secrets or raise RAN_BOOSTER_MAX_WEBHOOK_SECRETS.', $tr4_limit_no_provider );
-		self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr4_limit_no_provider );
 
 		// TR5: unmatched webhook rows have no other link, so debug logging links to Logging.
-		foreach ( \RAN\Deployment\DeploymentCoordinator::UNMATCHED_REASONS as $reason ) {
-			$tr5 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.' . $reason, '', 'gh' );
-			self::assertSame( 1, substr_count( $tr5, '<a ' ), $reason );
-			self::assertStringContainsString(
+		foreach ( DeploymentCoordinator::UNMATCHED_REASONS as $reason ) {
+			self::assert_single_link_html(
+				DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.' . $reason, '', 'gh' ),
 				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">debug logging</a>',
-				$tr5,
+				array( '&amp;amp;' ),
 				$reason
 			);
-			self::assertStringNotContainsString( '&amp;amp;', $tr5, $reason );
 		}
 
 		// TR6: credential_expired links Replace or update it to provider Credentials when provider is valid.
@@ -679,122 +651,97 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			'The selected credential has expired. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials">Replace or update it</a>.',
 			$tr6
 		);
-		self::assertSame(
-			'The selected credential has expired. Replace or update it.',
-			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired' )
-		);
-		self::assertSame(
-			'The selected credential has expired. Replace or update it.',
-			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', '../evil' )
-		);
-		self::assertSame(
-			'The selected credential has expired. Replace or update it.',
-			DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_expired' )
-		);
+		self::assertSame( 'The selected credential has expired. Replace or update it.', DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired' ) );
+		self::assertSame( 'The selected credential has expired. Replace or update it.', DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', '../evil' ) );
+		self::assertSame( 'The selected credential has expired. Replace or update it.', DeploymentOutcomeMessage::for_activity( 'rejected', 'credential_expired' ) );
 
 		// Custom stored messages and incomplete status remain escaped plain text without links.
 		self::assertSame(
 			'Custom &lt;a href=&quot;https://evil.test&quot;&gt;link&lt;/a&gt;',
 			DeploymentOutcomeMessage::for_activity_html( 'failed', 'credential_expired', 'Custom <a href="https://evil.test">link</a>', 'gh' )
 		);
-		self::assertSame(
-			'Completion not recorded',
-			DeploymentOutcomeMessage::for_activity_html( 'incomplete', 'credential_expired', '', 'gh' )
-		);
+		self::assertSame( 'Completion not recorded', DeploymentOutcomeMessage::for_activity_html( 'incomplete', 'credential_expired', '', 'gh' ) );
 	}
 
 	public function test_activity_html_falls_back_to_plain_text_without_manage_options(): void {
-		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
-
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		try {
-			foreach ( array(
-				array( 'skipped', 'webhook.skipped.needs_attention', 'gh', 'plugin', 'demo/demo.php' ),
-				array( 'rejected', 'webhook.rejected.secret_store_unavailable', 'gh', 'provider', 'gh' ),
-				array( 'rejected', 'webhook.rejected.profile_invalid', 'gh', 'provider', 'gh' ),
-				array( 'rejected', 'webhook.rejected.profiles_over_limit', 'gh', 'provider', 'gh' ),
-				array( 'skipped', 'webhook.unmatched.no_candidate', 'gh', 'repository', 'owner/repo' ),
-				array( 'rejected', 'credential_expired', 'gh', 'plugin', 'demo/demo.php' ),
-			) as [$status, $reason, $provider, $type, $identifier] ) {
-				$html = DeploymentOutcomeMessage::for_activity_html( $status, $reason, '', $provider, $type, $identifier );
-				self::assertStringNotContainsString( '<a ', $html, $reason );
-				self::assertSame( esc_html( DeploymentOutcomeMessage::for_activity( $status, $reason ) ), $html, $reason );
+		self::with_capabilities(
+			array( 'manage_options' => false ),
+			static function (): void {
+				foreach ( array(
+					array( 'skipped', 'webhook.skipped.needs_attention', 'gh', 'plugin', 'demo/demo.php' ),
+					array( 'rejected', 'webhook.rejected.secret_store_unavailable', 'gh', 'provider', 'gh' ),
+					array( 'rejected', 'webhook.rejected.profile_invalid', 'gh', 'provider', 'gh' ),
+					array( 'rejected', 'webhook.rejected.profiles_over_limit', 'gh', 'provider', 'gh' ),
+					array( 'skipped', 'webhook.unmatched.no_candidate', 'gh', 'repository', 'owner/repo' ),
+					array( 'rejected', 'credential_expired', 'gh', 'plugin', 'demo/demo.php' ),
+				) as [$status, $reason, $provider, $type, $identifier] ) {
+					$html = DeploymentOutcomeMessage::for_activity_html( $status, $reason, '', $provider, $type, $identifier );
+					self::assertStringNotContainsString( '<a ', $html, $reason );
+					self::assertSame( esc_html( DeploymentOutcomeMessage::for_activity( $status, $reason ) ), $html, $reason );
+				}
 			}
-		} finally {
-			if ( null === $capabilities ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
-			}
-		}
+		);
 	}
 
 	public function test_activity_html_gates_tr4_and_tr6_on_credential_authority_while_keeping_tr2_tr3_and_tr5(): void {
-		$capabilities = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		self::with_capabilities(
+			array(
+				'manage_options'   => true,
+				'activate_plugins' => false,
+			),
+			static function (): void {
+				// TR4 falls back to plain sentence 1 without CredentialAuthority::held(), allowing TR5 debug logging link.
+				foreach ( array( 'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid', 'webhook.rejected.profiles_over_limit' ) as $reason ) {
+					self::assert_single_link_html(
+						DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'gh' ),
+						'panel=logging">debug logging</a>',
+						array( 'view=signing-secrets' ),
+						$reason
+					);
+				}
 
-		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'   => true,
-			'activate_plugins' => false,
+				// TR6 falls back to plain text without CredentialAuthority::held().
+				$tr6 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' );
+				self::assertSame( 'The selected credential has expired. Replace or update it.', $tr6 );
+				self::assertStringNotContainsString( '<a ', $tr6 );
+
+				// TR2, TR3, and TR5 only require manage_options and remain linked.
+				self::assert_single_link_html(
+					DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' ),
+					'>earlier deployment</a>',
+					label: 'TR2'
+				);
+				self::assert_single_link_html(
+					DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' ),
+					'page=ran-booster-settings#ran-booster-storage">webhook secrets</a>',
+					label: 'TR3'
+				);
+				self::assert_single_link_html(
+					DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.no_candidate', '', 'gh' ),
+					'panel=logging">debug logging</a>',
+					label: 'TR5'
+				);
+			}
 		);
-		try {
-			// TR4 falls back to plain sentence 1 without CredentialAuthority::held(), allowing TR5 debug logging link.
-			foreach ( array( 'webhook.rejected.profile_invalid', 'webhook.rejected.secret_invalid', 'webhook.rejected.profiles_over_limit' ) as $reason ) {
-				$tr4 = DeploymentOutcomeMessage::for_activity_html( 'rejected', $reason, '', 'gh' );
-				self::assertStringNotContainsString( 'view=signing-secrets', $tr4, $reason );
-				self::assertSame( 1, substr_count( $tr4, '<a ' ), $reason );
-				self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr4, $reason );
-			}
-
-			// TR6 falls back to plain text without CredentialAuthority::held().
-			$tr6 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' );
-			self::assertSame( 'The selected credential has expired. Replace or update it.', $tr6 );
-			self::assertStringNotContainsString( '<a ', $tr6 );
-
-			// TR2, TR3, and TR5 only require manage_options and remain linked.
-			$tr2 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' );
-			self::assertSame( 1, substr_count( $tr2, '<a ' ) );
-			self::assertStringContainsString( '>earlier deployment</a>', $tr2 );
-
-			$tr3 = DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' );
-			self::assertSame( 1, substr_count( $tr3, '<a ' ) );
-			self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage">webhook secrets</a>', $tr3 );
-
-			$tr5 = DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.no_candidate', '', 'gh' );
-			self::assertSame( 1, substr_count( $tr5, '<a ' ) );
-			self::assertStringContainsString( 'panel=logging">debug logging</a>', $tr5 );
-		} finally {
-			if ( null === $capabilities ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
-			}
-		}
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_activity_html_links_follow_network_admin_on_multisite(): void {
-		$GLOBALS['ran_booster_package_view_multisite'] = true;
-
-		self::assertStringContainsString(
-			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=',
-			DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.skipped.needs_attention', '', 'gh', 'plugin', 'demo/demo.php' )
-		);
-		self::assertStringContainsString(
-			'https://example.test/wp-admin/network/admin.php?page=ran-booster-settings#ran-booster-storage',
-			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_store_unavailable', '', 'gh' )
-		);
-		self::assertStringContainsString(
-			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=signing-secrets',
-			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'webhook.rejected.secret_invalid', '', 'gh' )
-		);
-		self::assertStringContainsString(
-			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging',
-			DeploymentOutcomeMessage::for_activity_html( 'skipped', 'webhook.unmatched.no_candidate', '', 'gh' )
-		);
-		self::assertStringContainsString(
-			'https://example.test/wp-admin/network/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials',
-			DeploymentOutcomeMessage::for_activity_html( 'rejected', 'credential_expired', '', 'gh' )
+		self::with_multisite(
+			static function (): void {
+				foreach ( array(
+					array( 'skipped', 'webhook.skipped.needs_attention', 'plugin', 'demo/demo.php', 'page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' ),
+					array( 'rejected', 'webhook.rejected.secret_store_unavailable', '', '', 'page=ran-booster-settings#ran-booster-storage' ),
+					array( 'rejected', 'webhook.rejected.secret_invalid', '', '', 'page=ran-booster&amp;tab=gh&amp;view=signing-secrets' ),
+					array( 'skipped', 'webhook.unmatched.no_candidate', '', '', 'page=ran-booster&amp;tab=troubleshooting&amp;panel=logging' ),
+					array( 'rejected', 'credential_expired', '', '', 'page=ran-booster&amp;tab=gh&amp;view=credentials' ),
+				) as [$status, $reason, $type, $identifier, $expected_query] ) {
+					self::assertStringContainsString(
+						'https://example.test/wp-admin/network/admin.php?' . $expected_query,
+						DeploymentOutcomeMessage::for_activity_html( $status, $reason, '', 'gh', $type, $identifier ),
+						$reason
+					);
+				}
+			}
 		);
 	}
 
@@ -808,8 +755,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			DeploymentOutcomeMessage::for_activity( 'failed', 'parent_vcs_checkout' )
 		);
 		self::assertStringContainsString( 'parent directory', DeploymentOutcome::message_for_code( 'parent_vcs_checkout' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure unit test without WordPress bootstrap encodes fixed Activity facts JSON.
-		$parent_facts = json_encode(
+		$parent_facts = wp_json_encode(
 			array(
 				'deployment_state'               => 'failed',
 				'deployment_outcome'             => 'policy_blocked',
@@ -824,8 +770,7 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			DeploymentOutcome::message_for_code( 'parent_vcs_checkout' ),
 			DeploymentOutcome::message_for_code( 'policy_blocked', $parent_facts )
 		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure unit test without WordPress bootstrap encodes fixed Activity facts JSON.
-		$fs_facts = json_encode(
+		$fs_facts = wp_json_encode(
 			array(
 				'deployment_state'      => 'failed',
 				'deployment_outcome'    => 'preflight_failed',
@@ -842,49 +787,85 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 	}
 
 	public function test_refined_release_check_copy_and_closed_fault_reason_activity_facts(): void {
-		self::assertSame(
-			'No release changes since the last check.',
-			DeploymentOutcomeMessage::for_activity( 'succeeded', 'not_modified' )
-		);
-		self::assertSame(
-			'The Git provider could not access this repository. Check that the repository exists and the saved credential has access.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'repository_access_unavailable' )
-		);
-		self::assertSame(
-			'Booster reached its search limit before finding a matching release.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'search_exhausted' )
-		);
-		self::assertSame(
-			'Booster could not finish the release check. Review the failure cause if shown, or try again later.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'operation_failed' )
-		);
-		self::assertSame(
-			'Temporary release files could not be cleaned up after the check. Check temporary-file permissions and try again.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'cleanup_failed' )
-		);
-		self::assertSame(
-			'The published release package is not compatible with this package or site.',
-			DeploymentOutcomeMessage::for_activity( 'failed', 'package_incompatible' )
-		);
-		self::assertSame(
-			array( 'Failure cause' => 'Request timed out' ),
-			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"http_timeout"}' )
-		);
-		self::assertSame(
-			array( 'Failure cause' => 'Authentication rejected (HTTP 401)' ),
-			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"http_401"}' )
-		);
-		self::assertSame(
-			array( 'Failure cause' => 'Repository or release not found (HTTP 404)' ),
-			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"http_404"}' )
-		);
-		self::assertSame(
-			array(),
-			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"not_modified"}' )
-		);
-		self::assertSame(
-			array(),
-			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"unclosed_secret_canary"}' )
-		);
+		foreach ( array(
+			array( 'succeeded', 'not_modified', 'No release changes since the last check.' ),
+			array( 'failed', 'repository_access_unavailable', 'The Git provider could not access this repository. Check that the repository exists and the saved credential has access.' ),
+			array( 'failed', 'search_exhausted', 'Booster reached its search limit before finding a matching release.' ),
+			array( 'failed', 'operation_failed', 'Booster could not finish the release check. Review the failure cause if shown, or try again later.' ),
+			array( 'failed', 'cleanup_failed', 'Temporary release files could not be cleaned up after the check. Check temporary-file permissions and try again.' ),
+			array( 'failed', 'package_incompatible', 'The published release package is not compatible with this package or site.' ),
+		) as [$status, $reason, $expected] ) {
+			self::assertSame( $expected, DeploymentOutcomeMessage::for_activity( $status, $reason ), $status . ':' . $reason );
+		}
+
+		foreach ( array(
+			'{"diagnostic_code":"http_timeout"}'           => array( 'Failure cause' => 'Request timed out' ),
+			'{"diagnostic_code":"http_401"}'               => array( 'Failure cause' => 'Authentication rejected (HTTP 401)' ),
+			'{"diagnostic_code":"http_404"}'               => array( 'Failure cause' => 'Repository or release not found (HTTP 404)' ),
+			'{"diagnostic_code":"not_modified"}'           => array(),
+			'{"diagnostic_code":"unclosed_secret_canary"}' => array(),
+		) as $json => $expected ) {
+			self::assertSame( $expected, DeploymentOutcomeMessage::activity_facts( $json ), $json );
+		}
+	}
+
+	/** @param list<string> $omitted */
+	private static function assert_single_link_html( string $html, string $expected_fragment, array $omitted = array(), string $label = '' ): void {
+		self::assertSame( 1, substr_count( $html, '<a ' ), $label );
+		self::assertStringContainsString( $expected_fragment, $html, $label );
+		if ( array() !== $omitted ) {
+			self::assert_omits_all( $html, $omitted, $label );
+		}
+	}
+
+	/**
+	 * @param array<string, bool> $capabilities
+	 * @param callable(): void    $callback
+	 */
+	private static function with_capabilities( array $capabilities, callable $callback ): void {
+		$previous                                 = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+		try {
+			$callback();
+		} finally {
+			if ( null === $previous ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $previous;
+			}
+		}
+	}
+
+	/** @param callable(): void $callback */
+	private static function with_multisite( callable $callback ): void {
+		$previous                                      = $GLOBALS['ran_booster_package_view_multisite'] ?? null;
+		$GLOBALS['ran_booster_package_view_multisite'] = true;
+		try {
+			$callback();
+		} finally {
+			if ( null === $previous ) {
+				unset( $GLOBALS['ran_booster_package_view_multisite'] );
+			} else {
+				$GLOBALS['ran_booster_package_view_multisite'] = $previous;
+			}
+		}
+	}
+
+	/** @param callable(): void $callback */
+	private static function with_wp_version( string $version, callable $callback ): void {
+		$had_wp  = array_key_exists( 'wp_version', $GLOBALS );
+		$prev_wp = $GLOBALS['wp_version'] ?? null;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pins simulated site WordPress version for branch compatibility assertions.
+		$GLOBALS['wp_version'] = $version;
+		try {
+			$callback();
+		} finally {
+			if ( $had_wp ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restores prior WordPress version fixture.
+				$GLOBALS['wp_version'] = $prev_wp;
+			} else {
+				unset( $GLOBALS['wp_version'] );
+			}
+		}
 	}
 }

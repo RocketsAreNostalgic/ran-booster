@@ -215,18 +215,30 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 
 	/** @param list<Plugin> $packages */
 	private function plugins( array $packages ): PluginRepository {
-		$stub = $this->createStub( PluginRepository::class );
-		$stub->method( 'all_booster_plugins' )->willReturn( $packages );
-		$stub->method( 'all_deployment_plugins' )->willReturnCallback( static fn ( ?PackageSource $source = null ): array => self::indexed( $packages, 'plugin-', $source ) );
-		return $stub;
+		return new class( $packages ) extends PluginRepository {
+			/** @param list<Plugin> $packages */
+			public function __construct( private array $packages ) {}
+			public function all_booster_plugins(): array {
+				return $this->packages;
+			}
+			public function all_deployment_plugins( ?PackageSource $source = null ): array {
+				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'plugin-', $source );
+			}
+		};
 	}
 
 	/** @param list<Theme> $packages */
 	private function themes( array $packages ): ThemeRepository {
-		$stub = $this->createStub( ThemeRepository::class );
-		$stub->method( 'all_booster_themes' )->willReturn( self::indexed( $packages, 'theme-', null ) );
-		$stub->method( 'all_deployment_themes' )->willReturnCallback( static fn ( ?PackageSource $source = null ): array => self::indexed( $packages, 'theme-', $source ) );
-		return $stub;
+		return new class( $packages ) extends ThemeRepository {
+			/** @param list<Theme> $packages */
+			public function __construct( private array $packages ) {}
+			public function all_booster_themes(): array {
+				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'theme-', null );
+			}
+			public function all_deployment_themes( ?PackageSource $source = null ): array {
+				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'theme-', $source );
+			}
+		};
 	}
 
 	/**
@@ -234,7 +246,7 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 	 * @param list<T> $packages
 	 * @return array<string, T>
 	 */
-	private static function indexed( array $packages, string $prefix, ?PackageSource $source ): array {
+	public static function indexed( array $packages, string $prefix, ?PackageSource $source ): array {
 		$result = array();
 		foreach ( $packages as $i => $pkg ) {
 			if ( null === $source || $pkg->get_source() === $source ) {

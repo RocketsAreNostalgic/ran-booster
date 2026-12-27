@@ -49,13 +49,24 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 
 		( new OnboardingPresenter() )->build_dashboard_widget( null, null, $activity );
 		self::assertStringContainsString( 'LIMIT 3', (string) end( $connection->queries ), 'widget limit' );
-		self::assertTrue( $this->present( array(), array(), $activity )['activity']['available'], 'empty available' );
-		self::assertSame( array(), $this->present( array(), array(), $activity )['activity']['records'], 'empty records' );
+		self::assertSame(
+			array(
+				'available' => true,
+				'records'   => array(),
+			),
+			$this->present( array(), array(), $activity )['activity'],
+			'empty activity shape'
+		);
 
 		$GLOBALS['ran_booster_activity_options'] = array();
-		$unavailable                             = $this->present( array(), array(), $activity )['activity'];
-		self::assertFalse( $unavailable['available'], 'unavailable flag' );
-		self::assertSame( array(), $unavailable['records'], 'unavailable records' );
+		self::assertSame(
+			array(
+				'available' => false,
+				'records'   => array(),
+			),
+			$this->present( array(), array(), $activity )['activity'],
+			'unavailable activity shape'
+		);
 
 		// Package names, multisite links, site timezone formatting, add-on allowlists, and operation labels.
 		$this->reset_activity_globals();
@@ -275,15 +286,25 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 	 * @return array<string, mixed>
 	 */
 	private function present( array $plugins, array $themes, ?ActivityStore $activity = null, ?array $credentials = null, array $provider_facts = array() ): array {
-		$plugin_repo = $this->createStub( PluginRepository::class );
-		$plugin_repo->method( 'all_booster_plugins' )->willReturn( $plugins );
-		$indexed_themes = array();
-		foreach ( $themes as $i => $theme ) {
-			$indexed_themes[ 'theme-' . $i ] = $theme;
-		}
-		$theme_repo = $this->createStub( ThemeRepository::class );
-		$theme_repo->method( 'all_booster_themes' )->willReturn( $indexed_themes );
-		$tabs = array_map(
+		$plugin_repo = new class( $plugins ) extends PluginRepository {
+			/** @param list<Plugin> $packages */
+			public function __construct( private array $packages ) {}
+			public function all_booster_plugins(): array {
+				return $this->packages;
+			}
+		};
+		$theme_repo  = new class( $themes ) extends ThemeRepository {
+			/** @param list<Theme> $packages */
+			public function __construct( private array $packages ) {}
+			public function all_booster_themes(): array {
+				$result = array();
+				foreach ( $this->packages as $i => $theme ) {
+					$result[ 'theme-' . $i ] = $theme;
+				}
+				return $result;
+			}
+		};
+		$tabs        = array_map(
 			static fn ( string $key ): array => array(
 				'key'      => $key,
 				'label'    => $key,

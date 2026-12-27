@@ -256,7 +256,9 @@ final class GitHubSupplierNoticeTest extends TestCase {
 
 	/** @param list<string> $claimants */
 	private function render( ?string $supplier, array $claimants = array() ): string {
-		return $this->render_notice( $this->notice( $supplier, $claimants ) );
+		ob_start();
+		$this->notice( $supplier, $claimants )->render();
+		return (string) ob_get_clean();
 	}
 
 	private function render_notice( GitHubSupplierNotice $notice ): string {

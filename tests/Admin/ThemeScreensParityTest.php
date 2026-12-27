@@ -59,12 +59,14 @@ final class ThemeScreensParityTest extends TestCase {
 		$this->booster( 'ready' )->register_theme_action_links();
 		self::assertSame( array( 'load-themes.php' ), array_column( $GLOBALS['ran_booster_plugin_row_hooks'], 'hook' ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_capability_checks'] );
 
 		$this->reset_theme_row_state();
 		$GLOBALS['ran_booster_plugin_row_capabilities']['manage_options'] = false;
 		$this->booster( 'ready' )->prepare_theme_action_links();
 		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_hooks'] );
 		self::assertSame( array( 'manage_options' ), $GLOBALS['ran_booster_plugin_row_capability_checks'] );
+		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'] );
 
 		// Single-site theme links apply shared manage/connect eligibility rules with one inventory read.
 		$this->reset_theme_row_state();
@@ -221,9 +223,17 @@ final class ThemeScreensParityTest extends TestCase {
 		$theme->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$theme->set_adoption_token( AdoptionIdentity::create( 'gh', 'R_theme' ) );
 		$plugins = $this->createStub( PluginRepository::class );
-		$repo    = $this->createStub( ThemeRepository::class );
-		$repo->method( 'all_booster_themes' )->willReturn( array( (string) $theme->get_identifier() => $theme ) );
-		$repo->method( 'unavailable_managed_adoption_records' )->willReturn( array() );
+		$repo    = new class( $theme ) extends ThemeRepository {
+			public function __construct( private Theme $theme ) {}
+			/** @return array<string, Theme> */
+			public function all_booster_themes(): array {
+				return array( (string) $this->theme->get_identifier() => $this->theme );
+			}
+			/** @return list<array{identifier:string,slug:string,provider:string,credential_id:?string,adoption_token:string}> */
+			public function unavailable_managed_adoption_records(): array {
+				return array();
+			}
+		};
 
 		$GLOBALS['ran_booster_repository_admin_allowed']      = true;
 		$GLOBALS['ran_booster_repository_admin_capabilities'] = array_fill_keys( array( 'manage_options', 'update_themes' ), true );

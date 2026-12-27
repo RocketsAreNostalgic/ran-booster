@@ -677,23 +677,41 @@ final readonly class ReleaseDiagnosticPresenter {
 		<?php
 	}
 
-	/** Map a release diagnostic code to its matching Documentation anchor. */
-	private function diagnostic_docs_anchor( string $code ): string {
-		return match ( $this->normalize_diagnostic_code( $code ) ) {
+	/** Map a release diagnostic code to its matching Documentation anchor, or an empty string when none applies. */
+	private function diagnostic_docs_anchor( string $code, string $reason = '' ): string {
+		$normalized = $this->normalize_diagnostic_code( $code );
+		if ( 'release_unavailable' === $normalized ) {
+			if ( in_array( $reason, self::ARCHIVE_DIAGNOSTIC_REASONS, true ) ) {
+				return $this->diagnostic_docs_anchor( $reason );
+			}
+
+			return match ( $reason ) {
+				'no_releases' => 'ran-booster-skipped-releases',
+				'digest_missing',
+				'package_asset_missing',
+				'package_asset_ambiguous',
+				'release_incompatible',
+				'package_type_mismatch',
+				'' => 'ran-booster-release-requirements',
+				default => '',
+			};
+		}
+
+		return match ( $normalized ) {
 			'github_updater_activation_boundary_missed',
 			'github_updater_runtime_environment_invalid',
 			'github_updater_runtime_selection_inactive',
 			'github_updater_runtime_load_failed',
 			'github_updater_runtime_handoff_invalid',
 			'github_updater_protocol_conflict_inactive',
-			'github_updater_status_unavailable',
-			'runtime_liveness_lost' => 'ran-booster-release-runtime',
+			'github_updater_status_unavailable' => 'ran-booster-release-runtime',
 			'github_updater_installed_requirement_incompatible',
 			'release_runtime_unavailable',
 			'package_zip_extension_unavailable',
 			'archive_zip_extension_unavailable',
 			'archive_php_requirement_incompatible',
-			'archive_wordpress_requirement_incompatible' => 'ran-booster-requirements',
+			'archive_wordpress_requirement_incompatible',
+			'package_compatibility_invalid' => 'ran-booster-requirements',
 			'github_updater_installed_file_invalid',
 			'github_updater_installed_file_missing',
 			'github_updater_installed_file_unreadable',
@@ -705,14 +723,59 @@ final readonly class ReleaseDiagnosticPresenter {
 			'github_updater_plugin_root_level_unsupported',
 			'github_updater_theme_header_file_invalid',
 			'github_updater_theme_nested_identity_unsupported' => 'ran-booster-package-requirements',
-			default => 'ran-booster-release-requirements',
+			'target_is_working_copy' => 'ran-booster-working-copies',
+			'descriptor_admission_rejected',
+			'outcome_uncertain',
+			'runtime_liveness_lost',
+			'unverified_install_result' => 'ran-booster-deployment-recovery',
+			'github_updater_installed_header_missing',
+			'github_updater_installed_header_ambiguous',
+			'github_updater_installed_header_invalid',
+			'github_updater_installed_update_uri_mismatch',
+			'github_updater_declaration_invalid',
+			'github_updater_provider_code_invalid',
+			'github_updater_repository_locator_invalid',
+			'github_updater_repository_identity_invalid',
+			'github_updater_release_channel_invalid',
+			'github_updater_update_policy_invalid',
+			'github_updater_credential_resolver_invalid',
+			'github_updater_maximum_artifact_bytes_invalid',
+			'github_updater_unsupported_provider',
+			'github_updater_target_declaration_conflict',
+			'github_updater_target_composition_failed',
+			'github_updater_release_incompatible',
+			'subdirectory_not_supported',
+			'release_header_missing',
+			'release_header_invalid',
+			'package_compatibility_missing',
+			'archive_header_missing',
+			'archive_header_unreadable',
+			'release_archive_unreadable',
+			'archive_unreadable',
+			'archive_entry_unreadable',
+			'archive_encrypted',
+			'archive_size_limit',
+			'download_size_mismatch',
+			'archive_path_unsafe',
+			'package_archive_entry_duplicate',
+			'archive_path_duplicate',
+			'archive_entry_limit',
+			'archive_root_mismatch',
+			'archive_file_identity_mismatch',
+			'archive_metadata_identity_mismatch',
+			'staged_package_identity_invalid',
+			'runtime_package_identity_invalid',
+			'invalid_release_assets' => 'ran-booster-release-requirements',
+			default => in_array( $normalized, self::ARCHIVE_DIAGNOSTIC_REASONS, true )
+				? 'ran-booster-release-requirements'
+				: '',
 		};
 	}
 
 	/** Render the expandable failure remediation panel with targeted Documentation and Troubleshooting links. */
 	public function render_failure_help( string $code, string $message = '', string $reason = '', string $detail = '' ): void {
 		$admin_base            = is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
-		$docs_anchor           = $this->diagnostic_docs_anchor( $code );
+		$docs_anchor           = $this->diagnostic_docs_anchor( $code, $reason );
 		$troubleshooting_panel = in_array( $docs_anchor, array( 'ran-booster-release-runtime', 'ran-booster-requirements' ), true )
 			? 'installation'
 			: 'logging';
@@ -727,13 +790,15 @@ final readonly class ReleaseDiagnosticPresenter {
 		$troubleshooting_label = 'installation' === $troubleshooting_panel
 			? __( 'Open Troubleshooting installation', 'ran-booster' )
 			: __( 'Open Troubleshooting', 'ran-booster' );
-		$documentation_url     = add_query_arg(
-			array(
-				'page' => 'ran-booster',
-				'tab'  => 'documentation',
-			),
-			$admin_base
-		) . '#' . $docs_anchor;
+		$documentation_url     = '' !== $docs_anchor
+			? add_query_arg(
+				array(
+					'page' => 'ran-booster',
+					'tab'  => 'documentation',
+				),
+				$admin_base
+			) . '#' . $docs_anchor
+			: '';
 		?>
 		<div data-ran-booster-ui-disclosure="release-failure-help" data-ran-booster-ui-disclosure-density="compact">
 		<details data-ran-booster-ui-disclosure-fallback class="ran-booster-disclosure">
@@ -741,7 +806,13 @@ final readonly class ReleaseDiagnosticPresenter {
 			<div data-ran-booster-ui-disclosure-content class="ran-booster-disclosure__body">
 			<p><strong><?php esc_html_e( 'What Booster found:', 'ran-booster' ); ?></strong> <?php echo esc_html( '' !== $message ? $message : $this->diagnostic_message( $code, $reason, $detail ) ); ?></p>
 			<p><strong><?php esc_html_e( 'What to do:', 'ran-booster' ); ?></strong> <?php echo esc_html( $this->diagnostic_action( $code, $reason, $detail ) ); ?></p>
-			<p><a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a> · <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php echo esc_html( $troubleshooting_label ); ?></a></p>
+			<p>
+				<?php if ( '' !== $documentation_url ) { ?>
+					<a href="<?php echo esc_url( $documentation_url ); ?>"><?php esc_html_e( 'Read documentation', 'ran-booster' ); ?></a>
+					<span aria-hidden="true"> · </span>
+				<?php } ?>
+				<a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php echo esc_html( $troubleshooting_label ); ?></a>
+			</p>
 			<p><strong><?php esc_html_e( 'Technical reason:', 'ran-booster' ); ?></strong> <code><?php echo esc_html( $code ); ?></code></p>
 			</div>
 		</details></div>

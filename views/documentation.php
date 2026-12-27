@@ -779,8 +779,23 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				<pre tabindex="0" role="region" aria-label="<?php esc_attr_e( 'Code example: branch sources constant', 'ran-booster' ); ?>"><code>define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );</code></pre>
 				<p><?php esc_html_e( 'Published releases — including Preview releases — are never paused by a site setting. Preview releases work on every site by enabling Include preview releases on the package. To install an older release from a package’s release list, set Updates to Manual and confirm the “I understand the database won’t be rolled back.” checkbox at the moment of choice, because replacing code cannot roll back database schema or option changes.', 'ran-booster' ); ?></p>
 				<h4 id="ran-booster-deployment-recovery" tabindex="-1"><?php esc_html_e( 'When a deployment stops part-way', 'ran-booster' ); ?></h4>
-				<p><?php esc_html_e( 'WordPress creates a .maintenance file in the WordPress root directory while it updates and deletes it when it finishes. A stopped update can leave the file behind. WordPress ignores one older than ten minutes, but Booster will not deploy while it exists.', 'ran-booster' ); ?></p>
-				<p><?php esc_html_e( 'Treat the file as in use if it is less than ten minutes old or Activity shows a running deployment. Otherwise delete it, then check the package. Deleting the file does not repair the package.', 'ran-booster' ); ?></p>
+				<p><?php esc_html_e( 'If a deployment stops after files may have changed, Booster marks it Needs attention (unconfirmed) and blocks further updates for that package until you verify its state.', 'ran-booster' ); ?></p>
+				<ol>
+					<li><strong><?php esc_html_e( 'Check the package first:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Open Plugins or Themes in WordPress and confirm the package is present, shows the expected version, has the expected activation state, and works on the site. If files are missing or broken, restore from a backup or reinstall a clean copy before retrying.', 'ran-booster' ); ?></li>
+					<li>
+						<strong><?php esc_html_e( 'Check for a leftover maintenance file:', 'ran-booster' ); ?></strong>
+						<?php
+						echo wp_kses_post(
+							sprintf(
+								/* translators: %s: .maintenance filename formatted as code. */
+								esc_html__( 'WordPress creates a %s file in the WordPress root directory while it updates and deletes it when it finishes. A stopped update can leave it behind. WordPress ignores one older than ten minutes, but Booster will not deploy while it exists. Treat the file as in use if it is less than ten minutes old or Activity shows a running deployment; otherwise delete it, then check the package again. Deleting the file does not repair the package.', 'ran-booster' ),
+								'<code>.maintenance</code>'
+							)
+						);
+						?>
+					</li>
+					<li><strong><?php esc_html_e( 'Allow another deployment when ready:', 'ran-booster' ); ?></strong> <?php esc_html_e( 'Once the package is in a known state and no deployment is running, open the deployment record in Activity, confirm the review checkbox, and choose Allow retry. Checking the box only clears the retry block; it does not change package files or prove what happened earlier.', 'ran-booster' ); ?></li>
+				</ol>
 				<p><?php esc_html_e( 'If this keeps happening, turn on Logging in Troubleshooting, try again, then review the captured events using the reference from Activity.', 'ran-booster' ); ?> <a href="<?php echo esc_url( $troubleshooting_url ); ?>"><?php esc_html_e( 'Open Troubleshooting', 'ran-booster' ); ?></a>.</p>
 			</div>
 		</details>

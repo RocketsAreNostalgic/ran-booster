@@ -9,8 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GitHubSupplierNotice;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
@@ -20,158 +21,156 @@ use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\Tests\Support\AssertsMarkupStrings;
 
 /** One notice per change of GitHub supplier, recorded only once a capable administrator has been shown it. */
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
 final class GitHubSupplierNoticeTest extends TestCase {
+	use AssertsMarkupStrings;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	public function set_up_supplier_notice_stubs(): void {
 		require_once __DIR__ . '/GitHubSupplierNoticeWordPressFunctions.php';
-		$GLOBALS['ran_booster_supplier_caps']    = array( 'manage_options', 'activate_plugins' );
-		$GLOBALS['ran_booster_supplier_options'] = array();
+		$this->reset_supplier_state();
 	}
 
-	public function test_the_bundled_module_needs_no_notice(): void {
-		self::assertSame( '', $this->render( ProviderRegistry::GITHUB_BUNDLED ) );
-		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'] );
-	}
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_github_supplier_transitions_recovery_guidance_and_render_eligibility(): void {
+		$opt = GitHubSupplierNotice::OPTION;
 
-	public function test_a_new_supplier_is_named_once_and_recorded_without_autoload(): void {
-		$output = $this->render( 'alpha', array( 'alpha' ) );
-		self::assertStringContainsString( 'notice-info', $output );
-		self::assertStringContainsString( '<p>GitHub is provided by Alpha Provider.</p>', $output );
-		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
-		self::assertFalse( $GLOBALS['ran_booster_supplier_autoload'][ GitHubSupplierNotice::OPTION ] );
-		self::assertSame( '', $this->render( 'alpha', array( 'alpha' ) ) );
-	}
+		// Bundled module needs no notice and writes no option.
+		self::assertSame( '', $this->render( ProviderRegistry::GITHUB_BUNDLED ), 'bundled' );
+		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'], 'bundled options' );
 
-	public function test_the_return_to_the_bundled_module_is_announced_and_clears_the_record(): void {
-		$GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] = 'alpha';
-		self::assertStringContainsString( '<p>GitHub is provided by Booster again.</p>', $this->render( ProviderRegistry::GITHUB_BUNDLED ) );
-		self::assertArrayNotHasKey( GitHubSupplierNotice::OPTION, $GLOBALS['ran_booster_supplier_options'] );
-	}
+		// New supplier is named once, recorded without autoload, and suppressed on repeat renders.
+		$this->reset_supplier_state();
+		self::assert_contains_all( $this->render( 'alpha', array( 'alpha' ) ), array( 'notice-info', '<p>GitHub is provided by Alpha Provider.</p>' ), 'new supplier' );
+		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ $opt ] );
+		self::assertFalse( $GLOBALS['ran_booster_supplier_autoload'][ $opt ] );
+		self::assertSame( '', $this->render( 'alpha', array( 'alpha' ) ), 'new supplier repeat' );
 
-	public function test_a_conflict_warns_and_names_each_claimant(): void {
-		$output = $this->render( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'alpha', 'beta' ) );
-		self::assertStringContainsString( 'notice-warning', $output );
-		self::assertStringContainsString(
-			'<p>GitHub is unavailable because more than one plugin provides it: Alpha Provider, beta. Deactivate or update them in <a href="https://example.test/wp-admin/plugins.php">WordPress → Plugins</a> so Booster&#039;s built-in GitHub module can resume.</p>',
-			$output
+		// Return to bundled module is announced and clears the persisted option.
+		$this->reset_supplier_state();
+		$GLOBALS['ran_booster_supplier_options'][ $opt ] = 'alpha';
+		self::assertStringContainsString( '<p>GitHub is provided by Booster again.</p>', $this->render( ProviderRegistry::GITHUB_BUNDLED ), 'return to bundled' );
+		self::assertArrayNotHasKey( $opt, $GLOBALS['ran_booster_supplier_options'] );
+
+		// Supersede failure and conflict warnings name, omit, and escape claimants accurately.
+		$prefix = '<p>GitHub is unavailable because ';
+		$link   = '<a href="https://example.test/wp-admin/plugins.php">WordPress → Plugins</a>';
+		$resume = ' so Booster&#039;s built-in GitHub module can resume.</p>';
+		foreach ( array(
+			'two-claimant conflict'     => array( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'alpha', 'beta' ), null, 'more than one plugin provides it: Alpha Provider, beta. Deactivate or update them in ' ),
+			'unidentified failed claim' => array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array(), null, 'the plugin that provides it could not load. Deactivate or update that plugin in ' ),
+			'escaped named fail claim'  => array( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'alpha' ), array( 'alpha/alpha.php' => array( 'Name' => 'Alpha <b>"Provider"</b>' ) ), 'Alpha &lt;b&gt;&quot;Provider&quot;&lt;/b&gt; could not load. Deactivate or update it in ' ),
+			'single-claimant conflict'  => array( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'alpha' ), null, 'more than one plugin provides it. Deactivate or update the conflicting plugins in ' ),
+		) as $label => list( $supplier, $claimants, $plugins, $body ) ) {
+			$this->reset_supplier_state();
+			if ( null !== $plugins ) {
+				$GLOBALS['ran_booster_supplier_plugins'] = $plugins;
+			}
+			self::assert_contains_all( $this->render( $supplier, $claimants ), array( 'notice-warning', $prefix . $body . $link . $resume ), $label );
+			self::assertSame( $supplier, $GLOBALS['ran_booster_supplier_options'][ $opt ], $label );
+		}
+
+		// Failed bundled module persists across loads, preserves prior record, and matches sentence().
+		$this->reset_supplier_state();
+		$GLOBALS['ran_booster_supplier_options'][ $opt ] = 'alpha';
+		$bundled_fail                                    = new GitHubSupplierNotice( self::failed_bundled_registry() );
+		self::assertTrue( $bundled_fail->should_render() );
+		$first = $this->render_notice( $bundled_fail );
+		self::assertSame( $first, $this->render_notice( $bundled_fail ), 'Bundled GitHub failure notice must stay persistently visible across loads.' );
+		self::assert_contains_all(
+			$first,
+			array(
+				'notice-warning',
+				'<p>GitHub is unavailable because Booster&#039;s GitHub module could not load. Reinstall RAN Booster from a published release archive in <a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">Plugins</a>, or run <code>composer install</code> to update <code>vendor/</code> in a source checkout, so its bundled GitHub module matches this version of Booster.</p>',
+			),
+			'failed bundled'
 		);
-		self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
-	}
-
-	public function test_an_unidentified_failed_claim_says_so_without_a_name(): void {
-		self::assertStringContainsString(
-			'<p>GitHub is unavailable because the plugin that provides it could not load. Deactivate or update that plugin in <a href="https://example.test/wp-admin/plugins.php">WordPress → Plugins</a> so Booster&#039;s built-in GitHub module can resume.</p>',
-			$this->render( ProviderRegistry::GITHUB_SUPERSEDE_FAILED )
-		);
-	}
-
-	public function test_a_named_failed_claim_escapes_the_plugin_name(): void {
-		$GLOBALS['ran_booster_supplier_plugins'] = array( 'alpha/alpha.php' => array( 'Name' => 'Alpha <b>"Provider"</b>' ) );
-		$output                                  = $this->render( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'alpha' ) );
-		self::assertStringContainsString( 'notice-warning', $output );
-		self::assertStringContainsString(
-			'<p>GitHub is unavailable because Alpha &lt;b&gt;&quot;Provider&quot;&lt;/b&gt; could not load. Deactivate or update it in <a href="https://example.test/wp-admin/plugins.php">WordPress → Plugins</a> so Booster&#039;s built-in GitHub module can resume.</p>',
-			$output
-		);
-		self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
-	}
-
-	public function test_a_conflict_with_one_identified_claimant_names_no_one(): void {
-		self::assertStringContainsString(
-			'<p>GitHub is unavailable because more than one plugin provides it. Deactivate or update the conflicting plugins in <a href="https://example.test/wp-admin/plugins.php">WordPress → Plugins</a> so Booster&#039;s built-in GitHub module can resume.</p>',
-			$this->render( ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT, array( 'alpha' ) )
-		);
-	}
-
-	public function test_a_failed_bundled_module_persists_with_recovery_guidance_and_preserves_the_record(): void {
-		$GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] = 'alpha';
-		$notice = new GitHubSupplierNotice( self::failed_bundled_registry() );
-		self::assertTrue( $notice->should_render() );
-
-		ob_start();
-		$notice->render();
-		$first = (string) ob_get_clean();
-
-		ob_start();
-		$notice->render();
-		$second = (string) ob_get_clean();
-
-		self::assertSame( $first, $second, 'Bundled GitHub failure notice must stay persistently visible across loads.' );
-		self::assertStringContainsString( 'notice-warning', $first );
-		self::assertStringNotContainsString( 'GitHub is provided by Booster again.', $first );
-		self::assertStringContainsString(
-			'<p>GitHub is unavailable because Booster&#039;s GitHub module could not load. Reinstall RAN Booster from a published release archive in <a href="https://example.test/wp-admin/plugins.php?s=RAN%20Booster">Plugins</a>, or run <code>composer install</code> to update <code>vendor/</code> in a source checkout, so its bundled GitHub module matches this version of Booster.</p>',
-			$first
-		);
-		self::assertStringNotContainsString( 'panel=installation', $first );
-		self::assertStringNotContainsString( 'panel=support-report', $first );
-		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
+		self::assert_omits_all( $first, array( 'GitHub is provided by Booster again.', 'panel=installation', 'panel=support-report' ), 'failed bundled omits' );
+		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ $opt ] );
 		self::assertSame(
 			"GitHub is unavailable because Booster's GitHub module could not load. Reinstall RAN Booster from a published release archive in WordPress → Plugins, or run composer install to update vendor/ in a source checkout, so its bundled GitHub module matches this version of Booster.",
-			$notice->sentence()
+			$bundled_fail->sentence()
 		);
-	}
 
-	public function test_recovery_notices_omit_links_when_admin_urls_are_invalid_or_unavailable(): void {
+		// Invalid or empty admin URLs omit anchor tags and javascript: schemes.
+		$this->reset_supplier_state();
 		$GLOBALS['ran_booster_supplier_admin_url'] = 'javascript:alert(1)//';
-		$bundled_notice                            = new GitHubSupplierNotice( self::failed_bundled_registry() );
-		ob_start();
-		$bundled_notice->render();
-		$bundled_output = (string) ob_get_clean();
-		self::assertStringContainsString( '<code>composer install</code>', $bundled_output );
-		self::assertStringContainsString( '<code>vendor/</code>', $bundled_output );
-		self::assertStringNotContainsString( '<a ', $bundled_output );
-		self::assertStringNotContainsString( 'javascript:', $bundled_output );
+		$invalid_url                               = $this->render_notice( new GitHubSupplierNotice( self::failed_bundled_registry() ) );
+		self::assert_contains_all( $invalid_url, array( '<code>composer install</code>', '<code>vendor/</code>' ), 'invalid url' );
+		self::assert_omits_all( $invalid_url, array( '<a ', 'javascript:' ), 'invalid url omits' );
 
+		$this->reset_supplier_state();
 		$GLOBALS['ran_booster_supplier_admin_url'] = '';
-		$supersede_output                          = $this->render( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'alpha' ) );
-		self::assertStringContainsString( 'Deactivate or update it in WordPress → Plugins so Booster&#039;s built-in GitHub module can resume.</p>', $supersede_output );
-		self::assertStringNotContainsString( '<a ', $supersede_output );
-	}
+		$empty_url                                 = $this->render( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( 'alpha' ) );
+		self::assertStringContainsString( 'Deactivate or update it in WordPress → Plugins' . $resume, $empty_url );
+		self::assertStringNotContainsString( '<a ', $empty_url );
 
-	public function test_recovery_html_respects_capability_gates_and_rejects_path_like_claimants(): void {
+		// recovery_html() enforces capability gates and rejects path-like claimants.
+		$this->reset_supplier_state();
 		$bundled = new GitHubSupplierNotice( self::failed_bundled_registry() );
+		foreach ( array(
+			'no plugins cap' => array( array( 'manage_options' ), 'in Plugins, or run', array( 'plugins.php', 'panel=installation', 'panel=support-report' ) ),
+			'no options cap' => array( array( 'activate_plugins' ), 'plugins.php?s=RAN%20Booster">Plugins</a>', array( 'panel=installation', 'panel=support-report' ) ),
+		) as $case => list( $caps, $must_contain, $must_omit ) ) {
+			$GLOBALS['ran_booster_supplier_caps'] = $caps;
+			$html                                 = (string) $bundled->recovery_html();
+			self::assertStringContainsString( $must_contain, $html, $case );
+			self::assert_omits_all( $html, $must_omit, $case );
+		}
 
-		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );
-		$no_plugins_cap                       = (string) $bundled->recovery_html();
-		self::assertStringNotContainsString( 'plugins.php', $no_plugins_cap );
-		self::assertStringNotContainsString( 'panel=installation', $no_plugins_cap );
-		self::assertStringNotContainsString( 'panel=support-report', $no_plugins_cap );
-		self::assertStringContainsString( 'in Plugins, or run', $no_plugins_cap );
-
-		$GLOBALS['ran_booster_supplier_caps'] = array( 'activate_plugins' );
-		$no_options_cap                       = (string) $bundled->recovery_html();
-		self::assertStringContainsString( 'plugins.php?s=RAN%20Booster">Plugins</a>', $no_options_cap );
-		self::assertStringNotContainsString( 'panel=installation', $no_options_cap );
-		self::assertStringNotContainsString( 'panel=support-report', $no_options_cap );
-
-		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options', 'activate_plugins' );
-		$path_claimant                        = $this->notice( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( '/var/www/evil-plugin' ) );
-		$path_html                            = (string) $path_claimant->recovery_html();
+		$this->reset_supplier_state();
+		$path_html = (string) $this->notice( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, array( '/var/www/evil-plugin' ) )->recovery_html();
 		self::assertStringNotContainsString( '/var/www/evil-plugin', $path_html );
 		self::assertStringContainsString( 'the plugin that provides it could not load', $path_html );
-	}
 
-	public function test_a_registry_that_does_not_own_github_has_no_sentence(): void {
+		// Unowned registry has no sentence; missing capabilities or out-of-scope screens emit and write nothing.
 		self::assertNull( ( new GitHubSupplierNotice( new ProviderRegistry() ) )->sentence() );
-	}
 
-	public function test_nothing_is_shown_or_recorded_without_both_capabilities_or_outside_scope(): void {
+		$this->reset_supplier_state();
 		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );
-		$without_capability                   = $this->render( 'alpha', array( 'alpha' ) );
-		self::assertSame( '', $without_capability );
+		self::assertSame( '', $this->render( 'alpha', array( 'alpha' ) ), 'missing activate_plugins' );
 		$GLOBALS['ran_booster_supplier_caps']   = array( 'manage_options', 'activate_plugins' );
 		$GLOBALS['ran_booster_supplier_screen'] = 'dashboard';
-		$outside_scope                          = $this->render( 'alpha', array( 'alpha' ) );
-		self::assertSame( '', $outside_scope );
+		self::assertSame( '', $this->render( 'alpha', array( 'alpha' ) ), 'outside screen scope' );
 		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'] );
+
+		// should_render() is read-only and matches render eligibility across all states.
+		$this->reset_supplier_state();
+		$notice = $this->notice( 'alpha', array( 'alpha' ) );
+		self::assertTrue( $notice->should_render() );
+		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'], 'should_render() must not consume the one-shot option.' );
+		self::assertStringContainsString( '<p>GitHub is provided by Alpha Provider.</p>', $this->render_notice( $notice ) );
+		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ $opt ] );
+		self::assertFalse( $notice->should_render() );
+
+		self::assertTrue( $this->notice( ProviderRegistry::GITHUB_BUNDLED )->should_render() );
+		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ $opt ] );
+
+		$GLOBALS['ran_booster_supplier_options'] = array();
+		self::assertFalse( $this->notice( ProviderRegistry::GITHUB_BUNDLED )->should_render() );
+		$failed_bundled = new GitHubSupplierNotice( self::failed_bundled_registry() );
+		self::assertTrue( $failed_bundled->should_render() );
+
+		foreach ( array(
+			'missing cap'   => array( array( 'manage_options' ), null ),
+			'outside scope' => array( array( 'manage_options', 'activate_plugins' ), 'dashboard' ),
+		) as $case => list( $caps, $screen ) ) {
+			$GLOBALS['ran_booster_supplier_caps'] = $caps;
+			if ( null === $screen ) {
+				unset( $GLOBALS['ran_booster_supplier_screen'] );
+			} else {
+				$GLOBALS['ran_booster_supplier_screen'] = $screen;
+			}
+			self::assertFalse( $notice->should_render(), $case . ' notice' );
+			self::assertFalse( $failed_bundled->should_render(), $case . ' failed bundled' );
+		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_conflicted_non_github_provider_renders_warning_notice_without_writing_options(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate WP_PLUGIN_DIR in this separate process.
 		define( 'WP_PLUGIN_DIR', dirname( __DIR__ ) . '/fixtures/github-supersede' );
@@ -193,89 +192,78 @@ final class GitHubSupplierNoticeTest extends TestCase {
 
 		$notice = new GitHubSupplierNotice( $registry );
 		self::assertTrue( $notice->should_render() );
-		self::assertSame(
-			'Provider "gl" is unavailable because more than one plugin provides it: Alpha Provider, beta.',
-			$notice->conflict_sentence( 'gl' )
-		);
+		self::assertSame( 'Provider "gl" is unavailable because more than one plugin provides it: Alpha Provider, beta.', $notice->conflict_sentence( 'gl' ) );
 		self::assertNull( $notice->conflict_sentence( 'bb' ) );
-
-		ob_start();
-		$notice->render();
-		$output = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'notice-warning', $output );
-		self::assertStringContainsString( 'Provider &quot;gl&quot; is unavailable because <a href="https://example.test/wp-admin/plugins.php">more than one plugin</a> provides it: Alpha Provider, beta.', $output );
+		self::assert_contains_all(
+			$this->render_notice( $notice ),
+			array(
+				'notice-warning',
+				'Provider &quot;gl&quot; is unavailable because <a href="https://example.test/wp-admin/plugins.php">more than one plugin</a> provides it: Alpha Provider, beta.',
+			),
+			'non-github conflict'
+		);
 		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'] );
 
 		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );
 		self::assertFalse( $notice->should_render() );
-		ob_start();
-		$notice->render();
-		self::assertSame( '', (string) ob_get_clean() );
+		self::assertSame( '', $this->render_notice( $notice ) );
 	}
 
-	public function test_should_render_is_read_only_and_matches_render_eligibility(): void {
-		$notice = $this->notice( 'alpha', array( 'alpha' ) );
-
-		self::assertTrue( $notice->should_render() );
-		self::assertSame( array(), $GLOBALS['ran_booster_supplier_options'], 'should_render() must not consume the one-shot option.' );
-
-		ob_start();
-		$notice->render();
-		$output = (string) ob_get_clean();
-
-		self::assertStringContainsString( '<p>GitHub is provided by Alpha Provider.</p>', $output );
-		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
-		self::assertFalse( $notice->should_render() );
-
-		self::assertTrue( $this->notice( ProviderRegistry::GITHUB_BUNDLED )->should_render() );
-		// Returning to the bundled supplier is eligible without clearing the option until render() runs.
-		self::assertSame( 'alpha', $GLOBALS['ran_booster_supplier_options'][ GitHubSupplierNotice::OPTION ] );
-
+	private function reset_supplier_state(): void {
+		$GLOBALS['ran_booster_supplier_caps']    = array( 'manage_options', 'activate_plugins' );
 		$GLOBALS['ran_booster_supplier_options'] = array();
-		self::assertFalse( $this->notice( ProviderRegistry::GITHUB_BUNDLED )->should_render() );
-		$failed_bundled = new GitHubSupplierNotice( self::failed_bundled_registry() );
-		self::assertTrue( $failed_bundled->should_render() );
+		foreach ( array( 'autoload', 'plugins', 'admin_url', 'network_admin_url', 'screen', 'multisite' ) as $suffix ) {
+			unset( $GLOBALS[ 'ran_booster_supplier_' . $suffix ] );
+		}
+	}
 
-		$GLOBALS['ran_booster_supplier_caps'] = array( 'manage_options' );
-		self::assertFalse( $notice->should_render() );
-		self::assertFalse( $failed_bundled->should_render() );
-
-		$GLOBALS['ran_booster_supplier_caps']   = array( 'manage_options', 'activate_plugins' );
-		$GLOBALS['ran_booster_supplier_screen'] = 'dashboard';
-		self::assertFalse( $notice->should_render() );
-		self::assertFalse( $failed_bundled->should_render() );
+	/** @param array<string, mixed> $properties */
+	private static function registry_with( array $properties ): ProviderRegistry {
+		$registry = new ProviderRegistry();
+		foreach ( $properties as $name => $value ) {
+			( new \ReflectionProperty( ProviderRegistry::class, $name ) )->setValue( $registry, $value );
+		}
+		return $registry;
 	}
 
 	/** A sealed registry whose bundled GitHub module failed to build. */
 	private static function failed_bundled_registry(): ProviderRegistry {
-		$registry = new ProviderRegistry();
-		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
-		( new \ReflectionProperty( ProviderRegistry::class, 'sealed' ) )->setValue( $registry, true );
-		return $registry;
+		return self::registry_with(
+			array(
+				'bundled_github_factory' => static fn (): null => null,
+				'sealed'                 => true,
+			)
+		);
 	}
 
 	/** @param list<string> $claimants */
 	private function notice( ?string $supplier, array $claimants = array() ): GitHubSupplierNotice {
-		$registry = new ProviderRegistry();
-		( new \ReflectionProperty( ProviderRegistry::class, 'github_supplier' ) )->setValue( $registry, $supplier );
-		( new \ReflectionProperty( ProviderRegistry::class, 'github_claims' ) )->setValue(
-			$registry,
-			array_map(
-				static fn ( string $plugin ): array => array(
-					'plugin'  => $plugin,
-					'factory' => null,
-				),
-				$claimants
+		return new GitHubSupplierNotice(
+			self::registry_with(
+				array(
+					'github_supplier' => $supplier,
+					'github_claims'   => array_map(
+						static fn ( string $plugin ): array => array(
+							'plugin'  => $plugin,
+							'factory' => null,
+						),
+						$claimants
+					),
+				)
 			)
 		);
-		return new GitHubSupplierNotice( $registry );
 	}
 
 	/** @param list<string> $claimants */
 	private function render( ?string $supplier, array $claimants = array() ): string {
 		ob_start();
 		$this->notice( $supplier, $claimants )->render();
+		return (string) ob_get_clean();
+	}
+
+	private function render_notice( GitHubSupplierNotice $notice ): string {
+		ob_start();
+		$notice->render();
 		return (string) ob_get_clean();
 	}
 }

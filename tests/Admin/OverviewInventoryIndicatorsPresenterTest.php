@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\OnboardingPresenter;
@@ -29,71 +29,86 @@ use RuntimeException;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+/** Verifies OnboardingPresenter package indicator breakdowns, working-copy detection, and repository identity attention. */
 final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
-	public function test_automatic_unavailable_applies_only_to_branch_automatic_and_fails_closed_on_missing_or_throwing_readiness(): void {
-		$release_auto = $this->plugin_stub( 'rel-plugin/rel-plugin.php', 'owner/rel', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC );
-		$branch_auto  = $this->plugin_stub( 'branch-plugin/branch-plugin.php', 'owner/branch', '2', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
-		$tabs         = $this->tabs( array( 'gh' ) );
-		$plugins      = $this->plugins( array( $release_auto, $branch_auto ) );
-		$themes       = $this->themes( array() );
-
-		$unadmitted = ( new OnboardingPresenter() )->build_overview(
-			$tabs,
-			'/p',
-			'/t',
-			$plugins,
-			$themes,
-			null,
-			null,
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_automatic_unavailable_and_repository_identity_conflicts_sort_critical_first(): void {
+		// Automatic, unavailable applies only to Branch + Automatic and fails closed on missing or throwing readiness.
+		$plugins = $this->plugins(
 			array(
-				'gh' => array(
-					'admitted' => false,
-					'message'  => 'Unavailable',
-				),
+				$this->package_stub( Plugin::class, 'gh', 'owner/rel', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, 'rel-plugin/rel-plugin.php' ),
+				$this->package_stub( Plugin::class, 'gh', 'owner/branch', '2', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, 'branch-plugin/branch-plugin.php' ),
 			)
 		);
-		self::assertSame(
-			array(
-				'automatic'             => 1,
-				'automatic_unavailable' => 1,
+		$themes  = $this->themes( array() );
+		$both    = array(
+			'automatic'             => 1,
+			'automatic_unavailable' => 1,
+		);
+		foreach ( array(
+			'unadmitted provider' => array(
+				null,
+				array(
+					'gh' => array(
+						'admitted' => false,
+						'message'  => 'Unavailable',
+					),
+				),
+				$both,
 			),
-			$this->segment_counts( $unadmitted, 1 )
-		);
-
-		$throwing_readiness = new WebhookReadiness(
-			$plugins,
-			$themes,
-			$this->createStub( SecretsFile::class ),
-			$this->createStub( Database::class ),
-			static function (): bool {
-				throw new RuntimeException( 'Readiness exploded' );
-			}
-		);
-		$throwing           = ( new OnboardingPresenter( $throwing_readiness ) )->build_overview( $tabs, '/p', '/t', $plugins, $themes, null );
-		self::assertSame(
-			array(
-				'automatic'             => 1,
-				'automatic_unavailable' => 1,
+			'throwing readiness'  => array(
+				$this->readiness(
+					$plugins,
+					$themes,
+					static function (): bool {
+						throw new RuntimeException( 'Readiness exploded' );
+					}
+				),
+				array(),
+				$both,
 			),
-			$this->segment_counts( $throwing, 1 )
-		);
+			'ready site'          => array(
+				$this->readiness( $plugins, $themes, static fn (): bool => true, 'https://example.com/wp-json/ran-booster/v1/webhooks/gh' ),
+				array(),
+				array( 'automatic' => 2 ),
+			),
+		) as $case => list( $readiness, $provider_facts, $expected ) ) {
+			$overview = $this->overview( array( 'gh' ), $plugins, $themes, $readiness, $provider_facts );
+			self::assertSame( $expected, $this->segment_counts( $overview, 1 ), $case );
+		}
 
-		$secrets = $this->createStub( SecretsFile::class );
-		$secrets->method( 'webhook_profiles' )->willReturn( array() );
-		$ready_readiness = new WebhookReadiness(
-			$plugins,
-			$themes,
-			$secrets,
-			$this->createStub( Database::class ),
-			static fn (): bool => true,
-			static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
+		// Repository identity conflicts and missing repository IDs sort critical first.
+		$pkg = fn ( string $provider, string $repo, string $id, PackageSource $source, DeploymentPolicy $policy ): Package => $this->package_stub( Package::class, $provider, $repo, $id, $source, $policy );
+		$run = function ( array $packages ): array {
+			$repo = $this->createStub( PluginRepository::class );
+			$repo->method( 'all_booster_plugins' )->willReturn( $packages );
+			return $this->overview( array( 'gh', 'bb' ), $repo, $this->themes( array() ) )['attention'];
+		};
+
+		$conflicts = $run(
+			array(
+				$pkg( 'gh', '/Owner/Split/', '01', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+				$pkg( 'gh', 'owner/split', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL ),
+				$pkg( 'gh', 'owner/old-name', '7', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
+				$pkg( 'gh', 'owner/new-name', '7', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC ),
+				$pkg( 'gh', 'owner/fine', 'id ', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+				$pkg( 'gh', 'OWNER/fine/', 'id ', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+				$pkg( 'bb', 'owner/split', '2', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
+			)
 		);
-		$ready           = ( new OnboardingPresenter( $ready_readiness ) )->build_overview( $tabs, '/p', '/t', $plugins, $themes, null );
-		self::assertSame( array( 'automatic' => 2 ), $this->segment_counts( $ready, 1 ) );
+		self::assertSame( 3, $conflicts['total'], 'identity conflicts total' );
+		self::assertSame( array( true, false, false ), array_column( $conflicts['items'], 'critical' ), 'identity conflicts order' );
+		self::assertSame( '/gh?panel=repositories#' . RepositoryTableRenderer::anchor( '01' ), $conflicts['items'][0]['url'], 'identity conflict anchor' );
+		self::assertSame( 0, $run( array( $pkg( 'gh', 'owner/repo', '1', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ) ) )['total'], 'clean repository' );
+
+		$missing = $run( array( $pkg( 'gh', 'owner/legacy', ' ', PackageSource::BRANCH, DeploymentPolicy::MANUAL ) ) );
+		self::assertSame( 'No repository ID', $missing['items'][0]['badge'], 'missing repository id badge' );
+		self::assertFalse( $missing['items'][0]['critical'], 'missing repository id criticality' );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_package_indicators_classify_working_copies_automatic_unavailable_and_wordpress_state(): void {
 		$root = sys_get_temp_dir() . '/ran-booster-overview-wc-' . bin2hex( random_bytes( 6 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated working-copy fixture.
@@ -102,30 +117,16 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 		define( 'WP_PLUGIN_DIR', $root );
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'rel-plugin/rel-plugin.php' );
 		try {
-			$release_auto   = $this->plugin_stub( 'rel-plugin/rel-plugin.php', 'owner/rel', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC );
-			$branch_auto    = $this->plugin_stub( 'branch-plugin/branch-plugin.php', 'owner/branch', '2', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC );
-			$working_copy   = $this->plugin_stub( 'wc-plugin/wc-plugin.php', 'owner/wc', '3', PackageSource::BRANCH, DeploymentPolicy::MANUAL );
-			$disabled_theme = $this->createStub( Theme::class );
-			$disabled_theme->method( 'get_provider_code' )->willReturn( 'gh' );
-			$disabled_theme->method( 'get_provider_repository_id' )->willReturn( '4' );
-			$disabled_theme->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/disabled', '4', 'main', false, null ) );
-			$disabled_theme->method( 'get_identifier' )->willReturn( 'disabled-theme' );
-			$disabled_theme->method( 'get_source' )->willReturn( PackageSource::BRANCH );
-			$disabled_theme->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::DISABLED );
-
-			$plugins = $this->plugins( array( $release_auto, $branch_auto, $working_copy ) );
-			$themes  = $this->themes( array( $disabled_theme ) );
-			$secrets = $this->createStub( SecretsFile::class );
-			$secrets->method( 'webhook_profiles' )->willReturn( array() );
-			$readiness = new WebhookReadiness(
-				$plugins,
-				$themes,
-				$secrets,
-				$this->createStub( Database::class ),
-				static fn (): bool => true,
-				static fn (): string => 'http://localhost/wp-json/ran-booster/v1/webhooks/gh'
+			$plugins   = $this->plugins(
+				array(
+					$this->package_stub( Plugin::class, 'gh', 'owner/rel', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, 'rel-plugin/rel-plugin.php' ),
+					$this->package_stub( Plugin::class, 'gh', 'owner/branch', '2', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, 'branch-plugin/branch-plugin.php' ),
+					$this->package_stub( Plugin::class, 'gh', 'owner/wc', '3', PackageSource::BRANCH, DeploymentPolicy::MANUAL, 'wc-plugin/wc-plugin.php' ),
+				)
 			);
-			$overview  = ( new OnboardingPresenter( $readiness ) )->build_overview( $this->tabs( array( 'gh' ) ), '/p', '/t', $plugins, $themes, null );
+			$themes    = $this->themes( array( $this->package_stub( Theme::class, 'gh', 'owner/disabled', '4', PackageSource::BRANCH, DeploymentPolicy::DISABLED, 'disabled-theme' ) ) );
+			$readiness = $this->readiness( $plugins, $themes, static fn (): bool => true, 'http://localhost/wp-json/ran-booster/v1/webhooks/gh' );
+			$overview  = $this->overview( array( 'gh' ), $plugins, $themes, $readiness );
 
 			self::assertSame(
 				array(
@@ -153,53 +154,30 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 			);
 		} finally {
 			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
-			rmdir( $root . '/wc-plugin/.git' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
-			rmdir( $root . '/wc-plugin' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
-			rmdir( $root );
+			foreach ( array( '/wc-plugin/.git', '/wc-plugin', '' ) as $subdir ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
+				rmdir( $root . $subdir );
+			}
 		}
 	}
 
-	public function test_repository_identity_conflicts_and_missing_ids_sort_critical_first(): void {
-		$pkg  = function ( string $provider, string $repo, string $id, PackageSource $source, DeploymentPolicy $policy ): Package {
-			$stub = $this->createStub( Package::class );
-			$stub->method( 'get_provider_code' )->willReturn( $provider );
-			$stub->method( 'get_provider_repository_id' )->willReturn( $id );
-			$stub->method( 'get_repository' )->willReturn( new ManagedRepository( $provider, $repo, $id, 'main', false, null ) );
-			$stub->method( 'get_source' )->willReturn( $source );
-			$stub->method( 'get_deployment_policy' )->willReturn( $policy );
-			return $stub;
-		};
-		$tabs = $this->tabs( array( 'gh', 'bb' ) );
-		$run  = function ( array $packages ) use ( $tabs ): array {
-			$plugins = $this->createStub( PluginRepository::class );
-			$plugins->method( 'all_booster_plugins' )->willReturn( $packages );
-			$themes = $this->createStub( ThemeRepository::class );
-			$themes->method( 'all_booster_themes' )->willReturn( array() );
-			return ( new OnboardingPresenter() )->build_overview( $tabs, '', '', $plugins, $themes, null )['attention'];
-		};
-
-		$conflicts = $run(
-			array(
-				$pkg( 'gh', '/Owner/Split/', '01', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
-				$pkg( 'gh', 'owner/split', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL ),
-				$pkg( 'gh', 'owner/old-name', '7', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
-				$pkg( 'gh', 'owner/new-name', '7', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC ),
-				$pkg( 'gh', 'owner/fine', 'id ', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
-				$pkg( 'gh', 'OWNER/fine/', 'id ', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
-				$pkg( 'bb', 'owner/split', '2', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
-			)
+	/**
+	 * @param list<string>                                                                                  $providers
+	 * @param array<string, array{admitted:bool,message?:?string,source_kind?:?string,source_name?:?string}> $provider_facts
+	 * @return array<string, mixed>
+	 */
+	private function overview( array $providers, PluginRepository $plugins, ThemeRepository $themes, ?WebhookReadiness $readiness = null, array $provider_facts = array() ): array {
+		$tabs = array_map(
+			static fn ( string $key ): array => array(
+				'key'      => $key,
+				'label'    => strtoupper( $key ),
+				'url'      => '/' . $key,
+				'active'   => false,
+				'provider' => in_array( $key, $providers, true ),
+			),
+			array_merge( array( 'portability', 'documentation', 'troubleshooting' ), $providers )
 		);
-		self::assertSame( 3, $conflicts['total'] );
-		self::assertSame( array( true, false, false ), array_column( $conflicts['items'], 'critical' ) );
-		self::assertSame( '/gh?panel=repositories#' . RepositoryTableRenderer::anchor( '01' ), $conflicts['items'][0]['url'] );
-		self::assertSame( 0, $run( array( $pkg( 'gh', 'owner/repo', '1', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ) ) )['total'] );
-
-		$missing = $run( array( $pkg( 'gh', 'owner/legacy', ' ', PackageSource::BRANCH, DeploymentPolicy::MANUAL ) ) );
-		self::assertSame( 'No repository ID', $missing['items'][0]['badge'] );
-		self::assertFalse( $missing['items'][0]['critical'] );
+		return ( new OnboardingPresenter( $readiness ) )->build_overview( $tabs, '/p', '/t', $plugins, $themes, null, null, $provider_facts );
 	}
 
 	/**
@@ -210,33 +188,29 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 		return array_column( $overview['inventory']['indicators'][ $index ]['segments'], 'count', 'key' );
 	}
 
-	private function plugin_stub( string $id, string $repo, string $repo_id, PackageSource $source, DeploymentPolicy $policy ): Plugin {
-		$stub = $this->createStub( Plugin::class );
-		$stub->method( 'get_provider_code' )->willReturn( 'gh' );
+	/**
+	 * @template T of Package
+	 * @param class-string<T> $class_name
+	 * @return T
+	 */
+	private function package_stub( string $class_name, string $provider, string $repo, string $repo_id, PackageSource $source, DeploymentPolicy $policy, ?string $identifier = null ): Package {
+		$stub = $this->createStub( $class_name );
+		$stub->method( 'get_provider_code' )->willReturn( $provider );
 		$stub->method( 'get_provider_repository_id' )->willReturn( $repo_id );
-		$stub->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', $repo, $repo_id, 'main', false, null ) );
-		$stub->method( 'get_identifier' )->willReturn( $id );
+		$stub->method( 'get_repository' )->willReturn( new ManagedRepository( $provider, $repo, $repo_id, 'main', false, null ) );
 		$stub->method( 'get_source' )->willReturn( $source );
 		$stub->method( 'get_deployment_policy' )->willReturn( $policy );
+		if ( null !== $identifier ) {
+			$stub->method( 'get_identifier' )->willReturn( $identifier );
+		}
 		return $stub;
 	}
 
-	/**
-	 * @param list<string> $providers
-	 * @return list<array{key: string, label: string, url: string, active: bool, provider: bool}>
-	 */
-	private function tabs( array $providers ): array {
-		$tabs = array();
-		foreach ( array_merge( array( 'portability', 'documentation', 'troubleshooting' ), $providers ) as $key ) {
-			$tabs[] = array(
-				'key'      => $key,
-				'label'    => strtoupper( $key ),
-				'url'      => '/' . $key,
-				'active'   => false,
-				'provider' => in_array( $key, $providers, true ),
-			);
-		}
-		return $tabs;
+	/** @param callable(): bool $rest_available */
+	private function readiness( PluginRepository $plugins, ThemeRepository $themes, callable $rest_available, ?string $callback_url = null ): WebhookReadiness {
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'webhook_profiles' )->willReturn( array() );
+		return new WebhookReadiness( $plugins, $themes, $secrets, $this->createStub( Database::class ), $rest_available, null !== $callback_url ? static fn (): string => $callback_url : null );
 	}
 
 	/** @param list<Plugin> $packages */
@@ -248,13 +222,7 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 				return $this->packages;
 			}
 			public function all_deployment_plugins( ?PackageSource $source = null ): array {
-				$result = array();
-				foreach ( $this->packages as $i => $pkg ) {
-					if ( null === $source || $pkg->get_source() === $source ) {
-						$result[ 'plugin-' . $i ] = $pkg;
-					}
-				}
-				return $result;
+				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'plugin-', $source );
 			}
 		};
 	}
@@ -265,21 +233,26 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 			/** @param list<Theme> $packages */
 			public function __construct( private array $packages ) {}
 			public function all_booster_themes(): array {
-				$result = array();
-				foreach ( $this->packages as $i => $pkg ) {
-					$result[ 'theme-' . $i ] = $pkg;
-				}
-				return $result;
+				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'theme-', null );
 			}
 			public function all_deployment_themes( ?PackageSource $source = null ): array {
-				$result = array();
-				foreach ( $this->packages as $i => $pkg ) {
-					if ( null === $source || $pkg->get_source() === $source ) {
-						$result[ 'theme-' . $i ] = $pkg;
-					}
-				}
-				return $result;
+				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'theme-', $source );
 			}
 		};
+	}
+
+	/**
+	 * @template T of Package
+	 * @param list<T> $packages
+	 * @return array<string, T>
+	 */
+	public static function indexed( array $packages, string $prefix, ?PackageSource $source ): array {
+		$result = array();
+		foreach ( $packages as $i => $pkg ) {
+			if ( null === $source || $pkg->get_source() === $source ) {
+				$result[ $prefix . $i ] = $pkg;
+			}
+		}
+		return $result;
 	}
 }

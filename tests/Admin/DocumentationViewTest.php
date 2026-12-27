@@ -758,13 +758,19 @@ final class DocumentationViewTest extends TestCase {
 		);
 		$lead  = (string) $xpath->evaluate( 'string(//h4[@id="ran-booster-deployment-recovery"]/following-sibling::p[1])' );
 		$steps = (string) $xpath->evaluate( 'string(//h4[@id="ran-booster-deployment-recovery"]/following-sibling::ol[1])' );
-		self::assertStringContainsString( 'Needs attention (unconfirmed)', $lead );
+		self::assertStringContainsString( 'Needs attention (Branch deployments) or Unconfirmed (Releases updates)', $lead );
+		self::assertStringContainsString( 'nothing is blocked and only the first two steps apply.', $lead );
+		self::assertStringNotContainsString( 'Needs attention (unconfirmed)', $lead );
 		self::assertStringContainsString( 'Open Plugins or Themes in WordPress', $steps );
 		self::assertStringContainsString( 'expected version', $steps );
 		self::assertStringContainsString( 'activation state', $steps );
+		self::assertStringContainsString( 'Booster’s Reinstall stays blocked until you allow a retry', $steps );
 		self::assertStringContainsString( '.maintenance', $steps );
+		self::assertStringContainsString( 'For a Needs attention Branch deployment', $steps );
+		self::assertStringContainsString( 'switch it to Manual first', $steps );
+		self::assertStringContainsString( 'Last activity → View details', $steps );
 		self::assertStringContainsString( 'Allow retry', $steps );
-		self::assertStringContainsString( 'Checking the box only clears the retry block', $steps );
+		self::assertStringContainsString( 'This only clears the block; it does not change package files or replay missed pushes.', $steps );
 		self::assertContains( 'ran-booster-deployment-recovery', $this->extract_unique_ids( $xpath ) );
 	}
 

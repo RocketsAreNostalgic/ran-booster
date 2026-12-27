@@ -681,10 +681,6 @@ final readonly class ReleaseDiagnosticPresenter {
 	private function diagnostic_docs_anchor( string $code, string $reason = '' ): string {
 		$normalized = $this->normalize_diagnostic_code( $code );
 		if ( 'release_unavailable' === $normalized ) {
-			if ( in_array( $reason, self::ARCHIVE_DIAGNOSTIC_REASONS, true ) ) {
-				return $this->diagnostic_docs_anchor( $reason );
-			}
-
 			return match ( $reason ) {
 				'no_releases' => 'ran-booster-skipped-releases',
 				'digest_missing',
@@ -693,7 +689,7 @@ final readonly class ReleaseDiagnosticPresenter {
 				'release_incompatible',
 				'package_type_mismatch',
 				'' => 'ran-booster-release-requirements',
-				default => '',
+				default => 'release_unavailable' !== $reason ? $this->diagnostic_docs_anchor( $reason ) : '',
 			};
 		}
 
@@ -708,10 +704,7 @@ final readonly class ReleaseDiagnosticPresenter {
 			'github_updater_installed_requirement_incompatible',
 			'release_runtime_unavailable',
 			'package_zip_extension_unavailable',
-			'archive_zip_extension_unavailable',
-			'archive_php_requirement_incompatible',
-			'archive_wordpress_requirement_incompatible',
-			'package_compatibility_invalid' => 'ran-booster-requirements',
+			'archive_zip_extension_unavailable' => 'ran-booster-requirements',
 			'github_updater_installed_file_invalid',
 			'github_updater_installed_file_missing',
 			'github_updater_installed_file_unreadable',
@@ -725,6 +718,7 @@ final readonly class ReleaseDiagnosticPresenter {
 			'github_updater_theme_nested_identity_unsupported' => 'ran-booster-package-requirements',
 			'target_is_working_copy' => 'ran-booster-working-copies',
 			'descriptor_admission_rejected',
+			'maintenance_active',
 			'outcome_uncertain',
 			'runtime_liveness_lost',
 			'unverified_install_result' => 'ran-booster-deployment-recovery',
@@ -733,16 +727,9 @@ final readonly class ReleaseDiagnosticPresenter {
 			'github_updater_installed_header_invalid',
 			'github_updater_installed_update_uri_mismatch',
 			'github_updater_declaration_invalid',
-			'github_updater_provider_code_invalid',
 			'github_updater_repository_locator_invalid',
 			'github_updater_repository_identity_invalid',
-			'github_updater_release_channel_invalid',
-			'github_updater_update_policy_invalid',
-			'github_updater_credential_resolver_invalid',
 			'github_updater_maximum_artifact_bytes_invalid',
-			'github_updater_unsupported_provider',
-			'github_updater_target_declaration_conflict',
-			'github_updater_target_composition_failed',
 			'github_updater_release_incompatible',
 			'subdirectory_not_supported',
 			'release_header_missing',

@@ -1,15 +1,17 @@
 <?php
+/**
+ * Contract tests ensuring manual and authenticated webhook deployment flows refuse credential-shaped refs before writes.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
-use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\PackageAdminController;
 use RAN\Dashboard;
@@ -23,6 +25,7 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
 use RAN\PackageOperation;
 use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\PackageSource;
 use RAN\Plugin;
@@ -41,14 +44,28 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\Deployment\DeploymentRequestTest;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
+use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookProcessor;
 use RAN\WordPress\WordPressUpdaterLock;
 use WP_Error;
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
+require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Deployment/DeploymentCoordinatorWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
+
+/** Verifies manual and webhook admission reject credential-shaped refs before any state, activity, or package writes. */
 final class CredentialShapedRefAdmissionTest extends TestCase {
+	use AssertsExceptions;
+	use AssertsMarkupStrings;
+
+	private const MANUAL_CONTEXT = array(
+		'operation' => 'update-plugin',
+		'step'      => 'manual_package_operation',
+	);
+
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
 	private DeploymentCoordinator $coordinator;
@@ -61,18 +78,6 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
-		require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Deployment/DeploymentCoordinatorWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/WPError.php';
-
-		$this->database = new AttemptRepositoryDatabase();
-		$this->plugins  = $this->createMock( PluginRepository::class );
-		$this->themes   = $this->createMock( ThemeRepository::class );
-		$this->plugins->expects( self::never() )->method( 'adopt' );
-		$this->themes->expects( self::never() )->method( 'adopt' );
 		$this->directory = sys_get_temp_dir() . '/ran-booster-ref-refusal-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- The debug sink belongs exclusively to this isolated test.
 		self::assertTrue( mkdir( $this->directory, 0700 ) );
@@ -84,13 +89,13 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 				return $clock;
 			}
 		);
-		$this->capture->start();
 		BoosterLogger::configure_capture( $this->capture );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		BoosterLogger::configure_capture( null );
+		unset( $GLOBALS['ran_booster_test_status_header'] );
 		foreach ( array( 'ran-booster-debug.php', 'ran-booster-debug.php.lock' ) as $name ) {
 			$path = $this->directory . '/' . $name;
 			if ( is_file( $path ) ) {
@@ -102,61 +107,52 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		rmdir( $this->directory );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function refused_refs(): iterable {
-		yield from DeploymentRequestTest::credential_shaped_refs();
-	}
-
-	#[DataProvider( 'refused_refs' )]
-	public function test_manual_and_authenticated_webhook_refuse_before_attempt_activity_or_package_writes( string $ref ): void {
-		$this->configure( $ref );
-		$before    = clone $this->package;
-		$dashboard = $this->createMock( Dashboard::class );
-		$dashboard->expects( self::never() )->method( 'add_failure_message' );
-		$controller = $this->controller();
-		$notice     = null;
-		$result     = $controller->perform(
-			$dashboard,
-			'update-plugin',
-			$this->manual_request(),
-			array(),
-			static function ( WP_Error|array $message, array $context ) use ( &$notice ): void {
-				self::assertInstanceOf( WP_Error::class, $message );
-				$notice = array( $message->get_error_code(), $message->get_error_message(), $context );
-			}
-		);
-		self::assertFalse( $result );
-		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
-		self::assertSame(
-			array(
-				'ran_booster_credential_shaped_ref',
-				'Deployment refused because the configured branch name resembles a credential. Rename the branch in the repository and configure Booster to use the new name.',
-				array(
-					'operation' => 'update-plugin',
-					'step'      => 'manual_package_operation',
-				),
-			),
-			$notice
+	public function test_manual_and_authenticated_webhook_refuse_before_attempt_activity_or_package_writes(): void {
+		$expected_notice = array(
+			'ran_booster_credential_shaped_ref',
+			'Deployment refused because the configured branch name resembles a credential. Rename the branch in the repository and configure Booster to use the new name.',
+			self::MANUAL_CONTEXT,
 		);
 
-		self::assertSame( array(), $this->capture->snapshot()['entries'] );
-		$response = $this->webhook();
-		self::assertSame( 400, $response->get_status() );
-		self::assertSame( array( 'message' => 'Invalid webhook request.' ), $response->get_data() );
-		self::assertSame( array(), $this->database->rows );
-		self::assertSame( array(), $this->database->queries );
-		self::assertSame( array(), $this->database->management );
-		self::assertEquals( $before, $this->package );
-		$entries = $this->capture->snapshot()['entries'];
-		self::assertCount( 1, $entries );
-		self::assertSame(
-			'[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"configured_ref_refused"}',
-			$entries[0]['line']
-		);
-		$sinks = wp_json_encode( array( $notice, $response->get_data(), $this->database->rows, $this->database->queries, $this->capture->snapshot() ), JSON_UNESCAPED_SLASHES );
-		self::assertIsString( $sinks );
-		self::assertStringNotContainsString( $ref, $sinks );
-		self::assertStringNotContainsString( 'ref-canary-840', $sinks );
+		foreach ( DeploymentRequestTest::credential_shaped_refs() as $label => list( $ref ) ) {
+			$this->configure( $ref );
+			$before    = clone $this->package;
+			$dashboard = $this->createMock( Dashboard::class );
+			$dashboard->expects( self::never() )->method( 'add_failure_message' );
+			$notice = null;
+			$result = $this->controller()->perform(
+				$dashboard,
+				'update-plugin',
+				$this->manual_request(),
+				array(),
+				static function ( WP_Error|array $message, array $context ) use ( &$notice, $label ): void {
+					self::assertInstanceOf( WP_Error::class, $message, $label );
+					$notice = array( $message->get_error_code(), $message->get_error_message(), $context );
+				}
+			);
+			self::assertFalse( $result, $label );
+			self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'], $label );
+			self::assertSame( $expected_notice, $notice, $label );
+			self::assertSame( array(), $this->capture->snapshot()['entries'], $label );
+
+			$response = $this->webhook();
+			self::assertSame( 400, $response->get_status(), $label );
+			self::assertSame( array( 'message' => 'Invalid webhook request.' ), $response->get_data(), $label );
+			self::assertSame( array(), $this->database->rows, $label );
+			self::assertSame( array(), $this->database->queries, $label );
+			self::assertSame( array(), $this->database->management, $label );
+			self::assertEquals( $before, $this->package, $label );
+			$entries = $this->capture->snapshot()['entries'];
+			self::assertCount( 1, $entries, $label );
+			self::assertSame(
+				'[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"configured_ref_refused"}',
+				$entries[0]['line'],
+				$label
+			);
+			$sinks = wp_json_encode( array( $notice, $response->get_data(), $this->database->rows, $this->database->queries, $this->capture->snapshot() ), JSON_UNESCAPED_SLASHES );
+			self::assertIsString( $sinks, $label );
+			self::assert_omits_all( $sinks, array( $ref, 'ref-canary-840' ), $label );
+		}
 	}
 
 	public function test_ordinary_ref_reaches_real_webhook_admission_and_corrupt_stored_ref_stays_fail_closed(): void {
@@ -171,13 +167,14 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$id = (int) $this->database->rows[ $row_key ]['id'];
 		self::assertSame( 'feature/token-cleanup', $this->attempts->find_exact( $id )?->get_request()->configured_branch );
 		$this->database->rows[ $row_key ]['request_json'] = str_replace( 'feature/token-cleanup', 'token=ref-canary-840', (string) $this->database->rows[ $row_key ]['request_json'] );
-		try {
-			$this->attempts->find_exact( $id );
-			self::fail( 'Corrupt stored requests must not become executable.' );
-		} catch ( DeploymentStorageFailure $failure ) {
-			self::assertNull( $failure->getPrevious() );
-			self::assertStringNotContainsString( 'ref-canary-840', $failure->getMessage() );
-		}
+
+		$failure = self::assert_throws(
+			DeploymentStorageFailure::class,
+			fn () => $this->attempts->find_exact( $id ),
+			'Corrupt stored requests must not become executable.'
+		);
+		self::assertNull( $failure->getPrevious() );
+		self::assertStringNotContainsString( 'ref-canary-840', $failure->getMessage() );
 	}
 
 	public function test_ordinary_ref_reaches_manual_admission_without_filesystem_execution(): void {
@@ -198,10 +195,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$dashboard->expects( self::once() )->method( 'add_failure_message' )->with(
 			self::callback( static fn ( WP_Error $message ): bool => 'ran_booster_manual_action_failed' === $message->get_error_code() ),
 			self::isInstanceOf( \InvalidArgumentException::class ),
-			array(
-				'operation' => 'update-plugin',
-				'step'      => 'manual_package_operation',
-			)
+			self::MANUAL_CONTEXT
 		);
 		self::assertFalse(
 			$this->controller()->perform(
@@ -237,6 +231,13 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 	}
 
 	private function configure( string $ref, bool $guard_activity = true, bool $allow_archive_preparation = false ): void {
+		unset( $GLOBALS['ran_booster_test_status_header'] );
+		$this->database = new AttemptRepositoryDatabase();
+		$this->plugins  = $this->createMock( PluginRepository::class );
+		$this->themes   = $this->createMock( ThemeRepository::class );
+		$this->plugins->expects( self::never() )->method( 'adopt' );
+		$this->themes->expects( self::never() )->method( 'adopt' );
+		$this->capture->start();
 		$this->package = Plugin::from_wp_array(
 			'example/example.php',
 			array(
@@ -260,26 +261,28 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		$this->plugins->method( 'booster_plugin_from_file' )->willReturn( $this->package );
 		$this->plugins->method( 'all_deployment_plugins' )->willReturn( array( $this->package ) );
 		$this->themes->method( 'all_deployment_themes' )->willReturn( array() );
+
+		$gh       = ProviderCode::parse( 'gh' );
 		$provider = $this->createMockForIntersectionOfInterfaces( array( RepositoryProvider::class, WebhookNormalizer::class ) );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( $gh, 'GitHub', 'https://github.com/', 'Owner' ) );
 		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( ProviderDiagnostics::class ) );
 		if ( $allow_archive_preparation ) {
 			$provider->expects( self::once() )->method( 'prepare_archive' )->willThrowException( new \RuntimeException( 'Isolated archive preparation is intentionally unavailable.' ) );
 		} else {
 			$provider->expects( self::never() )->method( 'prepare_archive' );
 		}
-		$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) ) );
+		$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( $gh, array( 'x-fixture-signature' ) ) );
 		$provider->method( 'normalize_webhook' )->willReturnCallback(
-			static fn (): WebhookEnvelope => WebhookEnvelope::events( new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', $ref, str_repeat( 'a', 40 ), 'delivery-840' ) )
+			static fn (): WebhookEnvelope => WebhookEnvelope::events( new PushEvent( $gh, 'owner/example', 'R_example', $ref, str_repeat( 'a', 40 ), 'delivery-840' ) )
 		);
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
-		self::assertInstanceOf( WebhookNormalizer::class, $provider );
 		$this->registry = new ProviderRegistry( array( $provider ) );
-		$activity_db    = $this->createMock( \wpdb::class );
+		$this->registry->seal();
+
+		$activity_db = $this->createMock( \wpdb::class );
 		$activity_db->expects( self::never() )->method( 'query' );
 		$activity_db->expects( self::never() )->method( 'insert' );
 		$activity_db->expects( self::never() )->method( 'get_results' );
-		$this->registry->seal();
 		$this->attempts = new DeploymentAttemptRepository(
 			$this->database,
 			'wp_attempts',
@@ -287,7 +290,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			database_lifecycle: $this->createStub( Database::class ),
 			activity: $guard_activity ? new ActivityStore( $activity_db, 'wp_activity' ) : null
 		);
-		$lock           = $this->createMock( WordPressUpdaterLock::class );
+		$lock           = $this->createStub( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willThrowException( new \RuntimeException( 'Isolated execution is intentionally unavailable.' ) );
 		$this->coordinator = new DeploymentCoordinator(
 			$this->attempts,
@@ -321,25 +324,20 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 	}
 
 	private function controller(): PackageAdminController {
-		$lock     = $this->createMock( WordPressUpdaterLock::class );
-		$removals = new PackageRemovalService(
-			$this->plugins,
-			$this->themes,
-			$this->createStub( \RAN\PackageRemoval\PackageRemovalGateway::class ),
-			$this->attempts,
-			$lock
-		);
+		$lock     = $this->createStub( WordPressUpdaterLock::class );
+		$removals = new PackageRemovalService( $this->plugins, $this->themes, $this->createStub( PackageRemovalGateway::class ), $this->attempts, $lock );
 		return new PackageAdminController( operations: new PackageOperationService( $this->plugins, $this->themes, $this->coordinator, $removals, $lock ) );
 	}
 
 	private function webhook(): \RAN\Webhook\WebhookResponse {
-		$secrets = $this->createMock( SecretsFile::class );
+		$secret  = 'isolated-signing-material-for-ref-refusal-840';
+		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'webhook_materials' )->willReturn(
 			array(
 				'fixture' => array(
 					'scope'  => 'owner',
 					'target' => 'owner',
-					'secret' => 'isolated-signing-material-for-ref-refusal-840',
+					'secret' => $secret,
 				),
 			)
 		);
@@ -348,7 +346,7 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 			'gh',
 			static fn (): array => array(
 				'body'    => '{}',
-				'headers' => array( 'x-fixture-signature' => 'sha256=' . hash_hmac( 'sha256', '{}', 'isolated-signing-material-for-ref-refusal-840' ) ),
+				'headers' => array( 'x-fixture-signature' => 'sha256=' . hash_hmac( 'sha256', '{}', $secret ) ),
 			)
 		);
 	}

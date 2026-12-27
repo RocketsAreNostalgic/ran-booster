@@ -712,8 +712,8 @@ final readonly class ReleaseTrackingMutationService {
 		return ReleaseTrackingResult::failed( $code, $message );
 	}
 
-	/** Log and construct the closed source-paused refusal shared by release mutations. */
-	public static function source_paused(): ReleaseTrackingResult {
+	/** Log and construct the closed source-paused refusal for Return-to-Branch failures. */
+	private static function source_paused(): ReleaseTrackingResult {
 		BoosterLogger::log(
 			'release operation refused',
 			array(

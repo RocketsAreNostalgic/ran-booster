@@ -3646,7 +3646,6 @@ final class ReleaseManagementDisplay {
 		$notice_html      = match ( true ) {
 			null !== $rate_limit    => ProviderFailure::rate_limit_html( $rate_limit ),
 			'' !== $provider_failure => esc_html( $provider_failure ),
-			'source_paused' === $code => esc_html__( 'Release installs are paused by a site setting.', 'ran-booster' ),
 			'connect_ineligible' === $code => 'theme' === $type
 				? esc_html__( "This theme can't be connected to this release. No files were changed. Refresh the page and try again.", 'ran-booster' )
 				: esc_html__( "This plugin can't be connected to this release. No files were changed. Refresh the page and try again.", 'ran-booster' ),

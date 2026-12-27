@@ -9,16 +9,31 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\DashboardRouting;
 
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\DeploymentAdminPresenter;
+use RAN\Admin\GitHubSupplierNotice;
+use RAN\Admin\PastReleaseObservation;
+use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
+use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\ManagedRepository;
+use RAN\Package;
+use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Troubleshooting\LocalTroubleshootingService;
@@ -30,27 +45,23 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 	public function test_troubleshooting_results_render_only_in_the_same_dashboard_request(): void {
 		$_GET['tab'] = 'troubleshooting';
 		$secrets     = new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() );
-		$providers   = $this->providers();
-		$local       = new class( $secrets ) extends LocalTroubleshootingService {
-			public function diagnose(): array {
-				$results = array();
-				foreach ( array( 'one', 'two', 'three', 'four', 'five' ) as $code ) {
-					$results[] = new ProviderDiagnosticResult(
+		$local       = $this->createStub( LocalTroubleshootingService::class );
+		$local->method( 'diagnose' )->willReturn(
+			array(
+				'results' => array_map(
+					static fn ( string $code ): ProviderDiagnosticResult => new ProviderDiagnosticResult(
 						ProviderDiagnosticResult::PASSED,
 						'local.' . $code,
 						'The local check passed.',
 						'No action is required.'
-					);
-				}
-
-				return array(
-					'results' => $results,
-					'partial' => false,
-				);
-			}
-		};
-		$service     = new TroubleshootingService( $local, $providers );
-		$dashboard   = $this->dashboard( $secrets, $service );
+					),
+					array( 'one', 'two', 'three', 'four', 'five' )
+				),
+				'partial' => false,
+			)
+		);
+		$service   = new TroubleshootingService( $local, $this->providers() );
+		$dashboard = $this->dashboard( $secrets, $service );
 
 		self::assertFalse( $dashboard->get_index()['data']['troubleshooting']['ran'] );
 		$dashboard->post_run_troubleshooting( array( 'provider' => 'gh' ) );
@@ -59,7 +70,7 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		self::assertFalse( $this->dashboard( $secrets, $service )->get_index()['data']['troubleshooting']['ran'] );
 	}
 
-	/** @return iterable<string,array{string}> */
+	/** @return iterable<string, array{string}> */
 	public static function diagnostics_selection_states(): iterable {
 		foreach ( array( 'bundled', 'add-on', 'unknown' ) as $state ) {
 			yield $state => array( $state );
@@ -74,110 +85,62 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		);
 		$secrets   = new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() );
 		$providers = $this->providers();
-		$supplier  = 'unknown' === $state ? null : new \RAN\Admin\GitHubSupplierNotice( GitHubSupplierState::apply( $providers, 'bundled' === $state ? ProviderRegistry::GITHUB_BUNDLED : 'supplier-fixture-a', 'bundled' === $state ? array() : array( 'supplier-fixture-a' ) ) );
+		$supplier  = 'unknown' === $state ? null : new GitHubSupplierNotice(
+			GitHubSupplierState::apply(
+				$providers,
+				'bundled' === $state ? ProviderRegistry::GITHUB_BUNDLED : 'supplier-fixture-a',
+				'bundled' === $state ? array() : array( 'supplier-fixture-a' )
+			)
+		);
 		$providers->seal();
-		$local   = new class( $secrets ) extends LocalTroubleshootingService {
-			public int $runs = 0;
-			public function diagnose(): array {
-				++$this->runs;
+		$runs  = 0;
+		$local = $this->createStub( LocalTroubleshootingService::class );
+		$local->method( 'diagnose' )->willReturnCallback(
+			static function () use ( &$runs ): array {
+				++$runs;
 				return array(
-					'results' => array( new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, 'local.submission_' . $this->runs, 'Current local result.', 'No action is required.' ) ),
+					'results' => array( new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, 'local.submission_' . $runs, 'Current local result.', 'No action is required.' ) ),
 					'partial' => false,
 				);
 			}
-		};
+		);
 		$service = new TroubleshootingService( $local, $providers );
-		$initial = $this->dashboard( $secrets, $service, providers: $providers, github_supplier: $supplier )->get_index()['data'];
-		$page    = $this->diagnostics_document( $this->render_diagnostics_page( $initial ) );
+		$submit  = fn (): \RAN\Tests\Admin\RoutingDashboard => $this->dashboard( $secrets, $service, providers: $providers, github_supplier: $supplier );
+		$page    = $this->diagnostics_document( $this->render_diagnostics_page( $submit()->get_index()['data'] ) );
 		$this->assert_diagnostics_snapshot( $page, null );
 
-		for ( $submission = 1; $submission <= 3; ++$submission ) {
-			$dashboard = $this->dashboard( $secrets, $service, providers: $providers, github_supplier: $supplier );
+		for ( $submission = 1; $submission <= 6; ++$submission ) {
+			$dashboard = $submit();
 			$dashboard->post_run_troubleshooting( array( 'provider' => 'gh' ) );
-			unset( $_GET['panel'] );
-			$data = $dashboard->get_index()['data'];
-			self::assertSame( 'diagnostics', $data['troubleshooting_panel'] );
-			$page = $this->diagnostics_document( $this->render_diagnostics_page( $data ) );
+			if ( $submission <= 3 ) {
+				unset( $_GET['panel'] );
+				$data = $dashboard->get_index()['data'];
+				self::assertSame( 'diagnostics', $data['troubleshooting_panel'] );
+				$page = $this->diagnostics_document( $this->render_diagnostics_page( $data ) );
+			} else {
+				$response = $this->diagnostics_document( $dashboard->render_troubleshooting_diagnostics_region() );
+				$target   = ( new DOMXPath( $page ) )->query( '//*[@id="ran-booster-troubleshooting-diagnostics-region"]' );
+				$node     = false !== $target ? $target->item( 0 ) : null;
+				self::assertInstanceOf( DOMElement::class, $node );
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns parentNode and childNodes.
+				$parent = $node->parentNode;
+				self::assertNotNull( $parent );
+				$body = $response->getElementsByTagName( 'body' )->item( 0 );
+				self::assertInstanceOf( DOMElement::class, $body );
+				// Apply the complete response, including any accidentally returned siblings.
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns childNodes.
+				foreach ( iterator_to_array( $body->childNodes ) as $child ) {
+					$parent->insertBefore( $page->importNode( $child, true ), $node );
+				}
+				$parent->removeChild( $node );
+			}
 			$this->assert_diagnostics_snapshot( $page, $submission );
 		}
-
-		for ( $submission = 4; $submission <= 6; ++$submission ) {
-			$dashboard = $this->dashboard( $secrets, $service, providers: $providers, github_supplier: $supplier );
-			$dashboard->post_run_troubleshooting( array( 'provider' => 'gh' ) );
-			$response = $this->diagnostics_document( $dashboard->render_troubleshooting_diagnostics_region() );
-			$target   = $this->diagnostics_nodes( new \DOMXPath( $page ), '//*[@id="ran-booster-troubleshooting-diagnostics-region"]' )->item( 0 );
-			self::assertInstanceOf( \DOMElement::class, $target );
-			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name; exercise the actual browser replacement document.
-			$parent = $target->parentNode;
-			self::assertNotNull( $parent );
-			$body = $response->getElementsByTagName( 'body' )->item( 0 );
-			self::assertInstanceOf( \DOMElement::class, $body );
-			// Apply the complete response, including any accidentally returned siblings.
-			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name; exercise the actual browser replacement document.
-			foreach ( iterator_to_array( $body->childNodes ) as $child ) {
-				$parent->insertBefore( $page->importNode( $child, true ), $target );
-			}
-			$parent->removeChild( $target );
-			$this->assert_diagnostics_snapshot( $page, $submission );
-		}
 	}
 
-	/** @param array<string,mixed> $data */
-	private function render_diagnostics_page( array $data ): string {
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the actual Dashboard payload to its production view.
-		extract( $data );
-		ob_start();
-		try {
-			require dirname( __DIR__, 3 ) . '/views/troubleshooting.php';
-			return (string) ob_get_contents();
-		} finally {
-			ob_end_clean();
-		}
-	}
-
-	private function diagnostics_document( string $html ): \DOMDocument {
-		$document = new \DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		try {
-			self::assertTrue( $document->loadHTML( '<!doctype html><html><body>' . $html . '</body></html>' ) );
-		} finally {
-			libxml_clear_errors();
-			libxml_use_internal_errors( $previous );
-		}
-		return $document;
-	}
-
-	/** @return \DOMNodeList<\DOMNode|\DOMNameSpaceNode> */
-	private function diagnostics_nodes( \DOMXPath $xpath, string $query ): \DOMNodeList {
-		$nodes = $xpath->query( $query );
-		self::assertNotFalse( $nodes );
-		return $nodes;
-	}
-
-	private function assert_diagnostics_snapshot( \DOMDocument $page, ?int $submission ): void {
-		$xpath = new \DOMXPath( $page );
-		self::assertSame( 1, $this->diagnostics_nodes( $xpath, '//*[@id="ran-booster-troubleshooting-diagnostics-region"]' )->length );
-		self::assertSame( 1, $this->diagnostics_nodes( $xpath, '//h3[normalize-space(.)="Run diagnostics"]' )->length );
-		self::assertSame( 1, $this->diagnostics_nodes( $xpath, '//form[@hx-target="#ran-booster-troubleshooting-diagnostics-region"]' )->length );
-		self::assertSame( 0, $this->diagnostics_nodes( $xpath, '//*[@id="ran-booster-installation-details" or @id="ran-booster-troubleshooting-report"]' )->length );
-		self::assertSame( null === $submission ? 0 : 1, $this->diagnostics_nodes( $xpath, '//*[@id="ran-booster-troubleshooting-results"]' )->length );
-		self::assertSame( null === $submission ? 1 : 2, $this->diagnostics_nodes( $xpath, '//*[@id="ran-booster-troubleshooting-diagnostics-region"]//*[@data-ran-booster-card="troubleshooting"]' )->length );
-		self::assertSame( null === $submission ? 0 : 1, $this->diagnostics_nodes( $xpath, '//*[@id="ran-booster-troubleshooting-diagnostics-region"]//div[contains(@class, "ran-booster-troubleshooting__results-card")]//*[@id="ran-booster-troubleshooting-results"]' )->length );
-		if ( null !== $submission ) {
-			$results = $this->diagnostics_nodes( $xpath, '//*[@id="ran-booster-troubleshooting-results"]' )->item( 0 );
-			self::assertInstanceOf( \DOMElement::class, $results );
-			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
-			self::assertStringContainsString( 'local.submission_' . $submission, $results->textContent );
-			if ( $submission > 1 ) {
-				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns this property name.
-				self::assertStringNotContainsString( 'local.submission_' . ( $submission - 1 ), $page->textContent );
-			}
-		}
-	}
-
-	public function test_installation_health_check_is_capability_gated_cached_and_isolated(): void {
-		$provisioner = $this->createMock( \RAN\Secrets\SecretsStorageProvisioner::class );
-		$provisioner->expects( self::once() )->method( 'status' )->willReturn( \RAN\Secrets\SecretsStorageProvisioningResult::storage_healthy( '/private/secrets.json', 'manual' ) );
+	public function test_installation_health_check_caches_handles_failures_and_skips_unqualified_requests(): void {
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		$provisioner->expects( self::once() )->method( 'status' )->willReturn( SecretsStorageProvisioningResult::storage_healthy( '/private/secrets.json', 'manual' ) );
 		$dashboard                 = $this->dashboard( $this->throwing_secrets(), secrets_storage: $provisioner );
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		$_GET                      = array(
@@ -185,15 +148,26 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 			'panel' => 'installation',
 		);
 		self::assertSame( 'unknown', $dashboard->storage_installation_projection()['state'] );
-		$initial_state = $dashboard->get_index()['data']['troubleshooting']['storage']['state'];
-		$cached_state  = $dashboard->get_index()['data']['troubleshooting']['storage']['state'];
-		self::assertSame( array( 'healthy', 'healthy' ), array( $initial_state, $cached_state ) );
-	}
+		self::assertSame(
+			array( 'healthy', 'healthy' ),
+			array( $dashboard->get_index()['data']['troubleshooting']['storage']['state'], $dashboard->get_index()['data']['troubleshooting']['storage']['state'] )
+		);
 
-	public function test_installation_health_check_skips_other_requests_and_both_missing_capabilities(): void {
-		foreach ( array( array( 'POST', 'installation', true, true ), array( 'GET', 'support-report', true, true ), array( 'GET', 'diagnostics', true, true ), array( 'GET', 'installation', false, true ), array( 'GET', 'installation', true, false ) ) as list( $method, $panel, $manage, $activate ) ) {
-			$provisioner = $this->createMock( \RAN\Secrets\SecretsStorageProvisioner::class );
-			$provisioner->expects( self::never() )->method( 'status' );
+		$failing = $this->createMock( SecretsStorageProvisioner::class );
+		$failing->expects( self::once() )->method( 'status' )->willThrowException( new RuntimeException( 'private failure' ) );
+		$failed_data = $this->dashboard( $this->throwing_secrets(), secrets_storage: $failing )->get_index()['data'];
+		self::assertSame( 'unavailable', $failed_data['troubleshooting']['storage']['state'] );
+		self::assertStringNotContainsString( 'private failure', $failed_data['troubleshooting']['storage']['message'] );
+
+		foreach ( array(
+			array( 'POST', 'installation', true, true ),
+			array( 'GET', 'support-report', true, true ),
+			array( 'GET', 'diagnostics', true, true ),
+			array( 'GET', 'installation', false, true ),
+			array( 'GET', 'installation', true, false ),
+		) as list( $method, $panel, $manage, $activate ) ) {
+			$skipped = $this->createMock( SecretsStorageProvisioner::class );
+			$skipped->expects( self::never() )->method( 'status' );
 			$GLOBALS['ran_booster_test_capabilities'] = array(
 				'manage_options'   => $manage,
 				'activate_plugins' => $activate,
@@ -203,55 +177,53 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 				'tab'   => 'troubleshooting',
 				'panel' => $panel,
 			);
-			$this->dashboard( $this->throwing_secrets(), secrets_storage: $provisioner )->get_index();
+			$this->dashboard( $this->throwing_secrets(), secrets_storage: $skipped )->get_index();
 		}
 	}
 
-	public function test_installation_health_check_does_not_write_to_capture(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-storage-check-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
-		try {
-			$capture->start();
-			\RAN\Logging\BoosterLogger::configure_capture( $capture );
-			$provisioner = $this->createMock( \RAN\Secrets\SecretsStorageProvisioner::class );
-			$provisioner->expects( self::once() )->method( 'status' )->willReturn( \RAN\Secrets\SecretsStorageProvisioningResult::unsupported( 'test_unavailable', 'Unavailable.' ) );
-			$_SERVER['REQUEST_METHOD'] = 'GET';
-			$_GET                      = array(
-				'tab'   => 'troubleshooting',
-				'panel' => 'installation',
-			);
-			$this->dashboard( $this->throwing_secrets(), secrets_storage: $provisioner )->get_index();
-			self::assertSame( array(), $capture->snapshot()['entries'] );
-		} finally {
-			\RAN\Logging\BoosterLogger::configure_capture( null );
-			$capture->delete();
-			foreach ( array( $directory . '/ran-booster-debug.php.lock', $directory . '/ran-booster-debug.php' ) as $path ) {
-				if ( is_file( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable capture fixture cleanup.
-					unlink( $path );
+	public function test_debug_capture_isolates_installation_check_and_exposes_only_bounded_logging_payload(): void {
+		$this->with_temp_debug_capture(
+			function ( string $directory, TemporaryDebugCapture $capture ): void {
+				// Installation health check must not write to the active debug capture.
+				BoosterLogger::configure_capture( $capture );
+				try {
+					$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+					$provisioner->expects( self::once() )->method( 'status' )->willReturn( SecretsStorageProvisioningResult::unsupported( 'test_unavailable', 'Unavailable.' ) );
+					$_SERVER['REQUEST_METHOD'] = 'GET';
+					$_GET                      = array(
+						'tab'   => 'troubleshooting',
+						'panel' => 'installation',
+					);
+					$this->dashboard( $this->throwing_secrets(), secrets_storage: $provisioner )->get_index();
+					self::assertSame( array(), $capture->snapshot()['entries'] );
+				} finally {
+					BoosterLogger::configure_capture( null );
 				}
+
+				// Logging panel exposes only its bounded capture payload and redacts configured_path without activate_plugins.
+				self::assertTrue( $capture->append( '[ran-booster] safe dashboard event' ) );
+				$_GET = array(
+					'tab'   => 'troubleshooting',
+					'panel' => 'logging',
+				);
+				$data = $this->dashboard( $this->throwing_secrets(), debug_capture: $capture )->get_index()['data'];
+				self::assertSame( 'logging', $data['troubleshooting_panel'] );
+				self::assertSame( array(), $data['troubleshooting'] );
+				self::assertSame( 'active', $data['debug_capture']['state'] );
+				self::assertSame( 'ran-booster-debug.php', $data['debug_capture']['filename'] );
+				self::assertSame( $directory . '/ran-booster-debug.php', $data['debug_capture']['configured_path'] );
+				self::assertStringContainsString( '[ran-booster] safe dashboard event', $data['debug_capture']['content'] );
+				self::assertArrayNotHasKey( 'deployment_activity', $data );
+
+				$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = false;
+				$limited = $this->dashboard( $this->throwing_secrets(), debug_capture: $capture )->get_index()['data'];
+				self::assertNull( $limited['debug_capture']['configured_path'] );
+				unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable capture fixture cleanup.
-			rmdir( $directory );
-		}
-	}
-
-	public function test_installation_health_check_failure_does_not_hide_installation(): void {
-		$provisioner = $this->createMock( \RAN\Secrets\SecretsStorageProvisioner::class );
-		$provisioner->expects( self::once() )->method( 'status' )->willThrowException( new RuntimeException( 'private failure' ) );
-		$_SERVER['REQUEST_METHOD'] = 'GET';
-		$_GET                      = array(
-			'tab'   => 'troubleshooting',
-			'panel' => 'installation',
 		);
-		$data                      = $this->dashboard( $this->throwing_secrets(), secrets_storage: $provisioner )->get_index()['data'];
-		self::assertSame( 'unavailable', $data['troubleshooting']['storage']['state'] );
-		self::assertStringNotContainsString( 'private failure', $data['troubleshooting']['storage']['message'] );
 	}
 
-	public function test_fixed_troubleshooting_routes_and_their_default(): void {
+	public function test_fixed_troubleshooting_routes_and_activity_payload_isolation(): void {
 		$dashboard = $this->dashboard( $this->throwing_secrets() );
 		foreach ( array(
 			array( null, 'installation' ),
@@ -261,164 +233,92 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 			array( 'logging', 'logging' ),
 			array( 'support-report', 'support-report' ),
 		) as list( $panel, $expected ) ) {
-			$_GET = array( 'tab' => 'troubleshooting' );
-			if ( null !== $panel ) {
-				$_GET['panel'] = $panel;
-			}
-			self::assertSame( $expected, $dashboard->get_index()['data']['troubleshooting_panel'] );
-		}
-	}
-
-	public function test_deployment_activity_uses_its_own_read_payload_without_diagnostics_results(): void {
-		$_GET = array(
-			'tab'   => 'troubleshooting',
-			'panel' => 'activity',
-		);
-
-		$data = $this->dashboard( $this->throwing_secrets() )->get_index()['data'];
-
-		self::assertSame( 'activity', $data['troubleshooting_panel'] );
-		self::assertSame( array(), $data['troubleshooting'] );
-		self::assertTrue( $data['deployment_activity']['unavailable'] );
-		self::assertSame( 'list', $data['deployment_activity']['mode'] );
-	}
-
-	public function test_debug_capture_uses_only_its_bounded_file_payload(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-dashboard-capture-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable focused fixture setup.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
-
-		try {
-			$capture->start();
-			self::assertTrue( $capture->append( '[ran-booster] safe dashboard event' ) );
-			$_GET = array(
+			$_GET = null === $panel ? array( 'tab' => 'troubleshooting' ) : array(
 				'tab'   => 'troubleshooting',
-				'panel' => 'logging',
+				'panel' => $panel,
 			);
-
-			$data = $this->dashboard( $this->throwing_secrets(), null, null, null, null, null, $capture )->get_index()['data'];
-
-			self::assertSame( 'logging', $data['troubleshooting_panel'] );
-			self::assertSame( array(), $data['troubleshooting'] );
-			self::assertSame( 'active', $data['debug_capture']['state'] );
-			self::assertSame( 'ran-booster-debug.php', $data['debug_capture']['filename'] );
-			self::assertSame( $directory . '/ran-booster-debug.php', $data['debug_capture']['configured_path'] );
-			$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = false;
-			$limited = $this->dashboard( $this->throwing_secrets(), null, null, null, null, null, $capture )->get_index()['data'];
-			self::assertNull( $limited['debug_capture']['configured_path'] );
-			unset( $GLOBALS['ran_booster_test_capabilities']['activate_plugins'] );
-			self::assertStringContainsString( '[ran-booster] safe dashboard event', $data['debug_capture']['content'] );
-			self::assertArrayNotHasKey( 'deployment_activity', $data );
-		} finally {
-			$capture->delete();
-			foreach ( array( $directory . '/ran-booster-debug.php.lock', $directory . '/ran-booster-debug.php' ) as $path ) {
-				if ( is_file( $path ) || is_link( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable focused fixture cleanup.
-					unlink( $path );
-				}
+			$data = $dashboard->get_index()['data'];
+			self::assertSame( $expected, $data['troubleshooting_panel'] );
+			if ( 'activity' === $expected ) {
+				self::assertSame( array(), $data['troubleshooting'] );
+				self::assertTrue( $data['deployment_activity']['unavailable'] );
+				self::assertSame( 'list', $data['deployment_activity']['mode'] );
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable focused fixture cleanup.
-			rmdir( $directory );
 		}
 	}
 
-	public function test_package_overview_reads_branch_activity_only(): void {
+	public function test_package_overview_reads_branch_activity_only_and_release_check_fallback_respects_policy_and_revisions(): void {
 		$database       = new DashboardActivityWpdb();
 		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'succeeded' ) );
-		$attempts       = $this->deployment_attempts( $database );
 		$branch         = $this->managed_package( 'plugin/branch.php', 'Branch Plugin', 'branch-repository' );
-		$release        = $this->managed_package(
-			'plugin/release.php',
-			'Release Plugin',
-			'release-repository',
-			\RAN\PackageSource::RELEASE_ASSET
-		);
+		$release        = $this->managed_package( 'plugin/release.php', 'Release Plugin', 'release-repository', PackageSource::RELEASE_ASSET );
+		$overview       = ( new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ) ) )->package_activity( array( $branch, $release ), 'plugin' );
+		self::assertFalse( $overview['unavailable'] );
+		self::assertArrayHasKey( 'plugin/branch.php', $overview['items'] );
+		self::assertArrayNotHasKey( 'plugin/release.php', $overview['items'] );
 
-		$activity = ( new DeploymentAdminPresenter( attempts: $attempts ) )->package_activity( array( $branch, $release ), 'plugin' );
-
-		self::assertFalse( $activity['unavailable'] );
-		self::assertArrayHasKey( 'plugin/branch.php', $activity['items'] );
-		self::assertArrayNotHasKey( 'plugin/release.php', $activity['items'] );
-	}
-
-	/**
-	 * @param list<mixed> $reads Scripted activity reads in the order the presenter issues them.
-	 * @return array{0: array<string, mixed>, 1: list<string>}
-	 */
-	private function release_check_activity( array $reads, \RAN\Deployment\DeploymentPolicy $policy = \RAN\Deployment\DeploymentPolicy::DISABLED ): array {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityConnection.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
-		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
-		$connection               = new \RAN\Tests\Activity\ActivityConnection();
-		$connection->read_results = $reads;
-		$package                  = $this->managed_package( 'example/example.php', 'Example Plugin', 'repository-1', \RAN\PackageSource::RELEASE_ASSET, policy: $policy );
-		$presenter                = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( new DashboardActivityWpdb() ), activity_store: new \RAN\Activity\ActivityStore( $connection ) );
-		$activity                 = $presenter->package_activity( array( $package ), 'plugin' );
-
-		return array( $activity['items']['example/example.php']['check'] ?? array(), $connection->queries );
-	}
-
-	public function test_a_release_check_from_an_earlier_settings_revision_is_kept_beside_an_empty_exact_summary(): void {
-		$earlier = (object) array(
+		// 1. Earlier settings revision kept beside empty exact summary for disabled release packages.
+		$earlier                     = (object) array(
 			'id'      => '7',
 			'status'  => 'succeeded',
 			'sort_at' => '2026-07-20 10:00:00',
 		);
-		// Exact summary: latest and observation are empty; the cross-revision reads then find the earlier row.
-		[ $check, $queries ] = $this->release_check_activity( array( array(), array(), array( $earlier ), array( $earlier ) ) );
+		[ $fallback, $fallback_sql ] = $this->release_check_activity( array( array(), array(), array( $earlier ), array( $earlier ) ) );
+		self::assertTrue( $fallback['available'] );
+		self::assertNull( $fallback['latest'] );
+		self::assertSame( '2026-07-20 10:00:00', $fallback['earlier']['sort_at'] ?? null );
+		self::assertSame( '2026-07-20 10:00:00', $fallback['earlier_observation']['sort_at'] ?? null );
+		self::assertCount( 4, $fallback_sql );
+		self::assertStringContainsString( 'context_key', $fallback_sql[0] );
+		self::assertStringContainsString( "effect <> 'none'", $fallback_sql[2] );
+		self::assertStringNotContainsString( 'context', $fallback_sql[2] );
+		self::assertStringNotContainsString( 'context', $fallback_sql[3] );
 
-		self::assertTrue( $check['available'] );
-		self::assertNull( $check['latest'], 'The exact-context summary stays empty after the settings change.' );
-		self::assertSame( '2026-07-20 10:00:00', $check['earlier']['sort_at'] ?? null );
-		self::assertSame( '2026-07-20 10:00:00', $check['earlier_observation']['sort_at'] ?? null );
-		self::assertCount( 4, $queries );
-		self::assertStringContainsString( 'context_key', $queries[0] );
-		self::assertStringContainsString( "effect <> 'none'", $queries[2] );
-		self::assertStringNotContainsString( 'context', $queries[2], 'The cross-revision read ignores the settings context.' );
-		self::assertStringNotContainsString( 'context', $queries[3], 'Only the passive fallback ignores the settings context.' );
-	}
+		// 2. Enabled release package never reads across settings revisions.
+		[ $manual, $manual_sql ] = $this->release_check_activity( array( array(), array(), array() ), DeploymentPolicy::MANUAL );
+		self::assertArrayNotHasKey( 'earlier_observation', $manual );
+		self::assertCount( 3, $manual_sql );
+		self::assertStringNotContainsString( 'context', $manual_sql[2] );
+		self::assertStringNotContainsString( "effect <> 'none'", $manual_sql[2] );
 
-	public function test_an_enabled_release_package_never_reads_across_settings_revisions(): void {
-		[ $check, $queries ] = $this->release_check_activity( array( array(), array(), array() ), \RAN\Deployment\DeploymentPolicy::MANUAL );
+		// 3. Unchanged release-check context is current and never reads the fallback.
+		$current               = (object) array(
+			'id'      => '8',
+			'status'  => 'succeeded',
+			'sort_at' => '2026-07-21 10:00:00',
+		);
+		[ $exact, $exact_sql ] = $this->release_check_activity( array( array( $current ), array( $current ) ) );
+		self::assertTrue( $exact['available'] );
+		self::assertSame( '2026-07-21 10:00:00', $exact['latest']['sort_at'] ?? null );
+		self::assertArrayNotHasKey( 'earlier', $exact );
+		self::assertArrayNotHasKey( 'earlier_observation', $exact );
+		self::assertCount( 2, $exact_sql );
 
-		self::assertArrayNotHasKey( 'earlier_observation', $check );
-		self::assertCount( 3, $queries );
-		self::assertStringNotContainsString( 'context', $queries[2], 'The third read is the ordinary fallback, not an established cross-revision read.' );
-		self::assertStringNotContainsString( "effect <> 'none'", $queries[2] );
+		// 4. Failed fallback read reports unavailable rather than empty history.
+		[ $failed ] = $this->release_check_activity( array( array(), array(), array(), false ) );
+		self::assertFalse( $failed['available'] );
+		self::assertArrayNotHasKey( 'earlier', $failed );
 	}
 
 	public function test_a_real_settings_revision_bump_keeps_the_established_release_observation(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityConnection.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ]     = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
-		$GLOBALS['ran_booster_storage_test_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
-		$package = \RAN\Plugin::from_wp_array(
+		$this->enable_activity_store();
+		$package = Plugin::from_wp_array(
 			'example/example.php',
-			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
+			array_fill_keys( array( 'PluginURI', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'AuthorName' ), '' ) + array(
+				'Name'    => 'Example',
+				'Version' => '1.0.0',
+				'Network' => false,
+				'Title'   => 'Example',
 			)
 		);
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-1', 'main' ) );
 		$package->set_adoption_token( 'gh:repository-1:11111111-1111-4111-8111-111111111111' );
-		$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 1 );
-		$package->set_deployment_policy( \RAN\Deployment\DeploymentPolicy::DISABLED );
-		$evidence = new \RAN\Deployment\RepositoryBranchCheckEvidenceStore();
+		$package->set_source( PackageSource::RELEASE_ASSET, 1 );
+		$package->set_deployment_policy( DeploymentPolicy::DISABLED );
+		$evidence = new RepositoryBranchCheckEvidenceStore();
 		$before   = $evidence->activity_context( 'plugin', $package, 'release.check' )['context'];
 
-		// Saving settings advances the source revision, which is part of the Activity context.
-		$package->set_source( \RAN\PackageSource::RELEASE_ASSET, 2 );
+		$package->set_source( PackageSource::RELEASE_ASSET, 2 );
 		$after = $evidence->activity_context( 'plugin', $package, 'release.check' )['context'];
 		self::assertNotSame( $before, $after );
 
@@ -428,9 +328,9 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 			'sort_at' => '2026-07-20 10:00:00',
 			'facts'   => '{"relationship":"newer","candidate_version":"1.2.0"}',
 		);
-		$connection               = new \RAN\Tests\Activity\ActivityConnection();
+		$connection               = new ActivityConnection();
 		$connection->read_results = array( array(), array(), array( $observed ), array( $observed ) );
-		$presenter                = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( new DashboardActivityWpdb() ), activity_store: new \RAN\Activity\ActivityStore( $connection ) );
+		$presenter                = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( new DashboardActivityWpdb() ), activity_store: new ActivityStore( $connection ) );
 		$check                    = $presenter->package_activity( array( $package ), 'plugin' )['items']['example/example.php']['check'] ?? array();
 
 		self::assertContains( $after, $connection->prepared[0]['args'], 'The exact summary reads the new revision context.' );
@@ -440,167 +340,89 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 				'version' => '1.2.0',
 				'at'      => '2026-07-20 10:00:00',
 			),
-			\RAN\Admin\PastReleaseObservation::from_record( (array) ( $check['earlier_observation'] ?? null ) )
+			PastReleaseObservation::from_record( (array) ( $check['earlier_observation'] ?? null ) )
 		);
 	}
 
-	public function test_an_unchanged_release_check_context_is_current_and_never_reads_the_fallback(): void {
-		$current             = (object) array(
-			'id'      => '8',
-			'status'  => 'succeeded',
-			'sort_at' => '2026-07-21 10:00:00',
-		);
-		[ $check, $queries ] = $this->release_check_activity( array( array( $current ), array( $current ) ) );
-
-		self::assertTrue( $check['available'] );
-		self::assertSame( '2026-07-21 10:00:00', $check['latest']['sort_at'] ?? null );
-		self::assertArrayNotHasKey( 'earlier', $check );
-		self::assertArrayNotHasKey( 'earlier_observation', $check );
-		self::assertCount( 2, $queries );
-	}
-
-	public function test_a_failed_fallback_read_is_unavailable_not_an_empty_history(): void {
-		[ $check ] = $this->release_check_activity( array( array(), array(), array(), false ) );
-
-		self::assertFalse( $check['available'] );
-		self::assertArrayNotHasKey( 'earlier', $check );
-	}
-
-	public function test_short_deployment_history_does_not_offer_an_older_page(): void {
+	public function test_deployment_activity_package_urls_link_exact_matches_and_fail_closed_when_ambiguous_or_unavailable(): void {
 		$database       = new DashboardActivityWpdb();
-		$database->rows = array_map( static fn ( int $id ): array => DashboardActivityWpdb::attempt( $id, 'succeeded' ), range( 1, 9 ) );
+		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'failed' ) );
 		$_GET           = array(
 			'tab'   => 'troubleshooting',
 			'panel' => 'activity',
 		);
 
-		$data = $this->dashboard(
+		$exact = $this->dashboard(
 			$this->throwing_secrets(),
-			null,
-			null,
-			$this->deployment_attempts( $database )
+			deployment_attempts: $this->deployment_attempts( $database ),
+			plugins: $this->plugin_repo_stub( array( 'plugin/example.php' => $this->managed_package( 'plugin/example.php', 'Example Plugin', 'repository-1' ) ) ),
+			themes: $this->theme_repo_stub( array( 'example-theme' => $this->managed_package( 'example-theme', 'Example Theme', 'repository-2' ) ) )
 		)->get_index()['data']['deployment_activity'];
 
-		self::assertSame( array(), $data['items'] );
-		self::assertNull( $data['next_cursor'] );
-		self::assertFalse( $data['has_cursor'] );
-	}
+		$plugin_url = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=plugin%2Fexample.php';
+		$theme_url  = 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme';
+		self::assertSame( $plugin_url, $this->canonical_query_url( $exact['package_settings_urls']['plugin']['example'] ) );
+		self::assertSame( $plugin_url, $this->canonical_query_url( $exact['package_settings_urls']['plugin']['plugin/example.php'] ) );
+		self::assertSame( $theme_url, $exact['package_settings_urls']['theme']['example'] );
+		self::assertSame( $theme_url, $exact['package_settings_urls']['theme']['example-theme'] );
+		self::assertSame( 'Example Plugin', $exact['package_display_names']['plugin']['plugin/example.php'] );
+		self::assertSame( 'Example Plugin', $exact['package_display_names']['plugin']['example'] );
+		self::assertSame( 'Example Theme', $exact['package_display_names']['theme']['example-theme'] );
 
-	public function test_deployment_activity_provides_exact_managed_package_settings_urls(): void {
-		$database       = new DashboardActivityWpdb();
-		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'failed' ) );
-		$plugins        = $this->createStub( PluginRepository::class );
-		$themes         = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn(
-			array(
-				'plugin/example.php' => $this->managed_package( 'plugin/example.php', 'Example Plugin', 'repository-1' ),
-			)
-		);
-		$themes->method( 'all_deployment_themes' )->willReturn(
-			array(
-				'example-theme' => $this->managed_package( 'example-theme', 'Example Theme', 'repository-2' ),
-			)
-		);
-		$_GET = array(
-			'tab'   => 'troubleshooting',
-			'panel' => 'activity',
-		);
-
-		$data = $this->dashboard(
+		$failing_themes = $this->createStub( ThemeRepository::class );
+		$failing_themes->method( 'all_deployment_themes' )->willThrowException( PackageStorageFailure::invalid_provider_identity() );
+		$ambiguous = $this->dashboard(
 			$this->throwing_secrets(),
-			null,
-			null,
-			$this->deployment_attempts( $database ),
-			$plugins,
-			$themes
+			deployment_attempts: $this->deployment_attempts( $database ),
+			plugins: $this->plugin_repo_stub(
+				array(
+					'plugin/example.php'       => $this->managed_package( 'plugin/example.php', 'Example Plugin', 'repository-1' ),
+					'other-example/plugin.php' => $this->managed_package( 'other-example/plugin.php', 'Other Example Plugin', 'repository-2' ),
+				)
+			),
+			themes: $failing_themes
 		)->get_index()['data']['deployment_activity'];
 
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=plugin%2Fexample.php',
-			$this->canonical_query_url( $data['package_settings_urls']['plugin']['example'] )
-		);
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme',
-			$data['package_settings_urls']['theme']['example']
-		);
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=plugin%2Fexample.php',
-			$this->canonical_query_url( $data['package_settings_urls']['plugin']['plugin/example.php'] )
-		);
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme',
-			$data['package_settings_urls']['theme']['example-theme']
-		);
-		self::assertSame( 'Example Plugin', $data['package_display_names']['plugin']['plugin/example.php'] );
-		self::assertSame( 'Example Plugin', $data['package_display_names']['plugin']['example'] );
-		self::assertSame( 'Example Theme', $data['package_display_names']['theme']['example-theme'] );
+		self::assertFalse( $ambiguous['unavailable'] );
+		self::assertSame( array(), $ambiguous['items'] );
+		self::assertArrayNotHasKey( 'example', $ambiguous['package_settings_urls']['plugin'] );
+		self::assertSame( array(), $ambiguous['package_settings_urls']['theme'] );
 	}
 
 	public function test_activity_release_check_subjects_link_managed_packages_and_fall_back_for_unmanaged_packages(): void {
-		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
-		$GLOBALS['ran_booster_activity_options'][ \RAN\Activity\ActivityStore::VERSION_OPTION ] = \RAN\Activity\ActivityStore::SCHEMA_VERSION;
+		$this->enable_activity_store();
 		$database                = new DashboardActivityWpdb();
-		$database->activity_rows = array(
-			array(
-				'id'               => 10,
-				'sort_at'          => '2026-10-12 18:00:00',
-				'provider'         => 'gh',
-				'subject_type'     => 'plugin',
-				'subject_identity' => 'ran-booster-github-example/ran-booster-github-example.php',
-				'status'           => 'succeeded',
-				'operation'        => 'release.check',
-				'provenance'       => 'core',
-				'correlation'      => str_repeat( 'a', 32 ),
-			),
-			array(
-				'id'               => 9,
-				'sort_at'          => '2026-10-12 17:59:00',
-				'provider'         => 'gh',
-				'subject_type'     => 'theme',
-				'subject_identity' => 'example-theme',
-				'status'           => 'succeeded',
-				'operation'        => 'release.check',
-				'provenance'       => 'core',
-				'correlation'      => str_repeat( 'b', 32 ),
-			),
-			array(
-				'id'               => 8,
-				'sort_at'          => '2026-10-12 17:58:00',
-				'provider'         => 'gh',
-				'subject_type'     => 'plugin',
-				'subject_identity' => 'removed-plugin/removed-plugin.php',
-				'status'           => 'succeeded',
-				'operation'        => 'release.check',
-				'provenance'       => 'core',
-				'correlation'      => str_repeat( 'c', 32 ),
-			),
-			array(
-				'id'               => 7,
-				'sort_at'          => '2026-10-12 17:57:00',
-				'provider'         => 'gh',
-				'subject_type'     => 'plugin',
-				'subject_identity' => 'ran-booster/ran-booster.php',
-				'status'           => 'succeeded',
-				'operation'        => 'release.check',
-				'provenance'       => 'core',
-				'correlation'      => str_repeat( 'd', 32 ),
-			),
+		$specs                   = array(
+			array( 10, '18:00:00', 'plugin', 'ran-booster-github-example/ran-booster-github-example.php', 'a' ),
+			array( 9, '17:59:00', 'theme', 'example-theme', 'b' ),
+			array( 8, '17:58:00', 'plugin', 'removed-plugin/removed-plugin.php', 'c' ),
+			array( 7, '17:57:00', 'plugin', 'ran-booster/ran-booster.php', 'd' ),
 		);
-		$plugins                 = $this->createStub( PluginRepository::class );
-		$themes                  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn(
+		$database->activity_rows = array_map(
+			static fn ( array $row ): array => array(
+				'id'               => $row[0],
+				'sort_at'          => '2026-10-12 ' . $row[1],
+				'provider'         => 'gh',
+				'subject_type'     => $row[2],
+				'subject_identity' => $row[3],
+				'status'           => 'succeeded',
+				'operation'        => 'release.check',
+				'provenance'       => 'core',
+				'correlation'      => str_repeat( $row[4], 32 ),
+			),
+			$specs
+		);
+		$plugins                 = $this->plugin_repo_stub(
 			array(
 				'ran-booster-github-example/ran-booster-github-example.php' => $this->managed_package( 'ran-booster-github-example/ran-booster-github-example.php', 'RAN Booster GitHub Example', 'repository-1' ),
 			)
 		);
-		$themes->method( 'all_deployment_themes' )->willReturn(
-			array(
-				'example-theme' => $this->managed_package( 'example-theme', 'Example Theme', 'repository-2' ),
-			)
+		$themes                  = $this->theme_repo_stub(
+			array( 'example-theme' => $this->managed_package( 'example-theme', 'Example Theme', 'repository-2' ) )
 		);
-		$_GET = array();
+		$_GET                    = array();
 
-		$presenter            = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), plugins: $plugins, themes: $themes, activity_store: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' ) );
+		$presenter            = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), plugins: $plugins, themes: $themes, activity_store: new ActivityStore( $database, 'wp_ran_booster_activity' ) );
 		$deployment_activity  = $presenter->activity( array( 'gh' => 'GitHub' ) );
 		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
 		ob_start();
@@ -618,129 +440,181 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		self::assertStringContainsString( 'page=ran-booster-themes&amp;package=example-theme', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: removed-plugin/removed-plugin\.php\s*</td>#', $html );
 		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: ran-booster/ran-booster\.php\s*</td>#', $html );
-		self::assertStringNotContainsString( 'package=removed-plugin/', $html );
-		self::assertStringNotContainsString( 'package=removed-plugin%2F', $html );
-		self::assertStringNotContainsString( 'package=ran-booster/', $html );
-		self::assertStringNotContainsString( 'package=ran-booster%2F', $html );
+		foreach ( array( 'package=removed-plugin/', 'package=removed-plugin%2F', 'package=ran-booster/', 'package=ran-booster%2F' ) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $html );
+		}
 	}
 
-	public function test_deployment_activity_links_fail_closed_for_ambiguous_or_unavailable_inventory(): void {
+	/**
+	 * @param array<string, mixed> $query
+	 */
+	#[DataProvider( 'deployment_history_query_cases' )]
+	public function test_deployment_history_pagination_cursors_and_malformed_identities(
+		int $row_count,
+		array $query,
+		string $expected_mode,
+		?bool $expected_has_cursor,
+		?bool $expected_unavailable
+	): void {
 		$database       = new DashboardActivityWpdb();
-		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'failed' ) );
-		$plugins        = $this->createStub( PluginRepository::class );
-		$themes         = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn(
+		$database->rows = 0 === $row_count ? array() : array_map( static fn ( int $id ): array => DashboardActivityWpdb::attempt( $id, 'succeeded' ), range( 1, $row_count ) );
+		$_GET           = array(
+			'tab'   => 'troubleshooting',
+			'panel' => 'activity',
+		) + $query;
+
+		$attempts = $row_count >= 0 ? $this->deployment_attempts( $database ) : null;
+		$data     = $this->dashboard( $this->throwing_secrets(), deployment_attempts: $attempts )->get_index()['data']['deployment_activity'];
+
+		self::assertSame( $expected_mode, $data['mode'] );
+		self::assertSame( array(), $data['items'] );
+		if ( 'list' === $expected_mode ) {
+			self::assertNull( $data['next_cursor'] );
+		}
+		if ( null !== $expected_has_cursor ) {
+			self::assertSame( $expected_has_cursor, $data['has_cursor'] );
+		}
+		if ( null !== $expected_unavailable ) {
+			self::assertSame( $expected_unavailable, $data['unavailable'] );
+		}
+	}
+
+	/** @return iterable<string, array{int, array<string, mixed>, string, ?bool, ?bool}> */
+	public static function deployment_history_query_cases(): iterable {
+		yield 'short history has no older page' => array( 9, array(), 'list', false, false );
+		yield 'lookahead first page' => array( 26, array(), 'list', false, false );
+		yield 'lookahead null cursor' => array( 26, array( 'before' => null ), 'list', true, true );
+		yield 'exhausted cursor remains older page' => array( 1, array( 'before' => 'v1|' . hash( 'sha256', '' ) . '|2026-07-19 00:00:00|deployment|1' ), 'list', true, false );
+		yield 'malformed cursor fails closed' => array( 0, array( 'before' => '01' ), 'list', true, true );
+		yield 'malformed activity identity stays detail unavailable' => array(
+			-1,
 			array(
-				'plugin/example.php'       => $this->managed_package( 'plugin/example.php', 'Example Plugin', 'repository-1' ),
-				'other-example/plugin.php' => $this->managed_package( 'other-example/plugin.php', 'Other Example Plugin', 'repository-2' ),
-			)
-		);
-		$themes->method( 'all_deployment_themes' )->willThrowException( PackageStorageFailure::invalid_provider_identity() );
-		$_GET = array(
-			'tab'   => 'troubleshooting',
-			'panel' => 'activity',
-		);
-
-		$data = $this->dashboard(
-			$this->throwing_secrets(),
+				'attempt'   => '01',
+				'reference' => str_repeat( 'a', 32 ),
+			),
+			'detail',
 			null,
+			true,
+		);
+		yield 'array activity identity stays detail unavailable' => array(
+			-1,
+			array(
+				'attempt'   => array( '1' ),
+				'reference' => array( str_repeat( 'a', 32 ) ),
+			),
+			'detail',
 			null,
-			$this->deployment_attempts( $database ),
-			$plugins,
-			$themes
-		)->get_index()['data']['deployment_activity'];
-
-		self::assertFalse( $data['unavailable'] );
-		self::assertSame( array(), $data['items'] );
-		self::assertArrayNotHasKey( 'example', $data['package_settings_urls']['plugin'] );
-		self::assertSame( array(), $data['package_settings_urls']['theme'] );
+			true,
+		);
 	}
 
-	public function test_deployment_history_uses_lookahead_without_overlapping_pages(): void {
-		$database       = new DashboardActivityWpdb();
-		$database->rows = array_map( static fn ( int $id ): array => DashboardActivityWpdb::attempt( $id, 'succeeded' ), range( 1, 26 ) );
-		$attempts       = $this->deployment_attempts( $database );
-		$_GET           = array(
-			'tab'   => 'troubleshooting',
-			'panel' => 'activity',
-		);
-
-		$first_page = $this->dashboard( $this->throwing_secrets(), null, null, $attempts )->get_index()['data']['deployment_activity'];
-
-		self::assertSame( array(), $first_page['items'] );
-		self::assertNull( $first_page['next_cursor'] );
-
-		$_GET['before'] = $first_page['next_cursor'];
-		$last_page      = $this->dashboard( $this->throwing_secrets(), null, null, $attempts )->get_index()['data']['deployment_activity'];
-
-		self::assertSame( array(), $last_page['items'] );
-		self::assertNull( $last_page['next_cursor'] );
-		self::assertTrue( $last_page['has_cursor'] );
+	/** @param array<string, mixed> $data */
+	private function render_diagnostics_page( array $data ): string {
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the actual Dashboard payload to its production view.
+		extract( $data );
+		ob_start();
+		try {
+			require dirname( __DIR__, 3 ) . '/views/troubleshooting.php';
+			return (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
 	}
 
-	public function test_exhausted_deployment_history_cursor_remains_an_older_page(): void {
-		$database       = new DashboardActivityWpdb();
-		$database->rows = array( DashboardActivityWpdb::attempt( 1, 'succeeded' ) );
-		$_GET           = array(
-			'tab'    => 'troubleshooting',
-			'panel'  => 'activity',
-			'before' => 'v1|' . hash( 'sha256', '' ) . '|2026-07-19 00:00:00|deployment|1',
-		);
-
-		$data = $this->dashboard(
-			$this->throwing_secrets(),
-			null,
-			null,
-			$this->deployment_attempts( $database )
-		)->get_index()['data']['deployment_activity'];
-
-		self::assertSame( array(), $data['items'] );
-		self::assertTrue( $data['has_cursor'] );
-		self::assertFalse( $data['unavailable'] );
+	private function diagnostics_document( string $html ): DOMDocument {
+		$document = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		try {
+			self::assertTrue( $document->loadHTML( '<!doctype html><html><body>' . $html . '</body></html>' ) );
+		} finally {
+			libxml_clear_errors();
+			libxml_use_internal_errors( $previous );
+		}
+		return $document;
 	}
 
-	public function test_malformed_deployment_history_cursor_fails_closed(): void {
-		$_GET = array(
-			'tab'    => 'troubleshooting',
-			'panel'  => 'activity',
-			'before' => '01',
+	private function assert_diagnostics_snapshot( DOMDocument $page, ?int $submission ): void {
+		$xpath  = new DOMXPath( $page );
+		$counts = array(
+			'//*[@id="ran-booster-troubleshooting-diagnostics-region"]' => 1.0,
+			'//h3[normalize-space(.)="Run diagnostics"]' => 1.0,
+			'//form[@hx-target="#ran-booster-troubleshooting-diagnostics-region"]' => 1.0,
+			'//*[@id="ran-booster-installation-details" or @id="ran-booster-troubleshooting-report"]' => 0.0,
+			'//*[@id="ran-booster-troubleshooting-results"]' => null === $submission ? 0.0 : 1.0,
+			'//*[@id="ran-booster-troubleshooting-diagnostics-region"]//*[@data-ran-booster-card="troubleshooting"]' => null === $submission ? 1.0 : 2.0,
+			'//*[@id="ran-booster-troubleshooting-diagnostics-region"]//div[contains(@class, "ran-booster-troubleshooting__results-card")]//*[@id="ran-booster-troubleshooting-results"]' => null === $submission ? 0.0 : 1.0,
 		);
-
-		$data = $this->dashboard( $this->throwing_secrets(), null, null, $this->deployment_attempts( new DashboardActivityWpdb() ) )
-			->get_index()['data']['deployment_activity'];
-
-		self::assertSame( array(), $data['items'] );
-		self::assertTrue( $data['has_cursor'] );
-		self::assertTrue( $data['unavailable'] );
+		foreach ( $counts as $query => $expected ) {
+			self::assertSame( $expected, $xpath->evaluate( 'count(' . $query . ')' ), $query );
+		}
+		if ( null !== $submission ) {
+			$results = $xpath->query( '//*[@id="ran-booster-troubleshooting-results"]' );
+			$node    = false !== $results ? $results->item( 0 ) : null;
+			self::assertInstanceOf( DOMElement::class, $node );
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
+			self::assertStringContainsString( 'local.submission_' . $submission, $node->textContent );
+			if ( $submission > 1 ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
+				self::assertStringNotContainsString( 'local.submission_' . ( $submission - 1 ), $page->textContent );
+			}
+		}
 	}
 
-	public function test_malformed_activity_identity_does_not_fall_back_to_abroad_list(): void {
-		$_GET = array(
-			'tab'       => 'troubleshooting',
-			'panel'     => 'activity',
-			'attempt'   => '01',
-			'reference' => str_repeat( 'a', 32 ),
-		);
-
-		$data = $this->dashboard( $this->throwing_secrets() )->get_index()['data']['deployment_activity'];
-
-		self::assertSame( 'detail', $data['mode'] );
-		self::assertSame( array(), $data['items'] );
-		self::assertTrue( $data['unavailable'] );
+	private function enable_activity_store(): void {
+		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Activity/ActivityConnection.php';
+		$GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ]     = ActivityStore::SCHEMA_VERSION;
+		$GLOBALS['ran_booster_storage_test_options'][ ActivityStore::VERSION_OPTION ] = ActivityStore::SCHEMA_VERSION;
 	}
 
-	public function test_array_activity_identity_does_not_fall_back_to_abroad_list(): void {
-		$_GET = array(
-			'tab'       => 'troubleshooting',
-			'panel'     => 'activity',
-			'attempt'   => array( '1' ),
-			'reference' => array( str_repeat( 'a', 32 ) ),
-		);
+	/**
+	 * @param list<mixed> $reads Scripted activity reads in the order the presenter issues them.
+	 * @return array{0: array<string, mixed>, 1: list<string>}
+	 */
+	private function release_check_activity( array $reads, DeploymentPolicy $policy = DeploymentPolicy::DISABLED ): array {
+		$this->enable_activity_store();
+		$connection               = new ActivityConnection();
+		$connection->read_results = $reads;
+		$package                  = $this->managed_package( 'example/example.php', 'Example Plugin', 'repository-1', PackageSource::RELEASE_ASSET, policy: $policy );
+		$presenter                = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( new DashboardActivityWpdb() ), activity_store: new ActivityStore( $connection ) );
+		$activity                 = $presenter->package_activity( array( $package ), 'plugin' );
 
-		$data = $this->dashboard( $this->throwing_secrets() )->get_index()['data']['deployment_activity'];
+		return array( $activity['items']['example/example.php']['check'] ?? array(), $connection->queries );
+	}
 
-		self::assertSame( 'detail', $data['mode'] );
-		self::assertSame( array(), $data['items'] );
-		self::assertTrue( $data['unavailable'] );
+	/** @param array<string, Package> $packages */
+	private function plugin_repo_stub( array $packages ): PluginRepository {
+		$stub = $this->createStub( PluginRepository::class );
+		$stub->method( 'all_deployment_plugins' )->willReturn( $packages );
+		return $stub;
+	}
+
+	/** @param array<string, Package> $packages */
+	private function theme_repo_stub( array $packages ): ThemeRepository {
+		$stub = $this->createStub( ThemeRepository::class );
+		$stub->method( 'all_deployment_themes' )->willReturn( $packages );
+		return $stub;
+	}
+
+	/** @param callable(string, TemporaryDebugCapture): void $callback */
+	private function with_temp_debug_capture( callable $callback ): void {
+		$directory = sys_get_temp_dir() . '/ran-booster-dashboard-capture-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable capture fixture.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		try {
+			$capture->start();
+			$callback( $directory, $capture );
+		} finally {
+			$capture->delete();
+			foreach ( array( $directory . '/ran-booster-debug.php.lock', $directory . '/ran-booster-debug.php' ) as $path ) {
+				if ( is_file( $path ) || is_link( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable capture fixture cleanup.
+					unlink( $path );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable capture fixture cleanup.
+			rmdir( $directory );
+		}
 	}
 }

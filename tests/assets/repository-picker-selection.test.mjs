@@ -7,32 +7,23 @@ const source = fs.readFileSync(
 	'utf8'
 );
 
-function loadFunction(name, dependencies = {}) {
-	const signature = `\tfunction ${name}(`;
-	const start = source.indexOf(signature);
-
-	assert.notEqual(start, -1, `The shared ${name} function must exist.`);
-
+function loadFunction(name, dependencies = {}, indent = '\t') {
+	const start = source.indexOf(`${indent}function ${name}(`);
+	assert.notEqual(start, -1, `The ${name} function must exist.`);
 	let depth = 0;
 	let end = -1;
-	for (
-		let index = source.indexOf('{', start);
-		index < source.length;
-		index++
-	) {
-		if (source[index] === '{') {
+	for (let i = source.indexOf('{', start); i < source.length; i++) {
+		if (source[i] === '{') {
 			depth += 1;
-		} else if (source[index] === '}') {
+		} else if (source[i] === '}') {
 			depth -= 1;
-			if (depth === 0) {
-				end = index + 1;
-				break;
-			}
+		}
+		if (depth === 0) {
+			end = i + 1;
+			break;
 		}
 	}
-
-	assert.notEqual(end, -1, `The shared ${name} function must be complete.`);
-
+	assert.notEqual(end, -1, `The ${name} function must be complete.`);
 	return Function(
 		...Object.keys(dependencies),
 		`"use strict"; return (${source.slice(start, end)});`
@@ -48,20 +39,18 @@ const applyRepositorySelection = loadFunction('applyRepositorySelection', {
 	repositorySelectionControls,
 });
 
-function control(className, value = '') {
-	return {
-		className,
-		value,
-		matches(selector) {
-			return selector === `.${this.className}`;
-		},
-	};
-}
+const control = (className, value = '', extra = {}) => ({
+	className,
+	value,
+	...extra,
+	matches(selector) {
+		return selector === `.${this.className}`;
+	},
+});
 
-// The form stub mirrors the DOM split the Edit screen relies on:
-// querySelector sees descendants only, while elements also lists controls
-// associated through the form attribute.
-function formFixture({ branch = 'inside' } = {}) {
+// Mirrors the Edit screen DOM split: querySelector sees descendants only, while
+// form.elements also exposes controls associated via the `form` attribute.
+function formFixture({ branch = 'inside', withCredential = true } = {}) {
 	const controls = {
 		repository: control('ran-booster-repository-input', 'old/repo'),
 		branch: control('ran-booster-branch-input', 'old-branch'),
@@ -77,12 +66,16 @@ function formFixture({ branch = 'inside' } = {}) {
 		),
 	};
 	const descendants = Object.entries(controls)
-		.filter(([key]) => key !== 'branch' || branch === 'inside')
+		.filter(
+			([key]) =>
+				(key !== 'branch' || branch === 'inside') &&
+				(key !== 'credential' || withCredential)
+		)
 		.map(([, element]) => element);
 	const elements =
-		branch === 'missing'
-			? descendants
-			: descendants.concat(branch === 'outside' ? [controls.branch] : []);
+		branch === 'outside'
+			? descendants.concat(controls.branch)
+			: [...descendants];
 	const appended = [];
 
 	return {
@@ -90,17 +83,10 @@ function formFixture({ branch = 'inside' } = {}) {
 		appended,
 		form: {
 			elements,
-			ownerDocument: {
-				createElement() {
-					return control('');
-				},
-			},
-			querySelector(selector) {
-				return (
-					descendants.find((element) => element.matches(selector)) ||
-					null
-				);
-			},
+			ownerDocument: { createElement: () => control('') },
+			querySelector: (selector) =>
+				descendants.find((element) => element.matches(selector)) ||
+				null,
 			appendChild(element) {
 				appended.push(element);
 				descendants.push(element);
@@ -109,24 +95,10 @@ function formFixture({ branch = 'inside' } = {}) {
 	};
 }
 
-function snapshot(controls) {
-	return Object.fromEntries(
+const snapshot = (controls) =>
+	Object.fromEntries(
 		Object.entries(controls).map(([key, element]) => [key, element.value])
 	);
-}
-
-function selection(calls) {
-	return {
-		credentialId: 'classic-pat',
-		updateProviderForm(form) {
-			calls.push(['updateProviderForm', form]);
-		},
-		selectCredential(select, provider, credentialId) {
-			calls.push(['selectCredential', provider, credentialId]);
-			select.value = credentialId;
-		},
-	};
-}
 
 const repository = {
 	locator: 'RocketsAreNostalgic/booster-fixture-plugin',
@@ -135,18 +107,28 @@ const repository = {
 	default_branch: 'main',
 };
 
+const selection = (calls) => ({
+	credentialId: 'classic-pat',
+	updateProviderForm: (form) => calls.push(['updateProviderForm', form]),
+	selectCredential(select, provider, credentialId) {
+		calls.push(['selectCredential', provider, credentialId]);
+		select.value = credentialId;
+	},
+});
+
 for (const branch of ['inside', 'outside']) {
-	test(`selection updates every control without public_lookup_profile_id when the branch input is ${branch} the form`, () => {
+	test(`selection updates every control without public_lookup_profile_id when branch is ${branch} the form`, () => {
 		const fixture = formFixture({ branch });
 		const calls = [];
 
-		const result = applyRepositorySelection(
-			fixture.form,
-			repository,
-			selection(calls)
+		assert.equal(
+			applyRepositorySelection(
+				fixture.form,
+				repository,
+				selection(calls)
+			),
+			fixture.controls.repository
 		);
-
-		assert.equal(result, fixture.controls.repository);
 		assert.deepEqual(snapshot(fixture.controls), {
 			repository: 'RocketsAreNostalgic/booster-fixture-plugin',
 			branch: 'main',
@@ -163,138 +145,88 @@ for (const branch of ['inside', 'outside']) {
 	});
 }
 
-test('selection leaves the form unchanged when the branch input is missing', () => {
-	const fixture = formFixture({ branch: 'missing' });
-	const before = snapshot(fixture.controls);
+test('selection leaves the form unchanged when branch is missing, and resolves form-associated and readonly controls', () => {
+	const missing = formFixture({ branch: 'missing' });
+	const before = snapshot(missing.controls);
 	const calls = [];
-
-	const result = applyRepositorySelection(
-		fixture.form,
-		repository,
-		selection(calls)
-	);
-
-	assert.equal(result, null);
-	assert.deepEqual(snapshot(fixture.controls), before);
-	assert.deepEqual(calls, []);
-	assert.deepEqual(fixture.appended, []);
-});
-
-test('form controls resolve through the form attribute association', () => {
-	const fixture = formFixture({ branch: 'outside' });
-
 	assert.equal(
-		findFormControl(fixture.form, '.ran-booster-branch-input'),
-		fixture.controls.branch
-	);
-	assert.equal(
-		findFormControl(fixture.form, '.ran-booster-repository-input'),
-		fixture.controls.repository
-	);
-	assert.equal(findFormControl(fixture.form, '.missing'), null);
-	assert.equal(findFormControl(null, '.ran-booster-branch-input'), null);
-	assert.equal(
-		repositorySelectionControls(formFixture({ branch: 'missing' }).form),
+		applyRepositorySelection(missing.form, repository, selection(calls)),
 		null
 	);
-});
+	assert.deepEqual(snapshot(missing.controls), before);
+	assert.deepEqual(calls, []);
+	assert.deepEqual(missing.appended, []);
+	assert.equal(repositorySelectionControls(missing.form), null);
 
-test('a locked Edit form with a readonly repository input still takes a selection', () => {
-	const readonly = control('ran-booster-repository-input', 'acme/fixed');
-	readonly.readOnly = true;
+	const outside = formFixture({ branch: 'outside' });
+	assert.equal(
+		findFormControl(outside.form, '.ran-booster-branch-input'),
+		outside.controls.branch
+	);
+	assert.equal(
+		findFormControl(outside.form, '.ran-booster-repository-input'),
+		outside.controls.repository
+	);
+	assert.equal(findFormControl(outside.form, '.missing'), null);
+	assert.equal(findFormControl(null, '.ran-booster-branch-input'), null);
+
+	const readonly = control('ran-booster-repository-input', 'acme/fixed', {
+		readOnly: true,
+	});
 	const hiddenProvider = control('ran-booster-provider-input', 'gh');
 	const branch = control('ran-booster-branch-input', 'main');
-	const form = {
+	const lockedControls = repositorySelectionControls({
+		elements: [],
 		querySelector: (selector) =>
 			[readonly, hiddenProvider, branch].find((item) =>
 				item.matches(selector)
 			) ?? null,
-		elements: [],
-	};
-
-	const controls = repositorySelectionControls(form);
-	assert.equal(controls?.provider, hiddenProvider);
-	assert.equal(controls?.repository, readonly);
+	});
+	assert.equal(lockedControls?.provider, hiddenProvider);
+	assert.equal(lockedControls?.repository, readonly);
 });
 
 test('selecting a repository collapses the inline list, shows Repository found., and dispatches context change', () => {
 	const start = source.indexOf('\t\tfunction selectRepository(');
 	const end = source.indexOf('\t\tfunction runRepositoryLookup(', start);
-
 	assert.notEqual(start, -1);
 	assert.notEqual(end, -1);
-
 	const body = source.slice(start, end);
 
-	assert.match(body, /applyRepositorySelection\(/);
-	assert.match(body, /hideInlinePanel\(form, els\);/);
-	assert.match(body, /showLookupFound\(form, els\);/);
-	assert.match(
-		body,
-		/dispatchRepositoryContextChanged\(form, 'picker', \{\s*found: true,\s*repository,\s*\}\);/
-	);
-	assert.match(body, /repositoryInput\.focus\?\.\(\);/);
+	for (const pattern of [
+		/applyRepositorySelection\(/,
+		/hideInlinePanel\(form, els\);/,
+		/showLookupFound\(form, els\);/,
+		/dispatchRepositoryContextChanged\(form, 'picker', \{\s*found: true,\s*repository,\s*\}\);/,
+		/repositoryInput\.focus\?\.\(\);/,
+	]) {
+		assert.match(body, pattern);
+	}
 });
 
-test('hidden credential input created when no select exists does not throw in updateProviderForm or selectCredential', () => {
-	function loadNestedFunction(name, dependencies = {}) {
-		const signature = `\t\tfunction ${name}(`;
-		const start = source.indexOf(signature);
-		assert.notEqual(start, -1, `The ${name} function must exist.`);
-		let depth = 0;
-		let end = -1;
-		for (
-			let index = source.indexOf('{', start);
-			index < source.length;
-			index++
-		) {
-			if (source[index] === '{') {
-				depth += 1;
-			} else if (source[index] === '}') {
-				depth -= 1;
-				if (depth === 0) {
-					end = index + 1;
-					break;
-				}
-			}
-		}
-		assert.notEqual(end, -1, `The ${name} function must be complete.`);
-		return Function(
-			...Object.keys(dependencies),
-			`"use strict"; return (${source.slice(start, end)});`
-		)(...Object.values(dependencies));
-	}
-
-	const selectCredential = loadNestedFunction('selectCredential');
-	const updateProviderForm = loadNestedFunction('updateProviderForm', {
-		findFormControl,
-		getFormProvider: () => ({
-			code: 'gh',
-			repository_url_base: 'https://github.com/',
-		}),
-		updateRepositoryPickerAvailability() {},
-		updateDeploymentPolicyAvailability() {},
-		updateProviderTrustNotice() {},
-		updateCredentialHint() {},
-		formLookupElements: () => ({}),
-		resetRepositoryLookupContext() {},
-		dispatchRepositoryContextChanged() {},
-	});
-
-	const fixture = formFixture({ branch: 'inside' });
-	// Remove the pre-existing credential control so applyRepositorySelection creates a hidden <input>.
-	const filtered = fixture.form.elements.filter(
-		(el) => el !== fixture.controls.credential
+test('hidden credential input created when no select exists works in updateProviderForm and selectCredential', () => {
+	const noop = () => {};
+	const selectCredential = loadFunction('selectCredential', {}, '\t\t');
+	const updateProviderForm = loadFunction(
+		'updateProviderForm',
+		{
+			findFormControl,
+			getFormProvider: () => ({
+				code: 'gh',
+				repository_url_base: 'https://github.com/',
+			}),
+			updateRepositoryPickerAvailability: noop,
+			updateDeploymentPolicyAvailability: noop,
+			updateProviderTrustNotice: noop,
+			updateCredentialHint: noop,
+			formLookupElements: () => ({}),
+			resetRepositoryLookupContext: noop,
+			dispatchRepositoryContextChanged: noop,
+		},
+		'\t\t'
 	);
-	fixture.form.elements = filtered;
-	const origQuery = fixture.form.querySelector;
-	fixture.form.querySelector = (selector) => {
-		if (selector === '.ran-booster-credential-input') {
-			return fixture.appended[0] || null;
-		}
-		return origQuery(selector);
-	};
 
+	const fixture = formFixture({ branch: 'inside', withCredential: false });
 	const result = applyRepositorySelection(fixture.form, repository, {
 		credentialId: 'classic-pat',
 		updateProviderForm,
@@ -320,10 +252,8 @@ test('dispatchRepositoryContextChanged includes reason, found state, and optiona
 	const dispatch = loadFunction('dispatchRepositoryContextChanged', {
 		window: {
 			CustomEvent: class {
-				constructor(type, options) {
-					this.type = type;
-					this.bubbles = options.bubbles;
-					this.detail = options.detail;
+				constructor(type, { bubbles, detail }) {
+					Object.assign(this, { type, bubbles, detail });
 				}
 			},
 		},

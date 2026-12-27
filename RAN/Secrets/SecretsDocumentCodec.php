@@ -16,6 +16,7 @@ use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
+use RAN\UpdaterSupport\V1\FailureText;
 use RuntimeException;
 
 /**
@@ -187,10 +188,19 @@ final class SecretsDocumentCodec {
 			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $origin );
 	}
 
-	/** @return ConstantCredential|null */
+	/**
+	 * Resolve and validate the provider's constant-backed credential overlay, failing closed on invalid input.
+	 *
+	 * @return ConstantCredential|null
+	 * @throws InvalidCredentialInput When the provider policy rejects the configured constant shape or value.
+	 * @throws RuntimeException       When constant resolution or normalization fails unexpectedly.
+	 */
 	public function constant_credential( string $provider, ProviderCredentialPolicy $policy ): ?array {
 		try {
 			$record = $policy->credential_from_constants( $this->declared_constants( $policy->get_constant_names() ) );
+		} catch ( InvalidCredentialInput $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Rebuild the closed failure so provider arguments never cross this boundary; InvalidCredentialInput screens the message through FailureText::display().
+			throw new InvalidCredentialInput( $failure->reason, $failure->getMessage() );
 		} catch ( \Throwable ) {
 			throw new RuntimeException( 'Provider credential constants could not be validated.' );
 		}
@@ -210,6 +220,58 @@ final class SecretsDocumentCodec {
 			'source'        => 'constant',
 			'immutable'     => true,
 		);
+	}
+
+	/**
+	 * Inspect the provider's constant credential without throwing on invalid configuration, returning a FailureText-screened error and validated constant names when rejected.
+	 *
+	 * @return array{credential: ConstantCredential|null, error: string|null, constant_names: list<string>}
+	 */
+	public function inspect_constant_credential( string $provider, ProviderCredentialPolicy $policy ): array {
+		$constant_names = $this->valid_constant_names( $policy );
+		try {
+			return array(
+				'credential'     => $this->constant_credential( $provider, $policy ),
+				'error'          => null,
+				'constant_names' => $constant_names,
+			);
+		} catch ( InvalidCredentialInput $failure ) {
+			$message = $failure->getMessage();
+
+			return array(
+				'credential'     => null,
+				'error'          => FailureText::display( $message, 512 ) === $message
+					? $message
+					: 'Provider credential constants could not be validated.',
+				'constant_names' => $constant_names,
+			);
+		} catch ( \Throwable ) {
+			return array(
+				'credential'     => null,
+				'error'          => 'Provider credential constants could not be validated.',
+				'constant_names' => $constant_names,
+			);
+		}
+	}
+
+	/** @return list<string> */
+	private function valid_constant_names( ProviderCredentialPolicy $policy ): array {
+		try {
+			$declared = $policy->get_constant_names();
+		} catch ( \Throwable ) {
+			return array();
+		}
+		$names = array();
+		foreach ( $declared as $name ) {
+			if ( is_string( $name ) && 1 === preg_match( '/\ARAN_BOOSTER_[A-Z0-9_]{1,64}\z/D', $name ) ) {
+				$names[ $name ] = true;
+				if ( count( $names ) >= 8 ) {
+					break;
+				}
+			}
+		}
+
+		return array_keys( $names );
 	}
 
 	/**

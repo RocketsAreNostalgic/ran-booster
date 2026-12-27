@@ -182,6 +182,7 @@ final readonly class ProviderSettingsPresenter {
 					'label'                       => 'GitHub',
 					'owner_label'                 => __( 'Owner', 'ran-booster' ),
 					'trust_notice'                => null,
+					'invalid_constant_notice'     => null,
 					'credential_kinds'            => array(),
 					'webhook_scopes'              => array(),
 					'webhook_setup'               => null,
@@ -278,6 +279,11 @@ final readonly class ProviderSettingsPresenter {
 			}
 		}
 
+		$invalid_constant        = $this->secrets->invalid_constant_credential( $selected_provider );
+		$invalid_constant_notice = null === $invalid_constant
+			? null
+			: $invalid_constant['message'] . ' ' . SecretsFile::invalid_constant_remediation( $invalid_constant['constant_names'] );
+
 		return array(
 			'github_supplier'              => 'gh' === $selected_provider && null !== $this->github_supplier?->sentence() ? array(
 				'message'   => (string) $this->github_supplier->sentence(),
@@ -286,7 +292,8 @@ final readonly class ProviderSettingsPresenter {
 			'selected_provider'            => $selected_provider,
 			'providers'                    => $this->tabs( $available, $selected_provider ),
 			'provider'                     => $this->provider( $selected, $metadata, $admin ) + array(
-				'trust_notice' => $this->provider_trust_notice( $selected_provider, $metadata->label ),
+				'trust_notice'            => $this->provider_trust_notice( $selected_provider, $metadata->label ),
+				'invalid_constant_notice' => $invalid_constant_notice,
 			),
 			'credential_profiles'          => $credentials,
 			'webhook_profiles'             => $webhooks,

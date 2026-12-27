@@ -21,6 +21,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
+use RAN\UpdaterSupport\V1\FailureText;
 
 /**
  * Runs bounded troubleshooting across Core and either all registered providers or one selected provider.
@@ -458,14 +459,8 @@ final class TroubleshootingService {
 
 			$total_claims        += $provider_run['remote_calls'];
 			$provider_partial     = $provider_run['partial_reason'];
-			$provider_all_results = array_merge( $local_results, $provider_run['provider_results'] );
-			if ( null !== $provider_run['webhook_rejection'] ) {
-				$provider_all_results[] = $provider_run['webhook_rejection'];
-			}
-			array_push( $combined_results, ...$provider_run['provider_results'] );
-			if ( null !== $provider_run['webhook_rejection'] ) {
-				$combined_results[] = $provider_run['webhook_rejection'];
-			}
+			$provider_all_results = array_merge( $local_results, $provider_run['provider_results'], $provider_run['local_warnings'] );
+			array_push( $combined_results, ...$provider_run['provider_results'], ...$provider_run['local_warnings'] );
 			if ( null !== $provider_partial ) {
 				$overall_partial = $this->higher_priority( $overall_partial, $provider_partial );
 			}
@@ -678,10 +673,7 @@ final class TroubleshootingService {
 		}
 
 		$provider_run = $this->run_provider_checks( $provider, $request, $results );
-		array_push( $results, ...$provider_run['provider_results'] );
-		if ( null !== $provider_run['webhook_rejection'] ) {
-			$results[] = $provider_run['webhook_rejection'];
-		}
+		array_push( $results, ...$provider_run['provider_results'], ...$provider_run['local_warnings'] );
 
 		return $this->payload(
 			$provider_run['provider_code'] ?? '',
@@ -698,7 +690,7 @@ final class TroubleshootingService {
 	 * Execute bounded checks for one registered provider against an already-validated request budget.
 	 *
 	 * @param list<ProviderDiagnosticResult> $local_results
-	 * @return array{provider_code: ?string, provider_results: list<ProviderDiagnosticResult>, webhook_rejection: ?ProviderDiagnosticResult, partial_reason: ?string, remote_calls: int}
+	 * @return array{provider_code: ?string, provider_results: list<ProviderDiagnosticResult>, local_warnings: list<ProviderDiagnosticResult>, partial_reason: ?string, remote_calls: int}
 	 */
 	private function run_provider_checks( string $provider, ProviderDiagnosticRequest $request, array $local_results ): array {
 		try {
@@ -706,11 +698,11 @@ final class TroubleshootingService {
 			$aggregate     = $this->providers->get( $provider_code );
 		} catch ( \Throwable ) {
 			return array(
-				'provider_code'     => null,
-				'provider_results'  => array(),
-				'webhook_rejection' => null,
-				'partial_reason'    => 'provider_unavailable',
-				'remote_calls'      => $request->get_remote_calls(),
+				'provider_code'    => null,
+				'provider_results' => array(),
+				'local_warnings'   => array(),
+				'partial_reason'   => 'provider_unavailable',
+				'remote_calls'     => $request->get_remote_calls(),
 			);
 		}
 
@@ -722,11 +714,11 @@ final class TroubleshootingService {
 				: 'remote_calls_exhausted';
 
 			return array(
-				'provider_code'     => $provider_code->value,
-				'provider_results'  => array(),
-				'webhook_rejection' => null,
-				'partial_reason'    => $reason,
-				'remote_calls'      => $request->get_remote_calls(),
+				'provider_code'    => $provider_code->value,
+				'provider_results' => array(),
+				'local_warnings'   => array(),
+				'partial_reason'   => $reason,
+				'remote_calls'     => $request->get_remote_calls(),
 			);
 		} catch ( \Throwable $exception ) {
 			BoosterLogger::log_provider_failure(
@@ -739,21 +731,21 @@ final class TroubleshootingService {
 			);
 
 			return array(
-				'provider_code'     => $provider_code->value,
-				'provider_results'  => array(),
-				'webhook_rejection' => null,
-				'partial_reason'    => $this->budget_partial_reason( $request ) ?? 'provider_unavailable',
-				'remote_calls'      => $request->get_remote_calls(),
+				'provider_code'    => $provider_code->value,
+				'provider_results' => array(),
+				'local_warnings'   => array(),
+				'partial_reason'   => $this->budget_partial_reason( $request ) ?? 'provider_unavailable',
+				'remote_calls'     => $request->get_remote_calls(),
 			);
 		}
 
 		if ( $request->remaining_seconds() <= 0.0 ) {
 			return array(
-				'provider_code'     => $provider_code->value,
-				'provider_results'  => array(),
-				'webhook_rejection' => null,
-				'partial_reason'    => 'deadline_exhausted',
-				'remote_calls'      => $request->get_remote_calls(),
+				'provider_code'    => $provider_code->value,
+				'provider_results' => array(),
+				'local_warnings'   => array(),
+				'partial_reason'   => 'deadline_exhausted',
+				'remote_calls'     => $request->get_remote_calls(),
 			);
 		}
 
@@ -821,15 +813,38 @@ final class TroubleshootingService {
 			$partial = $this->higher_priority( $partial, 'deadline_exhausted' );
 		}
 
-		// Surface any active local rejection for this provider outside MAX_RESULTS so it never crowds out diagnose_webhook_readiness().
-		$webhook_rejection = $this->local->webhook_intake_rejection_result( $provider_code->value );
+		// Surface active local warnings for this provider outside MAX_RESULTS so they never crowd out provider checks.
+		$local_warnings = array_values(
+			array_filter(
+				array(
+					$this->invalid_constant_credential_result( $provider_code ),
+					$this->local->webhook_intake_rejection_result( $provider_code->value ),
+				)
+			)
+		);
 
 		return array(
-			'provider_code'     => $provider_code->value,
-			'provider_results'  => $accepted_results,
-			'webhook_rejection' => $webhook_rejection,
-			'partial_reason'    => $partial,
-			'remote_calls'      => $request->get_remote_calls(),
+			'provider_code'    => $provider_code->value,
+			'provider_results' => $accepted_results,
+			'local_warnings'   => $local_warnings,
+			'partial_reason'   => $partial,
+			'remote_calls'     => $request->get_remote_calls(),
+		);
+	}
+
+	private function invalid_constant_credential_result( ProviderCode $provider ): ?ProviderDiagnosticResult {
+		$invalid = $this->secrets?->invalid_constant_credential( $provider );
+		if ( null === $invalid ) {
+			return null;
+		}
+		$fallback_remediation = 'Fix or remove the provider credential constant in wp-config.php, or use a saved credential instead.';
+		$remediation          = SecretsFile::invalid_constant_remediation( $invalid['constant_names'] );
+
+		return new ProviderDiagnosticResult(
+			ProviderDiagnosticResult::WARNING,
+			'local.credential_constant.invalid',
+			$invalid['message'],
+			FailureText::display( $remediation, 512 ) === $remediation ? $remediation : $fallback_remediation
 		);
 	}
 

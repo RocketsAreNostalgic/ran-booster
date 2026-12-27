@@ -14,11 +14,14 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\{AdminStatusSummaryRenderer, NonceField, ProviderManagementTableRenderer, RepositoryDetailRenderer, RepositoryTableRenderer};
-use RAN\Admin\{ProviderProfileAdminController, ProviderRepositoryRowsNormalizer, ProviderSettingsPresenter};
-use RAN\RepositoryProvider\{ProviderRegistry, ProviderSecretPolicyCatalog};
-use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
+use RAN\Admin\{CredentialExpiryNotice, CredentialExpiryReminder, ProviderProfileAdminController, ProviderRepositoryRowsNormalizer, ProviderSettingsPresenter};
+use RAN\RepositoryProvider\{InvalidCredentialInput, ProviderCode, ProviderCredentialPolicy, ProviderCredentialPolicySupplier, ProviderDiagnosticRequest, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderSecretPolicyCatalog, RepositoryProvider};
+use RAN\RepositoryProvider\Admin\{CredentialKindMetadata, ProviderAdminMetadata};
+use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
+use RAN\Secrets\{SecretsFile, SecretsRuntimeAvailability, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
 use RAN\Storage\CredentialUsageReader;
-use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\RepositoryProvider\Support\{ExternalFixtureProvider, SuppliesProviderManualCapabilities};
+use RAN\Tests\Secrets\{InMemorySiteKeyStore, SecretsFileTestFactory};
 use RAN\Tests\Support\{InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
 use RuntimeException;
 
@@ -312,6 +315,198 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 			self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Saved credentials</a> are unavailable.', $html );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
+	}
+
+	public function test_invalid_constant_surfaces_safe_warning_in_provider_views_and_expiry_notice_without_blocking_saved_profiles(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__ ) . '/Secrets/MaterialTagWordPressFunctions.php';
+
+		$directory = sys_get_temp_dir() . '/ran-booster-provider-invalid-const-' . bin2hex( random_bytes( 8 ) );
+		$path      = $directory . '/secrets.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated fixture directory.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+
+		$expected_message = "Enter the user or organisation selected as the token's resource owner, not an email address.";
+		$false_message    = 'Deployment token constant must be a personal access token string or an associative array.';
+		$remediation      = 'Fix or remove RAN_BOOSTER_FIXTURE_TOKEN in wp-config.php, or use a saved credential instead.';
+		$credential_kinds = array( new CredentialKindMetadata( 'classic', 'Classic PAT', 'Token', '', array(), 'Classic' ) );
+		$policy           = new StandardCredentialPolicy(
+			ProviderCode::parse( 'fixture' ),
+			$credential_kinds,
+			constant_names: array( 'RAN_BOOSTER_FIXTURE_TOKEN' ),
+			from_constants: static function ( #[\SensitiveParameter] array $constants ) use ( $expected_message, $false_message ): ?array {
+				$value = $constants['RAN_BOOSTER_FIXTURE_TOKEN'] ?? null;
+				if ( null === $value ) {
+					return null;
+				}
+				if ( false === $value ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed administrator-safe test copy screened by InvalidCredentialInput.
+					throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, $false_message );
+				}
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed administrator-safe test copy screened by InvalidCredentialInput.
+				throw new InvalidCredentialInput( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $expected_message );
+			}
+		);
+		$provider         = new class( $policy, $credential_kinds ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
+			use SuppliesProviderManualCapabilities;
+
+			/** @param list<CredentialKindMetadata> $credential_kinds */
+			public function __construct(
+				private readonly ProviderCredentialPolicy $policy,
+				private readonly array $credential_kinds
+			) {}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata(
+					ProviderCode::parse( 'fixture' ),
+					'Fixture',
+					'https://example.test/',
+					'Owner',
+					new ProviderAdminMetadata( $this->credential_kinds, array() )
+				);
+			}
+
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return new class() implements ProviderDiagnostics {
+					public function diagnose( ProviderDiagnosticRequest $request ): array {
+						unset( $request );
+						return array();
+					}
+				};
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return $this->policy;
+			}
+		};
+
+		try {
+			$policies = new ProviderSecretPolicyCatalog();
+			$registry = new ProviderRegistry( array( $provider ), $policies );
+			$writer   = SecretsFileTestFactory::create( $path, array(), $policies );
+			$saved_id = $writer->save_credential(
+				'fixture',
+				null,
+				array(
+					'label'         => 'Saved classic token',
+					'kind'          => 'classic',
+					'configuration' => array(),
+					'self_destruct' => true,
+					'destroy_on'    => '2026-12-28',
+				),
+				'fixture_saved_' . str_repeat( 'a', 32 ),
+				true
+			);
+
+			$fg_token = 'fixture_secret_' . str_repeat( 'b', 40 );
+			$secrets  = SecretsFileTestFactory::create(
+				$path,
+				array( 'RAN_BOOSTER_FIXTURE_TOKEN' => $fg_token ),
+				$policies
+			);
+
+			// 1. Global wp-admin expiry notice check does not crash and still detects expiring saved credentials.
+			$observations = new InMemoryCredentialExpiryObservationStore();
+			$reminders    = new CredentialExpiryReminder(
+				$registry,
+				$secrets,
+				$observations,
+				static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-12-26T00:00:00Z' )
+			);
+			$affected     = $reminders->affected();
+			self::assertCount( 1, $affected );
+			self::assertSame( $saved_id, $affected[0]['id'] );
+			$notice = new CredentialExpiryNotice( $reminders );
+			self::assertTrue( $notice->should_load_dismissal_script() );
+
+			// 2. Provider settings & package form stay non-fatal, keep saved profiles, and expose the safe notice.
+			$presenter = new ProviderSettingsPresenter(
+				$registry,
+				$secrets,
+				new CredentialUsageReader(),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				$observations,
+				$reminders
+			);
+			$built     = $presenter->build( 'fixture' );
+			self::assertSame( $expected_message . ' ' . $remediation, $built['provider']['invalid_constant_notice'] ?? null );
+			self::assertSame( array( $saved_id ), array_column( $built['credential_profiles'], 'id' ) );
+
+			$package_form = $presenter->build_package_form( 'fixture' );
+			self::assertSame( array( $saved_id ), array_column( $package_form['providers'][0]['credential_profiles'] ?? array(), 'id' ) );
+			self::assertSame( '', $package_form['providers'][0]['default_credential_id'] ?? null );
+
+			// 3. Rendered provider view displays the accessible warning notice without leaking raw tokens (both available and unavailable storage).
+			$render_view = static function ( array $provider_data, ProviderSettingsPresenter $view_presenter ): string {
+				$data = $provider_data + array(
+					'provider_view'           => 'credentials',
+					'provider_task'           => 'repositories',
+					'requested_repository_id' => '',
+					'provider_list_state'     => array_fill_keys( array( 'search', 'kind', 'scope', 'status', 'orderby', 'order' ), '' ) + array(
+						'paged'    => 1,
+						'per_page' => 20,
+					),
+				);
+				$data = array_merge(
+					$data,
+					( new ProviderRepositoryRowsNormalizer() )->project_page( $data ),
+					$view_presenter->profile_list()->project( $data ),
+					array(
+						'webhook_endpoint'           => 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture',
+						'webhook_management'         => null,
+						'status_summary_renderer'    => new AdminStatusSummaryRenderer(),
+						'provider_management_table_renderer' => new ProviderManagementTableRenderer(),
+						'repository_detail_renderer' => new RepositoryDetailRenderer(),
+						'repository_table_renderer'  => new RepositoryTableRenderer(),
+					)
+				);
+				// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed presenter locals mirror Dashboard output in view tests.
+				extract( $data );
+				ob_start();
+				require dirname( __DIR__, 2 ) . '/views/provider.php';
+
+				return (string) ob_get_clean();
+			};
+
+			$html = $render_view( $built, $presenter );
+			self::assertStringContainsString( 'data-ran-booster-invalid-constant-notice', $html );
+			self::assertStringContainsString( 'Credential in wp-config.php cannot be used', $html );
+			self::assertStringContainsString( esc_html( $expected_message . ' ' . $remediation ), $html );
+			self::assertStringContainsString( 'Saved classic token', $html );
+			self::assertStringNotContainsString( $fg_token, $html );
+
+			$unavailable_secrets   = new SecretsFile(
+				path: '/nonexistent/ran-booster-store.json',
+				constants: array( 'RAN_BOOSTER_FIXTURE_TOKEN' => false ),
+				provider_policies: $policies,
+				availability: new SecretsRuntimeAvailability( false, false )
+			);
+			$unavailable_presenter = new ProviderSettingsPresenter(
+				$registry,
+				$unavailable_secrets,
+				new CredentialUsageReader(),
+				new InMemoryPublicRepositoryLookupProfileStore(),
+				new InMemoryCredentialExpiryObservationStore()
+			);
+			$unavailable_built     = $unavailable_presenter->build( 'fixture' );
+			self::assertTrue( $unavailable_built['secrets_storage_unavailable'] );
+			self::assertSame( $false_message . ' ' . $remediation, $unavailable_built['provider']['invalid_constant_notice'] ?? null );
+			$unavailable_html = $render_view( $unavailable_built, $unavailable_presenter );
+			self::assertStringContainsString( 'data-ran-booster-invalid-constant-notice', $unavailable_html );
+			self::assertStringContainsString( $false_message . ' ' . $remediation, $unavailable_html );
+		} finally {
+			InMemorySiteKeyStore::reset( $path );
+			foreach ( array( $path, $path . '.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture file.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $directory ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleanup fixture directory.
+				rmdir( $directory );
+			}
 		}
 	}
 

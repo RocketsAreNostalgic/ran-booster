@@ -273,6 +273,18 @@ if ( 'overview' !== $provider_view ) {
 			)
 		);
 	}
+	$provider_invalid_constant_notice = is_string( $provider['invalid_constant_notice'] ?? null ) ? trim( $provider['invalid_constant_notice'] ) : '';
+	if ( '' !== $provider_invalid_constant_notice && ! $is_repository_detail ) {
+		\RAN\Admin\Component\AdminNotice::print_text(
+			'warning',
+			$provider_invalid_constant_notice,
+			array(
+				'title'      => __( 'Credential in wp-config.php cannot be used', 'ran-booster' ),
+				'classes'    => array( 'ran-booster-provider__notice' ),
+				'attributes' => array( 'data-ran-booster-invalid-constant-notice' => true ),
+			)
+		);
+	}
 	if ( $storage_unavailable && ! $is_repository_detail ) {
 		\RAN\Admin\Component\AdminNotice::print_text(
 			'error',

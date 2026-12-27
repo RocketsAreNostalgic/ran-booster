@@ -18,14 +18,19 @@ use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
+use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
+use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
@@ -33,6 +38,8 @@ use RAN\Secrets\SecretsFile;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
+use RAN\Tests\Secrets\InMemorySiteKeyStore;
+use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\SupportReport;
@@ -1016,6 +1023,151 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( 'provider_unavailable', $empty_payload['partial_reason'] );
 		self::assertCount( 5, $empty_payload['results'] );
 		self::assertSame( array(), $empty_connection->inserted );
+	}
+
+	public function test_invalid_constant_surfaces_safe_warning_in_diagnostics_without_blocking_saved_credentials(): void {
+		$directory = sys_get_temp_dir() . '/ran-booster-troubleshooting-invalid-const-' . bin2hex( random_bytes( 8 ) );
+		$path      = $directory . '/secrets.json';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated fixture directory.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+
+		$leaked_token = 'ghp_' . str_repeat( 'q', 36 );
+		$catalog      = new ProviderSecretPolicyCatalog();
+		$catalog->register(
+			ProviderCode::parse( 'gh' ),
+			new StandardCredentialPolicy(
+				ProviderCode::parse( 'gh' ),
+				array( new CredentialKindMetadata( 'classic', 'Classic PAT', 'Token', '', array(), 'Classic' ) ),
+				constant_names: array( 'RAN_BOOSTER_GH_TOKEN' ),
+				from_constants: static function ( #[\SensitiveParameter] array $constants ): ?array {
+					if ( null === ( $constants['RAN_BOOSTER_GH_TOKEN'] ?? null ) ) {
+						return null;
+					}
+
+					throw new InvalidCredentialInput(
+						InvalidCredentialInput::INVALID_CONFIGURATION,
+						'RAN_BOOSTER_GH_TOKEN must be a personal access token string or an associative array.'
+					);
+				}
+			),
+			null
+		);
+		$catalog->register(
+			ProviderCode::parse( 'bb' ),
+			new class( $leaked_token ) implements ProviderCredentialPolicy {
+				public function __construct( private readonly string $leaked_token ) {}
+
+				public function get_provider(): ProviderCode {
+					return ProviderCode::parse( 'bb' );
+				}
+
+				public function normalize_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+					unset( $metadata );
+
+					return array(
+						'label'         => 'Fixture',
+						'kind'          => 'classic',
+						'configuration' => array(),
+						'secret'        => is_string( $secret ) ? $secret : '',
+					);
+				}
+
+				public function validate_submitted_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] string $secret ): void {
+					unset( $metadata, $secret );
+				}
+
+				public function get_constant_names(): array {
+					return array( 'RAN_BOOSTER_BB_TOKEN' );
+				}
+
+				public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array {
+					unset( $constants );
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Synthetic hostile provider message used to verify boundary redaction.
+					throw new RuntimeException( 'Hostile provider failure ' . $this->leaked_token );
+				}
+			},
+			null
+		);
+
+		try {
+			$writer   = SecretsFileTestFactory::create( $path, array(), $catalog );
+			$saved_id = $writer->save_credential(
+				'gh',
+				null,
+				array(
+					'label'         => 'Saved classic token',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				'ghp_' . str_repeat( 'a', 36 ),
+				true
+			);
+			$secrets  = SecretsFileTestFactory::create(
+				$path,
+				array(
+					'RAN_BOOSTER_GH_TOKEN' => false,
+					'RAN_BOOSTER_BB_TOKEN' => $leaked_token,
+				),
+				$catalog
+			);
+
+			$service = $this->service(
+				array(
+					$this->provider( 'gh', array( 'gh.credential.not_configured' ) ),
+					$this->provider( 'bb', array( 'bb.credential.not_configured' ) ),
+				),
+				secrets: $secrets
+			);
+
+			$form = $service->form_payload();
+			self::assertSame(
+				array(
+					array(
+						'id'    => $saved_id,
+						'label' => 'Saved classic token',
+					),
+				),
+				$form['credentials']['gh'] ?? null
+			);
+
+			$single   = $service->diagnose( 'gh' );
+			$warnings = array_values( array_filter( $single['results'], static fn ( array $row ): bool => 'local.credential_constant.invalid' === $row['code'] ) );
+			self::assertCount( 1, $warnings );
+			self::assertSame( ProviderDiagnosticResult::WARNING, $warnings[0]['status'] );
+			self::assertSame( 'RAN_BOOSTER_GH_TOKEN must be a personal access token string or an associative array.', $warnings[0]['message'] );
+			self::assertSame( 'Fix or remove RAN_BOOSTER_GH_TOKEN in wp-config.php, or use a saved credential instead.', $warnings[0]['remediation'] );
+
+			$sweep          = $service->diagnose( null );
+			$sweep_warnings = array_values( array_filter( $sweep['results'], static fn ( array $row ): bool => 'local.credential_constant.invalid' === $row['code'] ) );
+			self::assertCount( 2, $sweep_warnings );
+			self::assertSame(
+				array(
+					'Provider credential constants could not be validated.',
+					'RAN_BOOSTER_GH_TOKEN must be a personal access token string or an associative array.',
+				),
+				array_column( $sweep_warnings, 'message' )
+			);
+			self::assertSame(
+				array(
+					'Fix or remove RAN_BOOSTER_BB_TOKEN in wp-config.php, or use a saved credential instead.',
+					'Fix or remove RAN_BOOSTER_GH_TOKEN in wp-config.php, or use a saved credential instead.',
+				),
+				array_column( $sweep_warnings, 'remediation' )
+			);
+			$this->assert_strings_absent( array( $leaked_token, 'Hostile provider failure' ), $sweep['report'], $sweep_warnings[0]['message'] );
+		} finally {
+			InMemorySiteKeyStore::reset( $path );
+			foreach ( array( $path, $path . '.lock' ) as $file ) {
+				if ( is_file( $file ) || is_link( $file ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture file.
+					unlink( $file );
+				}
+			}
+			if ( is_dir( $directory ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleanup fixture directory.
+				rmdir( $directory );
+			}
+		}
 	}
 
 	/** @return list<ProviderDiagnosticResult> */

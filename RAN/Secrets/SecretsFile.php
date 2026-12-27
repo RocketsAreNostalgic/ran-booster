@@ -15,6 +15,7 @@ use RAN\Portability\PortableCredentialProjector;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
@@ -207,11 +208,47 @@ class SecretsFile {
 	 * @return CredentialProfile|null
 	 */
 	public function constant_credential_profile( ProviderCode|string $provider ): ?array {
-		$constant = $this->constant_credential_if_registered( $provider );
+		$constant = $this->inspect_constant_credential_if_registered( $provider )['credential'];
 
 		return null === $constant
 			? null
 			: $this->format_credential_profiles( array( self::CONSTANT_PROFILE => $constant ) )[ self::CONSTANT_PROFILE ];
+	}
+
+	/**
+	 * Return a display-safe validation message and validated constant name(s) when a provider's deployment credential constant is invalid, or null when absent or valid.
+	 *
+	 * Never reads encrypted sidecar storage or surfaces raw constant values.
+	 *
+	 * @return array{message: string, constant_names: list<string>}|null
+	 */
+	public function invalid_constant_credential( ProviderCode|string $provider ): ?array {
+		$inspected = $this->inspect_constant_credential_if_registered( $provider );
+		if ( null === $inspected['error'] ) {
+			return null;
+		}
+
+		return array(
+			'message'        => $inspected['error'],
+			'constant_names' => $inspected['constant_names'],
+		);
+	}
+
+	/**
+	 * Format the translated wp-config.php remediation sentence for an invalid deployment credential constant.
+	 *
+	 * @param list<string> $constant_names Validated RAN_BOOSTER_* constant names.
+	 */
+	public static function invalid_constant_remediation( array $constant_names ): string {
+		if ( array() === $constant_names ) {
+			return __( 'Fix or remove the provider credential constant in wp-config.php, or use a saved credential instead.', 'ran-booster' );
+		}
+
+		return sprintf(
+			/* translators: %s: comma-separated PHP constant name(s) defined in wp-config.php. */
+			__( 'Fix or remove %s in wp-config.php, or use a saved credential instead.', 'ran-booster' ),
+			implode( ', ', $constant_names )
+		);
 	}
 
 	/**
@@ -228,7 +265,7 @@ class SecretsFile {
 	private function project_credential_profiles( ProviderCode|string $provider, bool $include_temporary ): array {
 		$records = array();
 		if ( ! $this->availability->is_available() ) {
-			$constant = $this->constant_credential_if_registered( $provider );
+			$constant = $this->inspect_constant_credential_if_registered( $provider )['credential'];
 			if ( null !== $constant ) {
 				$records[ self::CONSTANT_PROFILE ] = $constant;
 			}
@@ -237,7 +274,8 @@ class SecretsFile {
 		}
 
 		$provider_code = $this->documents->provider_value( $provider );
-		$constant      = $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
+		$policy        = $this->provider_policies->credential_policy( $provider );
+		$constant      = $this->documents->inspect_constant_credential( $provider_code, $policy )['credential'];
 		if ( null !== $constant ) {
 			$records[ self::CONSTANT_PROFILE ] = $constant;
 		}
@@ -283,19 +321,59 @@ class SecretsFile {
 
 	/** @return ConstantCredential|null */
 	private function constant_credential_if_registered( ProviderCode|string $provider ): ?array {
+		$policy = $this->registered_credential_policy( $provider );
+
+		return null === $policy
+			? null
+			: $this->documents->constant_credential( $this->documents->provider_value( $provider ), $policy );
+	}
+
+	/** @return array{credential: ConstantCredential|null, error: string|null, constant_names: list<string>} */
+	private function inspect_constant_credential_if_registered( ProviderCode|string $provider ): array {
+		$policy = $this->registered_credential_policy( $provider );
+		if ( null === $policy ) {
+			return array(
+				'credential'     => null,
+				'error'          => null,
+				'constant_names' => array(),
+			);
+		}
+
+		return $this->documents->inspect_constant_credential( $this->documents->provider_value( $provider ), $policy );
+	}
+
+	private function registered_credential_policy( ProviderCode|string $provider ): ?ProviderCredentialPolicy {
 		try {
-			$policy = $this->provider_policies->find_credential_policy( $provider );
+			return $this->provider_policies->find_credential_policy( $provider );
 		} catch ( RuntimeException ) {
 			return null;
 		}
-		if ( null === $policy ) {
-			return null;
-		}
-
-		return $this->documents->constant_credential( $this->documents->provider_value( $provider ), $policy );
 	}
 
+	/** Report whether a usable credential is available for the requested ID (or deployment constant when null), failing closed on invalid constants. */
 	public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
+		$normalized_id = null !== $id ? trim( $id ) : '';
+		if ( '' === $normalized_id || self::CONSTANT_PROFILE === $normalized_id ) {
+			if ( ! $this->availability->is_available() ) {
+				if ( self::CONSTANT_PROFILE === $normalized_id ) {
+					return null !== $this->documents->inspect_constant_credential( $this->documents->provider_value( $provider ), $this->provider_policies->credential_policy( $provider ) )['credential'];
+				}
+				$policy = $this->registered_credential_policy( $provider );
+				if ( null !== $policy ) {
+					$inspected = $this->documents->inspect_constant_credential( $this->documents->provider_value( $provider ), $policy );
+					if ( null !== $inspected['credential'] ) {
+						return true;
+					}
+					if ( null !== $inspected['error'] ) {
+						return false;
+					}
+				}
+				$this->store->assert_available();
+			}
+
+			return null !== $this->documents->inspect_constant_credential( $this->documents->provider_value( $provider ), $this->provider_policies->credential_policy( $provider ) )['credential'];
+		}
+
 		return null !== $this->credential_material( $provider, $id );
 	}
 
@@ -510,7 +588,7 @@ class SecretsFile {
 	public function credential_material_tag( ProviderCode|string $provider, string $id ): ?string {
 		$provider_code = $this->documents->provider_value( $provider );
 		if ( self::CONSTANT_PROFILE === $id ) {
-			$record = $this->documents->constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) );
+			$record = $this->documents->inspect_constant_credential( $provider_code, $this->provider_policies->credential_policy( $provider ) )['credential'];
 			$key    = hash_hmac( 'sha256', self::MATERIAL_TAG_LABEL, wp_salt( 'auth' ), true );
 
 			return null === $record ? null : substr( hash_hmac( 'sha256', $provider_code . "\0" . $record['secret'], $key ), 0, 32 );

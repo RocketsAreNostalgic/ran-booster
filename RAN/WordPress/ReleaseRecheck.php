@@ -59,30 +59,34 @@ final class ReleaseRecheck {
 		$property   = self::CONDITIONAL_MAP;
 		foreach ( $transients as $transient_name ) {
 			try {
-				$transient = self::read_raw_transient( $transient_name );
-				if ( ! is_object( $transient ) || ! isset( $transient->{$property} ) || array() === $transient->{$property} ) {
-					continue;
-				}
-				$copy = clone $transient;
-				if ( array() === $targets || ! isset( $copy->{$property} ) || ! is_array( $copy->{$property} ) ) {
-					unset( $copy->{$property} );
-				} else {
-					$removed = 0;
-					$total   = count( $copy->{$property} );
-					foreach ( $targets as $target ) {
-						if ( array_key_exists( $target, $copy->{$property} ) ) {
-							unset( $copy->{$property}[ $target ] );
-							++$removed;
+				for ( $attempt = 0; $attempt < 2; ++$attempt ) {
+					$transient = self::read_raw_transient( $transient_name );
+					if ( ! is_object( $transient ) || ! isset( $transient->{$property} ) || array() === $transient->{$property} ) {
+						break;
+					}
+					$copy = clone $transient;
+					if ( array() === $targets || ! isset( $copy->{$property} ) || ! is_array( $copy->{$property} ) ) {
+						unset( $copy->{$property} );
+					} else {
+						$removed = 0;
+						$total   = count( $copy->{$property} );
+						foreach ( $targets as $target ) {
+							if ( array_key_exists( $target, $copy->{$property} ) ) {
+								unset( $copy->{$property}[ $target ] );
+								++$removed;
+							}
+						}
+						if ( 0 === $removed ) {
+							break;
+						}
+						if ( $removed === $total ) {
+							unset( $copy->{$property} );
 						}
 					}
-					if ( 0 === $removed ) {
-						continue;
-					}
-					if ( $removed === $total ) {
-						unset( $copy->{$property} );
+					if ( self::write_raw_transient( $transient_name, $copy ) ) {
+						break;
 					}
 				}
-				self::write_raw_transient( $transient_name, $copy );
 			} catch ( Throwable ) {
 				continue;
 			}

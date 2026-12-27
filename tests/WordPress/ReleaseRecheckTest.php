@@ -331,6 +331,29 @@ final class ReleaseRecheckTest extends TestCase {
 		$GLOBALS['ran_booster_recheck_read_failure'] = true;
 		ReleaseRecheck::clear_conditional_etags();
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		unset( $GLOBALS['ran_booster_recheck_read_failure'] );
+
+		// A failed first write triggers one bounded re-read/retry without ever deleting the transient.
+		$GLOBALS['ran_booster_recheck_set']                          = array();
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'last_checked'                       => 1700000000,
+			'response'                           => array( 'target/target.php' => (object) array( 'new_version' => '1.1.0' ) ),
+			'ran_wp_release_updater_conditional' => array(
+				'target/target.php' => array( 'etag' => '"p-etag"' ),
+				'other/other.php'   => array( 'etag' => '"o-etag"' ),
+			),
+		);
+		$attempts                                    = 0;
+		$GLOBALS['ran_booster_recheck_write_result'] = static function () use ( &$attempts ): bool {
+			++$attempts;
+			return 2 === $attempts;
+		};
+		ReleaseRecheck::clear_conditional_etags( 'plugin', 'target/target.php' );
+		self::assertSame( 2, $attempts );
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertArrayNotHasKey( 'target/target.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( 'other/other.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( 'target/target.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->response );
 	}
 
 	public function test_purging_an_expired_credential_clears_conditional_etags(): void {
@@ -339,13 +362,16 @@ final class ReleaseRecheckTest extends TestCase {
 		);
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'purge_expired_credentials' )->willReturn( array( 'gh' => array( 'expired-id' ) ) );
-		( new CredentialSelfDestructPurger(
-			$secrets,
-			$this->createStub( CredentialExpiryObservationStore::class ),
-			new InMemoryPublicRepositoryLookupProfileStore(),
-			$this->createStub( RepositoryBranchCheckEvidenceStore::class )
-		) )->purge();
+		$observations = $this->createStub( CredentialExpiryObservationStore::class );
+		$observations->method( 'clear' )->willThrowException( new \RuntimeException( 'CAS contention' ) );
+		$profiles           = new InMemoryPublicRepositoryLookupProfileStore();
+		$profiles->profiles = array( 'gh' => 'expired-id' );
+		$evidence           = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
+		$evidence->expects( self::once() )->method( 'bump_profile_generation' )->with( 'gh', 'expired-id' );
+		$evidence->expects( self::once() )->method( 'bump_provider_generation' )->with( 'gh' );
+		( new CredentialSelfDestructPurger( $secrets, $observations, $profiles, $evidence ) )->purge();
 
+		self::assertNull( $profiles->get( 'gh' ) );
 		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_plugins'] );
 	}
 

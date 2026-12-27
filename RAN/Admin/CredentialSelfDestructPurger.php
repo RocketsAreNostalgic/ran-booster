@@ -46,21 +46,26 @@ final class CredentialSelfDestructPurger {
 					$purged = true;
 					// One line per removed credential: its provider only, never its identifier.
 					$this->log( 'Expired credential purged.', $provider );
-					$this->observations->clear( $provider, $id );
+					try {
+						$this->observations->clear( $provider, $id );
+					} catch ( \Throwable $failure ) {
+						// Observation metadata is advisory. Continue clearing defaults, evidence, and conditional ETags.
+						$this->log( 'Expired credential observation could not be cleared.', $provider, $failure );
+					}
 					try {
 						$this->branch_check_evidence->bump_profile_generation( $provider, $id );
 					} catch ( \Throwable $failure ) {
 						// Evidence is advisory. Continue clearing an expired default profile.
 						$this->log( 'Expired credential evidence could not be invalidated.', $provider, $failure );
 					}
-					if ( $id === $this->public_lookup_profiles->get( $provider ) ) {
-						$this->public_lookup_profiles->set( $provider, null );
-						try {
+					try {
+						if ( $id === $this->public_lookup_profiles->get( $provider ) ) {
+							$this->public_lookup_profiles->set( $provider, null );
 							$this->branch_check_evidence->bump_provider_generation( $provider );
-						} catch ( \Throwable $failure ) {
-							// Expiry cleanup remains useful even if advisory evidence is unavailable.
-							$this->log( 'Expired credential evidence could not be invalidated.', $provider, $failure );
 						}
+					} catch ( \Throwable $failure ) {
+						// Expiry cleanup remains useful even if advisory evidence is unavailable.
+						$this->log( 'Expired credential evidence could not be invalidated.', $provider, $failure );
 					}
 				}
 			}

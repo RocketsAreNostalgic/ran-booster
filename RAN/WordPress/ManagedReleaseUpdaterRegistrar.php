@@ -71,6 +71,11 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 		return is_object( $result ) ? new self( $result ) : null;
 	}
 
+	/**
+	 * Build a Protocol 16 plugin update target handle without exposing raw credential callbacks in traces.
+	 *
+	 * @throws LogicException When the selected updater registrar is incompatible or returns an invalid handle.
+	 */
 	public function plugin(
 		string $plugin_file,
 		?string $repository = null,
@@ -84,6 +89,11 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 		return $this->invoke( 'plugin', array( $plugin_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes ) );
 	}
 
+	/**
+	 * Build a Protocol 16 theme update target handle without exposing raw credential callbacks in traces.
+	 *
+	 * @throws LogicException When the selected updater registrar is incompatible or returns an invalid handle.
+	 */
 	public function theme(
 		string $stylesheet_file,
 		?string $repository = null,
@@ -97,6 +107,11 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 		return $this->invoke( 'theme', array( $stylesheet_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes ) );
 	}
 
+	/**
+	 * Build a Protocol 16 prospective release inspection handle without exposing raw credential callbacks in traces.
+	 *
+	 * @throws LogicException When the selected updater registrar is incompatible or returns an invalid handle.
+	 */
 	public function releases(
 		string $package_type,
 		string $repository,

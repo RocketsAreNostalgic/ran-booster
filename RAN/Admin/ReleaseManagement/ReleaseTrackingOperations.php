@@ -153,6 +153,8 @@ final class ReleaseTrackingOperations {
 	}
 
 	/**
+	 * Run one release-tracking mutation and settle refresh notices against the newly recorded check row and current offer status.
+	 *
 	 * @param array{identity:string,tag:string,version:string,installed_version?:string,confirmation?:array{artifact_identity:string,artifact_sha256:string,installed_version:string}}|null $confirmed_release
 	 * @param array{branch:string,commit:string,branch_version:string,installed_version:string,allow_older:bool}|null $confirmed_return
 	 * @return array{type:string,identifier:string,code:string,successful:bool,reason?:string,check_reason?:string,detail?:string}

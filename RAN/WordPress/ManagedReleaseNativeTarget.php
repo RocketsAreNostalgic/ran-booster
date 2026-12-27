@@ -70,6 +70,7 @@ final class ManagedReleaseNativeTarget implements RepositoryReleaseNativeTarget 
 			&& $this->channel === $channel;
 	}
 
+	/** Register this managed package once with the Protocol 16 registrar, capturing any failure as a closed status code without throwing. */
 	public function register(): bool {
 		$this->last_failure_code  = null;
 		$this->failure_last_check = null;

@@ -20,17 +20,16 @@ require_once dirname( __DIR__ ) . '/Support/NonceFieldHttpFunctions.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\Component\NonceField;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\PackageAdminController;
-use RAN\PackageRepositoryRequestResolver;
 use RAN\Admin\ProviderProfileAdminController;
 use RAN\AdoptionIdentity;
 use RAN\Dashboard;
 use RAN\Dispatcher;
 use RAN\ManagedRepository;
 use RAN\PackageOperation;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
@@ -42,6 +41,8 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
+use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\HtmxResponseCapture;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
@@ -49,6 +50,8 @@ use RAN\Theme;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
+	use AssertsExceptions;
+	use AssertsMarkupStrings;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -79,185 +82,42 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 
 	/** @return array<string, array{array<string, mixed>, string, string}> */
 	public static function credential_nonce_replay_cases(): array {
+		$nonce = static fn ( string $action, string $provider, ?string $id = null ): string => ProviderProfileAdminController::nonce_action( $action, $provider, $id );
+		$case  = static function ( string $action, string $provider, ?string $id, string $minted_for, string $region ): array {
+			$request = array(
+				'action'   => $action,
+				'provider' => $provider,
+			);
+			if ( null !== $id ) {
+				$request['id'] = $id;
+			}
+			if ( str_starts_with( $action, 'delete-' ) || str_starts_with( $action, 'swap-' ) ) {
+				$request['confirmed'] = '1';
+			}
+
+			return array( $request, $minted_for, $region );
+		};
+
 		return array(
-			'create access nonce replayed on replace access' => array(
-				array(
-					'action'   => 'save-access-profile',
-					'provider' => 'gh',
-					'id'       => 'cred_a',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh' ),
-				'ran-booster-access-profile-error',
-			),
-			'replace access nonce replayed on create access' => array(
-				array(
-					'action'   => 'save-access-profile',
-					'provider' => 'gh',
-					'id'       => '',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-access-profile-error',
-			),
-			'replace access nonce replayed on other profile id' => array(
-				array(
-					'action'   => 'save-access-profile',
-					'provider' => 'gh',
-					'id'       => 'cred_b',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-access-profile-error',
-			),
-			'replace access nonce replayed on other provider' => array(
-				array(
-					'action'   => 'save-access-profile',
-					'provider' => 'bb',
-					'id'       => 'cred_a',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-access-profile-error',
-			),
-			'delete access nonce replayed on other profile id' => array(
-				array(
-					'action'    => 'delete-access-profile',
-					'provider'  => 'gh',
-					'id'        => 'cred_b',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-delete-access-profile-error',
-			),
-			'delete access nonce replayed on other provider' => array(
-				array(
-					'action'    => 'delete-access-profile',
-					'provider'  => 'bb',
-					'id'        => 'cred_a',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-delete-access-profile-error',
-			),
-			'replace access nonce replayed on delete access' => array(
-				array(
-					'action'    => 'delete-access-profile',
-					'provider'  => 'gh',
-					'id'        => 'cred_a',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-delete-access-profile-error',
-			),
-			'swap access nonce replayed on other profile id' => array(
-				array(
-					'action'    => 'swap-access-profile',
-					'provider'  => 'gh',
-					'id'        => 'cred_b',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'swap-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-swap-access-profile-error',
-			),
-			'delete access nonce replayed on swap access' => array(
-				array(
-					'action'    => 'swap-access-profile',
-					'provider'  => 'gh',
-					'id'        => 'cred_a',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-swap-access-profile-error',
-			),
-			'validate access nonce replayed on other profile id' => array(
-				array(
-					'action'   => 'validate-access-profile',
-					'provider' => 'gh',
-					'id'       => 'cred_b',
-				),
-				ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-credential-validation-error-cred_b',
-			),
-			'validate access nonce replayed on other provider' => array(
-				array(
-					'action'   => 'validate-access-profile',
-					'provider' => 'bb',
-					'id'       => 'cred_a',
-				),
-				ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-credential-validation-error-cred_a',
-			),
-			'validate access nonce replayed on delete access' => array(
-				array(
-					'action'    => 'delete-access-profile',
-					'provider'  => 'gh',
-					'id'        => 'cred_a',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-delete-access-profile-error',
-			),
-			'create webhook nonce replayed on replace webhook' => array(
-				array(
-					'action'   => 'save-webhook-profile',
-					'provider' => 'gh',
-					'id'       => 'hook_a',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh' ),
-				'ran-booster-webhook-profile-error',
-			),
-			'replace webhook nonce replayed on other profile id' => array(
-				array(
-					'action'   => 'save-webhook-profile',
-					'provider' => 'gh',
-					'id'       => 'hook_b',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh', 'hook_a' ),
-				'ran-booster-webhook-profile-error',
-			),
-			'replace webhook nonce replayed on other provider' => array(
-				array(
-					'action'   => 'save-webhook-profile',
-					'provider' => 'bb',
-					'id'       => 'hook_a',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh', 'hook_a' ),
-				'ran-booster-webhook-profile-error',
-			),
-			'delete webhook nonce replayed on other profile id' => array(
-				array(
-					'action'    => 'delete-webhook-profile',
-					'provider'  => 'gh',
-					'id'        => 'hook_b',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'delete-webhook-profile', 'gh', 'hook_a' ),
-				'ran-booster-delete-webhook-profile-error',
-			),
-			'create access nonce replayed on create webhook' => array(
-				array(
-					'action'   => 'save-webhook-profile',
-					'provider' => 'gh',
-					'id'       => '',
-				),
-				ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh' ),
-				'ran-booster-webhook-profile-error',
-			),
-			'pipe-injected provider cannot collide with target' => array(
-				array(
-					'action'    => 'delete-access-profile',
-					'provider'  => 'gh|cred_a',
-					'id'        => '',
-					'confirmed' => '1',
-				),
-				ProviderProfileAdminController::nonce_action( 'delete-access-profile', 'gh', 'cred_a' ),
-				'ran-booster-delete-access-profile-error',
-			),
-			'legacy shared save-secrets nonce is always rejected' => array(
-				array(
-					'action'   => 'save-access-profile',
-					'provider' => 'gh',
-				),
-				'ran-booster-save-secrets',
-				'ran-booster-access-profile-error',
-			),
+			'create access nonce replayed on replace access' => $case( 'save-access-profile', 'gh', 'cred_a', $nonce( 'save-access-profile', 'gh' ), 'ran-booster-access-profile-error' ),
+			'replace access nonce replayed on create access' => $case( 'save-access-profile', 'gh', '', $nonce( 'save-access-profile', 'gh', 'cred_a' ), 'ran-booster-access-profile-error' ),
+			'replace access nonce replayed on other profile id' => $case( 'save-access-profile', 'gh', 'cred_b', $nonce( 'save-access-profile', 'gh', 'cred_a' ), 'ran-booster-access-profile-error' ),
+			'replace access nonce replayed on other provider' => $case( 'save-access-profile', 'bb', 'cred_a', $nonce( 'save-access-profile', 'gh', 'cred_a' ), 'ran-booster-access-profile-error' ),
+			'delete access nonce replayed on other profile id' => $case( 'delete-access-profile', 'gh', 'cred_b', $nonce( 'delete-access-profile', 'gh', 'cred_a' ), 'ran-booster-delete-access-profile-error' ),
+			'delete access nonce replayed on other provider' => $case( 'delete-access-profile', 'bb', 'cred_a', $nonce( 'delete-access-profile', 'gh', 'cred_a' ), 'ran-booster-delete-access-profile-error' ),
+			'replace access nonce replayed on delete access' => $case( 'delete-access-profile', 'gh', 'cred_a', $nonce( 'save-access-profile', 'gh', 'cred_a' ), 'ran-booster-delete-access-profile-error' ),
+			'swap access nonce replayed on other profile id' => $case( 'swap-access-profile', 'gh', 'cred_b', $nonce( 'swap-access-profile', 'gh', 'cred_a' ), 'ran-booster-swap-access-profile-error' ),
+			'delete access nonce replayed on swap access' => $case( 'swap-access-profile', 'gh', 'cred_a', $nonce( 'delete-access-profile', 'gh', 'cred_a' ), 'ran-booster-swap-access-profile-error' ),
+			'validate access nonce replayed on other profile id' => $case( 'validate-access-profile', 'gh', 'cred_b', $nonce( 'validate-access-profile', 'gh', 'cred_a' ), 'ran-booster-credential-validation-error-cred_b' ),
+			'validate access nonce replayed on other provider' => $case( 'validate-access-profile', 'bb', 'cred_a', $nonce( 'validate-access-profile', 'gh', 'cred_a' ), 'ran-booster-credential-validation-error-cred_a' ),
+			'validate access nonce replayed on delete access' => $case( 'delete-access-profile', 'gh', 'cred_a', $nonce( 'validate-access-profile', 'gh', 'cred_a' ), 'ran-booster-delete-access-profile-error' ),
+			'create webhook nonce replayed on replace webhook' => $case( 'save-webhook-profile', 'gh', 'hook_a', $nonce( 'save-webhook-profile', 'gh' ), 'ran-booster-webhook-profile-error' ),
+			'replace webhook nonce replayed on other profile id' => $case( 'save-webhook-profile', 'gh', 'hook_b', $nonce( 'save-webhook-profile', 'gh', 'hook_a' ), 'ran-booster-webhook-profile-error' ),
+			'replace webhook nonce replayed on other provider' => $case( 'save-webhook-profile', 'bb', 'hook_a', $nonce( 'save-webhook-profile', 'gh', 'hook_a' ), 'ran-booster-webhook-profile-error' ),
+			'delete webhook nonce replayed on other profile id' => $case( 'delete-webhook-profile', 'gh', 'hook_b', $nonce( 'delete-webhook-profile', 'gh', 'hook_a' ), 'ran-booster-delete-webhook-profile-error' ),
+			'create access nonce replayed on create webhook' => $case( 'save-webhook-profile', 'gh', '', $nonce( 'save-access-profile', 'gh' ), 'ran-booster-webhook-profile-error' ),
+			'pipe-injected provider cannot collide with target' => $case( 'delete-access-profile', 'gh|cred_a', '', $nonce( 'delete-access-profile', 'gh', 'cred_a' ), 'ran-booster-delete-access-profile-error' ),
+			'legacy shared save-secrets nonce is always rejected' => $case( 'save-access-profile', 'gh', null, 'ran-booster-save-secrets', 'ran-booster-access-profile-error' ),
 		);
 	}
 
@@ -269,12 +129,9 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		string $expected_region
 	): void {
 		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->expects( self::never() )->method( 'save_credential' );
-		$secrets->expects( self::never() )->method( 'delete_credential' );
-		$secrets->expects( self::never() )->method( 'save_webhook' );
-		$secrets->expects( self::never() )->method( 'delete_webhook' );
-		$secrets->expects( self::never() )->method( 'credential_profiles' );
-		$secrets->expects( self::never() )->method( 'webhook_profiles' );
+		foreach ( array( 'save_credential', 'delete_credential', 'save_webhook', 'delete_webhook', 'credential_profiles', 'webhook_profiles' ) as $method ) {
+			$secrets->expects( self::never() )->method( $method );
+		}
 
 		$dashboard  = $this->createMock( Dashboard::class );
 		$controller = new class(
@@ -312,91 +169,33 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$_POST['ran_booster']       = $request;
 
 		$dispatcher = $this->dispatcher( $dashboard, provider_profile_controller: $controller );
-		try {
-			$dispatcher->dispatch_post_requests();
-			self::fail( 'A replayed credential/webhook nonce must be rejected before accessing secrets.' );
-		} catch ( \RuntimeException $rejected ) {
-			self::assertSame( 'HTMX_NONCE_REJECTED', $rejected->getMessage() );
-		}
+		self::assert_throws(
+			\RuntimeException::class,
+			static fn () => $dispatcher->dispatch_post_requests(),
+			'A replayed credential/webhook nonce must be rejected before accessing secrets.',
+			'HTMX_NONCE_REJECTED'
+		);
 
 		self::assertSame( $expected_region, $controller->expired_region );
 		self::assertSame( 'Your session expired. Reload the page and try again.', $controller->expired_error );
 		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
-	/** @return array<string, array{string, string, string, string, string}> */
+	/** @return array<string, array{string, string, string, string}> */
 	public static function package_nonce_replay_cases(): array {
+		$nonce = static fn ( string $action, string $target ): string => PackageAdminController::package_nonce_action( $action, $target );
+
 		return array(
-			'edit-plugin Package A nonce rejected for Package B' => array(
-				'edit-plugin',
-				'file',
-				'plugin-a/plugin-a.php',
-				'plugin-b/plugin-b.php',
-				PackageAdminController::package_nonce_action( 'edit-plugin', 'plugin-a/plugin-a.php' ),
-			),
-			'edit-theme Theme A nonce rejected for Theme B' => array(
-				'edit-theme',
-				'stylesheet',
-				'theme-a',
-				'theme-b',
-				PackageAdminController::package_nonce_action( 'edit-theme', 'theme-a' ),
-			),
-			'update-plugin Package A nonce rejected for Package B' => array(
-				'update-plugin',
-				'file',
-				'plugin-a/plugin-a.php',
-				'plugin-b/plugin-b.php',
-				PackageAdminController::package_nonce_action( 'update-plugin', 'plugin-a/plugin-a.php' ),
-			),
-			'update-theme Theme A nonce rejected for Theme B' => array(
-				'update-theme',
-				'stylesheet',
-				'theme-a',
-				'theme-b',
-				PackageAdminController::package_nonce_action( 'update-theme', 'theme-a' ),
-			),
-			'unlink-plugin Package A nonce rejected for Package B' => array(
-				'unlink-plugin',
-				'file',
-				'plugin-a/plugin-a.php',
-				'plugin-b/plugin-b.php',
-				PackageAdminController::package_nonce_action( 'unlink-plugin', 'plugin-a/plugin-a.php' ),
-			),
-			'unlink-theme Theme A nonce rejected for Theme B' => array(
-				'unlink-theme',
-				'stylesheet',
-				'theme-a',
-				'theme-b',
-				PackageAdminController::package_nonce_action( 'unlink-theme', 'theme-a' ),
-			),
-			'unlink-delete-plugin Package A nonce rejected for Package B' => array(
-				'unlink-delete-plugin',
-				'file',
-				'plugin-a/plugin-a.php',
-				'plugin-b/plugin-b.php',
-				PackageAdminController::package_nonce_action( 'unlink-delete-plugin', 'plugin-a/plugin-a.php' ),
-			),
-			'unlink-delete-theme Theme A nonce rejected for Theme B' => array(
-				'unlink-delete-theme',
-				'stylesheet',
-				'theme-a',
-				'theme-b',
-				PackageAdminController::package_nonce_action( 'unlink-delete-theme', 'theme-a' ),
-			),
-			'edit-plugin nonce rejected for update-plugin on same package' => array(
-				'update-plugin',
-				'file',
-				'plugin-a/plugin-a.php',
-				'plugin-a/plugin-a.php',
-				PackageAdminController::package_nonce_action( 'edit-plugin', 'plugin-a/plugin-a.php' ),
-			),
-			'legacy unbound edit-plugin nonce rejected' => array(
-				'edit-plugin',
-				'file',
-				'plugin-a/plugin-a.php',
-				'plugin-a/plugin-a.php',
-				'edit-plugin',
-			),
+			'edit-plugin Package A nonce rejected for Package B' => array( 'edit-plugin', 'file', 'plugin-b/plugin-b.php', $nonce( 'edit-plugin', 'plugin-a/plugin-a.php' ) ),
+			'edit-theme Theme A nonce rejected for Theme B' => array( 'edit-theme', 'stylesheet', 'theme-b', $nonce( 'edit-theme', 'theme-a' ) ),
+			'update-plugin Package A nonce rejected for Package B' => array( 'update-plugin', 'file', 'plugin-b/plugin-b.php', $nonce( 'update-plugin', 'plugin-a/plugin-a.php' ) ),
+			'update-theme Theme A nonce rejected for Theme B' => array( 'update-theme', 'stylesheet', 'theme-b', $nonce( 'update-theme', 'theme-a' ) ),
+			'unlink-plugin Package A nonce rejected for Package B' => array( 'unlink-plugin', 'file', 'plugin-b/plugin-b.php', $nonce( 'unlink-plugin', 'plugin-a/plugin-a.php' ) ),
+			'unlink-theme Theme A nonce rejected for Theme B' => array( 'unlink-theme', 'stylesheet', 'theme-b', $nonce( 'unlink-theme', 'theme-a' ) ),
+			'unlink-delete-plugin Package A nonce rejected for Package B' => array( 'unlink-delete-plugin', 'file', 'plugin-b/plugin-b.php', $nonce( 'unlink-delete-plugin', 'plugin-a/plugin-a.php' ) ),
+			'unlink-delete-theme Theme A nonce rejected for Theme B' => array( 'unlink-delete-theme', 'stylesheet', 'theme-b', $nonce( 'unlink-delete-theme', 'theme-a' ) ),
+			'edit-plugin nonce rejected for update-plugin on same package' => array( 'update-plugin', 'file', 'plugin-a/plugin-a.php', $nonce( 'edit-plugin', 'plugin-a/plugin-a.php' ) ),
+			'legacy unbound edit-plugin nonce rejected' => array( 'edit-plugin', 'file', 'plugin-a/plugin-a.php', 'edit-plugin' ),
 		);
 	}
 
@@ -404,11 +203,9 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 	public function test_package_nonces_reject_cross_package_and_cross_operation_replays(
 		string $action,
 		string $identifier_field,
-		string $original_target,
 		string $submitted_target,
 		string $minted_for_action
 	): void {
-		unset( $original_target );
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'post_package_operation' );
 
@@ -422,11 +219,7 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$captured = HtmxResponseCapture::capture(
 			fn () => $this->dispatcher( $dashboard )->dispatch_post_requests()
 		);
-		self::assertTrue( $captured->terminated, 'A replayed package nonce must be rejected before executing the package operation.' );
-		self::assertSame( 422, $captured->status );
-		self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
-		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
-		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+		self::assert_package_nonce_rejected( $captured, 'A replayed package nonce must be rejected before executing the package operation.' );
 	}
 
 	public function test_reinstall_after_save_rejects_reinstall_nonce_minted_for_different_package(): void {
@@ -445,13 +238,10 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$captured = HtmxResponseCapture::capture(
 			fn () => $this->dispatcher( $dashboard )->dispatch_post_requests()
 		);
-		self::assertTrue( $captured->terminated, 'A reinstall nonce minted for Package A must be rejected when saving and reinstalling Package B.' );
-		self::assertSame( 422, $captured->status );
-		self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
-		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
-		self::assertSame(
-			array( PackageAdminController::package_nonce_action( 'edit-plugin', 'plugin-b/plugin-b.php' ) ),
-			$GLOBALS['ran_booster_test_nonce_checks']
+		self::assert_package_nonce_rejected(
+			$captured,
+			'A reinstall nonce minted for Package A must be rejected when saving and reinstalling Package B.',
+			array( PackageAdminController::package_nonce_action( 'edit-plugin', 'plugin-b/plugin-b.php' ) )
 		);
 	}
 
@@ -483,22 +273,7 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$is_plugin = 'file' === $identifier_field;
 		$is_edit   = str_starts_with( $action, 'edit-' );
 		$package   = $is_plugin
-			? Plugin::from_wp_array(
-				$canonical_identifier,
-				array(
-					'Name'        => "It's Plugin",
-					'PluginURI'   => '',
-					'Version'     => '1.0.0',
-					'Description' => '',
-					'Author'      => '',
-					'AuthorURI'   => '',
-					'TextDomain'  => 'its-plugin',
-					'DomainPath'  => '',
-					'Network'     => false,
-					'Title'       => "It's Plugin",
-					'AuthorName'  => '',
-				)
-			)
+			? $this->stub_plugin( $canonical_identifier, "It's Plugin", 'its-plugin' )
 			: new class( $canonical_identifier ) extends Theme {
 				public function __construct( string $stylesheet = '' ) {
 					$this->stylesheet = $stylesheet;
@@ -534,16 +309,10 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$plugins = $this->createMock( PluginRepository::class );
 		$themes  = $this->createMock( ThemeRepository::class );
 		if ( $is_edit && $is_plugin ) {
-			$plugins->expects( self::once() )
-				->method( 'booster_plugin_from_file' )
-				->with( $canonical_identifier )
-				->willReturn( $package );
+			$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( $canonical_identifier )->willReturn( $package );
 			$themes->expects( self::never() )->method( 'booster_theme_from_stylesheet' );
 		} elseif ( $is_edit ) {
-			$themes->expects( self::once() )
-				->method( 'booster_theme_from_stylesheet' )
-				->with( $canonical_identifier )
-				->willReturn( $package );
+			$themes->expects( self::once() )->method( 'booster_theme_from_stylesheet' )->with( $canonical_identifier )->willReturn( $package );
 			$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
 		} else {
 			$plugins->expects( self::never() )->method( 'booster_plugin_from_file' );
@@ -676,11 +445,7 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 			$captured = HtmxResponseCapture::capture(
 				static fn () => $dispatcher->dispatch_post_requests()
 			);
-			self::assertTrue( $captured->terminated, 'A mismatched nonce for a slashed package identifier must fail cleanly.' );
-			self::assertSame( 422, $captured->status );
-			self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
-			self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
-			self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
+			self::assert_package_nonce_rejected( $captured, 'A mismatched nonce for a slashed package identifier must fail cleanly.' );
 		}
 	}
 
@@ -756,8 +521,13 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$replace_html = (string) ob_get_clean();
 
 		$expected_replace_action = ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh', 'hook_repo_1' );
-		self::assertStringContainsString( 'name="_wpnonce" value="' . $expected_replace_action . '"', $replace_html );
-		self::assertStringContainsString( 'data-profile-nonce="' . wp_create_nonce( $expected_replace_action ) . '"', $replace_html );
+		self::assert_contains_all(
+			$replace_html,
+			array(
+				'name="_wpnonce" value="' . $expected_replace_action . '"',
+				'data-profile-nonce="' . wp_create_nonce( $expected_replace_action ) . '"',
+			)
+		);
 		self::assertStringNotContainsString( 'ran-booster-save-secrets', $replace_html );
 
 		$manual_setup['repository_profile'] = null;
@@ -766,8 +536,13 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$create_html = (string) ob_get_clean();
 
 		$expected_create_action = ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh' );
-		self::assertStringContainsString( 'name="_wpnonce" value="' . $expected_create_action . '"', $create_html );
-		self::assertStringContainsString( 'data-profile-nonce="' . wp_create_nonce( $expected_create_action ) . '"', $create_html );
+		self::assert_contains_all(
+			$create_html,
+			array(
+				'name="_wpnonce" value="' . $expected_create_action . '"',
+				'data-profile-nonce="' . wp_create_nonce( $expected_create_action ) . '"',
+			)
+		);
 
 		// RepositoryDetailRenderer derives the exact profile-bound webhook nonce from edit_url's tab when not explicitly supplied.
 		ob_start();
@@ -785,30 +560,12 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		);
 		$secret_row_html = (string) ob_get_clean();
 
-		self::assertStringContainsString(
-			'data-nonce="' . wp_create_nonce( $expected_replace_action ) . '"',
-			$secret_row_html
-		);
+		self::assertStringContainsString( 'data-nonce="' . wp_create_nonce( $expected_replace_action ) . '"', $secret_row_html );
 	}
 
 	public function test_package_danger_zone_and_provider_modals_render_target_bound_nonces(): void {
 		$package_view     = \RAN\Admin\PackagePagePresenter::plugin();
-		$package          = \RAN\Plugin::from_wp_array(
-			'plugin-a/plugin-a.php',
-			array(
-				'Name'        => 'Plugin A',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => 'plugin-a',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Plugin A',
-				'AuthorName'  => '',
-			)
-		);
+		$package          = $this->stub_plugin( 'plugin-a/plugin-a.php', 'Plugin A', 'plugin-a' );
 		$identifier_value = 'plugin-a/plugin-a.php';
 		$package_readopt  = false;
 
@@ -826,19 +583,15 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		$unlink_b        = PackageAdminController::package_nonce_action( 'unlink-plugin', 'plugin-b/plugin-b.php' );
 		$unlink_delete_b = PackageAdminController::package_nonce_action( 'unlink-delete-plugin', 'plugin-b/plugin-b.php' );
 
-		self::assertStringContainsString( 'name="_wpnonce" value="' . $unlink_a . '"', $danger_a );
-		self::assertStringContainsString( 'name="_wpnonce" value="' . $unlink_delete_a . '"', $danger_a );
+		self::assert_contains_all( $danger_a, array( 'name="_wpnonce" value="' . $unlink_a . '"', 'name="_wpnonce" value="' . $unlink_delete_a . '"' ) );
 		self::assertStringNotContainsString( 'value="' . $unlink_b . '"', $danger_a );
-		self::assertStringContainsString( 'name="_wpnonce" value="' . $unlink_b . '"', $danger_b );
-		self::assertStringContainsString( 'name="_wpnonce" value="' . $unlink_delete_b . '"', $danger_b );
+		self::assert_contains_all( $danger_b, array( 'name="_wpnonce" value="' . $unlink_b . '"', 'name="_wpnonce" value="' . $unlink_delete_b . '"' ) );
 
 		$provider                = array(
 			'code'             => 'gh',
 			'label'            => 'GitHub',
 			'owner_label'      => 'Organization or user',
-			'capabilities'     => array(
-				'webhook_lifecycle' => true,
-			),
+			'capabilities'     => array( 'webhook_lifecycle' => true ),
 			'credential_kinds' => array(
 				array(
 					'code'               => 'pat',
@@ -909,15 +662,42 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
 		$modals_html = (string) ob_get_clean();
 
-		self::assertStringContainsString(
-			'name="_wpnonce" value="' . ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh' ) . '"',
-			$modals_html
-		);
-		self::assertStringContainsString(
-			'name="_wpnonce" value="' . ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh', 'hook_edit_1' ) . '"',
-			$modals_html
+		self::assert_contains_all(
+			$modals_html,
+			array(
+				'name="_wpnonce" value="' . ProviderProfileAdminController::nonce_action( 'save-access-profile', 'gh' ) . '"',
+				'name="_wpnonce" value="' . ProviderProfileAdminController::nonce_action( 'save-webhook-profile', 'gh', 'hook_edit_1' ) . '"',
+			)
 		);
 		self::assertStringNotContainsString( 'ran-booster-save-secrets', $modals_html );
+	}
+
+	/** @param list<string> $expected_nonce_checks */
+	private static function assert_package_nonce_rejected( HtmxResponseCapture $captured, string $message, array $expected_nonce_checks = array() ): void {
+		self::assertTrue( $captured->terminated, $message );
+		self::assertSame( 422, $captured->status );
+		self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
+		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
+		self::assertSame( $expected_nonce_checks, $GLOBALS['ran_booster_test_nonce_checks'] );
+	}
+
+	private function stub_plugin( string $file, string $name, string $text_domain ): Plugin {
+		return Plugin::from_wp_array(
+			$file,
+			array(
+				'Name'        => $name,
+				'PluginURI'   => '',
+				'Version'     => '1.0.0',
+				'Description' => '',
+				'Author'      => '',
+				'AuthorURI'   => '',
+				'TextDomain'  => $text_domain,
+				'DomainPath'  => '',
+				'Network'     => false,
+				'Title'       => $name,
+				'AuthorName'  => '',
+			)
+		);
 	}
 
 	private function dispatcher(

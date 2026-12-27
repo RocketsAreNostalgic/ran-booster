@@ -18,7 +18,6 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentStorageFailure;
 use RAN\Deployment\PackageInstalledAction;
 use RAN\Deployment\PackageMutationGuard;
-use RAN\Deployment\PackageSourceGate;
 use RAN\Logging\BoosterLogger;
 use RAN\Package;
 use RAN\PackageArtifactLimit;
@@ -246,9 +245,6 @@ final readonly class ReleaseTrackingMutationService {
 		Package $package,
 		int $actor_user_id
 	): ReleaseTrackingResult {
-		if ( PackageSourceGate::pauses( PackageSource::RELEASE_ASSET, fresh: true ) ) {
-			return self::source_paused();
-		}
 		try {
 			if ( ! $this->reader->release_source_supported( $package ) ) {
 				return $this->subdirectory_not_supported();
@@ -716,8 +712,8 @@ final readonly class ReleaseTrackingMutationService {
 		return ReleaseTrackingResult::failed( $code, $message );
 	}
 
-	/** Log and construct the closed source-paused refusal shared by release mutations. */
-	public static function source_paused(): ReleaseTrackingResult {
+	/** Log and construct the closed source-paused refusal for Return-to-Branch failures. */
+	private static function source_paused(): ReleaseTrackingResult {
 		BoosterLogger::log(
 			'release operation refused',
 			array(

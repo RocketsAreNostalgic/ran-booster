@@ -979,7 +979,6 @@ final class ReleaseSwitchWorkflowController {
 			PackageSource::BRANCH->value !== $status->source() || ! $status->eligible() => 'source_changed',
 			$policy => 'policy_forced_off',
 			'disabled' === $status->deployment_policy() => 'policy_disabled',
-			PackageSourceGate::pauses( PackageSource::RELEASE_ASSET ) => 'source_paused',
 			default => '',
 		};
 		if ( '' !== $basic ) {

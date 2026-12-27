@@ -1,11 +1,16 @@
 <?php
+/**
+ * Isolated tests for local GitHub visibility eligibility and management-admission range locking.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GitHubVisibility;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
@@ -16,60 +21,35 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Support\AssertsExceptions;
 use RuntimeException;
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+require_once __DIR__ . '/GitHubVisibilityConnection.php';
+
 final class GitHubVisibilityTest extends TestCase {
+	use AssertsExceptions;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle signature.
-	protected function setUp(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		require __DIR__ . '/GitHubVisibilityConnection.php';
-	}
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_visibility_projections_require_an_admitted_bundled_github_supplier(): void {
+		self::assert_projection( $this->visibility(), false, 'provider_registry_unknown', 'missing admission sources' );
 
-	public function test_missing_local_admission_sources_fail_visible(): void {
-		$visibility = new GitHubVisibility( new GeneralPreferenceStore(), connection: new GitHubVisibilityConnection() );
-
-		self::assertSame(
-			array(
-				'hidden'   => false,
-				'eligible' => false,
-				'reason'   => 'provider_registry_unknown',
-			),
-			$visibility->projection()
-		);
-	}
-
-	public function test_only_the_bundled_supplier_can_be_hidden(): void {
-		$visibility = static function ( string $supplier ): GitHubVisibility {
-			$providers = GitHubSupplierState::apply( new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) ), $supplier, array( 'alpha' ) );
-			$providers->seal();
-			return new GitHubVisibility( new GeneralPreferenceStore(), $providers, new GitHubVisibilityConnection() );
-		};
-
-		self::assertSame(
-			array(
-				'hidden'   => false,
-				'eligible' => true,
-				'reason'   => 'not_requested',
-			),
-			$visibility( ProviderRegistry::GITHUB_BUNDLED )->projection()
-		);
-		foreach ( array( 'alpha', ProviderRegistry::GITHUB_SUPERSEDE_FAILED, ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT ) as $supplier ) {
-			self::assertSame(
-				array(
-					'hidden'   => false,
-					'eligible' => false,
-					'reason'   => 'active_github_replacement',
-				),
-				$visibility( $supplier )->projection(),
-				$supplier
+		foreach ( array(
+			ProviderRegistry::GITHUB_BUNDLED            => array( true, 'not_requested' ),
+			'alpha'                                     => array( false, 'active_github_replacement' ),
+			ProviderRegistry::GITHUB_SUPERSEDE_FAILED   => array( false, 'active_github_replacement' ),
+			ProviderRegistry::GITHUB_SUPERSEDE_CONFLICT => array( false, 'active_github_replacement' ),
+		) as $supplier => [ $eligible, $reason ] ) {
+			$providers = GitHubSupplierState::apply(
+				new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ), new ExternalFixtureProvider( 'bb' ) ) ),
+				$supplier,
+				array( 'alpha' )
 			);
+			$providers->seal();
+			self::assert_projection( $this->visibility( $providers ), $eligible, $reason, $supplier );
 		}
-	}
 
-	public function test_github_stays_visible_when_its_bundled_module_failed_to_build(): void {
 		$credentials = $this->createStub( ProviderCredentialStore::class );
 		$evidence    = $this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class );
 		$providers   = new ProviderRegistry(
@@ -83,41 +63,46 @@ final class GitHubVisibilityTest extends TestCase {
 		);
 		$providers->seal();
 
-		self::assertNull( $providers->github_supplier() );
+		self::assertNull( $providers->github_supplier(), 'failed bundled module' );
+		self::assert_projection( $this->visibility( $providers ), false, 'provider_registry_unknown', 'failed bundled module' );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_management_admission_locks_github_range_and_refuses_unknown_inventory(): void {
+		$connection = new GitHubVisibilityConnection();
+		$result     = $this->visibility( null, $connection )->with_management_admission_lock( static fn (): string => 'saved' );
+		self::assertSame( 'saved', $result, 'successful lock' );
+		self::assertSame( array( "SELECT id FROM `wp_ran_booster_packages` WHERE provider = 'gh' FOR UPDATE" ), $connection->queries, 'successful lock' );
+
+		$failing            = new GitHubVisibilityConnection();
+		$failing->fail_read = true;
+		$calls              = new \ArrayObject();
+		self::assert_throws(
+			RuntimeException::class,
+			fn () => $this->visibility( null, $failing )->with_management_admission_lock(
+				static function () use ( $calls ): void {
+					$calls->append( 'called' );
+				}
+			),
+			'unknown inventory'
+		);
+		self::assertCount( 0, $calls, 'unknown inventory' );
+	}
+
+	private static function assert_projection( GitHubVisibility $visibility, bool $eligible, string $reason, string $message ): void {
 		self::assertSame(
 			array(
 				'hidden'   => false,
-				'eligible' => false,
-				'reason'   => 'provider_registry_unknown',
+				'eligible' => $eligible,
+				'reason'   => $reason,
 			),
-			( new GitHubVisibility( new GeneralPreferenceStore(), $providers, new GitHubVisibilityConnection() ) )->projection()
+			$visibility->projection(),
+			$message
 		);
 	}
 
-	public function test_management_admission_locks_the_exact_github_provider_range_before_save_work(): void {
-		$connection = new GitHubVisibilityConnection();
-		$visibility = new GitHubVisibility( new GeneralPreferenceStore(), connection: $connection );
-		$result     = $visibility->with_management_admission_lock( static fn (): string => 'saved' );
-
-		self::assertSame( 'saved', $result );
-		self::assertSame( array( "SELECT id FROM `wp_ran_booster_packages` WHERE provider = 'gh' FOR UPDATE" ), $connection->queries );
-	}
-
-	public function test_management_admission_refuses_unknown_inventory_before_save_work(): void {
-		$connection            = new GitHubVisibilityConnection();
-		$connection->fail_read = true;
-		$visibility            = new GitHubVisibility( new GeneralPreferenceStore(), connection: $connection );
-		$called                = false;
-
-		$this->expectException( RuntimeException::class );
-		try {
-			$visibility->with_management_admission_lock(
-				static function () use ( &$called ): void {
-					$called = true;
-				}
-			);
-		} finally {
-			self::assertFalse( $called );
-		}
+	private function visibility( ?ProviderRegistry $providers = null, ?GitHubVisibilityConnection $connection = null ): GitHubVisibility {
+		return new GitHubVisibility( new GeneralPreferenceStore(), $providers, $connection ?? new GitHubVisibilityConnection() );
 	}
 }

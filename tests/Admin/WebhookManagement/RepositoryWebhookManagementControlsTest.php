@@ -33,6 +33,7 @@ use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CompleteWebhookManagementCapabilityProvider;
 use RAN\Tests\Support\UnnormalizedWebhookManagementCapabilityProvider;
 use RAN\Webhook\WebhookStateStore;
@@ -43,6 +44,8 @@ require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
  * @phpstan-import-type CredentialProfile from SecretsFile
  */
 final class RepositoryWebhookManagementControlsTest extends TestCase {
+	use AssertsMarkupStrings;
+
 	private const string RETURN_URL        = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
 	private const string HOOKS_URL         = 'https://fixture-provider.example.test/owner%2Frepo/settings/hooks';
 	private const string MANUAL_SETUP_HTML = '<div data-ran-booster-manual-setup-content>Manual steps</div>';
@@ -103,29 +106,38 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assertSame( self::HOOKS_URL, $rendered['webhooks_url'] );
 
 		// #974 + #1445: required label, novalidate form, credential preselection, aria-describedby hint, and hidden ValidityIndicator above hint.
-		self::assertStringContainsString( 'Management credential (required)</label>', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'Management credential (required)</label>',
+				'id="repository-webhook-management-saved-credential-error"',
+				'id="repository-webhook-management-saved-credential-hint"',
+				'aria-describedby="repository-webhook-management-saved-credential-hint"',
+			)
+		);
 		self::assertMatchesRegularExpression( '/<form id="repository-webhook-management-form"[^>]*\bnovalidate\b/', $html );
-		self::assertStringContainsString( 'id="repository-webhook-management-saved-credential-error"', $html );
-		self::assertStringContainsString( 'id="repository-webhook-management-saved-credential-hint"', $html );
-		self::assertStringContainsString( 'aria-describedby="repository-webhook-management-saved-credential-hint"', $html );
 		self::assertMatchesRegularExpression( '/<option value="cred_1" selected(?:\s*=\s*[\'"]selected[\'"])?>/', $html );
 		// Secret picker does not carry HTML required attribute, but preselects Booster's created secret.
 		self::assertMatchesRegularExpression( '/<select id="repository-webhook-management-webhook-profile" name="webhook_profile_id"[^>]*>/', $html );
 		self::assertDoesNotMatchRegularExpression( '/<select id="repository-webhook-management-webhook-profile"[^>]*\brequired\b/', $html );
 		self::assertMatchesRegularExpression( '/<option value="' . $secret_id . '" selected(?:\s*=\s*[\'"]selected[\'"])?>/', $html );
 		// #733 + #1418: 3 start-aligned action buttons plus end-aligned Manual setup; heading + state badge and one delivery state line (never "Working.").
-		self::assertStringContainsString( 'value="upsert"', $html );
-		self::assertStringContainsString( 'value="validate"', $html );
-		self::assertStringContainsString( 'value="remove"', $html );
-		self::assertStringContainsString( 'data-ran-booster-manual-setup-open', $html );
-		self::assertStringContainsString( '>Manual setup</button>', $html );
-		self::assertStringNotContainsString( 'formnovalidate', $html );
-		self::assertStringNotContainsString( 'validate_ping_nonce', $html );
-		self::assertStringContainsString( 'id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $html );
-		self::assertStringContainsString( 'No signed delivery recorded yet. Set up or Validate to test delivery.', $html );
-		self::assertStringNotContainsString( 'Working.', $html );
-		self::assertStringNotContainsString( 'ran-booster-repository-webhook-lifecycle', $html );
-		self::assertStringNotContainsString( 'data-ran-booster-ui-disclosure="repository-webhook-setup"', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'value="upsert"',
+				'value="validate"',
+				'value="remove"',
+				'data-ran-booster-manual-setup-open',
+				'>Manual setup</button>',
+				'id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>',
+				'No signed delivery recorded yet. Set up or Validate to test delivery.',
+			)
+		);
+		self::assert_omits_all(
+			$html,
+			array( 'formnovalidate', 'validate_ping_nonce', 'Working.', 'ran-booster-repository-webhook-lifecycle', 'data-ran-booster-ui-disclosure="repository-webhook-setup"' )
+		);
 	}
 
 	public function test_panel_leaves_management_credential_unselected_when_multiple_eligible_credentials_exist(): void {
@@ -155,18 +167,21 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 
 		$active_html = $this->render_setup( $controls, manual_setup_html: self::MANUAL_SETUP_HTML );
-		self::assertStringContainsString( '>Active</span>', $active_html );
-		self::assertStringContainsString( 'Signed delivery received; last verified on <time datetime="' . self::VERIFIED_AT . '">' . self::VERIFIED_AT . '</time>.', $active_html );
-		self::assertStringContainsString( 'data-ran-booster-manual-setup-source', $active_html );
-		self::assertStringContainsString( 'hide-if-js', $active_html );
+		self::assert_contains_all(
+			$active_html,
+			array(
+				'>Active</span>',
+				'Signed delivery received; last verified on <time datetime="' . self::VERIFIED_AT . '">' . self::VERIFIED_AT . '</time>.',
+				'data-ran-booster-manual-setup-source',
+				'hide-if-js',
+			)
+		);
 		self::assertMatchesRegularExpression( '/<button[^>]*class="[^"]*hide-if-no-js[^"]*"[^>]*data-ran-booster-manual-setup-open[^>]*aria-disabled="false"[^>]*>Manual setup<\/button>/', $active_html );
 
 		// Release-only repository with no webhook or secret shows Not in use badge and muted line without selectors or buttons.
 		$inactive_html = $this->render_setup( $this->controls(), has_branch_consumer: false );
-		self::assertStringContainsString( '>Not in use</span>', $inactive_html );
-		self::assertStringContainsString( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', $inactive_html );
-		self::assertStringNotContainsString( '<select', $inactive_html );
-		self::assertStringNotContainsString( '>Manual setup</button>', $inactive_html );
+		self::assert_contains_all( $inactive_html, array( '>Not in use</span>', 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.' ) );
+		self::assert_omits_all( $inactive_html, array( '<select', '>Manual setup</button>' ) );
 
 		// Incomplete provider capability renders a single warning notice.
 		$incomplete_controls = $this->controls(
@@ -177,8 +192,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			provider_code: 'gl',
 			return_url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gl&panel=repositories&repository=101'
 		);
-		self::assertStringContainsString( '>Not ready</span>', $unchecked_html );
-		self::assertStringContainsString( 'GitLab doesn&#039;t support webhook setup yet.', $unchecked_html );
+		self::assert_contains_all( $unchecked_html, array( '>Not ready</span>', 'GitLab doesn&#039;t support webhook setup yet.' ) );
 	}
 
 	/** @return iterable<string, array{string, bool, bool, bool, string}> */
@@ -209,11 +223,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$html = $this->render_setup( $controls, manual_setup_html: self::MANUAL_SETUP_HTML );
 
 		self::assertSame( 1, substr_count( $html, 'id="' . self::SITE_NOTICE_ID . '"' ) );
-		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $html );
-		self::assertStringContainsString( $expected_reason, $html );
-		self::assertStringNotContainsString( 'data-ran-booster-repository-webhook-state', $html );
-		self::assertStringNotContainsString( 'No signed delivery recorded yet.', $html );
-		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html );
+		self::assert_contains_all( $html, array( 'data-ran-booster-ui-notice-intent="info"', $expected_reason ) );
+		self::assert_omits_all( $html, array( 'data-ran-booster-repository-webhook-state', 'No signed delivery recorded yet.', 'data-ran-booster-manual-setup-source' ) );
 		$this->assert_all_buttons_blocked_by_site_notice( $html );
 	}
 
@@ -317,8 +328,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		foreach ( $patterns as $pattern ) {
 			self::assertMatchesRegularExpression( $pattern, $html );
 		}
-		self::assert_contains_all( $contains, $html );
-		self::assert_not_contains_all( $not_contains, $html );
+		self::assert_contains_all( $html, $contains );
+		self::assert_omits_all( $html, $not_contains );
 	}
 
 	/** @return array<string, array{result_code: string, select_id: string, error_id: string, hint_id: string, option_value: string, expected_message: string}> */
@@ -356,13 +367,9 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			plugins: array( $this->branch_package( 'cred_1' ) ),
 			credentials: array( 'cred_1' => self::credential( 'cred_1', 'Primary token' ) ),
 			webhook_profiles: array(
-				'wh_1' => array(
+				'wh_1' => self::secret_profile( 'Repo secret', authority_id: null ) + array(
 					'id'       => 'wh_1',
 					'provider' => 'gh',
-					'label'    => 'Repo secret',
-					'scope'    => 'repository',
-					'target'   => 'owner/repo',
-					'source'   => 'file',
 				),
 			)
 		);
@@ -506,16 +513,26 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			);
 
 			self::assertNull( $rendered['webhooks_url'] );
-			self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $rendered['html'] );
-			self::assertStringContainsString( '>Not in use</span>', $rendered['html'] );
-			self::assertStringContainsString( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', $rendered['html'] );
-			self::assert_not_contains_all( self::FORBIDDEN_CONTROLS, $rendered['html'] );
-			self::assertStringNotContainsString( 'id="' . self::SITE_NOTICE_ID . '"', $rendered['html'] );
-			self::assertStringNotContainsString( 'Published-release packages ignore pushes', $rendered['html'] );
-			self::assertStringNotContainsString( 'value="remove"', $rendered['html'] );
-			self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $rendered['html'] );
-			self::assertStringNotContainsString( 'Manage repo webhooks on GitHub', $rendered['html'] );
-			self::assertStringNotContainsString( 'ran-booster-card-footer', $rendered['html'] );
+			self::assert_contains_all(
+				$rendered['html'],
+				array(
+					'<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>',
+					'>Not in use</span>',
+					'Every package here uses Releases, so pushes aren’t used and no webhook is needed.',
+				)
+			);
+			self::assert_omits_all( $rendered['html'], self::FORBIDDEN_CONTROLS );
+			self::assert_omits_all(
+				$rendered['html'],
+				array(
+					'id="' . self::SITE_NOTICE_ID . '"',
+					'Published-release packages ignore pushes',
+					'value="remove"',
+					'data-ran-booster-manual-setup-source',
+					'Manage repo webhooks on GitHub',
+					'ran-booster-card-footer',
+				)
+			);
 		}
 
 		// Immediately after Remove redirects back to a now-clean Case 1 repository, show the signed removal notice.
@@ -526,9 +543,10 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			row: array( 'local_secret_coverage' => 'none' )
 		);
 
-		self::assertStringContainsString( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', $after_remove_html );
-		self::assertStringContainsString( 'Webhook removed from GitHub.', $after_remove_html );
-		self::assertStringContainsString( 'data-ran-booster-webhook-result="remove"', $after_remove_html );
+		self::assert_contains_all(
+			$after_remove_html,
+			array( 'Every package here uses Releases, so pushes aren’t used and no webhook is needed.', 'Webhook removed from GitHub.', 'data-ran-booster-webhook-result="remove"' )
+		);
 	}
 
 	/**
@@ -580,19 +598,22 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 
 		self::assertSame( self::HOOKS_URL, $ready['webhooks_url'] );
-		self::assertStringContainsString( '<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>', $ready['html'] );
-		self::assertStringContainsString( '>Not in use</span>', $ready['html'] );
-		self::assertStringContainsString( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', $ready['html'] );
-		self::assertStringContainsString( 'data-ran-booster-repository-webhook-cleanup-notice', $ready['html'] );
-		self::assertStringContainsString( 'href="' . self::HOOKS_URL . '" target="_blank" rel="noopener noreferrer">Manage repo webhooks on GitHub', $ready['html'] );
-		self::assertStringContainsString( '<span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span>', $ready['html'] );
-		self::assertStringContainsString( '<input type="hidden" name="booster_credential_id" value="cred_1">', $ready['html'] );
-		self::assertStringContainsString( '<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>', $ready['html'] );
-		self::assertStringContainsString( 'data-confirm-intent="irreversible"', $ready['html'] );
-		self::assert_not_contains_all( self::FORBIDDEN_CONTROLS, $ready['html'] );
-		self::assertStringNotContainsString( 'id="' . self::SITE_NOTICE_ID . '"', $ready['html'] );
-		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $ready['html'] );
-		self::assertStringNotContainsString( 'ran-booster-card-footer', $ready['html'] );
+		self::assert_contains_all(
+			$ready['html'],
+			array(
+				'<h3 id="ran-booster-repository-webhook-heading">Push-to-Deploy</h3>',
+				'>Not in use</span>',
+				'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.',
+				'data-ran-booster-repository-webhook-cleanup-notice',
+				'href="' . self::HOOKS_URL . '" target="_blank" rel="noopener noreferrer">Manage repo webhooks on GitHub',
+				'<span aria-hidden="true">↗</span><span class="screen-reader-text"> (opens in a new tab)</span>',
+				'<input type="hidden" name="booster_credential_id" value="cred_1">',
+				'<input type="hidden" name="ran_booster_confirmed" value="0" data-ran-booster-confirm-input>',
+				'data-confirm-intent="irreversible"',
+			)
+		);
+		self::assert_omits_all( $ready['html'], self::FORBIDDEN_CONTROLS );
+		self::assert_omits_all( $ready['html'], array( 'id="' . self::SITE_NOTICE_ID . '"', 'data-ran-booster-manual-setup-source', 'ran-booster-card-footer' ) );
 
 		$ready_xpath = $this->xpath( $ready['html'] );
 		$all_buttons = $ready_xpath->query( '//button' );
@@ -614,10 +635,11 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		);
 
 		self::assertSame( 1, substr_count( $blocked_html, 'id="' . self::SITE_NOTICE_ID . '"' ) );
-		self::assertStringContainsString( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', $blocked_html );
-		self::assertStringContainsString( 'public HTTPS URL', $blocked_html );
-		self::assertStringContainsString( 'Manage repo webhooks on GitHub', $blocked_html );
-		self::assert_not_contains_all( self::FORBIDDEN_CONTROLS, $blocked_html );
+		self::assert_contains_all(
+			$blocked_html,
+			array( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'public HTTPS URL', 'Manage repo webhooks on GitHub' )
+		);
+		self::assert_omits_all( $blocked_html, self::FORBIDDEN_CONTROLS );
 		$this->assert_button_state( $this->xpath( $blocked_html ), 'Remove', true, self::SITE_NOTICE_ID );
 	}
 
@@ -666,7 +688,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			webhook_profiles: array( $secret_id => self::secret_profile( 'Repository secret' ) )
 		);
 
-		self::assert_contains_all( $expected_fragments, $this->render_setup( $controls, has_branch_consumer: false ) );
+		self::assert_contains_all( $this->render_setup( $controls, has_branch_consumer: false ), $expected_fragments );
 	}
 
 	public function test_fresh_storage_with_auto_provisioning_enables_manual_setup_and_gates_set_up_and_credential_authority(): void {
@@ -684,12 +706,17 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				);
 
 				self::assertStringNotContainsString( 'id="' . self::SITE_NOTICE_ID . '"', $fresh_html );
-				self::assertStringContainsString( 'is not set up yet — saving your first secret creates secure storage.', $fresh_html );
-				self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $fresh_html );
+				self::assert_contains_all(
+					$fresh_html,
+					array(
+						'is not set up yet — saving your first secret creates secure storage.',
+						'admin.php?page=ran-booster-settings#ran-booster-storage',
+						'data-ran-booster-manual-setup-source',
+						'data-ran-booster-storage-setup-note',
+						'Choose a saved credential',
+					)
+				);
 				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $fresh_html );
-				self::assertStringContainsString( 'data-ran-booster-manual-setup-source', $fresh_html );
-				self::assertStringContainsString( 'data-ran-booster-storage-setup-note', $fresh_html );
-				self::assertStringContainsString( 'Choose a saved credential', $fresh_html );
 
 				$fresh_xpath = $this->xpath( $fresh_html );
 				$this->assert_button_state( $fresh_xpath, 'Manual setup', false );
@@ -706,9 +733,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				);
 				$constant_html     = $this->render_setup( $constant_controls, manual_setup_html: $manual_setup_html );
 
-				self::assertStringContainsString( 'is not set up yet — saving your first secret creates secure storage.', $constant_html );
+				self::assert_contains_all( $constant_html, array( 'is not set up yet — saving your first secret creates secure storage.', 'Env token (fine_grained)' ) );
 				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $constant_html );
-				self::assertStringContainsString( 'Env token (fine_grained)', $constant_html );
 
 				$constant_xpath = $this->xpath( $constant_html );
 				foreach ( array( 'Set up', 'Manual setup' ) as $enabled_label ) {
@@ -725,8 +751,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				);
 				$no_authority_html                        = $this->render_setup( $constant_controls, manual_setup_html: $manual_setup_html );
 
-				self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $no_authority_html );
-				self::assertStringNotContainsString( 'Env token', $no_authority_html );
+				self::assert_omits_all( $no_authority_html, array( 'data-ran-booster-manual-setup-source', 'Env token' ) );
 				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $no_authority_html );
 				self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $no_authority_html );
 
@@ -771,9 +796,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				$html = $this->render_setup( $controls, manual_setup_html: self::MANUAL_SETUP_HTML );
 
 				self::assertSame( 1, substr_count( $html, 'id="' . self::SITE_NOTICE_ID . '"' ) );
-				self::assertStringContainsString( 'not set up yet', $html );
-				self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $html );
-				self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $html );
+				self::assert_contains_all( $html, array( 'not set up yet', 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'admin.php?page=ran-booster-settings#ran-booster-storage' ) );
 				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $html );
 				self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html );
 				$this->assert_all_buttons_blocked_by_site_notice( $html );
@@ -798,8 +821,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$html = $this->render_setup( $controls, manual_setup_html: self::MANUAL_SETUP_HTML );
 
 		self::assertSame( 1, substr_count( $html, 'id="' . self::SITE_NOTICE_ID . '"' ) );
-		self::assertStringContainsString( 'not set up yet', $html );
-		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $html );
+		self::assert_contains_all( $html, array( 'not set up yet', 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) );
 		self::assertStringNotContainsStringIgnoringCase( 'unavailable', $html );
 		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html );
 	}
@@ -822,8 +844,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		$html = $this->render_setup( $controls, manual_setup_html: self::MANUAL_SETUP_HTML );
 
 		self::assertSame( 1, substr_count( $html, 'id="' . self::SITE_NOTICE_ID . '"' ), $reason );
-		self::assertStringContainsString( 'secure credential storage</a> is unavailable', $html, $reason );
-		self::assertStringContainsString( 'admin.php?page=ran-booster-settings#ran-booster-storage', $html, $reason );
+		self::assert_contains_all( $html, array( 'secure credential storage</a> is unavailable', 'admin.php?page=ran-booster-settings#ran-booster-storage' ), $reason );
 		self::assertStringNotContainsString( 'data-ran-booster-manual-setup-source', $html, $reason );
 		$this->assert_all_buttons_blocked_by_site_notice( $html, $reason );
 	}
@@ -963,8 +984,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			),
 			has_webhook_settings: true
 		);
-		self::assertStringContainsString( 'Booster hook', $assisted_html );
-		self::assertStringContainsString( 'Repository · owner/repo', $assisted_html );
+		self::assert_contains_all( $assisted_html, array( 'Booster hook', 'Repository · owner/repo' ) );
 		self::assertStringNotContainsString( 'Edit secret', $assisted_html );
 
 		// 3. Constant/immutable secret shows configuration-managed label without Edit secret.
@@ -976,33 +996,34 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			),
 			has_webhook_settings: true
 		);
-		self::assertStringContainsString( 'Env hook', $constant_html );
-		self::assertStringContainsString( 'Managed by deployment configuration', $constant_html );
+		self::assert_contains_all( $constant_html, array( 'Env hook', 'Managed by deployment configuration' ) );
 		self::assertStringNotContainsString( 'Edit secret', $constant_html );
 
 		// 4. Provider without signing-secret settings hides both Edit secret and Manage webhook secrets (#1153).
 		$no_settings_html = $this->render_setup( $controls, has_webhook_settings: false );
 		self::assertStringContainsString( 'Shared org hook', $no_settings_html );
-		self::assertStringNotContainsString( 'Edit secret', $no_settings_html );
-		self::assertStringNotContainsString( 'Manage webhook secrets', $no_settings_html );
+		self::assert_omits_all( $no_settings_html, array( 'Edit secret', 'Manage webhook secrets' ) );
 
 		// 5-6. Without activate_plugins (CredentialAuthority::held() === false), secret metadata/credential IDs stay hidden and actions stay disabled.
 		$this->with_runtime_policy(
 			function () use ( $controls, $creds, $owner_secret, $owner_secret_id, $repo_secret_id ): void {
 				$no_authority_html = $this->render_setup( $controls, has_webhook_settings: true );
-				self::assertStringNotContainsString( 'Shared org hook', $no_authority_html );
-				self::assertStringNotContainsString( 'Repo manual hook', $no_authority_html );
-				self::assertStringNotContainsString( 'Owner · owner', $no_authority_html );
-				self::assertStringNotContainsString( 'Repository · owner/repo', $no_authority_html );
-				self::assertStringNotContainsString( 'data-ran-booster-repository-webhook-secret', $no_authority_html );
-				self::assertStringNotContainsString( 'Edit secret', $no_authority_html );
-				self::assertStringNotContainsString( 'Primary token', $no_authority_html );
-				self::assertStringNotContainsString( 'value="cred_1"', $no_authority_html );
-				self::assertStringNotContainsString( $owner_secret_id, $no_authority_html );
-				self::assertStringNotContainsString( $repo_secret_id, $no_authority_html );
-				self::assertStringContainsString( 'Set up', $no_authority_html );
-				self::assertStringContainsString( 'Signed delivery received', $no_authority_html );
-				self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $no_authority_html );
+				self::assert_omits_all(
+					$no_authority_html,
+					array(
+						'Shared org hook',
+						'Repo manual hook',
+						'Owner · owner',
+						'Repository · owner/repo',
+						'data-ran-booster-repository-webhook-secret',
+						'Edit secret',
+						'Primary token',
+						'value="cred_1"',
+						$owner_secret_id,
+						$repo_secret_id,
+					)
+				);
+				self::assert_contains_all( $no_authority_html, array( 'Set up', 'Signed delivery received', 'You are not permitted to manage this repository webhook.' ) );
 				foreach ( array( 'upsert', 'validate', 'remove' ) as $operation ) {
 					self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="' . $operation . '"[^>]*aria-disabled="true"/', $no_authority_html );
 				}
@@ -1017,9 +1038,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 					has_branch_consumer: false,
 					has_webhook_settings: true
 				);
-				self::assertStringContainsString( 'name="booster_credential_id" value=""', $cleanup_html );
+				self::assert_contains_all( $cleanup_html, array( 'name="booster_credential_id" value=""', 'You are not permitted to manage this repository webhook.' ) );
 				self::assertStringNotContainsString( 'cred_1', $cleanup_html );
-				self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $cleanup_html );
 				self::assertMatchesRegularExpression( '/name="repository_webhook_management_operation" value="remove"[^>]*aria-disabled="true"/', $cleanup_html );
 			},
 			capabilities: array(
@@ -1143,20 +1163,6 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		return $query;
 	}
 
-	/** @param list<string> $needles */
-	private static function assert_contains_all( array $needles, string $haystack ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack );
-		}
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_not_contains_all( array $needles, string $haystack ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack );
-		}
-	}
-
 	/**
 	 * @param array<array-key, mixed> $row
 	 * @return array{html: string, webhooks_url: ?string}
@@ -1256,23 +1262,17 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		?string $described_by_id = null,
 		string $message = ''
 	): \DOMElement {
-		$button = $this->find_button( $xpath, $label, $message );
+		$buttons = $xpath->query( '//button[normalize-space(.)="' . $label . '"]' );
+		self::assertInstanceOf( \DOMNodeList::class, $buttons, $message );
+		self::assertSame( 1, $buttons->length, '' !== $message ? $message : 'Expected button: ' . $label );
+		$button = $buttons->item( 0 );
+		self::assertInstanceOf( \DOMElement::class, $button, $message );
 		self::assertSame( $disabled, $button->hasAttribute( 'disabled' ), $message );
 		self::assertSame( $disabled ? 'true' : 'false', $button->getAttribute( 'aria-disabled' ), $message );
 		if ( null !== $described_by_id ) {
 			$described = preg_split( '/\s+/', trim( $button->getAttribute( 'aria-describedby' ) ) );
 			self::assertContains( $described_by_id, is_array( $described ) ? $described : array(), $message );
 		}
-
-		return $button;
-	}
-
-	private function find_button( \DOMXPath $xpath, string $label, string $message = '' ): \DOMElement {
-		$buttons = $xpath->query( '//button[normalize-space(.)="' . $label . '"]' );
-		self::assertInstanceOf( \DOMNodeList::class, $buttons, $message );
-		self::assertSame( 1, $buttons->length, '' !== $message ? $message : 'Expected button: ' . $label );
-		$button = $buttons->item( 0 );
-		self::assertInstanceOf( \DOMElement::class, $button, $message );
 
 		return $button;
 	}
@@ -1311,47 +1311,18 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			$database->method( 'require_ready' )->willThrowException( new \RuntimeException( 'Database unavailable.' ) );
 		}
 		$effective_failure = $storage_failure ?? ( $storage_ready ? null : new SecretsStorageUnavailable( 'Storage unavailable.' ) );
-		$secrets           = new /** @phpstan-import-type CredentialProfile from SecretsFile */ class( $credentials, $webhook_profiles, $effective_failure ) extends SecretsFile {
-			/**
-			 * @param array<string, CredentialProfile>    $credentials
-			 * @param array<string, array<string, mixed>> $webhook_profiles
-			 */
-			public function __construct(
-				private readonly array $credentials,
-				private readonly array $webhook_profiles,
-				private readonly ?SecretsStorageUnavailable $storage_failure
-			) {
-				parent::__construct( '/unused/controls-secrets.php', array() );
-			}
+		$secrets           = $this->createStub( SecretsFile::class );
+		if ( null !== $effective_failure ) {
+			$secrets->method( 'assert_managed_storage_ready' )->willThrowException( $effective_failure );
+		}
+		$secrets->method( 'credential_profiles' )->willReturn( $credentials );
+		$secrets->method( 'webhook_profiles' )->willReturn( $webhook_profiles );
 
-			public function assert_managed_storage_ready(): void {
-				if ( null !== $this->storage_failure ) {
-					throw $this->storage_failure;
-				}
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed credential profiles.
-			public function credential_profiles( \RAN\RepositoryProvider\ProviderCode|string $provider ): array {
-				return $this->credentials;
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test double returns fixed webhook profiles.
-			public function webhook_profiles( \RAN\RepositoryProvider\ProviderCode|string $provider ): array {
-				return $this->webhook_profiles;
-			}
-		};
-
-		$provisioner = null !== $provisioning_status
-			? new class( $provisioning_status ) extends SecretsStorageProvisioner {
-				public function __construct( private readonly SecretsStorageProvisioningResult $fixed_status ) {
-					parent::__construct();
-				}
-
-				public function status(): SecretsStorageProvisioningResult {
-					return $this->fixed_status;
-				}
-			}
-			: null;
+		$provisioner = null;
+		if ( null !== $provisioning_status ) {
+			$provisioner = $this->createStub( SecretsStorageProvisioner::class );
+			$provisioner->method( 'status' )->willReturn( $provisioning_status );
+		}
 
 		$state = new WebhookStateStore(
 			static fn (): bool => true,

@@ -26,6 +26,7 @@ use RAN\RepositoryProvider\RepositoryReference;
 use RAN\Tests\Deployment\CredentialShapedRefTest;
 use RAN\Tests\RANBoosterTestCase;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RuntimeException;
 use stdClass;
@@ -37,6 +38,7 @@ require_once __DIR__ . '/ActivityConnection.php';
 /** Storage, validation, announcement, retention, and projection contracts for ActivityStore. */
 final class ActivityStoreTest extends RANBoosterTestCase {
 	use AssertsExceptions;
+	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
 
 	private ActivityConnection $connection;
@@ -69,8 +71,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 	}
 
-	public static function request(): ActivityRequest {
-		return new ActivityRequest( 'release.check', new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' );
+	public static function request( string $operation = 'release.check' ): ActivityRequest {
+		return new ActivityRequest( $operation, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' );
 	}
 
 	public function test_optional_unavailable_storage_does_not_capture_or_throw(): void {
@@ -154,7 +156,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			),
 			$lines
 		);
-		self::assert_not_contains_any(
+		self::assert_omits_all(
 			implode( "\n", $lines ),
 			array( 'marker-credential', 'owner/repository', 'example/example.php', 'source-and-access' )
 		);
@@ -661,7 +663,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	public function test_the_operation_grammar_is_unchanged_for_ordinary_codes(): void {
 		$reporter = new BoundActivityReporter( $this->store, 'gh', static fn (): array => self::capture() );
 		foreach ( array( 'example.stage..done', 'release.check', 'npm_publish' ) as $operation ) {
-			$reporter->begin( new ActivityRequest( $operation, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' ) );
+			$reporter->begin( self::request( $operation ) );
 		}
 		self::assertSame( array( 'example.stage..done', 'release.check', 'npm_publish' ), array_column( $this->connection->inserted, 'operation' ) );
 	}
@@ -670,7 +672,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$reporter = new BoundActivityReporter( $this->store, 'gh', static fn (): array => self::capture() );
 		$valid    = array( 'release.check', 'branch.check', 'package.adopt', 'facet-fixture.inspect' );
 		foreach ( $valid as $code ) {
-			$reporter->begin( new ActivityRequest( $code, new RepositoryReference( 'owner/repository', '123', false, null ), 'plugin', 'example/example.php' ) );
+			$reporter->begin( self::request( $code ) );
 			self::assertTrue( $this->store->progress( 1, $code ), $code );
 			self::assertTrue( $this->store->complete( 1, 'succeeded', $code ), $code );
 		}
@@ -835,9 +837,9 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 		$unsafe   = array( 'https://example.com', '/var/www/html', 'wp-content/uploads', '0123456789abcdef', 'token=abcdef', 'hunter2', '<b>markup</b>' );
 		$all_args = implode( "\n", array_map( static fn ( array $entry ): string => implode( ' ', array_map( 'strval', $entry['args'] ) ), $this->connection->prepared ) );
-		self::assert_not_contains_any( implode( "\n", $this->connection->queries ), $unsafe );
-		self::assert_not_contains_any( $all_args, $unsafe );
-		self::assert_not_contains_any( implode( "\n", $lines ), $unsafe );
+		self::assert_omits_all( implode( "\n", $this->connection->queries ), $unsafe );
+		self::assert_omits_all( $all_args, $unsafe );
+		self::assert_omits_all( implode( "\n", $lines ), $unsafe );
 		self::assertCount( 14, $lines );
 		self::assertSame( '[ran-booster] Activity completion text was omitted. {"step":"activity.complete","event":"text_omitted"}', $lines[0] );
 	}
@@ -1129,7 +1131,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				"CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY))",
 			)
 		);
-		self::assert_not_contains_any( implode( "\n", $this->connection->queries ), array( 'SELECT *', 'SELECT facts', 'JSON_EXTRACT' ) );
+		self::assert_omits_all( implode( "\n", $this->connection->queries ), array( 'SELECT *', 'SELECT facts', 'JSON_EXTRACT' ) );
 	}
 
 	public function test_filter_choices_make_each_failed_read_unavailable(): void {
@@ -1496,7 +1498,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringEndsWith( 'ORDER BY activity.sort_at DESC,activity.id DESC LIMIT 101', $query );
 		$selected = explode( ' FROM ', $query )[0];
 		self::assert_contains_all( $selected, array( 'LEFT(facts,4096) AS facts', 'LEFT(provenance,16) AS provenance' ) );
-		self::assert_not_contains_any( $selected, array( '*', 'message', 'remediation', 'actor', 'adoption_token', 'context' ) );
+		self::assert_omits_all( $selected, array( '*', 'message', 'remediation', 'actor', 'adoption_token', 'context' ) );
 		self::assertSame( array(), $this->connection->inserted );
 	}
 
@@ -1962,20 +1964,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			return $this->captured_log_lines();
 		} finally {
 			$this->stop_log_capture();
-		}
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_contains_all( string $haystack, array $needles ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack );
-		}
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_not_contains_any( string $haystack, array $needles ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack );
 		}
 	}
 

@@ -811,7 +811,8 @@ provider-facing methods on the same registered provider aggregate:
   (`repository_identity`, `release_identity`, `tag`, `prerelease`,
   `details_url`, nullable `commit_identity`, `artifact_filename`,
   `artifact_identity`, nullable `artifact_size`, nullable `artifact_sha256`,
-  `assurance_facts`, and Hop-1 `download` descriptor with `url`,
+  `assurance_facts` (`publication_immutable` and `provenance_verified`; optional
+  legacy keys are ignored), and Hop-1 `download` descriptor with `url`,
   `allowed_origins`, optional `headers` (`Accept` only), and optional
   `#[\SensitiveParameter]` `authorize` closure). Core downloads, verifies
   measured SHA-256 and package headers, discards temporary bytes on inspection,
@@ -821,8 +822,7 @@ provider-facing methods on the same registered provider aggregate:
   address-bound General Settings toggle). Providers on hosts with partial or
   historical digest coverage (such as pre-2025 GitHub release assets returning
   `digest: null`) emit `artifact_sha256: null` with
-  `trusted_digest_source: false`, `publication_immutable: false`, and
-  `provenance_verified: false` — admitting Manual install, update, and switch
+  `publication_immutable: false` and `provenance_verified: false` — admitting Manual install, update, and switch
   via the updater-observed hash while keeping unattended Automatic updates
   blocked by default unless the site explicitly opts into mutable release
   auto-updates via `RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES` or the

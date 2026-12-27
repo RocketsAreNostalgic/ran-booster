@@ -41,14 +41,9 @@ use RAN\Provider\ProviderCapability;
  *     candidates: list<ReleaseListCandidate>
  * }
  * @phpstan-type ReleaseAssuranceFacts array{
- *     exact_artifact_identity: bool,
- *     exact_commit_identity: bool,
- *     exact_reacquisition_supported: bool,
- *     exact_release_identity: bool,
  *     provenance_verified: bool,
  *     publication_immutable: bool,
- *     repository_identity_stable: bool,
- *     trusted_digest_source: bool
+ *     ...
  * }
  * @phpstan-type ReleaseDownloadDescriptor array{
  *     url: string,

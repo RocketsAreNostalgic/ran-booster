@@ -115,14 +115,8 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 			'artifact_size'       => 1024,
 			'artifact_sha256'     => str_repeat( 'b', 64 ),
 			'assurance_facts'     => array(
-				'exact_artifact_identity'       => true,
-				'exact_commit_identity'         => true,
-				'exact_reacquisition_supported' => true,
-				'exact_release_identity'        => true,
-				'provenance_verified'           => true,
-				'publication_immutable'         => true,
-				'repository_identity_stable'    => true,
-				'trusted_digest_source'         => true,
+				'provenance_verified'   => true,
+				'publication_immutable' => true,
 			),
 			'download'            => array(
 				'url'             => $this->expected_update_uri( $repository ) . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',

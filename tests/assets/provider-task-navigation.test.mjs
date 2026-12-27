@@ -1,3 +1,5 @@
+// Behavioral tests for assets/ran-booster.js provider task navigation,
+// HTMX region/login swap guards, request ownership, and repository filtering.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
@@ -6,6 +8,13 @@ const source = fs.readFileSync(
 	new URL('../../assets/ran-booster.js', import.meta.url),
 	'utf8'
 );
+
+const PROFILE_ID = 'ran-booster-provider-profile-region';
+const REPO_TABS = '.ran-booster-repository-detail__tabs';
+const taskHref =
+	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories';
+const repositoryHref =
+	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&repository=acme%2Fsite&view=branch';
 
 function loadFunction(name, dependencies = {}) {
 	const deps = {
@@ -36,41 +45,58 @@ function loadFunction(name, dependencies = {}) {
 
 class TestCustomEvent {
 	constructor(type, { bubbles, detail }) {
-		this.type = type;
-		this.bubbles = bubbles;
-		this.detail = detail;
+		Object.assign(this, { type, bubbles, detail });
 	}
 }
 
+const focusable = (extra = {}) => ({
+	focusOptions: null,
+	focus(options) {
+		this.focusOptions = options;
+	},
+	...extra,
+});
+
 const makeTab = (task, initialAttrs = []) => {
 	const attrs = new Map(initialAttrs);
-	const node = {
+	const node = focusable({
 		classList: { toggle() {} },
 		dataset: { ranBoosterProviderTask: task },
-		focusOptions: null,
-		focus(options) {
-			this.focusOptions = options;
-		},
 		removeAttribute: (name) => attrs.delete(name),
 		setAttribute: (name, value) => attrs.set(name, value),
-	};
+	});
 	return { node, attrs };
+};
+
+const makeRequestDetail = (target, elt, serverResponse, responseURL) => ({
+	target,
+	elt,
+	requestConfig: { elt },
+	serverResponse,
+	shouldSwap: true,
+	xhr: { responseURL },
+});
+
+const assertIdle = (state, label) => {
+	assert.equal(state.attributes.has('aria-busy'), false, label);
+	assert.equal(state.progress.hidden, true, label);
+};
+
+const assertSwapAllowed = (event, allowed, label) => {
+	assert.equal(event.detail.shouldSwap, allowed, label);
+	assert.equal(event.defaultPrevented, !allowed, label);
 };
 
 function fixture() {
 	const listeners = new Map();
 	const attributes = new Map();
 	const progress = { hidden: true };
-	const error = {
-		focusOptions: null,
+	const error = focusable({
 		hidden: true,
-		focus(options) {
-			this.focusOptions = options;
-		},
 		scrollIntoView(options) {
 			this.scrollOptions = options;
 		},
-	};
+	});
 	const { node: current, attrs: currentAttributes } = makeTab('repositories');
 	const { node: other, attrs: otherAttributes } = makeTab('push-to-deploy', [
 		['aria-current', 'page'],
@@ -79,12 +105,7 @@ function fixture() {
 		dataset: { ranBoosterProviderTask: 'repositories' },
 		id: 'ran-booster-provider-task-panel',
 	};
-	const repositoryTab = {
-		focusOptions: null,
-		focus(options) {
-			this.focusOptions = options;
-		},
-	};
+	const repositoryTab = focusable();
 	let activeRepositoryTab = null;
 	const dispatched = [];
 	const region = {
@@ -100,8 +121,7 @@ function fixture() {
 			if (selector === '#ran-booster-provider-task-panel') {
 				return panel;
 			}
-			return selector ===
-				'.ran-booster-repository-detail__tabs [aria-current="page"]'
+			return selector === `${REPO_TABS} [aria-current="page"]`
 				? activeRepositoryTab
 				: null;
 		},
@@ -128,10 +148,11 @@ function fixture() {
 		panel,
 		progress,
 		repositoryTab,
+		region,
+		fire: (type, detail) => listeners.get(type)({ detail }),
 		setActiveRepositoryTab(tab) {
 			activeRepositoryTab = tab;
 		},
-		region,
 	};
 }
 
@@ -147,11 +168,6 @@ function bootTaskNavigation(extraDeps = {}, prepare = null) {
 	return state;
 }
 
-const taskHref =
-	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories';
-const repositoryHref =
-	'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&repository=acme%2Fsite&view=branch';
-
 function swapTarget(id) {
 	const listeners = [];
 	return {
@@ -166,6 +182,7 @@ function swapTarget(id) {
 	};
 }
 
+// HTMX's beforeSwap reaches document only while the target is connected; detached targets fire locally.
 function deliver(state, detail) {
 	const event = {
 		defaultPrevented: false,
@@ -174,7 +191,7 @@ function deliver(state, detail) {
 			this.defaultPrevented = true;
 		},
 	};
-	if (detail.target.isConnected) {
+	if (detail.target.isConnected !== false) {
 		state.listeners.get('htmx:beforeSwap')(event);
 	}
 	detail.target.fire?.(event);
@@ -212,24 +229,15 @@ function regionGuardFixture() {
 		getAttribute: (name) => (name === 'href' ? href : null),
 	});
 	const swap = (target, elt, serverResponse, responseURL) => {
-		const detail = {
+		const detail = makeRequestDetail(
 			target,
 			elt,
-			requestConfig: { elt },
 			serverResponse,
-			shouldSwap: true,
-			xhr: { responseURL },
-		};
-		const event = {
-			defaultPrevented: false,
-			detail,
-			preventDefault() {
-				this.defaultPrevented = true;
-			},
-		};
-		state.listeners.get('htmx:beforeRequest')({ detail });
-		state.listeners.get('htmx:beforeSwap')(event);
-		state.listeners.get('htmx:afterRequest')({ detail });
+			responseURL
+		);
+		state.fire('htmx:beforeRequest', detail);
+		const event = deliver(state, detail);
+		state.fire('htmx:afterRequest', detail);
 		return event;
 	};
 	return { assigned, link, snapshots, state, swap };
@@ -238,31 +246,24 @@ function regionGuardFixture() {
 test('history misses reload only when provider navigation is present and init tolerates absent htmx', () => {
 	const state = fixture();
 	const htmx = { config: { refreshOnHistoryMiss: false } };
-	loadFunction('initProviderTaskNavigation', {
-		document: state.document,
-		htmx,
-	})();
-	assert.equal(htmx.config.refreshOnHistoryMiss, true);
+	const docs = [
+		[state.document, true],
+		[
+			{
+				...state.document,
+				getElementById: (id) =>
+					id === PROFILE_ID ? { querySelector: () => ({}) } : null,
+			},
+			true,
+		],
+		[{ getElementById: () => null }, false],
+	];
 
-	htmx.config.refreshOnHistoryMiss = false;
-	loadFunction('initProviderTaskNavigation', {
-		document: {
-			...state.document,
-			getElementById: (id) =>
-				id === 'ran-booster-provider-profile-region'
-					? { querySelector: () => ({}) }
-					: null,
-		},
-		htmx,
-	})();
-	assert.equal(htmx.config.refreshOnHistoryMiss, true);
-
-	htmx.config.refreshOnHistoryMiss = false;
-	loadFunction('initProviderTaskNavigation', {
-		document: { getElementById: () => null },
-		htmx,
-	})();
-	assert.equal(htmx.config.refreshOnHistoryMiss, false);
+	for (const [doc, expected] of docs) {
+		htmx.config.refreshOnHistoryMiss = false;
+		loadFunction('initProviderTaskNavigation', { document: doc, htmx })();
+		assert.equal(htmx.config.refreshOnHistoryMiss, expected);
+	}
 
 	for (const absentHtmx of [undefined, {}]) {
 		assert.doesNotThrow(
@@ -275,14 +276,17 @@ test('history misses reload only when provider navigation is present and init to
 });
 
 test('provider task clicks honor modifiers without blocking ordinary, unrelated, or no-HTMX links', () => {
-	for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey']) {
-		const state = bootTaskNavigation({
+	const bootClicks = (hasHtmx) =>
+		bootTaskNavigation({
 			window: {
 				location: new URL('https://example.test/'),
 				addEventListener() {},
-				htmx: { process() {} },
+				htmx: hasHtmx ? { process() {} } : undefined,
 			},
 		});
+
+	for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey']) {
+		const state = bootClicks(true);
 		const calls = [];
 		const event = {
 			[modifier]: true,
@@ -305,6 +309,7 @@ test('provider task clicks honor modifiers without blocking ordinary, unrelated,
 		state.listeners.get('click')(event);
 		assert.deepEqual(calls, ['stop']);
 		assert.equal(event.defaultPrevented, false);
+		// A later listener on the same node may still cancel its native action.
 		event.preventDefault();
 		assert.equal(event.defaultPrevented, true);
 	}
@@ -314,13 +319,7 @@ test('provider task clicks honor modifiers without blocking ordinary, unrelated,
 		{ shifted: true, marked: false, htmx: true },
 		{ shifted: true, marked: true, htmx: false },
 	]) {
-		const state = bootTaskNavigation({
-			window: {
-				location: new URL('https://example.test/'),
-				addEventListener() {},
-				htmx: scenario.htmx ? { process() {} } : undefined,
-			},
-		});
+		const state = bootClicks(scenario.htmx);
 		let stopped = false;
 		state.listeners.get('click')({
 			shiftKey: scenario.shifted,
@@ -347,31 +346,33 @@ test('repeated provider traversal reloads an unmarked destination only when the 
 			addEventListener: (name, fn) => winListeners.set(name, fn),
 		},
 	});
-	const pop = (entry) => winListeners.get('popstate')({ state: entry });
+	const checkPop = (entry, expectedReloads) => {
+		winListeners.get('popstate')({ state: entry });
+		assert.equal(reloads, expectedReloads);
+	};
 
 	location.href += '#same-panel';
-	pop(null);
-	assert.equal(reloads, 0);
+	checkPop(null, 0);
+
 	location.href = location.href.replace(
 		'panel=push-to-deploy',
 		'panel=repositories'
 	);
-	pop({ htmx: true });
-	assert.equal(reloads, 0);
+	checkPop({ htmx: true }, 0);
+
 	const detail = { target: state.panel, xhr: {} };
-	state.listeners.get('htmx:beforeRequest')({ detail });
-	state.listeners.get('htmx:afterSwap')({ detail });
-	pop({ idx: 0 });
-	assert.equal(reloads, 0);
+	state.fire('htmx:beforeRequest', detail);
+	state.fire('htmx:afterSwap', detail);
+	checkPop({ idx: 0 }, 0);
+
 	location.href = location.href.replace(
 		'panel=repositories',
 		'panel=push-to-deploy'
 	);
-	pop({ idx: 0 });
-	assert.equal(reloads, 1);
+	checkPop({ idx: 0 }, 1);
+
 	location.href = location.href.replace('tab=gh', 'tab=overview');
-	pop(null);
-	assert.equal(reloads, 1);
+	checkPop(null, 1);
 });
 
 test('provider task requests track progress, notify swapped controls, expose failure alerts, and isolate owners', () => {
@@ -381,14 +382,13 @@ test('provider task requests track progress, notify swapped controls, expose fai
 			calls.push(['repositories', root]),
 	});
 	const detail = { target: state.panel, xhr: {} };
-	state.listeners.get('htmx:beforeRequest')({ detail });
+	state.fire('htmx:beforeRequest', detail);
 	assert.equal(state.attributes.get('aria-busy'), 'true');
 	assert.equal(state.progress.hidden, false);
 
-	state.listeners.get('htmx:afterRequest')({ detail });
-	state.listeners.get('htmx:afterSwap')({ detail });
-	assert.equal(state.attributes.has('aria-busy'), false);
-	assert.equal(state.progress.hidden, true);
+	state.fire('htmx:afterRequest', detail);
+	state.fire('htmx:afterSwap', detail);
+	assertIdle(state);
 	assert.deepEqual(calls, [['repositories', state.region]]);
 	assert.deepEqual(state.current.focusOptions, { preventScroll: true });
 	assert.equal(state.currentAttributes.get('aria-current'), 'page');
@@ -400,10 +400,9 @@ test('provider task requests track progress, notify swapped controls, expose fai
 	// Failure retains the view and focuses + scrolls the alert.
 	const failed = bootTaskNavigation();
 	const failDetail = { target: failed.panel, xhr: {} };
-	failed.listeners.get('htmx:beforeRequest')({ detail: failDetail });
-	failed.listeners.get('htmx:sendError')({ detail: failDetail });
-	assert.equal(failed.attributes.has('aria-busy'), false);
-	assert.equal(failed.progress.hidden, true);
+	failed.fire('htmx:beforeRequest', failDetail);
+	failed.fire('htmx:sendError', failDetail);
+	assertIdle(failed);
 	assert.equal(failed.error.hidden, false);
 	assert.deepEqual(failed.error.focusOptions, { preventScroll: true });
 	assert.deepEqual(failed.error.scrollOptions, { block: 'nearest' });
@@ -412,16 +411,19 @@ test('provider task requests track progress, notify swapped controls, expose fai
 	const owned = bootTaskNavigation();
 	const oldRequest = { target: owned.panel, xhr: {} };
 	const newRequest = { target: owned.panel, xhr: {} };
-	owned.listeners.get('htmx:beforeRequest')({ detail: oldRequest });
-	owned.listeners.get('htmx:beforeRequest')({ detail: newRequest });
-	owned.listeners.get('htmx:sendError')({ detail: oldRequest });
-	owned.listeners.get('htmx:afterRequest')({ detail: oldRequest });
-	owned.listeners.get('htmx:afterSwap')({ detail: oldRequest });
+	owned.fire('htmx:beforeRequest', oldRequest);
+	owned.fire('htmx:beforeRequest', newRequest);
+	for (const eventType of [
+		'htmx:sendError',
+		'htmx:afterRequest',
+		'htmx:afterSwap',
+	]) {
+		owned.fire(eventType, oldRequest);
+	}
 	assert.equal(owned.progress.hidden, false);
 	assert.equal(owned.error.hidden, true);
-	owned.listeners.get('htmx:afterRequest')({ detail: newRequest });
-	assert.equal(owned.progress.hidden, true);
-	assert.equal(owned.attributes.has('aria-busy'), false);
+	owned.fire('htmx:afterRequest', newRequest);
+	assertIdle(owned);
 });
 
 test('committed navigation delegates to the shared navigation owner and repository swaps restore focus', () => {
@@ -455,11 +457,11 @@ test('committed navigation delegates to the shared navigation owner and reposito
 		);
 		const oldRequest = { target: state.panel, xhr: {} };
 		const detail = { target: state.panel, xhr: {} };
-		state.listeners.get('htmx:beforeRequest')({ detail: oldRequest });
-		state.listeners.get('htmx:beforeRequest')({ detail });
-		state.listeners.get('htmx:afterSwap')({ detail: oldRequest });
+		state.fire('htmx:beforeRequest', oldRequest);
+		state.fire('htmx:beforeRequest', detail);
+		state.fire('htmx:afterSwap', oldRequest);
 		assert.equal(calls.length, 0);
-		state.listeners.get('htmx:afterSwap')({ detail });
+		state.fire('htmx:afterSwap', detail);
 		assert.deepEqual(calls, [[state.region, 'repositories']]);
 		assert.equal(nativeWrites, 0);
 		assert.deepEqual(focused, handled ? ['commit', 'focus'] : ['commit']);
@@ -471,16 +473,11 @@ test('committed navigation delegates to the shared navigation owner and reposito
 
 	const repoState = bootTaskNavigation();
 	repoState.setActiveRepositoryTab(repoState.repositoryTab);
-	const target = { id: 'ran-booster-provider-profile-region' };
-	const link = {
-		closest: (selector) =>
-			selector === '.ran-booster-repository-detail__tabs',
-	};
+	const target = { id: PROFILE_ID };
+	const link = { closest: (selector) => selector === REPO_TABS };
 	const detail = { target, elt: link, requestConfig: { elt: link }, xhr: {} };
-	repoState.listeners.get('htmx:beforeRequest')({ detail });
-	repoState.listeners.get('htmx:afterSwap')({
-		detail: { ...detail, elt: target },
-	});
+	repoState.fire('htmx:beforeRequest', detail);
+	repoState.fire('htmx:afterSwap', { ...detail, elt: target });
 	assert.deepEqual(repoState.repositoryTab.focusOptions, {
 		preventScroll: true,
 	});
@@ -545,8 +542,8 @@ test('a lapsed session sends a provider or repository tab to its own link, never
 			'https://attacker.example/landing'
 		),
 		swap(
-			{ id: 'ran-booster-provider-profile-region' },
-			link(repositoryHref, '.ran-booster-repository-detail__tabs'),
+			{ id: PROFILE_ID },
+			link(repositoryHref, REPO_TABS),
 			'<p>Sign in</p>',
 			'https://attacker.example/wp-login.php?reauth=1'
 		),
@@ -558,10 +555,7 @@ test('a lapsed session sends a provider or repository tab to its own link, never
 		),
 	];
 
-	for (const event of events) {
-		assert.equal(event.detail.shouldSwap, false);
-		assert.equal(event.defaultPrevented, true);
-	}
+	events.forEach((event) => assertSwapAllowed(event, false));
 	assert.deepEqual(assigned, [
 		taskHref,
 		repositoryHref,
@@ -569,17 +563,13 @@ test('a lapsed session sends a provider or repository tab to its own link, never
 	]);
 	assert.deepEqual(snapshots, []);
 	assert.equal(state.error.hidden, true);
-	assert.equal(state.attributes.has('aria-busy'), false);
-	assert.equal(state.progress.hidden, true);
+	assertIdle(state);
 });
 
 test('provider and repository 200 swaps require their region, route alerts to the owning surface, and allow valid regions', () => {
 	for (const [target, strip] of [
 		[null, null],
-		[
-			{ id: 'ran-booster-provider-profile-region' },
-			'.ran-booster-repository-detail__tabs',
-		],
+		[{ id: PROFILE_ID }, REPO_TABS],
 	]) {
 		const { assigned, link, snapshots, state, swap } = regionGuardFixture();
 		const event = swap(
@@ -588,19 +578,17 @@ test('provider and repository 200 swaps require their region, route alerts to th
 			'<html><body><p>Request blocked</p></body></html>',
 			'https://example.test/wp-admin/admin.php?page=ran-booster'
 		);
-		assert.equal(event.detail.shouldSwap, false);
-		assert.equal(event.defaultPrevented, true);
+		assertSwapAllowed(event, false);
 		assert.deepEqual(assigned, []);
 		assert.deepEqual(snapshots, []);
-		assert.equal(state.attributes.has('aria-busy'), false);
-		assert.equal(state.progress.hidden, true);
+		assertIdle(state);
 		assert.equal(state.error.hidden, false);
 		assert.deepEqual(state.error.focusOptions, { preventScroll: true });
 	}
 
 	// Valid 200 responses holding their target region swap and snapshot cleanly.
 	const valid = regionGuardFixture();
-	const profileRegion = { id: 'ran-booster-provider-profile-region' };
+	const profileRegion = { id: PROFILE_ID };
 	for (const event of [
 		valid.swap(
 			valid.state.panel,
@@ -610,13 +598,12 @@ test('provider and repository 200 swaps require their region, route alerts to th
 		),
 		valid.swap(
 			profileRegion,
-			valid.link(repositoryHref, '.ran-booster-repository-detail__tabs'),
-			'<div id="ran-booster-provider-profile-region"></div>',
+			valid.link(repositoryHref, REPO_TABS),
+			`<div id="${PROFILE_ID}"></div>`,
 			repositoryHref
 		),
 	]) {
-		assert.equal(event.detail.shouldSwap, true);
-		assert.equal(event.defaultPrevented, false);
+		assertSwapAllowed(event, true);
 	}
 	assert.deepEqual(valid.snapshots, [valid.state.panel, profileRegion]);
 	assert.deepEqual(valid.assigned, []);
@@ -624,14 +611,7 @@ test('provider and repository 200 swaps require their region, route alerts to th
 
 	// Repository-scoped 200 without its region shows and clears the repository alert, not the provider alert.
 	const scoped = regionGuardFixture();
-	const repositoryError = {
-		hidden: true,
-		focusOptions: null,
-		focus(options) {
-			this.focusOptions = options;
-		},
-		scrollIntoView() {},
-	};
+	const repositoryError = focusable({ hidden: true, scrollIntoView() {} });
 	const repoDetail = {
 		querySelector: (selector) =>
 			selector === '[data-ran-booster-provider-task-error]'
@@ -641,13 +621,13 @@ test('provider and repository 200 swaps require their region, route alerts to th
 	const repositoryTab = {
 		closest: (selector) =>
 			({
-				'.ran-booster-repository-detail__tabs': {},
+				[REPO_TABS]: {},
 				'.ran-booster-repository-detail': repoDetail,
 			})[selector] ?? null,
 		getAttribute: (name) => (name === 'href' ? repositoryHref : null),
 	};
 	const repoBlocked = scoped.swap(
-		{ id: 'ran-booster-provider-profile-region' },
+		{ id: PROFILE_ID },
 		repositoryTab,
 		'<p>Request blocked</p>',
 		repositoryHref
@@ -659,13 +639,11 @@ test('provider and repository 200 swaps require their region, route alerts to th
 	assert.equal(scoped.state.error.hidden, true);
 	assert.equal(scoped.state.error.focusOptions, null);
 
-	scoped.state.listeners.get('htmx:beforeRequest')({
-		detail: {
-			target: { id: 'ran-booster-provider-profile-region' },
-			elt: repositoryTab,
-			requestConfig: { elt: repositoryTab },
-			xhr: {},
-		},
+	scoped.state.fire('htmx:beforeRequest', {
+		target: { id: PROFILE_ID },
+		elt: repositoryTab,
+		requestConfig: { elt: repositoryTab },
+		xhr: {},
 	});
 	assert.equal(repositoryError.hidden, true);
 });
@@ -680,88 +658,68 @@ test('a superseded provider or repository response never swaps and unrelated swa
 			for (const detached of olderLast ? [false, true] : [false]) {
 				const { assigned, link, snapshots, state } =
 					regionGuardFixture();
-				const profileRegion = swapTarget(
-					'ran-booster-provider-profile-region'
-				);
+				const profileRegion = swapTarget(PROFILE_ID);
 				const panel = swapTarget('ran-booster-provider-task-panel');
-				const req = (target, elt, serverResponse, url) => ({
-					target,
-					elt,
-					requestConfig: { elt },
-					serverResponse,
-					shouldSwap: true,
-					xhr: { responseURL: url },
-				});
-				const older = req(
+				const older = makeRequestDetail(
 					profileRegion,
-					link(
-						repositoryHref,
-						'.ran-booster-repository-detail__tabs'
-					),
+					link(repositoryHref, REPO_TABS),
 					response,
 					responseURL
 				);
-				const newer = req(
+				const newer = makeRequestDetail(
 					panel,
 					link(taskHref, null),
 					'<section id="ran-booster-provider-task-panel"></section>',
 					taskHref
 				);
-				state.listeners.get('htmx:beforeRequest')({ detail: older });
-				state.listeners.get('htmx:beforeRequest')({ detail: newer });
+				state.fire('htmx:beforeRequest', older);
+				state.fire('htmx:beforeRequest', newer);
 
 				let late;
 				if (!olderLast) {
 					late = deliver(state, older);
 				}
 				const fresh = deliver(state, newer);
-				state.listeners.get('htmx:afterSwap')({ detail: newer });
+				state.fire('htmx:afterSwap', newer);
 				if (olderLast) {
 					profileRegion.isConnected = !detached;
 					late = deliver(state, older);
 				}
-				state.listeners.get('htmx:afterRequest')({ detail: older });
+				state.fire('htmx:afterRequest', older);
 
 				const label = `${responseURL} olderLast=${olderLast} detached=${detached}`;
-				assert.equal(late.detail.shouldSwap, false, label);
-				assert.equal(late.defaultPrevented, true, label);
-				assert.equal(fresh.detail.shouldSwap, true, label);
-				assert.equal(fresh.defaultPrevented, false, label);
+				assertSwapAllowed(late, false, label);
+				assertSwapAllowed(fresh, true, label);
 				assert.deepEqual(snapshots, [panel], label);
 				assert.deepEqual(assigned, [], label);
 				assert.equal(state.error.hidden, true, label);
-				assert.equal(state.attributes.has('aria-busy'), false, label);
-				assert.equal(state.progress.hidden, true, label);
+				assertIdle(state, label);
 			}
 		}
 	}
 
 	// Unrelated swap inside the region stays untouched while a task request is in flight.
 	const { link, state } = regionGuardFixture();
-	const task = {
+	const taskElt = link(taskHref, null);
+	state.fire('htmx:beforeRequest', {
 		target: state.panel,
-		elt: link(taskHref, null),
-		requestConfig: { elt: link(taskHref, null) },
+		elt: taskElt,
+		requestConfig: { elt: taskElt },
 		xhr: {},
-	};
-	state.listeners.get('htmx:beforeRequest')({ detail: task });
-	const unrelated = swapTarget('ran-booster-package-mutation-error');
+	});
 	const elt = {
 		closest: (selector) =>
 			selector === '#ran-booster-provider-tasks' ? state.region : null,
 	};
-	const mutation = {
-		target: unrelated,
+	const mutation = makeRequestDetail(
+		swapTarget('ran-booster-package-mutation-error'),
 		elt,
-		requestConfig: { elt },
-		serverResponse: '<p>Saved</p>',
-		shouldSwap: true,
-		xhr: {},
-	};
-	state.listeners.get('htmx:beforeRequest')({ detail: mutation });
+		'<p>Saved</p>',
+		''
+	);
+	state.fire('htmx:beforeRequest', mutation);
 	const event = deliver(state, mutation);
-	state.listeners.get('htmx:afterRequest')({ detail: mutation });
-	assert.equal(event.detail.shouldSwap, true);
-	assert.equal(event.defaultPrevented, false);
+	state.fire('htmx:afterRequest', mutation);
+	assertSwapAllowed(event, true);
 	assert.equal(state.attributes.get('aria-busy'), 'true');
 });

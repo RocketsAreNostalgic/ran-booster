@@ -1,11 +1,16 @@
 <?php
+/**
+ * Unit tests for WordPress Plugins and Themes auto-update column replacements across single-site and multisite.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunClassInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Booster;
 use RAN\Deployment\DeploymentPolicy;
@@ -20,14 +25,27 @@ use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Theme;
+use RAN\Tests\Support\AssertsMarkupStrings;
 
-#[RunTestsInSeparateProcesses]
+#[RunClassInSeparateProcess]
 #[PreserveGlobalState( false )]
 final class WordPressAutoUpdateColumnTest extends TestCase {
+
+	use AssertsMarkupStrings;
 
 	private const NATIVE_PLUGIN_TOGGLE = '<a href="plugins.php?action=enable-auto-update" class="toggle-auto-update aria-button-if-js" data-wp-action="enable"><span class="label">Enable auto-updates</span></a>';
 	private const NATIVE_THEME_TOGGLE  = '<a href="themes.php?action=enable-auto-update" class="toggle-auto-update aria-button-if-js" data-wp-action="enable"><span class="label">Enable auto-updates</span></a>';
 	private const NATIVE_THEME_TMPL    = '<div class="theme-autoupdate"><# if ( data.autoupdate.supported ) { #><button type="button" class="toggle-auto-update button-link">Enable auto-updates</button><# } #></div>';
+
+	/** @var array<string, array{PackageSource, DeploymentPolicy, string}> */
+	private const POLICY_MATRIX = array(
+		'branch-auto'      => array( PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, 'Automatic in Booster' ),
+		'branch-manual'    => array( PackageSource::BRANCH, DeploymentPolicy::MANUAL, 'Manual in Booster' ),
+		'branch-disabled'  => array( PackageSource::BRANCH, DeploymentPolicy::DISABLED, 'Disabled in Booster' ),
+		'release-auto'     => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, 'Automatic in Booster' ),
+		'release-manual'   => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL, 'Manual in Booster' ),
+		'release-disabled' => array( PackageSource::RELEASE_ASSET, DeploymentPolicy::DISABLED, 'Disabled in Booster' ),
+	);
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -85,8 +103,7 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 		$booster->prepare_plugin_action_links();
 		$booster->prepare_theme_action_links();
 
-		$plugin_filter = $this->hook( 'plugin_auto_update_setting_html' );
-		self::assertSame( 2, $plugin_filter['accepted_args'] );
+		self::assertSame( 2, $this->hook( 'plugin_auto_update_setting_html' )['accepted_args'] );
 		self::assertNotNull( $this->hook_or_null( 'theme_auto_update_setting_template' ) );
 		self::assertNull( $this->hook_or_null( 'theme_auto_update_setting_html' ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_plugin_row_reads'], 'Preparing reads no inventory until a row renders.' );
@@ -112,30 +129,14 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 		// Render action links first, then auto-update cells: inventory is read only once.
 		$action_links( array(), 'branch-auto/branch-auto.php', array(), 'all' );
 
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=branch-auto%2Fbranch-auto.php">Automatic in Booster</a>',
-			$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'branch-auto/branch-auto.php' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=branch-manual%2Fbranch-manual.php">Manual in Booster</a>',
-			$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'branch-manual/branch-manual.php' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=branch-disabled%2Fbranch-disabled.php">Disabled in Booster</a>',
-			$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'branch-disabled/branch-disabled.php' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=release-auto%2Frelease-auto.php">Automatic in Booster</a>',
-			$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'release-auto/release-auto.php' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=release-manual%2Frelease-manual.php">Manual in Booster</a>',
-			$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'release-manual/release-manual.php' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=release-disabled%2Frelease-disabled.php">Disabled in Booster</a>',
-			$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'release-disabled/release-disabled.php' )
-		);
+		foreach ( self::POLICY_MATRIX as $slug => [ , , $label ] ) {
+			$file = "{$slug}/{$slug}.php";
+			self::assertSame(
+				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=' . rawurlencode( $file ) . '">' . $label . '</a>',
+				$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, $file ),
+				$file
+			);
+		}
 		self::assertSame(
 			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins">Manual in Booster</a>',
 			$auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'Unresolved/unresolved.php' ),
@@ -143,17 +144,22 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 		);
 
 		// No WordPress toggle markup leaks into managed rows.
-		$rendered = (string) $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'branch-auto/branch-auto.php' );
-		self::assertStringNotContainsString( 'toggle-auto-update', $rendered );
-		self::assertStringNotContainsString( 'data-wp-action', $rendered );
+		self::assert_omits_all(
+			(string) $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'branch-auto/branch-auto.php' ),
+			array( 'toggle-auto-update', 'data-wp-action' )
+		);
 
 		// Unmanaged plugins, Booster itself, and invalid inputs return original HTML unchanged.
-		self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'akismet/akismet.php' ) );
-		self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 'ran-booster/ran-booster.php' ) );
-		self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, '' ) );
-		self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, null ) );
-		self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, 42 ) );
-		self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, array( 'branch-auto/branch-auto.php' ) ) );
+		foreach ( array(
+			'unmanaged' => 'akismet/akismet.php',
+			'booster'   => 'ran-booster/ran-booster.php',
+			'empty'     => '',
+			'null'      => null,
+			'int'       => 42,
+			'array'     => array( 'branch-auto/branch-auto.php' ),
+		) as $case => $input ) {
+			self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $auto_update_filter( self::NATIVE_PLUGIN_TOGGLE, $input ), $case );
+		}
 
 		self::assertSame(
 			array( 'database', 'plugin_inventory', 'providers' ),
@@ -173,10 +179,7 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins&amp;package=release-auto%2Frelease-auto.php">Automatic in Booster</a>',
 			$filter( self::NATIVE_PLUGIN_TOGGLE, 'release-auto/release-auto.php' )
 		);
-		self::assertSame(
-			self::NATIVE_PLUGIN_TOGGLE,
-			$filter( self::NATIVE_PLUGIN_TOGGLE, 'akismet/akismet.php' )
-		);
+		self::assertSame( self::NATIVE_PLUGIN_TOGGLE, $filter( self::NATIVE_PLUGIN_TOGGLE, 'akismet/akismet.php' ) );
 	}
 
 	public function test_single_site_themes_screen_supplies_auto_update_data_and_escaped_template(): void {
@@ -186,85 +189,28 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 		$prepare_filter  = $this->hook( 'wp_prepare_themes_for_js' )['callback'];
 		$template_filter = $this->hook( 'theme_auto_update_setting_template' )['callback'];
 
-		$prepared = $prepare_filter(
-			array(
-				'branch-auto-theme'      => array(
-					'id'          => 'branch-auto-theme',
-					'description' => 'Branch auto.',
-				),
-				'branch-manual-theme'    => array(
-					'id'          => 'branch-manual-theme',
-					'description' => 'Branch manual.',
-				),
-				'branch-disabled-theme'  => array(
-					'id'          => 'branch-disabled-theme',
-					'description' => 'Branch disabled.',
-				),
-				'release-auto-theme'     => array(
-					'id'          => 'release-auto-theme',
-					'description' => 'Release auto.',
-				),
-				'release-manual-theme'   => array(
-					'id'          => 'release-manual-theme',
-					'description' => 'Release manual.',
-				),
-				'release-disabled-theme' => array(
-					'id'          => 'release-disabled-theme',
-					'description' => 'Release disabled.',
-				),
-				'UnresolvedTheme'        => array(
-					'id'          => 'UnresolvedTheme',
-					'description' => 'Unresolved.',
-				),
-				'twentytwentyfive'       => array(
-					'id'          => 'twentytwentyfive',
-					'description' => 'Unmanaged theme.',
-				),
-			)
-		);
+		$slugs  = array_map( static fn ( string $slug ): string => "{$slug}-theme", array_keys( self::POLICY_MATRIX ) );
+		$slugs  = array_merge( $slugs, array( 'UnresolvedTheme', 'twentytwentyfive' ) );
+		$themes = array();
+		foreach ( $slugs as $slug ) {
+			$themes[ $slug ] = array(
+				'id'          => $slug,
+				'description' => "Theme {$slug}.",
+			);
+		}
+		$prepared = $prepare_filter( $themes );
 
-		self::assertSame(
-			array(
-				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=branch-auto-theme',
-				'label' => 'Automatic in Booster',
-			),
-			$prepared['branch-auto-theme']['ranBoosterAutoUpdate'] ?? null
-		);
-		self::assertSame(
-			array(
-				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=branch-manual-theme',
-				'label' => 'Manual in Booster',
-			),
-			$prepared['branch-manual-theme']['ranBoosterAutoUpdate'] ?? null
-		);
-		self::assertSame(
-			array(
-				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=branch-disabled-theme',
-				'label' => 'Disabled in Booster',
-			),
-			$prepared['branch-disabled-theme']['ranBoosterAutoUpdate'] ?? null
-		);
-		self::assertSame(
-			array(
-				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=release-auto-theme',
-				'label' => 'Automatic in Booster',
-			),
-			$prepared['release-auto-theme']['ranBoosterAutoUpdate'] ?? null
-		);
-		self::assertSame(
-			array(
-				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=release-manual-theme',
-				'label' => 'Manual in Booster',
-			),
-			$prepared['release-manual-theme']['ranBoosterAutoUpdate'] ?? null
-		);
-		self::assertSame(
-			array(
-				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=release-disabled-theme',
-				'label' => 'Disabled in Booster',
-			),
-			$prepared['release-disabled-theme']['ranBoosterAutoUpdate'] ?? null
-		);
+		foreach ( self::POLICY_MATRIX as $slug => [ , , $label ] ) {
+			$theme = "{$slug}-theme";
+			self::assertSame(
+				array(
+					'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=' . $theme,
+					'label' => $label,
+				),
+				$prepared[ $theme ]['ranBoosterAutoUpdate'] ?? null,
+				$theme
+			);
+		}
 		self::assertSame(
 			array(
 				'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes',
@@ -309,36 +255,24 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 		// Render theme_action_links first to verify theme_row_state reuse.
 		$action_filter( array(), new \WP_Theme( 'branch-auto-theme' ), 'all' );
 
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&amp;package=branch-auto-theme">Automatic in Booster</a>',
-			$auto_update_filter( self::NATIVE_THEME_TOGGLE, 'branch-auto-theme' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&amp;package=branch-manual-theme">Manual in Booster</a>',
-			$auto_update_filter( self::NATIVE_THEME_TOGGLE, 'branch-manual-theme' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&amp;package=branch-disabled-theme">Disabled in Booster</a>',
-			$auto_update_filter( self::NATIVE_THEME_TOGGLE, 'branch-disabled-theme' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&amp;package=release-auto-theme">Automatic in Booster</a>',
-			$auto_update_filter( self::NATIVE_THEME_TOGGLE, 'release-auto-theme' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&amp;package=release-manual-theme">Manual in Booster</a>',
-			$auto_update_filter( self::NATIVE_THEME_TOGGLE, 'release-manual-theme' )
-		);
-		self::assertSame(
-			'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&amp;package=release-disabled-theme">Disabled in Booster</a>',
-			$auto_update_filter( self::NATIVE_THEME_TOGGLE, 'release-disabled-theme' )
-		);
+		foreach ( self::POLICY_MATRIX as $slug => [ , , $label ] ) {
+			$theme = "{$slug}-theme";
+			self::assertSame(
+				'<a href="https://example.test/wp-admin/network/admin.php?page=ran-booster-themes&amp;package=' . $theme . '">' . $label . '</a>',
+				$auto_update_filter( self::NATIVE_THEME_TOGGLE, $theme ),
+				$theme
+			);
+		}
 
 		// Unmanaged theme and invalid inputs return original HTML unchanged.
-		self::assertSame( self::NATIVE_THEME_TOGGLE, $auto_update_filter( self::NATIVE_THEME_TOGGLE, 'twentytwentyfive' ) );
-		self::assertSame( self::NATIVE_THEME_TOGGLE, $auto_update_filter( self::NATIVE_THEME_TOGGLE, '' ) );
-		self::assertSame( self::NATIVE_THEME_TOGGLE, $auto_update_filter( self::NATIVE_THEME_TOGGLE, null ) );
-		self::assertSame( self::NATIVE_THEME_TOGGLE, $auto_update_filter( self::NATIVE_THEME_TOGGLE, 99 ) );
+		foreach ( array(
+			'unmanaged' => 'twentytwentyfive',
+			'empty'     => '',
+			'null'      => null,
+			'int'       => 99,
+		) as $case => $input ) {
+			self::assertSame( self::NATIVE_THEME_TOGGLE, $auto_update_filter( self::NATIVE_THEME_TOGGLE, $input ), $case );
+		}
 
 		self::assertSame(
 			array( 'database', 'theme_inventory' ),
@@ -377,12 +311,12 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 	}
 
 	private function booster( string $storage ): Booster {
+		$matrix    = self::POLICY_MATRIX;
 		$container = new CoreContainer();
 		$container->bind(
 			'RAN\\Storage\\Database',
 			new class( $storage ) extends Database {
-				public function __construct( private string $storage ) {
-				}
+				public function __construct( private string $storage ) {}
 
 				public function require_ready(): void {
 					$GLOBALS['ran_booster_plugin_row_reads'][] = 'database';
@@ -394,9 +328,9 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 		);
 		$container->bind(
 			'RAN\\Storage\\PluginRepository',
-			new class( $storage ) extends PluginRepository {
-				public function __construct( private string $storage ) {
-				}
+			new class( $storage, $matrix ) extends PluginRepository {
+				/** @param array<string, array{PackageSource, DeploymentPolicy, string}> $matrix */
+				public function __construct( private string $storage, private array $matrix ) {}
 
 				/** @return array<string, Plugin> */
 				public function all_booster_plugins(): array {
@@ -405,25 +339,22 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 						throw new \InvalidArgumentException( 'Damaged plugin inventory.' );
 					}
 
-					return array(
-						'branch-auto/branch-auto.php'     => $this->make_plugin( 'branch-auto/branch-auto.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
-						'branch-manual/branch-manual.php' => $this->make_plugin( 'branch-manual/branch-manual.php', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
-						'branch-disabled/branch-disabled.php' => $this->make_plugin( 'branch-disabled/branch-disabled.php', PackageSource::BRANCH, DeploymentPolicy::DISABLED ),
-						'release-auto/release-auto.php'   => $this->make_plugin( 'release-auto/release-auto.php', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC ),
-						'release-manual/release-manual.php' => $this->make_plugin( 'release-manual/release-manual.php', PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL ),
-						'release-disabled/release-disabled.php' => $this->make_plugin( 'release-disabled/release-disabled.php', PackageSource::RELEASE_ASSET, DeploymentPolicy::DISABLED ),
-						'Unresolved/unresolved.php'       => $this->make_plugin( 'unresolved/unresolved.php', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
-					);
+					$plugins = array();
+					foreach ( $this->matrix as $slug => [ $source, $policy ] ) {
+						$file             = "{$slug}/{$slug}.php";
+						$plugins[ $file ] = $this->make_plugin( $file, $source, $policy );
+					}
+					$plugins['Unresolved/unresolved.php'] = $this->make_plugin( 'unresolved/unresolved.php', PackageSource::BRANCH, DeploymentPolicy::MANUAL );
+
+					return $plugins;
 				}
 
 				private function make_plugin( string $file, PackageSource $source, DeploymentPolicy $policy ): Plugin {
-					$plugin = ( new class() extends Plugin {
-						public function with_file( string $file ): Plugin {
+					$plugin = new class( $file ) extends Plugin {
+						public function __construct( string $file = '' ) {
 							$this->file = $file;
-
-							return $this;
 						}
-					} )->with_file( $file );
+					};
 					$plugin->set_source( $source, 1 );
 					$plugin->set_deployment_policy( $policy );
 
@@ -433,9 +364,9 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 		);
 		$container->bind(
 			'RAN\\Storage\\ThemeRepository',
-			new class( $storage ) extends ThemeRepository {
-				public function __construct( private string $storage ) {
-				}
+			new class( $storage, $matrix ) extends ThemeRepository {
+				/** @param array<string, array{PackageSource, DeploymentPolicy, string}> $matrix */
+				public function __construct( private string $storage, private array $matrix ) {}
 
 				/** @return array<string, Theme> */
 				public function all_booster_themes(): array {
@@ -444,25 +375,22 @@ final class WordPressAutoUpdateColumnTest extends TestCase {
 						throw new \InvalidArgumentException( 'Damaged theme inventory.' );
 					}
 
-					return array(
-						'branch-auto-theme'      => $this->make_theme( 'branch-auto-theme', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC ),
-						'branch-manual-theme'    => $this->make_theme( 'branch-manual-theme', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
-						'branch-disabled-theme'  => $this->make_theme( 'branch-disabled-theme', PackageSource::BRANCH, DeploymentPolicy::DISABLED ),
-						'release-auto-theme'     => $this->make_theme( 'release-auto-theme', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC ),
-						'release-manual-theme'   => $this->make_theme( 'release-manual-theme', PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL ),
-						'release-disabled-theme' => $this->make_theme( 'release-disabled-theme', PackageSource::RELEASE_ASSET, DeploymentPolicy::DISABLED ),
-						'UnresolvedTheme'        => $this->make_theme( 'unresolved-theme', PackageSource::BRANCH, DeploymentPolicy::MANUAL ),
-					);
+					$themes = array();
+					foreach ( $this->matrix as $slug => [ $source, $policy ] ) {
+						$stylesheet            = "{$slug}-theme";
+						$themes[ $stylesheet ] = $this->make_theme( $stylesheet, $source, $policy );
+					}
+					$themes['UnresolvedTheme'] = $this->make_theme( 'unresolved-theme', PackageSource::BRANCH, DeploymentPolicy::MANUAL );
+
+					return $themes;
 				}
 
 				private function make_theme( string $stylesheet, PackageSource $source, DeploymentPolicy $policy ): Theme {
-					$theme = ( new class() extends Theme {
-						public function with_stylesheet( string $stylesheet ): Theme {
+					$theme = new class( $stylesheet ) extends Theme {
+						public function __construct( string $stylesheet = '' ) {
 							$this->stylesheet = $stylesheet;
-
-							return $this;
 						}
-					} )->with_stylesheet( $stylesheet );
+					};
 					$theme->set_source( $source, 1 );
 					$theme->set_deployment_policy( $policy );
 

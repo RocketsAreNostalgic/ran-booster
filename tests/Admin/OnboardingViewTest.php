@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\OnboardingPresenter;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsMarkupStrings;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
@@ -22,6 +23,8 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class OnboardingViewTest extends TestCase {
+	use AssertsMarkupStrings;
+
 	private const array DASHBOARD_URLS = array(
 		'plugins_url'  => '/plugins',
 		'themes_url'   => '/themes',
@@ -35,7 +38,11 @@ final class OnboardingViewTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
-		unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'], $GLOBALS['ran_booster_package_mutation_guard_contexts'], $GLOBALS['ran_booster_test_capabilities'] );
+		unset(
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
+			$GLOBALS['ran_booster_test_capabilities']
+		);
 		parent::tearDown();
 	}
 
@@ -54,20 +61,42 @@ final class OnboardingViewTest extends TestCase {
 		self::assert_omits_all( $onboarding_html, array( '<GitHub>', '<alpha>', '<storage failure>' ) );
 		self::assert_contains_all( $onboarding_html, array( '&lt;GitHub&gt;</a>: Failed because &lt;alpha&gt;.', '&lt;storage failure&gt;' ) );
 
-		$records              = array_fill( 0, 6, array_combine( array( 'operation', 'status', 'sort_at' ), array( '<operation>', '<status>', '<time>' ) ) );
+		$records              = array_fill(
+			0,
+			6,
+			array(
+				'operation' => '<operation>',
+				'status'    => '<status>',
+				'sort_at'   => '<time>',
+			)
+		);
 		$records[0]['status'] = 'failed';
 		$credential_expiry    = array(
 			'status' => 'captured',
 			'total'  => 1,
 			'items'  => array(
-				array_combine(
-					array( 'provider', 'provider_label', 'label', 'badge_label', 'stage', 'effective_expires_at', 'source', 'observed_at', 'url' ),
-					array( 'gh', '<GitHub>', '<credential>', '<Expires soon>', 'warning', '<2026-11-02>', 'private-source-canary', 'observed-canary', '/credentials' )
+				array(
+					'provider'             => 'gh',
+					'provider_label'       => '<GitHub>',
+					'label'                => '<credential>',
+					'badge_label'          => '<Expires soon>',
+					'stage'                => 'warning',
+					'effective_expires_at' => '<2026-11-02>',
+					'source'               => 'private-source-canary',
+					'observed_at'          => 'observed-canary',
+					'url'                  => '/credentials',
 				),
 			),
 		);
 		$attention            = self::attention_for( $credential_expiry );
-		$attention['items'][] = array_combine( array( 'type', 'label', 'badge', 'time', 'url', 'critical' ), array( 'failed', 'Attention <script>alert("attn")</script>', 'Failed', '"><img src=x onerror=alert("time")>', '/activity', true ) );
+		$attention['items'][] = array(
+			'type'     => 'failed',
+			'label'    => 'Attention <script>alert("attn")</script>',
+			'badge'    => 'Failed',
+			'time'     => '"><img src=x onerror=alert("time")>',
+			'url'      => '/activity',
+			'critical' => true,
+		);
 		$attention['total']   = count( $attention['items'] );
 
 		$dashboard_html = $this->render_view(
@@ -87,8 +116,14 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		self::assertSame( 5, substr_count( $dashboard_html, '&lt;operation&gt;' ) );
-		self::assert_omits_all( $dashboard_html, array( '<operation>', '<Selected Plugin>', '<GitHub>', '<credential>', '<script>', '"><img', 'private-source-canary', 'observed-canary' ) );
-		self::assert_contains_all( $dashboard_html, array( 'Provider extension: &lt;Selected Plugin&gt;', '&quot;&gt;&lt;img src=x onerror=alert(&quot;time&quot;)&gt;' ) );
+		self::assert_omits_all(
+			$dashboard_html,
+			array( '<operation>', '<Selected Plugin>', '<GitHub>', '<credential>', '<script>', '"><img', 'private-source-canary', 'observed-canary' )
+		);
+		self::assert_contains_all(
+			$dashboard_html,
+			array( 'Provider extension: &lt;Selected Plugin&gt;', '&quot;&gt;&lt;img src=x onerror=alert(&quot;time&quot;)&gt;' )
+		);
 	}
 
 	public function test_presentations_enforce_manage_options_nonces_omit_inline_storage_mutations_and_gate_completion(): void {
@@ -105,7 +140,11 @@ final class OnboardingViewTest extends TestCase {
 			self::assert_contains_all( $html, array( 'value="ran-booster-overview-presentation"', 'href="/settings#ran-booster-storage"' ), $view );
 
 			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-			self::assertStringNotContainsString( 'ran-booster-overview-presentation', $this->render_view( null, self::DASHBOARD_URLS + array( 'view' => $view ) ), $view );
+			self::assertStringNotContainsString(
+				'ran-booster-overview-presentation',
+				$this->render_view( null, self::DASHBOARD_URLS + array( 'view' => $view ) ),
+				$view
+			);
 		}
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 
@@ -119,8 +158,16 @@ final class OnboardingViewTest extends TestCase {
 					)
 				)
 			);
-			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-status="storage_healthy" or @data-ran-booster-storage-status="path_configured"])' ), $status );
-			self::assertSame( 0.0, $xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"is-complete")])' ), $status );
+			self::assertSame(
+				0.0,
+				$xpath->evaluate( 'count(//*[@data-ran-booster-storage-status="storage_healthy" or @data-ran-booster-storage-status="path_configured"])' ),
+				$status
+			);
+			self::assertSame(
+				0.0,
+				$xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"is-complete")])' ),
+				$status
+			);
 			if ( 'storage_needs_attention' === $status ) {
 				self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-overview-attention"])' ) );
 			}
@@ -132,7 +179,11 @@ final class OnboardingViewTest extends TestCase {
 			null,
 			self::DASHBOARD_URLS + array(
 				'view'            => 'dashboard',
-				'inventory'       => array_combine( array( 'plugins', 'themes', 'complete' ), array( 0, 0, true ) ),
+				'inventory'       => array(
+					'plugins'  => 0,
+					'themes'   => 0,
+					'complete' => true,
+				),
 				'storage_summary' => null,
 			)
 		);
@@ -140,7 +191,10 @@ final class OnboardingViewTest extends TestCase {
 		self::assertStringNotContainsString( 'Review storage</a>', $missing_storage );
 		self::assertSame( 2, substr_count( $this->render_view( array() ), '<span>Browse extensions</span></a>' ) );
 
-		$render_degraded = fn ( ?array $storage = null ): string => $this->render_view( null, $this->degraded_dashboard_payload( null === $storage ? array() : array( 'storage_summary' => $storage ) ) );
+		$render_degraded = fn ( ?array $storage = null ): string => $this->render_view(
+			null,
+			$this->degraded_dashboard_payload( null === $storage ? array() : array( 'storage_summary' => $storage ) )
+		);
 		$degraded_html   = $render_degraded( self::storage_summary( 'storage_needs_attention', 'Encrypted credential storage is unreadable <script>x</script>.' ) );
 		self::assert_contains_all(
 			$degraded_html,
@@ -153,9 +207,15 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		self::assertStringNotContainsString( '<script>', $degraded_html );
-		self::assertStringContainsString( '<a href="' . $storage_link . '">Secure credential storage</a> needs attention.', $render_degraded( self::storage_summary( 'storage_needs_attention', '' ) ) );
+		self::assertStringContainsString(
+			'<a href="' . $storage_link . '">Secure credential storage</a> needs attention.',
+			$render_degraded( self::storage_summary( 'storage_needs_attention', '' ) )
+		);
 
-		$GLOBALS['ran_booster_test_capabilities'] = array_fill_keys( array( 'manage_options', 'activate_plugins' ), false );
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => false,
+			'activate_plugins' => false,
+		);
 		$unauthorized                             = $render_degraded();
 		self::assert_contains_all(
 			$unauthorized,
@@ -168,7 +228,10 @@ final class OnboardingViewTest extends TestCase {
 			)
 		);
 		self::assertStringNotContainsString( 'panel=installation', $unauthorized );
-		self::assertStringContainsString( 'Credential storage: Encrypted credential storage is unreadable.', $render_degraded( self::storage_summary( 'storage_needs_attention', 'Encrypted credential storage is unreadable.' ) ) );
+		self::assertStringContainsString(
+			'Credential storage: Encrypted credential storage is unreadable.',
+			$render_degraded( self::storage_summary( 'storage_needs_attention', 'Encrypted credential storage is unreadable.' ) )
+		);
 	}
 
 	public function test_throwing_migration_prompt_discards_partial_output_and_dev_notice_toggles(): void {
@@ -195,15 +258,32 @@ final class OnboardingViewTest extends TestCase {
 				null,
 				self::DASHBOARD_URLS + array(
 					'view'            => $view,
-					'storage_summary' => self::storage_summary( 'storage_healthy', 'Healthy.', '/settings#ran-booster-storage', site_origin_mismatch: $mismatch ),
+					'storage_summary' => self::storage_summary(
+						'storage_healthy',
+						'Healthy.',
+						'/settings#ran-booster-storage',
+						site_origin_mismatch: $mismatch
+					),
 				)
 			);
-			self::assertSame( 0.0, $this->xpath( $render( false ) )->evaluate( 'count(//*[@id="ran-booster-overview-storage-site-origin-warning"])' ), $view );
+			self::assertSame(
+				0.0,
+				$this->xpath( $render( false ) )->evaluate( 'count(//*[@id="ran-booster-overview-storage-site-origin-warning"])' ),
+				$view
+			);
 
 			$mismatch_html = $render( true );
 			$mismatch      = $this->xpath( $mismatch_html );
-			self::assertSame( 1.0, $mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning" and @data-ran-booster-storage-site-origin-warning="overview" and not(@role)])' ), $view );
-			self::assertSame( 1.0, $mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning"]//a[@href="/settings#ran-booster-storage"])' ), $view );
+			self::assertSame(
+				1.0,
+				$mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning" and @data-ran-booster-storage-site-origin-warning="overview" and not(@role)])' ),
+				$view
+			);
+			self::assertSame(
+				1.0,
+				$mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning"]//a[@href="/settings#ran-booster-storage"])' ),
+				$view
+			);
 			self::assertStringNotContainsString( 'confirm-storage-site-origin', $mismatch_html, $view );
 		}
 	}
@@ -215,7 +295,16 @@ final class OnboardingViewTest extends TestCase {
 	 * @return array<string, mixed>
 	 */
 	public static function attention_for( array $credential_expiry ): array {
-		$tabs    = array_map( static fn ( string $key ): array => array_combine( array( 'key', 'label', 'url', 'active', 'provider' ), array( $key, $key, '/' . $key, false, false ) ), array( 'portability', 'documentation', 'troubleshooting' ) );
+		$tabs    = array_map(
+			static fn ( string $key ): array => array(
+				'key'      => $key,
+				'label'    => $key,
+				'url'      => '/' . $key,
+				'active'   => false,
+				'provider' => false,
+			),
+			array( 'portability', 'documentation', 'troubleshooting' )
+		);
 		$plugins = new class() extends PluginRepository {
 			public function __construct() {}
 			public function all_booster_plugins(): array {
@@ -240,7 +329,15 @@ final class OnboardingViewTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private static function provider_summary( string $code, string $label, string $url, bool $admitted, ?string $message, ?string $source_kind = null, ?string $source_name = null ): array {
+	private static function provider_summary(
+		string $code,
+		string $label,
+		string $url,
+		bool $admitted,
+		?string $message,
+		?string $source_kind = null,
+		?string $source_name = null
+	): array {
 		$summary = array(
 			'code'     => $code,
 			'label'    => $label,
@@ -256,7 +353,13 @@ final class OnboardingViewTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private static function storage_summary( string $status, string $message, ?string $url = null, ?bool $file_mods_disabled = null, ?bool $site_origin_mismatch = null ): array {
+	private static function storage_summary(
+		string $status,
+		string $message,
+		?string $url = null,
+		?bool $file_mods_disabled = null,
+		?bool $site_origin_mismatch = null
+	): array {
 		$summary = array(
 			'status'  => $status,
 			'message' => $message,
@@ -271,20 +374,6 @@ final class OnboardingViewTest extends TestCase {
 			$summary['site_origin_mismatch'] = $site_origin_mismatch;
 		}
 		return $summary;
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_contains_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack, $message );
-		}
-	}
-
-	/** @param list<string> $needles */
-	private static function assert_omits_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack, $message );
-		}
 	}
 
 	private function xpath( string $html ): \DOMXPath {
@@ -302,10 +391,24 @@ final class OnboardingViewTest extends TestCase {
 			self::DASHBOARD_URLS,
 			array(
 				'view'               => 'dashboard',
-				'inventory'          => array_combine( array( 'plugins', 'themes', 'complete' ), array( null, null, false ) ),
-				'attention'          => array_combine( array( 'updates_available', 'items', 'total' ), array( false, array(), 0 ) ),
-				'credential_expiry'  => array_combine( array( 'status', 'total', 'items' ), array( 'unavailable', null, array() ) ),
-				'provider_summaries' => array( self::provider_summary( 'gh', 'GitHub', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh', false, null ) ),
+				'inventory'          => array(
+					'plugins'  => null,
+					'themes'   => null,
+					'complete' => false,
+				),
+				'attention'          => array(
+					'updates_available' => false,
+					'items'             => array(),
+					'total'             => 0,
+				),
+				'credential_expiry'  => array(
+					'status' => 'unavailable',
+					'total'  => null,
+					'items'  => array(),
+				),
+				'provider_summaries' => array(
+					self::provider_summary( 'gh', 'GitHub', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh', false, null ),
+				),
 				'storage_summary'    => null,
 			),
 			$overrides

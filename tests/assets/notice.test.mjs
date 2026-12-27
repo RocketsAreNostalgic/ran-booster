@@ -12,6 +12,7 @@ const php = fs.readFileSync(
 	'utf8'
 );
 
+// A small element model: enough of the DOM for the helper and no more.
 class Element {
 	constructor(doc, tag, attributes = {}) {
 		this.ownerDocument = doc;
@@ -92,6 +93,7 @@ class Element {
 	}
 }
 
+// Builds the page the way NoticeIcon prints it: one template keyed by intent.
 function page({ template = true } = {}) {
 	const ids = new Map();
 	const doc = {
@@ -171,6 +173,7 @@ test('setIntent updates classes, intent attribute, cloned icon, neutral, guards,
 			c.classList.contains('ran-wp-ui-notice__icon')
 		);
 		assert.equal(icons.length, 1, intent);
+		// The icon follows the description, as NoticeIcon prints it.
 		assert.deepEqual(host.children, [description, icons[0], dismiss]);
 		assert.equal(icons[0].children[0].getAttribute('d'), intent);
 		assert.equal(icons[0].getAttribute('aria-hidden'), 'true');
@@ -178,6 +181,7 @@ test('setIntent updates classes, intent attribute, cloned icon, neutral, guards,
 			icons[0].hasAttribute('data-ran-booster-notice-icon'),
 			false
 		);
+		// A clone: the template keeps its own icon.
 		const original = templateContent.querySelector(
 			`[data-ran-booster-notice-icon="${intent}"]`
 		);
@@ -245,6 +249,7 @@ test('create builds static Notice markup with optional scope, neutral, and no-te
 		className: 'ran-booster-release-candidate__warning',
 		scope: 'global',
 	});
+	// Same classes in PHP host order, and no role/aria-live: callers announce through ranBoosterAnnounce.
 	assert.deepEqual(Object.fromEntries(host.attributes), {
 		class: 'notice inline ran-wp-ui-notice ran-wp-ui-box-sizing ran-booster-release-candidate__warning is-warning notice-warning',
 		'data-ran-booster-ui-notice': '',
@@ -255,6 +260,7 @@ test('create builds static Notice markup with optional scope, neutral, and no-te
 		class: 'ran-wp-ui-text is-body-md ran-wp-ui-notice__description',
 		'data-ran-booster-ui-notice-content': '',
 	});
+	// Content first, then the icon, as NoticeIcon prints it.
 	assert.deepEqual(host.children[0], content);
 	assert.equal(host.children.length, 2);
 	assert.equal(host.children[1].getAttribute('aria-hidden'), 'true');

@@ -101,10 +101,12 @@ test('the list sits at the bottom of the viewport, centres in the Booster frame,
 	const [host] = rule(/^\.ran-booster-snackbar-host$/);
 	const [container] = rule(/__notice-container$/);
 
+	// The host measures the frame as a size container; a start margin centres the fixed list with no JS measurement.
 	matchAll(host.body, [
 		/container-type:\s*inline-size/,
 		/inline-size:\s*100%/,
 	]);
+	// Containment, transform or filter on the host would make it the containing block of the fixed list and anchor it to the page.
 	omitAll(host.body, [
 		/(^|[\s;])(contain|transform|filter|backdrop-filter|perspective)\s*:|will-change:\s*[^;]*transform/,
 		/max-inline-size|margin|padding/,
@@ -117,16 +119,22 @@ test('the list sits at the bottom of the viewport, centres in the Booster frame,
 		/--ran-booster-snackbar-size:\s*min\(\s*600px,\s*100cqi\s*-\s*2\s*\*\s*var\(--ran-booster-snackbar-gutter\)/,
 		/inline-size:\s*var\(--ran-booster-snackbar-size\)/,
 		/margin-inline-start:\s*calc\(\s*\(\s*100cqi\s*-\s*var\(--ran-booster-snackbar-size\)\s*\)\s*\/\s*2\s*\)/,
+		// The cap holds where container query units are unsupported.
 		/max-inline-size:\s*600px/,
 		/--ran-booster-snackbar-gutter:\s*max\(\s*var\(--ran-booster-space-16\),\s*env\(safe-area-inset-left\),\s*env\(safe-area-inset-right\)/,
 		/pointer-events:\s*none/,
 	]);
+	assert.doesNotMatch(
+		list.body,
+		/overflow/,
+		'Overflow would clip the focus ring.'
+	);
 	omitAll(list.body, [
 		/inset-inline(-start)?\s*:/,
-		/overflow/,
 		/(^|[\s;])(top|bottom)\s*:/,
 	]);
 
+	// Each toast is centred in the list, so a short one is not start-aligned.
 	assert.match(container.body, /justify-content:\s*center/);
 	assert.doesNotMatch(container.body, /flex-start/);
 
@@ -147,10 +155,12 @@ test('the list sits at the bottom of the viewport, centres in the Booster frame,
 		/inset-inline:\s*0/,
 		/margin-inline:\s*auto/,
 	]);
-	omitAll(mobileList.body, [
-		/100vw|cqi|margin-inline-start/,
+	assert.doesNotMatch(mobileList.body, /100vw|cqi|margin-inline-start/);
+	assert.doesNotMatch(
+		mobileList.body,
 		/(^|[\s;])(left|right)\s*:/,
-	]);
+		'Logical offsets only.'
+	);
 
 	const z = Number(list.body.match(/z-index:\s*(\d+)/)[1]);
 	const modal = Number(
@@ -166,6 +176,7 @@ test('each intent maps to bundled WPDS tokens with zero literals and matches hos
 		text: 'color-foreground-content-neutral',
 		icon: 'color-foreground-content-neutral-weak',
 	});
+	// Every intent (including info, matching inline Notice info blue) maps symmetrically onto its WPDS surface/stroke/content tokens.
 	for (const intent of INTENTS) {
 		assert.deepEqual(toneTokens(intent), {
 			surface: `color-background-surface-${intent}-weak`,
@@ -188,7 +199,11 @@ test('each intent maps to bundled WPDS tokens with zero literals and matches hos
 		/background:\s*var\(--ran-booster-snackbar-surface\)/,
 		/color:\s*var\(--ran-booster-snackbar-text\)/,
 	]);
-	assert.doesNotMatch(base.body, /rgba\(0,\s*0,\s*0/);
+	assert.doesNotMatch(
+		base.body,
+		/rgba\(0,\s*0,\s*0/,
+		'The black default is gone.'
+	);
 	for (const name of new Set(hostCss.match(/--wpds-[a-z-]+/g))) {
 		assert.match(tokens, new RegExp(`${name}:`), `${name} is bundled`);
 	}
@@ -207,6 +222,7 @@ test('text, icon, border and focus meet WCAG AA on default and every intent', ()
 			focus: contrast(token('color-stroke-focus'), background),
 		};
 		assert.ok(measured[tone].text >= 4.5, `${tone} text`);
+		// The action and dismiss controls take the text colour.
 		assert.ok(measured[tone].icon >= 3, `${tone} icon`);
 		assert.ok(measured[tone].boundaryOnPage >= 3, `${tone} border`);
 		assert.ok(measured[tone].boundaryOnSurface >= 3, `${tone} border`);
@@ -219,6 +235,7 @@ test('reduced motion, forced colours, focus rings, 24px targets, and icon layout
 	for (const { selector, body } of rules) {
 		assert.doesNotMatch(body, /transition|animation/, selector);
 	}
+	// Forced colours keep real borders and text, not shadows or backgrounds.
 	const [base] = rule(/^\.ran-booster-snackbar-host \.components-snackbar$/);
 	assert.match(
 		base.body,

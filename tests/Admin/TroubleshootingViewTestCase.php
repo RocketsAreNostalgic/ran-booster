@@ -21,6 +21,7 @@ use RAN\Admin\ProviderSettingsPresenter;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
+use RAN\Tests\Support\AssertsMarkupStrings;
 
 require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
@@ -37,6 +38,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 abstract class TroubleshootingViewTestCase extends TestCase {
+	use AssertsMarkupStrings;
+
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$GLOBALS['ran_booster_admin_view_filters']      = array();
@@ -192,20 +195,6 @@ abstract class TroubleshootingViewTestCase extends TestCase {
 		}
 
 		return new DOMXPath( $document );
-	}
-
-	/** @param list<string> $needles */
-	protected static function assert_contains_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack, $message );
-		}
-	}
-
-	/** @param list<string> $needles */
-	protected static function assert_omits_all( string $haystack, array $needles, string $message = '' ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringNotContainsString( $needle, $haystack, $message );
-		}
 	}
 
 	/** @param list<string> $needles */

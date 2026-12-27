@@ -2046,6 +2046,71 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		);
 	}
 
+	public function test_post_fence_file_swap_failed_boundary_log_includes_screened_branch_detail(): void {
+		$this->enable_activity();
+		$attempt = $this->attempts->mark_mutation_started( $this->running_update()->get_id() );
+		self::assertInstanceOf( DeploymentAttempt::class, $attempt );
+		$adapter = $this->adapter( $attempt, new ParityRepositoryProvider( null ) );
+
+		$lines     = $this->captured_logs(
+			static fn () => $adapter->finish(
+				DeploymentOutcome::CODE_UPGRADER_FAILED,
+				FailureReason::CORE_WORDPRESS_FAILED,
+				'copy_failed'
+			)
+		);
+		$swap_line = null;
+		foreach ( explode( "\n", $lines ) as $line ) {
+			if ( str_contains( $line, 'branch update file-swap failed' ) ) {
+				$swap_line = $line;
+				break;
+			}
+		}
+
+		self::assertNotNull( $swap_line, 'Expected branch update file-swap failed log line.' );
+		self::assertStringContainsString( '"branch_reason":"core_wordpress_failed"', $swap_line );
+		self::assertStringContainsString( '"branch_detail":"copy_failed"', $swap_line );
+	}
+
+	public function test_archive_cleanup_failure_omits_displaced_branch_detail(): void {
+		$this->enable_activity();
+		$this->download_fixture( 'example' );
+		$replaced_path                                     = null;
+		$GLOBALS['ran_booster_admitted_http_request_args'] = static function ( string $url, array $arguments ) use ( &$replaced_path ): void {
+			unset( $url );
+			if ( is_string( $arguments['filename'] ?? null ) ) {
+				$replaced_path = $arguments['filename'];
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Replace the staged file inode so custody and rejected-archive cleanup fail deterministically.
+				unlink( $replaced_path );
+			}
+		};
+
+		try {
+			$adapter = $this->adapter( $this->running_update(), new ParityRepositoryProvider( new ParityProviderArchive( self::COMMIT_A ) ) );
+			$runner  = new \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner(
+				new ParityCoreExecutor(),
+				sys_get_temp_dir() . '/ran-booster-admitted-parity-maintenance',
+				$adapter->target_directory( ... )
+			);
+			$lines   = $this->captured_logs( static fn () => $runner->run( $adapter->target(), $adapter ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_admitted_http_request_args'] );
+			if ( is_string( $replaced_path ) && is_file( $replaced_path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the test-created replacement staging file.
+				unlink( $replaced_path );
+			}
+		}
+
+		$facts   = $this->activity_facts();
+		$attempt = $adapter->terminal_attempt();
+		self::assertSame( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, $attempt->get_outcome()?->get_code() );
+		self::assertSame( FailureReason::CLEANUP_ALSO_FAILED->value, $facts['branch_reason'] ?? null );
+		self::assertSame( DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED, $facts['replaced_outcome'] ?? null );
+		self::assertArrayNotHasKey( 'branch_detail', $facts );
+		self::assertStringNotContainsString( 'branch_detail', $this->recorded_facts_json() );
+		self::assertStringNotContainsString( '"branch_detail":"identity"', $lines );
+	}
+
 	/** @return iterable<string, array{string, string}> */
 	public static function hostile_branch_detail_corpus(): iterable {
 		yield 'github classic pat' => array( 'ghp_' . str_repeat( 'a', 36 ), 'ghp_aaaaaaaa' );

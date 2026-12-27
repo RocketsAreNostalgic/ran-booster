@@ -163,6 +163,13 @@ final readonly class ReleaseTrackingMutationService {
 						'tag'      => $preflight->release_tag(),
 						'version'  => $preflight->latest_version(),
 					);
+					if ( '' !== $preflight->artifact_identity && '' !== $preflight->artifact_sha256 && '' !== $live->get_version() ) {
+						$confirmed_release['confirmation'] = array(
+							'artifact_identity' => $preflight->artifact_identity,
+							'artifact_sha256'   => $preflight->artifact_sha256,
+							'installed_version' => $live->get_version(),
+						);
+					}
 				}
 				$allow_older = '' !== $confirmed_older_release_identity || '' !== $confirmed_older_release_tag;
 				if ( $allow_older && ( ! hash_equals( $confirmed_older_release_identity, $confirmed_release['identity'] ) || ! hash_equals( $confirmed_older_release_tag, $confirmed_release['tag'] ) ) ) {
@@ -466,6 +473,9 @@ final readonly class ReleaseTrackingMutationService {
 					$observed = $this->registrar->check_outcome( $type, $identifier );
 					$check    = match ( true ) {
 						null !== $observed && 'succeeded' !== $observed['status'] => $observed,
+						'skipped' === $status && 'not_modified' === $reason
+							&& null !== $observed && 'succeeded' === $observed['status']
+							&& in_array( $observed['reason'], array( 'not_modified', 'no_candidates' ), true ) => $observed,
 						'succeeded' !== $status => array(
 							'status' => $status,
 							'reason' => $reason,

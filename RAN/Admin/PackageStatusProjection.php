@@ -2088,12 +2088,11 @@ final class PackageStatusProjection {
 			? trim( $context['provider_access_reason'] )
 			: null;
 
-		$check_code         = is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_off ) : '';
-		$check_status       = is_array( $last_check ) ? $last_check['status'] : '';
-		$check_reason       = is_array( $last_check ) ? $last_check['reason'] : '';
-		$check_not_modified = 'not_modified' === $check_reason && 'succeeded' === $check_status;
-		$check_no_result    = ! $check_not_modified && in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true );
-		$checked_at         = is_array( $last_check ) && ! $check_no_result && is_int( $last_check['checked_at'] ?? null ) && $last_check['checked_at'] > 0
+		$check_code      = is_array( $last_check ) ? ReleaseTrackingOperations::check_code( $last_check, $updates_off, true === $status?->update_available() ) : '';
+		$check_status    = is_array( $last_check ) ? $last_check['status'] : '';
+		$check_reason    = is_array( $last_check ) ? $last_check['reason'] : '';
+		$check_no_result = in_array( $check_code, array( '', 'refresh_unchecked', 'refresh_skipped_disabled', 'refresh_skipped_forced_off' ), true );
+		$checked_at      = is_array( $last_check ) && ! $check_no_result && is_int( $last_check['checked_at'] ?? null ) && $last_check['checked_at'] > 0
 			? $last_check['checked_at']
 			: null;
 

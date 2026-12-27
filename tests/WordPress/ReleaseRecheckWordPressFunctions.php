@@ -31,7 +31,11 @@ if ( ! function_exists( __NAMESPACE__ . '\\update_site_option' ) ) {
 			'name'  => $name,
 			'value' => $value,
 		);
-		if ( false === ( $GLOBALS['ran_booster_recheck_write_result'] ?? true ) ) {
+		$write_result                         = $GLOBALS['ran_booster_recheck_write_result'] ?? true;
+		if ( is_callable( $write_result ) ) {
+			$write_result = (bool) $write_result( $name, $value );
+		}
+		if ( false === $write_result ) {
 			return false;
 		}
 		$GLOBALS['ran_booster_recheck_transients'][ $name ] = $value;
@@ -64,7 +68,11 @@ if ( ! function_exists( __NAMESPACE__ . '\\set_site_transient' ) ) {
 			'name'  => $name,
 			'value' => $value,
 		);
-		if ( false === ( $GLOBALS['ran_booster_recheck_write_result'] ?? true ) ) {
+		$write_result                         = $GLOBALS['ran_booster_recheck_write_result'] ?? true;
+		if ( is_callable( $write_result ) ) {
+			$write_result = (bool) $write_result( $name, $value );
+		}
+		if ( false === $write_result ) {
 			return false;
 		}
 		$GLOBALS['ran_booster_recheck_transients'][ $name ] = $value;

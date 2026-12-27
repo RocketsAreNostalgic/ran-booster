@@ -16,7 +16,7 @@ use RAN\RepositoryProvider\{Admin\ProviderAdminMetadata, CredentialExpiryReport,
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner};
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
-use RAN\WordPress\WordPressUpdaterLock;
+use RAN\WordPress\{ReleaseRecheck, WordPressUpdaterLock};
 
 /**
  * Owns repository access credential CRUD, live provider validation, package reassignment,
@@ -227,6 +227,7 @@ final readonly class CredentialProfileService {
 						|| $configuration !== $existing_profile['configuration'] );
 				if ( $access_changed && null !== $id ) {
 					$this->branch_check_evidence->bump_profile_generation( $provider->value, $id );
+					ReleaseRecheck::clear_conditional_etags();
 				}
 				$saved           = SecretsStorageProvisioner::save_with_auto_provision(
 					$this->secrets,
@@ -399,6 +400,7 @@ final readonly class CredentialProfileService {
 			throw new CredentialRequestException( __( 'Choose Anonymous or a saved repository credential.', 'ran-booster' ) );
 		}
 		$this->branch_check_evidence->bump_provider_generation( $provider->value );
+		ReleaseRecheck::clear_conditional_etags();
 		$this->public_lookup_profiles->set( $provider->value, '' === $raw_profile_id ? null : $raw_profile_id );
 
 		return '' === $raw_profile_id
@@ -1015,6 +1017,7 @@ final readonly class CredentialProfileService {
 				)
 			);
 		}
+		ReleaseRecheck::clear_conditional_etags();
 	}
 
 	/**

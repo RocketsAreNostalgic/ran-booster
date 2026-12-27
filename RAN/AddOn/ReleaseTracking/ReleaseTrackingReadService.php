@@ -1662,6 +1662,8 @@ final readonly class ReleaseTrackingReadService {
 					),
 					detail: $newest->version ?? '',
 					release_identity: $inspection->provider_release_id,
+					artifact_identity: $inspection->artifact_identity,
+					artifact_sha256: $inspection->artifact_sha256,
 					rejection_reasons: null === $newest ? array() : $raw_reasons
 				),
 				ReleaseTrackingPreflight::detail( $inspection->tag ),

@@ -31,6 +31,7 @@ use RAN\Tests\Secrets\SecretsFileTestFactory;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
+/** Verifies local webhook readiness evaluation, credential preselection, and storage-state gating. */
 final class WebhookReadinessTest extends TestCase {
 	#[DataProvider( 'accepted_callback_urls' )]
 	public function test_is_structurally_public_https_accepts_pretty_plain_and_non_default_port_urls( string $url, string $provider ): void {
@@ -88,133 +89,57 @@ final class WebhookReadinessTest extends TestCase {
 		);
 	}
 
-	public function test_target_preselects_credential_only_when_provider_has_one_eligible_matching_credential(): void {
-		$single_eligible = array(
-			'cred_file_one' => array(
-				'label'     => 'Primary token',
-				'kind'      => 'fine_grained',
-				'source'    => 'file',
-				'immutable' => false,
-			),
-			'cred_config'   => array(
-				'label'     => 'Config token',
-				'kind'      => 'fine_grained',
-				'source'    => 'config',
-				'immutable' => true,
-			),
+	/**
+	 * @return array<string, array{0: list<array{0: string, 1: string, 2?: PackageSource}>, 1: list<string>, 2: bool, 3: ?string}>
+	 */
+	public static function preselection_cases(): array {
+		return array(
+			// Multiple eligible credentials on provider -> never preselect the package's download credential (#2122).
+			'multi eligible single package'        => array( array( array( 'owner/one.php', 'cred_file_one' ) ), array( 'cred_file_one', 'cred_config', 'cred_file_two' ), false, null ),
+			'multi eligible shared packages'       => array( array( array( 'owner/one.php', 'cred_file_one' ), array( 'owner/two.php', 'cred_file_one' ) ), array( 'cred_file_one', 'cred_config', 'cred_file_two' ), false, null ),
+			'multi eligible release-only package'  => array( array( array( 'owner/one.php', 'cred_file_one', PackageSource::RELEASE_ASSET ) ), array( 'cred_file_one', 'cred_config', 'cred_file_two' ), true, null ),
+			// Single eligible stored mutable credential matching package(s) -> preselected.
+			'single eligible single package'       => array( array( array( 'owner/one.php', 'cred_file_one' ) ), array( 'cred_file_one', 'cred_config' ), false, 'cred_file_one' ),
+			'single eligible shared packages'      => array( array( array( 'owner/one.php', 'cred_file_one' ), array( 'owner/two.php', 'cred_file_one' ) ), array( 'cred_file_one', 'cred_config' ), false, 'cred_file_one' ),
+			// Public repository (no package credential) -> null even with one eligible provider credential.
+			'public repository'                    => array( array( array( 'owner/one.php', '' ) ), array( 'cred_file_one', 'cred_config' ), false, null ),
+			// Two packages referencing different credentials -> null.
+			'conflicting package credentials'      => array( array( array( 'owner/one.php', 'cred_file_one' ), array( 'owner/two.php', 'cred_file_two' ) ), array( 'cred_file_one', 'cred_config', 'cred_file_two' ), false, null ),
+			// wp-config / immutable credential -> null.
+			'immutable config credential'          => array( array( array( 'owner/one.php', 'cred_config' ) ), array( 'cred_file_one', 'cred_config' ), false, null ),
+			// Deleted / missing credential -> null.
+			'deleted missing credential'           => array( array( array( 'owner/one.php', 'cred_deleted' ) ), array( 'cred_file_one', 'cred_config' ), false, null ),
+			// Zero eligible credentials on provider -> null.
+			'zero eligible empty store'            => array( array( array( 'owner/one.php', 'cred_file_one' ) ), array(), false, null ),
+			'zero eligible only config credential' => array( array( array( 'owner/one.php', 'cred_file_one' ) ), array( 'cred_config' ), false, null ),
 		);
-		$multi_eligible  = $single_eligible + array(
-			'cred_file_two' => array(
-				'label'     => 'Webhooks token',
-				'kind'      => 'fine_grained',
-				'source'    => 'file',
-				'immutable' => false,
-			),
+	}
+
+	/**
+	 * @param list<array{0: string, 1: string, 2?: PackageSource}> $package_specs
+	 * @param list<string>                                         $credential_keys
+	 */
+	#[DataProvider( 'preselection_cases' )]
+	public function test_target_preselects_credential_only_when_provider_has_one_eligible_matching_credential(
+		array $package_specs,
+		array $credential_keys,
+		bool $include_release_only,
+		?string $expected_credential_id
+	): void {
+		$catalog     = array(
+			'cred_file_one' => self::credential_fixture( 'cred_file_one', 'Primary token' ),
+			'cred_config'   => self::credential_fixture( 'cred_config', 'Config token', 'config', true ),
+			'cred_file_two' => self::credential_fixture( 'cred_file_two', 'Webhooks token' ),
+		);
+		$credentials = array_intersect_key( $catalog, array_flip( $credential_keys ) );
+		$packages    = array_map(
+			fn ( array $spec ): Package => $this->branch_package( $spec[0], 'owner/repo', '101', $spec[1], $spec[2] ?? PackageSource::BRANCH ),
+			$package_specs
 		);
 
-		// Multiple eligible credentials on provider -> never preselect the package's download credential (#2122).
-		$multi_single_pkg = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
-			array(),
-			$multi_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $multi_single_pkg );
-		self::assertNull( $multi_single_pkg['preselected_credential_id'] );
-
-		$multi_shared_pkg = $this->readiness(
-			array(
-				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ),
-				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_one' ),
-			),
-			array(),
-			$multi_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $multi_shared_pkg );
-		self::assertNull( $multi_shared_pkg['preselected_credential_id'] );
-
-		$multi_release_only = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one', PackageSource::RELEASE_ASSET ) ),
-			array(),
-			$multi_eligible
-		)->target( 'gh', '101', true );
-		self::assertIsArray( $multi_release_only );
-		self::assertNull( $multi_release_only['preselected_credential_id'] );
-
-		// Single eligible stored mutable credential matching package(s) -> preselected.
-		$single = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
-			array(),
-			$single_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $single );
-		self::assertSame( 'cred_file_one', $single['preselected_credential_id'] );
-
-		$shared = $this->readiness(
-			array(
-				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ),
-				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_one' ),
-			),
-			array(),
-			$single_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $shared );
-		self::assertSame( 'cred_file_one', $shared['preselected_credential_id'] );
-
-		// Public repository (no package credential) -> null even with one eligible provider credential.
-		$public = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
-			array(),
-			$single_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $public );
-		self::assertNull( $public['preselected_credential_id'] );
-
-		// Two packages referencing different credentials -> null.
-		$conflict = $this->readiness(
-			array(
-				$this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ),
-				$this->branch_package( 'owner/two.php', 'owner/repo', '101', 'cred_file_two' ),
-			),
-			array(),
-			$multi_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $conflict );
-		self::assertNull( $conflict['preselected_credential_id'] );
-
-		// wp-config / immutable credential -> null.
-		$config = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_config' ) ),
-			array(),
-			$single_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $config );
-		self::assertNull( $config['preselected_credential_id'] );
-
-		// Deleted / missing credential -> null.
-		$missing = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_deleted' ) ),
-			array(),
-			$single_eligible
-		)->target( 'gh', '101' );
-		self::assertIsArray( $missing );
-		self::assertNull( $missing['preselected_credential_id'] );
-
-		// Zero eligible credentials on provider -> null.
-		$zero_empty = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
-			array(),
-			array()
-		)->target( 'gh', '101' );
-		self::assertIsArray( $zero_empty );
-		self::assertNull( $zero_empty['preselected_credential_id'] );
-
-		$zero_ineligible = $this->readiness(
-			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_config' ) ),
-			array(),
-			array( 'cred_config' => $single_eligible['cred_config'] )
-		)->target( 'gh', '101' );
-		self::assertIsArray( $zero_ineligible );
-		self::assertNull( $zero_ineligible['preselected_credential_id'] );
+		$target = $this->readiness( $packages, array(), $credentials )->target( 'gh', '101', $include_release_only );
+		self::assertIsArray( $target );
+		self::assertSame( $expected_credential_id, $target['preselected_credential_id'] );
 	}
 
 	public function test_evaluate_reports_site_and_repository_readiness_with_plain_permalink_callback(): void {
@@ -360,14 +285,7 @@ final class WebhookReadinessTest extends TestCase {
 	public function test_package_order_does_not_change_the_repository_or_its_owner_secret(): void {
 		$profile_id = 'wh_' . str_repeat( 'b', 24 );
 		$profiles   = array(
-			$profile_id => array(
-				'label'      => 'Owner secret',
-				'scope'      => 'owner',
-				'target'     => 'Owner',
-				'source'     => 'file',
-				'immutable'  => false,
-				'configured' => true,
-			),
+			$profile_id => self::webhook_profile_fixture( 'Owner secret', 'owner', 'Owner' ),
 		);
 		$padded     = $this->branch_package( 'owner/padded.php', ' /Owner/Repo/ ', '101', '' );
 		$plain      = $this->branch_package( 'owner/plain.php', 'owner/repo', '101', '' );
@@ -403,24 +321,9 @@ final class WebhookReadinessTest extends TestCase {
 	public function test_a_slash_only_locator_never_matches_a_blank_profile_target(): void {
 		$profiles = array();
 		foreach ( array( '', '/', ' / ' ) as $index => $target ) {
-			$profiles[ 'wh_' . str_repeat( (string) $index, 24 ) ] = array(
-				'label'      => 'Blank owner ' . $index,
-				'scope'      => 'owner',
-				'target'     => $target,
-				'source'     => 'file',
-				'immutable'  => false,
-				'configured' => true,
-			);
+			$profiles[ 'wh_' . str_repeat( (string) $index, 24 ) ] = self::webhook_profile_fixture( 'Blank owner ' . $index, 'owner', $target );
 		}
-		$profiles[ 'wh_' . str_repeat( 'f', 24 ) ] = array(
-			'label'        => 'Blank repository',
-			'scope'        => 'repository',
-			'target'       => '',
-			'authority_id' => '301',
-			'source'       => 'file',
-			'immutable'    => false,
-			'configured'   => true,
-		);
+		$profiles[ 'wh_' . str_repeat( 'f', 24 ) ] = self::webhook_profile_fixture( 'Blank repository', 'repository', '', '301' );
 
 		$readiness    = $this->readiness( array( $this->branch_package( 'owner/slash.php', '/', '301', '' ) ), array(), array(), $profiles );
 		$repositories = $readiness->evaluate( 'gh' )['repositories'];
@@ -433,71 +336,11 @@ final class WebhookReadinessTest extends TestCase {
 	}
 
 	public function test_applicable_webhook_profiles_enforces_authority_id_manual_only_replace_and_scope_ranking(): void {
-		$owner_profile         = array(
-			'id'           => 'wh_owner_1',
-			'label'        => 'Workspace secret',
-			'scope'        => 'owner',
-			'target'       => 'Owner',
-			'authority_id' => '',
-			'origin'       => 'manual',
-			'source'       => 'file',
-			'immutable'    => false,
-			'configured'   => true,
-			'editable'     => true,
-			'retired'      => false,
-		);
-		$global_profile        = array(
-			'id'           => 'wh_global_1',
-			'label'        => 'Invented global secret',
-			'scope'        => 'global',
-			'target'       => '',
-			'authority_id' => '',
-			'origin'       => 'manual',
-			'source'       => 'file',
-			'immutable'    => false,
-			'configured'   => true,
-			'editable'     => true,
-			'retired'      => false,
-		);
-		$stale_repo_profile    = array(
-			'id'           => 'wh_stale_repo',
-			'label'        => 'Recreated repo old secret',
-			'scope'        => 'repository',
-			'target'       => 'owner/repo',
-			'authority_id' => '999',
-			'origin'       => 'manual',
-			'source'       => 'file',
-			'immutable'    => false,
-			'configured'   => true,
-			'editable'     => true,
-			'retired'      => false,
-		);
-		$assisted_repo_profile = array(
-			'id'           => 'wh_assisted_1',
-			'label'        => 'Booster secret',
-			'scope'        => 'repository',
-			'target'       => 'owner/repo',
-			'authority_id' => '101',
-			'origin'       => 'assisted',
-			'source'       => 'file',
-			'immutable'    => false,
-			'configured'   => true,
-			'editable'     => true,
-			'retired'      => false,
-		);
-		$manual_repo_profile   = array(
-			'id'           => 'wh_manual_1',
-			'label'        => 'Manual repo secret',
-			'scope'        => 'repository',
-			'target'       => 'Owner/Repo',
-			'authority_id' => '101',
-			'origin'       => 'manual',
-			'source'       => 'file',
-			'immutable'    => false,
-			'configured'   => true,
-			'editable'     => true,
-			'retired'      => false,
-		);
+		$owner_profile         = self::applicable_profile_fixture( 'wh_owner_1', 'Workspace secret', 'owner', 'Owner' );
+		$global_profile        = self::applicable_profile_fixture( 'wh_global_1', 'Invented global secret', 'global', '' );
+		$stale_repo_profile    = self::applicable_profile_fixture( 'wh_stale_repo', 'Recreated repo old secret', 'repository', 'owner/repo', '999' );
+		$assisted_repo_profile = self::applicable_profile_fixture( 'wh_assisted_1', 'Booster secret', 'repository', 'owner/repo', '101', 'assisted' );
+		$manual_repo_profile   = self::applicable_profile_fixture( 'wh_manual_1', 'Manual repo secret', 'repository', 'Owner/Repo', '101' );
 
 		$scope_labels = array(
 			'repository' => 'Repository',
@@ -559,42 +402,10 @@ final class WebhookReadinessTest extends TestCase {
 			array(),
 			array(),
 			array(
-				$matching_repo_id  => array(
-					'label'        => 'Repo secret',
-					'scope'        => 'repository',
-					'target'       => 'owner/repo',
-					'authority_id' => '101',
-					'source'       => 'file',
-					'immutable'    => false,
-					'configured'   => true,
-				),
-				$matching_owner_id => array(
-					'label'        => 'Owner secret',
-					'scope'        => 'owner',
-					'target'       => 'owner',
-					'authority_id' => '',
-					'source'       => 'file',
-					'immutable'    => false,
-					'configured'   => true,
-				),
-				$other_repo_id     => array(
-					'label'        => 'Other repo secret',
-					'scope'        => 'repository',
-					'target'       => 'owner/other',
-					'authority_id' => '202',
-					'source'       => 'file',
-					'immutable'    => false,
-					'configured'   => true,
-				),
-				$config_id         => array(
-					'label'        => 'Config secret',
-					'scope'        => 'repository',
-					'target'       => 'owner/repo',
-					'authority_id' => '101',
-					'source'       => 'config',
-					'immutable'    => true,
-					'configured'   => true,
-				),
+				$matching_repo_id  => self::webhook_profile_fixture( 'Repo secret', 'repository', 'owner/repo', '101' ),
+				$matching_owner_id => self::webhook_profile_fixture( 'Owner secret', 'owner', 'owner' ),
+				$other_repo_id     => self::webhook_profile_fixture( 'Other repo secret', 'repository', 'owner/other', '202' ),
+				$config_id         => self::webhook_profile_fixture( 'Config secret', 'repository', 'owner/repo', '101', 'config', true ),
 			)
 		);
 
@@ -673,81 +484,47 @@ final class WebhookReadinessTest extends TestCase {
 		$readiness = $this->readiness(
 			array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', 'cred_file_one' ) ),
 			array(),
-			array(
-				'cred_file_one' => array(
-					'id'        => 'cred_file_one',
-					'label'     => 'Primary token',
-					'kind'      => 'fine_grained',
-					'source'    => 'file',
-					'immutable' => false,
-				),
-			),
-			array(
-				$secret_id => array(
-					'label'        => 'Repository secret',
-					'scope'        => 'repository',
-					'target'       => 'owner/repo',
-					'authority_id' => '101',
-					'source'       => 'file',
-					'immutable'    => false,
-					'configured'   => true,
-				),
-			),
+			array( 'cred_file_one' => self::credential_fixture( 'cred_file_one', 'Primary token' ) ),
+			array( $secret_id => self::webhook_profile_fixture( 'Repository secret', 'repository', 'owner/repo', '101' ) ),
 			use_default_can_manage: true
 		);
 
-		$previous_caps         = $GLOBALS['ran_booster_test_capabilities'] ?? null;
-		$previous_webhook_caps = $GLOBALS['ran_booster_repository_webhook_management_capabilities'] ?? null;
-		try {
-			$GLOBALS['ran_booster_test_capabilities']                          = array(
-				'manage_options'   => true,
-				'activate_plugins' => false,
-			);
-			$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = array(
-				'manage_options'   => true,
-				'activate_plugins' => false,
-			);
+		$read_only_caps = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		$full_caps      = array(
+			'manage_options'   => true,
+			'activate_plugins' => true,
+		);
+		$this->with_readiness_globals(
+			static function () use ( $readiness, $full_caps ): void {
+				$projection = $readiness->evaluate( 'gh' );
+				self::assertSame( WebhookReadiness::READY, $projection['site']['status'] );
+				self::assertCount( 1, $projection['repositories'] );
+				self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $projection['repositories'][0]['local_secret_coverage'] );
+				self::assertSame( array(), $projection['repositories'][0]['credential_ids'] );
+				self::assertNull( $projection['repositories'][0]['last_verified_secret_id'] );
+				self::assertNull( $projection['repositories'][0]['created_secret_id'] );
+				self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $readiness->repository_secret_coverage( 'gh', 'owner/repo', '101' ) );
 
-			$projection = $readiness->evaluate( 'gh' );
-			self::assertSame( WebhookReadiness::READY, $projection['site']['status'] );
-			self::assertCount( 1, $projection['repositories'] );
-			self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $projection['repositories'][0]['local_secret_coverage'] );
-			self::assertSame( array(), $projection['repositories'][0]['credential_ids'] );
-			self::assertNull( $projection['repositories'][0]['last_verified_secret_id'] );
-			self::assertNull( $projection['repositories'][0]['created_secret_id'] );
-			self::assertSame( WebhookReadiness::SECRET_REPOSITORY, $readiness->repository_secret_coverage( 'gh', 'owner/repo', '101' ) );
+				self::assertSame( array(), $readiness->credential_choices( 'gh' ) );
+				self::assertSame( array(), $readiness->webhook_profile_choices( 'gh', '101' ) );
+				$target = $readiness->target( 'gh', '101' );
+				self::assertIsArray( $target );
+				self::assertNull( $target['preselected_credential_id'] );
 
-			self::assertSame( array(), $readiness->credential_choices( 'gh' ) );
-			self::assertSame( array(), $readiness->webhook_profile_choices( 'gh', '101' ) );
-			$target = $readiness->target( 'gh', '101' );
-			self::assertIsArray( $target );
-			self::assertNull( $target['preselected_credential_id'] );
-
-			$GLOBALS['ran_booster_test_capabilities']                          = array(
-				'manage_options'   => true,
-				'activate_plugins' => true,
-			);
-			$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = array(
-				'manage_options'   => true,
-				'activate_plugins' => true,
-			);
-			self::assertCount( 1, $readiness->credential_choices( 'gh' ) );
-			self::assertCount( 1, $readiness->webhook_profile_choices( 'gh', '101' ) );
-			$authorized_target = $readiness->target( 'gh', '101' );
-			self::assertIsArray( $authorized_target );
-			self::assertSame( 'cred_file_one', $authorized_target['preselected_credential_id'] );
-		} finally {
-			if ( null === $previous_caps ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
-			}
-			if ( null === $previous_webhook_caps ) {
-				unset( $GLOBALS['ran_booster_repository_webhook_management_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = $previous_webhook_caps;
-			}
-		}
+				$GLOBALS['ran_booster_test_capabilities']                          = $full_caps;
+				$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = $full_caps;
+				self::assertCount( 1, $readiness->credential_choices( 'gh' ) );
+				self::assertCount( 1, $readiness->webhook_profile_choices( 'gh', '101' ) );
+				$authorized_target = $readiness->target( 'gh', '101' );
+				self::assertIsArray( $authorized_target );
+				self::assertSame( 'cred_file_one', $authorized_target['preselected_credential_id'] );
+			},
+			capabilities: $read_only_caps,
+			webhook_capabilities: $read_only_caps
+		);
 	}
 
 	public function test_fresh_storage_with_auto_provisioning_available_is_ready_and_only_exposes_constant_credentials(): void {
@@ -757,79 +534,49 @@ final class WebhookReadinessTest extends TestCase {
 		);
 		$setup_available     = SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' );
 
-		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
-		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
-		$previous_caps      = $GLOBALS['ran_booster_test_capabilities'] ?? null;
-		try {
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
-			$GLOBALS['ran_booster_test_capabilities']                = array(
+		$this->with_readiness_globals(
+			function () use ( $path_not_configured, $setup_available ): void {
+				// State 1 without constant credentials: site is ready for onboarding, no credential choices yet.
+				$no_creds   = $this->readiness(
+					array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+					storage_failure: $path_not_configured,
+					provisioning_status: $setup_available
+				);
+				$projection = $no_creds->evaluate( 'gh' );
+				self::assert_site_projection( $projection, WebhookReadiness::READY, array(), WebhookReadiness::STORAGE_SETUP_AVAILABLE, WebhookReadiness::SECRET_NONE, true );
+				self::assertCount( 1, $projection['repositories'] );
+				self::assertSame( array(), $no_creds->credential_choices( 'gh' ) );
+				self::assertSame( array(), $no_creds->webhook_profile_choices( 'gh', '101' ) );
+
+				// State 1 with constant-backed credential: exposes constant profile for Set up.
+				$with_constant = $this->readiness(
+					array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+					credentials: array( SecretsFile::CONSTANT_PROFILE => self::credential_fixture( SecretsFile::CONSTANT_PROFILE, 'Config token', 'constant', true ) ),
+					storage_failure: $path_not_configured,
+					provisioning_status: $setup_available
+				);
+				$choices       = $with_constant->credential_choices( 'gh' );
+				self::assertCount( 1, $choices );
+				self::assertSame( SecretsFile::CONSTANT_PROFILE, $choices[0]['id'] );
+				self::assertTrue( $with_constant->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+				$target = $with_constant->target( 'gh', '101' );
+				self::assertIsArray( $target );
+				self::assertSame( SecretsFile::CONSTANT_PROFILE, $target['preselected_credential_id'] );
+
+				// Without CredentialAuthority::held(), constant credentials are still hidden.
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options'   => true,
+					'activate_plugins' => false,
+				);
+				self::assertSame( array(), $with_constant->credential_choices( 'gh' ) );
+			},
+			file_mods: true,
+			diagnostic_allowed: true,
+			capabilities: array(
 				'manage_options'   => true,
 				'activate_plugins' => true,
-			);
-
-			// State 1 without constant credentials: site is ready for onboarding, no credential choices yet.
-			$no_creds   = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
-				storage_failure: $path_not_configured,
-				provisioning_status: $setup_available
-			);
-			$projection = $no_creds->evaluate( 'gh' );
-			self::assertSame( WebhookReadiness::READY, $projection['site']['status'] );
-			self::assertSame( array(), $projection['site']['reason_codes'] );
-			self::assertSame( WebhookReadiness::STORAGE_SETUP_AVAILABLE, $projection['site']['storage_state'] ?? null );
-			self::assertCount( 1, $projection['repositories'] );
-			self::assertTrue( $projection['repositories'][0]['eligible'] );
-			self::assertSame( WebhookReadiness::SECRET_NONE, $projection['repositories'][0]['local_secret_coverage'] );
-			self::assertSame( array(), $no_creds->credential_choices( 'gh' ) );
-			self::assertSame( array(), $no_creds->webhook_profile_choices( 'gh', '101' ) );
-
-			// State 1 with constant-backed credential: exposes constant profile for Set up.
-			$with_constant = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
-				credentials: array(
-					SecretsFile::CONSTANT_PROFILE => array(
-						'id'        => SecretsFile::CONSTANT_PROFILE,
-						'label'     => 'Config token',
-						'kind'      => 'fine_grained',
-						'source'    => 'constant',
-						'immutable' => true,
-					),
-				),
-				storage_failure: $path_not_configured,
-				provisioning_status: $setup_available
-			);
-			$choices       = $with_constant->credential_choices( 'gh' );
-			self::assertCount( 1, $choices );
-			self::assertSame( SecretsFile::CONSTANT_PROFILE, $choices[0]['id'] );
-			self::assertTrue( $with_constant->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			$target = $with_constant->target( 'gh', '101' );
-			self::assertIsArray( $target );
-			self::assertSame( SecretsFile::CONSTANT_PROFILE, $target['preselected_credential_id'] );
-
-			// Without CredentialAuthority::held(), constant credentials are still hidden.
-			$GLOBALS['ran_booster_test_capabilities'] = array(
-				'manage_options'   => true,
-				'activate_plugins' => false,
-			);
-			self::assertSame( array(), $with_constant->credential_choices( 'gh' ) );
-		} finally {
-			if ( null === $previous_file_mods ) {
-				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
-			} else {
-				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
-			}
-			if ( null === $previous_diag ) {
-				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
-			} else {
-				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
-			}
-			if ( null === $previous_caps ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
-			}
-		}
+			)
+		);
 	}
 
 	public function test_fresh_storage_without_auto_provisioning_or_with_file_mods_disabled_blocks_as_not_configured(): void {
@@ -838,56 +585,36 @@ final class WebhookReadinessTest extends TestCase {
 			SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED
 		);
 
-		$previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
-		$previous_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
-		try {
-			// State 2a: custom/container layout where automatic provisioning is unavailable.
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
+		$this->with_readiness_globals(
+			function () use ( $path_not_configured ): void {
+				// State 2a: custom/container layout where automatic provisioning is unavailable.
+				$custom_host = $this->readiness(
+					array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+					storage_failure: $path_not_configured,
+					provisioning_status: SecretsStorageProvisioningResult::manual_required(
+						'location_unavailable',
+						'Booster could not determine a safe private storage location.'
+					)
+				);
+				self::assert_site_projection( $custom_host->evaluate( 'gh' ), WebhookReadiness::BLOCKED, array( 'secrets_storage_not_configured' ), WebhookReadiness::STORAGE_NOT_CONFIGURED, WebhookReadiness::SECRET_NONE, false );
+				self::assertNull( $custom_host->target( 'gh', '101' ) );
+				self::assertSame( array(), $custom_host->credential_choices( 'gh' ) );
 
-			$custom_host       = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
-				storage_failure: $path_not_configured,
-				provisioning_status: SecretsStorageProvisioningResult::manual_required(
-					'location_unavailable',
-					'Booster could not determine a safe private storage location.'
-				)
-			);
-			$custom_projection = $custom_host->evaluate( 'gh' );
-			self::assertSame( WebhookReadiness::BLOCKED, $custom_projection['site']['status'] );
-			self::assertSame( array( 'secrets_storage_not_configured' ), $custom_projection['site']['reason_codes'] );
-			self::assertSame( WebhookReadiness::STORAGE_NOT_CONFIGURED, $custom_projection['site']['storage_state'] ?? null );
-			self::assertFalse( $custom_projection['repositories'][0]['eligible'] );
-			self::assertSame( WebhookReadiness::SECRET_NONE, $custom_projection['repositories'][0]['local_secret_coverage'] );
-			self::assertNull( $custom_host->target( 'gh', '101' ) );
-			self::assertSame( array(), $custom_host->credential_choices( 'gh' ) );
+				// State 2b: file mods disabled blocks even when host layout supports automatic provisioning.
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+				$GLOBALS['ran_booster_diagnostic_policy_allowed']        = false;
 
-			// State 2b: file mods disabled blocks even when host layout supports automatic provisioning.
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = false;
-
-			$file_mods_blocked    = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
-				storage_failure: $path_not_configured,
-				provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' )
-			);
-			$file_mods_projection = $file_mods_blocked->evaluate( 'gh' );
-			self::assertSame( WebhookReadiness::BLOCKED, $file_mods_projection['site']['status'] );
-			self::assertSame( array( 'secrets_storage_not_configured' ), $file_mods_projection['site']['reason_codes'] );
-			self::assertSame( WebhookReadiness::STORAGE_NOT_CONFIGURED, $file_mods_projection['site']['storage_state'] ?? null );
-			self::assertNull( $file_mods_blocked->target( 'gh', '101' ) );
-		} finally {
-			if ( null === $previous_file_mods ) {
-				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
-			} else {
-				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $previous_file_mods;
-			}
-			if ( null === $previous_diag ) {
-				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
-			} else {
-				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $previous_diag;
-			}
-		}
+				$file_mods_blocked = $this->readiness(
+					array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
+					storage_failure: $path_not_configured,
+					provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' )
+				);
+				self::assert_site_projection( $file_mods_blocked->evaluate( 'gh' ), WebhookReadiness::BLOCKED, array( 'secrets_storage_not_configured' ), WebhookReadiness::STORAGE_NOT_CONFIGURED, WebhookReadiness::SECRET_NONE );
+				self::assertNull( $file_mods_blocked->target( 'gh', '101' ) );
+			},
+			file_mods: true,
+			diagnostic_allowed: true
+		);
 	}
 
 	public function test_configured_but_broken_or_orphaned_key_storage_blocks_as_unavailable(): void {
@@ -898,16 +625,12 @@ final class WebhookReadinessTest extends TestCase {
 			SecretsStorageUnavailable::REASON_GENERIC,
 		);
 		foreach ( $reasons as $reason ) {
-			$readiness  = $this->readiness(
+			$readiness = $this->readiness(
 				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', '' ) ),
 				storage_failure: new SecretsStorageUnavailable( 'Storage broken.', $reason ),
 				provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' )
 			);
-			$projection = $readiness->evaluate( 'gh' );
-			self::assertSame( WebhookReadiness::BLOCKED, $projection['site']['status'], $reason );
-			self::assertSame( array( 'secrets_storage_unavailable' ), $projection['site']['reason_codes'], $reason );
-			self::assertSame( WebhookReadiness::STORAGE_UNAVAILABLE, $projection['site']['storage_state'] ?? null, $reason );
-			self::assertSame( WebhookReadiness::SECRET_UNKNOWN, $projection['repositories'][0]['local_secret_coverage'], $reason );
+			self::assert_site_projection( $readiness->evaluate( 'gh' ), WebhookReadiness::BLOCKED, array( 'secrets_storage_unavailable' ), WebhookReadiness::STORAGE_UNAVAILABLE, WebhookReadiness::SECRET_UNKNOWN, message: $reason );
 		}
 
 		// Unconfigured path paired with an orphaned database key (webhook_profiles throws) stays unavailable.
@@ -920,11 +643,7 @@ final class WebhookReadinessTest extends TestCase {
 			provisioning_status: SecretsStorageProvisioningResult::setup_available( '/private/.ran-booster/site/ran-booster-store.json' ),
 			webhook_profiles_throw: true
 		);
-		$orphaned     = $orphaned_key->evaluate( 'gh' );
-		self::assertSame( WebhookReadiness::BLOCKED, $orphaned['site']['status'] );
-		self::assertSame( array( 'secrets_storage_unavailable' ), $orphaned['site']['reason_codes'] );
-		self::assertSame( WebhookReadiness::STORAGE_UNAVAILABLE, $orphaned['site']['storage_state'] ?? null );
-		self::assertSame( WebhookReadiness::SECRET_UNKNOWN, $orphaned['repositories'][0]['local_secret_coverage'] );
+		self::assert_site_projection( $orphaned_key->evaluate( 'gh' ), WebhookReadiness::BLOCKED, array( 'secrets_storage_unavailable' ), WebhookReadiness::STORAGE_UNAVAILABLE, WebhookReadiness::SECRET_UNKNOWN );
 	}
 
 	#[RunInSeparateProcess]
@@ -952,125 +671,94 @@ final class WebhookReadinessTest extends TestCase {
 				static fn (): string => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh'
 			);
 
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = true;
-			$projection_allowed                                      = $readiness->evaluate( 'gh' );
-			self::assertSame( WebhookReadiness::BLOCKED, $projection_allowed['site']['status'] );
-			self::assertSame( array( 'secrets_storage_unavailable' ), $projection_allowed['site']['reason_codes'] );
-			self::assertSame( WebhookReadiness::STORAGE_UNAVAILABLE, $projection_allowed['site']['storage_state'] ?? null );
-			self::assertSame( WebhookReadiness::SECRET_UNKNOWN, $projection_allowed['repositories'][0]['local_secret_coverage'] );
-
-			// Remains State 3 even when DISALLOW_FILE_MODS is active.
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-			$GLOBALS['ran_booster_diagnostic_policy_allowed']        = false;
-			$projection_disallowed                                   = $readiness->evaluate( 'gh' );
-			self::assertSame( WebhookReadiness::BLOCKED, $projection_disallowed['site']['status'] );
-			self::assertSame( array( 'secrets_storage_unavailable' ), $projection_disallowed['site']['reason_codes'] );
-			self::assertSame( WebhookReadiness::STORAGE_UNAVAILABLE, $projection_disallowed['site']['storage_state'] ?? null );
-			self::assertSame( WebhookReadiness::SECRET_UNKNOWN, $projection_disallowed['repositories'][0]['local_secret_coverage'] );
+			// Remains State 3 both when file mods are allowed and when DISALLOW_FILE_MODS is active.
+			foreach ( array( true, false ) as $file_mods_allowed ) {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods_allowed;
+				$GLOBALS['ran_booster_diagnostic_policy_allowed']        = $file_mods_allowed;
+				self::assert_site_projection( $readiness->evaluate( 'gh' ), WebhookReadiness::BLOCKED, array( 'secrets_storage_unavailable' ), WebhookReadiness::STORAGE_UNAVAILABLE, WebhookReadiness::SECRET_UNKNOWN );
+			}
 		} finally {
 			InMemorySiteKeyStore::reset( $key_scope );
 		}
 	}
 
 	public function test_constant_backed_credential_remains_eligible_when_storage_is_ready(): void {
-		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
-		$credentials   = array(
-			SecretsFile::CONSTANT_PROFILE => array(
-				'id'        => SecretsFile::CONSTANT_PROFILE,
-				'label'     => 'Config token',
-				'kind'      => 'fine_grained',
-				'source'    => 'constant',
-				'immutable' => true,
-			),
-			'cred_file_one'               => array(
-				'id'        => 'cred_file_one',
-				'label'     => 'Saved token',
-				'kind'      => 'fine_grained',
-				'source'    => 'file',
-				'immutable' => false,
-			),
-			'cred_config'                 => array(
-				'id'        => 'cred_config',
-				'label'     => 'Non-constant immutable token',
-				'kind'      => 'fine_grained',
-				'source'    => 'config',
-				'immutable' => true,
-			),
+		$credentials = array(
+			SecretsFile::CONSTANT_PROFILE => self::credential_fixture( SecretsFile::CONSTANT_PROFILE, 'Config token', 'constant', true ),
+			'cred_file_one'               => self::credential_fixture( 'cred_file_one', 'Saved token' ),
+			'cred_config'                 => self::credential_fixture( 'cred_config', 'Non-constant immutable token', 'config', true ),
 		);
-		try {
-			$GLOBALS['ran_booster_test_capabilities'] = array(
+		$this->with_readiness_globals(
+			function () use ( $credentials ): void {
+				$ready = $this->readiness(
+					array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+					credentials: $credentials
+				);
+				self::assertSame( WebhookReadiness::STORAGE_READY, $ready->storage_state( 'gh' ) );
+				self::assertSame(
+					array( SecretsFile::CONSTANT_PROFILE, 'cred_file_one' ),
+					array_column( $ready->credential_choices( 'gh' ), 'id' )
+				);
+				self::assertTrue( $ready->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+				self::assertTrue( $ready->credential_profile_available( 'gh', 'cred_file_one' ) );
+				self::assertFalse( $ready->credential_profile_available( 'gh', 'cred_config' ) );
+
+				$target = $ready->target( 'gh', '101' );
+				self::assertIsArray( $target );
+				// Multiple eligible credentials exist (constant + file), so preselection stays null (#2122).
+				self::assertNull( $target['preselected_credential_id'] );
+
+				// When constant is the sole eligible credential under STORAGE_READY, it still preselects.
+				$constant_only = $this->readiness(
+					array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+					credentials: array(
+						SecretsFile::CONSTANT_PROFILE => $credentials[ SecretsFile::CONSTANT_PROFILE ],
+						'cred_config'                 => $credentials['cred_config'],
+					)
+				)->target( 'gh', '101' );
+				self::assertIsArray( $constant_only );
+				self::assertSame( SecretsFile::CONSTANT_PROFILE, $constant_only['preselected_credential_id'] );
+
+				// Without CredentialAuthority::held(), constant and file credentials remain hidden.
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options'   => true,
+					'activate_plugins' => false,
+				);
+				self::assertSame( array(), $ready->credential_choices( 'gh' ) );
+				$unauthorized_target = $ready->target( 'gh', '101' );
+				self::assertIsArray( $unauthorized_target );
+				self::assertNull( $unauthorized_target['preselected_credential_id'] );
+
+				// State 2 and State 3 still reject the constant-backed credential.
+				$GLOBALS['ran_booster_test_capabilities'] = array(
+					'manage_options'   => true,
+					'activate_plugins' => true,
+				);
+				foreach ( array(
+					array(
+						new SecretsStorageUnavailable( 'Not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED ),
+						SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' ),
+					),
+					array(
+						new SecretsStorageUnavailable( 'Key missing.', SecretsStorageUnavailable::REASON_KEY_MISSING ),
+						null,
+					),
+				) as [ $failure, $provisioning ] ) {
+					$blocked = $this->readiness(
+						array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
+						credentials: $credentials,
+						storage_failure: $failure,
+						provisioning_status: $provisioning
+					);
+					self::assertFalse( $blocked->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
+					self::assertSame( array(), $blocked->credential_choices( 'gh' ) );
+				}
+			},
+			capabilities: array(
 				'manage_options'   => true,
 				'activate_plugins' => true,
-			);
-
-			$ready = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
-				credentials: $credentials
-			);
-			self::assertSame( WebhookReadiness::STORAGE_READY, $ready->storage_state( 'gh' ) );
-			self::assertSame(
-				array( SecretsFile::CONSTANT_PROFILE, 'cred_file_one' ),
-				array_column( $ready->credential_choices( 'gh' ), 'id' )
-			);
-			self::assertTrue( $ready->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			self::assertTrue( $ready->credential_profile_available( 'gh', 'cred_file_one' ) );
-			self::assertFalse( $ready->credential_profile_available( 'gh', 'cred_config' ) );
-
-			$target = $ready->target( 'gh', '101' );
-			self::assertIsArray( $target );
-			// Multiple eligible credentials exist (constant + file), so preselection stays null (#2122).
-			self::assertNull( $target['preselected_credential_id'] );
-
-			// When constant is the sole eligible credential under STORAGE_READY, it still preselects.
-			$constant_only = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
-				credentials: array(
-					SecretsFile::CONSTANT_PROFILE => $credentials[ SecretsFile::CONSTANT_PROFILE ],
-					'cred_config'                 => $credentials['cred_config'],
-				)
-			)->target( 'gh', '101' );
-			self::assertIsArray( $constant_only );
-			self::assertSame( SecretsFile::CONSTANT_PROFILE, $constant_only['preselected_credential_id'] );
-
-			// Without CredentialAuthority::held(), constant and file credentials remain hidden.
-			$GLOBALS['ran_booster_test_capabilities'] = array(
-				'manage_options'   => true,
-				'activate_plugins' => false,
-			);
-			self::assertSame( array(), $ready->credential_choices( 'gh' ) );
-			$unauthorized_target = $ready->target( 'gh', '101' );
-			self::assertIsArray( $unauthorized_target );
-			self::assertNull( $unauthorized_target['preselected_credential_id'] );
-
-			// State 2 and State 3 still reject the constant-backed credential.
-			$GLOBALS['ran_booster_test_capabilities'] = array(
-				'manage_options'   => true,
-				'activate_plugins' => true,
-			);
-			$not_configured                           = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
-				credentials: $credentials,
-				storage_failure: new SecretsStorageUnavailable( 'Not configured.', SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED ),
-				provisioning_status: SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'Manual setup required.' )
-			);
-			self::assertFalse( $not_configured->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			self::assertSame( array(), $not_configured->credential_choices( 'gh' ) );
-
-			$unavailable = $this->readiness(
-				array( $this->branch_package( 'owner/one.php', 'owner/repo', '101', SecretsFile::CONSTANT_PROFILE ) ),
-				credentials: $credentials,
-				storage_failure: new SecretsStorageUnavailable( 'Key missing.', SecretsStorageUnavailable::REASON_KEY_MISSING )
-			);
-			self::assertFalse( $unavailable->credential_profile_available( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-			self::assertSame( array(), $unavailable->credential_choices( 'gh' ) );
-		} finally {
-			if ( null === $previous_caps ) {
-				unset( $GLOBALS['ran_booster_test_capabilities'] );
-			} else {
-				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
-			}
-		}
+			)
+		);
 	}
 
 	/**
@@ -1167,6 +855,138 @@ final class WebhookReadinessTest extends TestCase {
 			$use_default_can_manage ? null : static fn (): bool => true,
 			static fn (): string => $callback_url,
 			secrets_storage: $provisioner
+		);
+	}
+
+	/**
+	 * @param callable(): void          $callback
+	 * @param array<string, bool>|null  $capabilities
+	 * @param array<string, bool>|null  $webhook_capabilities
+	 */
+	private function with_readiness_globals(
+		callable $callback,
+		?bool $file_mods = null,
+		?bool $diagnostic_allowed = null,
+		?array $capabilities = null,
+		?array $webhook_capabilities = null
+	): void {
+		$prev_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
+		$prev_diag      = $GLOBALS['ran_booster_diagnostic_policy_allowed'] ?? null;
+		$prev_caps      = $GLOBALS['ran_booster_test_capabilities'] ?? null;
+		$prev_wh_caps   = $GLOBALS['ran_booster_repository_webhook_management_capabilities'] ?? null;
+		if ( null !== $file_mods ) {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods;
+		}
+		if ( null !== $diagnostic_allowed ) {
+			$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $diagnostic_allowed;
+		}
+		if ( null !== $capabilities ) {
+			$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+		}
+		if ( null !== $webhook_capabilities ) {
+			$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = $webhook_capabilities;
+		}
+		try {
+			$callback();
+		} finally {
+			if ( null === $prev_file_mods ) {
+				unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
+			} else {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $prev_file_mods;
+			}
+			if ( null === $prev_diag ) {
+				unset( $GLOBALS['ran_booster_diagnostic_policy_allowed'] );
+			} else {
+				$GLOBALS['ran_booster_diagnostic_policy_allowed'] = $prev_diag;
+			}
+			if ( null === $prev_caps ) {
+				unset( $GLOBALS['ran_booster_test_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_test_capabilities'] = $prev_caps;
+			}
+			if ( null === $prev_wh_caps ) {
+				unset( $GLOBALS['ran_booster_repository_webhook_management_capabilities'] );
+			} else {
+				$GLOBALS['ran_booster_repository_webhook_management_capabilities'] = $prev_wh_caps;
+			}
+		}
+	}
+
+	/**
+	 * @param array{site: array{status: string, reason_codes: list<string>, callback_url: string, storage_state?: string}, repositories: list<array<string, mixed>>} $projection
+	 * @param list<string>                                                                                                                                           $reasons
+	 */
+	private static function assert_site_projection(
+		array $projection,
+		string $status,
+		array $reasons,
+		string $storage_state,
+		string $coverage,
+		?bool $eligible = null,
+		string $message = ''
+	): void {
+		self::assertSame( $status, $projection['site']['status'], $message );
+		self::assertSame( $reasons, $projection['site']['reason_codes'], $message );
+		self::assertSame( $storage_state, $projection['site']['storage_state'] ?? null, $message );
+		self::assertSame( $coverage, $projection['repositories'][0]['local_secret_coverage'], $message );
+		if ( null !== $eligible ) {
+			self::assertSame( $eligible, $projection['repositories'][0]['eligible'], $message );
+		}
+	}
+
+	/** @return array{id: string, label: string, kind: string, source: string, immutable: bool} */
+	private static function credential_fixture( string $id, string $label, string $source = 'file', bool $immutable = false ): array {
+		return array(
+			'id'        => $id,
+			'label'     => $label,
+			'kind'      => 'fine_grained',
+			'source'    => $source,
+			'immutable' => $immutable,
+		);
+	}
+
+	/** @return array{label: string, scope: string, target: string, authority_id: string, source: string, immutable: bool, configured: bool} */
+	private static function webhook_profile_fixture(
+		string $label,
+		string $scope,
+		string $target,
+		string $authority_id = '',
+		string $source = 'file',
+		bool $immutable = false,
+		bool $configured = true
+	): array {
+		return array(
+			'label'        => $label,
+			'scope'        => $scope,
+			'target'       => $target,
+			'authority_id' => $authority_id,
+			'source'       => $source,
+			'immutable'    => $immutable,
+			'configured'   => $configured,
+		);
+	}
+
+	/** @return array{id: string, label: string, scope: string, target: string, authority_id: string, origin: string, source: string, immutable: bool, configured: bool, editable: bool, retired: bool} */
+	private static function applicable_profile_fixture(
+		string $id,
+		string $label,
+		string $scope,
+		string $target,
+		string $authority_id = '',
+		string $origin = 'manual'
+	): array {
+		return array(
+			'id'           => $id,
+			'label'        => $label,
+			'scope'        => $scope,
+			'target'       => $target,
+			'authority_id' => $authority_id,
+			'origin'       => $origin,
+			'source'       => 'file',
+			'immutable'    => false,
+			'configured'   => true,
+			'editable'     => true,
+			'retired'      => false,
 		);
 	}
 

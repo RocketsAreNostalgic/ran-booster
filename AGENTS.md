@@ -93,16 +93,28 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   security, bug-fix, perf, or user-visible reason); never shift complexity sideways via
   pass-through trampolines or closure-bag splits just to shrink a single file.
   Judge concept count by **net** concrete-type and seam delta, not a blanket ban on internal
-  helpers: a cohesive `@internal` helper or type is subtraction, not bloat, **only** when it
+  helpers: a cohesive `@internal` helper or collaborator is subtraction, not bloat, **only** when it
   delivers a net production-LoC and concept reduction **without increasing call-stack depth,
-  retaining 1-to-1 forwarding wrappers (including test-preservation shells), or passing mutating
-  callbacks/mode flags to steer divergent callers**. Callers must invoke the single owner directly.
-  Cross-repo extractions may add `+X` in a shared library only when paired with a named Core
-  deletion `-Y` (`Y > X`) verified at whole-product (`Core + Updaters`) NCLOC (`PU-021`). Keep
-  execution engines separate where required (`PU-001`), but align cross-cutting operational failure
-  semantics (locks, archive cleanup, diagnostics) rather than letting paths drift into conflicting
-  behavior. Enforce exact line-level deltas at implementation and merge—not to block lightweight
-  scope spikes or single-pair prototypes—and actively retire any seam once its consumer is removed.
+  retaining 1-to-1 forwarding wrappers (including test-preservation shells), passing mutating
+  callbacks or mode flags to steer divergent callers, taking by-reference mutable state-bag
+  parameters (e.g. `&$status`, `&$descriptor`), or accepting `> 2` host-state closures**. Callers
+  must invoke the single owner directly, and this full `@internal` / collaborator discipline must be
+  mirrored into the satellite updater `AGENTS.md` files (`ran-updater-support`,
+  `ran-wp-branch-updater`, `ran-wp-release-updater`).
+  New helpers or primitives in `ran-updater-support` require `>= 2` live runtime consumers across
+  the core + updater stack. Net-subtraction cross-repo extractions may add `+X` in a shared library
+  only when paired with a named Core deletion `-Y` verified at whole-product (`Core + Updaters`)
+  NCLOC for **both** de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into
+  `ran-wp-release-updater/src/Dependency/`) totals (`PU-021`); paired `-Y` Core deletions promised
+  by an extraction must complete in the lockstep adoption PR (or be explicitly tracked and justified
+  when deferred). Cap adapter stacking over `ran-updater-support` primitives at `<= 1` thin
+  forwarding wrapper layer unless each layer owns a distinct persisted or cross-runtime invariant.
+  Keep execution engines separate where required (`PU-001`), and justify safety-critical or
+  operational failure-semantics unifications (e.g. shared locks, ZIP validation, upgrader cleanup,
+  diagnostics) explicitly on correctness/convergence grounds under the budget gate rather than
+  misclassifying them as `-Y > +X` net subtraction. Enforce exact line-level deltas at
+  implementation and merge—not to block lightweight scope spikes or single-pair prototypes—and
+  actively retire any seam once its consumer is removed.
   **Pre-implementation LoC budget gate:** Before coding any PR projected to exceed **`+100` net
   production NCLOC** (or **`+400` net test NCLOC**), **any `perf` change exceeding `+50` net
   production NCLOC**, or **any work that would exceed an already-approved feature budget**, stop

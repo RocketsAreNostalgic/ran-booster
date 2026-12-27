@@ -98,11 +98,18 @@ final readonly class DeploymentActivityJournal {
 
 	/**
 	 * Closed failure facts persisted alongside one failed or needs_attention deployment.
-	 * Updater free-text detail is deliberately excluded (#853, #854).
+	 * Secondary branch failure detail is persisted only when admitted by BoosterLogger::screened_branch_detail().
 	 *
 	 * @return array<string, int|string>
 	 */
-	public function terminal_failure_facts( DeploymentOutcome $outcome, DateTimeInterface $finished_at, bool $working_copy, ?FailureReason $failure_reason, ?string $replaced_outcome = null ): array {
+	public function terminal_failure_facts(
+		DeploymentOutcome $outcome,
+		DateTimeInterface $finished_at,
+		bool $working_copy,
+		?FailureReason $failure_reason,
+		?string $replaced_outcome = null,
+		#[\SensitiveParameter] ?string $failure_detail = null
+	): array {
 		if ( DeploymentState::SUCCEEDED === $outcome->get_state() ) {
 			return array();
 		}
@@ -124,6 +131,10 @@ final readonly class DeploymentActivityJournal {
 		}
 		if ( null !== $failure_reason ) {
 			$facts['branch_reason'] = $failure_reason->value;
+		}
+		$branch_detail = BoosterLogger::screened_branch_detail( $failure_detail );
+		if ( null !== $branch_detail ) {
+			$facts['branch_detail'] = $branch_detail;
 		}
 		if ( null !== $replaced_outcome && $replaced_outcome !== $outcome->get_code() && DeploymentOutcome::is_valid_code( $replaced_outcome ) ) {
 			$facts['replaced_outcome'] = $replaced_outcome;

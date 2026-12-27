@@ -439,6 +439,9 @@ $origin_labels = array(
 									<?php if ( is_array( $item['cause'] ?? null ) && is_string( $item['cause']['code'] ?? null ) ) { ?>
 										<div><dt><?php esc_html_e( 'Cause', 'ran-booster' ); ?></dt><dd><?php echo 'outcome' === ( $item['cause']['kind'] ?? null ) ? wp_kses_post( DeploymentOutcomeMessage::for_code_html( $item['cause']['code'] ) ) : '<code>' . esc_html( $item['cause']['code'] ) . '</code>'; ?></dd></div>
 									<?php } ?>
+									<?php foreach ( DeploymentOutcomeMessage::activity_facts( $item['facts'] ?? null ) as $fact_label => $fact_value ) { ?>
+										<div><dt><?php echo esc_html( $fact_label ); ?></dt><dd><?php echo esc_html( $fact_value ); ?></dd></div>
+									<?php } ?>
 									<?php if ( is_string( $item['source_reference'] ?? null ) ) { ?>
 										<div><dt><?php echo esc_html( (string) ( $deployment_activity['failure_reference_label'] ?? '' ) ); ?></dt><dd><?php echo esc_html( (string) $item['provider_label'] ); ?>: <code><?php echo esc_html( $item['source_reference'] ); ?></code></dd></div>
 									<?php } ?>

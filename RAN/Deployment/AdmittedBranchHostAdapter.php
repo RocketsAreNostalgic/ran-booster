@@ -222,19 +222,25 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 	}
 
 	/**
-	 * Record the terminal outcome together with the runner's closed failure reason (#854, #2243).
+	 * Record the terminal outcome together with the runner's closed failure reason and screened detail (#854, #2198, #2243).
 	 *
 	 * Preserves any carried ProviderFailure matching `$code` and records target working-copy
 	 * observations only on pre-mutation policy blocks.
 	 */
-	public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
-		unset( $detail );
-		$code = $outcome instanceof Outcome ? $outcome->value : $outcome;
+	public function finish( Outcome|string $outcome, ?FailureReason $reason = null, #[\SensitiveParameter] ?string $detail = null, bool $cleanup_failed = false ): void {
+		$screened_detail = BoosterLogger::screened_branch_detail( $detail );
+		$code            = $outcome instanceof Outcome ? $outcome->value : $outcome;
 		if ( null !== $this->attempt->safe_data()['mutation_started_at'] ) {
 			if ( DeploymentOutcome::CODE_DEPLOYED === $code ) {
 				$this->log_boundary( 'branch update file-swap completed', 'branch_update_execute', 'swap_succeeded' );
 			} else {
-				$extra = null !== $reason ? array( 'branch_reason' => $reason->value ) : array();
+				$extra = array_filter(
+					array(
+						'branch_reason' => $reason?->value,
+						'branch_detail' => $screened_detail,
+					),
+					static fn ( ?string $value ): bool => null !== $value
+				);
 				$this->log_boundary( 'branch update file-swap failed', 'branch_update_execute', 'swap_failed', $extra );
 			}
 		}
@@ -259,7 +265,8 @@ final class AdmittedBranchHostAdapter implements BranchHost {
 				$terminal,
 				working_copy_observation: $observed_working_copy ? $this->attempt : null,
 				failure_reason: $reason,
-				replaced_outcome: $replaced_outcome
+				replaced_outcome: $replaced_outcome,
+				failure_detail: $screened_detail
 			);
 		} catch ( DeploymentStorageFailure $failure ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure text and chained exceptions preserve durable failure mapping; they are not output.

@@ -370,7 +370,10 @@ function makeDeleteModal() {
 
 const makeSwapModal = () =>
 	makeModalShell({
-		modalSelectors: { '[data-swap-credential-label]': { textContent: '' } },
+		modalSelectors: {
+			'[data-swap-credential-label]': { textContent: '' },
+			'[data-swap-credential-package-list]': makeEl(),
+		},
 	});
 
 function makeWebhookModal({ hidden = true } = {}) {
@@ -871,12 +874,13 @@ function bootManualSetup({ failGenerate = false } = {}) {
 		options,
 		value: 'saved:wh_1',
 		dataset: { initialValue: 'saved:wh_1' },
-		get selectedIndex() {
-			return Math.max(
+	});
+	Object.defineProperty(select, 'selectedIndex', {
+		get: () =>
+			Math.max(
 				0,
-				options.findIndex((o) => o.value === this.value)
-			);
-		},
+				options.findIndex((o) => o.value === select.value)
+			),
 	});
 	const secretInput = makeEl(
 		{ type: 'password', dataset: { copyValue: 'trim' } },

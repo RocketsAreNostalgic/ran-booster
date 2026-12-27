@@ -16,6 +16,8 @@ require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\BoosterNoticeScope;
@@ -72,7 +74,6 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$_GET  = array();
 		$_POST = array();
 		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'] );
-		$this->capture_output( static fn () => BoosterNoticeScope::render_shell_notices() );
 	}
 
 	public function test_core_publishes_an_independent_versioned_ready_facade(): void {
@@ -417,9 +418,9 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assertStringNotContainsStringIgnoringCase( 'failed', self::FALLBACK );
 	}
 
-	#[TestWith( array( true, true ), 'expired row is reaped' )]
-	#[TestWith( array( false, false ), 'unexpired row survives' )]
-	public function test_admin_init_without_marker_reaps_only_expired_rows( bool $expire, bool $expect_deleted ): void {
+	#[TestWith( array( true ), 'expired row is reaped' )]
+	#[TestWith( array( false ), 'unexpired row survives' )]
+	public function test_admin_init_without_marker_reaps_only_expired_rows( bool $expire ): void {
 		$this->success_redirect( $expire ? 'Abandoned.' : 'Pending.' );
 		$_GET = array();
 		if ( $expire ) {
@@ -427,7 +428,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		}
 		$this->facade()->prepare_pending_feedback();
 
-		if ( $expect_deleted ) {
+		if ( $expire ) {
 			self::assertNull( $this->held_row() );
 		} else {
 			self::assertNotNull( $this->held_row() );
@@ -480,7 +481,10 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assertSame( array( 'at', 'site', 'action', 'message' ), array_keys( (array) $this->held_row() ) );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_success_and_accepted_use_the_feedback_host_and_failures_and_fallback_stay_notices_on_booster_screens(): void {
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_notice_scope_screen'] = (object) array( 'id' => 'toplevel_page_ran-booster' );
 		$request                                    = $this->request();
 		$render                                     = function ( AdminInteractionOutcome $outcome, bool $lose_row = false ): string {
@@ -797,6 +801,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		);
 		$GLOBALS['ran_booster_interaction_test_actions'] = array();
 		$this->assert_single_redirect_notice( $facade );
+		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions'] );
 
 		// Arbitrary or cross-action error regions are rejected.
 		$this->expectException( InvalidArgumentException::class );

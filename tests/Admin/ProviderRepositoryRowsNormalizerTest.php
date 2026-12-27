@@ -15,6 +15,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
@@ -40,15 +42,6 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$GLOBALS['ran_booster_documentation_test_filters']                 = array();
 		$GLOBALS['ran_booster_repository_webhook_management_test_options'] = array();
 		unset( $GLOBALS['ran_booster_package_view_multisite'] );
-	}
-
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
-		unset(
-			$GLOBALS['ran_booster_documentation_test_filters'],
-			$GLOBALS['ran_booster_repository_webhook_management_test_options'],
-			$GLOBALS['ran_booster_package_view_multisite']
-		);
 	}
 
 	public function test_project_applies_bounded_provider_enrichment_before_normalization(): void {
@@ -263,6 +256,8 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertStringStartsWith( '1 package summary is not shown.', $rows['owner/fine']['consequence'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_release_webhook_cleanup_link_uses_repository_branch_management(): void {
 		$GLOBALS['ran_booster_package_view_multisite'] = true;
 		$row = $this->project_rows(
@@ -698,6 +693,8 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		self::assertStringNotContainsString( 'repository_view', $result['provider_return_url'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_repository_task_urls_use_network_admin_hrefs_but_keep_relative_htmx_requests_on_multisite(): void {
 		$GLOBALS['ran_booster_package_view_multisite'] = true;
 		$result                                        = $this->project_gh_page(

@@ -244,13 +244,13 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 
 			$journal->rows = array( self::attempt_row( 'upgrader_failed' ) );
 			foreach ( array(
-				array( 'ghp_1234567890abcdef1234567890abcdef1234', 'ghp_1234567890' ),
-				array( 'github_pat_11ABCDEF0123456789_secretValueCanary', 'github_pat_11' ),
-				array( 'ATBB1234567890abcdef1234567890abcdef', 'ATBB1234567890' ),
-				array( 'ATCTT3xFfGN0secretCanaryToken1234', 'ATCTT3xFfGN0' ),
+				array( 'ghp_' . str_repeat( 'a', 36 ), 'ghp_aaaaaaaa' ),
+				array( 'github_pat_' . str_repeat( 'a', 12 ) . '_' . str_repeat( 'b', 16 ), 'github_pat_aaaa' ),
+				array( 'ATBB' . str_repeat( 'a', 24 ), 'ATBBaaaaaaaa' ),
+				array( 'ATCTT3' . str_repeat( 'a', 24 ), 'ATCTT3aaaaaa' ),
 				array( 'Authorization: Bearer secret-bearer-canary', 'secret-bearer-canary' ),
-				array( 'Authorization: Basic dXNlcjpzZWNyZXQtY2FuYXJ5', 'dXNlcjpzZWNyZXQt' ),
-				array( 'whsec_AbCdEf1234567890GhIjKlMnOpQrStUv', 'whsec_AbCdEf' ),
+				array( 'Authorization: Basic ' . str_repeat( 'QUJD', 4 ), 'QUJDQUJD' ),
+				array( 'whsec_' . str_repeat( 'Ab12', 8 ), 'whsec_Ab12' ),
 				array( 'webhook_secret_canary', 'webhook_secret_canary' ),
 				array( 'https://codeload.github.com/org/repo/zip/main?token=signed-url-canary', 'signed-url-canary' ),
 				array( '<script>alert(1)</script>', '<script>' ),

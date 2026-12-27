@@ -2048,17 +2048,17 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	/** @return iterable<string, array{string, string}> */
 	public static function hostile_branch_detail_corpus(): iterable {
-		yield 'github classic pat' => array( 'ghp_1234567890abcdef1234567890abcdef1234', 'ghp_1234567890' );
-		yield 'github fine-grained pat' => array( 'github_pat_11ABCDEF0123456789_secretValueCanary', 'github_pat_11' );
-		yield 'bitbucket app token' => array( 'ATBB1234567890abcdef1234567890abcdef', 'ATBB1234567890' );
-		yield 'bitbucket api token' => array( 'ATCTT3xFfGN0secretCanaryToken1234', 'ATCTT3xFfGN0' );
+		yield 'github classic pat' => array( 'ghp_' . str_repeat( 'a', 36 ), 'ghp_aaaaaaaa' );
+		yield 'github fine-grained pat' => array( 'github_pat_' . str_repeat( 'a', 12 ) . '_' . str_repeat( 'b', 16 ), 'github_pat_aaaa' );
+		yield 'bitbucket app token' => array( 'ATBB' . str_repeat( 'a', 24 ), 'ATBBaaaaaaaa' );
+		yield 'bitbucket api token' => array( 'ATCTT3' . str_repeat( 'a', 24 ), 'ATCTT3aaaaaa' );
 		yield 'authorization bearer header' => array( 'Authorization: Bearer secret-bearer-canary-9876', 'secret-bearer-canary' );
-		yield 'authorization basic header' => array( 'Authorization: Basic dXNlcjpzZWNyZXQtY2FuYXJ5', 'dXNlcjpzZWNyZXQt' );
-		yield 'basic token' => array( 'Basic dXNlcjpwYXNz', 'dXNlcjpwYXNz' );
-		yield 'webhook whsec secret' => array( 'whsec_AbCdEf1234567890GhIjKlMnOpQrStUv', 'whsec_AbCdEf' );
+		yield 'authorization basic header' => array( 'Authorization: Basic ' . str_repeat( 'QUJD', 4 ), 'QUJDQUJD' );
+		yield 'basic token' => array( 'Basic ' . str_repeat( 'QUJD', 3 ), 'QUJDQUJD' );
+		yield 'webhook whsec secret' => array( 'whsec_' . str_repeat( 'Ab12', 8 ), 'whsec_Ab12' );
 		yield 'webhook prose secret' => array( 'webhook_secret_canary', 'webhook_secret_canary' );
-		yield 'webhook signature header' => array( 'X-Hub-Signature-256: sha256=deadbeefdeadbeef', 'deadbeefdeadbeef' );
-		yield '32-hex webhook secret' => array( '0123456789abcdef0123456789abcdef', '0123456789abcdef' );
+		yield 'webhook signature header' => array( 'X-Hub-Signature-256: sha256=' . str_repeat( 'ab', 8 ), str_repeat( 'ab', 8 ) );
+		yield '32-hex webhook secret' => array( str_repeat( '0123456789abcdef', 2 ), '0123456789abcdef' );
 		yield 'github signed url query token' => array( 'https://codeload.github.com/org/repo/zip/main?token=signed-url-canary', 'signed-url-canary' );
 		yield 'bitbucket signed url query token' => array( 'https://api.bitbucket.org/2.0/archive.zip?access_token=bb-signed-canary', 'bb-signed-canary' );
 		yield 'html script injection' => array( '<script>alert(1)</script>', '<script>' );

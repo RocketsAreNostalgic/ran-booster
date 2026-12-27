@@ -1652,8 +1652,8 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		return new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, themes: $themes, providers: $providers, public_lookup_profiles: $public_lookup_profiles, repository_picker: $repository_picker );
 	}
 
-	private static function fixture_package( string $type = 'plugin', string $provider = 'gh', bool $is_private = false, ?string $credential_id = null ): EditBoundaryPackage {
-		return EditBoundaryPackage::make( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', $provider, $is_private, $credential_id );
+	private static function fixture_package( string $type = 'plugin', bool $is_private = false, ?string $credential_id = null ): EditBoundaryPackage {
+		return EditBoundaryPackage::make( 'plugin' === $type ? 'fixture/fixture.php' : 'fixture', 'gh', $is_private, $credential_id );
 	}
 
 	/** @return array<string, string> */

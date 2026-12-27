@@ -987,10 +987,12 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main.', $html_no_commit );
 			self::assertStringNotContainsString( 'replacing main @', $html_no_commit );
 
-			// Releases package: preview does not render.
+			// Releases package: edit form renders, but branch-change preview does not.
 			$release_pkg = $this->package_for_presenter( $presenter, 'main' );
 			$release_pkg->set_source( PackageSource::RELEASE_ASSET, 2 );
-			self::assertStringNotContainsString( 'id="ran-booster-branch-change-preview"', $this->render_edit_view( $presenter, $release_pkg, 'a1b2c3d' ) );
+			$html_release = $this->render_edit_view( $presenter, $release_pkg, 'a1b2c3d' );
+			self::assertStringContainsString( 'id="ran-booster-package-edit-form"', $html_release );
+			self::assert_omits_all( $html_release, array( 'id="ran-booster-package-source-unavailable-heading"', 'id="ran-booster-branch-change-preview"' ) );
 		}
 	}
 
@@ -1113,10 +1115,9 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			self::assertStringNotContainsString( 'Saving updates the subdirectory to a & b.', $html_escaped );
 
 			// Provider unavailable ($branch_read_only) suppresses the preview even on changed POST.
-			self::assertStringNotContainsString(
-				'id="ran-booster-branch-change-preview"',
-				$this->render_edit_for_post( $presenter, $package, 'develop', 'packages/new', provider_available: false )
-			);
+			$html_provider_unavailable = $this->render_edit_for_post( $presenter, $package, 'develop', 'packages/new', provider_available: false );
+			self::assertStringContainsString( 'id="ran-booster-package-edit-form"', $html_provider_unavailable );
+			self::assertStringNotContainsString( 'id="ran-booster-branch-change-preview"', $html_provider_unavailable );
 		}
 	}
 
@@ -1184,9 +1185,12 @@ final class PackageBranchChangeSaveTest extends TestCase {
 	}
 
 	/** @param array<string, mixed> $expected */
-	private static function assert_edit_projection( mixed $projection, array $expected, string $message = '' ): void {
+	private static function assert_edit_projection( mixed $projection, array $expected, string $submitted_action_note = '' ): void {
 		self::assertIsArray( $projection );
 		foreach ( $expected as $key => $value ) {
+			$message = 'submitted_action' === $key && '' !== $submitted_action_note
+				? $key . ': ' . $submitted_action_note
+				: $key;
 			self::assertSame( $value, $projection[ $key ] ?? null, $message );
 		}
 	}
@@ -1422,6 +1426,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$package_provider_settings         = ( new ProviderSettingsPresenter( $registry, new SecretsFile( null, array() ), new CredentialUsageReader() ) )->build_existing_package_form( 'gh' );
 		$package_source                    = $package_view->edit( $package, $package_provider_settings, null, $package->get_source()->value, open_advanced: true )['package_source'];
 		$package_source['deployed_commit'] = $deployed_commit;
+		$package_source['unavailable']     = false;
 		$package_working_copy              = $working_copy;
 		$package_paused                    = $paused;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test helper passes the submitted payload as Dashboard::render_package_page() does.

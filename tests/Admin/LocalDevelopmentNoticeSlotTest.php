@@ -1,35 +1,39 @@
 <?php
+/**
+ * Process-isolated tests for local-development notice slot placement, shell suppression, and independent dismissals.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
-use RAN\Admin\DevelopmentSafetyNoticeController;
-use RAN\Admin\PackagePagePresenter;
+use RAN\Admin\{CoreSelfUpdateDevelopmentNotice, DevelopmentSafetyNoticeController, PackagePagePresenter};
+use RAN\Tests\Support\{AssertsMarkupStrings, OptionsLeaseDatabase};
 use RAN\Uninstall\LocalDataRemover;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 use ReflectionClassConstant;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+/** Verifies local-development notice slots across onboarding, install screens, base shell, and dismissal storage. */
 final class LocalDevelopmentNoticeSlotTest extends TestCase {
+	use AssertsMarkupStrings;
+
+	private const string LEARN_ACTION_PATTERN = '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~';
 
 	private mixed $previous_wpdb = null;
-	private LocalNoticeLeaseDatabase $lock_database;
+	private OptionsLeaseDatabase $lock_database;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$this->previous_wpdb = $GLOBALS['wpdb'] ?? null;
-		$this->lock_database = new LocalNoticeLeaseDatabase();
+		$this->lock_database = new OptionsLeaseDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Install the isolated wp_options CAS lease database double for this test.
 		$GLOBALS['wpdb'] = $this->lock_database;
 
@@ -59,138 +63,114 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		);
 	}
 
-	public function test_onboarding_renders_local_dev_slot_below_heading_and_above_step_1_only_on_onboarding(): void {
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_local_development_slots_render_in_expected_positions_and_respect_shell_suppression(): void {
+		// Onboarding renders the local-dev slot below heading and above step 1 only on onboarding.
 		$onboarding_html = $this->render_onboarding( 'onboarding', true );
-		self::assertSame( 1, substr_count( $onboarding_html, 'data-ran-booster-development-safety' ) );
-		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-onboarding-v1"', $onboarding_html );
-		self::assertStringNotContainsString( 'Local development detected', $onboarding_html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Nice, looks like you’re building the next big thing.</div>', $onboarding_html );
-		self::assertStringContainsString( '<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>', $onboarding_html );
-		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $onboarding_html );
-		self::assertStringNotContainsString( '<p><strong>Nice, looks like you’re building the next big thing.</strong>', $onboarding_html );
-		self::assertStringContainsString( 'class="notice-dismiss" hidden style="display:none"', $onboarding_html );
-
-		$welcome = strpos( $onboarding_html, 'class="ran-booster-onboarding__welcome"' );
-		$heading = strpos( $onboarding_html, 'id="ran-booster-onboarding-heading"' );
-		$notice  = strpos( $onboarding_html, 'data-ran-booster-development-safety' );
-		$step_1  = strpos( $onboarding_html, 'id="ran-booster-onboarding-get-started-heading"' );
-		self::assertIsInt( $welcome );
-		self::assertIsInt( $heading );
-		self::assertIsInt( $notice );
-		self::assertIsInt( $step_1 );
-		self::assertLessThan( $heading, $welcome );
-		self::assertLessThan( $notice, $heading );
-		self::assertLessThan( $step_1, $notice );
+		self::assertSame( 1, substr_count( $onboarding_html, 'data-ran-booster-development-safety' ), 'onboarding slot count' );
+		self::assert_contains_all(
+			$onboarding_html,
+			array(
+				'data-ran-booster-notice-state="local-development-onboarding-v1"',
+				'<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Nice, looks like you’re building the next big thing.</div>',
+				'<p>This is a local site, so Push-to-Deploy from your Git provider can’t reach it. Manual installs and release updates still work. Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>',
+				'class="notice-dismiss" hidden style="display:none"',
+			),
+			'onboarding slot markup'
+		);
+		self::assert_omits_all(
+			$onboarding_html,
+			array( 'Local development detected', '<p><strong>Nice, looks like you’re building the next big thing.</strong>' ),
+			'onboarding slot omissions'
+		);
+		self::assertMatchesRegularExpression( self::LEARN_ACTION_PATTERN, $onboarding_html, 'onboarding action link' );
+		self::assert_order(
+			$onboarding_html,
+			array(
+				'class="ran-booster-onboarding__welcome"',
+				'id="ran-booster-onboarding-heading"',
+				'data-ran-booster-development-safety',
+				'id="ran-booster-onboarding-get-started-heading"',
+			),
+			'onboarding slot order'
+		);
 
 		$document = new \DOMDocument();
 		$document->loadHTML( $onboarding_html, LIBXML_NOERROR | LIBXML_NOWARNING );
 		$xpath = new \DOMXPath( $document );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[contains(@class,"ran-booster-onboarding")]/div[@data-ran-booster-development-safety])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class,"ran-booster-overview-grid")]//*[@data-ran-booster-development-safety])' ) );
+		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $this->render_onboarding( 'dashboard', true ), 'dashboard omits slot' );
+		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $this->render_onboarding( 'onboarding', false ), 'non-dev onboarding omits slot' );
 
-		$dashboard_html = $this->render_onboarding( 'dashboard', true );
-		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $dashboard_html );
+		// Plugin and theme install screens render compact inline reminder and keep field-level warning.
+		foreach ( array(
+			'plugin' => PackagePagePresenter::plugin(),
+			'theme'  => PackagePagePresenter::theme(),
+		) as $label => $package_view ) {
+			$html = $this->render_create( $package_view, true, true );
+			self::assertSame( 1, substr_count( $html, 'data-ran-booster-development-safety' ), $label );
+			self::assert_contains_all(
+				$html,
+				array(
+					'data-ran-booster-notice-state="local-development-install-v1"',
+					'<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>',
+					'<p>Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>',
+					'Making local edits? Choose Disabled.',
+				),
+				$label
+			);
+			self::assert_omits_all( $html, array( '<p><strong>Local development detected</strong></p>', 'ran-booster-standalone-link-row' ), $label );
+			self::assertMatchesRegularExpression( self::LEARN_ACTION_PATTERN, $html, $label );
+			self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>[^<]+</p>\s*</div>\s*<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]+">Learn about local development</a>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $html, $label );
+			self::assert_order( $html, array( 'id="ran-booster-package-create-heading"', 'data-ran-booster-development-safety', 'id="ran-booster-package-create-form"' ), $label );
+			self::assertStringNotContainsString( 'data-ran-booster-development-safety', $this->render_create( $package_view, false, false ), $label . ' non-dev' );
+		}
 
-		$non_dev_html = $this->render_onboarding( 'onboarding', false );
-		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $non_dev_html );
-	}
-
-	/** @return array<string, array{PackagePagePresenter}> */
-	public static function install_page_presenters(): array {
-		return array(
-			'plugin' => array( PackagePagePresenter::plugin() ),
-			'theme'  => array( PackagePagePresenter::theme() ),
+		// Base shell never renders local-development notice directly.
+		self::assertStringNotContainsString(
+			'data-ran-booster-development-safety',
+			$this->render_base( 'documentation', 'documentation.php', true, true, true ),
+			'base shell never renders directly'
 		);
-	}
 
-	#[DataProvider( 'install_page_presenters' )]
-	public function test_install_screens_render_compact_inline_reminder_and_keep_field_warning( PackagePagePresenter $package_view ): void {
-		$html = $this->render_create( $package_view, true, true );
-		self::assertSame( 1, substr_count( $html, 'data-ran-booster-development-safety' ) );
-		self::assertStringContainsString( 'data-ran-booster-notice-state="local-development-install-v1"', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>', $html );
-		self::assertStringContainsString( '<p>Booster never overwrites a folder under version control. Set Updates to Disabled for other packages you edit.</p>', $html );
-		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~', $html );
-		self::assertStringNotContainsString( '<p><strong>Local development detected</strong></p>', $html );
-		self::assertStringNotContainsString( 'ran-booster-standalone-link-row', $html );
-		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Local development detected</div>\s*<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>\s*<p>[^<]+</p>\s*</div>\s*<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="[^"]+">Learn about local development</a>\s*</div>\s*<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">[^<]+</span></button>\s*<svg class="ran-wp-ui-notice__icon"~', $html );
-		// Field-level warning remains intact.
-		self::assertStringContainsString( 'Making local edits? Choose Disabled.', $html );
-
-		$heading = strpos( $html, 'id="ran-booster-package-create-heading"' );
-		$notice  = strpos( $html, 'data-ran-booster-development-safety' );
-		$form    = strpos( $html, 'id="ran-booster-package-create-form"' );
-		self::assertIsInt( $heading );
-		self::assertIsInt( $notice );
-		self::assertIsInt( $form );
-		self::assertLessThan( $notice, $heading );
-		self::assertLessThan( $form, $notice );
-
-		$non_dev_html = $this->render_create( $package_view, false, false );
-		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $non_dev_html );
-	}
-
-	public function test_base_shell_never_renders_local_development_notice_directly(): void {
-		$view                                = 'index';
-		$tab                                 = 'documentation';
-		$tab_view                            = 'documentation.php';
-		$tabs                                = array();
-		$messages                            = array();
-		$development_safety_notice           = true;
-		$onboarding_local_development_notice = true;
-		$install_local_development_notice    = true;
-
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/base.php';
-		$html = (string) ob_get_clean();
-
-		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $html );
-	}
-
-	public function test_dismissed_onboarding_card_does_not_suppress_source_checkout_notice_in_shell(): void {
-		$policy                              = CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '0.1.0-alpha.23' );
-		$view                                = 'index';
-		$tab                                 = 'overview';
-		$tab_view                            = 'onboarding.php';
-		$tabs                                = array();
-		$messages                            = array();
-		$onboarding                          = array(
-			'view'                => 'onboarding',
-			'provider_links'      => array(),
-			'install_plugin_url'  => '/plugins',
-			'install_theme_url'   => '/themes',
-			'portability_url'     => '/portability',
-			'documentation_url'   => '/documentation',
-			'troubleshooting_url' => '/troubleshooting',
+		// Dismissed onboarding card does not suppress source checkout notice in shell.
+		$policy            = CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '0.1.0-alpha.23' );
+		$visible_card_html = $this->render_base(
+			'overview',
+			'onboarding.php',
+			false,
+			true,
+			false,
+			$this->onboarding_context( 'onboarding' ),
+			new CoreSelfUpdateDevelopmentNotice( $policy, 'toplevel_page_ran-booster' )
 		);
-		$onboarding_local_development_notice = true;
-		$core_self_update_development_notice = new CoreSelfUpdateDevelopmentNotice( $policy, 'toplevel_page_ran-booster' );
-
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/base.php';
-		$visible_card_html = (string) ob_get_clean();
-
-		self::assertSame( 1, substr_count( $visible_card_html, 'data-ran-booster-development-safety' ) );
+		self::assertSame( 1, substr_count( $visible_card_html, 'data-ran-booster-development-safety' ), 'visible card suppresses duplicate shell notice' );
 		self::assertStringNotContainsString( 'data-ran-booster-core-development-notice', $visible_card_html );
 		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $visible_card_html );
 
-		$onboarding_local_development_notice = false;
-		$core_self_update_development_notice = new CoreSelfUpdateDevelopmentNotice( $policy, 'toplevel_page_ran-booster' );
-
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/base.php';
-		$dismissed_card_html = (string) ob_get_clean();
-
+		$dismissed_card_html = $this->render_base(
+			'overview',
+			'onboarding.php',
+			false,
+			false,
+			false,
+			$this->onboarding_context( 'onboarding' ),
+			new CoreSelfUpdateDevelopmentNotice( $policy, 'toplevel_page_ran-booster' )
+		);
 		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $dismissed_card_html );
-		self::assertSame( 1, substr_count( $dismissed_card_html, 'data-ran-booster-core-development-notice' ) );
+		self::assertSame( 1, substr_count( $dismissed_card_html, 'data-ran-booster-core-development-notice' ), 'dismissed card restores shell notice' );
 		self::assertStringContainsString( 'Core updates are disabled to protect this source checkout.', $dismissed_card_html );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_onboarding_install_and_core_self_update_dismissals_are_independent_and_uninstall_removes_all(): void {
 		$policy = CoreSelfUpdatePolicy::detect( dirname( __DIR__, 2 ) . '/ran-booster.php', '0.1.0-alpha.23' );
 		$core   = new CoreSelfUpdateDevelopmentNotice( $policy, 'toplevel_page_ran-booster' );
 
-		// Dismissing Onboarding leaves Install and Core self-update visible.
+		// Dismissing Onboarding leaves Install, Core self-update, and other users unaffected.
 		$this->dismiss( DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE );
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
 		self::assertFalse( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_INSTALL ) );
@@ -205,15 +185,15 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertTrue( $core->should_show() );
 
 		// Concurrent dismissal of Onboarding while Install is already saved preserves both under CAS lease.
-		$controller                       = new DevelopmentSafetyNoticeController();
-		$this->lock_database->before_lock = static function () use ( $controller ): void {
+		$controller                         = new DevelopmentSafetyNoticeController();
+		$this->lock_database->before_insert = static function () use ( $controller ): void {
 			$_POST = array( 'state' => DevelopmentSafetyNoticeController::ONBOARDING_NOTICE_STATE );
 			$inner = $controller->handle();
 			self::assertIsArray( $inner );
 			self::assertTrue( $inner['success'] );
 		};
-		$_POST                            = array( 'state' => DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE );
-		$outer                            = $controller->handle();
+		$_POST                              = array( 'state' => DevelopmentSafetyNoticeController::INSTALL_NOTICE_STATE );
+		$outer                              = $controller->handle();
 		self::assertIsArray( $outer );
 		self::assertTrue( $outer['success'] );
 		self::assertTrue( DevelopmentSafetyNoticeController::is_surface_dismissed( 17, DevelopmentSafetyNoticeController::SURFACE_ONBOARDING ) );
@@ -221,7 +201,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertTrue( $core->should_show() );
 		self::assertSame( array(), $this->lock_database->rows );
 
-		// Dismissing Core self-update uses its own key and leaves a fresh user's local-dev surfaces visible.
+		// Dismissing Core self-update uses its own key and leaves local-dev surfaces visible.
 		$GLOBALS['ran_booster_repository_admin_user_meta'] = array();
 		$this->dismiss( CoreSelfUpdateDevelopmentNotice::NOTICE_STATE );
 		self::assertFalse( $core->should_show() );
@@ -240,6 +220,17 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		}
 	}
 
+	/** @param list<string> $needles */
+	private static function assert_order( string $html, array $needles, string $label ): void {
+		$previous = -1;
+		foreach ( $needles as $needle ) {
+			$position = strpos( $html, $needle );
+			self::assertIsInt( $position, $label . ': missing ' . $needle );
+			self::assertGreaterThan( $previous, $position, $label . ': out of order ' . $needle );
+			$previous = $position;
+		}
+	}
+
 	private function dismiss( string $state ): void {
 		$_POST  = array( 'state' => $state );
 		$result = ( new DevelopmentSafetyNoticeController() )->handle();
@@ -247,8 +238,9 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 		self::assertTrue( $result['success'] );
 	}
 
-	private function render_onboarding( string $view, bool $show_local_dev_notice ): string {
-		$onboarding                          = array(
+	/** @return array<string, mixed> */
+	private function onboarding_context( string $view ): array {
+		return array(
 			'view'                => $view,
 			'provider_links'      => array(),
 			'install_plugin_url'  => '/plugins',
@@ -260,10 +252,33 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 			'themes_url'          => '/themes',
 			'activity_url'        => '/activity',
 		);
+	}
+
+	private function render_onboarding( string $view, bool $show_local_dev_notice ): string {
+		$onboarding                          = $this->onboarding_context( $view );
 		$onboarding_local_development_notice = $show_local_dev_notice;
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/onboarding.php';
+		unset( $onboarding, $onboarding_local_development_notice );
+		return (string) ob_get_clean();
+	}
 
+	/** @param array<string, mixed>|null $onboarding */
+	private function render_base(
+		string $tab,
+		string $tab_view,
+		bool $development_safety_notice,
+		bool $onboarding_local_development_notice,
+		bool $install_local_development_notice,
+		?array $onboarding = null,
+		?CoreSelfUpdateDevelopmentNotice $core_self_update_development_notice = null
+	): string {
+		$view     = 'index';
+		$tabs     = array();
+		$messages = array();
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/base.php';
+		unset( $view, $tab, $tab_view, $tabs, $messages, $development_safety_notice, $onboarding_local_development_notice, $install_local_development_notice, $onboarding, $core_self_update_development_notice );
 		return (string) ob_get_clean();
 	}
 
@@ -292,76 +307,9 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 				),
 			),
 		);
-		$view_locals                      = array(
-			'package_view'                     => $package_view,
-			'development_environment_detected' => $development_environment_detected,
-		);
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test view locals mirror Dashboard::render() for the included create template.
-		extract( $view_locals );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/packages/create.php';
-
+		unset( $package_view, $install_local_development_notice, $development_environment_detected, $explicit_provider, $open_repository_picker, $package_provider_settings );
 		return (string) ob_get_clean();
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Bounded wp_options CAS lease test double beside LocalDevelopmentNoticeSlotTest.
-final class LocalNoticeLeaseDatabase {
-	public string $options        = 'wp_options';
-	public string $usermeta       = 'wp_usermeta';
-	public string $last_error     = '';
-	public ?\Closure $before_lock = null;
-	/** @var array<string, string> */
-	public array $rows = array();
-
-	/** @return array{string, list<mixed>} */
-	public function prepare( string $query, mixed ...$args ): array {
-		return array( $query, array_values( $args ) );
-	}
-
-	/**
-	 * @param array{string, list<mixed>} $prepared
-	 * @return array{option_value: string}|null
-	 */
-	public function get_row( array $prepared, string $output = 'OBJECT' ): ?array {
-		unset( $output );
-		$option = is_string( $prepared[1][1] ?? null ) ? $prepared[1][1] : '';
-
-		return array_key_exists( $option, $this->rows ) ? array( 'option_value' => $this->rows[ $option ] ) : null;
-	}
-
-	/** @param array{string, list<mixed>} $prepared */
-	public function query( array $prepared ): int {
-		[$sql, $args] = $prepared;
-		if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
-			if ( null !== $this->before_lock ) {
-				$callback          = $this->before_lock;
-				$this->before_lock = null;
-				$callback();
-			}
-			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
-			if ( isset( $this->rows[ $option ] ) ) {
-				return 0;
-			}
-			$this->rows[ $option ] = (string) ( $args[2] ?? '' );
-			return 1;
-		}
-		if ( str_starts_with( $sql, 'UPDATE' ) ) {
-			$option = is_string( $args[2] ?? null ) ? $args[2] : '';
-			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[3] ?? '' ) ) {
-				return 0;
-			}
-			$this->rows[ $option ] = (string) ( $args[1] ?? '' );
-			return 1;
-		}
-		if ( str_starts_with( $sql, 'DELETE' ) ) {
-			$option = is_string( $args[1] ?? null ) ? $args[1] : '';
-			if ( ( $this->rows[ $option ] ?? null ) !== (string) ( $args[2] ?? '' ) ) {
-				return 0;
-			}
-			unset( $this->rows[ $option ] );
-			return 1;
-		}
-		return 0;
 	}
 }

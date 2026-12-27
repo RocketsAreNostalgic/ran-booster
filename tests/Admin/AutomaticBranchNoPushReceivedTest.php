@@ -1,4 +1,9 @@
 <?php
+/**
+ * Neutral "No push received yet" projection, capability gating, and fail-closed delivery-history tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -15,9 +20,7 @@ use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ProviderDocumentationPresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
-use RAN\Webhook\WebhookStateStore;
 use RAN\Booster;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
@@ -32,16 +35,23 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\Secrets\SecretsFile;
+use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
+use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
+use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
+use RAN\Webhook\WebhookStateStore;
 
 final class AutomaticBranchNoPushReceivedTest extends TestCase {
+	use AssertsMarkupStrings;
+
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
@@ -67,19 +77,28 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 	}
 
 	public function test_shared_derived_state_and_push_to_deploy_url_cover_all_conditions(): void {
-		self::assertTrue( PackagePagePresenter::awaiting_first_push( 'branch', 'automatic', true, true, null ) );
-		self::assertTrue( PackagePagePresenter::awaiting_first_push( 'branch', 'automatic', true, true, '' ) );
-		self::assertFalse( PackagePagePresenter::awaiting_first_push( 'branch', 'automatic', true, true, '2026-11-29 12:00:00' ) );
-		self::assertFalse( PackagePagePresenter::awaiting_first_push( 'branch', 'automatic', false, true, null ) );
-		self::assertFalse( PackagePagePresenter::awaiting_first_push( 'branch', 'automatic', true, false, null ) );
-		self::assertFalse( PackagePagePresenter::awaiting_first_push( 'branch', 'manual', true, true, null ) );
-		self::assertFalse( PackagePagePresenter::awaiting_first_push( 'branch', 'disabled', true, true, null ) );
-		self::assertFalse( PackagePagePresenter::awaiting_first_push( 'release_asset', 'automatic', true, true, null ) );
+		foreach (
+			array(
+				'automatic branch null push'     => array( true, 'branch', 'automatic', true, true, null ),
+				'automatic branch empty push'    => array( true, 'branch', 'automatic', true, true, '' ),
+				'automatic branch recorded push' => array( false, 'branch', 'automatic', true, true, '2026-11-29 12:00:00' ),
+				'receiver not ready'             => array( false, 'branch', 'automatic', false, true, null ),
+				'delivery history unavailable'   => array( false, 'branch', 'automatic', true, false, null ),
+				'manual branch'                  => array( false, 'branch', 'manual', true, true, null ),
+				'disabled branch'                => array( false, 'branch', 'disabled', true, true, null ),
+				'automatic release asset'        => array( false, 'release_asset', 'automatic', true, true, null ),
+			) as $label => [ $expected, $source, $policy, $receiver_ready, $available, $last_push ]
+		) {
+			self::assertSame(
+				$expected,
+				PackagePagePresenter::awaiting_first_push( $source, $policy, $receiver_ready, $available, $last_push ),
+				$label
+			);
+		}
 
-		$url = PackagePagePresenter::push_to_deploy_url( 'https://example.test/wp-admin/admin.php', 'gh', 'repo-42', true );
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42#ran-booster-repository-webhook-heading',
-			$url
+			PackagePagePresenter::push_to_deploy_url( 'https://example.test/wp-admin/admin.php', 'gh', 'repo-42', true )
 		);
 		self::assertNull( PackagePagePresenter::push_to_deploy_url( 'https://example.test/wp-admin/admin.php', 'gh', '', true ) );
 		self::assertNull( PackagePagePresenter::push_to_deploy_url( 'https://example.test/wp-admin/admin.php', 'gh', 'repo-42', false ) );
@@ -89,33 +108,33 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 	}
 
 	public function test_package_list_shows_neutral_linked_no_push_state_only_when_automatic_branch_and_no_signed_push(): void {
-		$no_push           = $this->plugin( 'no-push/no-push.php', 'No Push Plugin', 'gh', 'repo-no-push', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
-		$with_push         = $this->plugin( 'with-push/with-push.php', 'With Push Plugin', 'gh', 'repo-with-push', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
-		$manual            = $this->plugin( 'manual/manual.php', 'Manual Plugin', 'gh', 'repo-manual', DeploymentPolicy::MANUAL, PackageSource::BRANCH );
-		$disabled          = $this->plugin( 'disabled/disabled.php', 'Disabled Plugin', 'gh', 'repo-disabled', DeploymentPolicy::DISABLED, PackageSource::BRANCH );
-		$releases          = $this->plugin( 'releases/releases.php', 'Releases Plugin', 'gh', 'repo-releases', DeploymentPolicy::AUTOMATIC, PackageSource::RELEASE_ASSET );
-		$unreachable       = $this->plugin( 'unreachable/unreachable.php', 'Unreachable Plugin', 'bb', 'repo-bb', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
-		$missing_repo_id   = $this->plugin( 'missing-id/missing-id.php', 'Missing Repo ID Plugin', 'gh', '', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
-		$package_providers = array(
-			array(
-				'code'                => 'gh',
-				'label'               => 'GitHub',
-				'deploy'              => true,
-				'webhooks'            => true,
-				'credential_profiles' => array(),
-			),
-			array(
-				'code'                => 'bb',
-				'label'               => 'Bitbucket',
-				'deploy'              => true,
-				'webhooks'            => true,
-				'credential_profiles' => array(),
-			),
+		$packages  = array(
+			$this->plugin( 'no-push/no-push.php', 'No Push Plugin', 'gh', 'repo-no-push', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH ),
+			$this->plugin( 'with-push/with-push.php', 'With Push Plugin', 'gh', 'repo-with-push', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH ),
+			$this->plugin( 'manual/manual.php', 'Manual Plugin', 'gh', 'repo-manual', DeploymentPolicy::MANUAL, PackageSource::BRANCH ),
+			$this->plugin( 'disabled/disabled.php', 'Disabled Plugin', 'gh', 'repo-disabled', DeploymentPolicy::DISABLED, PackageSource::BRANCH ),
+			$this->plugin( 'releases/releases.php', 'Releases Plugin', 'gh', 'repo-releases', DeploymentPolicy::AUTOMATIC, PackageSource::RELEASE_ASSET ),
+			$this->plugin( 'unreachable/unreachable.php', 'Unreachable Plugin', 'bb', 'repo-bb', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH ),
+			$this->plugin( 'missing-id/missing-id.php', 'Missing Repo ID Plugin', 'gh', '', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH ),
 		);
-		$presenter         = PackagePagePresenter::plugin();
-		$projected         = $presenter->index(
-			array( $no_push, $with_push, $manual, $disabled, $releases, $unreachable, $missing_repo_id ),
-			$package_providers,
+		$projected = PackagePagePresenter::plugin()->index(
+			$packages,
+			array(
+				array(
+					'code'                => 'gh',
+					'label'               => 'GitHub',
+					'deploy'              => true,
+					'webhooks'            => true,
+					'credential_profiles' => array(),
+				),
+				array(
+					'code'                => 'bb',
+					'label'               => 'Bitbucket',
+					'deploy'              => true,
+					'webhooks'            => true,
+					'credential_profiles' => array(),
+				),
+			),
 			array(
 				'search'    => '',
 				'provider'  => '',
@@ -128,9 +147,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 				'gh' => array(
 					'receiver_ready' => true,
 					'available'      => true,
-					'deliveries'     => array(
-						'repo-with-push' => '2026-11-29 10:00:00',
-					),
+					'deliveries'     => array( 'repo-with-push' => '2026-11-29 10:00:00' ),
 				),
 				'bb' => array(
 					'receiver_ready' => false,
@@ -140,10 +157,7 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			)
 		);
 
-		self::assertSame(
-			array( 'no-push/no-push.php', 'missing-id/missing-id.php' ),
-			$projected['package_awaiting_first_push']
-		);
+		self::assertSame( array( 'no-push/no-push.php', 'missing-id/missing-id.php' ), $projected['package_awaiting_first_push'] );
 
 		$html = $this->render_package_index( $projected );
 
@@ -156,16 +170,14 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			'#<span class="ran-booster-package-row__push-state[^"]*">.*?No push received yet.*?</span>#s',
 			$html
 		);
-		self::assertStringNotContainsString( 'ExternalLinkMarker', $html );
-		self::assertStringNotContainsString( 'target="_blank"', $html );
+		self::assert_omits_all( $html, array( 'ExternalLinkMarker', 'target="_blank"', 'is-high-intent' ) );
+
 		// Every Branch row (including the two "No push received yet" rows) renders neutrally without warning/error badges.
 		preg_match_all( '/<tr\b[^>]*data-package-source="branch"[^>]*>.*?<\/tr>/s', $html, $branch_rows );
 		self::assertCount( 6, $branch_rows[0] );
 		foreach ( $branch_rows[0] as $branch_row_html ) {
-			self::assertStringNotContainsString( 'is-medium-intent', $branch_row_html );
-			self::assertStringNotContainsString( 'is-high-intent', $branch_row_html );
+			self::assert_omits_all( $branch_row_html, array( 'is-medium-intent', 'is-high-intent' ) );
 		}
-		self::assertStringNotContainsString( 'is-high-intent', $html );
 
 		// Without manage_options capability, the hint renders neutrally without a link.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
@@ -220,21 +232,18 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		// 1. Automatic + Branch + reachable + no push on record (also covers pruned/empty history).
 		$automatic = $this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
 		$no_push   = $this->render_package_edit( $package_view, $automatic, $providers, $base_ready );
-		self::assertStringContainsString(
-			'<p class="ran-booster-package-summary__meta ran-booster-package-summary__push-state">',
-			$no_push
-		);
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42#ran-booster-repository-webhook-heading">No push received yet</a>',
-			$no_push
+		self::assert_contains_all(
+			$no_push,
+			array(
+				'<p class="ran-booster-package-summary__meta ran-booster-package-summary__push-state">',
+				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42#ran-booster-repository-webhook-heading">No push received yet</a>',
+			)
 		);
 		self::assertMatchesRegularExpression(
 			'/<li class="ran-booster-readiness-item is-pending">\s*<svg class="ran-booster-status-icon is-not-checked"[^>]*aria-hidden="true"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>\s*<strong>Webhook health<\/strong>\s*<span>\s*Local webhook requirements are ready\. <a href="https:\/\/example\.test\/wp-admin\/admin\.php\?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42">No push received yet<\/a>\./s',
 			$no_push
 		);
-		self::assertStringNotContainsString( 'Needs attention', $no_push );
-		self::assertStringNotContainsString( 'is-high-intent', $no_push );
-		self::assertStringNotContainsString( 'is-medium-intent', $no_push );
+		self::assert_omits_all( $no_push, array( 'Needs attention', 'is-high-intent', 'is-medium-intent' ) );
 
 		// 2. Signed push delivery on record (works for hand-made webhooks too) clears the hint.
 		$delivered_readiness                     = $base_ready;
@@ -250,16 +259,20 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		$unreachable_readiness                   = $base_ready;
 		$unreachable_readiness['site']['status'] = 'blocked';
 		$unreachable                             = $this->render_package_edit( $package_view, $automatic, $providers, $unreachable_readiness );
+		self::assertStringContainsString( 'Example Plugin', $unreachable );
 		self::assertStringNotContainsString( 'No push received yet', $unreachable );
 
 		// 4. Manual / Disabled Branch packages and Releases packages never show "No push received yet".
-		foreach ( array(
-			$this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::MANUAL, PackageSource::BRANCH ),
-			$this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::DISABLED, PackageSource::BRANCH ),
-			$this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::AUTOMATIC, PackageSource::RELEASE_ASSET ),
-		) as $other_package ) {
+		foreach (
+			array(
+				'manual branch'     => $this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::MANUAL, PackageSource::BRANCH ),
+				'disabled branch'   => $this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::DISABLED, PackageSource::BRANCH ),
+				'automatic release' => $this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::AUTOMATIC, PackageSource::RELEASE_ASSET ),
+			) as $label => $other_package
+		) {
 			$other_html = $this->render_package_edit( $package_view, $other_package, $providers, $base_ready );
-			self::assertStringNotContainsString( 'No push received yet', $other_html );
+			self::assertStringContainsString( 'Example Plugin', $other_html, $label );
+			self::assertStringNotContainsString( 'No push received yet', $other_html, $label );
 		}
 
 		// 5. Missing manage_options capability renders neutral unlinked "No push received yet".
@@ -271,6 +284,17 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 	public function test_repository_page_projects_and_renders_neutral_no_push_beside_automatic_branch_packages(): void {
 		$normalizer = new ProviderRepositoryRowsNormalizer();
+		$summary    = static fn ( string $id, string $name, string $source, int $rev, string $branch, string $policy ): array => array(
+			'type'              => 'plugin',
+			'identifier'        => $id,
+			'display_name'      => $name,
+			'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=' . rawurlencode( $id ),
+			'source'            => $source,
+			'source_revision'   => $rev,
+			'branch'            => $branch,
+			'subdirectory'      => '',
+			'deployment_policy' => $policy,
+		);
 		$data       = array(
 			'provider'                     => array(
 				'code'         => 'gh',
@@ -294,39 +318,9 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 							'disabled'  => 0,
 						),
 						'package_summaries'             => array(
-							array(
-								'type'              => 'plugin',
-								'identifier'        => 'auto-branch/plugin.php',
-								'display_name'      => 'Auto Branch Plugin',
-								'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=auto-branch%2Fplugin.php',
-								'source'            => 'branch',
-								'source_revision'   => 1,
-								'branch'            => 'main',
-								'subdirectory'      => '',
-								'deployment_policy' => 'automatic',
-							),
-							array(
-								'type'              => 'plugin',
-								'identifier'        => 'manual-branch/plugin.php',
-								'display_name'      => 'Manual Branch Plugin',
-								'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=manual-branch%2Fplugin.php',
-								'source'            => 'branch',
-								'source_revision'   => 1,
-								'branch'            => 'main',
-								'subdirectory'      => '',
-								'deployment_policy' => 'manual',
-							),
-							array(
-								'type'              => 'plugin',
-								'identifier'        => 'auto-release/plugin.php',
-								'display_name'      => 'Auto Release Plugin',
-								'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=auto-release%2Fplugin.php',
-								'source'            => 'release_asset',
-								'source_revision'   => 2,
-								'branch'            => '',
-								'subdirectory'      => '',
-								'deployment_policy' => 'automatic',
-							),
+							$summary( 'auto-branch/plugin.php', 'Auto Branch Plugin', 'branch', 1, 'main', 'automatic' ),
+							$summary( 'manual-branch/plugin.php', 'Manual Branch Plugin', 'branch', 1, 'main', 'manual' ),
+							$summary( 'auto-release/plugin.php', 'Auto Release Plugin', 'release_asset', 2, '', 'automatic' ),
 						),
 					),
 				),
@@ -352,15 +346,13 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			'verified_repository_pushes'   => array(),
 		);
 
-		$projected = $normalizer->project_page( $data );
-		$row       = $projected['selected_repository_row'];
+		$row = $normalizer->project_page( $data )['selected_repository_row'];
 		self::assertIsArray( $row );
 		self::assertTrue( $row['verified_push_available'] );
 		self::assertNull( $row['verified_push_at'] );
 		self::assertArrayNotHasKey( 'awaiting_first_push', $row );
 
 		$html = $this->render_repository_detail( $row, true );
-
 		self::assertSame( 1, substr_count( $html, 'No push received yet' ) );
 		self::assertMatchesRegularExpression(
 			'#<td data-label="Updates">\s*<div class="ran-booster-repository-detail__updates">.*?Automatic.*?<span class="description">.*?<a href="\#ran-booster-repository-webhook-heading">No push received yet</a>.*?</span>\s*</div>\s*</td>#s',
@@ -369,14 +361,18 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		self::assertStringNotContainsString( 'No push received yet</a></span></div></td><td>', $html );
 
 		// Unreachable site suppresses "No push received yet".
-		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $row, false ) );
+		$unreachable_html = $this->render_repository_detail( $row, false );
+		self::assertStringContainsString( 'Auto Branch Plugin', $unreachable_html );
+		self::assertStringNotContainsString( 'No push received yet', $unreachable_html );
 
 		// Signed push delivery on record clears "No push received yet".
 		$data['verified_repository_pushes'] = array( 'repo-42' => '2026-11-29 14:30:00' );
 		$delivered                          = $normalizer->project_page( $data )['selected_repository_row'];
 		self::assertIsArray( $delivered );
 		self::assertSame( '2026-11-29 14:30:00', $delivered['verified_push_at'] );
-		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $delivered, true ) );
+		$delivered_html = $this->render_repository_detail( $delivered, true );
+		self::assertStringContainsString( 'Auto Branch Plugin', $delivered_html );
+		self::assertStringNotContainsString( 'No push received yet', $delivered_html );
 
 		// Without manage_options capability, the hint stays plain neutral text.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
@@ -400,46 +396,21 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 		$ping_only_plugin = $this->plugin( 'ping-only/plugin.php', 'Ping Only Plugin', 'gh', '565105478', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
 		$handmade_plugin  = $this->plugin( 'handmade/plugin.php', 'Handmade Webhook Plugin', 'gh', '565105479', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
-
-		$attempt_db = new class() extends \wpdb {
-			/** @var list<object> */
-			public array $rows = array();
-
-			/**
-			 * @param string $query
-			 * @param mixed  ...$arguments
-			 */
-			public function prepare( $query, ...$arguments ): string {
-				unset( $arguments );
-
-				return (string) $query;
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param string      $output
-			 * @return list<object>
-			 */
-			public function get_results( $query = null, $output = 'OBJECT' ): array {
-				unset( $query, $output );
-
-				return $this->rows;
-			}
-		};
 		// Only the hand-made webhook repository has a verified signed push; the ping-only repository has none.
-		$attempt_db->rows = array(
+		$attempt_rows = array(
 			(object) array(
 				'provider_repository_id' => '565105479',
 				'received_at'            => '2026-11-29 13:45:00',
 			),
 		);
-
-		$dashboard = $this->build_dashboard( array( $ping_only_plugin, $handmade_plugin ), $attempt_db );
+		$dashboard    = $this->build_dashboard(
+			array( $ping_only_plugin, $handmade_plugin ),
+			$this->attempt_db( $attempt_rows )
+		);
 
 		// 1. Package list: ping-only repository still awaits first push; hand-made webhook with signed push clears it.
-		$_GET       = array();
-		$index_data = $dashboard->get_plugins()['data'];
-		self::assertSame( array( 'ping-only/plugin.php' ), $index_data['package_awaiting_first_push'] );
+		$_GET = array();
+		self::assertSame( array( 'ping-only/plugin.php' ), $dashboard->get_plugins()['data']['package_awaiting_first_push'] );
 
 		// 2. Package edit (ping-only): verified_push_at is null despite WebhookStateStore::$last_verified_at.
 		$_GET      = array( 'package' => 'ping-only/plugin.php' );
@@ -460,59 +431,36 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			'tab'   => 'gh',
 			'panel' => 'repositories',
 		);
-		$repo_rows  = $dashboard->get_index( 'gh' )['data']['repository_table_rows'];
-		$rows_by_id = array_column( $repo_rows, null, 'repository_id' );
+		$rows_by_id = array_column( $dashboard->get_index( 'gh' )['data']['repository_table_rows'], null, 'repository_id' );
 		self::assertArrayNotHasKey( 'awaiting_first_push', $rows_by_id['565105478'] );
 		self::assertTrue( $rows_by_id['565105478']['verified_push_available'] );
 		self::assertNull( $rows_by_id['565105478']['verified_push_at'] );
 		self::assertTrue( $rows_by_id['565105479']['verified_push_available'] );
 		self::assertSame( '2026-11-29 13:45:00', $rows_by_id['565105479']['verified_push_at'] );
 
-		$ping_html     = $this->render_repository_detail( $rows_by_id['565105478'], true );
+		self::assertStringContainsString( 'No push received yet', $this->render_repository_detail( $rows_by_id['565105478'], true ) );
 		$handmade_html = $this->render_repository_detail( $rows_by_id['565105479'], true );
-		self::assertStringContainsString( 'No push received yet', $ping_html );
+		self::assertStringContainsString( 'Handmade Webhook Plugin', $handmade_html );
 		self::assertStringNotContainsString( 'No push received yet', $handmade_html );
 
 		// 5. Pruned / empty history: both repositories report awaiting first push (neutral).
-		$attempt_db->rows = array();
-		$_GET             = array();
+		$attempt_rows = array();
+		$_GET         = array();
 		self::assertSame(
 			array( 'ping-only/plugin.php', 'handmade/plugin.php' ),
 			$dashboard->get_plugins()['data']['package_awaiting_first_push']
 		);
 
 		// 6. Provider without webhook support never reports awaiting first push.
-		$no_webhook_dashboard = $this->build_dashboard( array( $ping_only_plugin ), $attempt_db, false );
+		$no_webhook_dashboard = $this->build_dashboard( array( $ping_only_plugin ), $this->attempt_db( $attempt_rows ), false );
 		$_GET                 = array();
 		self::assertSame( array(), $no_webhook_dashboard->get_plugins()['data']['package_awaiting_first_push'] );
 	}
 
 	public function test_dashboard_fails_closed_when_delivery_history_read_fails(): void {
-		$plugin = $this->plugin( 'fail-closed/plugin.php', 'Fail Closed Plugin', 'gh', '565105480', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
-
-		$failing_db = new class() extends \wpdb {
-			/**
-			 * @param string $query
-			 * @param mixed  ...$arguments
-			 */
-			public function prepare( $query, ...$arguments ): string {
-				unset( $arguments );
-
-				return (string) $query;
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param string      $output
-			 */
-			public function get_results( $query = null, $output = 'OBJECT' ): never {
-				unset( $query, $output );
-
-				throw new \RuntimeException( 'Database unavailable.' );
-			}
-		};
-
-		$dashboard = $this->build_dashboard( array( $plugin ), $failing_db );
+		$plugin    = $this->plugin( 'fail-closed/plugin.php', 'Fail Closed Plugin', 'gh', '565105480', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
+		$empty     = array();
+		$dashboard = $this->build_dashboard( array( $plugin ), $this->attempt_db( $empty, true ) );
 
 		$_GET = array();
 		self::assertSame( array(), $dashboard->get_plugins()['data']['package_awaiting_first_push'] );
@@ -531,11 +479,43 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		foreach ( $repo_rows as $repo_row ) {
 			self::assertFalse( $repo_row['verified_push_available'] );
 			self::assertNull( $repo_row['verified_push_at'] );
-			self::assertStringNotContainsString(
-				'No push received yet',
-				$this->render_repository_detail( $repo_row, true )
-			);
+			$detail_html = $this->render_repository_detail( $repo_row, true );
+			self::assertStringContainsString( 'Fail Closed Plugin', $detail_html );
+			self::assertStringNotContainsString( 'No push received yet', $detail_html );
 		}
+	}
+
+	/** @param list<object> $rows */
+	private function attempt_db( array &$rows, bool $fail_reads = false ): \wpdb {
+		return new class( $rows, $fail_reads ) extends \wpdb {
+			/** @param list<object> $attempt_rows */
+			public function __construct( private array &$attempt_rows, private readonly bool $fail_reads ) {
+			}
+
+			/**
+			 * @param string $query
+			 * @param mixed  ...$arguments
+			 */
+			public function prepare( $query, ...$arguments ): string {
+				unset( $arguments );
+
+				return (string) $query;
+			}
+
+			/**
+			 * @param string|null $query
+			 * @param string      $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $query, $output );
+				if ( $this->fail_reads ) {
+					throw new \RuntimeException( 'Database unavailable.' );
+				}
+
+				return $this->attempt_rows;
+			}
+		};
 	}
 
 	private function plugin(
@@ -634,15 +614,8 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 	private function build_dashboard( array $managed_plugins, \wpdb $attempt_db, bool $supports_webhooks = true ): RoutingDashboard {
 		$policies   = ShippedSecretPolicyCatalog::create();
 		$interfaces = $supports_webhooks
-			? array(
-				RepositoryProvider::class,
-				ProviderCredentialPolicySupplier::class,
-				WebhookNormalizer::class,
-			)
-			: array(
-				RepositoryProvider::class,
-				ProviderCredentialPolicySupplier::class,
-			);
+			? array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class, WebhookNormalizer::class )
+			: array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class );
 		$provider   = $this->createStubForIntersectionOfInterfaces( $interfaces );
 		$provider->method( 'get_metadata' )->willReturn(
 			new ProviderMetadata(
@@ -660,93 +633,19 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		$providers = new ProviderRegistry( array( $provider ) );
 
-		$secrets = new class( $policies ) extends SecretsFile {
-			public function __construct( \RAN\RepositoryProvider\ProviderSecretPolicyCatalog $policies ) {
-				parent::__construct( '/nonexistent/secrets.php', array(), $policies );
-			}
-
-			public function assert_managed_storage_ready(): void {
-			}
-
-			/** @return array<string, array<string, mixed>> */
-			public function credential_profiles( ProviderCode|string $provider ): array {
-				unset( $provider );
-
-				return array();
-			}
-
-			/** @return array<string, array<string, mixed>> */
-			public function webhook_profiles( ProviderCode|string $provider ): array {
-				unset( $provider );
-
-				return array();
-			}
-		};
-
-		$database = new class() extends Database {
-			public function __construct() {
-			}
-
-			public function require_ready(): void {
-			}
-		};
-
-		$plugins = new class( $managed_plugins ) extends PluginRepository {
-			/** @param list<Plugin> $items */
-			public function __construct( private readonly array $items ) {
-			}
-
-			/** @return list<Plugin> */
-			public function all_booster_plugins(): array {
-				return $this->items;
-			}
-
-			/** @return array<string, Plugin> */
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture keeps the repository contract.
-			public function all_deployment_plugins( ?PackageSource $source = null ): array {
-				$keyed = array();
-				foreach ( $this->items as $item ) {
-					$keyed[ (string) $item->get_identifier() ] = $item;
-				}
-
-				return $keyed;
-			}
-
-			public function booster_plugin_from_file( $file ): Plugin {
-				foreach ( $this->items as $item ) {
-					if ( $item->get_identifier() === $file ) {
-						return $item;
-					}
-				}
-				throw new \RAN\Storage\PluginNotFound( 'Missing fixture plugin.' );
-			}
-
-			/** @return array{} */
-			public function unavailable_managed_records(): array {
-				return array();
-			}
-		};
-
-		$themes = new class() extends ThemeRepository {
-			public function __construct() {
-			}
-
-			/** @return array{} */
-			public function all_booster_themes(): array {
-				return array();
-			}
-
-			/** @return array{} */
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Fixture keeps the repository contract.
-			public function all_deployment_themes( ?PackageSource $source = null ): array {
-				return array();
-			}
-
-			/** @return array{} */
-			public function unavailable_managed_records(): array {
-				return array();
-			}
-		};
+		$secrets  = $this->createStub( SecretsFile::class );
+		$database = $this->createStub( Database::class );
+		$keyed    = array();
+		foreach ( $managed_plugins as $item ) {
+			$keyed[ (string) $item->get_identifier() ] = $item;
+		}
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_booster_plugins' )->willReturn( $managed_plugins );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $keyed );
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			static fn ( mixed $file ): Plugin => $keyed[ (string) $file ] ?? throw new PluginNotFound( 'Missing fixture plugin.' )
+		);
+		$themes = $this->createStub( ThemeRepository::class );
 
 		$readiness = new WebhookReadiness(
 			$plugins,
@@ -756,32 +655,15 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			static fn (): bool => true,
 			static fn ( string $code ): string => 'https://site.example/wp-json/ran-booster/v1/webhooks/' . rawurlencode( $code )
 		);
-
-		$usage_db = new class() {
-			public function prepare( string $query, mixed ...$args ): string {
-				unset( $args );
-
-				return $query;
-			}
-
-			/** @return array{} */
-			public function get_results( string $query ): array {
-				unset( $query );
-
-				return array();
-			}
-		};
-
-		$attempts = new DeploymentAttemptRepository(
+		$attempts  = new DeploymentAttemptRepository(
 			$attempt_db,
 			'wp_ran_booster_deployment_attempts',
 			database_lifecycle: $database
 		);
-
-		$settings = new ProviderSettingsPresenter(
+		$settings  = new ProviderSettingsPresenter(
 			$providers,
 			$secrets,
-			new CredentialUsageReader( $usage_db, 'wp_ran_booster_packages' ),
+			new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages' ),
 			new PublicRepositoryLookupProfileStore(),
 			new InMemoryCredentialExpiryObservationStore(),
 			null,

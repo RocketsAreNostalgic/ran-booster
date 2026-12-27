@@ -44,12 +44,15 @@ use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 
 /**
  * Verifies credential expiry boundary classification, notice rendering, escaping, redaction, and CAS-leased preferences.
  */
 final class CredentialExpiryReminderTest extends TestCase {
+
+	use AssertsMarkupStrings;
 
 	private const UNSAVED_TAG  = 'fedcba9876543210fedcba9876543210';
 	private const KNOWN_EVENTS = array(
@@ -245,12 +248,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$GLOBALS['ran_booster_repository_admin_translations']['ran-booster'] = $translations;
 		$html = $this->render_notice();
 
-		self::assertStringContainsString( 'Translated credential [GitHub]: Expires in 2 translated days!', $html );
-		self::assertStringContainsString( 'Replace translated Translated credential', $html );
+		self::assert_contains_all( $html, array( 'Translated credential [GitHub]: Expires in 2 translated days!', 'Replace translated Translated credential' ) );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_notice_and_summary_links_fall_back_to_overview_when_the_provider_tab_is_unavailable(): void {
 		$this->credential( 'overview_expiry', 'Overview credential', '+2 days' );
 		$render_for = function ( string $provider_code ): string {
@@ -262,14 +262,11 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=overview_expiry', $render_for( 'gh' ) );
 
 		$html = $render_for( 'bb' );
-		self::assertStringNotContainsString( 'tab=gh', $html );
-		self::assertStringNotContainsString( 'tab=gh', str_replace( '\\/', '/', $html ) );
 		self::assertStringContainsString( 'tab=overview', $html );
-		self::assertStringNotContainsString( 'replace_credential', $html );
+		self::assert_omits_all( $html, array( 'tab=gh', 'replace_credential' ) );
+		self::assertStringNotContainsString( 'tab=gh', str_replace( '\\/', '/', $html ) );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_overview_reuses_the_expiry_notice_captured_for_this_request(): void {
 		$this->credential( 'overview_expiry', 'Overview credential', '+2 days' );
 		$notice = new CredentialExpiryNotice( $this->reminders() );
@@ -286,15 +283,6 @@ final class CredentialExpiryReminderTest extends TestCase {
 					'url'   => '/provider',
 				),
 			),
-			'provider_summaries'  => array(
-				array(
-					'code'      => 'gh',
-					'label'     => 'GitHub',
-					'url'       => '/provider',
-					'admitted'  => true,
-					'selection' => 'available',
-				),
-			),
 			'install_plugin_url'  => '/install-plugin',
 			'install_theme_url'   => '/install-theme',
 			'portability_url'     => '/portability',
@@ -309,13 +297,6 @@ final class CredentialExpiryReminderTest extends TestCase {
 				'disabled' => 0,
 				'complete' => true,
 			),
-			'secrets_storage'     => array(
-				'status'              => 'storage_healthy',
-				'message'             => 'Storage ready.',
-				'candidate_path'      => null,
-				'can_provision'       => false,
-				'config_alternatives' => null,
-			),
 		);
 		$reads      = $this->observations->read_count;
 		ob_start();
@@ -326,20 +307,15 @@ final class CredentialExpiryReminderTest extends TestCase {
 		}
 		self::assertSame( $reads, $this->observations->read_count );
 		self::assertSame( 1, substr_count( $overview_html, 'Overview credential' ) );
-		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=overview_expiry', $overview_html );
-		self::assertStringNotContainsString( 'test-token-overview_expiry', $overview_html );
-		self::assertSame(
-			array(
-				'attention'     => true,
-				'credential'    => true,
-				'false_unknown' => false,
-			),
-			array(
-				'attention'     => str_contains( $overview_html, 'Needs attention' ),
-				'credential'    => str_contains( $overview_html, 'Overview credential' ),
-				'false_unknown' => str_contains( $overview_html, 'Current credential expiry is unknown' ),
-			),
+		self::assert_contains_all(
+			$overview_html,
+			array( 'Needs attention', 'Overview credential', 'tab=gh&amp;view=credentials&amp;replace_credential=overview_expiry' ),
 			'The same captured actionable expiry must be visible in Overview.'
+		);
+		self::assert_omits_all(
+			$overview_html,
+			array( 'test-token-overview_expiry', 'Current credential expiry is unknown' ),
+			'Overview must omit raw credential tokens and the unknown-expiry fallback.'
 		);
 	}
 
@@ -497,8 +473,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertSame( array( 'a', 'b' ), $this->suppressed_notice_events( $preferences ) );
 		self::assertSame( array(), $this->lock_database->rows, 'Released CAS leases must leave zero rows.' );
 		foreach ( $this->lock_database->queries as $sql ) {
-			self::assertStringNotContainsString( 'GET_LOCK', $sql );
-			self::assertStringNotContainsString( 'RELEASE_LOCK', $sql );
+			self::assert_omits_all( $sql, array( 'GET_LOCK', 'RELEASE_LOCK' ) );
 		}
 	}
 
@@ -706,8 +681,21 @@ final class CredentialExpiryReminderTest extends TestCase {
 		};
 
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Exercise the wpdb single-statement usermeta CAS path in an isolated process.
-		$GLOBALS['wpdb'] = $database;
-		$preferences     = $this->notice_preferences();
+		$GLOBALS['wpdb']      = $database;
+		$preferences          = $this->notice_preferences();
+		$assert_lease_guarded = static function ( array $queries, string $expected_prefix ): void {
+			$lease_exists_predicate = 'AND EXISTS (SELECT 1 FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) AND CAST(option_value AS BINARY) = CAST(%s AS BINARY))';
+			$matched_prefix         = false;
+			foreach ( $queries as $sql ) {
+				self::assert_omits_all( $sql, array( 'START TRANSACTION', 'information_schema', 'UNIX_TIMESTAMP' ) );
+				self::assertDoesNotMatchRegularExpression( '/\bBINARY\s+meta_/i', $sql, 'Must use CAST(... AS BINARY) rather than deprecated bare BINARY.' );
+				if ( str_starts_with( $sql, $expected_prefix ) ) {
+					self::assertStringContainsString( $lease_exists_predicate, $sql );
+					$matched_prefix = true;
+				}
+			}
+			self::assertTrue( $matched_prefix );
+		};
 
 		// 1. Missing-row guarded INSERT succeeds even when a case-variant meta_key row exists, bypasses update_user_meta(), and evicts user_meta cache in finally.
 		$database->reset_state(
@@ -727,19 +715,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertCount( 2, $database->usermeta_rows );
 		self::assertSame( 'case-variant-untouched', $database->usermeta_rows[0]['meta_value'], 'CAST(meta_key AS BINARY) must not collide with case-variant meta keys.' );
 		self::assertSame( array(), $database->leases->rows );
-		$lease_exists_predicate = 'AND EXISTS (SELECT 1 FROM %i WHERE CAST(option_name AS BINARY) = CAST(%s AS BINARY) AND CAST(option_value AS BINARY) = CAST(%s AS BINARY))';
-		$saw_insert_with_lease  = false;
-		foreach ( $database->queries as $sql ) {
-			self::assertStringNotContainsString( 'START TRANSACTION', $sql );
-			self::assertStringNotContainsString( 'information_schema', $sql );
-			self::assertStringNotContainsString( 'UNIX_TIMESTAMP', $sql );
-			self::assertDoesNotMatchRegularExpression( '/\bBINARY\s+meta_/i', $sql, 'Must use CAST(... AS BINARY) rather than deprecated bare BINARY.' );
-			if ( str_starts_with( $sql, 'INSERT INTO %i (user_id, meta_key, meta_value) SELECT' ) ) {
-				self::assertStringContainsString( $lease_exists_predicate, $sql );
-				$saw_insert_with_lease = true;
-			}
-		}
-		self::assertTrue( $saw_insert_with_lease );
+		$assert_lease_guarded( $database->queries, 'INSERT INTO %i (user_id, meta_key, meta_value) SELECT' );
 
 		// 2. Identical re-suppression short-circuits cleanly without issuing a redundant UPDATE (no 0-row matched-vs-changed false failure).
 		$database->clear_queries();
@@ -751,15 +727,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		// 3. Existing-row CAS UPDATE includes the lease-token EXISTS predicate, merges 'b' while preserving 'a', and leaves the case-variant row untouched.
 		$database->clear_queries();
 		self::assertTrue( $this->save_notice_event( $preferences, 'b' ) );
-		$saw_update_with_lease = false;
-		foreach ( $database->queries as $sql ) {
-			self::assertStringNotContainsString( 'UNIX_TIMESTAMP', $sql );
-			if ( str_starts_with( $sql, 'UPDATE %i SET meta_value = %s WHERE umeta_id = %d' ) ) {
-				self::assertStringContainsString( $lease_exists_predicate, $sql );
-				$saw_update_with_lease = true;
-			}
-		}
-		self::assertTrue( $saw_update_with_lease );
+		$assert_lease_guarded( $database->queries, 'UPDATE %i SET meta_value = %s WHERE umeta_id = %d' );
 		self::assertSame( array( 'a', 'b' ), array_keys( self::decode_usermeta_events( $database->usermeta_rows[1]['meta_value'] ) ) );
 		self::assertSame( 'case-variant-untouched', $database->usermeta_rows[0]['meta_value'] );
 
@@ -843,25 +811,26 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = $this->render_notice( new CredentialExpiryNotice( $this->reminders() ), 2 );
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-credential-expiry-notice' ) );
-		self::assertStringContainsString( 'is-dismissible', $html );
-		self::assertStringContainsString( 'ran-wp-ui-notice', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Credential expiry reminder</div>', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden>', $html );
-		self::assertStringNotContainsString( 'ran-wp-ui-notice__action-link', $html );
-		self::assertStringContainsString( '>Replace &lt;script&gt;Replace me&lt;/script&gt;</a>', $html );
-		self::assertStringContainsString( '<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>', $html );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringContainsString( '&lt;script&gt;Replace me&lt;/script&gt;', $html );
-		self::assertStringContainsString( 'tab=gh&amp;view=credentials', $html );
-		self::assertStringContainsString( 'tab=gh&amp;view=credentials&amp;replace_credential=replace_me', $html );
-		self::assertStringContainsString( '<span class="ran-booster-notice-action-sep hide-if-no-js" aria-hidden="true">|</span>', $html );
-		self::assertStringContainsString( '<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">Remind me in 5 days</button>', $html );
-		self::assertStringNotContainsString( 'ran-wp-ui-notice__action-button', $html );
-		self::assertStringNotContainsString( 'data-ran-booster-notice-preference-mode="dismiss"', $html );
-		self::assertStringNotContainsString( 'Dismiss this reminder', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'is-dismissible',
+				'ran-wp-ui-notice',
+				'<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Credential expiry reminder</div>',
+				'<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>',
+				'<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions hidden>',
+				'>Replace &lt;script&gt;Replace me&lt;/script&gt;</a>',
+				'<button type="button" class="notice-dismiss" hidden style="display:none"><span class="screen-reader-text">Dismiss this notice.</span></button>',
+				'tab=gh&amp;view=credentials&amp;replace_credential=replace_me',
+				'<span class="ran-booster-notice-action-sep hide-if-no-js" aria-hidden="true">|</span>',
+				'<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">Remind me in 5 days</button>',
+			)
+		);
+		self::assert_omits_all(
+			$html,
+			array( 'ran-wp-ui-notice__action-link', '<script>', 'ran-wp-ui-notice__action-button', 'data-ran-booster-notice-preference-mode="dismiss"', 'Dismiss this reminder', 'class="button' )
+		);
 		self::assertSame( 2, substr_count( $html, 'hide-if-no-js' ) );
-		self::assertStringNotContainsString( 'class="button', $html );
 
 		// Overview dashboard suppresses the duplicate reminder banner while still capturing overview_summary() for Needs attention.
 		$GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] = 'dashboard';
@@ -889,8 +858,13 @@ final class CredentialExpiryReminderTest extends TestCase {
 		// Multiple expiring credentials keep the link-styled snooze action in the notice actions row.
 		$this->credential( 'second_token', 'Second token', '+12 days' );
 		$multi_html = $this->render_notice();
-		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $multi_html );
-		self::assertStringContainsString( '<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">Remind me in 5 days</button>', $multi_html );
+		self::assert_contains_all(
+			$multi_html,
+			array(
+				'<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>',
+				'<button type="button" class="ran-booster-notice-snooze-link hide-if-no-js" data-ran-booster-notice-preference-mode="snooze">Remind me in 5 days</button>',
+			)
+		);
 		self::assertStringNotContainsString( 'ran-booster-notice-action-sep', $multi_html );
 
 		$GLOBALS['ran_booster_repository_admin_allowed'] = false;
@@ -903,11 +877,8 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$notice = new CredentialExpiryNotice( $this->reminders() );
 		$html   = $this->render_notice( $notice );
 
-		self::assertStringContainsString( 'Saved token (GitHub)', $html );
-		self::assertStringContainsString( 'tab=gh&amp;view=credentials">Review GitHub credentials</a>', $html );
-		self::assertStringNotContainsString( 'replace_credential=', $html );
-		self::assertStringNotContainsString( 'Replace Saved token', $html );
-		self::assertStringNotContainsString( 'managed by deployment configuration', $html );
+		self::assert_contains_all( $html, array( 'Saved token (GitHub)', 'tab=gh&amp;view=credentials">Review GitHub credentials</a>' ) );
+		self::assert_omits_all( $html, array( 'replace_credential=', 'Replace Saved token', 'managed by deployment configuration' ) );
 		self::assertStringEndsWith( 'tab=gh&view=credentials', $notice->overview_summary()['items'][0]['url'] );
 	}
 
@@ -956,18 +927,18 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html = $this->render_notice( new CredentialExpiryNotice( $this->reminders( $providers, $secrets, $observations ) ) );
 		preg_match_all( '/<li>(.*?)<\/li>/s', $html, $matches );
 		self::assertCount( 3, $matches[1] );
-		self::assertStringContainsString( 'Immutable A (GitHub): Expired July 22, 2026.', $matches[1][0] );
-		self::assertStringContainsString( 'managed by deployment configuration', $matches[1][0] );
+		self::assert_contains_all( $matches[1][0], array( 'Immutable A (GitHub): Expired July 22, 2026.', 'managed by deployment configuration' ) );
 		self::assertStringNotContainsString( 'replace_credential=', $matches[1][0] );
-		self::assertStringContainsString( 'Editable B (GitHub): Expires in 3 days.', $matches[1][1] );
-		self::assertStringContainsString( 'replace_credential=editable', $matches[1][1] );
-		self::assertStringContainsString( 'Replace Editable B', $matches[1][1] );
-		self::assertStringContainsString( '&lt;script&gt;Other C&lt;/script&gt; (Other &lt;provider&gt;)', $matches[1][2] );
-		self::assertStringContainsString( 'tab=other&amp;view=credentials&amp;replace_credential=bad%26%22id', $matches[1][2] );
-		self::assertStringContainsString( 'Replace &lt;script&gt;Other C&lt;/script&gt;', $matches[1][2] );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringNotContainsString( 'Review GitHub credentials', $html );
-		self::assertStringNotContainsString( 'Review Other &lt;provider&gt; credentials', $html );
+		self::assert_contains_all( $matches[1][1], array( 'Editable B (GitHub): Expires in 3 days.', 'replace_credential=editable', 'Replace Editable B' ) );
+		self::assert_contains_all(
+			$matches[1][2],
+			array(
+				'&lt;script&gt;Other C&lt;/script&gt; (Other &lt;provider&gt;)',
+				'tab=other&amp;view=credentials&amp;replace_credential=bad%26%22id',
+				'Replace &lt;script&gt;Other C&lt;/script&gt;',
+			)
+		);
+		self::assert_omits_all( $html, array( '<script>', 'Review GitHub credentials', 'Review Other &lt;provider&gt; credentials' ) );
 	}
 
 	public function test_notice_gives_each_immutable_credential_its_own_instruction(): void {
@@ -992,8 +963,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 		preg_match_all( '/<li>(.*?)<\/li>/s', $html, $matches );
 		self::assertCount( 2, $matches[1] );
 		foreach ( array( 'First', 'Second' ) as $index => $label ) {
-			self::assertStringContainsString( $label . ' (GitHub):', $matches[1][ $index ] );
-			self::assertStringContainsString( 'managed by deployment configuration', $matches[1][ $index ] );
+			self::assert_contains_all( $matches[1][ $index ], array( $label . ' (GitHub):', 'managed by deployment configuration' ) );
 			self::assertStringNotContainsString( 'replace_credential=', $matches[1][ $index ] );
 		}
 	}
@@ -1025,19 +995,22 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$html         = $this->render_notice( $notice, 2 );
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-secrets-storage-notice' ) );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster cannot read saved credentials.</div>', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>', $html );
-		self::assertStringContainsString( '<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>', $html );
-		self::assertStringContainsString( 'Credential-backed operations remain paused', $html );
-		self::assertStringContainsString( 'Booster cannot read saved credentials.', $html );
-		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $html );
-		self::assertStringContainsString( 'Review Secure credential storage in Settings', $html );
-		self::assertStringNotContainsString( 'button button-primary', $html );
-		self::assertStringNotContainsString( 'is-dismissible', $html );
-		self::assertStringContainsString( 'notice-error inline', $html );
-		self::assertStringNotContainsString( $this->directory, $html );
-		self::assertStringNotContainsString( 'could not be authenticated', $html );
-		self::assertStringNotContainsString( 'test-token-storage_failure', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title">Booster cannot read saved credentials.</div>',
+				'<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>',
+				'<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>',
+				'Credential-backed operations remain paused',
+				'page=ran-booster-settings#ran-booster-storage',
+				'Review Secure credential storage in Settings',
+				'notice-error inline',
+			)
+		);
+		self::assert_omits_all(
+			$html,
+			array( 'button button-primary', 'is-dismissible', $this->directory, 'could not be authenticated', 'test-token-storage_failure' )
+		);
 		self::assertFalse( $notice->should_load_dismissal_script() );
 		self::assertSame( $bytes_before, $this->read_sidecar_bytes() );
 		self::assertSame( $key_before, $key_store->load() );
@@ -1055,8 +1028,7 @@ final class CredentialExpiryReminderTest extends TestCase {
 
 		self::assertSame( 409, $result['status'] );
 		self::assertStringContainsString( 'Restore the matching sidecar and site key', $result['data']['message'] );
-		self::assertStringNotContainsString( $this->directory, $result['data']['message'] );
-		self::assertStringNotContainsString( 'authenticated', $result['data']['message'] );
+		self::assert_omits_all( $result['data']['message'], array( $this->directory, 'authenticated' ) );
 		self::assertSame( $tampered, $this->read_sidecar_bytes() );
 		self::assertNotSame( $bytes_before, $tampered );
 		self::assertSame( $key_before, $key_store->load() );

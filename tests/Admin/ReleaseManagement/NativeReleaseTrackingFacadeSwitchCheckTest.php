@@ -1,4 +1,9 @@
 <?php
+/**
+ * Native release tracking facade switch-to-releases readiness check tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -9,57 +14,28 @@ require_once dirname( __DIR__, 2 ) . '/Storage/StorageTestEnvironment.php';
 require_once dirname( __DIR__, 2 ) . '/Support/RepositoryAdminWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/WordPress/RuntimeUpdaterFacade.php';
 require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
-
-use PHPUnit\Framework\Attributes\Before;
-use PHPUnit\Framework\Attributes\BeforeClass;
-use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use PHPUnit\Framework\TestCase;
-use RAN\AbstractPackage;
-use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
-use RAN\Admin\PackageStatusProjection;
-use RAN\WordPress\SwitchToReleasesCheckStore;
-use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Logging\BoosterLogger;
-use RAN\Logging\TemporaryDebugCapture;
-use RAN\ManagedRepository;
-use RAN\Package;
-use RAN\PackageSource;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderFailure;
-use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\ProviderRequestFailed;
-use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseArtifact;
-use RAN\RepositoryProvider\RepositoryReleaseCandidate;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
-use RAN\RepositoryProvider\RepositoryReleaseRejected;
-use RAN\RepositoryProvider\RepositoryReleaseSupport;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\ThemeRepository;
-use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
-use RAN\Tests\WordPress\RuntimeUpdaterFacade;
-use RAN\WordPress\ManagedReleaseSourceBridge;
-use RAN\WordPress\ManagedReleaseStore;
-use RAN\WordPress\ManagedReleaseTargetRegistrar;
-use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
-
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
+use Closure;
+use PHPUnit\Framework\Attributes\{Before, BeforeClass, DataProvider, PreserveGlobalState, RunInSeparateProcess};
+use PHPUnit\Framework\TestCase;
+use RAN\AddOn\ReleaseTracking\{NativeReleaseTrackingFacade, ReleaseTrackingEligibility};
+use RAN\Admin\PackageStatusProjection;
+use RAN\Deployment\{DeploymentAttemptRepository, DeploymentPolicy, DeploymentRequest, RepositoryBranchCheckEvidenceStore};
+use RAN\{ManagedRepository, PackageSource, Plugin};
+use RAN\RepositoryProvider\{ProviderCode, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderRequestFailed, RepositoryProvider, RepositoryReference, RepositoryReleaseCandidate, RepositoryReleaseCandidateList, RepositoryReleaseInspection, RepositoryReleaseRejected, RepositoryReleaseSupport};
+use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\{CapturesBoosterLog, FakeProtocol13ReleaseBridge, RepositorySourceGuardDatabase};
+use RAN\Tests\WordPress\RuntimeUpdaterFacade;
+use RAN\WordPress\{ManagedReleaseSourceBridge, ManagedReleaseStore, ManagedReleaseTargetRegistrar, SwitchToReleasesCheckStore, WordPressUpdaterLock};
+use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
+use Throwable;
+use wpdb;
+
+/** Verifies NativeReleaseTrackingFacade switch-readiness checks, persistence guards, cooldowns, and failure mapping. */
 final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
+	use CapturesBoosterLog;
 
 	private const PLUGIN_ID = 'example/example.php';
 
@@ -77,48 +53,31 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	}
 
 	public function test_ready_path_saves_and_reads_back_with_zero_provider_calls_and_logs_outcome(): void {
-		$package        = new SwitchFacadeTestPackage(
-			new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'cred-1' )
-		);
+		$package        = self::make_package( new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'cred-1' ) );
 		$provider_calls = 0;
-		$provider       = new SwitchFacadeReleaseProvider(
+		$provider       = self::release_provider(
 			list_releases: static function () use ( &$provider_calls ): RepositoryReleaseCandidateList {
 				++$provider_calls;
 
-				return new RepositoryReleaseCandidateList(
-					array( new RepositoryReleaseCandidate( 'rel-2', 'v2.0.0', '2.0.0', false, '2026-12-01T12:00:00Z', array( 'example.zip' ) ) )
-				);
+				return self::default_candidate_list();
 			},
 			inspect: static function () use ( &$provider_calls ): RepositoryReleaseInspection {
 				++$provider_calls;
 
-				return new RepositoryReleaseInspection( 'rel-2', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+				return self::inspection( 'rel-2', 'v2.0.0' );
 			}
 		);
-		$branch_store   = new SwitchFacadeInMemoryBranchEvidence();
-		$check_store    = new SwitchFacadeInMemoryCheckStore( $branch_store );
+		$check_store    = self::in_memory_check_store( self::in_memory_branch_evidence() );
 		$facade         = $this->make_facade( $package, $provider, $check_store );
 
-		$capture_dir = sys_get_temp_dir() . '/ran-booster-switch-check-log-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary debug capture directory.
-		mkdir( $capture_dir, 0700, true );
-		$capture = new TemporaryDebugCapture( $capture_dir . '/secrets.json' );
-		$capture->start();
-		BoosterLogger::configure_capture( $capture );
+		$this->start_log_capture();
 		try {
 			$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
-			$lines  = array_column( $capture->snapshot()['entries'], 'line' );
+			$lines  = $this->captured_log_lines();
 		} finally {
-			BoosterLogger::configure_capture( null );
-			foreach ( array( 'ran-booster-debug.php', 'ran-booster-debug.php.lock' ) as $name ) {
-				if ( is_file( $capture_dir . '/' . $name ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated capture fixture.
-					unlink( $capture_dir . '/' . $name );
-				}
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated capture directory.
-			rmdir( $capture_dir );
+			$this->stop_log_capture();
 		}
+
 		self::assertTrue( $result['successful'] );
 		self::assertSame( 'ready', $result['code'] );
 		self::assertTrue( $result['checked'] );
@@ -135,10 +94,9 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			)
 		);
 
-		$record        = self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 );
 		$check_context = $result['check_context'] ?? null;
 		self::assertIsArray( $check_context );
-		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, $record, 3, $check_context );
+		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, self::sample_ready_record(), 3, $check_context );
 
 		$read_back = $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID );
 		self::assertNotNull( $read_back );
@@ -148,30 +106,25 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	}
 
 	public function test_effective_lookup_profile_id_uses_package_credential_or_public_lookup_profile(): void {
-		$package_with_cred = new SwitchFacadeTestPackage(
-			new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'pkg-cred' )
-		);
-		$check_store       = new SwitchFacadeInMemoryCheckStore( new SwitchFacadeInMemoryBranchEvidence() );
+		$record            = self::sample_ready_record();
+		$package_with_cred = self::make_package( new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'pkg-cred' ) );
+		$check_store       = self::in_memory_check_store( self::in_memory_branch_evidence() );
 		$facade            = $this->make_facade(
 			$package_with_cred,
-			new SwitchFacadeReleaseProvider(),
+			self::release_provider(),
 			$check_store,
 			public_lookup_profile: static fn (): string => 'default-public-cred'
 		);
-		$record            = self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 );
 		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, $record );
 		// Package's own credential takes precedence over provider public lookup profile.
 		self::assertNotNull( $check_store->find( 'plugin', $package_with_cred, 'pkg-cred' ) );
 		self::assertNull( $check_store->find( 'plugin', $package_with_cred, 'default-public-cred' ) );
 
-		$public_package = new SwitchFacadeTestPackage(
-			new ManagedRepository( 'gh', 'owner/example', '42', 'main', false, null )
-		);
-		$public_store   = new SwitchFacadeInMemoryCheckStore( new SwitchFacadeInMemoryBranchEvidence() );
+		$public_package = self::make_package( new ManagedRepository( 'gh', 'owner/example', '42', 'main', false, null ) );
 		$public_facade  = $this->make_facade(
 			$public_package,
-			new SwitchFacadeReleaseProvider(),
-			$public_store,
+			self::release_provider(),
+			self::in_memory_check_store( self::in_memory_branch_evidence() ),
 			public_lookup_profile: static fn (): string => 'default-public-cred'
 		);
 		$public_facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, $record );
@@ -188,21 +141,17 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			'answer'     => null,
 		);
 
-		$package        = new SwitchFacadeTestPackage(
-			new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'cred-1' )
-		);
+		$package        = self::make_package( new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'cred-1' ) );
 		$provider_calls = 0;
-		$provider       = new SwitchFacadeReleaseProvider(
+		$provider       = self::release_provider(
 			list_releases: static function () use ( &$provider_calls ): RepositoryReleaseCandidateList {
 				++$provider_calls;
 
-				return new RepositoryReleaseCandidateList(
-					array( new RepositoryReleaseCandidate( 'rel-2', 'v2.0.0', '2.0.0', false, '2026-12-01T12:00:00Z', array( 'example.zip' ) ) )
-				);
+				return self::default_candidate_list();
 			}
 		);
 		// The default 60s check cooldown is active in production.
-		$facade = $this->make_facade( $package, $provider, new SwitchFacadeInMemoryCheckStore(), enable_cooldown: true );
+		$facade = $this->make_facade( $package, $provider, self::in_memory_check_store(), enable_cooldown: true );
 
 		$first = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'ready', $first['code'] );
@@ -233,13 +182,14 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		string $expected_code,
 		string $expected_reason
 	): void {
-		$package  = new SwitchFacadeTestPackage();
-		$provider = new SwitchFacadeReleaseProvider(
-			list_releases: static function () use ( $failure ): never {
-				throw new ProviderRequestFailed( $failure );
-			}
+		$facade = $this->make_facade(
+			self::make_package(),
+			self::release_provider(
+				list_releases: static function () use ( $failure ): never {
+					throw new ProviderRequestFailed( $failure );
+				}
+			)
 		);
-		$facade   = $this->make_facade( $package, $provider );
 
 		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $result['successful'] );
@@ -253,111 +203,108 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	}
 
 	public function test_looks_past_rejected_newest_release_to_next_eligible_candidate(): void {
-		$package  = new SwitchFacadeTestPackage();
-		$provider = new SwitchFacadeReleaseProvider(
+		$provider = self::release_provider(
 			list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
 				array(
 					new RepositoryReleaseCandidate( 'rel-bad', 'v2.1.0', '2.1.0', false, '2026-12-02T12:00:00Z', array() ),
 					new RepositoryReleaseCandidate( 'rel-ok', 'v2.0.0', '2.0.0', false, '2026-12-01T12:00:00Z', array( 'example.zip' ) ),
 				)
 			),
-			inspect: static function ( string $type, RepositoryReference $repo, string $release_id, string $tag ): RepositoryReleaseInspection {
-				unset( $type, $repo );
+			inspect: static function ( string $release_id, string $tag ): RepositoryReleaseInspection {
 				if ( 'rel-bad' === $release_id ) {
 					throw RepositoryReleaseRejected::for_reason( 'package_asset_missing' );
 				}
 
-				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+				return self::inspection( $release_id, $tag );
 			}
 		);
-		$facade   = $this->make_facade( $package, $provider );
 
-		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$result = $this->make_facade( self::make_package(), $provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'ready', $result['code'] );
 		self::assertSame( 'v2.0.0', $result['release_tag'] );
 		self::assertSame( '2.0.0', $result['release_version'] );
 	}
 
 	public function test_release_rejection_identity_mismatch_layout_mismatch_unresolved_attempt_and_bad_version_fail_closed(): void {
-		$package = new SwitchFacadeTestPackage();
+		$package = self::make_package();
 
 		// 1. Unresolved deployment attempt blocks before provider calls.
 		$provider_calls = 0;
 		$attempts       = new DeploymentAttemptRepository(
-			new SwitchFacadeUnresolvedAttemptDatabase(),
+			self::unresolved_attempt_db(),
 			'wp_ran_booster_attempts',
 			database_lifecycle: $this->createStub( Database::class )
 		);
-		$provider       = new SwitchFacadeReleaseProvider(
+		$provider       = self::release_provider(
 			list_releases: static function () use ( &$provider_calls ): RepositoryReleaseCandidateList {
 				++$provider_calls;
 
 				return new RepositoryReleaseCandidateList( array() );
 			}
 		);
-		$facade         = $this->make_facade( $package, $provider, attempts: $attempts );
-		$busy           = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$busy           = $this->make_facade( $package, $provider, attempts: $attempts )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $busy['code'] );
 		self::assertSame( 'preflight_unavailable', $busy['failure_code'] );
 		self::assertSame( 'operation_in_progress', $busy['failure_reason'] );
 		self::assertSame( 0, $provider_calls );
 
 		// 2. Rejected candidate preserves granular gate reason (e.g. package_update_uri_missing).
-		$rejected_provider = new SwitchFacadeReleaseProvider(
-			inspect: static function (): never {
-				throw RepositoryReleaseRejected::for_reason( 'package_update_uri_missing' );
-			}
-		);
-		$rejected_facade   = $this->make_facade( $package, $rejected_provider );
-		$rejected          = $rejected_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$rejected = $this->make_facade(
+			$package,
+			self::release_provider(
+				inspect: static function (): never {
+					throw RepositoryReleaseRejected::for_reason( 'package_update_uri_missing' );
+				}
+			)
+		)->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $rejected['code'] );
 		self::assertSame( 'package_update_uri_missing', $rejected['failure_reason'] );
 		self::assertSame( array( 'package_update_uri_missing' ), $rejected['failure_reasons'] );
 
 		// 3. Listing vs inspection identity mismatch fails closed.
-		$mismatch_provider = new SwitchFacadeReleaseProvider(
-			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'different-id', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) )
-		);
-		$mismatch          = $this->make_facade( $package, $mismatch_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$mismatch = $this->make_facade(
+			$package,
+			self::release_provider( inspect: static fn (): RepositoryReleaseInspection => self::inspection( 'different-id', 'v2.0.0' ) )
+		)->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $mismatch['code'] );
 		self::assertSame( 'release_identity_mismatch', $mismatch['failure_reason'] );
 
 		// 4. Layout mismatch (wrong ZIP folder/main file) carries layout detail.
-		$layout_provider = new SwitchFacadeReleaseProvider(
-			inspect: static fn (): RepositoryReleaseInspection => new RepositoryReleaseInspection( 'rel-2', 'v2.0.0', '2.0.0', str_repeat( 'a', 40 ), 'other-folder', 'other.php', 'v2:' . str_repeat( 'b', 64 ) )
-		);
-		$layout          = $this->make_facade( $package, $layout_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$layout = $this->make_facade(
+			$package,
+			self::release_provider( inspect: static fn (): RepositoryReleaseInspection => self::inspection( 'rel-2', 'v2.0.0', 'other-folder', 'other.php' ) )
+		)->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $layout['code'] );
 		self::assertSame( 'release_identity_mismatch', $layout['failure_reason'] );
 		self::assertSame( 'other-folder/other.php', $layout['failure_detail'] );
 
 		// 5. Uncomparable installed version fails closed via ReleaseVersion::relationship().
-		$uncomparable_pkg = new SwitchFacadeTestPackage( version: '' );
-		$uncomparable     = $this->make_facade( $uncomparable_pkg, new SwitchFacadeReleaseProvider() )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$uncomparable = $this->make_facade( self::make_package( version: '' ), self::release_provider() )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $uncomparable['code'] );
 		self::assertSame( 'preflight_unavailable', $uncomparable['failure_code'] );
 		self::assertSame( 'unable_to_check', $uncomparable['failure_reason'] );
 	}
 
 	public function test_empty_release_details_url_fails_closed(): void {
-		$package  = new SwitchFacadeTestPackage();
-		$provider = new SwitchFacadeReleaseProvider( release_url: '' );
-		$facade   = $this->make_facade( $package, $provider );
-
-		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$result = $this->make_facade( self::make_package(), self::release_provider( release_url: '' ) )
+			->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertSame( 'preflight_unavailable', $result['failure_code'] );
 		self::assertSame( 'unable_to_check', $result['failure_reason'] );
 	}
 
 	public function test_missing_provider_capability_and_unknown_provider_fail_closed_and_never_render_eight_of_eight_ready(): void {
-		$package = new SwitchFacadeTestPackage();
+		$package = self::make_package();
 
 		// Case 1: Provider registered without release capabilities (UnsupportedProviderCapability).
-		$partial_provider = new SwitchFacadeNonReleaseProvider();
-		$partial_facade   = $this->make_facade( $package, $partial_provider );
+		$partial_provider = new class() implements RepositoryProvider {
+			use SuppliesProviderDiagnostics;
 
-		$partial = $partial_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Non-release fixture', 'https://github.com/', 'Owner' );
+			}
+		};
+		$partial          = $this->make_facade( $package, $partial_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $partial['successful'] );
 		self::assertSame( 'checked', $partial['code'] );
 		self::assertSame( 'provider_unavailable', $partial['failure_code'] );
@@ -383,8 +330,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertSame( 'is-ok', $readiness['gates'][1]['state'] );
 
 		// Case 2: Unregistered provider (UnknownProvider).
-		$unknown_facade = $this->make_facade( $package, null );
-		$unknown        = $unknown_facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$unknown = $this->make_facade( $package, null )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $unknown['successful'] );
 		self::assertSame( 'checked', $unknown['code'] );
 		self::assertSame( 'provider_unavailable', $unknown['failure_code'] );
@@ -392,26 +338,20 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	}
 
 	public function test_save_refuses_to_persist_when_source_revision_or_credential_generation_changes_in_flight(): void {
-		$package      = new SwitchFacadeTestPackage(
-			new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'profile-a' )
-		);
-		$branch_store = new SwitchFacadeInMemoryBranchEvidence();
-		$check_store  = new SwitchFacadeInMemoryCheckStore( $branch_store );
-		$facade       = $this->make_facade( $package, new SwitchFacadeReleaseProvider(), $check_store );
+		$package      = self::make_package( new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'profile-a' ) );
+		$branch_store = self::in_memory_branch_evidence();
+		$stored_rows  = array();
+		$check_store  = self::in_memory_check_store( $branch_store, $stored_rows );
+		$facade       = $this->make_facade( $package, self::release_provider(), $check_store );
+		$record       = self::sample_ready_record();
 
 		// 1. Source revision changes while check is in flight -> save refused.
 		$first = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertSame( 'ready', $first['code'] );
 		$first_context = $first['check_context'] ?? null;
 		self::assertIsArray( $first_context );
-		$package->bump_source_revision( 4 );
-		$facade->save_switch_readiness_check(
-			'plugin',
-			self::PLUGIN_ID,
-			self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 ),
-			3,
-			$first_context
-		);
+		$package->set_source( PackageSource::BRANCH, 4 );
+		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, $record, 3, $first_context );
 		self::assertNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
 
 		// 2. Credential replacement bumps generation while check is in flight -> save refused, never stamps new generation.
@@ -422,15 +362,9 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertIsArray( $in_flight_context );
 		$branch_store->bump_profile_generation( 'gh', 'profile-a' );
 
-		$facade->save_switch_readiness_check(
-			'plugin',
-			self::PLUGIN_ID,
-			self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 ),
-			4,
-			$in_flight_context
-		);
+		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, $record, 4, $in_flight_context );
 		self::assertNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
-		self::assertSame( array(), $check_store->records, 'Stale in-flight check must not write to the option store.' );
+		self::assertSame( array(), $stored_rows, 'Stale in-flight check must not write to the option store.' );
 
 		// 3. Positive control: matching revision and unchanged generation persists cleanly.
 		$GLOBALS['ran_booster_dashboard_test_transients'] = array();
@@ -438,13 +372,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertSame( 'ready', $fresh['code'] );
 		$fresh_context = $fresh['check_context'] ?? null;
 		self::assertIsArray( $fresh_context );
-		$facade->save_switch_readiness_check(
-			'plugin',
-			self::PLUGIN_ID,
-			self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 ),
-			4,
-			$fresh_context
-		);
+		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, $record, 4, $fresh_context );
 		self::assertNotNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
 	}
 
@@ -453,12 +381,10 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	public function test_enable_clears_stored_switch_check_record(): void {
 		require_once dirname( __DIR__, 2 ) . '/WordPress/ManagedReleaseRuntimeWordPressFunctions.php';
 		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
-		$package     = new SwitchFacadeTestPackage();
-		$check_store = new SwitchFacadeInMemoryCheckStore( new SwitchFacadeInMemoryBranchEvidence() );
-		$facade      = $this->make_facade(
-			$package,
-			new SwitchFacadeReleaseProvider(),
-			$check_store
+		$facade = $this->make_facade(
+			self::make_package(),
+			self::release_provider(),
+			self::in_memory_check_store( self::in_memory_branch_evidence() )
 		);
 		$GLOBALS['ran_booster_dashboard_test_filters']['ran_wp_release_updater_install_exact_release_v1'] = array(
 			static fn (): array => array(
@@ -472,7 +398,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			),
 		);
 
-		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 ) );
+		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, self::sample_ready_record() );
 		self::assertNotNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
 
 		$enabled = $facade->enable(
@@ -498,15 +424,12 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	}
 
 	public function test_local_installed_identity_failure_still_runs_remote_checks_and_preserves_multi_rejections(): void {
-		$package        = new SwitchFacadeTestPackage();
 		$provider_calls = 0;
-		$provider       = new SwitchFacadeReleaseProvider(
+		$provider       = self::release_provider(
 			list_releases: static function () use ( &$provider_calls ): RepositoryReleaseCandidateList {
 				++$provider_calls;
 
-				return new RepositoryReleaseCandidateList(
-					array( new RepositoryReleaseCandidate( 'rel-2', 'v2.0.0', '2.0.0', false, '2026-12-01T12:00:00Z', array( 'example.zip' ) ) )
-				);
+				return self::default_candidate_list();
 			},
 			inspect: static function () use ( &$provider_calls ): never {
 				++$provider_calls;
@@ -519,9 +442,9 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 				);
 			}
 		);
-		$facade         = $this->make_facade( $package, $provider, metadata_eligible: false );
 
-		$result = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
+		$result = $this->make_facade( self::make_package(), $provider, metadata_eligible: false )
+			->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $result['successful'] );
 		self::assertSame( 'checked', $result['code'] );
 		self::assertTrue( $result['checked'] );
@@ -534,7 +457,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	}
 
 	private function make_facade(
-		SwitchFacadeTestPackage $package,
+		Plugin $package,
 		?RepositoryProvider $provider,
 		?SwitchToReleasesCheckStore $check_store = null,
 		?callable $public_lookup_profile = null,
@@ -565,11 +488,12 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$lock      = $this->createStub( WordPressUpdaterLock::class );
 		$providers = null === $provider ? new ProviderRegistry() : new ProviderRegistry( array( $provider ) );
 		$providers->seal();
-		$guard          = new RepositorySourceGuard( new SwitchFacadeSourceGuardDatabase(), $this->createStub( Database::class ) );
-		$release_bridge = $provider instanceof SwitchFacadeReleaseProvider
+		$guard          = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+		$release_bridge = is_object( $provider ) && method_exists( $provider, 'bridge' )
 			? $provider->bridge()
 			: ( new FakeProtocol13ReleaseBridge() )->bridge();
-		$registrar      = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, $guard, attempts: $attempts, release_bridge: $release_bridge );
+		self::assertInstanceOf( ManagedReleaseSourceBridge::class, $release_bridge );
+		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, $guard, attempts: $attempts, release_bridge: $release_bridge );
 
 		return new NativeReleaseTrackingFacade(
 			$plugins,
@@ -585,17 +509,47 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		);
 	}
 
+	private static function make_package( ?ManagedRepository $repository = null, string $version = '1.0.0' ): Plugin {
+		$package = Plugin::from_wp_array(
+			self::PLUGIN_ID,
+			array(
+				'Name'    => 'Example',
+				'Version' => $version,
+			)
+		);
+		$package->set_repository( $repository ?? new ManagedRepository( 'gh', 'owner/example', '42', 'main' ) );
+		$package->set_source( PackageSource::BRANCH, 3 );
+		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
+		$package->set_adoption_token( 'gh:42:11111111-1111-4111-8111-111111111111' );
+
+		return $package;
+	}
+
+	private static function default_candidate_list(): RepositoryReleaseCandidateList {
+		return new RepositoryReleaseCandidateList(
+			array( new RepositoryReleaseCandidate( 'rel-2', 'v2.0.0', '2.0.0', false, '2026-12-01T12:00:00Z', array( 'example.zip' ) ) )
+		);
+	}
+
+	private static function inspection(
+		string $release_id,
+		string $tag,
+		string $package_root = 'example',
+		string $main_file = 'example.php'
+	): RepositoryReleaseInspection {
+		return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), $package_root, $main_file, 'v2:' . str_repeat( 'b', 64 ) );
+	}
+
 	/** @return array<string, mixed> */
-	private static function sample_record( string $channel, string $tag, string $version, int $passed ): array {
+	private static function sample_ready_record(): array {
 		$gates = array();
-		foreach ( SwitchToReleasesCheckStore::GATE_KEYS as $index => $key ) {
-			$ok      = $index < $passed;
+		foreach ( SwitchToReleasesCheckStore::GATE_KEYS as $key ) {
 			$gates[] = array(
 				'key'       => $key,
 				'label'     => ucfirst( str_replace( '_', ' ', $key ) ),
-				'state'     => $ok ? 'is-ok' : 'is-error',
-				'passed'    => $ok,
-				'message'   => $ok ? 'Passed.' : 'Failed.',
+				'state'     => 'is-ok',
+				'passed'    => true,
+				'message'   => 'Passed.',
 				'fix_url'   => null,
 				'fix_label' => null,
 			);
@@ -603,330 +557,269 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 
 		return array(
 			'checked_at'      => 1796212800,
-			'channel'         => $channel,
-			'release_tag'     => $tag,
-			'release_version' => $version,
+			'channel'         => 'stable',
+			'release_tag'     => 'v2.0.0',
+			'release_version' => '2.0.0',
 			'gates'           => $gates,
 		);
 	}
-}
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeTestPackage extends AbstractPackage {
-	public function __construct(
-		?ManagedRepository $repository = null,
-		private string $version = '1.0.0'
-	) {
-		$this->repository = $repository ?? new ManagedRepository( 'gh', 'owner/example', '42', 'main' );
-		$this->set_source( PackageSource::BRANCH, 3 );
-		$this->set_deployment_policy( DeploymentPolicy::MANUAL );
-		$this->set_adoption_token( 'gh:42:11111111-1111-4111-8111-111111111111' );
+	private static function in_memory_branch_evidence(): RepositoryBranchCheckEvidenceStore {
+		return new class() extends RepositoryBranchCheckEvidenceStore {
+			/** @var array<string, mixed> */
+			public array $records = array();
+
+			/** @return array<array-key, mixed> */
+			protected function read_option(): array {
+				return $this->records;
+			}
+
+			protected function write_option( mixed $expected, array $records ): bool {
+				if ( $expected !== $this->records ) {
+					return false;
+				}
+				$this->records = $records;
+
+				return true;
+			}
+		};
 	}
 
-	public function get_identifier(): string {
-		return 'example/example.php';
+	/** @param array<string, mixed> $records */
+	private static function in_memory_check_store( ?RepositoryBranchCheckEvidenceStore $evidence = null, array &$records = array() ): SwitchToReleasesCheckStore {
+		return new class( $evidence, $records ) extends SwitchToReleasesCheckStore {
+			/** @var array<string, mixed> */
+			private array $records;
+
+			/** @param array<string, mixed> $records */
+			public function __construct( ?RepositoryBranchCheckEvidenceStore $evidence, array &$records ) {
+				parent::__construct( $evidence );
+				$this->records = &$records;
+			}
+
+			/** @return array<array-key, mixed> */
+			protected function read_option(): array {
+				return $this->records;
+			}
+
+			protected function write_option( mixed $expected, array $records ): bool {
+				if ( $expected !== $this->records ) {
+					return false;
+				}
+				$this->records = $records;
+
+				return true;
+			}
+		};
 	}
 
-	public function get_version(): string {
-		return $this->version;
-	}
+	private static function unresolved_attempt_db(): wpdb {
+		return new class() extends wpdb {
+			public string $prefix     = 'wp_';
+			public string $last_error = '';
 
-	public function bump_source_revision( int $revision ): void {
-		$this->set_source( PackageSource::BRANCH, $revision );
-	}
+			/** @param mixed ...$args */
+			public function prepare( $query, ...$args ): mixed {
+				unset( $args );
 
-	protected function runtime_slug(): string {
-		return 'example';
-	}
-}
+				return $query;
+			}
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeSourceGuardDatabase {
-	public string $last_error = '';
+			/**
+			 * @param mixed $query
+			 * @param mixed $output
+			 * @return list<object>
+			 */
+			public function get_results( $query = null, $output = 'OBJECT' ): array {
+				unset( $query, $output );
+				$request = new DeploymentRequest(
+					'owner/example',
+					null,
+					false,
+					'main',
+					'example',
+					null,
+					DeploymentPolicy::MANUAL,
+					1,
+					1048576,
+					'example/example.php',
+					'gh:42:11111111-1111-4111-8111-111111111111'
+				);
 
-	public function prepare( string $query, mixed ...$args ): string {
-		unset( $args );
-
-		return $query;
-	}
-
-	/** @return list<object> */
-	public function get_results( string $query ): array {
-		unset( $query );
-
-		return array();
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeUnresolvedAttemptDatabase extends \wpdb {
-	public string $prefix     = 'wp_';
-	public string $last_error = '';
-
-	/** @param mixed ...$args */
-	public function prepare( $query, ...$args ): mixed {
-		unset( $args );
-
-		return $query;
+				return array(
+					(object) array(
+						'id'                      => 1,
+						'correlation_id'          => str_repeat( 'a', 32 ),
+						'source'                  => 'manual',
+						'operation'               => 'update',
+						'package_type'            => 'plugin',
+						'package_slug'            => 'example',
+						'package_source'          => 'branch',
+						'package_source_revision' => 3,
+						'provider'                => 'gh',
+						'provider_repository_id'  => '42',
+						'requested_ref'           => 'main',
+						'resolved_ref'            => null,
+						'delivery_id'             => null,
+						'delivery_digest'         => null,
+						'state'                   => 'running',
+						'mutation_started_at'     => null,
+						'outcome_code'            => null,
+						'request_json'            => $request->to_json(),
+						'created_at'              => '2026-12-07 09:00:00',
+						'finished_at'             => null,
+						'resolved_at'             => null,
+						'resolved_by'             => null,
+					),
+				);
+			}
+		};
 	}
 
 	/**
-	 * @param mixed $query
-	 * @param mixed $output
-	 * @return list<object>
+	 * @param (callable(): RepositoryReleaseCandidateList)|null                   $list_releases
+	 * @param (callable(string, string): RepositoryReleaseInspection)|null        $inspect
 	 */
-	public function get_results( $query = null, $output = 'OBJECT' ): array {
-		unset( $query, $output );
-		$request = new DeploymentRequest(
-			'owner/example',
-			null,
-			false,
-			'main',
-			'example',
-			null,
-			DeploymentPolicy::MANUAL,
-			1,
-			1048576,
-			'example/example.php',
-			'gh:42:11111111-1111-4111-8111-111111111111'
-		);
-
-		return array(
-			(object) array(
-				'id'                      => 1,
-				'correlation_id'          => str_repeat( 'a', 32 ),
-				'source'                  => 'manual',
-				'operation'               => 'update',
-				'package_type'            => 'plugin',
-				'package_slug'            => 'example',
-				'package_source'          => 'branch',
-				'package_source_revision' => 3,
-				'provider'                => 'gh',
-				'provider_repository_id'  => '42',
-				'requested_ref'           => 'main',
-				'resolved_ref'            => null,
-				'delivery_id'             => null,
-				'delivery_digest'         => null,
-				'state'                   => 'running',
-				'mutation_started_at'     => null,
-				'outcome_code'            => null,
-				'request_json'            => $request->to_json(),
-				'created_at'              => '2026-12-07 09:00:00',
-				'finished_at'             => null,
-				'resolved_at'             => null,
-				'resolved_by'             => null,
-			),
-		);
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeInMemoryBranchEvidence extends RepositoryBranchCheckEvidenceStore {
-	/** @var array<string, mixed> */
-	public array $records = array();
-
-	/** @return array<array-key, mixed> */
-	protected function read_option(): array {
-		return $this->records;
-	}
-
-	protected function write_option( mixed $expected, array $records ): bool {
-		if ( $expected !== $this->records ) {
-			return false;
-		}
-		$this->records = $records;
-
-		return true;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeInMemoryCheckStore extends SwitchToReleasesCheckStore {
-	/** @var array<string, mixed> */
-	public array $records = array();
-
-	/** @return array<array-key, mixed> */
-	protected function read_option(): array {
-		return $this->records;
-	}
-
-	protected function write_option( mixed $expected, array $records ): bool {
-		if ( $expected !== $this->records ) {
-			return false;
-		}
-		$this->records = $records;
-
-		return true;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeNonReleaseProvider implements RepositoryProvider {
-	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Non-release fixture', 'https://github.com/', 'Owner' );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Local test doubles keep the facade suite self-contained.
-final class SwitchFacadeReleaseProvider implements RepositoryProvider, RepositoryReleaseSupport {
-	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-	private \Closure $list_releases;
-	private \Closure $inspect;
-	/** @var array<string, bool> */
-	private array $registered_targets = array();
-
-	public function __construct(
+	private static function release_provider(
 		?callable $list_releases = null,
 		?callable $inspect = null,
-		private ?string $release_url = null
-	) {
-		$this->list_releases = null === $list_releases
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Fixture callback retains provider method signature.
-			? static fn ( string $type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
-				array( new RepositoryReleaseCandidate( 'rel-2', 'v2.0.0', '2.0.0', false, '2026-12-01T12:00:00Z', array( 'example.zip' ) ) )
-			)
-			: \Closure::fromCallable( $list_releases );
-		$this->inspect = null === $inspect
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Fixture callback retains provider method signature.
-			? static fn ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection => new RepositoryReleaseInspection(
-				$release_id,
-				$tag,
-				'2.0.0',
-				str_repeat( 'a', 40 ),
-				'example',
-				'example.php',
-				'v2:' . str_repeat( 'b', 64 )
-			)
-			: \Closure::fromCallable( $inspect );
-	}
+		?string $release_url = null
+	): RepositoryProvider {
+		$list_closure    = null === $list_releases
+			? static fn (): RepositoryReleaseCandidateList => self::default_candidate_list()
+			: Closure::fromCallable( $list_releases );
+		$inspect_closure = null === $inspect
+			? static fn ( string $release_id, string $tag ): RepositoryReleaseInspection => self::inspection( $release_id, $tag )
+			: Closure::fromCallable( $inspect );
 
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-	}
+		return new class( $list_closure, $inspect_closure, $release_url ) implements RepositoryProvider, RepositoryReleaseSupport {
+			use SuppliesProviderDiagnostics;
 
-	public function expected_update_uri( RepositoryReference $repository ): string {
-		return 'https://github.com/' . $repository->locator;
-	}
+			/** @var array<string, bool> */
+			private array $registered_targets = array();
 
-	public function release_details_url( RepositoryReference $repository, string $tag ): string {
-		if ( null !== $this->release_url ) {
-			return $this->release_url;
-		}
+			public function __construct(
+				private Closure $list_releases,
+				private Closure $inspect,
+				private ?string $release_url
+			) {}
 
-		return '' === $tag ? '' : 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $tag );
-	}
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+			}
 
-	public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
-		unset( $conditional, $asset_binding );
-		$listed     = ( $this->list_releases )( 'plugin', $repository, 'stable' );
-		$candidates = array();
-		foreach ( $listed->candidates as $candidate ) {
-			$candidates[] = array(
-				'release_identity'      => $candidate->provider_release_id,
-				'tag'                   => $candidate->tag,
-				'version'               => $candidate->version,
-				'draft'                 => false,
-				'prerelease'            => $candidate->prerelease,
-				'publication_immutable' => $candidate->publication_immutable ?? false,
-				'provenance_verified'   => $candidate->provenance_verified ?? false,
-				'published_at'          => $candidate->published_at,
-				'details_url'           => 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $candidate->tag ),
-				'expected_asset_names'  => $candidate->expected_asset_names,
-				'artifact_identity'     => $candidate->artifact_identity,
-				'artifact_sha256'       => $candidate->artifact_sha256,
-			);
-		}
-		$envelope = array(
-			'candidates' => $candidates,
-		);
-		if ( true === $listed->search_exhausted ) {
-			$envelope['search_exhausted'] = true;
-		}
-		if ( null !== $listed->diagnostics ) {
-			$envelope['diagnostics'] = $listed->diagnostics;
-		}
+			public function expected_update_uri( RepositoryReference $repository ): string {
+				return 'https://github.com/' . $repository->locator;
+			}
 
-		return $envelope;
-	}
+			public function release_details_url( RepositoryReference $repository, string $tag ): string {
+				if ( null !== $this->release_url ) {
+					return $this->release_url;
+				}
 
-	public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
-		$tag = $expected_tag ?? 'v2.0.0';
+				return '' === $tag ? '' : 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $tag );
+			}
 
-		return array(
-			'repository_identity' => (string) ( $repository->provider_repository_id ?? '123456789' ),
-			'release_identity'    => $provider_release_id,
-			'tag'                 => $tag,
-			'draft'               => false,
-			'prerelease'          => str_contains( $tag, '-' ),
-			'details_url'         => $this->release_details_url( $repository, $tag ),
-			'commit_identity'     => str_repeat( 'a', 40 ),
-			'artifact_filename'   => 'example.zip',
-			'artifact_identity'   => '101',
-			'artifact_size'       => 1024,
-			'artifact_sha256'     => str_repeat( 'b', 64 ),
-			'assurance_facts'     => array(
-				'provenance_verified'   => true,
-				'publication_immutable' => true,
-			),
-			'download'            => array(
-				'url'             => 'https://github.com/' . $repository->locator . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',
-				'allowed_origins' => array( 'https://github.com' ),
-			),
-		);
-	}
-
-	public function bridge(): ManagedReleaseSourceBridge {
-		$provider = $this;
-		$runtime  = new FakeProtocol13ReleaseBridge(
-			inspect_override: static function (
-				string $provider_code,
-				string $target_type,
-				string $locator,
-				string $release_id,
-				string $tag,
-				string $channel,
-				array $context
-			) use ( $provider ): array {
-				unset( $provider_code );
-				try {
-					$reference  = new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
-					$inspection = ( $provider->inspect )( $target_type, $reference, $release_id, $tag, $channel );
-
-					return array(
-						'ok'             => true,
-						'code'           => 'release_inspected',
-						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
-						'retry_after'    => null,
-						'cleanup_status' => 'complete',
-						'rejections'     => null,
-						'fault'          => null,
-					);
-				} catch ( ProviderRequestFailed $failure ) {
-					throw $failure;
-				} catch ( \Throwable $failure ) {
-					return FakeProtocol13ReleaseBridge::failure_envelope(
-						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						'complete'
+			public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
+				unset( $conditional, $asset_binding );
+				$listed     = ( $this->list_releases )();
+				$candidates = array();
+				foreach ( $listed->candidates as $candidate ) {
+					$candidates[] = array(
+						'release_identity'      => $candidate->provider_release_id,
+						'tag'                   => $candidate->tag,
+						'version'               => $candidate->version,
+						'draft'                 => false,
+						'prerelease'            => $candidate->prerelease,
+						'publication_immutable' => $candidate->publication_immutable ?? false,
+						'provenance_verified'   => $candidate->provenance_verified ?? false,
+						'published_at'          => $candidate->published_at,
+						'details_url'           => 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $candidate->tag ),
+						'expected_asset_names'  => $candidate->expected_asset_names,
+						'artifact_identity'     => $candidate->artifact_identity,
+						'artifact_sha256'       => $candidate->artifact_sha256,
 					);
 				}
-			},
-			acquire_override: static fn (): array => FakeProtocol13ReleaseBridge::failure_envelope(
-				ManagedReleaseSourceBridge::translate_exception_to_envelope( RepositoryReleaseRejected::for_reason( 'release_invalid' ), true ),
-				'complete'
-			),
-			target_factory: static function ( string $target_type, array $options ) use ( $provider ): RuntimeUpdaterFacade {
-				$metadata_file = is_string( $options['metadata_file'] ?? null ) ? $options['metadata_file'] : '';
-				$installed_id  = 'theme' === $target_type ? basename( dirname( $metadata_file ) ) : basename( dirname( $metadata_file ) ) . '/' . basename( $metadata_file );
-				$provider->registered_targets[ $target_type . ':' . $installed_id ] = true;
 
-				return new RuntimeUpdaterFacade( $options );
-			},
-			has_registered_target: static fn ( string $target_type, string $installed_id ): bool => true === ( $provider->registered_targets[ $target_type . ':' . $installed_id ] ?? false )
-		);
+				return array( 'candidates' => $candidates );
+			}
 
-		return $runtime->bridge();
+			public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
+				$tag = $expected_tag ?? 'v2.0.0';
+
+				return array(
+					'repository_identity' => (string) ( $repository->provider_repository_id ?? '123456789' ),
+					'release_identity'    => $provider_release_id,
+					'tag'                 => $tag,
+					'draft'               => false,
+					'prerelease'          => str_contains( $tag, '-' ),
+					'details_url'         => $this->release_details_url( $repository, $tag ),
+					'commit_identity'     => str_repeat( 'a', 40 ),
+					'artifact_filename'   => 'example.zip',
+					'artifact_identity'   => '101',
+					'artifact_size'       => 1024,
+					'artifact_sha256'     => str_repeat( 'b', 64 ),
+					'assurance_facts'     => array(
+						'provenance_verified'   => true,
+						'publication_immutable' => true,
+					),
+					'download'            => array(
+						'url'             => 'https://github.com/' . $repository->locator . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',
+						'allowed_origins' => array( 'https://github.com' ),
+					),
+				);
+			}
+
+			public function bridge(): ManagedReleaseSourceBridge {
+				$provider = $this;
+				$runtime  = new FakeProtocol13ReleaseBridge(
+					inspect_override: static function (
+						string $provider_code,
+						string $target_type,
+						string $locator,
+						string $release_id,
+						string $tag,
+						string $channel,
+						array $context
+					) use ( $provider ): array {
+						unset( $provider_code, $target_type, $locator, $channel );
+						try {
+							$inspection = ( $provider->inspect )( $release_id, $tag );
+
+							return array(
+								'ok'             => true,
+								'code'           => 'release_inspected',
+								'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
+								'retry_after'    => null,
+								'cleanup_status' => 'complete',
+								'rejections'     => null,
+								'fault'          => null,
+							);
+						} catch ( ProviderRequestFailed $failure ) {
+							throw $failure;
+						} catch ( Throwable $failure ) {
+							return FakeProtocol13ReleaseBridge::failure_envelope(
+								ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+								'complete'
+							);
+						}
+					},
+					acquire_override: static fn (): array => FakeProtocol13ReleaseBridge::failure_envelope(
+						ManagedReleaseSourceBridge::translate_exception_to_envelope( RepositoryReleaseRejected::for_reason( 'release_invalid' ), true ),
+						'complete'
+					),
+					target_factory: static function ( string $target_type, array $options ) use ( $provider ): RuntimeUpdaterFacade {
+						$metadata_file = is_string( $options['metadata_file'] ?? null ) ? $options['metadata_file'] : '';
+						$installed_id  = 'theme' === $target_type ? basename( dirname( $metadata_file ) ) : basename( dirname( $metadata_file ) ) . '/' . basename( $metadata_file );
+						$provider->registered_targets[ $target_type . ':' . $installed_id ] = true;
+
+						return new RuntimeUpdaterFacade( $options );
+					},
+					has_registered_target: static fn ( string $target_type, string $installed_id ): bool => true === ( $provider->registered_targets[ $target_type . ':' . $installed_id ] ?? false )
+				);
+
+				return $runtime->bridge();
+			}
+		};
 	}
 }

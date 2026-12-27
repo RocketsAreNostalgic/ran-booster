@@ -33,20 +33,22 @@ proposals may link here, but this register must remain self-contained.
   and an exact projected delta.
 - Evaluate concept-count discipline on **net** concrete types, seams, and
   whole-product (`Core + Updaters`) production NCLOC (`PU-021`).
-  Unconditionally—for all `@internal` helpers and collaborators, whether
-  claiming subtraction or convergence—ban by-reference mutable state-bag
-  parameters (e.g. `&$status`, `&$descriptor`), mutating callbacks or mode
-  flags steering divergent policies, `> 2` host-state closures (closures that
-  read or mutate caller state), and capturing `> 2` host-state values across
-  closures. A small `@internal` helper or collaborator counts as net
-  subtraction only when it also reduces net production LoC and concepts,
-  callers call the single owner directly, call-stack depth does not grow, and
-  no 1-to-1 forwarding or test-preservation wrapper remains. This full
-  `@internal` / collaborator discipline must be mirrored into the satellite
-  updater `AGENTS.md` files (`ran-updater-support`, `ran-wp-branch-updater`,
-  `ran-wp-release-updater`). Adding a helper or primitive to
-  `ran-updater-support` requires `>= 2` live runtime consumers across the core
-  + updater stack. A net-subtraction cross-repo extraction `+X` is admissible
+  Unconditionally—for all new or newly extracted `@internal` helpers and
+  collaborators, whether claiming subtraction or convergence—ban by-reference
+  mutable state-bag parameters (e.g. `&$status`, `&$descriptor`), mutating
+  callbacks or mode flags steering divergent policies, `> 2` host-state
+  closures (closures that read or mutate caller state; ordinary injected
+  dependencies such as clocks, capability checks, or WordPress readers do not
+  count), and capturing `> 2` host-state values across closures; existing
+  `@internal` classes do not require unrelated refactors until reworked. A
+  small `@internal` helper or collaborator counts as net subtraction only when
+  it also reduces net production LoC and concepts, callers call the single
+  owner directly, call-stack depth does not grow, and no 1-to-1 forwarding or
+  test-preservation wrapper remains. This full `@internal` / collaborator
+  discipline must be mirrored into the satellite updater `AGENTS.md` files
+  (`ran-updater-support`, `ran-wp-branch-updater`, `ran-wp-release-updater`).
+  Adding a helper or primitive to `ran-updater-support` requires `>= 2` live
+  runtime consumers across the core and updater stack. A net-subtraction cross-repo extraction `+X` is admissible
   only when paired with a named Core deletion `-Y` verified on both
   de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into
   `ran-wp-release-updater/src/Dependency/`) whole-product NCLOC, with the

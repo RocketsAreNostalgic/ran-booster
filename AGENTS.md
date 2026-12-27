@@ -93,18 +93,21 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   security, bug-fix, perf, or user-visible reason); never shift complexity sideways via
   pass-through trampolines or closure-bag splits just to shrink a single file.
   Judge concept count by **net** concrete-type and seam delta, not a blanket ban on internal
-  helpers. Unconditionally—for **all** `@internal` helpers and collaborators, whether claiming
-  subtraction or convergence—never take by-reference mutable state-bag parameters (e.g. `&$status`,
-  `&$descriptor`), never pass mutating callbacks or mode flags to steer divergent callers, and
-  never pass `> 2` host-state closures (closures that read or mutate caller state) or capture `> 2`
-  host-state values across closures. A cohesive `@internal` helper or collaborator counts as net
-  subtraction, not bloat, **only** when it also delivers a net production-LoC and concept reduction
-  without increasing call-stack depth or retaining 1-to-1 forwarding wrappers (including
-  test-preservation shells), with callers invoking the single owner directly. This full `@internal`
-  / collaborator discipline must be mirrored into the satellite updater `AGENTS.md` files
-  (`ran-updater-support`, `ran-wp-branch-updater`, `ran-wp-release-updater`).
+  helpers. Unconditionally—for **all** new or newly extracted `@internal` helpers and
+  collaborators, whether claiming subtraction or convergence—never take by-reference mutable
+  state-bag parameters (e.g. `&$status`, `&$descriptor`), never pass mutating callbacks or mode
+  flags to steer divergent callers, and never pass `> 2` host-state closures (closures that read
+  or mutate caller state; ordinary injected dependencies such as clocks, capability checks, or
+  WordPress readers do not count) or capture `> 2` host-state values across closures; existing
+  `@internal` classes do not require unrelated refactors until reworked. A cohesive `@internal`
+  helper or collaborator counts as net subtraction, not bloat, **only** when it also delivers a
+  net production-LoC and concept reduction without increasing call-stack depth or retaining 1-to-1
+  forwarding wrappers (including test-preservation shells), with callers invoking the single owner
+  directly. This full `@internal` / collaborator discipline must be mirrored into the satellite
+  updater `AGENTS.md` files (`ran-updater-support`, `ran-wp-branch-updater`,
+  `ran-wp-release-updater`).
   New helpers or primitives in `ran-updater-support` require `>= 2` live runtime consumers across
-  the core + updater stack. Net-subtraction cross-repo extractions may add `+X` in a shared library
+  the core and updater stack. Net-subtraction cross-repo extractions may add `+X` in a shared library
   only when paired with a named Core deletion `-Y` verified at whole-product (`Core + Updaters`)
   NCLOC for **both** de-duplicated (`Y > X`) and shipped (`Y > 2X` when mirrored into
   `ran-wp-release-updater/src/Dependency/`) totals (`PU-021`); paired `-Y` Core deletions promised

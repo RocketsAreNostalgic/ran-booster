@@ -11,6 +11,7 @@ namespace RAN\Tests\WordPress;
 
 use Closure;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;
@@ -44,7 +45,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			false
 		);
 		self::assertSame( 'credential_unavailable', $credential_missing['code'] );
-		self::assertSame( 'credential_missing', $credential_missing['fault']['reason'] ?? null );
+		self::assertSame( 'credential_resolver_failed', $credential_missing['fault']['reason'] ?? null );
 
 		$plan_unavailable = ManagedReleaseSourceBridge::translate_exception_to_envelope(
 			new ProviderRequestFailed( new ProviderFailure( 'plan_feature_unavailable', 402 ) ),
@@ -119,6 +120,81 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			true
 		);
 		self::assertSame( 'operation_failed', $cleanup_failed['code'] );
+	}
+
+	/**
+	 * @return array<string, array{0: string, 1: ?int, 2: string, 3: string}>
+	 */
+	public static function provider_failure_fault_reason_cases(): array {
+		return array(
+			'credential_missing'                => array( 'credential_missing', null, 'credential_unavailable', 'credential_resolver_failed' ),
+			'credential_store_unavailable'      => array( 'credential_store_unavailable', null, 'credential_unavailable', 'credential_resolver_failed' ),
+			'credential_format_invalid'         => array( 'credential_format_invalid', null, 'credential_unavailable', 'credential_format_invalid' ),
+			'credential_rejected'               => array( 'credential_rejected', 401, 'repository_access_unavailable', 'http_401' ),
+			'credential_expired'                => array( 'credential_expired', 401, 'repository_access_unavailable', 'http_401' ),
+			'permission_denied'                 => array( 'permission_denied', 403, 'repository_access_unavailable', 'http_403' ),
+			'repository_not_found_or_no_access' => array( 'repository_not_found_or_no_access', 404, 'repository_access_unavailable', 'http_404' ),
+			'repository_not_found'              => array( 'repository_not_found', 404, 'repository_access_unavailable', 'http_404' ),
+			'owner_not_found'                   => array( 'owner_not_found', 404, 'repository_access_unavailable', 'http_404' ),
+			'ref_not_found'                     => array( 'ref_not_found', 404, 'release_unavailable', 'http_404' ),
+			'blocked_by_site'                   => array( 'blocked_by_site', null, 'operation_failed', 'transport_other' ),
+			'http_4xx_other_422'                => array( 'http_4xx_other', 422, 'operation_failed', 'http_422' ),
+			'http_4xx_other_400'                => array( 'http_4xx_other', 400, 'operation_failed', 'operation_failed' ),
+			'repository_no_default_branch_422'  => array( 'repository_no_default_branch', 422, 'operation_failed', 'http_422' ),
+			'repository_no_default_branch_null' => array( 'repository_no_default_branch', null, 'operation_failed', 'operation_failed' ),
+			'operation_superseded'              => array( 'operation_superseded', null, 'operation_failed', 'operation_failed' ),
+			'site_filesystem_unsupported'       => array( 'site_filesystem_unsupported', null, 'operation_failed', 'operation_failed' ),
+			'site_zip_unavailable'              => array( 'site_zip_unavailable', null, 'operation_failed', 'operation_failed' ),
+			'http_timeout'                      => array( 'http_timeout', null, 'operation_failed', 'http_timeout' ),
+			'dns_failed'                        => array( 'dns_failed', null, 'operation_failed', 'dns_failed' ),
+			'tls_failed'                        => array( 'tls_failed', null, 'operation_failed', 'tls_failed' ),
+			'transport_other'                   => array( 'transport_other', null, 'operation_failed', 'transport_other' ),
+			'redirect_blocked'                  => array( 'redirect_blocked', null, 'operation_failed', 'redirect_blocked' ),
+			'http_5xx'                          => array( 'http_5xx', 502, 'operation_failed', 'http_5xx' ),
+			'rate_limited'                      => array( 'rate_limited', 429, 'rate_limited', 'rate_limited' ),
+			'rate_limited_secondary'            => array( 'rate_limited_secondary', 403, 'rate_limited', 'rate_limited_secondary' ),
+			'plan_feature_unavailable'          => array( 'plan_feature_unavailable', 402, 'plan_feature_unavailable', 'plan_feature_unavailable' ),
+			'repository_identity_changed'       => array( 'repository_identity_changed', null, 'repository_identity_changed', 'repository_identity_changed' ),
+			'response_invalid'                  => array( 'response_invalid', null, 'operation_failed', 'response_invalid' ),
+			'response_too_large'                => array( 'response_too_large', 413, 'operation_failed', 'response_too_large' ),
+		);
+	}
+
+	#[DataProvider( 'provider_failure_fault_reason_cases' )]
+	public function test_translate_exception_to_envelope_maps_provider_failures_to_closed_updater_fault_reasons(
+		string $provider_reason,
+		?int $http_status,
+		string $expected_code,
+		string $expected_fault_reason
+	): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
+
+		$envelope = ManagedReleaseSourceBridge::translate_exception_to_envelope(
+			new ProviderRequestFailed( new ProviderFailure( $provider_reason, $http_status ) ),
+			false
+		);
+		self::assertFalse( $envelope['ok'] );
+		self::assertSame( $expected_code, $envelope['code'] );
+		self::assertSame( $expected_fault_reason, $envelope['fault']['reason'] ?? null );
+		self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::valid_fault_reason( $expected_fault_reason ) );
+
+		$normalized = \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::normalize_fault( $envelope['fault'] ?? null, $envelope['code'] );
+		self::assertSame( $expected_fault_reason, $normalized['reason'] ?? null );
+		self::assertSame( $http_status, $normalized['http_status'] ?? null );
+	}
+
+	public function test_every_request_provider_failure_reason_maps_into_release_failure_fault_reasons(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
+
+		foreach ( ProviderFailure::REQUEST_REASONS as $reason ) {
+			$envelope = ManagedReleaseSourceBridge::translate_exception_to_envelope(
+				new ProviderRequestFailed( new ProviderFailure( $reason ) ),
+				false
+			);
+			$mapped   = $envelope['fault']['reason'] ?? null;
+			self::assertIsString( $mapped, $reason );
+			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::valid_fault_reason( $mapped ), $reason . ' -> ' . $mapped );
+		}
 	}
 
 	public function test_bridge_round_trips_release_changed_on_resolve_and_ref_not_found_on_list(): void {

@@ -26,12 +26,13 @@ use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\{CredentialUsageReader, Database, PluginNotFound, PluginRepository, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, InertWebhookPolicy, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{AssertsExceptions, BuildsStubDashboard};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, BuildsStubDashboard};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RuntimeException;
 
 final class PackageAdminControllerBranchToolsTest extends TestCase {
 	use AssertsExceptions;
+	use AssertsMarkupStrings;
 	use BuildsStubDashboard;
 
 	private const DEFAULT_COMMIT      = 'abcdef1234567890abcdef1234567890abcdef12';
@@ -44,34 +45,28 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		$_POST                                     = array();
-		$_GET                                      = array();
+		$this->reset_state();
 		$GLOBALS['ran_booster_test_capabilities']  = array();
 		$GLOBALS['ran_booster_test_status_header'] = null;
-		unset(
-			$GLOBALS['ran_booster_general_preference_raw'],
-			$GLOBALS['ran_booster_general_preference_cached_option'],
-			$GLOBALS['ran_booster_test_site_transients']
-		);
-		$this->reset_source_gate();
-		PackageAdminController::record_branch_field_result( 'create:plugin', null );
-		PackageAdminController::record_branch_field_result( 'edit:plugin', null );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
-		PackageAdminController::record_branch_field_result( 'create:plugin', null );
-		PackageAdminController::record_branch_field_result( 'edit:plugin', null );
+		$this->reset_state();
+		unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_status_header'] );
+	}
+
+	private function reset_state(): void {
 		$_POST = array();
 		$_GET  = array();
 		unset(
-			$GLOBALS['ran_booster_test_capabilities'],
-			$GLOBALS['ran_booster_test_status_header'],
 			$GLOBALS['ran_booster_general_preference_raw'],
 			$GLOBALS['ran_booster_general_preference_cached_option'],
 			$GLOBALS['ran_booster_test_site_transients']
 		);
 		$this->reset_source_gate();
+		PackageAdminController::record_branch_field_result( 'create:plugin', null );
+		PackageAdminController::record_branch_field_result( 'edit:plugin', null );
 	}
 
 	/** Reset PackageSourceGate's private static unreadable-log cache (no public reset seam exists). */
@@ -82,6 +77,27 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	/** @param array<string, bool> $capabilities */
 	private function grant_capabilities( array $capabilities ): void {
 		$GLOBALS['ran_booster_test_capabilities'] = $capabilities;
+	}
+
+	private function grant_edit_caps( ?bool $activate = null ): void {
+		$caps = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+		);
+		if ( null !== $activate ) {
+			$caps['activate_plugins'] = $activate;
+		}
+		$this->grant_capabilities( $caps );
+	}
+
+	private function grant_install_caps( bool $activate = true ): void {
+		$this->grant_capabilities(
+			array(
+				'manage_options'   => true,
+				'install_plugins'  => true,
+				'activate_plugins' => $activate,
+			)
+		);
 	}
 
 	private function stored_plugin(
@@ -132,11 +148,12 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		?\Closure $on_archive = null,
 		?\Closure $on_path = null,
 		int $archive_api_version = 2,
-		?\Closure $on_resolve = null
-	): RepositoryProvider&RepositoryBranchLister&RepositoryPathInspector&WebhookNormalizer {
+		?\Closure $on_resolve = null,
+		bool $public_browse = false
+	): RepositoryProvider&RepositoryBranchLister&RepositoryPathInspector&RepositoryBrowser&WebhookNormalizer {
 		$descriptor ??= new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-101', false, 'main', null );
 
-		return new class( $descriptor, $on_list, $on_archive, $on_path, $archive_api_version, $on_resolve ) implements RepositoryProvider, RepositoryBranchLister, RepositoryPathInspector, WebhookNormalizer {
+		return new class( $descriptor, $on_list, $on_archive, $on_path, $archive_api_version, $on_resolve, $public_browse ) implements RepositoryProvider, RepositoryBranchLister, RepositoryPathInspector, RepositoryBrowser, WebhookNormalizer {
 			use SuppliesProviderDiagnostics;
 
 			/**
@@ -151,12 +168,22 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				private ?\Closure $on_archive,
 				private ?\Closure $on_path,
 				private int $archive_api_version,
-				private ?\Closure $on_resolve
+				private ?\Closure $on_resolve,
+				private bool $public_browse
 			) {
 			}
 
 			public function get_metadata(): ProviderMetadata {
 				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: $this->archive_api_version );
+			}
+
+			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
+				return new PublicRepositoryBrowseMetadata( $this->public_browse );
+			}
+
+			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+				unset( $request );
+				return new RepositoryBrowseResult( array() );
 			}
 
 			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
@@ -276,6 +303,34 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, mixed>
+	 */
+	private static function edit_manage_request( array $overrides = array() ): array {
+		return array_merge(
+			array(
+				'file'              => 'example/example.php',
+				'provider'          => 'gh',
+				'repository'        => 'owner/repo',
+				'branch'            => 'develop',
+				'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
+			),
+			$overrides
+		);
+	}
+
+	/** @return array<string, string> */
+	private static function confirm_switch_fields( string $branch, string $commit, string $subdirectory, string $nonce ): array {
+		return array(
+			'confirm_branch_switch'         => '1',
+			'confirmed_branch'              => $branch,
+			'confirmed_commit'              => $commit,
+			'confirmed_subdirectory'        => $subdirectory,
+			'confirmed_branch_switch_nonce' => $nonce,
+		);
+	}
+
 	public function test_list_branches_requires_capability_credential_authority_and_provider_support(): void {
 		$controller = $this->controller_for( $this->make_basic_provider() );
 
@@ -289,13 +344,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assert_operation_refused( $controller->dispatch_branch_operation( 'list', self::CREATE_LIST_REQUEST ), 403, 'forbidden' );
 
 		// Choosing a saved credential without activate_plugins (CredentialAuthority) fails closed with 403.
-		$this->grant_capabilities(
-			array(
-				'manage_options'   => true,
-				'install_plugins'  => true,
-				'activate_plugins' => false,
-			)
-		);
+		$this->grant_install_caps( activate: false );
 		self::assert_operation_refused(
 			$controller->dispatch_branch_operation( 'list', self::CREATE_LIST_REQUEST + array( 'credential_id' => 'cred-1' ) ),
 			403,
@@ -318,13 +367,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 	#[DataProvider( 'list_partial_reason_cases' )]
 	public function test_list_branches_handles_partial_reasons( string $reason, string $expected_fragment ): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options'   => true,
-				'install_plugins'  => true,
-				'activate_plugins' => true,
-			)
-		);
+		$this->grant_install_caps();
 		$result = $this->controller_for(
 			$this->make_lister_provider(
 				on_list: static fn (): RepositoryBranchListResult => new RepositoryBranchListResult( array( 'main' ), 'main', $reason )
@@ -350,13 +393,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 	#[DataProvider( 'list_provider_error_cases' )]
 	public function test_list_branches_handles_provider_error_states( \Throwable $exception, int $expected_status, string $expected_reason ): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options'   => true,
-				'install_plugins'  => true,
-				'activate_plugins' => true,
-			)
-		);
+		$this->grant_install_caps();
 		$result = $this->controller_for(
 			$this->make_lister_provider(
 				on_list: static function () use ( $exception ): RepositoryBranchListResult {
@@ -369,12 +406,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	}
 
 	public function test_switch_preflight_checks_blockers_subdirectory_and_automatic_to_manual_reset(): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$stored     = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::AUTOMATIC, subdirectory: 'packages/plugin', revision: 7 );
 		$controller = $this->controller_for( $this->make_lister_provider(), $stored );
 
@@ -423,12 +455,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	}
 
 	public function test_list_package_branches_binds_stored_repository_identity_and_revision(): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$controller = $this->controller_for(
 			$this->make_lister_provider(),
 			$this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 9 )
@@ -445,8 +472,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	public function test_branch_field_view_renders_list_branches_only_when_provider_supports_it_and_no_js_confirm(): void {
 		$without_capability = $this->render_branch_field_view( 'main', false );
 		self::assertStringContainsString( 'data-ran-booster-branch-lookup', $without_capability );
-		self::assertStringNotContainsString( 'data-ran-booster-branch-list', $without_capability );
-		self::assertStringNotContainsString( 'data-ran-booster-branch-picker-panel', $without_capability );
+		self::assert_omits_all( $without_capability, array( 'data-ran-booster-branch-list', 'data-ran-booster-branch-picker-panel' ) );
 
 		PackageAdminController::record_branch_field_result(
 			'edit:plugin',
@@ -462,11 +488,15 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				),
 			)
 		);
-		$with_capability = $this->render_branch_field_view( 'main', true );
-		self::assertStringContainsString( 'data-ran-booster-branch-list', $with_capability );
-		self::assertStringContainsString( 'data-ran-booster-branch-option="main"', $with_capability );
-		self::assertStringContainsString( 'data-ran-booster-branch-option="develop"', $with_capability );
-		self::assertStringContainsString( 'ran-booster-branch-picker__default', $with_capability );
+		self::assert_contains_all(
+			$this->render_branch_field_view( 'main', true ),
+			array(
+				'data-ran-booster-branch-list',
+				'data-ran-booster-branch-option="main"',
+				'data-ran-booster-branch-option="develop"',
+				'ran-booster-branch-picker__default',
+			)
+		);
 
 		// No-JS Option B switch confirmation renders inline consent checkbox and Switch branch submit button.
 		PackageAdminController::record_branch_field_result(
@@ -484,20 +514,19 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				),
 			)
 		);
-		$confirm_html = $this->render_branch_field_view( 'develop', true );
-		self::assertStringContainsString( 'data-ran-booster-branch-switch-confirm', $confirm_html );
-		self::assertStringContainsString( 'name="ran_booster[confirm_branch_switch]"', $confirm_html );
-		self::assertStringContainsString( 'name="ran_booster[confirm_branch_switch_submit]"', $confirm_html );
-		self::assertStringContainsString( 'Automatic to Manual', $confirm_html );
+		self::assert_contains_all(
+			$this->render_branch_field_view( 'develop', true ),
+			array(
+				'data-ran-booster-branch-switch-confirm',
+				'name="ran_booster[confirm_branch_switch]"',
+				'name="ran_booster[confirm_branch_switch_submit]"',
+				'Automatic to Manual',
+			)
+		);
 	}
 
 	public function test_branch_change_resets_automatic_to_manual_while_subdirectory_only_keeps_automatic(): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$stored        = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::AUTOMATIC, subdirectory: 'packages/a', revision: 5 );
 		$controller    = $this->controller_for( $this->make_lister_provider(), $stored );
 		$dashboard     = new RecordingBranchToolsDashboard();
@@ -510,20 +539,12 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			$controller->manage(
 				$dashboard,
 				'edit-plugin',
-				array(
-					'file'                          => 'example/example.php',
-					'provider'                      => 'gh',
-					'repository'                    => 'owner/repo',
-					'provider_repository_id'        => 'repo-101',
-					'branch'                        => 'develop',
-					'subdirectory'                  => 'packages/a',
-					'deployment_policy'             => DeploymentPolicy::AUTOMATIC->value,
-					'expected_source_revision'      => '5',
-					'confirm_branch_switch'         => '1',
-					'confirmed_branch'              => 'develop',
-					'confirmed_commit'              => self::DEFAULT_COMMIT,
-					'confirmed_subdirectory'        => 'packages/a',
-					'confirmed_branch_switch_nonce' => $confirm_nonce,
+				self::edit_manage_request(
+					array(
+						'provider_repository_id'   => 'repo-101',
+						'subdirectory'             => 'packages/a',
+						'expected_source_revision' => '5',
+					) + self::confirm_switch_fields( 'develop', self::DEFAULT_COMMIT, 'packages/a', $confirm_nonce )
 				),
 				true
 			)
@@ -537,14 +558,12 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			$controller->manage(
 				$dashboard,
 				'edit-plugin',
-				array(
-					'file'                   => 'example/example.php',
-					'provider'               => 'gh',
-					'repository'             => 'owner/repo',
-					'provider_repository_id' => 'repo-101',
-					'branch'                 => 'main',
-					'subdirectory'           => 'packages/b',
-					'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
+				self::edit_manage_request(
+					array(
+						'provider_repository_id' => 'repo-101',
+						'branch'                 => 'main',
+						'subdirectory'           => 'packages/b',
+					)
 				),
 				true
 			)
@@ -556,76 +575,47 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	}
 
 	public function test_no_js_branch_actions_record_list_select_and_confirm_fail_closed(): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$controller = $this->controller_for(
 			$this->make_lister_provider(),
 			$this->stored_plugin( branch: 'main', policy: DeploymentPolicy::AUTOMATIC, revision: 6 )
 		);
 		$dashboard  = $this->dashboard();
+		$run_no_js  = static function ( array $input ) use ( $controller, $dashboard ): array {
+			self::assertFalse( $controller->manage( $dashboard, 'edit-plugin', array( 'file' => 'example/example.php' ) + $input, true ) );
+			$result = PackageAdminController::take_branch_field_result( 'edit:plugin' );
+			self::assertIsArray( $result );
+			self::assertSame( array(), $dashboard->messages );
+			return $result;
+		};
 
 		// No-JS branch_list records bounded list without running package mutation.
-		self::assertFalse(
-			$controller->manage(
-				$dashboard,
-				'edit-plugin',
-				array(
-					'file'                     => 'example/example.php',
-					'expected_source_revision' => '6',
-					'branch_list'              => '1',
-					'branch_filter'            => 'dev',
-				),
-				true
+		$listed = $run_no_js(
+			array(
+				'expected_source_revision' => '6',
+				'branch_list'              => '1',
+				'branch_filter'            => 'dev',
 			)
 		);
-		$listed = PackageAdminController::take_branch_field_result( 'edit:plugin' );
-		self::assertIsArray( $listed );
 		self::assertSame( 'list', $listed['mode'] );
 		self::assertSame( 'dev', $listed['filter'] );
 		self::assertTrue( $listed['success'] );
-		self::assertSame( array(), $dashboard->messages );
 
 		// No-JS select_branch records selected branch without running package mutation.
-		self::assertFalse(
-			$controller->manage(
-				$dashboard,
-				'edit-plugin',
-				array(
-					'file'          => 'example/example.php',
-					'select_branch' => 'develop',
-				),
-				true
-			)
-		);
-		$selected = PackageAdminController::take_branch_field_result( 'edit:plugin' );
-		self::assertIsArray( $selected );
+		$selected = $run_no_js( array( 'select_branch' => 'develop' ) );
 		self::assertSame( 'selected', $selected['mode'] );
 		self::assertSame( 'develop', $selected['selected_branch'] );
-		self::assertSame( array(), $dashboard->messages );
 
 		// No-JS switch_branch runs preflight and shows switch_confirm without running package mutation.
-		self::assertFalse(
-			$controller->manage(
-				$dashboard,
-				'edit-plugin',
-				array(
-					'file'                     => 'example/example.php',
-					'expected_source_revision' => '6',
-					'branch'                   => 'develop',
-					'switch_branch'            => '1',
-				),
-				true
+		$confirm = $run_no_js(
+			array(
+				'expected_source_revision' => '6',
+				'branch'                   => 'develop',
+				'switch_branch'            => '1',
 			)
 		);
-		$confirm = PackageAdminController::take_branch_field_result( 'edit:plugin' );
-		self::assertIsArray( $confirm );
 		self::assertSame( 'switch_confirm', $confirm['mode'] );
 		self::assertTrue( $confirm['data']['resets_to_manual'] );
-		self::assertSame( array(), $dashboard->messages );
 
 		// No-JS inline confirm_branch_switch_submit routes through the central verifier:
 		// without consent checkbox, manage() fails closed with HTTP 400 and ran_booster_branch_switch_not_confirmed.
@@ -634,14 +624,11 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			$controller->manage(
 				$confirm_dashboard,
 				'edit-plugin',
-				array(
-					'file'                         => 'example/example.php',
-					'provider'                     => 'gh',
-					'repository'                   => 'owner/repo',
-					'branch'                       => 'develop',
-					'deployment_policy'            => DeploymentPolicy::AUTOMATIC->value,
-					'expected_source_revision'     => '6',
-					'confirm_branch_switch_submit' => '1',
+				self::edit_manage_request(
+					array(
+						'expected_source_revision'     => '6',
+						'confirm_branch_switch_submit' => '1',
+					)
 				),
 				true
 			)
@@ -657,12 +644,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	}
 
 	public function test_archive_api_v1_provider_is_refused_upfront_in_preflight_and_edit_boundary(): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$controller = $this->controller_for(
 			$this->make_lister_provider( archive_api_version: 1 ),
 			$this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 5 )
@@ -679,13 +661,11 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			$controller->manage(
 				$dashboard,
 				'edit-plugin',
-				array(
-					'file'                     => 'example/example.php',
-					'provider'                 => 'gh',
-					'repository'               => 'owner/repo',
-					'branch'                   => 'develop',
-					'deployment_policy'        => DeploymentPolicy::MANUAL->value,
-					'expected_source_revision' => '5',
+				self::edit_manage_request(
+					array(
+						'deployment_policy'        => DeploymentPolicy::MANUAL->value,
+						'expected_source_revision' => '5',
+					)
 				),
 				true
 			)
@@ -697,12 +677,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	}
 
 	public function test_manage_edit_enforces_signed_commit_bound_confirmation_for_normal_save_and_refuses_moved_head(): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$commit_a       = str_repeat( 'a', 40 );
 		$commit_b       = str_repeat( 'b', 40 );
 		$current_commit = $commit_a;
@@ -719,15 +694,12 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		$dashboard  = new RecordingBranchToolsDashboard();
 
 		// 1. Ordinary Save button POST with changed branch and no consent fails closed and deploys nothing.
-		$base_input = array(
-			'file'                     => 'example/example.php',
-			'provider'                 => 'gh',
-			'repository'               => 'owner/repo',
-			'branch'                   => 'develop',
-			'subdirectory'             => 'packages/plugin',
-			'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
-			'expected_source_revision' => '7',
-			'expected_adoption_token'  => AdoptionIdentity::of( $stored ),
+		$base_input = self::edit_manage_request(
+			array(
+				'subdirectory'             => 'packages/plugin',
+				'expected_source_revision' => '7',
+				'expected_adoption_token'  => AdoptionIdentity::of( $stored ),
+			)
 		);
 		self::assertFalse( $controller->manage( $dashboard, 'edit-plugin', $base_input, true ) );
 		self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
@@ -745,13 +717,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			$controller->manage(
 				$dashboard,
 				'edit-plugin',
-				$base_input + array(
-					'confirm_branch_switch'         => '1',
-					'confirmed_branch'              => 'develop',
-					'confirmed_commit'              => $commit_a,
-					'confirmed_subdirectory'        => 'packages/plugin',
-					'confirmed_branch_switch_nonce' => $nonce_a,
-				),
+				$base_input + self::confirm_switch_fields( 'develop', $commit_a, 'packages/plugin', $nonce_a ),
 				true
 			)
 		);
@@ -768,13 +734,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		$redirect = $controller->manage(
 			$dashboard,
 			'edit-plugin',
-			$base_input + array(
-				'confirm_branch_switch'         => '1',
-				'confirmed_branch'              => 'develop',
-				'confirmed_commit'              => $commit_b,
-				'confirmed_subdirectory'        => 'packages/plugin',
-				'confirmed_branch_switch_nonce' => $nonce_b,
-			),
+			$base_input + self::confirm_switch_fields( 'develop', $commit_b, 'packages/plugin', $nonce_b ),
 			true
 		);
 		self::assertIsString( $redirect );
@@ -791,12 +751,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	}
 
 	public function test_managed_edit_branch_operations_enforce_stored_provider_repository_id(): void {
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$stored               = $this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 7 );
 		$seen_list_repo_id    = null;
 		$seen_archive_repo_id = null;
@@ -868,13 +823,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 
 		// Authorized (manage_options + activate_plugins): receives closed server-generated URL targeting cred-42.
-		$this->grant_capabilities(
-			array(
-				'manage_options'   => true,
-				'activate_plugins' => true,
-				'update_plugins'   => true,
-			)
-		);
+		$this->grant_edit_caps( activate: true );
 		$authorized = $controller->dispatch_branch_operation( 'list', self::edit_branch_request( 7 ) );
 		self::assert_operation_refused( $authorized, $expected_status, $expected_reason );
 		self::assertSame( $expected_message, $authorized['data']['message'] );
@@ -888,13 +837,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 
 		// Unauthorized (missing activate_plugins): omits credential_link and never leaks credential ID.
-		$this->grant_capabilities(
-			array(
-				'manage_options'   => true,
-				'activate_plugins' => false,
-				'update_plugins'   => true,
-			)
-		);
+		$this->grant_edit_caps( activate: false );
 		$unauthorized = $controller->dispatch_branch_operation( 'list', self::edit_branch_request( 7 ) );
 		self::assertFalse( $unauthorized['success'] );
 		self::assertSame( $expected_message, $unauthorized['data']['message'] );
@@ -904,49 +847,16 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 	public function test_branch_credential_failure_targets_public_lookup_credential_when_package_has_none(): void {
 		$stored       = $this->stored_plugin( 'main', DeploymentPolicy::MANUAL, credential_id: '', revision: 7 );
-		$provider     = new class() implements RepositoryProvider, RepositoryBranchLister, RepositoryBrowser {
-			use SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
-			}
-
-			public function get_public_repository_browse_metadata(): PublicRepositoryBrowseMetadata {
-				return new PublicRepositoryBrowseMetadata( true );
-			}
-
-			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
-				unset( $request );
-				return new RepositoryBrowseResult( array() );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				unset( $request );
-				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				unset( $request );
-				throw new RuntimeException( 'Unused' );
-			}
-
-			public function list_branches( RepositoryBranchListRequest $request ): RepositoryBranchListResult {
-				unset( $request );
-				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
-			}
+		$reject       = static function (): never {
+			throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
 		};
+		$provider     = $this->make_lister_provider( on_list: $reject, on_resolve: $reject, public_browse: true );
 		$lookup_store = new class() extends PublicRepositoryLookupProfileStore {
 			public function get( string $provider_code ): ?string {
 				return 'gh' === $provider_code ? 'public-lookup-9' : null;
 			}
 		};
-		$this->grant_capabilities(
-			array(
-				'manage_options'   => true,
-				'activate_plugins' => true,
-				'update_plugins'   => true,
-			)
-		);
+		$this->grant_edit_caps( activate: true );
 		$result = $this->controller_for( $provider, $stored, $lookup_store )
 			->dispatch_branch_operation( 'lookup', self::edit_branch_request( 7, array( 'branch' => 'main' ) ) );
 
@@ -980,13 +890,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 			'switch_error' => array( 'switch_preflight', 'switch_error', 'data-ran-booster-branch-switch-error-message' ),
 		) as $label => [ $operation, $mode, $marker ] ) {
 			// Authorized: controller produces structured credential_link and native view renders escaped message + anchor.
-			$this->grant_capabilities(
-				array(
-					'manage_options'   => true,
-					'activate_plugins' => true,
-					'update_plugins'   => true,
-				)
-			);
+			$this->grant_edit_caps( activate: true );
 			$dispatched = $controller->dispatch_branch_operation( $operation, self::edit_branch_request( 7, array( 'branch' => 'develop' ) ) );
 			self::assertFalse( $dispatched['success'], $label );
 			$recorded = array(
@@ -997,34 +901,18 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				'data'    => $dispatched['data'],
 			);
 			PackageAdminController::record_branch_field_result( 'edit:plugin', $recorded );
-			$authorized_html = $this->render_branch_field_view( 'develop', true );
-			self::assertStringContainsString( $marker, $authorized_html, $label );
-			self::assertStringContainsString( $expected_message . ' ' . $expected_anchor, $authorized_html, $label );
+			self::assert_contains_all( $this->render_branch_field_view( 'develop', true ), array( $marker, $expected_message . ' ' . $expected_anchor ), $label );
 
 			// Unauthorized: even if structured credential_link were present in recorded data, view gates on CredentialAuthority::held() and renders plain text only.
-			$this->grant_capabilities(
-				array(
-					'manage_options'   => true,
-					'activate_plugins' => false,
-					'update_plugins'   => true,
-				)
-			);
+			$this->grant_edit_caps( activate: false );
 			PackageAdminController::record_branch_field_result( 'edit:plugin', $recorded );
 			$unauthorized_html = $this->render_branch_field_view( 'develop', true );
 			self::assertStringContainsString( $expected_message, $unauthorized_html, $label );
-			self::assertStringNotContainsString( 'Check saved credentials', $unauthorized_html, $label );
-			self::assertStringNotContainsString( 'view=credentials', $unauthorized_html, $label );
-			self::assertStringNotContainsString( 'cred-42', $unauthorized_html, $label );
+			self::assert_omits_all( $unauthorized_html, array( 'Check saved credentials', 'view=credentials', 'cred-42' ), $label );
 		}
 
 		// Non-http(s) URLs in structured data are never emitted as anchors even for authorized users.
-		$this->grant_capabilities(
-			array(
-				'manage_options'   => true,
-				'activate_plugins' => true,
-				'update_plugins'   => true,
-			)
-		);
+		$this->grant_edit_caps( activate: true );
 		PackageAdminController::record_branch_field_result(
 			'edit:plugin',
 			array(
@@ -1042,8 +930,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 		$unsafe_url_html = $this->render_branch_field_view( 'develop', true );
 		self::assertStringContainsString( $expected_message, $unsafe_url_html );
-		self::assertStringNotContainsString( 'javascript:', $unsafe_url_html );
-		self::assertStringNotContainsString( 'Check saved credentials', $unsafe_url_html );
+		self::assert_omits_all( $unsafe_url_html, array( 'javascript:', 'Check saved credentials' ) );
 	}
 
 	/** @return array<string, array{0: string, 1: array{success: bool, status: int, data: array<string, mixed>}, 2: string, 3: string}> */
@@ -1123,12 +1010,7 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 	public function test_branch_switch_preflight_htmx_renders_mist_transition_card(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
-		$this->grant_capabilities(
-			array(
-				'manage_options' => true,
-				'update_plugins' => true,
-			)
-		);
+		$this->grant_edit_caps();
 		$controller = $this->controller_for(
 			$this->make_lister_provider(),
 			$this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 7 )
@@ -1145,12 +1027,17 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		);
 
 		self::assertSame( 200, $response['status'] );
-		self::assertStringContainsString( 'data-ran-booster-dialog-tone="mist"', $response['html'] );
-		self::assertStringContainsString( 'data-ran-booster-transition-tone="mist"', $response['html'] );
-		self::assertStringContainsString( 'ran-booster-transition-card__connector--arrow', $response['html'] );
-		self::assertStringContainsString( '>main<', $response['html'] );
-		self::assertStringContainsString( '>develop @ abcdef1<', $response['html'] );
-		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="info"', $response['html'] );
+		self::assert_contains_all(
+			$response['html'],
+			array(
+				'data-ran-booster-dialog-tone="mist"',
+				'data-ran-booster-transition-tone="mist"',
+				'ran-booster-transition-card__connector--arrow',
+				'>main<',
+				'>develop @ abcdef1<',
+				'data-ran-booster-ui-notice-intent="info"',
+			)
+		);
 		self::assertStringNotContainsString( 'ran-booster-button--caution', $response['html'] );
 	}
 }

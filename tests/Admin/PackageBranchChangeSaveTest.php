@@ -30,43 +30,40 @@ use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, Package
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{CapturesBoosterLog, RepositorySourceGuardDatabase};
+use RAN\Tests\Support\{AssertsMarkupStrings, CapturesBoosterLog, RepositorySourceGuardDatabase};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class PackageBranchChangeSaveTest extends TestCase {
+	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
 
-	private const ADOPTION_TOKEN = 'gh:R_example:11111111-1111-4111-8111-111111111111';
-	private const DEFAULT_COMMIT = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+	private const ADOPTION_TOKEN    = 'gh:R_example:11111111-1111-4111-8111-111111111111';
+	private const DEFAULT_COMMIT    = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+	private const SUBDIR_DB_WARNING = 'Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		$_POST                                     = array();
-		$_GET                                      = array();
-		$GLOBALS['ran_booster_test_status_header'] = null;
-		$GLOBALS['ran_booster_test_capabilities']  = array();
-		$GLOBALS['ran_booster_admin_view_filters'] = array();
+		$this->reset_globals();
+		$GLOBALS['ran_booster_test_status_header']            = null;
+		$GLOBALS['ran_booster_test_capabilities']             = array();
+		$GLOBALS['ran_booster_admin_view_filters']            = array();
 		$GLOBALS['ran_booster_admin_test_translations']       = array();
 		$GLOBALS['ran_booster_package_view_translations']     = array();
 		$GLOBALS['ran_booster_repository_admin_translations'] = array();
-		unset(
-			$GLOBALS['ran_booster_test_environment_type'],
-			$GLOBALS['ran_booster_general_preference_raw'],
-			$GLOBALS['ran_booster_general_preference_cached_option'],
-			$GLOBALS['ran_booster_activity_options']
-		);
-		$this->reset_source_gate();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		$this->stop_log_capture();
+		$this->reset_globals();
+		unset( $GLOBALS['ran_booster_test_status_header'], $GLOBALS['ran_booster_test_capabilities'] );
+	}
+
+	private function reset_globals(): void {
 		$_POST = array();
 		$_GET  = array();
 		unset(
-			$GLOBALS['ran_booster_test_status_header'],
-			$GLOBALS['ran_booster_test_capabilities'],
 			$GLOBALS['ran_booster_test_environment_type'],
 			$GLOBALS['ran_booster_general_preference_raw'],
 			$GLOBALS['ran_booster_general_preference_cached_option'],
@@ -280,7 +277,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$coordinator = new BranchChangeSaveCoordinator();
 		$dashboard   = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
 
-		self::assertFalse( $dashboard->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', $overrides ) ) );
+		self::assertFalse( $this->post_plugin_edit( $dashboard, $overrides ) );
 		self::assertSame( 0, $coordinator->calls );
 		self::assertSame( 0, $plugins->edit_calls );
 		self::assertSame( 'main', $plugin->get_branch() );
@@ -292,15 +289,12 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$plugin = $this->plugin();
 		$plugin->set_deployment_policy( DeploymentPolicy::DISABLED );
 		$coordinator = new BranchChangeSaveCoordinator();
-		$redirect    = $this->dashboard( $coordinator, $plugin )->post_package_operation(
-			'edit-plugin',
-			$this->edit_input(
-				'plugin',
-				array(
-					'branch'                     => 'develop',
-					'deployment_policy'          => DeploymentPolicy::MANUAL->value,
-					'expected_deployment_policy' => DeploymentPolicy::DISABLED->value,
-				)
+		$redirect    = $this->post_plugin_edit(
+			$this->dashboard( $coordinator, $plugin ),
+			array(
+				'branch'                     => 'develop',
+				'deployment_policy'          => DeploymentPolicy::MANUAL->value,
+				'expected_deployment_policy' => DeploymentPolicy::DISABLED->value,
 			)
 		);
 
@@ -318,7 +312,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$coordinator = new BranchChangeSaveCoordinator();
 		$dashboard   = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
 
-		self::assertFalse( $dashboard->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', array( 'branch' => 'develop' ) ) ) );
+		self::assertFalse( $this->post_plugin_edit( $dashboard, array( 'branch' => 'develop' ) ) );
 		self::assertSame( 0, $coordinator->calls );
 		self::assertSame( 0, $plugins->edit_calls );
 		self::assertSame( 'main', $plugin->get_branch() );
@@ -334,7 +328,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		// Package Edit: Save and reinstall keeps the info save notice and emits the paused refusal as a warning.
 		$edit_coordinator = $this->throwing_coordinator( $paused );
 		$edit_dashboard   = $this->dashboard( $edit_coordinator, $this->plugin() );
-		self::assertFalse( $edit_dashboard->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', array( 'reinstall_after_save' => '1' ) ) ) );
+		self::assertFalse( $this->post_plugin_edit( $edit_dashboard, array( 'reinstall_after_save' => '1' ) ) );
 		self::assertSame( 1, $edit_coordinator->calls );
 		self::assertCount( 2, $edit_dashboard->messages );
 		self::assertSame( 'info', $edit_dashboard->messages[0]['type'] );
@@ -344,8 +338,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		self::assertSame( 'package_update_failed', $edit_dashboard->messages[1]['feedback'] );
 
 		$edit_html = $this->assert_warning_notices_without_error( $edit_dashboard->messages );
-		self::assertStringContainsString( 'Package settings were saved before the reinstall.', $edit_html );
-		self::assertStringContainsString( 'No files were changed.', $edit_html );
+		self::assert_contains_all( $edit_html, array( 'Package settings were saved before the reinstall.', 'No files were changed.' ) );
 
 		// Package List: Row Reinstall emits the same warning refusal and never an error notice.
 		$list_coordinator = $this->throwing_coordinator( $paused );
@@ -362,67 +355,62 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$this->pause_branch_sources();
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 		$providers                                = new ProviderRegistry( array( new BranchChangeSaveProvider() ) );
+		$_GET                                     = array( 'package' => 'example/example.php' );
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test fixture saves and restores $_POST around controller calls.
-		$previous_post = $_POST;
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Test fixture saves and restores $_GET around controller calls.
-		$previous_get = $_GET;
-		try {
-			$_GET = array( 'package' => 'example/example.php' );
+		// Saved edit followed by a refused source_paused reinstall must NOT emit data-ran-booster-attempted.
+		$saved_dashboard      = $this->dashboard( $this->throwing_coordinator( new DeploymentCheckFailure( 'source_paused', 'Paused.' ) ), $this->plugin(), providers: $providers );
+		$reinstall_input      = $this->edit_input(
+			'plugin',
+			array(
+				'action'               => 'edit-plugin',
+				'reinstall_after_save' => '1',
+			)
+		);
+		$_POST['ran_booster'] = $reinstall_input;
 
-			// Saved edit followed by a refused source_paused reinstall must NOT emit data-ran-booster-attempted.
-			$saved_dashboard      = $this->dashboard( $this->throwing_coordinator( new DeploymentCheckFailure( 'source_paused', 'Paused.' ) ), $this->plugin(), providers: $providers );
-			$reinstall_input      = $this->edit_input(
-				'plugin',
-				array(
-					'action'               => 'edit-plugin',
-					'reinstall_after_save' => '1',
-				)
-			);
-			$_POST['ran_booster'] = $reinstall_input;
+		self::assertFalse( $saved_dashboard->post_package_operation( 'edit-plugin', $reinstall_input ) );
+		$saved_edit_html = (string) $saved_dashboard->get_plugins();
+		self::assert_edit_projection(
+			$saved_dashboard->last_rendered_data['package_edit_projection'] ?? null,
+			array(
+				'provider_unavailable'  => false,
+				'submitted_action'      => '',
+				'package_advanced_open' => false,
+				'branch_value'          => 'main',
+				'subdirectory_value'    => '',
+				'deployment_policy'     => DeploymentPolicy::MANUAL->value,
+			),
+			'A saved reinstall refusal clears form repopulation so the saved baseline is clean.'
+		);
+		self::assertStringNotContainsString( 'data-ran-booster-attempted', $saved_edit_html );
 
-			self::assertFalse( $saved_dashboard->post_package_operation( 'edit-plugin', $reinstall_input ) );
-			$saved_edit_html  = (string) $saved_dashboard->get_plugins();
-			$saved_projection = $saved_dashboard->last_rendered_data['package_edit_projection'] ?? array();
-			self::assertIsArray( $saved_projection );
-			self::assertFalse( $saved_projection['provider_unavailable'] ?? null );
-			self::assertSame( '', $saved_projection['submitted_action'] ?? null, 'A saved reinstall refusal clears form repopulation so the saved baseline is clean.' );
-			self::assertFalse( $saved_projection['package_advanced_open'] ?? null );
-			self::assertSame( 'main', $saved_projection['branch_value'] ?? null );
-			self::assertSame( '', $saved_projection['subdirectory_value'] ?? null );
-			self::assertSame( DeploymentPolicy::MANUAL->value, $saved_projection['deployment_policy'] ?? null );
-			self::assertStringNotContainsString( 'data-ran-booster-attempted', $saved_edit_html );
+		// Contrast: a failed edit save (refused before saving) still keeps the attempted submission values and data-ran-booster-attempted.
+		$failed_dashboard     = $this->dashboard( new BranchChangeSaveCoordinator(), $this->plugin(), providers: $providers );
+		$branch_change_input  = $this->edit_input(
+			'plugin',
+			array(
+				'action'            => 'edit-plugin',
+				'branch'            => 'develop',
+				'subdirectory'      => 'packages/attempted',
+				'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
+			)
+		);
+		$_POST['ran_booster'] = $branch_change_input;
 
-			// Contrast: a failed edit save (refused before saving) still keeps the attempted submission values and data-ran-booster-attempted.
-			$failed_dashboard     = $this->dashboard( new BranchChangeSaveCoordinator(), $this->plugin(), providers: $providers );
-			$branch_change_input  = $this->edit_input(
-				'plugin',
-				array(
-					'action'            => 'edit-plugin',
-					'branch'            => 'develop',
-					'subdirectory'      => 'packages/attempted',
-					'deployment_policy' => DeploymentPolicy::AUTOMATIC->value,
-				)
-			);
-			$_POST['ran_booster'] = $branch_change_input;
-
-			self::assertFalse( $failed_dashboard->post_package_operation( 'edit-plugin', $branch_change_input ) );
-			$failed_edit_html  = (string) $failed_dashboard->get_plugins();
-			$failed_projection = $failed_dashboard->last_rendered_data['package_edit_projection'] ?? array();
-			self::assertIsArray( $failed_projection );
-			self::assertFalse( $failed_projection['provider_unavailable'] ?? null );
-			self::assertSame( 'edit-plugin', $failed_projection['submitted_action'] ?? null );
-			self::assertTrue( $failed_projection['package_advanced_open'] ?? null );
-			self::assertSame( 'develop', $failed_projection['branch_value'] ?? null );
-			self::assertSame( 'packages/attempted', $failed_projection['subdirectory_value'] ?? null );
-			self::assertSame( DeploymentPolicy::AUTOMATIC->value, $failed_projection['deployment_policy'] ?? null );
-			self::assertStringContainsString( 'data-ran-booster-attempted', $failed_edit_html );
-			self::assertStringContainsString( 'value="develop"', $failed_edit_html );
-			self::assertStringContainsString( 'value="packages/attempted"', $failed_edit_html );
-		} finally {
-			$_POST = $previous_post;
-			$_GET  = $previous_get;
-		}
+		self::assertFalse( $failed_dashboard->post_package_operation( 'edit-plugin', $branch_change_input ) );
+		$failed_edit_html = (string) $failed_dashboard->get_plugins();
+		self::assert_edit_projection(
+			$failed_dashboard->last_rendered_data['package_edit_projection'] ?? null,
+			array(
+				'provider_unavailable'  => false,
+				'submitted_action'      => 'edit-plugin',
+				'package_advanced_open' => true,
+				'branch_value'          => 'develop',
+				'subdirectory_value'    => 'packages/attempted',
+				'deployment_policy'     => DeploymentPolicy::AUTOMATIC->value,
+			)
+		);
+		self::assert_contains_all( $failed_edit_html, array( 'data-ran-booster-attempted', 'value="develop"', 'value="packages/attempted"' ) );
 	}
 
 	public function test_working_copy_refusal_reports_working_copy_copy_and_restores_stored_branch(): void {
@@ -461,7 +449,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$coordinator                             = $this->failed_coordinator( DeploymentOutcome::CODE_POLICY_BLOCKED, $correlation );
 		$dashboard                               = $this->dashboard( $coordinator, $plugin, activity_store: new ActivityStore( $activity_db ) );
 
-		self::assertFalse( $dashboard->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', array( 'branch' => 'develop' ) ) ) );
+		self::assertFalse( $this->post_plugin_edit( $dashboard, array( 'branch' => 'develop' ) ) );
 		self::assertSame( 1, $coordinator->calls );
 		self::assertSame( 'main', $plugin->get_branch(), 'Stored branch must stay unchanged when working copy is refused.' );
 		self::assertSame( 'error', $dashboard->messages[0]['type'] );
@@ -525,19 +513,9 @@ final class PackageBranchChangeSaveTest extends TestCase {
 
 	public function test_thrown_deployment_storage_failure_restores_stored_branch(): void {
 		$plugin      = $this->plugin();
-		$coordinator = $this->throwing_coordinator(
-			DeploymentStorageFailure::contention(
-				array(
-					'id'             => 9,
-					'correlation_id' => str_repeat( 'a', 32 ),
-					'state'          => 'running',
-					'package_type'   => 'plugin',
-					'package_slug'   => 'example',
-				)
-			)
-		);
+		$coordinator = $this->throwing_coordinator( DeploymentStorageFailure::contention( self::running_attempt_row( 9, 'a' ) ) );
 
-		self::assertFalse( $this->dashboard( $coordinator, $plugin )->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', array( 'branch' => 'develop' ) ) ) );
+		self::assertFalse( $this->post_plugin_edit( $this->dashboard( $coordinator, $plugin ), array( 'branch' => 'develop' ) ) );
 		self::assertSame( 'main', $plugin->get_branch() );
 		self::assertSame( 409, $GLOBALS['ran_booster_test_status_header'] );
 	}
@@ -551,7 +529,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			$plugin->set_source( PackageSource::BRANCH, 9 );
 		};
 
-		self::assertFalse( $this->dashboard( $coordinator, $plugin )->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', array( 'branch' => 'develop' ) ) ) );
+		self::assertFalse( $this->post_plugin_edit( $this->dashboard( $coordinator, $plugin ), array( 'branch' => 'develop' ) ) );
 		self::assertSame( 'hotfix', $plugin->get_branch(), 'Rollback must not overwrite a newer concurrent revision.' );
 	}
 
@@ -614,7 +592,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		// Success case: deploys once (not twice) and redirects with 'update'.
 		$plugin_ok      = $this->plugin();
 		$coordinator_ok = new BranchChangeSaveCoordinator();
-		$redirect       = $this->dashboard( $coordinator_ok, $plugin_ok )->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', $reinstall_overrides ) );
+		$redirect       = $this->post_plugin_edit( $this->dashboard( $coordinator_ok, $plugin_ok ), $reinstall_overrides );
 		self::assertIsString( $redirect );
 		self::assertSame( 1, $coordinator_ok->calls );
 		self::assertSame( 'develop', $plugin_ok->get_branch() );
@@ -626,7 +604,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$plugin_fail      = $this->plugin();
 		$coordinator_fail = $this->failed_coordinator( DeploymentOutcome::CODE_PROVIDER_FAILED, str_repeat( 'd', 32 ) );
 		$dashboard_fail   = $this->dashboard( $coordinator_fail, $plugin_fail );
-		self::assertFalse( $dashboard_fail->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', $reinstall_overrides ) ) );
+		self::assertFalse( $this->post_plugin_edit( $dashboard_fail, $reinstall_overrides ) );
 		self::assertSame( 1, $coordinator_fail->calls );
 		self::assertSame( 'main', $plugin_fail->get_branch() );
 		self::assertCount( 1, $dashboard_fail->messages );
@@ -639,14 +617,11 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$dashboard   = $this->dashboard( $coordinator, $plugin );
 
 		self::assertFalse(
-			$dashboard->post_package_operation(
-				'edit-plugin',
-				$this->edit_input(
-					'plugin',
-					array(
-						'branch'          => 'develop',
-						'expected_branch' => 'other-branch',
-					)
+			$this->post_plugin_edit(
+				$dashboard,
+				array(
+					'branch'          => 'develop',
+					'expected_branch' => 'other-branch',
 				)
 			)
 		);
@@ -718,7 +693,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$coordinator = $this->failed_coordinator( $outcome_code, str_repeat( '7', 32 ) );
 		$dashboard   = $this->dashboard( $coordinator, $plugin, plugins: $plugins );
 
-		self::assertFalse( $dashboard->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', array( 'branch' => 'develop' ) ) ) );
+		self::assertFalse( $this->post_plugin_edit( $dashboard, array( 'branch' => 'develop' ) ) );
 		self::assertSame( 1, $coordinator->calls );
 		self::assertSame( 1, $plugins->edit_calls, 'NEEDS_ATTENTION outcomes must not invoke rollback.' );
 		self::assertSame( 'develop', $plugin->get_branch(), 'Stored branch must stay on the attempted branch for operator reconciliation.' );
@@ -729,19 +704,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 	/** @return array<string, array{0: \Throwable, 1: bool, 2: ?string}> */
 	public static function uncertain_deploy_throw_cases(): array {
 		return array(
-			'left_running storage failure'        => array(
-				DeploymentStorageFailure::left_running(
-					array(
-						'id'             => 14,
-						'correlation_id' => str_repeat( '8', 32 ),
-						'state'          => 'running',
-						'package_type'   => 'plugin',
-						'package_slug'   => 'example',
-					)
-				),
-				false,
-				str_repeat( '8', 32 ),
-			),
+			'left_running storage failure'        => array( DeploymentStorageFailure::left_running( self::running_attempt_row( 14, '8' ) ), false, str_repeat( '8', 32 ) ),
 			'activity listener runtime exception' => array( new \RuntimeException( 'Activity listener failed after install.' ), false, null ),
 			'storage inconsistent after deploy'   => array( DeploymentStorageFailure::inconsistent(), false, null ),
 			'post-admission check failure'        => array(
@@ -750,19 +713,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 				null,
 			),
 			'post-admission credential ref'       => array( new CredentialShapedRef(), true, null ),
-			'post-admission storage contention'   => array(
-				DeploymentStorageFailure::contention(
-					array(
-						'id'             => 19,
-						'correlation_id' => str_repeat( '5', 32 ),
-						'state'          => 'running',
-						'package_type'   => 'plugin',
-						'package_slug'   => 'example',
-					)
-				),
-				true,
-				null,
-			),
+			'post-admission storage contention'   => array( DeploymentStorageFailure::contention( self::running_attempt_row( 19, '5' ) ), true, null ),
 		);
 	}
 
@@ -1005,31 +956,43 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			// Initial GET (unchanged branch): preview is present but hidden, carrying saved branch + deployed commit.
 			$_POST       = array();
 			$html_hidden = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
-			self::assertStringContainsString( 'id="ran-booster-branch-change-preview"', $html_hidden );
-			self::assertStringContainsString( 'data-ran-booster-saved-branch="main"', $html_hidden );
-			self::assertStringContainsString( 'data-ran-booster-deployed-commit="a1b2c3d"', $html_hidden );
 			self::assert_preview_visible( $html_hidden, false );
-			self::assertStringContainsString( 'Booster can&#039;t tell whether this is newer than what&#039;s installed until it downloads the branch.', $html_hidden );
-			self::assertStringContainsString( 'Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_hidden );
-			self::assertStringContainsString( 'data-ran-booster-saved-subdirectory=""', $html_hidden );
-			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_hidden );
+			self::assert_contains_all(
+				$html_hidden,
+				array(
+					'id="ran-booster-branch-change-preview"',
+					'data-ran-booster-saved-branch="main"',
+					'data-ran-booster-deployed-commit="a1b2c3d"',
+					'Booster can&#039;t tell whether this is newer than what&#039;s installed until it downloads the branch.',
+					'Installs immediately. ' . self::SUBDIR_DB_WARNING,
+					'data-ran-booster-saved-subdirectory=""',
+					'data-ran-booster-subdirectory-change-warning hidden>' . self::SUBDIR_DB_WARNING,
+				)
+			);
 
 			// Failed POST repopulating a changed branch: visible immediately with exact preview sentence.
 			$_POST        = array( 'ran_booster' => array( 'branch' => 'develop' ) );
 			$html_visible = $this->render_edit_view( $presenter, $package, 'a1b2c3d' );
 			self::assert_preview_visible( $html_visible, true );
-			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main @ a1b2c3d.', $html_visible );
-			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_visible );
+			self::assert_contains_all(
+				$html_visible,
+				array(
+					'Saving installs the develop branch now, replacing main @ a1b2c3d.',
+					'data-ran-booster-subdirectory-change-warning hidden>',
+				)
+			);
 
 			// Without recorded commit: clean fallback without "@".
 			$html_no_commit = $this->render_edit_view( $presenter, $package, null );
 			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main.', $html_no_commit );
 			self::assertStringNotContainsString( 'replacing main @', $html_no_commit );
 
-			// Releases package: preview does not render.
+			// Releases package: edit form renders, but branch-change preview does not.
 			$release_pkg = $this->package_for_presenter( $presenter, 'main' );
 			$release_pkg->set_source( PackageSource::RELEASE_ASSET, 2 );
-			self::assertStringNotContainsString( 'id="ran-booster-branch-change-preview"', $this->render_edit_view( $presenter, $release_pkg, 'a1b2c3d' ) );
+			$html_release = $this->render_edit_view( $presenter, $release_pkg, 'a1b2c3d' );
+			self::assertStringContainsString( 'id="ran-booster-package-edit-form"', $html_release );
+			self::assert_omits_all( $html_release, array( 'id="ran-booster-package-source-unavailable-heading"', 'id="ran-booster-branch-change-preview"' ) );
 		}
 	}
 
@@ -1038,14 +1001,11 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		$plugins     = new BranchChangeSavePluginRepository( $plugin );
 		$coordinator = new BranchChangeSaveCoordinator();
 
-		$result = $this->dashboard( $coordinator, $plugin, plugins: $plugins )->post_package_operation(
-			'edit-plugin',
-			$this->edit_input(
-				'plugin',
-				array(
-					'subdirectory'          => 'packages/new',
-					'expected_subdirectory' => 'packages/old',
-				)
+		$result = $this->post_plugin_edit(
+			$this->dashboard( $coordinator, $plugin, plugins: $plugins ),
+			array(
+				'subdirectory'          => 'packages/new',
+				'expected_subdirectory' => 'packages/old',
 			)
 		);
 
@@ -1084,44 +1044,63 @@ final class PackageBranchChangeSaveTest extends TestCase {
 
 			// Unchanged GET and normalized-equivalent POST keep the preview hidden.
 			$html_hidden = $this->render_edit_for_post( $presenter, $package );
-			self::assertStringContainsString( 'class="regular-text ran-booster-subdirectory-input"', $html_hidden );
-			self::assertStringContainsString( 'data-ran-booster-saved-subdirectory="packages/old"', $html_hidden );
+			self::assert_contains_all( $html_hidden, array( 'class="regular-text ran-booster-subdirectory-input"', 'data-ran-booster-saved-subdirectory="packages/old"' ) );
 			self::assert_preview_visible( $html_hidden, false );
 			self::assert_preview_visible( $this->render_edit_for_post( $presenter, $package, 'main', '  packages/old/  ' ), false );
 
 			// Subdirectory-only change (named -> named): visible, honest next-deploy copy, immediate warnings hidden.
 			$html_subdir = $this->render_edit_for_post( $presenter, $package, 'main', 'packages/new/' );
 			self::assert_preview_visible( $html_subdir, true );
-			self::assertStringContainsString( $next_deploy_new, $html_subdir );
+			self::assert_contains_all(
+				$html_subdir,
+				array(
+					$next_deploy_new,
+					'data-ran-booster-branch-change-warning hidden>',
+					'data-ran-booster-subdirectory-change-warning>' . self::SUBDIR_DB_WARNING,
+				)
+			);
 			self::assertStringNotContainsString( 'Saving installs', $html_subdir );
-			self::assertStringContainsString( 'data-ran-booster-branch-change-warning hidden>', $html_subdir );
-			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning>Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_subdir );
 
 			// Subdirectory-only change (named -> repository root).
 			$html_to_root = $this->render_edit_for_post( $presenter, $package, 'main', '   ' );
 			self::assert_preview_visible( $html_to_root, true );
-			self::assertStringContainsString( 'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.', $html_to_root );
-			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning>', $html_to_root );
+			self::assert_contains_all(
+				$html_to_root,
+				array(
+					'Saving updates the subdirectory to the repository root. It takes effect on the next deploy.',
+					'data-ran-booster-subdirectory-change-warning>',
+				)
+			);
 
 			// Both branch and subdirectory changed: installs immediately, hides subdirectory-only warning.
 			$html_both = $this->render_edit_for_post( $presenter, $package, 'develop', 'packages/new' );
 			self::assert_preview_visible( $html_both, true );
-			self::assertStringContainsString( 'Saving installs the develop branch now, replacing main @ a1b2c3d.', $html_both );
-			self::assertStringContainsString( 'data-ran-booster-branch-change-warning>Installs immediately. Changing the branch or subdirectory replaces the code, but it cannot roll back database changes. If this matters, have a recent database backup ready.', $html_both );
-			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_both );
+			self::assert_contains_all(
+				$html_both,
+				array(
+					'Saving installs the develop branch now, replacing main @ a1b2c3d.',
+					'data-ran-booster-branch-change-warning>Installs immediately. ' . self::SUBDIR_DB_WARNING,
+					'data-ran-booster-subdirectory-change-warning hidden>',
+				)
+			);
 
 			// Both changed while blocked (Disabled): blocked summary shown, all warnings hidden.
 			$disabled_pkg = $this->package_for_presenter( $presenter, 'main', 'packages/old' );
 			$disabled_pkg->set_deployment_policy( DeploymentPolicy::DISABLED );
-			$html_both_blocked = $this->render_edit_for_post( $presenter, $disabled_pkg, 'develop', 'packages/new' );
-			self::assertStringContainsString( 'Updates are set to Disabled', $html_both_blocked );
-			self::assertStringContainsString( 'data-ran-booster-branch-change-warning hidden>', $html_both_blocked );
-			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning hidden>', $html_both_blocked );
+			self::assert_contains_all(
+				$this->render_edit_for_post( $presenter, $disabled_pkg, 'develop', 'packages/new' ),
+				array(
+					'Updates are set to Disabled',
+					'data-ran-booster-branch-change-warning hidden>',
+					'data-ran-booster-subdirectory-change-warning hidden>',
+				)
+			);
 
 			// Subdirectory-only change while Disabled, paused, or working copy still shows honest next-deploy preview.
-			$html_subdir_disabled = $this->render_edit_for_post( $presenter, $disabled_pkg, 'main', 'packages/new' );
-			self::assertStringContainsString( $next_deploy_new, $html_subdir_disabled );
-			self::assertStringContainsString( 'data-ran-booster-subdirectory-change-warning>', $html_subdir_disabled );
+			self::assert_contains_all(
+				$this->render_edit_for_post( $presenter, $disabled_pkg, 'main', 'packages/new' ),
+				array( $next_deploy_new, 'data-ran-booster-subdirectory-change-warning>' )
+			);
 			self::assertStringContainsString( $next_deploy_new, $this->render_edit_for_post( $presenter, $package, 'main', 'packages/new', paused: true ) );
 			self::assertStringContainsString( $next_deploy_new, $this->render_edit_for_post( $presenter, $package, 'main', 'packages/new', working_copy: true ) );
 
@@ -1136,10 +1115,9 @@ final class PackageBranchChangeSaveTest extends TestCase {
 			self::assertStringNotContainsString( 'Saving updates the subdirectory to a & b.', $html_escaped );
 
 			// Provider unavailable ($branch_read_only) suppresses the preview even on changed POST.
-			self::assertStringNotContainsString(
-				'id="ran-booster-branch-change-preview"',
-				$this->render_edit_for_post( $presenter, $package, 'develop', 'packages/new', provider_available: false )
-			);
+			$html_provider_unavailable = $this->render_edit_for_post( $presenter, $package, 'develop', 'packages/new', provider_available: false );
+			self::assertStringContainsString( 'id="ran-booster-package-edit-form"', $html_provider_unavailable );
+			self::assertStringNotContainsString( 'id="ran-booster-branch-change-preview"', $html_provider_unavailable );
 		}
 	}
 
@@ -1166,6 +1144,11 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		return $coordinator;
 	}
 
+	/** @param array<string, mixed> $overrides */
+	private function post_plugin_edit( Dashboard $dashboard, array $overrides = array() ): bool|string {
+		return $dashboard->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', $overrides ) );
+	}
+
 	/**
 	 * @param array<string, mixed> $overrides
 	 * @return array{0: bool|string, 1: list<string>}
@@ -1173,7 +1156,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 	private function post_edit_capturing_logs( Dashboard $dashboard, array $overrides = array() ): array {
 		$this->start_log_capture();
 		try {
-			$result = $dashboard->post_package_operation( 'edit-plugin', $this->edit_input( 'plugin', $overrides ) );
+			$result = $this->post_plugin_edit( $dashboard, $overrides );
 			$lines  = $this->captured_log_lines();
 		} finally {
 			$this->stop_log_capture();
@@ -1190,6 +1173,28 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		return array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, $event ) ) );
 	}
 
+	/** @return array{id: int, correlation_id: string, state: string, package_type: string, package_slug: string} */
+	private static function running_attempt_row( int $id, string $correlation_char ): array {
+		return array(
+			'id'             => $id,
+			'correlation_id' => str_repeat( $correlation_char, 32 ),
+			'state'          => 'running',
+			'package_type'   => 'plugin',
+			'package_slug'   => 'example',
+		);
+	}
+
+	/** @param array<string, mixed> $expected */
+	private static function assert_edit_projection( mixed $projection, array $expected, string $submitted_action_note = '' ): void {
+		self::assertIsArray( $projection );
+		foreach ( $expected as $key => $value ) {
+			$message = 'submitted_action' === $key && '' !== $submitted_action_note
+				? $key . ': ' . $submitted_action_note
+				: $key;
+			self::assertSame( $value, $projection[ $key ] ?? null, $message );
+		}
+	}
+
 	/** @param list<mixed> $notice_messages */
 	private function assert_warning_notices_without_error( array $notice_messages ): string {
 		$messages = $notice_messages;
@@ -1197,12 +1202,8 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/notices.php';
 		$html = (string) ob_get_clean();
 
-		self::assertStringContainsString( 'notice-warning', $html );
-		self::assertStringContainsString( 'is-warning', $html );
-		self::assertStringContainsString( 'data-ran-booster-ui-notice-intent="warning"', $html );
-		self::assertStringNotContainsString( 'notice-error', $html );
-		self::assertStringNotContainsString( 'is-error', $html );
-		self::assertStringNotContainsString( 'data-ran-booster-ui-notice-intent="error"', $html );
+		self::assert_contains_all( $html, array( 'notice-warning', 'is-warning', 'data-ran-booster-ui-notice-intent="warning"' ) );
+		self::assert_omits_all( $html, array( 'notice-error', 'is-error', 'data-ran-booster-ui-notice-intent="error"' ) );
 
 		return $html;
 	}
@@ -1306,11 +1307,7 @@ final class PackageBranchChangeSaveTest extends TestCase {
 				'Version' => '1.0.0',
 			)
 		);
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', $provider_repo_id, $branch, '' !== $credential_id, '' === $credential_id ? null : $credential_id ) );
-		$plugin->set_subdirectory( $subdirectory );
-		$plugin->set_deployment_policy( DeploymentPolicy::MANUAL );
-		$plugin->set_source( PackageSource::BRANCH, 1 );
-		$plugin->set_adoption_token( self::ADOPTION_TOKEN );
+		$this->configure_package( $plugin, $provider_repo_id, $branch, $credential_id, $subdirectory );
 		return $plugin;
 	}
 
@@ -1321,12 +1318,16 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		?string $subdirectory = null
 	): Theme {
 		$theme = new BranchChangeSaveTheme( $stylesheet );
-		$theme->set_repository( new ManagedRepository( 'gh', 'owner/example', $provider_repo_id, $branch ) );
-		$theme->set_subdirectory( $subdirectory );
-		$theme->set_deployment_policy( DeploymentPolicy::MANUAL );
-		$theme->set_source( PackageSource::BRANCH, 1 );
-		$theme->set_adoption_token( self::ADOPTION_TOKEN );
+		$this->configure_package( $theme, $provider_repo_id, $branch, '', $subdirectory );
 		return $theme;
+	}
+
+	private function configure_package( Plugin|Theme $package, string $provider_repo_id, string $branch, string $credential_id, ?string $subdirectory ): void {
+		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', $provider_repo_id, $branch, '' !== $credential_id, '' === $credential_id ? null : $credential_id ) );
+		$package->set_subdirectory( $subdirectory );
+		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
+		$package->set_source( PackageSource::BRANCH, 1 );
+		$package->set_adoption_token( self::ADOPTION_TOKEN );
 	}
 
 	private function service(
@@ -1421,56 +1422,13 @@ final class PackageBranchChangeSaveTest extends TestCase {
 		bool $paused = false,
 		bool $provider_available = true
 	): string {
-		$package_provider_settings = array(
-			'default_provider' => 'gh',
-			'providers'        => array(
-				array(
-					'code'                       => 'gh',
-					'label'                      => 'GitHub',
-					'owner_label'                => 'Owner',
-					'repository_url_base'        => 'https://github.com/',
-					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
-					'available'                  => $provider_available,
-					'browse'                     => true,
-					'credentialed_public_browse' => true,
-					'provider_default_public_lookup_profile' => true,
-					'deploy'                     => true,
-					'webhooks'                   => true,
-					'default_credential_id'      => '',
-					'public_lookup'              => null,
-					'credential_profiles'        => array(),
-				),
-			),
-		);
-		$package_source            = array(
-			'choices'           => array(
-				'branch'        => array(
-					'key'         => 'branch',
-					'heading'     => 'Branch',
-					'description' => 'Deploy the saved branch, manually or on Push-to-Deploy.',
-					'url'         => 'https://example.test/wp-admin/admin.php?page=' . $package_view->get_page_slug() . '&source_view=branch',
-					'disabled'    => false,
-					'hydrated'    => true,
-				),
-				'release_asset' => array(
-					'key'         => 'release_asset',
-					'heading'     => 'Releases',
-					'description' => 'Deploy published releases.',
-					'url'         => 'https://example.test/wp-admin/admin.php?page=' . $package_view->get_page_slug() . '&source_view=release_asset',
-					'disabled'    => false,
-					'hydrated'    => true,
-				),
-			),
-			'advanced_sections' => array(),
-			'advanced_summary'  => 'Branch · main',
-			'selected'          => $package->get_source()->value,
-			'current'           => $package->get_source()->value,
-			'advanced_open'     => true,
-			'unavailable'       => false,
-			'deployed_commit'   => $deployed_commit,
-		);
-		$package_working_copy      = $working_copy;
-		$package_paused            = $paused;
+		$registry                          = $provider_available ? new ProviderRegistry( array( new BranchChangeSaveProvider() ) ) : new ProviderRegistry();
+		$package_provider_settings         = ( new ProviderSettingsPresenter( $registry, new SecretsFile( null, array() ), new CredentialUsageReader() ) )->build_existing_package_form( 'gh' );
+		$package_source                    = $package_view->edit( $package, $package_provider_settings, null, $package->get_source()->value, open_advanced: true )['package_source'];
+		$package_source['deployed_commit'] = $deployed_commit;
+		$package_source['unavailable']     = false;
+		$package_working_copy              = $working_copy;
+		$package_paused                    = $paused;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test helper passes the submitted payload as Dashboard::render_package_page() does.
 		$submitted_package = isset( $_POST['ran_booster'] ) && is_array( $_POST['ran_booster'] ) ? $_POST['ran_booster'] : null;
 		ob_start();
@@ -1573,6 +1531,19 @@ final class BranchChangeSavePluginRepository extends PluginRepository {
 	}
 
 	/** @param array<string, mixed> $input */
+	public static function apply_edit( Package $package, array $input ): PackageMutationResult {
+		if ( $input['repository'] instanceof ManagedRepository ) {
+			$package->set_repository( $input['repository'] );
+		}
+		if ( is_string( $input['deployment_policy'] ?? null ) ) {
+			$package->set_deployment_policy( DeploymentPolicy::from_database( $input['deployment_policy'] ) );
+		}
+		$package->set_subdirectory( is_string( $input['subdirectory'] ?? null ) ? $input['subdirectory'] : null );
+		$package->set_source( $package->get_source(), $package->get_source_revision() + 1 );
+		return PackageMutationResult::changed( PackageStorageOperation::UPDATE );
+	}
+
+	/** @param array<string, mixed> $input */
 	public function edit_plugin( $file, $input ): PackageMutationResult {
 		unset( $file );
 		++$this->edit_calls;
@@ -1582,15 +1553,7 @@ final class BranchChangeSavePluginRepository extends PluginRepository {
 				return $override;
 			}
 		}
-		if ( $input['repository'] instanceof ManagedRepository ) {
-			$this->package->set_repository( $input['repository'] );
-		}
-		if ( is_string( $input['deployment_policy'] ?? null ) ) {
-			$this->package->set_deployment_policy( DeploymentPolicy::from_database( $input['deployment_policy'] ) );
-		}
-		$this->package->set_subdirectory( is_string( $input['subdirectory'] ?? null ) ? $input['subdirectory'] : null );
-		$this->package->set_source( $this->package->get_source(), $this->package->get_source_revision() + 1 );
-		return PackageMutationResult::changed( PackageStorageOperation::UPDATE );
+		return self::apply_edit( $this->package, $input );
 	}
 }
 
@@ -1612,15 +1575,7 @@ final class BranchChangeSaveThemeRepository extends ThemeRepository {
 	public function edit_theme( $stylesheet, $input ): PackageMutationResult {
 		unset( $stylesheet );
 		++$this->edit_calls;
-		if ( $input['repository'] instanceof ManagedRepository ) {
-			$this->package->set_repository( $input['repository'] );
-		}
-		if ( is_string( $input['deployment_policy'] ?? null ) ) {
-			$this->package->set_deployment_policy( DeploymentPolicy::from_database( $input['deployment_policy'] ) );
-		}
-		$this->package->set_subdirectory( is_string( $input['subdirectory'] ?? null ) ? $input['subdirectory'] : null );
-		$this->package->set_source( $this->package->get_source(), $this->package->get_source_revision() + 1 );
-		return PackageMutationResult::changed( PackageStorageOperation::UPDATE );
+		return BranchChangeSavePluginRepository::apply_edit( $this->package, $input );
 	}
 }
 

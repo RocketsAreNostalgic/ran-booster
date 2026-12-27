@@ -10,4 +10,7 @@
 			<directory suffix="Test.php">tests</directory>
 		</testsuite>
 	</testsuites>
+	<extensions>
+		<bootstrap class="RAN\Tests\Support\PrematureTestRunnerExitExtension"/>
+	</extensions>
 </phpunit>

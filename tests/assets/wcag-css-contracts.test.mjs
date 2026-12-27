@@ -4,6 +4,10 @@ import test from 'node:test';
 
 const readCss = (relativePath) =>
 	fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+const matchAll = (css, patterns) =>
+	patterns.forEach((pattern) => assert.match(css, pattern));
+const matchPairs = (pairs) =>
+	pairs.forEach(([css, pattern]) => assert.match(css, pattern));
 
 const foundations = readCss('../../assets/ran-booster/00-foundations.css');
 const buttons = readCss('../../assets/ran-booster/10-buttons.css');
@@ -88,40 +92,20 @@ function outranks(a, b) {
 }
 
 test('status-ok, status-warning, and control-border tokens meet WCAG 2.2 AA contrast ratios', () => {
-	const okHex = resolveColorToken(foundations, '--ran-booster-status-ok');
-	const warningHex = resolveColorToken(
-		foundations,
-		'--ran-booster-status-warning'
-	);
-	const borderHex = resolveColorToken(
-		foundations,
-		'--ran-booster-control-border'
-	);
-
-	assert.ok(
-		contrastRatio(okHex, '#ffffff') >= 4.5,
-		`--ran-booster-status-ok (${okHex}) must meet 4.5:1 on #ffffff`
-	);
-	assert.ok(
-		contrastRatio(okHex, '#f0f0f1') >= 4.5,
-		`--ran-booster-status-ok (${okHex}) must meet 4.5:1 on #f0f0f1`
-	);
-	assert.ok(
-		contrastRatio(warningHex, '#ffffff') >= 4.5,
-		`--ran-booster-status-warning (${warningHex}) must meet 4.5:1 on #ffffff`
-	);
-	assert.ok(
-		contrastRatio(warningHex, '#f0f0f1') >= 4.5,
-		`--ran-booster-status-warning (${warningHex}) must meet 4.5:1 on #f0f0f1`
-	);
-	assert.ok(
-		contrastRatio(borderHex, '#ffffff') >= 4.5,
-		`--ran-booster-control-border (${borderHex}) must meet 4.5:1 on #ffffff`
-	);
-	assert.ok(
-		contrastRatio(borderHex, '#e5f3ff') >= 3.0,
-		`--ran-booster-control-border (${borderHex}) must meet 3.0:1 on #e5f3ff hover/focus tint`
-	);
+	for (const [token, background, minRatio, note = ''] of [
+		['--ran-booster-status-ok', '#ffffff', 4.5],
+		['--ran-booster-status-ok', '#f0f0f1', 4.5],
+		['--ran-booster-status-warning', '#ffffff', 4.5],
+		['--ran-booster-status-warning', '#f0f0f1', 4.5],
+		['--ran-booster-control-border', '#ffffff', 4.5],
+		['--ran-booster-control-border', '#e5f3ff', 3.0, ' hover/focus tint'],
+	]) {
+		const hex = resolveColorToken(foundations, token);
+		assert.ok(
+			contrastRatio(hex, background) >= minRatio,
+			`${token} (${hex}) must meet ${minRatio.toFixed(1)}:1 on ${background}${note}`
+		);
+	}
 	assert.match(
 		settings,
 		/\.ran-booster-source-choice__radio\s*\{[^}]*border:\s*2px solid var\(--ran-booster-control-border\);/
@@ -152,53 +136,57 @@ test('enhanced switch fallback hide rule matches span and label fallbacks and ou
 });
 
 test('forced-colors active rules preserve state indicators across buttons, tabs, rows, and source choices', () => {
-	assert.match(
-		buttons,
-		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-wp-ui-button\.is-solid:not\(:disabled,\s*\[aria-disabled="true"\]\)/
-	);
-	assert.match(
-		primitives,
-		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-ui-dialog__tablist[\s\S]*\[role="tab"\]\[aria-selected="true"\]/
-	);
-	assert.match(
-		provider,
-		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-provider-receiver__tablist[\s\S]*\[role="presentation"\][\s\S]*border-block-end:\s*2px solid Highlight;/
-	);
-	assert.match(
-		provider,
-		/@media\s*\(forced-colors:\s*active\)\s+and\s+\(hover:\s*hover\)[\s\S]*\.ran-booster-provider-receiver__tablist\s*>\s*\[role="tab"\]:not\(\[aria-selected="true"\],\s*\[data-disabled\]\):hover\s*\{\s*border-block-end-color:\s*Highlight;/
-	);
-	assert.match(
-		tables,
-		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-repository-record--release[\s\S]*border-inline-start:\s*4px solid Highlight;/
-	);
-	assert.match(
-		packages,
-		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-package-row--wordpress-active[\s\S]*border-inline-start-color:\s*Highlight;/
-	);
-	assert.match(
-		settings,
-		/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice__radio::after[\s\S]*border:\s*4px solid Highlight;/
-	);
+	matchPairs([
+		[
+			buttons,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-wp-ui-button\.is-solid:not\(:disabled,\s*\[aria-disabled="true"\]\)/,
+		],
+		[
+			primitives,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-ui-dialog__tablist[\s\S]*\[role="tab"\]\[aria-selected="true"\]/,
+		],
+		[
+			provider,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-provider-receiver__tablist[\s\S]*\[role="presentation"\][\s\S]*border-block-end:\s*2px solid Highlight;/,
+		],
+		[
+			provider,
+			/@media\s*\(forced-colors:\s*active\)\s+and\s+\(hover:\s*hover\)[\s\S]*\.ran-booster-provider-receiver__tablist\s*>\s*\[role="tab"\]:not\(\[aria-selected="true"\],\s*\[data-disabled\]\):hover\s*\{\s*border-block-end-color:\s*Highlight;/,
+		],
+		[
+			tables,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-repository-record--release[\s\S]*border-inline-start:\s*4px solid Highlight;/,
+		],
+		[
+			packages,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-package-row--wordpress-active[\s\S]*border-inline-start-color:\s*Highlight;/,
+		],
+		[
+			settings,
+			/@media\s*\(forced-colors:\s*active\)[\s\S]*\.ran-booster-source-choice__radio::after[\s\S]*border:\s*4px solid Highlight;/,
+		],
+	]);
 });
 
 test('usage disclosure meets 24px minimum target height and narrow viewports wrap activity and lookup controls', () => {
-	assert.match(
-		provider,
-		/\.ran-booster-usage-disclosure\s*>\s*summary\s*\{[^}]*min-block-size:\s*var\(--ran-booster-space-24\);/
-	);
-	assert.match(
-		packages,
-		/\.ran-booster-package-row__activity-summary\s*\{[^}]*white-space:\s*normal;/
-	);
-	assert.match(
-		provider,
-		/\.ran-booster-public-lookup-profile__controls\s*\{[^}]*flex-wrap:\s*wrap;/
-	);
-	assert.match(
-		responsive,
-		/@media screen and \(max-width:\s*480px\)[\s\S]*\.ran-booster-public-lookup-profile__controls/
-	);
+	matchPairs([
+		[
+			provider,
+			/\.ran-booster-usage-disclosure\s*>\s*summary\s*\{[^}]*min-block-size:\s*var\(--ran-booster-space-24\);/,
+		],
+		[
+			packages,
+			/\.ran-booster-package-row__activity-summary\s*\{[^}]*white-space:\s*normal;/,
+		],
+		[
+			provider,
+			/\.ran-booster-public-lookup-profile__controls\s*\{[^}]*flex-wrap:\s*wrap;/,
+		],
+		[
+			responsive,
+			/@media screen and \(max-width:\s*480px\)[\s\S]*\.ran-booster-public-lookup-profile__controls/,
+		],
+	]);
 });
 
 test('non-loading buttons disable color transitions so enabling solid buttons never lags mid-contrast', () => {
@@ -268,31 +256,20 @@ test('Transporter and onboarding forced-colors and no-JS contracts preserve bord
 		expandedRule,
 		'Expected forced-colors rule for .ran-booster-portability__mode[aria-expanded="true"].'
 	);
-	assert.match(expandedRule[1], /\bborder-width:\s*2px;/);
-	assert.match(expandedRule[1], /\bborder-color:\s*Highlight;/);
+	matchAll(expandedRule[1], [
+		/\bborder-width:\s*2px;/,
+		/\bborder-color:\s*Highlight;/,
+	]);
 	assert.doesNotMatch(expandedRule[1], /\boutline\s*:/);
-	assert.match(
-		onboarding,
-		/\.ran-booster-portability__mode[\s\S]*?:focus-visible[^{]*\{[^}]*\boutline:/
-	);
-
-	assert.match(
-		forcedColorsBlocks,
-		/\.ran-booster-onboarding__welcome-skip[\s\S]*?\{[^}]*\bborder-width:\s*2px;[^}]*\bborder-color:\s*ButtonBorder;[^}]*\bbackground-color:\s*ButtonFace;[^}]*\bcolor:\s*ButtonText;/
-	);
-	assert.match(
-		forcedColorsBlocks,
-		/\.ran-booster-onboarding__welcome-skip[\s\S]*?:focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/
-	);
-
-	assert.match(
-		onboarding,
-		/\.no-js[\s\S]*?\.ran-booster-portability__flow\[hidden\][\s\S]*?display:\s*block;/
-	);
-	assert.match(
-		onboarding,
-		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/
-	);
+	matchAll(forcedColorsBlocks, [
+		/\.ran-booster-onboarding__welcome-skip[\s\S]*?\{[^}]*\bborder-width:\s*2px;[^}]*\bborder-color:\s*ButtonBorder;[^}]*\bbackground-color:\s*ButtonFace;[^}]*\bcolor:\s*ButtonText;/,
+		/\.ran-booster-onboarding__welcome-skip[\s\S]*?:focus-visible\s*\{[^}]*\boutline-color:\s*Highlight;/,
+	]);
+	matchAll(onboarding, [
+		/\.ran-booster-portability__mode[\s\S]*?:focus-visible[^{]*\{[^}]*\boutline:/,
+		/\.no-js[\s\S]*?\.ran-booster-portability__flow\[hidden\][\s\S]*?display:\s*block;/,
+		/\.no-js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-no-js,\s*\.js\s+\.ran-booster-admin\s+\.ran-booster-portability\s+\.hide-if-js\s*\{\s*display:\s*none;\s*\}/,
+	]);
 });
 
 test('receiver setup tabs preserve 2px inset focus ring and hide ::after when not focus-visible', () => {
@@ -407,12 +384,6 @@ test('invalid-field error border and static ValidityIndicator spacing cover Tran
 		);
 		const selector = match[1].trim().replace(/\s+/g, ' ');
 		const statePseudo = state === 'rest' ? '' : `:${state}`;
-		assert.ok(
-			selector.includes(
-				`:is(input, select, textarea)[aria-invalid="true"]${statePseudo}`
-			),
-			`Invalid-field ${state} border rule must target :is(input, select, textarea)[aria-invalid="true"]${statePseudo}`
-		);
 		assert.strictEqual(
 			selector.includes(':hover'),
 			state === 'hover',
@@ -423,16 +394,14 @@ test('invalid-field error border and static ValidityIndicator spacing cover Tran
 			state === 'focus',
 			`Invalid-field ${state} border rule must ${state === 'focus' ? 'include' : 'exclude'} :focus`
 		);
-		assert.ok(
-			selector.includes(
-				':is(.ran-booster-admin, .ran-booster-ui-dialog-portal)'
-			),
-			`Invalid-field ${state} border rule must cover admin and dialog portal scopes`
-		);
-		for (const container of requiredContainers) {
+		for (const required of [
+			`:is(input, select, textarea)[aria-invalid="true"]${statePseudo}`,
+			':is(.ran-booster-admin, .ran-booster-ui-dialog-portal)',
+			...requiredContainers,
+		]) {
 			assert.ok(
-				selector.includes(container),
-				`Invalid-field ${state} border rule must include ${container}`
+				selector.includes(required),
+				`Invalid-field ${state} border rule must include ${required}`
 			);
 		}
 	}
@@ -442,16 +411,14 @@ test('invalid-field error border and static ValidityIndicator spacing cover Tran
 	);
 	assert.ok(spacingMatch, 'Expected static ValidityIndicator spacing rule.');
 	const spacingSelector = spacingMatch[1].trim().replace(/\s+/g, ' ');
-	assert.ok(
-		spacingSelector.includes('p.ran-wp-ui-validity-indicator'),
-		'ValidityIndicator spacing rule must target p.ran-wp-ui-validity-indicator'
-	);
-	assert.ok(
-		spacingSelector.includes('.ran-booster-manual-setup__secret-form'),
-		'ValidityIndicator spacing rule must cover .ran-booster-manual-setup__secret-form'
-	);
-	assert.ok(
-		spacingSelector.includes('.ran-booster-portability__import-field'),
-		'ValidityIndicator spacing rule must cover .ran-booster-portability__import-field'
-	);
+	for (const required of [
+		'p.ran-wp-ui-validity-indicator',
+		'.ran-booster-manual-setup__secret-form',
+		'.ran-booster-portability__import-field',
+	]) {
+		assert.ok(
+			spacingSelector.includes(required),
+			`ValidityIndicator spacing rule must cover ${required}`
+		);
+	}
 });

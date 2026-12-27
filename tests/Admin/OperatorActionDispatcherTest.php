@@ -39,6 +39,7 @@ use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\HtmxResponseCapture;
 use RAN\Troubleshooting\LocalTroubleshootingService;
@@ -51,6 +52,7 @@ use RAN\WordPress\WordPressUpdaterLock;
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class OperatorActionDispatcherTest extends TestCase {
+	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
 
 	private const SUPPORT_REPORT_ROUTE    = array(
@@ -742,13 +744,6 @@ final class OperatorActionDispatcherTest extends TestCase {
 		self::assertSame( $nonces, $GLOBALS['ran_booster_test_nonce_checks'] );
 	}
 
-	/** @param list<string> $needles */
-	private static function assert_contains_all( string $haystack, array $needles ): void {
-		foreach ( $needles as $needle ) {
-			self::assertStringContainsString( $needle, $haystack );
-		}
-	}
-
 	private static function flash_codes(): mixed {
 		return $GLOBALS['ran_booster_feedback_test']['meta'][7][ FeedbackFlash::USER_META_KEY ]['codes'] ?? null;
 	}
@@ -796,12 +791,8 @@ final class OperatorActionDispatcherTest extends TestCase {
 		?WordPressUpdaterLock $lock = null
 	): OperatorActionTestDispatcher {
 		$providers = new ProviderRegistry();
-		$plugins   = new class() extends PluginRepository {
-			public function __construct() {}
-		};
-		$themes    = new class() extends ThemeRepository {
-			public function __construct() {}
-		};
+		$plugins   = $this->createStub( PluginRepository::class );
+		$themes    = $this->createStub( ThemeRepository::class );
 
 		return new OperatorActionTestDispatcher(
 			$dashboard ?? $this->createStub( Dashboard::class ),

@@ -493,7 +493,7 @@ final class ManagedReleaseSourceBridge {
 
 		if ( $failure instanceof ProviderRequestFailed ) {
 			$reason = $failure->failure->reason;
-			$fault  = array( 'reason' => $reason );
+			$fault  = array( 'reason' => self::map_fault_reason( $failure->failure ) );
 			if ( null !== $failure->failure->http_status ) {
 				$fault['http_status'] = $failure->failure->http_status;
 			}
@@ -541,6 +541,38 @@ final class ManagedReleaseSourceBridge {
 			'ok'   => false,
 			'code' => 'operation_failed',
 		);
+	}
+
+	/** Maps closed ProviderFailure reasons onto the updater's closed ReleaseFailure::FAULT_REASONS vocabulary. */
+	private static function map_fault_reason( ProviderFailure $failure ): string {
+		return match ( $failure->reason ) {
+			'credential_missing',
+			'credential_store_unavailable' => 'credential_resolver_failed',
+			'credential_rejected',
+			'credential_expired' => 'http_401',
+			'permission_denied' => 'http_403',
+			'repository_not_found_or_no_access',
+			'repository_not_found',
+			'owner_not_found',
+			'ref_not_found' => 'http_404',
+			'blocked_by_site' => 'transport_other',
+			'http_4xx_other',
+			'repository_no_default_branch' => 422 === $failure->http_status ? 'http_422' : 'operation_failed',
+			'http_timeout',
+			'dns_failed',
+			'tls_failed',
+			'transport_other',
+			'redirect_blocked',
+			'http_5xx',
+			'rate_limited',
+			'rate_limited_secondary',
+			'plan_feature_unavailable',
+			'repository_identity_changed',
+			'response_invalid',
+			'response_too_large',
+			'credential_format_invalid' => $failure->reason,
+			default => 'operation_failed',
+		};
 	}
 
 	private function acquire_release_envelope(

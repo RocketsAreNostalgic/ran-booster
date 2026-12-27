@@ -11,6 +11,7 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GeneralSettingsAdminService;
 use RAN\Admin\PackageEditCheckCoordinator;
@@ -19,29 +20,34 @@ use RAN\Admin\PackageRepositoryBranchCheckService;
 use RAN\Admin\ProviderProfileListPresenter;
 use RAN\Admin\ProviderRepositoryInventoryPresenter;
 use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Admin\SettingsAdminController;
 use RAN\Admin\TroubleshootingAdminController;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryWebUrlResolver;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\WordPress\WordPressUpdaterLock;
 
 final class AdminDecomposedServicesTest extends TestCase {
+	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
 
 	#[Before]
@@ -87,15 +93,7 @@ final class AdminDecomposedServicesTest extends TestCase {
 	}
 
 	public function test_branch_check_service_refuses_release_packages_and_confirms_repository_identity(): void {
-		$provider = new ExternalFixtureProvider( 'gh' );
-		$registry = new ProviderRegistry( array( $provider ) );
-
-		$service = new PackageRepositoryBranchCheckService(
-			$registry,
-			new InMemoryPublicRepositoryLookupProfileStore(),
-			new RepositoryBranchCheckEvidenceStore(),
-			new WordPressUpdaterLock()
-		);
+		$service = $this->branch_check_service( new ExternalFixtureProvider( 'gh' ) );
 
 		$release_package = $this->package( 'rel/rel.php', 'gh', 'owner/repo', 'repo-1', PackageSource::RELEASE_ASSET );
 		self::assertSame( 'unable_to_check', $service->check( 'plugin', $release_package ) );
@@ -114,39 +112,20 @@ final class AdminDecomposedServicesTest extends TestCase {
 	}
 
 	public function test_branch_check_confirm_repository_logs_provider_failure_metadata_secret_free(): void {
-		$inner    = new ExternalFixtureProvider( 'gh' );
-		$provider = new class( $inner ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public function __construct( private readonly ExternalFixtureProvider $inner ) {}
-
-			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
-				return $this->inner->get_metadata();
-			}
-
-			public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
-				return $this->inner->get_credential_policy();
-			}
-
-			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
-				unset( $request );
-				throw new ProviderRequestFailed(
-					new ProviderFailure( 'rate_limited', 429, 120, source_code: 'rate_limit_exceeded' ),
-					new \RuntimeException( 'ghp_secret_confirm_canary_1234567890' )
-				);
-			}
-
-			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
-				return $this->inner->prepare_archive( $request );
-			}
-		};
-
-		$service = new PackageRepositoryBranchCheckService(
-			new ProviderRegistry( array( $provider ) ),
-			new InMemoryPublicRepositoryLookupProfileStore(),
-			new RepositoryBranchCheckEvidenceStore(),
-			new WordPressUpdaterLock()
+		$canary = 'ghp_secret_confirm_canary_' . str_repeat( '1', 10 );
+		$inner  = new ExternalFixtureProvider( 'gh' );
+		/** @var RepositoryProvider&ProviderCredentialPolicySupplier&Stub $provider */
+		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class ) );
+		$provider->method( 'get_metadata' )->willReturn( $inner->get_metadata() );
+		$provider->method( 'get_credential_policy' )->willReturn( $inner->get_credential_policy() );
+		$provider->method( 'resolve_repository' )->willThrowException(
+			new ProviderRequestFailed(
+				new ProviderFailure( 'rate_limited', 429, 120, source_code: 'rate_limit_exceeded' ),
+				new \RuntimeException( $canary )
+			)
 		);
+
+		$service = $this->branch_check_service( $provider );
 		$package = $this->package( 'cur/cur.php', 'gh', 'owner/repo', 'repo-1', PackageSource::BRANCH );
 
 		$this->start_log_capture();
@@ -158,92 +137,53 @@ final class AdminDecomposedServicesTest extends TestCase {
 		}
 
 		$joined = implode( "\n", $lines );
-		self::assertStringContainsString( 'repository identity confirmation failed', $joined );
-		self::assertStringContainsString( '"reason":"rate_limited"', $joined );
-		self::assertStringContainsString( '"http_status":429', $joined );
-		self::assertStringContainsString( '"retry_after":120', $joined );
-		self::assertStringContainsString( '"source_code":"rate_limit_exceeded"', $joined );
+		self::assert_contains_all(
+			$joined,
+			array(
+				'repository identity confirmation failed',
+				'"reason":"rate_limited"',
+				'"http_status":429',
+				'"retry_after":120',
+				'"source_code":"rate_limit_exceeded"',
+			)
+		);
 		self::assertStringNotContainsString( 'ghp_secret_confirm_canary', $joined );
 	}
 
 	public function test_repository_inventory_presenter_encodes_nested_group_repository_urls_per_segment(): void {
 		$nested_pkg = $this->package( 'site/site.php', 'gl', 'group/subgroup/site', 'repo-gl-1', PackageSource::BRANCH );
-		$plugins    = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $nested_pkg ) );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-
-		$provider = new ExternalFixtureProvider( 'gl' );
-		$secrets  = $this->createStub( SecretsFile::class );
-		$secrets->method( 'webhook_profiles' )->willReturn( array() );
-
-		$inventory = new ProviderRepositoryInventoryPresenter(
-			new ProviderRegistry( array( $provider ) ),
-			$secrets,
-			$plugins,
-			$themes
-		);
+		$provider   = new ExternalFixtureProvider( 'gl' );
+		$inventory  = $this->inventory_presenter( array( $nested_pkg ), $provider );
 
 		$all = $inventory->managed_repositories( 'gl', $provider, false );
 		self::assertTrue( $all['available'] );
 		self::assertCount( 1, $all['repositories'] );
-		$repo = $all['repositories'][0];
 		self::assertSame(
 			rtrim( $provider->get_metadata()->repository_url_base, '/' ) . '/group/subgroup/site',
-			$repo['repository_url'] ?? null
+			$all['repositories'][0]['repository_url'] ?? null
 		);
 	}
 
 	public function test_repository_inventory_presenter_resolves_default_credential_for_private_packages_and_omits_unresolved_urls(): void {
-		$private_pkg = $this->package( 'priv/priv.php', 'gl', 'group/team/priv', 'repo-gl-priv', PackageSource::BRANCH, DeploymentPolicy::MANUAL, true );
-		$public_pkg  = $this->package( 'pub/pub.php', 'gl', 'group/team/pub', 'repo-gl-pub', PackageSource::BRANCH, DeploymentPolicy::MANUAL, false );
-
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $private_pkg, $public_pkg ) );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-
-		$inner    = new ExternalFixtureProvider( 'gl' );
-		$provider = new class( $inner ) implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\RepositoryWebUrlResolver {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			/** @var array<string, ?string> */
-			public array $seen_credentials = array();
-
-			public function __construct( private readonly ExternalFixtureProvider $inner ) {
-			}
-
-			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
-				return $this->inner->get_metadata();
-			}
-
-			public function get_credential_policy(): \RAN\RepositoryProvider\ProviderCredentialPolicy {
-				return $this->inner->get_credential_policy();
-			}
-
-			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
-				return $this->inner->resolve_repository( $request );
-			}
-
-			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
-				return $this->inner->prepare_archive( $request );
-			}
-
-			public function repository_web_url( string $locator, string $provider_repository_id = '', ?string $credential_id = null ): ?string {
+		$private_pkg      = $this->package( 'priv/priv.php', 'gl', 'group/team/priv', 'repo-gl-priv', PackageSource::BRANCH, DeploymentPolicy::MANUAL, true );
+		$public_pkg       = $this->package( 'pub/pub.php', 'gl', 'group/team/pub', 'repo-gl-pub', PackageSource::BRANCH, DeploymentPolicy::MANUAL, false );
+		$inner            = new ExternalFixtureProvider( 'gl' );
+		$seen_credentials = array();
+		/** @var RepositoryProvider&ProviderCredentialPolicySupplier&RepositoryWebUrlResolver&Stub $provider */
+		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class, RepositoryWebUrlResolver::class ) );
+		$provider->method( 'get_metadata' )->willReturn( $inner->get_metadata() );
+		$provider->method( 'get_credential_policy' )->willReturn( $inner->get_credential_policy() );
+		$provider->method( 'repository_web_url' )->willReturnCallback(
+			static function ( string $locator, string $provider_repository_id = '', ?string $credential_id = null ) use ( &$seen_credentials ): ?string {
 				unset( $provider_repository_id );
-				$this->seen_credentials[ $locator ] = $credential_id;
+				$seen_credentials[ $locator ] = $credential_id;
 
 				return SecretsFile::CONSTANT_PROFILE === $credential_id
 					? 'https://git.internal.test/gitlab/' . $locator
 					: null;
 			}
-
-			public function repository_webhook_settings_url( string $locator, string $provider_repository_id = '', ?string $credential_id = null ): ?string {
-				unset( $locator, $provider_repository_id, $credential_id );
-
-				return null;
-			}
-		};
+		);
+		$provider->method( 'repository_webhook_settings_url' )->willReturn( null );
 
 		$profiles = array(
 			'cred_default_gl' => array(
@@ -259,21 +199,12 @@ final class AdminDecomposedServicesTest extends TestCase {
 			}
 		);
 
-		$inventory = new ProviderRepositoryInventoryPresenter(
-			new ProviderRegistry( array( $provider ) ),
-			$secrets,
-			$plugins,
-			$themes
-		);
+		$inventory = $this->inventory_presenter( array( $private_pkg, $public_pkg ), $provider, $secrets );
 
 		// A sole saved file credential must not be resolved implicitly for a Default private package.
-		$without_constant = $inventory->managed_repositories( 'gl', $provider, false );
-		$by_id            = array();
-		foreach ( $without_constant['repositories'] as $repo ) {
-			$by_id[ $repo['repository_id'] ] = $repo;
-		}
-		self::assertArrayHasKey( 'group/team/priv', $provider->seen_credentials );
-		self::assertNull( $provider->seen_credentials['group/team/priv'] );
+		$by_id = self::index_repositories_by_id( $inventory->managed_repositories( 'gl', $provider, false ) );
+		self::assertArrayHasKey( 'group/team/priv', $seen_credentials );
+		self::assertNull( $seen_credentials['group/team/priv'] );
 		self::assertNull( $by_id['repo-gl-priv']['repository_url'] ?? null );
 
 		// A configured deployment constant resolves as the default credential for private packages only.
@@ -281,15 +212,11 @@ final class AdminDecomposedServicesTest extends TestCase {
 			'id'         => SecretsFile::CONSTANT_PROFILE,
 			'configured' => true,
 		);
-		$all                                       = $inventory->managed_repositories( 'gl', $provider, false );
-		$by_id                                     = array();
-		foreach ( $all['repositories'] as $repo ) {
-			$by_id[ $repo['repository_id'] ] = $repo;
-		}
+		$by_id                                     = self::index_repositories_by_id( $inventory->managed_repositories( 'gl', $provider, false ) );
 
-		self::assertSame( SecretsFile::CONSTANT_PROFILE, $provider->seen_credentials['group/team/priv'] ?? null );
-		self::assertArrayHasKey( 'group/team/pub', $provider->seen_credentials );
-		self::assertNull( $provider->seen_credentials['group/team/pub'] );
+		self::assertSame( SecretsFile::CONSTANT_PROFILE, $seen_credentials['group/team/priv'] ?? null );
+		self::assertArrayHasKey( 'group/team/pub', $seen_credentials );
+		self::assertNull( $seen_credentials['group/team/pub'] );
 		self::assertSame( 'https://git.internal.test/gitlab/group/team/priv', $by_id['repo-gl-priv']['repository_url'] ?? null );
 		self::assertNull( $by_id['repo-gl-pub']['repository_url'] ?? null );
 	}
@@ -299,22 +226,8 @@ final class AdminDecomposedServicesTest extends TestCase {
 		$release_pkg = $this->package( 'beta/beta.php', 'gh', 'Owner/Alpha', 'repo-1', PackageSource::RELEASE_ASSET, DeploymentPolicy::MANUAL );
 		$conflict_a  = $this->package( 'one/one.php', 'gh', 'Owner/Conflict', 'repo-a', PackageSource::BRANCH );
 		$conflict_b  = $this->package( 'two/two.php', 'gh', 'owner/conflict', 'repo-b', PackageSource::BRANCH );
-
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( $branch_pkg, $release_pkg, $conflict_a, $conflict_b ) );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-
-		$provider = new ExternalFixtureProvider( 'gh' );
-		$secrets  = $this->createStub( SecretsFile::class );
-		$secrets->method( 'webhook_profiles' )->willReturn( array() );
-
-		$inventory = new ProviderRepositoryInventoryPresenter(
-			new ProviderRegistry( array( $provider ) ),
-			$secrets,
-			$plugins,
-			$themes
-		);
+		$provider    = new ExternalFixtureProvider( 'gh' );
+		$inventory   = $this->inventory_presenter( array( $branch_pkg, $release_pkg, $conflict_a, $conflict_b ), $provider );
 
 		$preloaded = $inventory->try_provider_packages( 'gh' );
 		self::assertNotNull( $preloaded );
@@ -323,19 +236,13 @@ final class AdminDecomposedServicesTest extends TestCase {
 
 		self::assertTrue( $all['available'] );
 		self::assertSame( array( 'owner' ), $all['owners'] );
-		$by_id = array();
-		foreach ( $all['repositories'] as $repo ) {
-			$by_id[ $repo['repository_id'] ] = $repo;
-		}
+		$by_id = self::index_repositories_by_id( $all );
 		self::assertSame( 'mixed', $by_id['repo-1']['source'] ?? null );
 		self::assertSame( 2, $by_id['repo-1']['package_count'] );
 		self::assertTrue( (bool) ( $by_id['repo-1']['has_automatic_branch_consumer'] ?? false ) );
 		self::assertTrue( (bool) ( $by_id['repo-a']['identity_conflict'] ?? false ) );
 
-		$branch_by_id = array();
-		foreach ( $branch['repositories'] as $repo ) {
-			$branch_by_id[ $repo['repository_id'] ] = $repo;
-		}
+		$branch_by_id = self::index_repositories_by_id( $branch );
 		self::assertSame( 'branch', $branch_by_id['repo-1']['source'] ?? null );
 		self::assertSame( 1, $branch_by_id['repo-1']['package_count'] );
 
@@ -350,8 +257,27 @@ final class AdminDecomposedServicesTest extends TestCase {
 	}
 
 	public function test_profile_list_presenter_projects_filtered_tables_summaries_and_explicit_query_confirm(): void {
-		$presenter  = new ProviderProfileListPresenter();
-		$projection = $presenter->project(
+		$credential_profile = static fn ( string $id, string $label ): array => array(
+			'id'            => $id,
+			'label'         => $label,
+			'kind'          => 'pat',
+			'configured'    => true,
+			'editable'      => true,
+			'source'        => 'file',
+			'configuration' => array(),
+			'expiry_status' => array(
+				'stage'       => 'future',
+				'badge_label' => 'Active',
+				'badge_tone'  => 'neutral',
+			),
+			'usage'         => array(
+				'available' => true,
+				'total'     => 0,
+				'packages'  => array(),
+			),
+		);
+
+		$projection = ( new ProviderProfileListPresenter() )->project(
 			array(
 				'provider'              => array(
 					'code'             => 'gh',
@@ -388,44 +314,8 @@ final class AdminDecomposedServicesTest extends TestCase {
 					'per_page' => 20,
 				),
 				'credential_profiles'   => array(
-					array(
-						'id'            => 'cred_alpha',
-						'label'         => 'Alpha Token',
-						'kind'          => 'pat',
-						'configured'    => true,
-						'editable'      => true,
-						'source'        => 'file',
-						'configuration' => array(),
-						'expiry_status' => array(
-							'stage'       => 'future',
-							'badge_label' => 'Active',
-							'badge_tone'  => 'neutral',
-						),
-						'usage'         => array(
-							'available' => true,
-							'total'     => 0,
-							'packages'  => array(),
-						),
-					),
-					array(
-						'id'            => 'cred_beta',
-						'label'         => 'Beta Token',
-						'kind'          => 'pat',
-						'configured'    => true,
-						'editable'      => true,
-						'source'        => 'file',
-						'configuration' => array(),
-						'expiry_status' => array(
-							'stage'       => 'future',
-							'badge_label' => 'Active',
-							'badge_tone'  => 'neutral',
-						),
-						'usage'         => array(
-							'available' => true,
-							'total'     => 0,
-							'packages'  => array(),
-						),
-					),
+					$credential_profile( 'cred_alpha', 'Alpha Token' ),
+					$credential_profile( 'cred_beta', 'Beta Token' ),
 				),
 				'webhook_profiles'      => array(),
 				'automaticPackageCount' => 1,
@@ -455,36 +345,28 @@ final class AdminDecomposedServicesTest extends TestCase {
 		self::assertFalse( $invalid['saved'] );
 		self::assertTrue( $invalid['save_level_error'] );
 		self::assertNotNull( $invalid['feedback'] );
-
 		self::assertFalse( $service->check_core_updates() );
 
+		$url        = 'https://example.test/settings#storage';
 		$healthy    = SecretsStorageProvisioningResult::storage_healthy( '/tmp/secrets.json', SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL );
 		$actionable = SecretsStorageProvisioningResult::setup_available( '/tmp/secrets.json' );
-		$summary    = $service->storage_summary( $healthy, 'https://example.test/settings#storage' );
+		$summary    = $service->storage_summary( $healthy, $url );
 		self::assertNotNull( $summary );
 		self::assertSame( 'storage_healthy', $summary['status'] );
-		self::assertSame( 'healthy', $service->storage_installation_projection( $healthy, 'https://example.test/settings#storage' )['state'] );
-		self::assertSame( 'https://example.test/settings#storage', $service->storage_installation_projection( $actionable, 'https://example.test/settings#storage' )['url'] ?? null );
-		self::assertSame( 'unknown', $service->storage_installation_projection( null, 'https://example.test/settings#storage' )['state'] );
+		self::assertSame( 'healthy', $service->storage_installation_projection( $healthy, $url )['state'] );
+		self::assertSame( $url, $service->storage_installation_projection( $actionable, $url )['url'] ?? null );
+		self::assertSame( 'unknown', $service->storage_installation_projection( null, $url )['state'] );
 	}
 
 	public function test_package_edit_check_coordinator_validates_confirm_results_inventory_and_recovery(): void {
+		$different = array(
+			'outcome'       => 'different',
+			'repository'    => 'owner/new',
+			'repository_id' => '99',
+		);
 		self::assertNull( PackageEditCheckCoordinator::validated_confirm_result( 'not-an-array' ) );
 		self::assertNull( PackageEditCheckCoordinator::validated_confirm_result( array( 'outcome' => 'bogus' ) ) );
-		self::assertSame(
-			array(
-				'outcome'       => 'different',
-				'repository'    => 'owner/new',
-				'repository_id' => '99',
-			),
-			PackageEditCheckCoordinator::validated_confirm_result(
-				array(
-					'outcome'       => 'different',
-					'repository'    => 'owner/new',
-					'repository_id' => '99',
-				)
-			)
-		);
+		self::assertSame( $different, PackageEditCheckCoordinator::validated_confirm_result( $different ) );
 
 		$presenter = new ProviderSettingsPresenter(
 			new ProviderRegistry(),
@@ -536,27 +418,32 @@ final class AdminDecomposedServicesTest extends TestCase {
 		$dashboard->expects( self::never() )->method( 'post_run_troubleshooting' );
 		$dashboard->expects( self::never() )->method( 'post_generate_support_report' );
 
-		$never_called = static function (): never {
-			self::fail( 'Transport callback must not run on non-POST requests.' );
+		$unexpected_calls = array();
+		$record_transport = static function () use ( &$unexpected_calls ): never {
+			$unexpected_calls[] = 'transport';
+			throw new \LogicException( 'Transport callback must not run on non-POST requests.' );
 		};
-		$noop_nonce   = static function (): void {
-			self::fail( 'Nonce check must not run on non-POST requests.' );
+		$record_nonce     = static function () use ( &$unexpected_calls ): void {
+			$unexpected_calls[] = 'nonce';
 		};
 
-		$settings = new SettingsAdminController( $dashboard, null, $never_called, $noop_nonce, $never_called );
+		$settings = new SettingsAdminController( $dashboard, null, $record_transport, $record_nonce, $record_transport );
 		$settings->handle( 'save-general-settings', array( 'action' => 'save-general-settings' ), false, false );
 		$settings->handle( 'create-secure-storage', array( 'action' => 'create-secure-storage' ), false, false );
 		$settings->handle( 'unknown-action', array( 'action' => 'unknown-action' ), true, false );
 
-		$troubleshooting = new TroubleshootingAdminController( $dashboard, null, $never_called, $noop_nonce, $never_called, $never_called );
+		$troubleshooting = new TroubleshootingAdminController( $dashboard, null, $record_transport, $record_nonce, $record_transport, $record_transport );
 		$troubleshooting->handle( 'run-troubleshooting', array( 'action' => 'run-troubleshooting' ), false, false );
 		$troubleshooting->handle( 'manage-debug-capture', array( 'action' => 'manage-debug-capture' ), false, false );
 		$troubleshooting->handle( 'unknown-action', array( 'action' => 'unknown-action' ), true, false );
+
+		self::assertSame( array(), $unexpected_calls );
 	}
 
 	public function test_troubleshooting_controller_accepts_omitted_or_empty_provider_and_rejects_invalid_provider(): void {
-		$captured  = array();
-		$dashboard = $this->createMock( Dashboard::class );
+		$captured         = array();
+		$unexpected_calls = array();
+		$dashboard        = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::exactly( 2 ) )
 			->method( 'post_run_troubleshooting' )
 			->willReturnCallback(
@@ -564,57 +451,81 @@ final class AdminDecomposedServicesTest extends TestCase {
 					$captured[] = $payload;
 				}
 			);
-		$never_called = static function (): never {
-			self::fail( 'Unexpected redirect or HTMX response.' );
+		$record_transport = static function () use ( &$unexpected_calls ): never {
+			$unexpected_calls[] = 'transport';
+			throw new \LogicException( 'Unexpected redirect or HTMX response.' );
 		};
-		$noop_nonce   = static function (): void {};
+		$noop_nonce       = static function (): void {};
 
-		$controller = new TroubleshootingAdminController( $dashboard, null, $never_called, $noop_nonce, $never_called, $never_called );
-		$controller->handle( 'run-troubleshooting', array( 'action' => 'run-troubleshooting' ), true, false );
-		$controller->handle(
-			'run-troubleshooting',
+		$controller = new TroubleshootingAdminController( $dashboard, null, $record_transport, $noop_nonce, $record_transport, $record_transport );
+		$payloads   = array(
+			array( 'action' => 'run-troubleshooting' ),
 			array(
 				'action'   => 'run-troubleshooting',
 				'provider' => '   ',
 			),
-			true,
-			false
-		);
-		// Non-string, oversized, or control-character provider values remain rejected.
-		$controller->handle(
-			'run-troubleshooting',
+			// Non-string, oversized, or control-character provider values remain rejected.
 			array(
 				'action'   => 'run-troubleshooting',
 				'provider' => array( 'gh' ),
 			),
-			true,
-			false
-		);
-		$controller->handle(
-			'run-troubleshooting',
 			array(
 				'action'   => 'run-troubleshooting',
 				'provider' => str_repeat( 'a', 33 ),
 			),
-			true,
-			false
 		);
+		foreach ( $payloads as $payload ) {
+			$controller->handle( 'run-troubleshooting', $payload, true, false );
+		}
 
-		self::assertSame(
-			array(
-				array(
-					'provider'      => null,
-					'credential_id' => null,
-					'repository'    => null,
-				),
-				array(
-					'provider'      => null,
-					'credential_id' => null,
-					'repository'    => null,
-				),
-			),
-			$captured
+		self::assertSame( array(), $unexpected_calls );
+		$expected_empty = array(
+			'provider'      => null,
+			'credential_id' => null,
+			'repository'    => null,
 		);
+		self::assertSame( array( $expected_empty, $expected_empty ), $captured );
+	}
+
+	private function branch_check_service( RepositoryProvider $provider ): PackageRepositoryBranchCheckService {
+		return new PackageRepositoryBranchCheckService(
+			new ProviderRegistry( array( $provider ) ),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new RepositoryBranchCheckEvidenceStore(),
+			new WordPressUpdaterLock()
+		);
+	}
+
+	/** @param list<Package> $plugins_list */
+	private function inventory_presenter( array $plugins_list, RepositoryProvider $provider, ?SecretsFile $secrets = null ): ProviderRepositoryInventoryPresenter {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $plugins_list );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		if ( null === $secrets ) {
+			$secrets = $this->createStub( SecretsFile::class );
+			$secrets->method( 'webhook_profiles' )->willReturn( array() );
+		}
+
+		return new ProviderRepositoryInventoryPresenter(
+			new ProviderRegistry( array( $provider ) ),
+			$secrets,
+			$plugins,
+			$themes
+		);
+	}
+
+	/**
+	 * @param array{repositories: list<array<string, mixed>>} $inventory
+	 * @return array<string, array<string, mixed>>
+	 */
+	private static function index_repositories_by_id( array $inventory ): array {
+		$by_id = array();
+		foreach ( $inventory['repositories'] as $repo ) {
+			$by_id[ (string) $repo['repository_id'] ] = $repo;
+		}
+
+		return $by_id;
 	}
 
 	private function package(
@@ -629,17 +540,8 @@ final class AdminDecomposedServicesTest extends TestCase {
 		$plugin = Plugin::from_wp_array(
 			$identifier,
 			array(
-				'Name'        => 'Fixture ' . $identifier,
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => 'Fixture',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Fixture ' . $identifier,
-				'AuthorName'  => 'Fixture',
+				'Name'    => 'Fixture ' . $identifier,
+				'Version' => '1.0.0',
 			)
 		);
 		$plugin->set_repository( new ManagedRepository( $provider, $repository, $repository_id, 'main', $is_private, null ) );

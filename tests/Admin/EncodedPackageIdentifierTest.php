@@ -1,39 +1,35 @@
 <?php
+/**
+ * Encoding and nonce-preservation tests for package identifiers containing percent, query, fragment, or invalid bytes.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
-
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\AdminPackageProjection;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
-use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Booster;
-use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Secrets\SecretsFile;
-use RAN\Storage\CredentialUsageReader;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\BuildsStubDashboard;
 use RAN\Theme;
-use RAN\Troubleshooting\LocalTroubleshootingService;
-use RAN\Troubleshooting\TroubleshootingService;
 
 final class EncodedPackageIdentifierTest extends TestCase {
+	use BuildsStubDashboard;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
+	#[Before]
+	public function set_up_identifier_globals(): void {
 		$_GET                      = array();
 		$_POST                     = array();
 		$_SERVER['REQUEST_METHOD'] = 'GET';
@@ -55,8 +51,8 @@ final class EncodedPackageIdentifierTest extends TestCase {
 		$GLOBALS['ran_booster_test_nonce_valid']                 = true;
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	#[After]
+	public function tear_down_identifier_globals(): void {
 		$_GET  = array();
 		$_POST = array();
 		unset(
@@ -84,21 +80,15 @@ final class EncodedPackageIdentifierTest extends TestCase {
 
 		foreach ( $cases as $raw => $expected ) {
 			$parsed = $this->parse_sanitized_url_query( add_query_arg( array( 'package' => $raw ), $base ) );
-			self::assertSame( $expected, $parsed['package'] ?? null );
+			self::assertSame( $expected, $parsed['package'] ?? null, $raw );
 		}
 	}
 
 	/** @return array<string, array{string, string}> */
 	public static function encoded_identifiers(): array {
-		return array(
-			'plugin literal percent-20'   => array( 'plugin', 'my-plugin/m%20ain.php' ),
-			'plugin raw ampersand'        => array( 'plugin', 'my-plugin/a&b.php' ),
-			'plugin html entity filename' => array( 'plugin', 'my-plugin/a&amp;b.php' ),
-			'plugin plus and hash'        => array( 'plugin', 'my-plugin/a+b#c.php' ),
-			'plugin malformed utf8 byte'  => array( 'plugin', "my-plugin/bad\x80.php" ),
-			'theme percent and ampersand' => array( 'theme', 'my-theme%20a&b' ),
-			'theme plus and hash'         => array( 'theme', 'my-theme+a#b' ),
-			'theme malformed utf8 byte'   => array( 'theme', "bad-theme\x80" ),
+		return self::valid_utf8_encoded_identifiers() + array(
+			'plugin malformed utf8 byte' => array( 'plugin', "my-plugin/bad\x80.php" ),
+			'theme malformed utf8 byte'  => array( 'theme', "bad-theme\x80" ),
 		);
 	}
 
@@ -133,7 +123,7 @@ final class EncodedPackageIdentifierTest extends TestCase {
 	}
 
 	#[DataProvider( 'encoded_identifiers' )]
-	public function test_recovery_view_encodes_recovery_target_in_form_action_without_double_encoding( string $type, string $identifier ): void {
+	public function test_recovery_view_encodes_recovery_target_and_settings_link_without_double_encoding( string $type, string $identifier ): void {
 		$package_view = $this->presenter( $type );
 
 		foreach ( array( 'damaged', 'unregistered' ) as $recovery_state ) {
@@ -156,13 +146,9 @@ final class EncodedPackageIdentifierTest extends TestCase {
 			$action = $this->extract_single_attribute( $html, '/<form method="post" action="([^"]+)"/' );
 			$this->assert_query_param_preserved( $action, 'recovery_target', $identifier, $this->page_query( $package_view, array( 'recovery' => '1' ) ) );
 		}
-	}
 
-	#[DataProvider( 'encoded_identifiers' )]
-	public function test_recovery_view_encodes_package_settings_link_without_double_encoding( string $type, string $identifier ): void {
-		$package_view = $this->presenter( $type );
-		$html         = $this->render_recovery_view( $package_view, $identifier, 'healthy', 'Management settings are available.', null );
-		$href         = $this->extract_single_attribute( $html, '/href="([^"]+)">Open package settings<\/a>/' );
+		$healthy_html = $this->render_recovery_view( $package_view, $identifier, 'healthy', 'Management settings are available.', null );
+		$href         = $this->extract_single_attribute( $healthy_html, '/href="([^"]+)">Open package settings<\/a>/' );
 		$this->assert_query_param_preserved( $href, 'package', $identifier, $this->page_query( $package_view ) );
 	}
 
@@ -309,7 +295,7 @@ final class EncodedPackageIdentifierTest extends TestCase {
 		foreach ( array( 'edit', 'install', 'update', 'unlink', 'unlink-absent', 'unlink-on-disk', 'already-managed', 'connect', 'connect-unchanged' ) as $operation ) {
 			$this->set_notice_query( $type, $operation, $identifier );
 
-			$dashboard          = $this->recording_dashboard();
+			$dashboard          = $this->dashboard();
 			$notice             = $controller->add_success_notice( $dashboard, $type );
 			$expected_operation = in_array( $operation, array( 'connect', 'connect-unchanged' ), true ) ? 'edit' : $operation;
 
@@ -442,7 +428,7 @@ PHP;
 		foreach ( array( 'edit', 'unlink', 'unlink-absent', 'unlink-on-disk' ) as $operation ) {
 			$this->set_notice_query( $type, $operation, $identifier );
 
-			$dashboard = $this->recording_dashboard();
+			$dashboard = $this->dashboard();
 			self::assertNull( $controller->add_success_notice( $dashboard, $type ), $operation );
 			self::assertSame( array(), $dashboard->messages, $operation );
 		}
@@ -589,17 +575,8 @@ PHP;
 			$package = Plugin::from_wp_array(
 				$identifier,
 				array(
-					'Name'        => 'Example Plugin',
-					'PluginURI'   => '',
-					'Version'     => '1.0.0',
-					'Description' => '',
-					'Author'      => '',
-					'AuthorURI'   => '',
-					'TextDomain'  => '',
-					'DomainPath'  => '',
-					'Network'     => false,
-					'Title'       => 'Example Plugin',
-					'AuthorName'  => '',
+					'Name'    => 'Example Plugin',
+					'Version' => '1.0.0',
 				)
 			);
 		} else {
@@ -617,19 +594,5 @@ PHP;
 		$package->set_source( PackageSource::BRANCH, 1 );
 
 		return $package;
-	}
-
-	private function recording_dashboard(): Dashboard {
-		$secrets  = new SecretsFile( null, array() );
-		$registry = new ProviderRegistry( array() );
-
-		return new Dashboard(
-			new Database(),
-			new PluginRepository(),
-			new Booster(),
-			new ThemeRepository(),
-			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
-			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry )
-		);
 	}
 }

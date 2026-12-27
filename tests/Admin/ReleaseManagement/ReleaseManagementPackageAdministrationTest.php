@@ -1239,8 +1239,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_managed_browser_uses_saved_identity_and_keeps_word_press_as_installer(): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_list       = new RepositoryReleaseCandidateList(
 			array(
@@ -1352,8 +1355,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'package_types' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_chosen_install_binds_the_inspected_artifact_and_rechecks_manual_policy( string $type, string $identifier ): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type ) );
 		$tracking->candidate_inspection = self::ready_preflight( '1.0.0' );
 		$controls                       = ReleaseManagementFixture::controls( $tracking );
@@ -1424,8 +1430,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'valid_nonce_ticks' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_chosen_install_nonces_accept_both_valid_ticks_and_reject_invalid_nonces( int $tick ): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
 		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_inspection = self::ready_preflight( '1.0.0' );
@@ -1443,8 +1452,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertCount( 1, $GLOBALS['ran_booster_read_only_check']['calls'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_manual_package_can_install_an_older_stable_release_on_production(): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$tracking                                     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.0.1' ) );
 		$tracking->candidate_inspection               = self::ready_preflight( '1.0.0' );
@@ -1461,8 +1473,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'managed_picker_relationships' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_managed_listing_and_inspection_share_the_updater_release_order( string $installed, string $candidate, string $expected ): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
 		$this->assert_managed_picker_relationship( $installed, $candidate, $expected );
 	}
 
@@ -1535,8 +1549,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( 2, $tracking->status_reads );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_managed_candidate_inspection_recomputes_relationship_from_the_fresh_installed_version(): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
 		$tracking                             = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_inspection       = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.2.0', 'https://example.test/releases/v1.2.0', 'v1.2.0', '1.2.0', 'newer' );
 		$tracking->after_candidate_inspection = static function () use ( $tracking ): void {
@@ -1659,8 +1675,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	/** @param list<string> $required_capabilities */
 	#[DataProvider( 'native_update_routes' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_native_update_renders_an_authorized_target_and_nonce_without_picker_activity( string $type, string $identifier, string $route, string $nonce_action, array $required_capabilities ): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		self::set_site_offer( $type, $identifier, '2.0', 'identity-bound-offer' );
 		$status   = ReleaseManagementFixture::status( 'release_asset', $type, update_available: true );
 		$tracking = new ReleaseTrackingFacadeDouble( $status );
@@ -1728,8 +1747,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'native_update_repository_blocks' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_repository_block_suppresses_cached_offer_in_package_operations_and_release_track( string $type, string $identifier, string $failure_code, string $heading ): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		self::set_site_offer( $type, $identifier, '2.0', 'identity-bound-offer' );
 		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: $failure_code, update_available: true ) );
 		$controls = ReleaseManagementFixture::controls( $tracking );
@@ -3477,6 +3499,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	#[DataProvider( 'native_chooser_blockers' )]
 	public function test_native_switch_explains_blockers_before_listing( string $blocker, string $expected ): void {
+		self::load_release_version();
 		$tracking                              = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( deployment_policy: 'disabled' === $blocker ? 'disabled' : 'manual' ) );
 		$tracking->unresolved_attempt          = 'unresolved-attempt' === $blocker;
 		$tracking->throw_on_unresolved_attempt = 'attempt-error' === $blocker;
@@ -4901,8 +4924,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_releases_changed_repository_disables_review_update_and_switch_to_branch_while_keeping_check_now_enabled(): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		self::set_site_offer( 'plugin', 'example/example.php', '2.0.0', 'identity-bound-offer' );
 		$status   = ReleaseManagementFixture::status( 'release_asset', update_available: true );
 		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( $status ) );
@@ -5126,8 +5152,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'package_types' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_inspect_reports_every_bounded_chosen_refusal_reason_and_manual_install_payload( string $type, string $identifier ): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
 		$inspect = function ( ReleaseTrackingStatus $status, string $release_id = '42', string $version = '1.2.0', string $channel = 'stable', bool $forced_off = false ) use ( $type, $identifier ): array {
 			$tracking                       = new ReleaseTrackingFacadeDouble( $status );
 			$tracking->candidate_inspection = self::ready_preflight( $version, $release_id );
@@ -5281,8 +5309,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	#[DataProvider( 'package_types' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_switch_to_manual_chosen_install_saves_policy_and_reports_outcomes_and_refusals( string $type, string $identifier ): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$prepare_manual_post = function ( string $policy = 'automatic', string $version = '1.2.0' ) use ( $type, $identifier ): array {
 			$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: $policy, installed_version: '1.0.0' ) );
 			$tracking->candidate_inspection = self::ready_preflight( $version );
@@ -5505,8 +5536,11 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assert_omits_all( $branch_html, array( 'data-ran-booster-ui-disclosure="package-switch-to-releases"', '<details id="ran-booster-switch-to-releases"', '<summary', 'data-ran-booster-use-releases' ) );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_request_boundary_and_install_chosen_log_secret_free_exceptions(): void {
-		self::load_release_version();
+		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$secret = 'ghp_' . str_repeat( 'a', 36 );
 		$lines  = $this->capture_log_lines(
 			function () use ( $secret ): void {
@@ -5601,6 +5635,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	public function test_managed_switch_chooser_signed_redirect_renders_structured_rate_limit_time_notice(): void {
+		self::load_release_version();
 		$retry_at = time() + 180;
 		$iso_time = gmdate( 'Y-m-d\TH:i:s\Z', $retry_at );
 		$cases    = array(

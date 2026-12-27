@@ -9,11 +9,14 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\AdminTabRegistry;
+use RAN\Admin\Component\AdminIcon;
 use RAN\Admin\CoreSelfUpdateDevelopmentNotice;
 use RAN\Admin\CredentialExpiryNotice;
 use RAN\Admin\DatabaseCompatibilityNotice;
@@ -35,6 +38,7 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\ActivityConnection;
+use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Theme;
 use RAN\Webhook\WebhookStateStore;
 use RuntimeException;
@@ -44,12 +48,11 @@ require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../Activity/ActivityConnection.php';
 
 /** Contracts for WP Dashboard status widget registration, asset budget, projection, and rendering. */
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
 final class DashboardWidgetTest extends TestCase {
+	use AssertsMarkupStrings;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	public function set_up_widget_globals(): void {
 		$GLOBALS['ran_booster_repository_admin_inline_styles'] = array();
 		$GLOBALS['ran_booster_runtime_actions']                = array();
 		$GLOBALS['ran_booster_test_capabilities']              = array( 'manage_options' => true );
@@ -59,11 +62,13 @@ final class DashboardWidgetTest extends TestCase {
 		$GLOBALS['ran_booster_asset_test_enqueued_scripts']    = array();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
-		unset( $GLOBALS['ran_booster_repository_admin_inline_styles'], $GLOBALS['ran_booster_runtime_actions'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_asset_test_enqueued_styles'], $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+	#[After]
+	public function tear_down_widget_globals(): void {
+		unset( $GLOBALS['ran_booster_repository_admin_inline_styles'], $GLOBALS['ran_booster_runtime_actions'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_asset_test_enqueued_styles'], $GLOBALS['ran_booster_asset_test_enqueued_scripts'], $GLOBALS['ran_booster_package_view_multisite'] );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_init_hooks_dashboard_setup_and_non_admin_cannot_register_or_render(): void {
 		$booster = $this->widget_booster( new CoreContainer() );
 		$booster->init();
@@ -79,6 +84,8 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertSame( '', (string) ob_get_clean() );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_admin_registration_uses_plain_text_title_and_scoped_inline_css_budget(): void {
 		require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
 
@@ -106,9 +113,7 @@ final class DashboardWidgetTest extends TestCase {
 		$inline = $GLOBALS['ran_booster_repository_admin_inline_styles']['dashboard'] ?? array();
 		self::assertCount( 1, $inline );
 		self::assertStringStartsWith( '#ran_booster_dashboard_widget{', $inline[0] );
-		foreach ( array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#12395b', 'grid-template-columns:minmax(0,1fr) auto', '@container (max-width:260px)', 'flex-wrap:wrap', 'max-inline-size:100%', '@container (max-width:240px)', '@media (forced-colors:active)', '.ran-booster-dash__tiles .rbd-th svg{color:LinkText}', '.ran-booster-dash h3 svg,.ran-booster-dash__activity .rbd-ao svg{color:CanvasText}', '.ran-booster-dash__alert.is-error', 'CanvasText', 'LinkText', 'Highlight' ) as $needle ) {
-			self::assertStringContainsString( $needle, $inline[0] );
-		}
+		self::assert_contains_all( $inline[0], array( '.postbox-header>h2{display:inline-flex;align-items:center;justify-content:flex-start;gap:7px}', '.postbox-header>h2::before', 'mask:', '18px', '#12395b', 'grid-template-columns:minmax(0,1fr) auto', '@container (max-width:260px)', 'flex-wrap:wrap', 'max-inline-size:100%', '@container (max-width:240px)', '@media (forced-colors:active)', '.ran-booster-dash__tiles .rbd-th svg{color:LinkText}', '.ran-booster-dash h3 svg,.ran-booster-dash__activity .rbd-ao svg{color:CanvasText}', '.ran-booster-dash__alert.is-error', 'CanvasText', 'LinkText', 'Highlight' ) );
 		self::assertLessThan( 6000, strlen( $inline[0] ) );
 		self::assertSame( array( 'ran-booster-menu' ), $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
@@ -125,7 +130,7 @@ final class DashboardWidgetTest extends TestCase {
 		);
 		$presenter = new OnboardingPresenter();
 		$payload   = $presenter->build_dashboard_widget(
-			$this->plugins_repo( array( $this->plugin( 'acme/acme.php', 'Acme Plugin' ), $this->plugin( 'beta/beta.php', 'Beta Plugin' ) ) ),
+			$this->plugins_repo( array( Plugin::from_wp_array( 'acme/acme.php', array( 'Name' => 'Acme Plugin' ) ), Plugin::from_wp_array( 'beta/beta.php', array( 'Name' => 'Beta Plugin' ) ) ) ),
 			$this->themes_repo( array() ),
 			$activity,
 			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
@@ -142,12 +147,8 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertSame( array(), $payload['alerts'] );
 		self::assertNull( $payload['alert_tone'] );
 		self::assertCount( 3, $payload['activity']['records'] );
-		foreach ( array( 'ran-booster-dash__alert', '<form', '<input', '<h1', '<h2', 'older/older.php' ) as $forbidden ) {
-			self::assertStringNotContainsString( $forbidden, $html );
-		}
-		foreach ( array( '<h3>' . \RAN\Admin\Component\AdminIcon::markup( 'history', '', 15 ) . '<span>Recent activity</span></h3>', \RAN\Admin\Component\AdminIcon::markup( 'blocks', '', 18 ), \RAN\Admin\Component\AdminIcon::markup( 'site-frame', '', 18 ), \RAN\Admin\Component\AdminIcon::markup( 'sync', '', 13 ), \RAN\Admin\Component\AdminIcon::markup( 'tag', '', 13 ), 'page=ran-booster-plugins', 'page=ran-booster-themes', '<span class="rbd-c">2</span>', '<span class="rbd-c is-muted">0</span>', 'data-ran-booster-activity-tone="ok"', 'data-ran-booster-activity-tone="error"', 'is-stable-intent', 'is-high-intent', '>Succeeded<', '>Failed<', '>Needs attention<', 'Acme Plugin', '<time class="rbd-at" datetime="2026-12-18T09:30:00Z">', '<nav aria-label="RAN Booster quick links">', '>Open Overview<', '>View activity<', '<span class="rbd-ver">v1.0.0-beta.60</span>' ) as $expected ) {
-			self::assertStringContainsString( $expected, $html );
-		}
+		self::assert_omits_all( $html, array( 'ran-booster-dash__alert', '<form', '<input', '<h1', '<h2', 'older/older.php' ) );
+		self::assert_contains_all( $html, array( '<h3>' . AdminIcon::markup( 'history', '', 15 ) . '<span>Recent activity</span></h3>', AdminIcon::markup( 'blocks', '', 18 ), AdminIcon::markup( 'site-frame', '', 18 ), AdminIcon::markup( 'sync', '', 13 ), AdminIcon::markup( 'tag', '', 13 ), 'page=ran-booster-plugins', 'page=ran-booster-themes', '<span class="rbd-c">2</span>', '<span class="rbd-c is-muted">0</span>', 'data-ran-booster-activity-tone="ok"', 'data-ran-booster-activity-tone="error"', 'is-stable-intent', 'is-high-intent', '>Succeeded<', '>Failed<', '>Needs attention<', 'Acme Plugin', '<time class="rbd-at" datetime="2026-12-18T09:30:00Z">', '<nav aria-label="RAN Booster quick links">', '>Open Overview<', '>View activity<', '<span class="rbd-ver">v1.0.0-beta.60</span>' ) );
 		self::assertSame( 3, substr_count( $html, 'data-ran-booster-activity-tone=' ) );
 		$footer_pos = strpos( $html, 'class="ran-booster-dash__footer"' );
 		self::assertIsInt( $footer_pos );
@@ -163,9 +164,7 @@ final class DashboardWidgetTest extends TestCase {
 		self::assertNull( $payload['inventory']['themes'] );
 		self::assertSame( array(), $payload['alerts'] );
 		self::assertSame( 2, substr_count( $html, 'rbd-c is-unknown">Unknown<' ) );
-		self::assertStringContainsString( 'class="ran-booster-dash__empty"', $html );
-		self::assertStringContainsString( 'No recent activity yet.', $html );
-		self::assertStringContainsString( 'page=ran-booster&amp;tab=overview', $html );
+		self::assert_contains_all( $html, array( 'class="ran-booster-dash__empty"', 'No recent activity yet.', 'page=ran-booster&amp;tab=overview' ) );
 	}
 
 	public function test_degraded_alerts_and_superseded_webhook_rejection_prevent_secret_or_path_leakage(): void {
@@ -192,21 +191,13 @@ final class DashboardWidgetTest extends TestCase {
 				),
 			),
 		);
-		$rejection = array(
-			'@rejected:gh' => array(
-				'schema_version' => 6,
-				'reason'         => 'signature_mismatch',
-				'rejected_at'    => '2026-12-18T08:30:00Z',
-			),
-		);
-		$payload   = $presenter->build_dashboard_widget( $this->plugins_repo( array() ), $this->themes_repo( array() ), null, array( 'status' => SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION ), $expiry, $this->webhook_store( $rejection ) );
+		$rejection = $this->rejected_webhook( 'gh', 'signature_mismatch' );
+		$payload   = $this->empty_widget( $presenter, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, $expiry, $this->webhook_store( $rejection ) );
 		$html      = $this->render( $presenter, $payload );
 
 		self::assertSame( 'error', $payload['alert_tone'] );
 		self::assertSame( array( 'storage_unavailable', 'credential_expired', 'credential_expiring', 'webhook_rejected' ), array_column( $payload['alerts'], 'id' ) );
-		foreach ( array( 'ran-booster-dash__alert is-error', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'page=ran-booster&amp;tab=gh&amp;panel=push-to-deploy' ) as $expected ) {
-			self::assertStringContainsString( $expected, $html );
-		}
+		self::assert_contains_all( $html, array( 'ran-booster-dash__alert is-error', 'Secure credential storage is unavailable.', '1 credential expired.', '1 credential expiring soon.', 'Webhook rejected (signature_mismatch).', 'Review', 'page=ran-booster&amp;tab=gh&amp;panel=push-to-deploy' ) );
 		self::assertStringNotContainsString( 'Troubleshoot', $html );
 
 		$superseded = $rejection + array(
@@ -218,14 +209,14 @@ final class DashboardWidgetTest extends TestCase {
 				'created_secret_revision' => null,
 			),
 		);
-		$recovered  = $presenter->build_dashboard_widget( $this->plugins_repo( array() ), $this->themes_repo( array() ), null, array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ), null, $this->webhook_store( $superseded ) );
+		$recovered  = $this->empty_widget( $presenter, webhooks: $this->webhook_store( $superseded ) );
 		self::assertSame( array(), $recovered['alerts'] );
 		self::assertStringNotContainsString( 'ran-booster-dash__alert', $this->render( $presenter, $recovered ) );
 	}
 
 	public function test_booster_render_dashboard_widget_reads_bound_services_without_path_leakage(): void {
 		$container = new CoreContainer();
-		$container->bind( PluginRepository::class, $this->plugins_repo( array( $this->plugin( 'acme/acme.php', 'Acme' ) ) ) );
+		$container->bind( PluginRepository::class, $this->plugins_repo( array( Plugin::from_wp_array( 'acme/acme.php', array( 'Name' => 'Acme' ) ) ) ) );
 		$container->bind( ThemeRepository::class, $this->themes_repo( array( 'starter' => new Theme() ) ) );
 		$container->bind(
 			SecretsStorageProvisioner::class,
@@ -235,29 +226,11 @@ final class DashboardWidgetTest extends TestCase {
 				}
 			}
 		);
-		$container->bind(
-			WebhookStateStore::class,
-			$this->webhook_store(
-				array(
-					'@rejected:gh' => array(
-						'schema_version' => 6,
-						'reason'         => 'signature_missing',
-						'rejected_at'    => '2026-12-18T09:00:00Z',
-					),
-				)
-			)
-		);
-		$booster               = new Booster( $container );
-		$booster->booster_path = dirname( __DIR__, 2 ) . '/';
+		$container->bind( WebhookStateStore::class, $this->webhook_store( $this->rejected_webhook( 'gh', 'signature_missing', '2026-12-18T09:00:00Z' ) ) );
 
-		ob_start();
-		$booster->render_dashboard_widget();
-		$html = (string) ob_get_clean();
-
-		self::assertStringContainsString( 'Secure credential storage is unavailable.', $html );
-		self::assertStringContainsString( 'Webhook rejected (signature_missing).', $html );
+		$html = $this->render_booster_widget( $container );
+		self::assert_contains_all( $html, array( 'Secure credential storage is unavailable.', 'Webhook rejected (signature_missing).', '<span class="rbd-c">1</span>' ) );
 		self::assertStringNotContainsString( '/srv/private/leaked-path', $html );
-		self::assertStringContainsString( '<span class="rbd-c">1</span>', $html );
 	}
 
 	public function test_webhook_rejection_alert_never_links_to_an_unavailable_provider_tab(): void {
@@ -267,97 +240,77 @@ final class DashboardWidgetTest extends TestCase {
 		$links     = new ProviderTabLinks( static fn (): AdminTabRegistry => new AdminTabRegistry( $providers ) );
 		$presenter = new OnboardingPresenter( provider_tab_links: $links );
 
-		$available = $presenter->build_dashboard_widget(
-			$this->plugins_repo( array() ),
-			$this->themes_repo( array() ),
-			null,
-			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
-			null,
-			$this->webhook_store(
-				array(
-					'@rejected:gh' => array(
-						'schema_version' => 6,
-						'reason'         => 'signature_mismatch',
-						'rejected_at'    => '2026-12-18T08:30:00Z',
-					),
-				)
-			)
-		);
+		$available = $this->empty_widget( $presenter, webhooks: $this->webhook_store( $this->rejected_webhook( 'gh', 'signature_mismatch' ) ) );
 		self::assertStringContainsString( 'page=ran-booster&tab=gh&panel=push-to-deploy', $available['alerts'][0]['url'] );
 
-		$deactivated_store = $this->webhook_store(
-			array(
-				'@rejected:bb' => array(
-					'schema_version' => 6,
-					'reason'         => 'signature_mismatch',
-					'rejected_at'    => '2026-12-18T08:30:00Z',
-				),
-			)
-		);
-		$deactivated       = $presenter->build_dashboard_widget(
-			$this->plugins_repo( array() ),
-			$this->themes_repo( array() ),
-			null,
-			array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ),
-			null,
-			$deactivated_store
-		);
+		$deactivated_store = $this->webhook_store( $this->rejected_webhook( 'bb', 'signature_mismatch' ) );
+		$deactivated       = $this->empty_widget( $presenter, webhooks: $deactivated_store );
 		self::assertStringEndsWith( 'admin.php?page=ran-booster-extensions', $deactivated['alerts'][0]['url'] );
 		self::assertStringNotContainsString( 'tab=bb', $deactivated['alerts'][0]['url'] );
 
-		$third_party_alert = function ( string $reason, string $plugin_cap, bool $can_plugins, bool $multisite = false ) use ( $presenter ): array {
+		$third_party_cases = array(
+			'single-site plugins'   => array( 'signature_mismatch', 'activate_plugins', true, false, 'https://example.test/wp-admin/plugins.php', 'Open Plugins', '' ),
+			'network plugins'       => array( 'signature_mismatch', 'manage_network_plugins', true, true, 'https://example.test/wp-admin/network/plugins.php', 'Open Plugins', null ),
+			'installation fallback' => array( 'signature_mismatch', 'manage_network_plugins', false, true, 'page=ran-booster&tab=troubleshooting&panel=installation', 'Review', null ),
+			'activity fallback'     => array( 'secret_invalid', 'manage_network_plugins', false, true, 'page=ran-booster&tab=troubleshooting&panel=activity', 'Review', null ),
+		);
+		foreach ( $third_party_cases as $label => [$reason, $plugin_cap, $can_plugins, $multisite, $expected_url, $expected_label, $expected_context] ) {
 			$GLOBALS['ran_booster_package_view_multisite'] = $multisite;
 			$GLOBALS['ran_booster_test_capabilities']      = array(
 				'manage_options' => true,
 				$plugin_cap      => $can_plugins,
 			);
-			$store = $this->webhook_store(
-				array(
-					'@rejected:zz' => array(
-						'schema_version' => 6,
-						'reason'         => $reason,
-						'rejected_at'    => '2026-12-18T08:30:00Z',
-					),
-				)
-			);
-			return $presenter->build_dashboard_widget( $this->plugins_repo( array() ), $this->themes_repo( array() ), null, array( 'status' => SecretsStorageProvisioningResult::STORAGE_HEALTHY ), null, $store )['alerts'][0];
-		};
-		try {
-			$single_plugins = $third_party_alert( 'signature_mismatch', 'activate_plugins', true );
-			self::assertSame( 'https://example.test/wp-admin/plugins.php', $single_plugins['url'] );
-			self::assertSame( 'Open Plugins', $single_plugins['action_label'] );
-			self::assertSame( '', $single_plugins['action_context'] );
-
-			$network_plugins = $third_party_alert( 'signature_mismatch', 'manage_network_plugins', true, true );
-			self::assertSame( 'https://example.test/wp-admin/network/plugins.php', $network_plugins['url'] );
-			self::assertSame( 'Open Plugins', $network_plugins['action_label'] );
-
-			$installation_fallback = $third_party_alert( 'signature_mismatch', 'manage_network_plugins', false, true );
-			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=installation', $installation_fallback['url'] );
-			self::assertSame( 'Review', $installation_fallback['action_label'] );
-
-			$activity_fallback = $third_party_alert( 'secret_invalid', 'manage_network_plugins', false, true );
-			self::assertStringEndsWith( 'page=ran-booster&tab=troubleshooting&panel=activity', $activity_fallback['url'] );
-			self::assertSame( 'Review', $activity_fallback['action_label'] );
-		} finally {
-			unset( $GLOBALS['ran_booster_package_view_multisite'] );
-			$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
+			$alert = $this->empty_widget( $presenter, webhooks: $this->webhook_store( $this->rejected_webhook( 'zz', $reason ) ) )['alerts'][0];
+			if ( str_starts_with( $expected_url, 'https://' ) ) {
+				self::assertSame( $expected_url, $alert['url'], $label );
+			} else {
+				self::assertStringEndsWith( $expected_url, $alert['url'], $label );
+			}
+			self::assertSame( $expected_label, $alert['action_label'], $label );
+			if ( null !== $expected_context ) {
+				self::assertSame( $expected_context, $alert['action_context'], $label );
+			}
 		}
+		unset( $GLOBALS['ran_booster_package_view_multisite'] );
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 
 		$container = new CoreContainer();
 		$container->bind( PluginRepository::class, $this->plugins_repo( array() ) );
 		$container->bind( ThemeRepository::class, $this->themes_repo( array() ) );
 		$container->bind( ProviderTabLinks::class, $links );
 		$container->bind( WebhookStateStore::class, $deactivated_store );
-		$booster               = new Booster( $container );
-		$booster->booster_path = dirname( __DIR__, 2 ) . '/';
 
-		ob_start();
-		$booster->render_dashboard_widget();
-		$html = (string) ob_get_clean();
-
+		$html = $this->render_booster_widget( $container );
 		self::assertStringContainsString( 'admin.php?page=ran-booster-extensions"', $html );
 		self::assertStringNotContainsString( 'tab=bb', $html );
+	}
+
+	/**
+	 * @param array{status: string, total: int|null, items: list<array{provider?: string, provider_label: string, label: string, badge_label: string, stage: string, url: string, effective_expires_at?: string|null}>}|null $expiry
+	 * @return array<string, mixed>
+	 */
+	private function empty_widget( OnboardingPresenter $presenter, string $storage_status = SecretsStorageProvisioningResult::STORAGE_HEALTHY, ?array $expiry = null, ?WebhookStateStore $webhooks = null ): array {
+		return $presenter->build_dashboard_widget( $this->plugins_repo( array() ), $this->themes_repo( array() ), null, array( 'status' => $storage_status ), $expiry, $webhooks );
+	}
+
+	private function render_booster_widget( CoreContainer $container ): string {
+		$booster               = new Booster( $container );
+		$booster->booster_path = dirname( __DIR__, 2 ) . '/';
+		ob_start();
+		$booster->render_dashboard_widget();
+
+		return (string) ob_get_clean();
+	}
+
+	/** @return array<string, array{schema_version: int, reason: string, rejected_at: string}> */
+	private function rejected_webhook( string $provider, string $reason, string $rejected_at = '2026-12-18T08:30:00Z' ): array {
+		return array(
+			'@rejected:' . $provider => array(
+				'schema_version' => 6,
+				'reason'         => $reason,
+				'rejected_at'    => $rejected_at,
+			),
+		);
 	}
 
 	/** @return Booster&object{registered: list<array{widget_id: string, widget_name: string, callback: callable}>} */
@@ -384,43 +337,26 @@ final class DashboardWidgetTest extends TestCase {
 		return (string) ob_get_clean();
 	}
 
-	private function plugin( string $file, string $name ): Plugin {
-		return new class( $file, $name ) extends Plugin {
-			public function __construct( string $file = '', string $name = '' ) {
-				$this->file = $file;
-				$this->name = $name;
-			}
-		};
-	}
-
 	/** @param list<Plugin>|null $items */
 	private function plugins_repo( ?array $items ): PluginRepository {
-		return new class( $items ) extends PluginRepository {
-			/** @param list<Plugin>|null $items */
-			public function __construct( private ?array $items ) {}
-			/** @return list<Plugin> */
-			public function all_booster_plugins(): array {
-				if ( null === $this->items ) {
-					throw new RuntimeException( 'Plugin store unavailable.' );
-				}
-				return $this->items;
-			}
-		};
+		$repo = $this->createStub( PluginRepository::class );
+		if ( null === $items ) {
+			$repo->method( 'all_booster_plugins' )->willThrowException( new RuntimeException( 'Plugin store unavailable.' ) );
+		} else {
+			$repo->method( 'all_booster_plugins' )->willReturn( $items );
+		}
+		return $repo;
 	}
 
 	/** @param array<string, Theme>|null $items */
 	private function themes_repo( ?array $items ): ThemeRepository {
-		return new class( $items ) extends ThemeRepository {
-			/** @param array<string, Theme>|null $items */
-			public function __construct( private ?array $items ) {}
-			/** @return array<string, Theme> */
-			public function all_booster_themes(): array {
-				if ( null === $this->items ) {
-					throw new RuntimeException( 'Theme store unavailable.' );
-				}
-				return $this->items;
-			}
-		};
+		$repo = $this->createStub( ThemeRepository::class );
+		if ( null === $items ) {
+			$repo->method( 'all_booster_themes' )->willThrowException( new RuntimeException( 'Theme store unavailable.' ) );
+		} else {
+			$repo->method( 'all_booster_themes' )->willReturn( $items );
+		}
+		return $repo;
 	}
 
 	/** @param list<object> $rows */
@@ -444,12 +380,10 @@ final class DashboardWidgetTest extends TestCase {
 	private function webhook_store( array $stored ): WebhookStateStore {
 		return new WebhookStateStore(
 			static fn (): bool => true,
-			static function () use ( $stored ): array {
-				return array(
-					'exists' => array() !== $stored,
-					'value'  => $stored,
-				);
-			}
+			static fn (): array => array(
+				'exists' => array() !== $stored,
+				'value'  => $stored,
+			)
 		);
 	}
 }

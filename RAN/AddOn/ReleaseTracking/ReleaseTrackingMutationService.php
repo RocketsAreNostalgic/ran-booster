@@ -195,7 +195,7 @@ final readonly class ReleaseTrackingMutationService {
 				'failed' => 'wordpress_failed',
 				'refused' => 'switch_refused',
 				'uncertain' => 'management_state_uncertain',
-				'unsupported', 'runtime_busy', 'filesystem_unavailable', 'filesystem_unsupported', 'discovery_not_admitted', 'offer_token_unavailable', 'runtime_liveness_lost' => 'service_unavailable',
+				'unsupported' => 'service_unavailable',
 				'maintenance_active' => DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE,
 				'release_older' => 'release_older',
 				'confirmation_changed', 'candidate_descriptor_mismatch' => 'release_selection_changed',

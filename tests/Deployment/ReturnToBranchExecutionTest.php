@@ -249,7 +249,8 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		);
 
 		try {
-			$result = $facade->return_to_branch( $type, $identifier, 1, $this->confirmation( 'develop' ) );
+			$result             = $facade->return_to_branch( $type, $identifier, 1, $this->confirmation( 'develop' ) );
+			$deleted_transients = $GLOBALS['ran_booster_recheck_deleted'];
 		} finally {
 			unset(
 				$GLOBALS['ran_booster_recheck_transients'],
@@ -266,6 +267,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		self::assertCount( 1, $store->transitions );
 		self::assertSame( PackageSource::BRANCH, $store->transitions[0]['new_source'] );
 		self::assertSame( 'develop', $store->transitions[0]['branch'] );
+		self::assertSame( array( $transient_name ), $deleted_transients, 'Failed transient rewrite must fall back to deleting the update transient.' );
 		self::assertSame( array(), $this->database->rows, 'Return to Branch must create NO DeploymentAttempt row (PU-003).' );
 		self::assertSame( array(), $this->remaining_temp_files() );
 		self::assertSame( array( false ), $lock_held_when_announced, $type . ': announced once, after the lock is released.' );

@@ -305,7 +305,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		yield 'forced off' => array( 'policy_forced_off', 'policy_forced_off' );
 		yield 'updater refusal' => array( 'candidate_not_eligible', 'switch_refused' );
 		yield 'older updater copy' => array( 'unsupported', 'service_unavailable' );
-		yield 'updater busy' => array( 'runtime_busy', 'service_unavailable' );
+		yield 'updater busy' => array( 'runtime_busy', 'switch_refused' );
 		yield 'confirmation changed' => array( 'confirmation_changed', 'release_selection_changed' );
 		yield 'pre-install refusal' => array( 'refused', 'switch_refused' );
 	}

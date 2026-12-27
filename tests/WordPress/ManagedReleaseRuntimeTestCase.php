@@ -193,17 +193,13 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 				'code'                 => 'unexpected_failure',
 				'finalization_pending' => true,
 			),
-			'confirmation_changed', 'release_older', 'candidate_descriptor_mismatch', 'policy_disabled', 'policy_forced_off', 'maintenance_active' => array(
+			'confirmation_changed', 'release_older', 'candidate_descriptor_mismatch', 'policy_disabled', 'policy_forced_off', 'maintenance_active', 'refused', 'candidate_not_eligible', 'runtime_busy' => array(
 				'status'               => 'refused',
 				'code'                 => $outcome,
 				'finalization_pending' => false,
 			),
-			'refused', 'candidate_not_eligible' => array(
-				'status'               => 'refused',
-				'code'                 => $outcome,
-				'finalization_pending' => false,
-			),
-			default => null,
+			'unsupported' => null,
+			default => throw new \InvalidArgumentException( sprintf( 'Unknown exact install outcome fixture: %s', $outcome ) ),
 		};
 	}
 

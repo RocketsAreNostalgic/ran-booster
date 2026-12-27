@@ -133,7 +133,6 @@ final class CredentialParameterTraceTest extends TestCase {
 		'RAN\Webhook\WebhookStateStore'                    => array( 'mutate($key)', 'valid_storage_key($key)' ),
 		'RAN\WordPress\ManagedReleaseStore'                => array( 'row($token)' ),
 		'RAN\WordPress\ManagedReleaseTargetRegistrar'      => array( 'complete_pending_native_mutation($key)', 'has_native_target_state($key)', 'install_release($confirmation)', 'is_admitted_return_to_branch($key)', 'is_post_self_update_blocked($key)', 'post_self_update_guard($key)', 'take_exact_install($key)' ),
-		'RAN\WordPress\ManagedReleaseUpdaterRegistrar'     => array( 'invoke($arguments)', 'plugin($arguments)', 'releases($arguments)', 'theme($arguments)' ),
 		'RAN\WordPress\SwitchToReleasesCheckStore'         => array( 'clear_identity($token)' ),
 		'RAN\WordPress\WordPressOrgUpdateRequestFilter'    => array( 'is_update_endpoint($key)' ),
 		'RAN\WordPress\WordPressUpdaterLock'               => array( 'forget_owner($token)', 'owner_value($token)', 'recorded($token)', 'release($token)', 'release_recorded_owner($token)', 'token_timestamp($token)' ),

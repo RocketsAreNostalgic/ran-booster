@@ -40,6 +40,7 @@ use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Theme;
 use RAN\WordPress\ManagedReleaseStore;
+use RAN\WordPress\ReleaseRecheck;
 use RuntimeException;
 use Throwable;
 
@@ -130,6 +131,7 @@ final readonly class PortabilityApplicationService {
 		} catch ( Throwable $failure ) {
 			BoosterLogger::log_exception( 'Blueprint lookup check invalidation failed.', $failure, self::lookup_log_context( $provider ) );
 		}
+		ReleaseRecheck::clear_conditional_etags();
 	}
 
 	/** @return array{operation:string,step:string,provider:string} */

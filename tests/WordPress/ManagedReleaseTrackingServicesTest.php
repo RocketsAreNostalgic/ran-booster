@@ -12,15 +12,34 @@ namespace RAN\Tests\WordPress;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingMutationService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
+use RAN\Admin\CredentialProfileService;
+use RAN\Admin\PackageStatusProjection;
+use RAN\Admin\ReleaseManagement\ReleaseTrackingOperations;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
+use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialPolicy;
+use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
+use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
+use RAN\RepositoryProvider\RepositoryReleaseInspection;
+use RAN\Secrets\SecretsFile;
+use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 
@@ -344,5 +363,301 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 		$uncertain = ReleaseTrackingMutationService::failure_result( 'management_state_uncertain' );
 		self::assertFalse( $uncertain->successful() );
 		self::assertSame( 'management_state_uncertain', $uncertain->code() );
+	}
+
+	public function test_enable_without_confirmed_release_populates_exact_install_confirmation_from_preflight(): void {
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$artifact_sha256       = str_repeat( 'c', 64 );
+		$captured_confirmation = null;
+		$this->stub_exact_install(
+			static function (
+				string $type,
+				string $identifier,
+				string $release_identity,
+				string $tag,
+				bool $allow_older,
+				string $version,
+				?array $confirmation
+			) use ( &$captured_confirmation ): string {
+				unset( $type, $identifier, $release_identity, $tag, $allow_older, $version );
+				$captured_confirmation = $confirmation;
+
+				return 'installed';
+			}
+		);
+
+		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 1 );
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
+		$themes    = $this->createStub( ThemeRepository::class );
+		$store     = new RuntimeReleaseStore();
+		$providers = $this->release_metadata_registry(
+			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( $artifact_sha256 ): RepositoryReleaseInspection {
+				unset( $type, $repository, $channel );
+
+				return new RepositoryReleaseInspection(
+					$release_id,
+					$tag,
+					'2.0.0',
+					str_repeat( 'a', 40 ),
+					'example',
+					'example.php',
+					'v2:' . str_repeat( 'b', 64 ),
+					'asset-101',
+					$artifact_sha256
+				);
+			}
+		);
+		$lock      = new RuntimeUpdaterLock();
+		$registrar = $this->registrar( $plugins, $themes, $store, $lock, $providers );
+		$facade    = $this->facade( $plugins, $themes, $store, $registrar, $lock, $providers );
+
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
+
+		self::assertTrue( $result->successful() );
+		self::assertSame( 'release_enabled', $result->code() );
+		self::assertSame(
+			array(
+				'artifact_identity' => 'asset-101',
+				'artifact_sha256'   => $artifact_sha256,
+				'installed_version' => '1.0.0',
+			),
+			$captured_confirmation
+		);
+	}
+
+	public function test_manual_refresh_and_operations_handle_not_modified_across_established_and_unestablished_states(): void {
+		$cases = array(
+			'cached update available' => array(
+				'prior'              => array( 'succeeded', 'update_available', 'newer', '2.0.0', '2.0.0' ),
+				'offered_version'    => '2.0.0',
+				'expected_code'      => 'release_update_available',
+				'expected_success'   => true,
+				'expected_ready'     => true,
+				'expected_check_off' => 'refresh_newer_while_off',
+			),
+			'up to date'              => array(
+				'prior'              => array( 'succeeded', 'no_newer_candidate', 'same', '1.0.0', null ),
+				'offered_version'    => '',
+				'expected_code'      => 'release_current',
+				'expected_success'   => true,
+				'expected_ready'     => true,
+				'expected_check_off' => 'refresh_current_while_off',
+			),
+			'prior no candidates'     => array(
+				'prior'              => array( 'succeeded', 'no_candidates', null, null, null ),
+				'offered_version'    => '',
+				'expected_code'      => 'release_current',
+				'expected_success'   => true,
+				'expected_ready'     => false,
+				'expected_check_off' => 'refresh_current_while_off',
+			),
+			'no prior established'    => array(
+				'prior'              => null,
+				'offered_version'    => '',
+				'expected_code'      => 'refresh_unchecked',
+				'expected_success'   => false,
+				'expected_ready'     => false,
+				'expected_check_off' => 'refresh_unchecked',
+			),
+		);
+
+		$sequence = 0;
+		foreach ( $cases as $label => $case ) {
+			++$sequence;
+			$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::RELEASE_ASSET, source_revision: 4 );
+			$this->install_update_uri_fixture( 'plugin', self::NATIVE_PLUGIN );
+			$connection                                  = new \RAN\Tests\Activity\InMemoryActivityConnection();
+			$activity                                    = new \RAN\Activity\ActivityStore( $connection );
+			$GLOBALS['ran_booster_storage_test_options'] = array();
+			$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
+			$target                                      = new RuntimeUpdaterFacade(
+				array(),
+				'' !== $case['offered_version']
+					? array(
+						'offered_version'      => $case['offered_version'],
+						'version_relationship' => 'newer',
+					)
+					: array()
+			);
+			$plugins                                     = $this->createStub( PluginRepository::class );
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+			$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::NATIVE_PLUGIN => $package ) );
+			$themes = $this->createStub( ThemeRepository::class );
+			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+			$store     = new RuntimeReleaseStore(
+				array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) )
+			);
+			$providers = $this->release_metadata_registry(
+				target_factory: static function ( mixed ...$options ) use ( $target ): object {
+					unset( $options );
+
+					return $target;
+				}
+			);
+			$lock      = new RuntimeUpdaterLock();
+			$registrar = $this->registrar( $plugins, $themes, $store, $lock, $providers, activity: $activity );
+			$registrar->register();
+
+			$emit_check = static function ( string $check_id, string $status, string $reason, ?string $relationship, ?string $candidate, ?string $offered ) use ( $registrar ): void {
+				$registrar->activity_check_started(
+					array(
+						'check_id'            => $check_id,
+						'network_id'          => 1,
+						'blog_id'             => 1,
+						'target_type'         => 'plugin',
+						'installed_identity'  => self::NATIVE_PLUGIN,
+						'provider_code'       => 'github',
+						'repository_identity' => '123456789',
+						'channel'             => 'stable',
+						'binding_hash'        => str_repeat( 'b', 64 ),
+					)
+				);
+				$registrar->activity_check_completed(
+					array(
+						'check_id'                  => $check_id,
+						'status'                    => $status,
+						'reason'                    => $reason,
+						'relationship'              => $relationship,
+						'installed_version'         => '1.0.0',
+						'candidate_version'         => $candidate,
+						'offered_version'           => $offered,
+						'candidate_validation_code' => null,
+						'rejections'                => array(),
+						'fault'                     => null,
+					)
+				);
+			};
+
+			if ( is_array( $case['prior'] ) ) {
+				$emit_check( str_repeat( (string) $sequence, 32 ), ...$case['prior'] );
+			}
+
+			$check_id = sprintf( '%032d', $sequence * 100 );
+			$this->stub_filter(
+				'ran_wp_release_updater_refresh_target_v1',
+				static function () use ( $emit_check, $check_id ): array {
+					$emit_check( $check_id, 'skipped', 'not_modified', null, null, null );
+
+					return array(
+						'status'  => 'skipped',
+						'reason'  => 'not_modified',
+						'offered' => false,
+					);
+				}
+			);
+
+			$facade     = $this->facade( $plugins, $themes, $store, $registrar, $lock, $providers );
+			$operations = new ReleaseTrackingOperations( $facade, $registrar->last_check( ... ) );
+			$outcome    = $operations->execute( 'refresh', 'plugin', self::NATIVE_PLUGIN, 4 );
+			$last_check = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
+			$status     = $facade->status( 'plugin', self::NATIVE_PLUGIN );
+			$readiness  = PackageStatusProjection::release_readiness(
+				surface: 'package_page',
+				package_type: 'plugin',
+				status: $status,
+				last_check: $last_check,
+				deployment_policy: DeploymentPolicy::MANUAL
+			);
+
+			self::assertSame( $case['expected_success'], $outcome['successful'], $label );
+			self::assertSame( $case['expected_code'], $outcome['code'], $label );
+			self::assertSame( $case['expected_ready'], $readiness['is_ready'], $label );
+			self::assertIsArray( $last_check, $label );
+			self::assertSame(
+				$case['expected_check_off'],
+				ReleaseTrackingOperations::check_code( $last_check, true, $status->update_available() ),
+				$label
+			);
+		}
+	}
+
+	public function test_credential_rotation_and_public_lookup_change_clear_conditional_etags(): void {
+		$provider_code = ProviderCode::parse( 'fixture' );
+		$kind          = new CredentialKindMetadata( 'pat', 'Token', 'Token', '', array() );
+		$admin         = new ProviderAdminMetadata( array( $kind ), array() );
+		$policy        = $this->createStub( ProviderCredentialPolicy::class );
+		$policy->method( 'get_provider' )->willReturn( $provider_code );
+		$diagnostics   = $this->createStub( ProviderDiagnostics::class );
+		$provider      = new class( $provider_code, $admin, $policy, $diagnostics ) implements RepositoryProvider, ProviderCredentialPolicySupplier, \RAN\RepositoryProvider\RepositoryBrowser {
+			public function __construct(
+				private readonly ProviderCode $code,
+				private readonly ProviderAdminMetadata $admin,
+				private readonly ProviderCredentialPolicy $policy,
+				private readonly ProviderDiagnostics $diagnostics
+			) {}
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( $this->code, 'Fixture', 'https://fixture.example', 'Owner', $this->admin );
+			}
+			public function get_provider_diagnostics(): ProviderDiagnostics {
+				return $this->diagnostics;
+			}
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return $this->policy;
+			}
+			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
+				unset( $request );
+				throw new \LogicException( 'Unused.' );
+			}
+			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+				unset( $request );
+				throw new \LogicException( 'Unused.' );
+			}
+			public function browse_repositories( \RAN\RepositoryProvider\RepositoryBrowseRequest $request ): \RAN\RepositoryProvider\RepositoryBrowseResult {
+				unset( $request );
+				throw new \LogicException( 'Unused.' );
+			}
+			public function get_public_repository_browse_metadata(): \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata {
+				return new \RAN\RepositoryProvider\PublicRepositoryBrowseMetadata( true );
+			}
+		};
+		$registry      = new ProviderRegistry( array( $provider ) );
+		$saved_profile = array(
+			'label'         => 'Fixture token',
+			'kind'          => 'pat',
+			'configuration' => array(),
+			'source'        => 'file',
+			'immutable'     => false,
+			'configured'    => true,
+			'self_destruct' => false,
+			'destroy_on'    => null,
+		);
+		$secrets       = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willReturn( array( 'cred_one' => $saved_profile ) );
+		$secrets->method( 'save_credential' )->willReturn( 'cred_one' );
+
+		$service = new CredentialProfileService(
+			$registry,
+			$secrets,
+			new RuntimeUpdaterLock(),
+			new CredentialUsageReader(),
+			new InMemoryPublicRepositoryLookupProfileStore(),
+			new InMemoryCredentialExpiryObservationStore(),
+			$this->createStub( RepositoryBranchCheckEvidenceStore::class )
+		);
+
+		$seed_etags = static function (): void {
+			$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+				'last_checked'                       => 1700000000,
+				'response'                           => array( 'example/example.php' => (object) array( 'new_version' => '2.0.0' ) ),
+				'ran_wp_release_updater_conditional' => array( 'example/example.php' => array( 'etag' => '"abc"' ) ),
+			);
+			$GLOBALS['ran_booster_recheck_transients']['update_themes']  = (object) array(
+				'last_checked'                       => 1700000000,
+				'ran_wp_release_updater_conditional' => array( 'example-theme' => array( 'etag' => '"def"' ) ),
+			);
+		};
+
+		$seed_etags();
+		$service->save( $provider_code, 'cred_one', 'Fixture token', 'pat', array(), 'tok_' . str_repeat( 'a', 32 ) );
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_plugins'] );
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_themes'] );
+		self::assertArrayHasKey( 'example/example.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->response );
+
+		$seed_etags();
+		$service->save_public_lookup_profile( $provider_code, 'cred_one' );
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_plugins'] );
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_themes'] );
 	}
 }

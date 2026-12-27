@@ -1,4 +1,9 @@
 <?php
+/**
+ * Best-effort physical purger for expired encrypted repository credentials.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -9,6 +14,7 @@ use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Logging\BoosterLogger;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
+use RAN\WordPress\ReleaseRecheck;
 
 /**
  * Performs best-effort physical removal of credentials whose encrypted local
@@ -34,8 +40,10 @@ final class CredentialSelfDestructPurger {
 
 		try {
 			$removed = $this->secrets->purge_expired_credentials();
+			$purged  = false;
 			foreach ( $removed as $provider => $ids ) {
 				foreach ( $ids as $id ) {
+					$purged = true;
 					// One line per removed credential: its provider only, never its identifier.
 					$this->log( 'Expired credential purged.', $provider );
 					$this->observations->clear( $provider, $id );
@@ -55,6 +63,9 @@ final class CredentialSelfDestructPurger {
 						}
 					}
 				}
+			}
+			if ( $purged ) {
+				ReleaseRecheck::clear_conditional_etags();
 			}
 		} catch ( SecretsStorageUnavailable ) {
 			// Read boundaries remain fail-closed. A site without usable encrypted storage reaches this on every

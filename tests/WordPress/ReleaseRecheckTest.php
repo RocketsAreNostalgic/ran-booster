@@ -99,6 +99,10 @@ final class ReleaseRecheckTest extends TestCase {
 				$target => array( 'checked' => '1.0.0' ),
 				$other  => array( 'checked' => '2.0.0' ),
 			),
+			'ran_wp_release_updater_conditional'     => array(
+				$target => array( 'etag' => '"target-etag"' ),
+				$other  => array( 'etag' => '"other-etag"' ),
+			),
 			'translations'                           => $translations,
 		);
 
@@ -121,6 +125,8 @@ final class ReleaseRecheckTest extends TestCase {
 		self::assertArrayHasKey( $other, $updated->no_update );
 		self::assertArrayNotHasKey( $target, $updated->ran_wp_release_updater_metadata_offers );
 		self::assertArrayHasKey( $other, $updated->ran_wp_release_updater_metadata_offers );
+		self::assertArrayNotHasKey( $target, $updated->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( $other, $updated->ran_wp_release_updater_conditional );
 		self::assertSame( $translations, $updated->translations );
 	}
 
@@ -154,6 +160,10 @@ final class ReleaseRecheckTest extends TestCase {
 				$target => array( 'checked' => '1.0.0' ),
 				$other  => array( 'checked' => '2.0.0' ),
 			),
+			'ran_wp_release_updater_conditional'     => array(
+				$target => array( 'etag' => '"target-etag"' ),
+				$other  => array( 'etag' => '"other-etag"' ),
+			),
 			'translations'                           => $translations,
 		);
 
@@ -175,6 +185,8 @@ final class ReleaseRecheckTest extends TestCase {
 		self::assertArrayHasKey( $other, $updated->no_update );
 		self::assertArrayNotHasKey( $target, $updated->ran_wp_release_updater_metadata_offers );
 		self::assertArrayHasKey( $other, $updated->ran_wp_release_updater_metadata_offers );
+		self::assertArrayNotHasKey( $target, $updated->ran_wp_release_updater_conditional );
+		self::assertArrayHasKey( $other, $updated->ran_wp_release_updater_conditional );
 		self::assertSame( $translations, $updated->translations );
 	}
 
@@ -257,6 +269,54 @@ final class ReleaseRecheckTest extends TestCase {
 
 		ReleaseRecheck::request( 'plugin', 'target/target.php' );
 
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+	}
+
+	public function test_clear_conditional_etags_removes_only_conditional_maps_without_deleting_transients(): void {
+		$translations = array(
+			array(
+				'type' => 'plugin',
+				'slug' => 'other',
+			),
+		);
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
+			'last_checked'                           => 1700000000,
+			'checked'                                => array( 'target/target.php' => '1.0.0' ),
+			'response'                               => array( 'target/target.php' => (object) array( 'new_version' => '1.1.0' ) ),
+			'no_update'                              => array( 'other/other.php' => (object) array( 'new_version' => '2.0.0' ) ),
+			'ran_wp_release_updater_metadata_offers' => array( 'target/target.php' => array( 'checked' => '1.0.0' ) ),
+			'ran_wp_release_updater_conditional'     => array( 'target/target.php' => array( 'etag' => '"p-etag"' ) ),
+			'translations'                           => $translations,
+		);
+		$GLOBALS['ran_booster_recheck_transients']['update_themes']  = (object) array(
+			'last_checked'                       => 1700000000,
+			'checked'                            => array( 'target-theme' => '1.0.0' ),
+			'response'                           => array( 'target-theme' => array( 'new_version' => '1.2.0' ) ),
+			'ran_wp_release_updater_conditional' => array( 'target-theme' => array( 'etag' => '"t-etag"' ) ),
+		);
+
+		ReleaseRecheck::clear_conditional_etags();
+
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertCount( 2, $GLOBALS['ran_booster_recheck_set'] );
+		$plugins = $GLOBALS['ran_booster_recheck_transients']['update_plugins'];
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $plugins );
+		self::assertSame( 1700000000, $plugins->last_checked );
+		self::assertArrayHasKey( 'target/target.php', $plugins->response );
+		self::assertArrayHasKey( 'other/other.php', $plugins->no_update );
+		self::assertArrayHasKey( 'target/target.php', $plugins->ran_wp_release_updater_metadata_offers );
+		self::assertSame( $translations, $plugins->translations );
+		$themes = $GLOBALS['ran_booster_recheck_transients']['update_themes'];
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $themes );
+		self::assertArrayHasKey( 'target-theme', $themes->response );
+
+		// A second call when conditional maps are already absent performs no writes, and failures never escape.
+		$GLOBALS['ran_booster_recheck_set'] = array();
+		ReleaseRecheck::clear_conditional_etags();
+		self::assertSame( array(), $GLOBALS['ran_booster_recheck_set'] );
+
+		$GLOBALS['ran_booster_recheck_read_failure'] = true;
+		ReleaseRecheck::clear_conditional_etags();
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
 	}
 

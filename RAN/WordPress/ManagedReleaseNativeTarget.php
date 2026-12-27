@@ -11,6 +11,7 @@ namespace RAN\WordPress;
 
 use Closure;
 use LogicException;
+use RAN\PackageArtifactLimit;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use RAN\UpdaterSupport\V1\FailureText;
@@ -79,21 +80,12 @@ final class ManagedReleaseNativeTarget implements RepositoryReleaseNativeTarget 
 				if ( null !== $this->allow_mutable_auto_updates ) {
 					$registrar = $registrar->with_allow_mutable_automatic_updates( true === ( $this->allow_mutable_auto_updates )() );
 				}
-				$arguments = array(
-					$this->metadata_file,
-					$this->repository,
-					$this->provider_repository_id,
-					$this->runtime_provider,
-					$this->channel,
-					$this->deployment_policy,
-					null,
-				);
-				if ( null !== $this->maximum_artifact_bytes ) {
-					$arguments[] = ( $this->maximum_artifact_bytes )();
-				}
-				$updater = 'plugin' === $this->package_type
-					? $registrar->plugin( ...$arguments )
-					: $registrar->theme( ...$arguments );
+				$maximum_artifact_bytes = null !== $this->maximum_artifact_bytes
+					? ( $this->maximum_artifact_bytes )()
+					: PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES;
+				$updater                = 'plugin' === $this->package_type
+					? $registrar->plugin( $this->metadata_file, $this->repository, $this->provider_repository_id, $this->runtime_provider, $this->channel, $this->deployment_policy, null, $maximum_artifact_bytes )
+					: $registrar->theme( $this->metadata_file, $this->repository, $this->provider_repository_id, $this->runtime_provider, $this->channel, $this->deployment_policy, null, $maximum_artifact_bytes );
 				if ( ! is_callable( array( $updater, 'register' ) ) ) {
 					$this->last_failure_code = 'github_updater_registrar_incompatible';
 					return false;

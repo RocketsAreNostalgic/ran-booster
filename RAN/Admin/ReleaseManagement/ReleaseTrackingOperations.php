@@ -61,12 +61,15 @@ final class ReleaseTrackingOperations {
 	 *
 	 * @param array{status:string,reason:string} $check
 	 */
-	public static function check_code( array $check, bool $updates_off = false ): string {
+	public static function check_code( array $check, bool $updates_off = false, bool $update_available = false ): string {
+		$has_update = 'update_available' === $check['reason']
+			|| ( 'not_modified' === $check['reason'] && $update_available );
+
 		return match ( $check['status'] ) {
 			'succeeded' => match ( true ) {
-				'newer_release_observed' === $check['reason'], $updates_off && 'update_available' === $check['reason'] => 'refresh_newer_while_off',
-				'update_available' === $check['reason'] => 'release_update_available',
-				in_array( $check['reason'], array( 'no_newer_candidate', 'candidate_not_newer', 'no_candidates' ), true ) => $updates_off ? 'refresh_current_while_off' : 'release_current',
+				'newer_release_observed' === $check['reason'], $updates_off && $has_update => 'refresh_newer_while_off',
+				$has_update => 'release_update_available',
+				in_array( $check['reason'], array( 'no_newer_candidate', 'candidate_not_newer', 'no_candidates', 'not_modified' ), true ) => $updates_off ? 'refresh_current_while_off' : 'release_current',
 				default => 'refresh_unchecked',
 			},
 			'rejected' => 'refresh_rejected',
@@ -170,11 +173,10 @@ final class ReleaseTrackingOperations {
 		$successful = $result->successful();
 		if ( 'refresh' === $operation ) {
 			// Only a check stored by this request vouches for the notice, so it says what the status row will read.
-			$after = $this->last_check( $type, $identifier );
+			$after       = $this->last_check( $type, $identifier );
+			$updates_off = 'refresh_current_while_off' === $code || 'refresh_newer_while_off' === $code;
 			// An unreadable earlier read cannot prove the row is new, so it vouches for nothing.
-			$stored = is_array( $after ) && 'incomplete' !== $after['status'] && ( null === $before || ( is_array( $before ) && $after['id'] > $before['id'] ) )
-				? self::check_code( $after, 'refresh_current_while_off' === $code || 'refresh_newer_while_off' === $code )
-				: '';
+			$recorded_after = is_array( $after ) && 'incomplete' !== $after['status'] && ( null === $before || ( is_array( $before ) && $after['id'] > $before['id'] ) );
 			if ( $successful ) {
 				$status = $this->releases->status( $type, $identifier );
 				if ( ! $this->matches_identity( $status, $type, $identifier ) ) {
@@ -183,15 +185,21 @@ final class ReleaseTrackingOperations {
 				if ( '' !== $status->failure_code() ) {
 					return $this->outcome( $type, $identifier, $status->failure_code(), false );
 				}
+				$stored = $recorded_after
+					? self::check_code( $after, $updates_off, $status->update_available() )
+					: '';
 				// A stored failure wins over the updater's success report.
 				$code       = '' === $stored ? 'refresh_unchecked' : $stored;
 				$successful = in_array( $code, array( 'release_current', 'release_update_available' ), true );
 				if ( ! $successful ) {
 					BoosterLogger::log( 'release check not stored', array( 'event' => 'release_check_unrecorded' ) );
 				}
-			} elseif ( $code !== $stored && in_array( $code, self::CHECKED_CODES, true ) ) {
-				// The check ran but its stored row is missing or says otherwise; the notice keeps the observed result.
-				BoosterLogger::log( 'release check not stored', array( 'event' => 'release_check_unrecorded' ) );
+			} else {
+				$stored = $recorded_after ? self::check_code( $after, $updates_off ) : '';
+				if ( $code !== $stored && in_array( $code, self::CHECKED_CODES, true ) ) {
+					// The check ran but its stored row is missing or says otherwise; the notice keeps the observed result.
+					BoosterLogger::log( 'release check not stored', array( 'event' => 'release_check_unrecorded' ) );
+				}
 			}
 		}
 

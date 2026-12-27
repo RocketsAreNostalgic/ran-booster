@@ -11,7 +11,9 @@ namespace RAN\WordPress;
 
 use Closure;
 use LogicException;
+use RAN\PackageArtifactLimit;
 use RuntimeException;
+use SensitiveParameter;
 
 /** Fail-closed host boundary over the selected release-updater registrar. */
 final readonly class ManagedReleaseUpdaterRegistrar {
@@ -69,20 +71,55 @@ final readonly class ManagedReleaseUpdaterRegistrar {
 		return is_object( $result ) ? new self( $result ) : null;
 	}
 
-	public function plugin( mixed ...$arguments ): object {
-		return $this->invoke( 'plugin', $arguments );
+	public function plugin(
+		string $plugin_file,
+		?string $repository = null,
+		?string $repository_id = null,
+		?string $provider = null,
+		string $channel = 'stable',
+		string $update_policy = 'manual',
+		#[SensitiveParameter] ?callable $credentials = null,
+		int $maximum_artifact_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES
+	): object {
+		return $this->invoke(
+			'plugin',
+			array( $plugin_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes )
+		);
 	}
 
-	public function theme( mixed ...$arguments ): object {
-		return $this->invoke( 'theme', $arguments );
+	public function theme(
+		string $stylesheet_file,
+		?string $repository = null,
+		?string $repository_id = null,
+		?string $provider = null,
+		string $channel = 'stable',
+		string $update_policy = 'manual',
+		#[SensitiveParameter] ?callable $credentials = null,
+		int $maximum_artifact_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES
+	): object {
+		return $this->invoke(
+			'theme',
+			array( $stylesheet_file, $repository, $repository_id, $provider, $channel, $update_policy, $credentials, $maximum_artifact_bytes )
+		);
 	}
 
-	public function releases( mixed ...$arguments ): object {
-		return $this->invoke( 'releases', $arguments );
+	public function releases(
+		string $package_type,
+		string $repository,
+		string $repository_id,
+		?string $provider = null,
+		string $channel = 'stable',
+		#[SensitiveParameter] ?callable $credentials = null,
+		int $maximum_artifact_bytes = PackageArtifactLimit::DEFAULT_MAXIMUM_ARTIFACT_BYTES
+	): object {
+		return $this->invoke(
+			'releases',
+			array( $package_type, $repository, $repository_id, $provider, $channel, $credentials, $maximum_artifact_bytes )
+		);
 	}
 
 	/** @param array<array-key, mixed> $arguments */
-	private function invoke( string $method, array $arguments ): object {
+	private function invoke( string $method, #[SensitiveParameter] array $arguments ): object {
 		$callable = array( $this->registrar, $method );
 		if ( ! is_callable( $callable ) ) {
 			throw new LogicException( 'The selected release updater registrar is incompatible.' );

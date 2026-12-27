@@ -1,4 +1,9 @@
 <?php
+/**
+ * Targeted cache eviction and conditional ETag invalidation for WordPress update transients.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -8,11 +13,14 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\PackageSource;
 use Throwable;
 
-/** Clears cached update offers for specific managed packages without wiping unrelated offers. */
+/** Clears cached update offers and conditional ETags for managed packages without wiping unrelated offers. */
 final class ReleaseRecheck {
 
-	/** Per-identity offer maps in WordPress's update transient; `checked` is intentionally preserved. */
-	private const OFFER_MAPS = array( 'response', 'no_update', 'ran_wp_release_updater_metadata_offers' );
+	/** Shared updater sidecar storing per-target conditional ETag state on WordPress update transients. */
+	private const CONDITIONAL_MAP = 'ran_wp_release_updater_conditional';
+
+	/** Per-identity offer and conditional-request maps in WordPress's update transient; `checked` is intentionally preserved. */
+	private const OFFER_MAPS = array( 'response', 'no_update', 'ran_wp_release_updater_metadata_offers', self::CONDITIONAL_MAP );
 
 	public static function would_reset( PackageSource $source, DeploymentPolicy $before, DeploymentPolicy $after ): bool {
 		return PackageSource::RELEASE_ASSET === $source
@@ -37,6 +45,28 @@ final class ReleaseRecheck {
 	 */
 	public static function evict( string $package_type, string ...$identifiers ): void {
 		self::update_transient( $package_type, false, ...$identifiers );
+	}
+
+	/**
+	 * Clear conditional ETag sidecars across plugin and theme update transients after credential or
+	 * lookup-profile changes so the next check fetches fresh data instead of a stale 304 not_modified.
+	 * Preserves cached offers, `checked`, `last_checked`, and `translations`, and never throws.
+	 */
+	public static function clear_conditional_etags(): void {
+		foreach ( array( 'update_plugins', 'update_themes' ) as $transient_name ) {
+			try {
+				$transient = self::read_raw_transient( $transient_name );
+				if ( ! is_object( $transient ) || ! isset( $transient->{self::CONDITIONAL_MAP} )
+					|| ( is_array( $transient->{self::CONDITIONAL_MAP} ) && array() === $transient->{self::CONDITIONAL_MAP} ) ) {
+					continue;
+				}
+				$copy = clone $transient;
+				unset( $copy->{self::CONDITIONAL_MAP} );
+				self::write_raw_transient( $transient_name, $copy );
+			} catch ( Throwable ) {
+				continue;
+			}
+		}
 	}
 
 	private static function update_transient( string $package_type, bool $schedule_recheck, string ...$identifiers ): void {
@@ -98,8 +128,11 @@ final class ReleaseRecheck {
 		if ( function_exists( __NAMESPACE__ . '\\get_site_option' ) || function_exists( 'get_site_option' ) ) {
 			return get_site_option( '_site_transient_' . $transient_name );
 		}
+		if ( function_exists( __NAMESPACE__ . '\\get_site_transient' ) || function_exists( 'get_site_transient' ) ) {
+			return get_site_transient( $transient_name );
+		}
 
-		return get_site_transient( $transient_name );
+		return false;
 	}
 
 	/**
@@ -115,8 +148,11 @@ final class ReleaseRecheck {
 		if ( function_exists( __NAMESPACE__ . '\\update_site_option' ) || function_exists( 'update_site_option' ) ) {
 			return update_site_option( '_site_transient_' . $transient_name, $value );
 		}
+		if ( function_exists( __NAMESPACE__ . '\\set_site_transient' ) || function_exists( 'set_site_transient' ) ) {
+			return set_site_transient( $transient_name, $value );
+		}
 
-		return set_site_transient( $transient_name, $value );
+		return false;
 	}
 
 	/** @param list<string> $targets */

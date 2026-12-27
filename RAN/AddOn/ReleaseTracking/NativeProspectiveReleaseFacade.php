@@ -229,50 +229,7 @@ class NativeProspectiveReleaseFacade {
 	 * @return list<string>
 	 */
 	public function one_shot_provider_codes( string $type ): array {
-		if ( ! in_array( $type, array( 'plugin', 'theme' ), true ) ) {
-			return array();
-		}
-
-		$supported = array();
-		foreach ( $this->providers->ordered_metadata() as $metadata ) {
-			$provider = $metadata->code->value;
-			if ( null === $this->release_one_shot_acquirer( $provider ) ) {
-				continue;
-			}
-
-			$supported[] = $provider;
-		}
-
-		return $supported;
-	}
-
-
-	/**
-	 * @param array<string, mixed>  $repository_request
-	 * @param 'stable'|'prerelease' $channel
-	 */
-	public function list_candidates(
-		string $type,
-		array $repository_request,
-		string $channel
-	): ProspectiveReleaseResult {
-		$refusal = $this->admit( $type, $channel, PackageRepositoryRequestResolver::chooses_credential( $repository_request, null ) );
-		if ( null !== $refusal ) {
-			return $refusal;
-		}
-		try {
-			return $this->candidate_reader->read( $type, $repository_request, $channel );
-		} catch ( Throwable $failure ) {
-			BoosterLogger::log_exception(
-				'prospective release candidate read failed',
-				$failure,
-				array(
-					'operation' => 'list_release_candidates',
-					'step'      => 'prospective_release_list',
-				)
-			);
-			return ProspectiveReleaseResult::failure( 'unable_to_check' );
-		}
+		return $this->supported_provider_codes( $type );
 	}
 
 	/**
@@ -644,7 +601,7 @@ class NativeProspectiveReleaseFacade {
 			|| ( null !== $expected_artifact_sha256 && '' !== $expected_artifact_sha256 && 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $expected_artifact_sha256 ) ) ) {
 			return $this->refused( $type, 'release_invalid' );
 		}
-		$acquirer = $this->admit_one_shot_install_provider( $repository_request['provider'] ?? null );
+		$acquirer = $this->admit_install_provider( $repository_request['provider'] ?? null );
 		if ( $acquirer instanceof ProspectiveReleaseResult ) {
 			return $acquirer;
 		}
@@ -877,7 +834,7 @@ class NativeProspectiveReleaseFacade {
 				DeploymentPolicy::MANUAL,
 				$target['public_picker']
 			);
-			$availability = $this->prospective_release_source_available( $type, $descriptor );
+			$availability = $this->assess_release_source( $type, $descriptor->provider->value, $descriptor->provider_repository_id, '__ran_booster_prospective_release__', true );
 			if ( true !== $availability ) {
 				return $this->refused( $type, false === $availability ? 'release_repository_conflict' : 'release_unavailable' );
 			}
@@ -1153,9 +1110,9 @@ class NativeProspectiveReleaseFacade {
 					// Also after a throw, so later reads in this request, such as a Blueprint's next item, see the disk.
 					$this->clean_package_cache( $type );
 				}
-				$exists               = $this->installed_state_or_null( $type, $identifier );
+				$exists               = $this->try_or_null( fn (): bool => $this->is_installed( $type, $identifier ) );
 				$package              = true === $exists ? $this->installed_package_or_null( $type, $identifier ) : null;
-				$is_active            = $this->active_state_or_null( $type, $identifier );
+				$is_active            = $this->try_or_null( static fn (): bool => PackageMutationGuard::is_package_active( $type, $identifier ) );
 				$activation_unchanged = false === $is_active;
 				if ( null === $exists || ( true === $exists && null === $package ) ) {
 					$outcome = ProspectiveReleaseResult::failure(
@@ -1201,7 +1158,7 @@ class NativeProspectiveReleaseFacade {
 				} elseif ( ! $result->is_successful() ) {
 					$failure             = $result->get_failure();
 					$failure_code        = self::core_execution_failure_code( $failure );
-					$destination_remains = $this->destination_exists_or_null( $type, $package_root );
+					$destination_remains = $this->try_or_null( fn (): ?bool => ( $this->destination_exists )( $type, $package_root ) );
 					$uncertain_event     = match ( true ) {
 						FailureReason::CORE_WORDPRESS_UNCERTAIN === $failure => 'wordpress_uncertain',
 						true === $destination_remains                        => 'destination_exists',
@@ -1385,36 +1342,25 @@ class NativeProspectiveReleaseFacade {
 		);
 	}
 
+	/**
+	 * @template T
+	 * @param callable(): T $read
+	 * @return T|null
+	 */
+	private function try_or_null( callable $read ): mixed {
+		try {
+			return $read();
+		} catch ( Throwable ) {
+			return null;
+		}
+	}
+
 	private function installed_package_or_null( string $type, string $identifier ): ?Package {
-		try {
-			return $this->installed_package( $type, $identifier );
-		} catch ( Throwable ) {
-			return null;
-		}
-	}
-
-	private function installed_state_or_null( string $type, string $identifier ): ?bool {
-		try {
-			return $this->is_installed( $type, $identifier );
-		} catch ( Throwable ) {
-			return null;
-		}
-	}
-
-	private function destination_exists_or_null( string $type, string $package_root ): ?bool {
-		try {
-			return ( $this->destination_exists )( $type, $package_root );
-		} catch ( Throwable ) {
-			return null;
-		}
-	}
-
-	private function active_state_or_null( string $type, string $identifier ): ?bool {
-		try {
-			return PackageMutationGuard::is_package_active( $type, $identifier );
-		} catch ( Throwable ) {
-			return null;
-		}
+		return $this->try_or_null(
+			fn (): Package => 'plugin' === $type
+				? $this->plugins->installed_plugin_from_file( $identifier )
+				: $this->themes->installed_theme_from_stylesheet( $identifier )
+		);
 	}
 
 	private function installed_but_unmanaged( string $identifier, string $version ): ProspectiveReleaseResult {
@@ -1425,12 +1371,6 @@ class NativeProspectiveReleaseFacade {
 				'version'    => $version,
 			)
 		);
-	}
-
-	private function installed_package( string $type, string $identifier ): Package {
-		return 'plugin' === $type
-			? $this->plugins->installed_plugin_from_file( $identifier )
-			: $this->themes->installed_theme_from_stylesheet( $identifier );
 	}
 
 	/** @phpstan-impure Current installed state can change during foreign artifact callbacks. */
@@ -1445,10 +1385,6 @@ class NativeProspectiveReleaseFacade {
 		return 'plugin' === $type
 			? $this->plugins->has_management_record( $identifier )
 			: $this->themes->has_management_record( $identifier );
-	}
-
-	private function prospective_release_source_available( string $type, RepositoryDescriptor $repository ): ?bool {
-		return $this->assess_release_source( $type, $repository->provider->value, $repository->provider_repository_id, '__ran_booster_prospective_release__', true );
 	}
 
 	private function release_source_available( string $type, string $identifier, ManagedRepository $repository ): ?bool {
@@ -1530,7 +1466,7 @@ class NativeProspectiveReleaseFacade {
 		$allowed_user = $connect ? ( $this->can_manage_connect )( $type ) : ( $this->can_manage )( $type );
 		// Any saved credential or lookup profile needs secret authority before resolution (#1329).
 		if ( ! in_array( $type, array( 'plugin', 'theme' ), true )
-			|| ! $this->valid_channel( $channel )
+			|| ! in_array( $channel, array( 'stable', 'prerelease' ), true )
 			|| ! $allowed_user
 			|| ( $uses_credential && ! CredentialAuthority::held() )
 			|| ( null !== $release_id && ( null === $tag || ! $this->valid_exact_release( $release_id, $tag ) ) )
@@ -1688,9 +1624,9 @@ class NativeProspectiveReleaseFacade {
 			$this->clean_package_cache( $type );
 		}
 
-		$exists               = $this->installed_state_or_null( $type, $identifier );
+		$exists               = $this->try_or_null( fn (): bool => $this->is_installed( $type, $identifier ) );
 		$package              = true === $exists ? $this->installed_package_or_null( $type, $identifier ) : null;
-		$is_active            = $this->active_state_or_null( $type, $identifier );
+		$is_active            = $this->try_or_null( static fn (): bool => PackageMutationGuard::is_package_active( $type, $identifier ) );
 		$activation_unchanged = null !== $is_active && $was_active === $is_active;
 		if ( true !== $exists || null === $package ) {
 			return ProspectiveReleaseResult::failure(
@@ -1898,34 +1834,14 @@ class NativeProspectiveReleaseFacade {
 			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
 	}
 
-	private function admit_one_shot_install_provider( mixed $provider ): RepositoryReleaseSupport|ProspectiveReleaseResult {
-		return ( is_string( $provider ) ? $this->release_one_shot_acquirer( $provider ) : null )
-			?? ProspectiveReleaseResult::failure( 'unsupported_provider' );
-	}
-
-	private function release_one_shot_acquirer( string $provider ): ?RepositoryReleaseSupport {
-		return $this->candidate_reader->supports_provider_code( $provider )
-			? $this->release_support( $provider )
-			: null;
-	}
-
 	private function release_support( string $provider ): ?RepositoryReleaseSupport {
-		return $this->provider_capability( $provider, RepositoryReleaseSupport::class );
-	}
-
-	/**
-	 * @template T of object
-	 * @param class-string<T> $capability
-	 * @return T|null
-	 */
-	private function provider_capability( string $provider, string $capability ): ?object {
 		try {
-			$instance = $this->providers->require_capability( $provider, $capability );
+			$instance = $this->providers->require_capability( $provider, RepositoryReleaseSupport::class );
 		} catch ( Throwable ) {
 			return null;
 		}
 
-		return $instance instanceof $capability ? $instance : null;
+		return $instance instanceof RepositoryReleaseSupport ? $instance : null;
 	}
 
 	private function assert_install_intent( string $type, ?string $identifier ): void {
@@ -1953,10 +1869,6 @@ class NativeProspectiveReleaseFacade {
 	 */
 	public static function is_valid_fingerprint( string $fingerprint ): bool {
 		return 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $fingerprint );
-	}
-
-	private function valid_channel( string $channel ): bool {
-		return in_array( $channel, array( 'stable', 'prerelease' ), true );
 	}
 
 	/**

@@ -191,19 +191,19 @@ final class ReleaseManagementControls {
 
 		add_action( 'admin_post_ran_booster_release_enable', array( $this, 'handle_enable' ) );
 		add_action( 'admin_post_ran_booster_release_refresh', array( $this, 'handle_refresh' ) );
-		add_action( 'admin_post_ran_booster_release_return_to_branch', array( $this, 'handle_return_to_branch' ) );
+		add_action( 'admin_post_ran_booster_release_return_to_branch', fn () => $this->handle_admin_post( 'return_to_branch' ) );
 		add_action( 'admin_post_ran_booster_release_change_channel', array( $this, 'handle_change_channel' ) );
 		add_action( 'admin_post_ran_booster_release_switch_check', array( $this, 'handle_switch_check_post' ) );
 		add_action( 'admin_post_ran_booster_release_install', array( $this, 'handle_prospective_install' ) );
 		add_action( 'admin_post_ran_booster_release_install_chosen', fn () => $this->handle_admin_post( 'install_chosen' ) );
-		add_action( 'admin_post_ran_booster_release_list_candidates', array( $this, 'handle_prospective_list_candidates' ) );
-		add_action( 'admin_post_ran_booster_release_inspect', array( $this, 'handle_prospective_inspect' ) );
-		add_action( 'admin_post_ran_booster_release_switch_preflight', array( $this, 'handle_switch_preflight' ) );
-		add_action( 'admin_post_ran_booster_branch_return_preflight', array( $this, 'handle_return_preflight' ) );
-		add_action( 'admin_post_ran_booster_branch_return_lookup', array( $this, 'handle_return_branch_lookup' ) );
-		add_action( 'admin_post_ran_booster_branch_return_list', array( $this, 'handle_return_branch_list' ) );
-		add_action( 'admin_post_ran_booster_managed_release_list', array( $this, 'handle_managed_list_candidates' ) );
-		add_action( 'admin_post_ran_booster_managed_release_inspect', array( $this, 'handle_managed_inspect' ) );
+		add_action( 'admin_post_ran_booster_release_list_candidates', fn () => $this->send_htmx( $this->process_prospective_list_htmx_request( $this->post_request() ) ) );
+		add_action( 'admin_post_ran_booster_release_inspect', fn () => $this->send_htmx( $this->process_prospective_inspect_htmx_request( $this->post_request() ) ) );
+		add_action( 'admin_post_ran_booster_release_switch_preflight', fn () => $this->send_htmx( $this->process_switch_preflight_htmx_request( $this->post_request() ) ) );
+		add_action( 'admin_post_ran_booster_branch_return_preflight', fn () => $this->send_htmx( $this->process_return_preflight_htmx_request( $this->post_request() ) ) );
+		add_action( 'admin_post_ran_booster_branch_return_lookup', fn () => $this->send_htmx( $this->process_return_branch_lookup_htmx_request( $this->post_request() ) ) );
+		add_action( 'admin_post_ran_booster_branch_return_list', fn () => $this->send_htmx( $this->process_return_branch_list_htmx_request( $this->post_request() ) ) );
+		add_action( 'admin_post_ran_booster_managed_release_list', fn () => $this->send_htmx( $this->process_managed_release_list_htmx_request( $this->post_request() ) ) );
+		add_action( 'admin_post_ran_booster_managed_release_inspect', fn () => $this->send_htmx( $this->process_managed_release_inspect_htmx_request( $this->post_request() ) ) );
 	}
 
 	/**
@@ -930,43 +930,48 @@ final class ReleaseManagementControls {
 	}
 
 
-	public function handle_return_to_branch(): void {
-		$this->handle_admin_post( 'return_to_branch' );
-	}
-
-
 	public function handle_change_channel(): void {
 		$this->handle_admin_post( 'change_channel' );
-	}
-
-
-	public function handle_prospective_list_candidates(): never {
-		$response = $this->process_prospective_list_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-	}
-
-
-	public function handle_prospective_inspect(): never {
-		$response = $this->process_prospective_inspect_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-	}
-
-
-	public function handle_managed_list_candidates(): never {
-		$response = $this->process_managed_release_list_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-	}
-
-
-	public function handle_managed_inspect(): never {
-		$response = $this->process_managed_release_inspect_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
 	}
 
 
 	public function handle_prospective_install(): never {
 		// This controller selects and validates the exact purpose nonce before reading prospective domain values.
 		$this->redirect_to( $this->process_prospective_install_redirect( $this->post_request() ) );
+	}
+
+	/** @param array{status:int,html:string} $response */
+	private function send_htmx( array $response ): never {
+		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
+	}
+
+	/** @return array{status:int,html:string}|null */
+	private static function htmx_error_response( string $code, bool $allow_conflict = true ): ?array {
+		$status = match ( $code ) {
+			'forbidden'       => 403,
+			'invalid_request' => 400,
+			'source_changed'  => $allow_conflict ? 409 : null,
+			default           => null,
+		};
+
+		return null === $status ? null : array(
+			'status' => $status,
+			'html'   => '',
+		);
+	}
+
+	/**
+	 * @param callable(): void $render
+	 * @return array{status:int,html:string}
+	 */
+	private static function htmx_html( callable $render ): array {
+		ob_start();
+		$render();
+
+		return array(
+			'status' => 200,
+			'html'   => (string) ob_get_clean(),
+		);
 	}
 
 	/**
@@ -1289,14 +1294,9 @@ final class ReleaseManagementControls {
 		$top_of_page        = 'enable' === $operation && ReleaseSwitchWorkflowController::is_top_level_switch_outcome( $outcome['code'] );
 		$omit_return_anchor = 'return_to_branch' === $operation
 			&& ! $outcome['successful']
-			&& ( 'return_choose' === $outcome['code'] || ReleaseManagementDisplay::is_return_branch_field_error_code( $outcome['code'] ) );
+			&& ( 'return_choose' === $outcome['code'] || ReleaseDiagnosticPresenter::is_return_branch_field_error_code( $outcome['code'] ) );
 
 		return $settings && ! $top_of_page && ! $omit_return_anchor ? $url . '#ran-booster-advanced-source-settings' : $url;
-	}
-
-	public function handle_switch_preflight(): never {
-		$response = $this->process_switch_preflight_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
 	}
 
 	/**
@@ -1306,37 +1306,23 @@ final class ReleaseManagementControls {
 	 * @return array{status:int,html:string}
 	 */
 	public function process_switch_preflight_htmx_request( array $request ): array {
-		$result = $this->process_switch_preflight_request( $request );
-		if ( in_array( $result['code'], array( 'forbidden', 'invalid_request', 'source_changed' ), true ) ) {
-			return array(
-				'status' => match ( $result['code'] ) {
-					'forbidden'      => 403,
-					'source_changed' => 409,
-					default          => 400,
-				},
-				'html'   => '',
-			);
+		$result = $this->switch_workflow->process_switch_preflight_request( $request );
+		$error  = self::htmx_error_response( $result['code'] );
+		if ( null !== $error ) {
+			return $error;
 		}
 		if ( ! $result['successful'] ) {
-			ob_start();
-			$this->display->render_switch_preflight_error_fragment(
-				$result['data'],
-				__( 'Published releases could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
-			);
-
-			return array(
-				'status' => 200,
-				'html'   => (string) ob_get_clean(),
+			return self::htmx_html(
+				fn () => $this->display->render_switch_preflight_error_fragment(
+					$result['data'],
+					__( 'Published releases could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
+				)
 			);
 		}
 
-		$data          = $result['data'];
 		$type          = ReleaseSwitchWorkflowController::strict_requested_type( $request );
 		$identifier    = ReleaseSwitchWorkflowController::requested_identifier( $request );
 		$revision      = ReleaseSwitchWorkflowController::requested_revision( $request );
-		$channel       = 'prerelease' === ( $data['channel'] ?? '' ) ? 'prerelease' : 'stable';
-		$branch        = is_string( $data['branch'] ?? null ) ? $data['branch'] : '';
-		$commit        = is_string( $data['commit'] ?? null ) ? $data['commit'] : '';
 		$enable_action = ReleaseSwitchWorkflowController::request_boundary( fn (): string => $this->releases->nonce_action( 'enable', $type, $identifier, $revision ), '' );
 		$enable        = '' !== $enable_action ? wp_create_nonce( $enable_action ) : '';
 		$package       = new AdminPackageProjection(
@@ -1347,53 +1333,11 @@ final class ReleaseManagementControls {
 			PackageSource::BRANCH->value,
 			$revision,
 			DeploymentPolicy::MANUAL->value,
-			ReleaseSwitchWorkflowController::return_url( $type, $identifier, true ),
-			'',
-			$branch
+			ReleaseSwitchWorkflowController::return_url( $type, $identifier, true )
 		);
-		$rel_val       = (string) ( $data['version_relationship'] ?? 'newer' );
-		$relationship  = in_array( $rel_val, array( 'newer', 'same', 'older' ), true ) ? $rel_val : 'newer';
-		$confirmation  = array(
-			'relationship'            => $relationship,
-			'channel'                 => $channel,
-			'commit'                  => $commit,
-			'installed_version'       => (string) ( $data['installed_version'] ?? '' ),
-			'release_version'         => (string) ( $data['release_version'] ?? '' ),
-			'release_identity'        => (string) ( $data['release_identity'] ?? '' ),
-			'release_tag'             => (string) ( $data['release_tag'] ?? '' ),
-			'artifact_identity'       => (string) ( $data['artifact_identity'] ?? '' ),
-			'artifact_sha256'         => (string) ( $data['artifact_sha256'] ?? '' ),
-			'confirmed_release_nonce' => (string) ( $data['confirmed_release_nonce'] ?? '' ),
-			'fallback_message'        => (string) ( $data['fallback_message'] ?? '' ),
-		);
-		if ( is_string( $data['confirmed_installed_version'] ?? null ) && '' !== $data['confirmed_installed_version'] ) {
-			$confirmation['confirmed_installed_version'] = $data['confirmed_installed_version'];
-		}
-		$matching = is_array( $data['matching_release'] ?? null ) ? $data['matching_release'] : null;
-		if ( null !== $matching && '' !== (string) ( $matching['release_identity'] ?? '' ) && '' !== (string) ( $matching['confirmed_release_nonce'] ?? '' ) ) {
-			$match_rel = (string) ( $matching['version_relationship'] ?? $matching['relationship'] ?? '' );
-			if ( in_array( $match_rel, array( 'same', 'older' ), true ) ) {
-				$confirmation['matching_release'] = array(
-					'relationship'                => $match_rel,
-					'release_version'             => (string) ( $matching['release_version'] ?? '' ),
-					'release_identity'            => (string) ( $matching['release_identity'] ?? '' ),
-					'release_tag'                 => (string) ( $matching['release_tag'] ?? '' ),
-					'artifact_identity'           => (string) ( $matching['artifact_identity'] ?? '' ),
-					'artifact_sha256'             => (string) ( $matching['artifact_sha256'] ?? '' ),
-					'confirmed_release_nonce'     => (string) ( $matching['confirmed_release_nonce'] ?? '' ),
-					'confirmed_installed_version' => (string) ( $matching['confirmed_installed_version'] ?? '' ),
-				);
-			}
-		}
-		$is_latest = '0' !== (string) ( $request['is_latest_eligible'] ?? '1' );
+		$is_latest     = '0' !== (string) ( $request['is_latest_eligible'] ?? '1' );
 
-		ob_start();
-		$this->display->render_switch_confirmation_dialog( $package, $confirmation, $enable, $is_latest );
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
-		);
+		return self::htmx_html( fn () => $this->display->render_switch_confirmation_dialog( $package, $result['data'], $enable, $is_latest ) );
 	}
 
 	public function handle_switch_check_post(): never {
@@ -1469,37 +1413,27 @@ final class ReleaseManagementControls {
 
 		$selected_release_id = is_string( $request['selected_release_id'] ?? null ) ? sanitize_text_field( wp_unslash( $request['selected_release_id'] ) ) : '';
 		if ( 'kept_only' === $result['code'] ) {
-			ob_start();
-			$this->display->render_switch_release_picker( $channel, $candidates, $picker_message, $selected_release_id );
-
-			return array(
-				'status' => 200,
-				'html'   => (string) ob_get_clean(),
-			);
+			return self::htmx_html( fn () => $this->display->render_switch_release_picker( $channel, $candidates, $picker_message, $selected_release_id ) );
 		}
 
-		ob_start();
-		$this->display->render_switch_to_releases_panel(
-			$package,
-			$status,
-			$settings_url,
-			$channel,
-			$nonces,
-			repository_conflict: $this->repository_conflict_packages( $package, $status ),
-			updates_forced_off: $updates_off,
-			manage_credentials_url: $credentials_url,
-			kept_switch_check: $kept,
-			htmx_fragment: array(
-				'check_notice'           => $check_notice,
-				'release_candidates'     => $candidates,
-				'release_picker_message' => $picker_message,
-				'selected_release_id'    => $selected_release_id,
+		return self::htmx_html(
+			fn () => $this->display->render_switch_to_releases_panel(
+				$package,
+				$status,
+				$settings_url,
+				$channel,
+				$nonces,
+				repository_conflict: $this->repository_conflict_packages( $package, $status ),
+				updates_forced_off: $updates_off,
+				manage_credentials_url: $credentials_url,
+				kept_switch_check: $kept,
+				htmx_fragment: array(
+					'check_notice'           => $check_notice,
+					'release_candidates'     => $candidates,
+					'release_picker_message' => $picker_message,
+					'selected_release_id'    => $selected_release_id,
+				)
 			)
-		);
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
 		);
 	}
 
@@ -1523,21 +1457,6 @@ final class ReleaseManagementControls {
 		return $this->switch_workflow->process_switch_check_request( $request );
 	}
 
-	public function handle_return_preflight(): never {
-		$response = $this->process_return_preflight_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-	}
-
-	public function handle_return_branch_lookup(): never {
-		$response = $this->process_return_branch_lookup_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-	}
-
-	public function handle_return_branch_list(): never {
-		$response = $this->process_return_branch_list_htmx_request( $this->post_request() );
-		AdminHttpTransport::send_htmx_fragment( $response['status'], $response['html'] );
-	}
-
 	/**
 	 * Process an HTMX Switch to branch lookup POST and return the lookup/error fragment (#1605).
 	 *
@@ -1546,25 +1465,15 @@ final class ReleaseManagementControls {
 	 */
 	public function process_return_branch_lookup_htmx_request( array $request ): array {
 		$result = $this->process_return_branch_lookup_request( $request );
-		if ( in_array( $result['code'], array( 'forbidden', 'invalid_request', 'source_changed' ), true ) ) {
-			return array(
-				'status' => match ( $result['code'] ) {
-					'forbidden'      => 403,
-					'source_changed' => 409,
-					default          => 400,
-				},
-				'html'   => '',
-			);
+		$error  = self::htmx_error_response( $result['code'] );
+		if ( null !== $error ) {
+			return $error;
 		}
-		ob_start();
-		$this->display->render_return_lookup_fragment(
-			$result,
-			__( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
-		);
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
+		return self::htmx_html(
+			fn () => $this->display->render_return_lookup_fragment(
+				$result,
+				__( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
+			)
 		);
 	}
 
@@ -1576,23 +1485,11 @@ final class ReleaseManagementControls {
 	 */
 	public function process_return_branch_list_htmx_request( array $request ): array {
 		$result = $this->process_return_branch_list_request( $request );
-		if ( in_array( $result['code'], array( 'forbidden', 'invalid_request', 'source_changed' ), true ) ) {
-			return array(
-				'status' => match ( $result['code'] ) {
-					'forbidden'      => 403,
-					'source_changed' => 409,
-					default          => 400,
-				},
-				'html'   => '',
-			);
+		$error  = self::htmx_error_response( $result['code'] );
+		if ( null !== $error ) {
+			return $error;
 		}
-		ob_start();
-		$this->display->render_return_branch_picker_fragment( $result );
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
-		);
+		return self::htmx_html( fn () => $this->display->render_return_branch_picker_fragment( $result ) );
 	}
 
 	/**
@@ -1603,30 +1500,19 @@ final class ReleaseManagementControls {
 	 */
 	public function process_return_preflight_htmx_request( array $request ): array {
 		$result = $this->process_return_preflight_request( $request );
-		if ( in_array( $result['code'], array( 'forbidden', 'invalid_request', 'source_changed' ), true ) ) {
-			return array(
-				'status' => match ( $result['code'] ) {
-					'forbidden'      => 403,
-					'source_changed' => 409,
-					default          => 400,
-				},
-				'html'   => '',
-			);
+		$error  = self::htmx_error_response( $result['code'] );
+		if ( null !== $error ) {
+			return $error;
 		}
 		if ( ! $result['successful'] ) {
-			ob_start();
-			$this->display->render_return_lookup_fragment(
-				$result,
-				__( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
-			);
-
-			return array(
-				'status' => 200,
-				'html'   => (string) ob_get_clean(),
+			return self::htmx_html(
+				fn () => $this->display->render_return_lookup_fragment(
+					$result,
+					__( 'The target branch could not be checked. No package was installed and no package settings were changed.', 'ran-booster' )
+				)
 			);
 		}
 
-		$data          = $result['data'];
 		$type          = ReleaseSwitchWorkflowController::strict_requested_type( $request );
 		$identifier    = ReleaseSwitchWorkflowController::requested_identifier( $request );
 		$revision      = ReleaseSwitchWorkflowController::requested_revision( $request );
@@ -1645,26 +1531,8 @@ final class ReleaseManagementControls {
 			$settings_url,
 			$subdirectory
 		);
-		$confirmation  = array(
-			'branch'                 => (string) $data['branch'],
-			'commit'                 => (string) $data['commit'],
-			'short_commit'           => '' !== (string) $data['short_commit'] ? (string) $data['short_commit'] : substr( (string) $data['commit'], 0, 7 ),
-			'branch_version'         => (string) $data['branch_version'],
-			'installed_version'      => (string) $data['installed_version'],
-			'relationship'           => $data['relationship'],
-			'version_relationship'   => $data['relationship'],
-			'is_older'               => 'older' === $data['relationship'],
-			'confirmed_return_nonce' => (string) $data['confirmed_return_nonce'],
-			'return_nonce'           => (string) $data['return_nonce'],
-		);
 
-		ob_start();
-		$this->display->render_return_readiness_step_fragment( $package, $confirmation, $return_act, $settings_url, $subdirectory );
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
-		);
+		return self::htmx_html( fn () => $this->display->render_return_readiness_step_fragment( $package, $result['data'], $return_act, $settings_url, $subdirectory ) );
 	}
 
 	/**
@@ -1675,15 +1543,9 @@ final class ReleaseManagementControls {
 	 */
 	public function process_managed_release_list_htmx_request( array $request ): array {
 		$outcome = $this->process_managed_browser_request( 'list_candidates', $request );
-		if ( in_array( $outcome['code'], array( 'forbidden', 'invalid_request', 'source_changed' ), true ) ) {
-			return array(
-				'status' => match ( $outcome['code'] ) {
-					'forbidden'      => 403,
-					'source_changed' => 409,
-					default          => 400,
-				},
-				'html'   => '',
-			);
+		$error   = self::htmx_error_response( $outcome['code'] );
+		if ( null !== $error ) {
+			return $error;
 		}
 		$type       = ReleaseSwitchWorkflowController::strict_requested_type( $request );
 		$identifier = ReleaseSwitchWorkflowController::requested_identifier( $request );
@@ -1691,13 +1553,7 @@ final class ReleaseManagementControls {
 		$channel    = ReleaseSwitchWorkflowController::release_channel_from( $request );
 		$status     = ReleaseSwitchWorkflowController::request_boundary( fn (): ?ReleaseTrackingStatus => $this->tracking->status( $type, $identifier, $revision ), null );
 
-		ob_start();
-		$this->display->render_managed_candidate_results( $outcome, $status, '' !== $channel ? $channel : 'stable' );
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
-		);
+		return self::htmx_html( fn () => $this->display->render_managed_candidate_results( $outcome, $status, '' !== $channel ? $channel : 'stable' ) );
 	}
 
 	/**
@@ -1708,15 +1564,9 @@ final class ReleaseManagementControls {
 	 */
 	public function process_managed_release_inspect_htmx_request( array $request ): array {
 		$outcome = $this->process_managed_browser_request( 'inspect_candidate', $request );
-		if ( in_array( $outcome['code'], array( 'forbidden', 'invalid_request', 'source_changed' ), true ) ) {
-			return array(
-				'status' => match ( $outcome['code'] ) {
-					'forbidden'      => 403,
-					'source_changed' => 409,
-					default          => 400,
-				},
-				'html'   => '',
-			);
+		$error   = self::htmx_error_response( $outcome['code'] );
+		if ( null !== $error ) {
+			return $error;
 		}
 		$type              = ReleaseSwitchWorkflowController::strict_requested_type( $request );
 		$identifier        = ReleaseSwitchWorkflowController::requested_identifier( $request );
@@ -1731,21 +1581,17 @@ final class ReleaseManagementControls {
 		$screen_cap        = $screen_is_theme ? ( $is_multisite ? 'manage_network_themes' : 'switch_themes' ) : ( $is_multisite ? 'manage_network_plugins' : 'activate_plugins' );
 		$screen_url        = current_user_can( $screen_cap ) ? ( $is_multisite ? network_admin_url( $screen_file ) : admin_url( $screen_file ) ) : '';
 
-		ob_start();
-		$this->display->render_managed_release_review_dialog(
-			$outcome,
-			$type,
-			$identifier,
-			$revision,
-			'' !== $channel ? $channel : 'stable',
-			$screen_url,
-			$policy,
-			$requested_version
-		);
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
+		return self::htmx_html(
+			fn () => $this->display->render_managed_release_review_dialog(
+				$outcome,
+				$type,
+				$identifier,
+				$revision,
+				'' !== $channel ? $channel : 'stable',
+				$screen_url,
+				$policy,
+				$requested_version
+			)
 		);
 	}
 
@@ -1757,23 +1603,15 @@ final class ReleaseManagementControls {
 	 */
 	public function process_prospective_list_htmx_request( array $request ): array {
 		$outcome = $this->process_prospective_request( 'list_candidates', $request );
-		if ( in_array( $outcome['code'], array( 'forbidden', 'invalid_request' ), true ) ) {
-			return array(
-				'status' => 'forbidden' === $outcome['code'] ? 403 : 400,
-				'html'   => '',
-			);
+		$error   = self::htmx_error_response( $outcome['code'], allow_conflict: false );
+		if ( null !== $error ) {
+			return $error;
 		}
 		$type       = '' !== $outcome['type'] ? $outcome['type'] : 'plugin';
 		$channel    = array_key_exists( 'release_channel', $request ) ? ReleaseSwitchWorkflowController::release_channel_from( $request ) : 'stable';
 		$connecting = is_array( $request['ran_booster'] ?? null ) && is_string( $request['ran_booster']['connect'] ?? null ) && '' !== trim( $request['ran_booster']['connect'] );
 
-		ob_start();
-		$this->display->render_prospective_list_fragment( $outcome, $type, '' !== $channel ? $channel : 'stable', $connecting );
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
-		);
+		return self::htmx_html( fn () => $this->display->render_prospective_list_fragment( $outcome, $type, '' !== $channel ? $channel : 'stable', $connecting ) );
 	}
 
 	/**
@@ -1784,11 +1622,9 @@ final class ReleaseManagementControls {
 	 */
 	public function process_prospective_inspect_htmx_request( array $request ): array {
 		$outcome = $this->process_prospective_request( 'inspect', $request );
-		if ( in_array( $outcome['code'], array( 'forbidden', 'invalid_request' ), true ) ) {
-			return array(
-				'status' => 'forbidden' === $outcome['code'] ? 403 : 400,
-				'html'   => '',
-			);
+		$error   = self::htmx_error_response( $outcome['code'], allow_conflict: false );
+		if ( null !== $error ) {
+			return $error;
 		}
 		$type           = '' !== $outcome['type'] ? $outcome['type'] : 'plugin';
 		$raw_version    = is_string( $request['release_version'] ?? null ) ? trim( sanitize_text_field( wp_unslash( $request['release_version'] ) ) ) : '';
@@ -1824,23 +1660,19 @@ final class ReleaseManagementControls {
 			$other_url = array() !== $other_args ? add_query_arg( $other_args, $other_base ) : $other_base;
 		}
 
-		ob_start();
-		$this->display->render_prospective_inspect_fragment(
-			$outcome,
-			$type,
-			$version_label,
-			$branch_paused,
-			$connecting,
-			$package_name,
-			$provider_label,
-			$wc_marker,
-			$connect_docs,
-			$other_url
-		);
-
-		return array(
-			'status' => 200,
-			'html'   => (string) ob_get_clean(),
+		return self::htmx_html(
+			fn () => $this->display->render_prospective_inspect_fragment(
+				$outcome,
+				$type,
+				$version_label,
+				$branch_paused,
+				$connecting,
+				$package_name,
+				$provider_label,
+				$wc_marker,
+				$connect_docs,
+				$other_url
+			)
 		);
 	}
 
@@ -2360,14 +2192,6 @@ final class ReleaseManagementControls {
 			$nonce = $this->package_nonce_action( $operation, $package );
 			if ( null !== $nonce ) {
 				$actions[ $operation ] = wp_create_nonce( $nonce );
-			}
-		}
-		if ( null !== $status && in_array( $status->source(), array( 'branch', 'release_asset' ), true ) ) {
-			foreach ( array( 'stable', 'prerelease' ) as $channel ) {
-				$nonce = $this->package_nonce_action( 'list_candidates', $package, $channel );
-				if ( null !== $nonce ) {
-					$actions[ 'branch_list_' . $channel ] = wp_create_nonce( $nonce );
-				}
 			}
 		}
 		if ( null !== $status && 'release_asset' === $status->source() ) {

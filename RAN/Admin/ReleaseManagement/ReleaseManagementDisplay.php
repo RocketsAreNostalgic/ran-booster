@@ -238,7 +238,7 @@ final class ReleaseManagementDisplay {
 							<div class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning" data-ran-booster-release-status-notice data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="warning"><div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content>
 								<p><?php echo esc_html( $this->diagnostics->diagnostic_message( $failure_code, $status_reason ) ); ?></p>
 							</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( 'warning' ); ?>
-							<?php $this->render_failure_help( $failure_code, '', $status_reason ); ?></div>
+							<?php $this->diagnostics->render_failure_help( $failure_code, '', $status_reason ); ?></div>
 						<?php } ?>
 					</div>
 				<?php } ?>
@@ -437,7 +437,7 @@ final class ReleaseManagementDisplay {
 					$browse_candidates
 				);
 				?>
-				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, null, $package->display_name(), '' !== $browse_message || array() !== $browse_candidates, $release_view_url ); ?>
+				<?php $this->render_managed_candidate_browser( $status, $nonce_actions, $browser_enabled, $package->display_name(), '' !== $browse_message || array() !== $browse_candidates, $release_view_url ); ?>
 				<?php if ( '' !== $browse_message || array() !== $browse_candidates ) { ?>
 				<noscript>
 					<?php if ( array() !== $browse_candidates ) { ?>
@@ -1521,8 +1521,7 @@ final class ReleaseManagementDisplay {
 	}
 
 	/** @param array<string,string> $nonce_actions */
-	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, ?string $branch_channel = null, string $display_name = '', bool $has_noscript_browse = false, string $release_view_url = '' ): void {
-		unset( $branch_channel );
+	private function render_managed_candidate_browser( ?ReleaseTrackingStatus $status, array $nonce_actions, bool $enabled, string $display_name = '', bool $has_noscript_browse = false, string $release_view_url = '' ): void {
 		$list_nonce      = $enabled ? ( $nonce_actions['list_candidates'] ?? '' ) : '';
 		$inspect_nonce   = $enabled ? ( $nonce_actions['inspect_candidate'] ?? '' ) : '';
 		$screen_is_theme = null !== $status && 'theme' === $status->type();
@@ -2635,7 +2634,7 @@ final class ReleaseManagementDisplay {
 			}
 		}
 
-		$is_field_error = ! is_array( $data['rate_limit'] ?? null ) && self::is_return_branch_field_error_code( $result['code'] );
+		$is_field_error = ! is_array( $data['rate_limit'] ?? null ) && ReleaseDiagnosticPresenter::is_return_branch_field_error_code( $result['code'] );
 		$error_html     = $this->preflight_error_html( $data, $fallback_message );
 		?>
 		<div data-ran-booster-return-lookup-fragment data-ran-booster-return-lookup-state="<?php echo $is_field_error ? 'field_error' : 'error'; ?>"><?php echo $error_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- preflight_error_html() escapes every text fragment and closed http(s) URL. ?></div>
@@ -3989,7 +3988,7 @@ final class ReleaseManagementDisplay {
 			? ' data-feedback-key="' . esc_attr( $code ) . '" role="' . ( 'error' === $intent ? 'alert' : 'status' ) . '"'
 			: '';
 		?>
-		<div<?php echo $feedback_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped static attribute string built above. ?><?php echo ! $successful && self::is_return_branch_field_error_code( $code ) ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice notice-<?php echo esc_attr( $intent ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global">
+		<div<?php echo $feedback_attr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped static attribute string built above. ?><?php echo ! $successful && ReleaseDiagnosticPresenter::is_return_branch_field_error_code( $code ) ? ' data-ran-booster-return-branch-error-code="' . esc_attr( $code ) . '"' : ''; ?> class="notice notice-<?php echo esc_attr( $intent ); ?><?php echo \RAN\Admin\BoosterNoticeScope::is_booster_screen() ? ' inline' : ''; ?> ran-wp-ui-notice ran-wp-ui-box-sizing is-<?php echo esc_attr( $intent ); ?>"<?php echo $successful ? ' data-ran-booster-package-success' : ''; ?> data-ran-booster-ui-notice data-ran-booster-ui-notice-intent="<?php echo esc_attr( $intent ); ?>" data-ran-booster-ui-notice-scope="global">
 		<?php if ( '' !== $title ) { ?>
 			<div class="ran-wp-ui-text is-heading-md ran-wp-ui-notice__title"><?php echo esc_html( $title ); ?></div>
 		<?php } ?>
@@ -4010,29 +4009,16 @@ final class ReleaseManagementDisplay {
 				<p><?php echo esc_html( $review_guidance ); ?></p>
 			<?php } ?>
 		</div><?php \RAN\Admin\Component\NoticeIcon::print_intent( $intent ); ?>
-			<?php if ( ! $successful && $this->is_diagnostic_code( $code ) ) { ?>
-				<?php $this->render_failure_help( $code, $message, $reason, $detail ); ?>
+			<?php if ( ! $successful && $this->diagnostics->is_diagnostic_code( $code ) ) { ?>
+				<?php $this->diagnostics->render_failure_help( $code, $message, $reason, $detail ); ?>
 			<?php } ?>
 		</div>
 		<?php
 	}
 
-	private function is_diagnostic_code( string $code ): bool {
-		return $this->diagnostics->is_diagnostic_code( $code );
-	}
-
-	private function render_failure_help( string $code, string $message = '', string $reason = '', string $detail = '' ): void {
-		$this->diagnostics->render_failure_help( $code, $message, $reason, $detail );
-	}
-
 	/** Format the notice explaining why a newer candidate release was skipped in favor of a fallback release. */
 	public function switch_fallback_message( string $reason, string $skipped_version ): string {
 		return $this->diagnostics->switch_fallback_message( $reason, $skipped_version );
-	}
-
-	/** Whether a closed return-to-branch error code binds directly to the target branch field. */
-	public static function is_return_branch_field_error_code( string $code ): bool {
-		return ReleaseDiagnosticPresenter::is_return_branch_field_error_code( $code );
 	}
 
 	/** Format a closed preflight failure code into operator-facing copy. */

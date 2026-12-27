@@ -155,7 +155,7 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 			static fn (): never => throw new \RuntimeException( 'Capabilities must not be checked.' )
 		);
 		$results = array(
-			$facade->list_candidates( 'plugin', array(), 'stable' ),
+			$facade->list_candidates_for_repository( 'plugin', 'gh', 'owner/repo', 'stable' ),
 			$facade->inspect( 'plugin', array(), '1', 'v1.0.0', 'stable' ),
 			$facade->install( 'plugin', array(), '1', 'v1.0.0', str_repeat( 'a', 64 ), 'stable' ),
 		);

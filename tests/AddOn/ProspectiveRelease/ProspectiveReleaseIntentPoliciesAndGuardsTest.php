@@ -478,7 +478,6 @@ final class ProspectiveReleaseIntentPoliciesAndGuardsTest extends NativeProspect
 			'provider_repository_id' => "opaque\\\\id\\'42",
 		);
 		// Unauthorized actors (can_manage = false) are refused on BOTH standard and typed internal methods.
-		self::assertSame( 'forbidden', $facade->list_candidates( 'plugin', $public_request, 'stable' )->code() );
 		self::assertSame( 'forbidden', $facade->inspect( 'plugin', $public_request, '42', 'v1.2.3', 'stable' )->code() );
 		self::assertSame( 'forbidden', $facade->install( 'plugin', $public_request, '42', 'v1.2.3', self::FINGERPRINT, 'stable' )->code() );
 		self::assertSame( 'forbidden', $facade->list_candidates_for_repository( 'plugin', 'gh', "owner\\team/repo'name", 'stable', null, "opaque\\id'42" )->code() );

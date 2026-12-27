@@ -14,6 +14,7 @@ use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
+use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
 use ReflectionMethod;
 use ZipArchive;
 
@@ -81,8 +82,9 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 		$parser  = ( new ParserFactory() )->createForNewestSupportedVersion();
 		$finder  = new NodeFinder();
 		$facades = array(
-			NativeProspectiveReleaseFacade::class => NativeProspectiveReleaseFacade::class,
-			NativeReleaseTrackingFacade::class    => NativeReleaseTrackingFacade::class,
+			NativeProspectiveReleaseFacade::class    => NativeProspectiveReleaseFacade::class,
+			NativeReleaseTrackingFacade::class       => NativeReleaseTrackingFacade::class,
+			ProspectiveReleaseCandidateReader::class => ProspectiveReleaseCandidateReader::class,
 		);
 		$files   = array(
 			'tests/WordPress/native-release-install-proof/ReleaseSwitchProof.php' => array(
@@ -96,23 +98,23 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 			),
 			'tests/WordPress/public-release-installed-smoke.php'                  => array(
 				'<top>' => array(
-					NativeProspectiveReleaseFacade::class . '::list_candidates' => 3,
-					NativeProspectiveReleaseFacade::class . '::inspect'         => 5,
-					NativeProspectiveReleaseFacade::class . '::install'         => 6,
+					ProspectiveReleaseCandidateReader::class . '::read' => 3,
+					NativeProspectiveReleaseFacade::class . '::inspect' => 5,
+					NativeProspectiveReleaseFacade::class . '::install' => 6,
 				),
 			),
 			'tests/WordPress/release-capability-installed-smoke.php'              => array(
 				'<top>' => array(
-					NativeProspectiveReleaseFacade::class . '::list_candidates' => 3,
-					NativeProspectiveReleaseFacade::class . '::inspect'         => 5,
-					NativeProspectiveReleaseFacade::class . '::install'         => 6,
+					ProspectiveReleaseCandidateReader::class . '::read' => 3,
+					NativeProspectiveReleaseFacade::class . '::inspect' => 5,
+					NativeProspectiveReleaseFacade::class . '::install' => 6,
 				),
 			),
 			'tests/Integration/phase-4.4-core-disposable-harness.php'             => array(
 				'ran_booster_phase44_prospective' => array(
-					NativeProspectiveReleaseFacade::class . '::list_candidates' => 3,
-					NativeProspectiveReleaseFacade::class . '::inspect'         => 5,
-					NativeProspectiveReleaseFacade::class . '::install'         => 6,
+					ProspectiveReleaseCandidateReader::class . '::read' => 3,
+					NativeProspectiveReleaseFacade::class . '::inspect' => 5,
+					NativeProspectiveReleaseFacade::class . '::install' => 6,
 				),
 			),
 			'tests/WordPress/core-published-adoption-proof.php'                   => array(

@@ -51,7 +51,10 @@ final class ProspectiveReleaseFacadeDouble extends NativeProspectiveReleaseFacad
 		return $this->one_shot_providers;
 	}
 
-	public function list_candidates( string $type, array $repository_request, string $channel ): ProspectiveReleaseResult {
+	/**
+	 * @param array<string, mixed> $repository_request
+	 */
+	public function read_candidates( string $type, array $repository_request, string $channel ): ProspectiveReleaseResult {
 		$this->calls[] = array( 'list_candidates', $type, $repository_request, $channel );
 
 		return $this->result( 'list_candidates' );

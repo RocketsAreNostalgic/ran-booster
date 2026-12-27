@@ -91,14 +91,14 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry( 'vendor-fixture', 'https://vendor.example/' )
 		);
-		$facade    = $this->facade(
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php', 'https://vendor.example/owner/example' );
+		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry( 'vendor-fixture', 'https://vendor.example/' ),
-			metadata_eligible: static fn (): bool => true
+			$this->release_metadata_registry( 'vendor-fixture', 'https://vendor.example/' )
 		);
 
 		$status = $facade->status( 'plugin', 'example/example.php' );
@@ -112,8 +112,7 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			new ProviderRegistry(),
-			metadata_eligible: static fn (): bool => true
+			new ProviderRegistry()
 		);
 		self::assertSame(
 			ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER,
@@ -125,8 +124,7 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->metadata_only_registry( 'vendor-fixture', 'https://vendor.example/' ),
-			metadata_eligible: static fn (): bool => true
+			$this->metadata_only_registry( 'vendor-fixture', 'https://vendor.example/' )
 		);
 		self::assertSame(
 			ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER,
@@ -144,27 +142,23 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore();
-		$lock      = new RuntimeUpdaterLock();
-		$providers = $this->release_metadata_registry();
-		$registrar = $this->registrar( $plugins, $themes, $store, $lock, $providers );
-		$reads     = 0;
-		$facade    = $this->facade(
+		$themes                                      = $this->createStub( ThemeRepository::class );
+		$store                                       = new RuntimeReleaseStore();
+		$lock                                        = new RuntimeUpdaterLock();
+		$providers                                   = $this->release_metadata_registry();
+		$registrar                                   = $this->registrar( $plugins, $themes, $store, $lock, $providers );
+		$GLOBALS['ran_booster_test_file_data_calls'] = array();
+		$facade                                      = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			$lock,
-			$providers,
-			metadata_eligible: static function () use ( &$reads ): bool {
-				++$reads;
-				return true;
-			}
+			$providers
 		);
-		$status    = $facade->status( 'plugin', $identifier );
+		$status                                      = $facade->status( 'plugin', $identifier );
 		self::assertSame( ReleaseTrackingEligibility::INVALID_PACKAGE_IDENTITY, $status->eligibility()->code() );
-		self::assertSame( 0, $reads );
+		self::assertSame( array(), $GLOBALS['ran_booster_test_file_data_calls'] );
 		self::assertSame( 0, $lock->acquires );
 	}
 
@@ -741,8 +735,7 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
+			$this->release_metadata_registry()
 		);
 
 		$offer = $facade->status( 'theme', 'example-theme' );
@@ -802,8 +795,7 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
+			$this->release_metadata_registry()
 		);
 
 		$result = $facade->refresh( 'theme', 'example-theme', 1 );
@@ -833,8 +825,7 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
+			$this->release_metadata_registry()
 		);
 
 		$result = $facade->refresh( 'theme', 'example-theme', 1 );
@@ -871,14 +862,14 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 				return new RepositoryReleaseCandidateList( array() );
 			}
 		);
-		$facade          = $this->facade(
+		$this->install_update_uri_fixture( 'plugin', 'branch/branch.php' );
+		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			$lock,
-			$providers,
-			metadata_eligible: static fn (): bool => true
+			$providers
 		);
 
 		$statuses = $facade->statuses(
@@ -959,15 +950,14 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			)
 		);
 		$registrar->register();
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$this->release_metadata_registry()
 		);
 
 		$status = $facade->status( 'plugin', 'example/example.php' );
@@ -1008,15 +998,14 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 			)
 		);
 		$registrar->register();
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$this->release_metadata_registry()
 		);
 
 		return $facade->status( 'plugin', 'example/example.php' );

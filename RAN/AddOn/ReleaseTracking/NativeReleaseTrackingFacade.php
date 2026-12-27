@@ -47,9 +47,6 @@ use Throwable;
  * @phpstan-import-type SwitchReadinessResult from ReleaseTrackingReadService
  */
 class NativeReleaseTrackingFacade {
-	/** @var \Closure(string): bool */
-	private readonly \Closure $can_manage;
-
 	private readonly ManagedReleaseTargetRegistrar $registrar;
 	private readonly ?SwitchToReleasesCheckStore $switch_check_store;
 	private readonly ReleaseTrackingReadService $reader;
@@ -61,13 +58,9 @@ class NativeReleaseTrackingFacade {
 	private ?string $lookup_provider_failure = null;
 
 	/**
-	 * @param callable(string): bool|null                                                                                                         $can_manage
-	 * @param callable(string, string): mixed|null                                                                                                $refresh_target
-	 * @param callable(): bool|null                                                                                                               $metadata_eligible
-	 * @param callable(string, string): void|null                                                                                                 $invalidate_native
-	 * @param callable(string): ?string|null                                                                                                      $public_lookup_profile
-	 * @param callable(string, string): mixed|null                                                                                                $check_without_offer
-	 * @param callable(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string|null $switch_install Installs one exact release.
+	 * Initialise the Core release-tracking facade and its read/mutation collaborators.
+	 *
+	 * @param callable(string): ?string|null $public_lookup_profile Returns the saved default lookup credential ID for a provider, if any.
 	 */
 	public function __construct(
 		PluginRepository $plugins,
@@ -76,14 +69,8 @@ class NativeReleaseTrackingFacade {
 		ManagedReleaseTargetRegistrar $registrar,
 		WordPressUpdaterLock $updater_lock,
 		ProviderRegistry $providers,
-		?callable $can_manage = null,
-		?callable $refresh_target = null,
-		?callable $metadata_eligible = null,
-		?callable $invalidate_native = null,
 		?callable $public_lookup_profile = null,
 		?RepositorySourceGuard $source_guard = null,
-		?callable $check_without_offer = null,
-		?callable $switch_install = null,
 		?WordPressCorePackageExecutor $branch_executor = null,
 		?string $maintenance_path = null,
 		?SwitchToReleasesCheckStore $switch_check_store = null,
@@ -96,17 +83,10 @@ class NativeReleaseTrackingFacade {
 			? $maintenance_path
 			: ( ( defined( 'ABSPATH' ) ? ABSPATH : sys_get_temp_dir() . '/' ) . '.maintenance' );
 
-		$this->can_manage = null === $can_manage
-			? static fn ( string $type ): bool => current_user_can( 'manage_options' )
-				&& current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' )
-			: \Closure::fromCallable( $can_manage );
-
 		// The default lookup profile is a saved credential: without secret authority, reads stay anonymous (#1329).
 		$effective_lookup_profile = null === $public_lookup_profile
 			? null
 			: static fn ( string $provider ): ?string => ( CredentialAuthority::held() ? $public_lookup_profile( $provider ) : null );
-		// One completed read-only check per package a minute: each call does full discovery and keeps no cache.
-		$check_cooldown = null === $check_without_offer;
 
 		$this->reader = new ReleaseTrackingReadService(
 			$plugins,
@@ -117,8 +97,6 @@ class NativeReleaseTrackingFacade {
 			$providers,
 			$resolved_source_guard,
 			$resolved_maintenance,
-			$metadata_eligible,
-			$check_cooldown,
 			$effective_lookup_profile,
 			static function ( array $request, ?array $trusted_public_lookup ) use ( $providers ): array|string {
 				try {
@@ -134,7 +112,7 @@ class NativeReleaseTrackingFacade {
 			$release_bridge
 		);
 
-		$this->mutations = new ReleaseTrackingMutationService( $plugins, $themes, $store, $registrar, $updater_lock, $providers, $branch_executor ?? new WordPressCorePackageExecutor(), $this->reader, $refresh_target, $invalidate_native, $check_without_offer, $check_cooldown, $switch_install, $resolved_maintenance );
+		$this->mutations = new ReleaseTrackingMutationService( $plugins, $themes, $store, $registrar, $updater_lock, $providers, $branch_executor ?? new WordPressCorePackageExecutor(), $this->reader, $resolved_maintenance );
 	}
 
 	/** Return Core's purpose-specific, adoption- and source-revision-bound nonce action string for Admin controllers. */
@@ -284,7 +262,7 @@ class NativeReleaseTrackingFacade {
 	 * @internal Used only by the confirmed Set-to-Manual-and-install path (#1427).
 	 */
 	public function set_deployment_policy_manual( string $type, string $identifier, int $expected_source_revision, string $expected_channel ): string {
-		if ( ! RuntimeSupport::current()->allows_managed_operations() || ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! ( $this->can_manage )( $type ) ) {
+		if ( ! RuntimeSupport::current()->allows_managed_operations() || ! in_array( $type, array( 'plugin', 'theme' ), true ) || ! self::can_manage( $type ) ) {
 			return 'failed';
 		}
 
@@ -490,7 +468,7 @@ class NativeReleaseTrackingFacade {
 				|| ! in_array( $type, array( 'plugin', 'theme' ), true )
 				|| '' === $identifier
 				|| $source_revision < 1
-				|| ! ( $this->can_manage )( $type ) ) {
+				|| ! self::can_manage( $type ) ) {
 				return null;
 			}
 
@@ -498,6 +476,11 @@ class NativeReleaseTrackingFacade {
 		} catch ( Throwable ) {
 			return null;
 		}
+	}
+
+	private static function can_manage( string $type ): bool {
+		return current_user_can( 'manage_options' )
+			&& current_user_can( 'plugin' === $type ? 'update_plugins' : 'update_themes' );
 	}
 
 	private function reset_lookup_failure(): void {

@@ -68,6 +68,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade                                   = $this->facade(
 			$plugins,
 			$themes,
@@ -75,8 +76,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn (): string => 'public-profile'
 		);
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -160,6 +159,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
 			}
 		);
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
@@ -167,8 +167,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
 
@@ -324,6 +322,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				throw new ProviderRequestFailed( new ProviderFailure( $failure, 'http_5xx' === $failure ? 502 : 429 ) );
 			}
 		);
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
@@ -331,8 +330,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
 		$list   = static function () use ( $facade ): ?RepositoryReleaseCandidateList {
@@ -431,6 +428,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				throw new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) );
 			}
 		);
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
@@ -438,8 +436,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
 		$list   = static fn (): ?RepositoryReleaseCandidateList => $facade->list_candidates( 'plugin', 'example/example.php', 1, 'stable' );
@@ -492,15 +488,14 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				return new RepositoryReleaseCandidateList( array() );
 			}
 		);
-		$facade     = $this->facade(
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $providers, release_bridge: RuntimeReleaseProvider::bridge( $providers ) ),
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			public_lookup_profile: static fn (): string => 'public-profile'
 		);
 
@@ -602,7 +597,8 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				);
 			}
 		);
-		$facade           = $this->facade(
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
@@ -614,11 +610,9 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				$providers
 			),
 			$lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$providers
 		);
-		$nonce            = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
+		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
 
 		foreach ( array( 'release_id', 'tag', 'version', 'package_root', 'main_file' ) as $mode->value ) {
 			$result = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
@@ -726,8 +720,9 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				);
 			}
 		);
-		$facade    = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $this->registrar( $plugins, $this->createStub( ThemeRepository::class ), $store, $lock, $providers ), $lock, $providers, static fn (): bool => true, metadata_eligible: static fn (): bool => true );
-		$run       = static function ( array $shapes, int $releases = 3 ) use ( $facade, $plan, &$inspected ): ReleaseTrackingPreflight {
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $this->registrar( $plugins, $this->createStub( ThemeRepository::class ), $store, $lock, $providers ), $lock, $providers );
+		$run    = static function ( array $shapes, int $releases = 3 ) use ( $facade, $plan, &$inspected ): ReleaseTrackingPreflight {
 			$plan->value    = $shapes;
 			$plan->releases = $releases;
 			$inspected      = array();
@@ -893,15 +888,14 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				);
 			}
 		);
-		$facade      = fn (): NativeReleaseTrackingFacade => $this->facade(
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$facade = fn (): NativeReleaseTrackingFacade => $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 			$lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$providers
 		);
 
 		foreach ( array(
@@ -973,6 +967,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$lock      = new RuntimeUpdaterLock();
 		$providers = new ProviderRegistry( array( $provider ) );
 		$providers->seal();
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
 		$facade = $this->facade(
 			$plugins,
 			$themes,
@@ -985,9 +980,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				$providers
 			),
 			$lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			$providers
 		);
 		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
 
@@ -1015,7 +1008,8 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$list_calls = 0;
 		$store      = new RuntimeReleaseStore();
 		$lock       = new RuntimeUpdaterLock();
-		$facade     = $this->facade(
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php', 'https://bitbucket.example/owner/example' );
+		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
@@ -1035,11 +1029,9 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 
 					return new RepositoryReleaseCandidateList( array() );
 				}
-			),
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true
+			)
 		);
-		$nonce      = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
+		$nonce  = $facade->nonce_action( 'preflight', 'plugin', 'example/example.php', 1, 'stable' );
 
 		$result = $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertNotNull( $result );

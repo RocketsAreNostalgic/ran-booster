@@ -1083,6 +1083,13 @@ if ( ! function_exists( 'add_filter' ) ) {
 if ( ! function_exists( 'apply_filters' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function apply_filters( string $hook, mixed $value, mixed ...$arguments ): mixed {
+		if ( ! empty( $GLOBALS['ran_booster_dashboard_test_filters'][ $hook ] ) ) {
+			foreach ( $GLOBALS['ran_booster_dashboard_test_filters'][ $hook ] as $callback ) {
+				$value = $callback( $value, ...$arguments );
+			}
+
+			return $value;
+		}
 		if ( is_array( $GLOBALS['ran_booster_read_only_check'] ?? null ) && array_key_exists( 'answer', $GLOBALS['ran_booster_read_only_check'] ) ) {
 			$GLOBALS['ran_booster_read_only_check']['calls'][] = array( $hook, $value, ...$arguments );
 			$answer = $GLOBALS['ran_booster_read_only_check']['answer'];
@@ -1099,12 +1106,6 @@ if ( ! function_exists( 'apply_filters' ) ) {
 				continue;
 			}
 			$ran[] = $callback;
-			$value = $callback( $value, ...$arguments );
-		}
-		foreach ( $GLOBALS['ran_booster_dashboard_test_filters'][ $hook ] ?? array() as $callback ) {
-			if ( in_array( $callback, $ran, true ) ) {
-				continue;
-			}
 			$value = $callback( $value, ...$arguments );
 		}
 
@@ -1308,9 +1309,29 @@ if ( ! function_exists( 'get_file_data' ) ) {
 	 */
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
 	function get_file_data( string $file, array $default_headers, string $context = '' ): array {
-		unset( $file, $context );
+		unset( $context );
+		if ( is_array( $GLOBALS['ran_booster_test_file_data_calls'] ?? null ) ) {
+			$GLOBALS['ran_booster_test_file_data_calls'][] = $file;
+		}
+		if ( array_key_exists( 'ran_booster_admin_view_plugin_headers', $GLOBALS ) ) {
+			return array_intersect_key( $GLOBALS['ran_booster_admin_view_plugin_headers'], $default_headers );
+		}
+		if ( str_starts_with( $file, sys_get_temp_dir() ) && is_file( $file ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Test stub reads a per-process temp fixture header.
+			$contents = file_get_contents( $file, false, null, 0, 8192 );
+			if ( is_string( $contents ) ) {
+				$parsed = array();
+				foreach ( $default_headers as $field => $regex ) {
+					$parsed[ $field ] = 1 === preg_match( '/^[ \t\/*#@]*' . preg_quote( $regex, '/' ) . ':(.*)$/mi', $contents, $match )
+						? trim( $match[1] )
+						: '';
+				}
 
-		$headers = $GLOBALS['ran_booster_admin_view_plugin_headers'] ?? array(
+				return $parsed;
+			}
+		}
+
+		$headers = array(
 			'author'     => 'Rockets Are Nostalgic',
 			'author_uri' => 'https://github.com/RocketsAreNostalgic',
 		);

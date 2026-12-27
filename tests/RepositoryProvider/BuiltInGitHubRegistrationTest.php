@@ -1567,17 +1567,27 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 				return true;
 			}
 		};
-		$facade          = new NativeReleaseTrackingFacade(
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WordPress plugin root for the fixture.
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-github-switch-plugins' );
+		}
+		if ( ! is_dir( WP_PLUGIN_DIR . '/example' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp plugin fixture directory.
+			mkdir( WP_PLUGIN_DIR . '/example', 0700, true );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create isolated installed plugin header fixture.
+		file_put_contents(
+			WP_PLUGIN_DIR . '/example/example.php',
+			"<?php\n/*\n * Plugin Name: Example Plugin\n * Version: 1.0.0\n * Update URI: https://github.com/owner/example\n */\n"
+		);
+		$facade = new NativeReleaseTrackingFacade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			$lock,
 			$registry,
-			can_manage: static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			source_guard: $guard,
-			check_without_offer: static fn (): null => null,
 			switch_check_store: $check_store,
 			release_bridge: $bridge
 		);
@@ -1713,8 +1723,6 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$registrar,
 			$lock,
 			$registry,
-			can_manage: static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			source_guard: $guard,
 			release_bridge: $bridge
 		);

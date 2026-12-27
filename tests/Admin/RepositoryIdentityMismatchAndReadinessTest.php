@@ -227,6 +227,16 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 				);
 			};
 
+			$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+			$GLOBALS['ran_booster_dashboard_test_filters']    = array(
+				'ran_wp_release_updater_refresh_target_v1' => array(
+					static fn (): array => $report(),
+				),
+				'ran_wp_release_updater_check_releases_v1' => array(
+					static fn (): array => $report(),
+				),
+			);
+
 			$facade = new NativeReleaseTrackingFacade(
 				$plugins,
 				$themes,
@@ -234,13 +244,16 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 				$registrar,
 				$this->updater_lock(),
 				$providers,
-				static fn (): bool => true,
-				refresh_target: $report,
-				metadata_eligible: static fn (): bool => true,
-				source_guard: $this->repository_guard(),
-				check_without_offer: $report
+				source_guard: $this->repository_guard()
 			);
-			$result = $facade->refresh( 'plugin', self::PLUGIN_ID, 1 );
+			try {
+				$result = $facade->refresh( 'plugin', self::PLUGIN_ID, 1 );
+			} finally {
+				unset(
+					$GLOBALS['ran_booster_dashboard_test_filters'],
+					$GLOBALS['ran_booster_dashboard_test_transients']
+				);
+			}
 
 			self::assertFalse( $result->successful(), $policy->value );
 			self::assertSame( 'refresh_check_failed', $result->code(), $policy->value );
@@ -405,8 +418,6 @@ final class RepositoryIdentityMismatchAndReadinessTest extends TestCase {
 			$registrar,
 			$lock,
 			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
 			source_guard: $this->repository_guard(),
 			release_bridge: $bridge
 		);

@@ -253,7 +253,7 @@ final class ReturnToBranchActivityTest extends TestCase {
 		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, attempts: $this->attempts, source_guard: $this->source_guard );
 		$reader    = new ReleaseTrackingReadService( $plugins, $themes, $store, $registrar, $lock, $registry, $this->source_guard, $this->temp_root . '/.maintenance' );
 
-		return new ReleaseTrackingMutationService( $plugins, $themes, $store, $registrar, $lock, $registry, $executor, $reader, invalidate_native: static function (): void {}, maintenance_path: $this->temp_root . '/.maintenance', activity: $this->activity );
+		return new ReleaseTrackingMutationService( $plugins, $themes, $store, $registrar, $lock, $registry, $executor, $reader, maintenance_path: $this->temp_root . '/.maintenance', activity: $this->activity );
 	}
 
 	private function executor( bool $fail_upgrader ): WordPressCorePackageExecutor {

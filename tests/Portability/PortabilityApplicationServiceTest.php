@@ -1924,11 +1924,19 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		RepositorySourceGuard $guard,
 		?ManagedReleaseSourceBridge $bridge = null
 	): NativeReleaseTrackingFacade {
+		require_once dirname( __DIR__ ) . '/WordPress/ManagedReleaseRuntimeWordPressFunctions.php';
+		$plugin_path = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example/example.php';
+		if ( ! is_dir( dirname( $plugin_path ) ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create per-test temp header fixture directory.
+			mkdir( dirname( $plugin_path ), 0700, true );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write per-test temp Update URI header fixture.
+		file_put_contents( $plugin_path, "<?php\n/*\nPlugin Name: Example\nUpdate URI: https://github.com/owner/repository\n*/\n" );
 		$bridge  ??= $this->release_bridge();
 		$registry  = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
 		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, release_bridge: $bridge );
 
-		return new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $registry, metadata_eligible: static fn (): bool => true, source_guard: $guard, release_bridge: $bridge );
+		return new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $registry, source_guard: $guard, release_bridge: $bridge );
 	}
 
 	private static function release_fingerprint( string $tag = 'v1.2.3' ): string {

@@ -303,9 +303,9 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		yield 'older release' => array( 'release_older', 'release_older' );
 		yield 'updates off' => array( 'policy_disabled', 'policy_disabled' );
 		yield 'forced off' => array( 'policy_forced_off', 'policy_forced_off' );
-		yield 'updater refusal' => array( 'candidate_not_eligible', 'release_unavailable' );
+		yield 'updater refusal' => array( 'candidate_not_eligible', 'switch_refused' );
 		yield 'older updater copy' => array( 'unsupported', 'service_unavailable' );
-		yield 'updater busy' => array( 'runtime_busy', 'service_unavailable' );
+		yield 'updater busy' => array( 'runtime_busy', 'switch_refused' );
 		yield 'confirmation changed' => array( 'confirmation_changed', 'release_selection_changed' );
 		yield 'pre-install refusal' => array( 'refused', 'switch_refused' );
 	}
@@ -314,19 +314,16 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_clean_refused_switch_withdraws_without_invalidating_unrelated_offers( string $install, string $code ): void {
-		$invalidated                    = array();
+		$this->seed_update_transient( 'plugin', 'example/example.php' );
 		[ $facade, $store, $registrar ] = $this->switch_facade(
-			static fn (): string => $install,
-			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
-				$invalidated[] = array( $type, $identifier );
-			}
+			static fn (): string => $install
 		);
 
 		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( $code, $result->code() );
 		self::assertSame( array(), $store->transitions );
-		self::assertSame( array(), $invalidated );
+		$this->assert_recheck_not_requested( 'plugin', 'example/example.php' );
 		self::assertSame( array(), $this->shutdown_rechecks() );
 		$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
 	}
@@ -341,24 +338,21 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_failed_or_uncertain_switch_schedules_single_target_invalidation_at_shutdown( string $install, string $code ): void {
-		$invalidated                    = array();
+		$this->seed_update_transient( 'plugin', 'example/example.php' );
 		[ $facade, $store, $registrar ] = $this->switch_facade(
-			static fn (): string => $install,
-			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
-				$invalidated[] = array( $type, $identifier );
-			}
+			static fn (): string => $install
 		);
 
 		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( $code, $result->code() );
 		self::assertSame( array(), $store->transitions );
-		self::assertSame( array(), $invalidated );
+		$this->assert_recheck_not_requested( 'plugin', 'example/example.php' );
 		$rechecks = $this->shutdown_rechecks();
 		self::assertCount( 1, $rechecks );
 		self::assertSame( PHP_INT_MAX - 1, $rechecks[0]['priority'] );
 		( $rechecks[0]['callback'] )();
-		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
+		$this->assert_recheck_requested( 'plugin', 'example/example.php' );
 		if ( 'failed' === $install ) {
 			$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
 		}
@@ -643,20 +637,15 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		$registrar->register();
 		$target = $registrar->target( 'plugin', 'example/example.php' );
 		self::assertInstanceOf( \RAN\WordPress\ManagedReleaseNativeTarget::class, $target );
-		$invalidated = array();
-		$lock        = new RuntimeUpdaterLock();
-		$facade      = $this->facade(
+		$this->seed_update_transient( 'plugin', 'example/example.php' );
+		$lock   = new RuntimeUpdaterLock();
+		$facade = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			$lock,
-			$providers,
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
-			invalidate_native: static function ( string $type ) use ( &$invalidated ): void {
-				$invalidated[] = $type;
-			}
+			$providers
 		);
 
 		$result = $facade->return_to_branch( 'plugin', 'example/example.php', 1 );
@@ -664,7 +653,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'branch_switch_unavailable', $result->code() );
 		self::assertSame( array(), $store->transitions );
-		self::assertSame( array(), $invalidated );
+		$this->assert_recheck_not_requested( 'plugin', 'example/example.php' );
 		self::assertSame( 0, $lock->acquires );
 	}
 
@@ -703,7 +692,8 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			)
 		);
 		$registrar->register();
-		$invalidated    = array();
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$this->seed_update_transient( 'plugin', 'example/example.php' );
 		$expected_nonce = 'ran-booster-release-tracking-change_channel-plugin-example/example.php-1-gh:123456789:11111111-1111-4111-8111-111111111111';
 		$lock           = new RuntimeUpdaterLock();
 		$facade         = $this->facade(
@@ -712,12 +702,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			$store,
 			$registrar,
 			$lock,
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
-			invalidate_native: static function ( string $type, string $identifier = '' ) use ( &$invalidated ): void {
-				$invalidated[] = array( $type, $identifier );
-			},
-			metadata_eligible: static fn (): bool => true
+			$this->release_metadata_registry()
 		);
 
 		self::assertSame( $expected_nonce, $facade->nonce_action( 'change_channel', 'plugin', 'example/example.php', 1 ) );
@@ -745,7 +730,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 			),
 			$store->channel_changes
 		);
-		self::assertSame( array( array( 'plugin', 'example/example.php' ) ), $invalidated );
+		$this->assert_recheck_requested( 'plugin', 'example/example.php' );
 		$target = $registrar->target( 'plugin', 'example/example.php' );
 		self::assertInstanceOf( \RAN\WordPress\ManagedReleaseNativeTarget::class, $target );
 		self::assertInstanceOf( RuntimeUpdaterFacade::class, $created_facade );
@@ -839,32 +824,28 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$themes = $this->createStub( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$store       = new RuntimeReleaseStore(
+		$store = new RuntimeReleaseStore(
 			array(
 				"plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ),
 			)
 		);
-		$lock        = new RuntimeUpdaterLock();
-		$invalidated = array();
-		$registrar   = $this->registrar(
+		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$this->seed_update_transient( 'plugin', 'example/example.php' );
+		$lock      = new RuntimeUpdaterLock();
+		$registrar = $this->registrar(
 			$plugins,
 			$themes,
 			$store,
 			$lock,
 			$this->release_metadata_registry()
 		);
-		$facade      = $this->facade(
+		$facade    = $this->facade(
 			$plugins,
 			$themes,
 			$store,
 			$registrar,
 			$lock,
-			$this->release_metadata_registry(),
-			static fn (): bool => true,
-			metadata_eligible: static fn (): bool => true,
-			invalidate_native: static function ( string $type ) use ( &$invalidated ): void {
-				$invalidated[] = $type;
-			}
+			$this->release_metadata_registry()
 		);
 
 		$current = $facade->change_channel( 'plugin', 'example/example.php', 1, 'stable' );
@@ -873,7 +854,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		self::assertSame( 'release_channel_current', $current->code() );
 		self::assertSame( 'Stable is already the active release track. No settings were changed.', $current->message() );
 		self::assertSame( array(), $store->channel_changes );
-		self::assertSame( array(), $invalidated );
+		$this->assert_recheck_not_requested( 'plugin', 'example/example.php' );
 		self::assertSame( 0, $lock->acquires );
 
 		$stale = $facade->change_channel( 'plugin', 'example/example.php', 2, 'prerelease' );
@@ -882,7 +863,7 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 		self::assertSame( 'source_changed', $stale->code() );
 		self::assertStringContainsString( 'Refresh this browser page', $stale->message() );
 		self::assertSame( array(), $store->channel_changes );
-		self::assertSame( array(), $invalidated );
+		$this->assert_recheck_not_requested( 'plugin', 'example/example.php' );
 		self::assertSame( 0, $lock->acquires );
 	}
 
@@ -950,18 +931,17 @@ final class ManagedReleaseSwitchAndChannelLifecycleTest extends ManagedReleaseRu
 				};
 				$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( $read );
 				$themes->method( 'booster_theme_from_stylesheet' )->willReturnCallback( $read );
-				$store       = new RuntimeReleaseStore( array( $type . "\0" . $identifier => new ManagedReleaseConfiguration( 'plugin' === $type ? 'example' : 'example-theme', 'plugin' === $type ? 'example.php' : 'style.css' ) ) );
-				$lock        = new RuntimeUpdaterLock();
-				$providers   = $this->release_metadata_registry();
+				$store     = new RuntimeReleaseStore( array( $type . "\0" . $identifier => new ManagedReleaseConfiguration( 'plugin' === $type ? 'example' : 'example-theme', 'plugin' === $type ? 'example.php' : 'style.css' ) ) );
+				$lock      = new RuntimeUpdaterLock();
+				$providers = $this->release_metadata_registry();
+				$this->install_update_uri_fixture( $type, $identifier );
 				$facade      = $this->facade(
 					$plugins,
 					$themes,
 					$store,
 					$this->registrar( $plugins, $themes, $store, $lock, $providers ),
 					$lock,
-					$providers,
-					static fn (): bool => true,
-					metadata_eligible: static fn (): bool => true
+					$providers
 				);
 				$operation   = PackageSource::BRANCH === $source ? 'enable' : 'return_to_branch';
 				$old_scope   = $facade->nonce_action( $operation, $type, $identifier, 1 );

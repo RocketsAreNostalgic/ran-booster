@@ -71,7 +71,9 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 
 	#[Before]
 	protected function reset_storage_options(): void {
-		$GLOBALS['ran_booster_storage_test_options'] = array();
+		$GLOBALS['ran_booster_storage_test_options']      = array();
+		$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+		$GLOBALS['ran_booster_dashboard_test_filters']    = array();
 	}
 
 	public function test_ready_path_saves_and_reads_back_with_zero_provider_calls_and_logs_outcome(): void {
@@ -199,7 +201,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 				);
 			}
 		);
-		// Pass check_without_offer: null so the default 60s check cooldown is active.
+		// The default 60s check cooldown is active in production.
 		$facade = $this->make_facade( $package, $provider, new SwitchFacadeInMemoryCheckStore(), enable_cooldown: true );
 
 		$first = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
@@ -413,7 +415,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertNull( $facade->read_switch_readiness_check( 'plugin', self::PLUGIN_ID ) );
 
 		// 2. Credential replacement bumps generation while check is in flight -> save refused, never stamps new generation.
-		$in_flight = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 4, 'stable' );
+		$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+		$in_flight                                        = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 4, 'stable' );
 		self::assertSame( 'ready', $in_flight['code'] );
 		$in_flight_context = $in_flight['check_context'] ?? null;
 		self::assertIsArray( $in_flight_context );
@@ -430,6 +433,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		self::assertSame( array(), $check_store->records, 'Stale in-flight check must not write to the option store.' );
 
 		// 3. Positive control: matching revision and unchanged generation persists cleanly.
+		$GLOBALS['ran_booster_dashboard_test_transients'] = array();
 		$fresh = $facade->check_switch_readiness( 'plugin', self::PLUGIN_ID, 4, 'stable' );
 		self::assertSame( 'ready', $fresh['code'] );
 		$fresh_context = $fresh['check_context'] ?? null;
@@ -448,13 +452,24 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_enable_clears_stored_switch_check_record(): void {
 		require_once dirname( __DIR__, 2 ) . '/WordPress/ManagedReleaseRuntimeWordPressFunctions.php';
+		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$package     = new SwitchFacadeTestPackage();
 		$check_store = new SwitchFacadeInMemoryCheckStore( new SwitchFacadeInMemoryBranchEvidence() );
 		$facade      = $this->make_facade(
 			$package,
 			new SwitchFacadeReleaseProvider(),
-			$check_store,
-			switch_install: static fn (): string => 'installed'
+			$check_store
+		);
+		$GLOBALS['ran_booster_dashboard_test_filters']['ran_wp_release_updater_install_exact_release_v1'] = array(
+			static fn (): array => array(
+				'status'               => 'installed',
+				'code'                 => 'update_completed',
+				'finalization_pending' => false,
+				'finalization'         => array(
+					'commit'          => 'completed',
+					'host_completion' => 'completed',
+				),
+			),
 		);
 
 		$facade->save_switch_readiness_check( 'plugin', self::PLUGIN_ID, self::sample_record( 'stable', 'v2.0.0', '2.0.0', 8 ) );
@@ -523,11 +538,26 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		?RepositoryProvider $provider,
 		?SwitchToReleasesCheckStore $check_store = null,
 		?callable $public_lookup_profile = null,
-		?callable $switch_install = null,
 		?DeploymentAttemptRepository $attempts = null,
 		bool $enable_cooldown = false,
 		bool $metadata_eligible = true
 	): NativeReleaseTrackingFacade {
+		require_once dirname( __DIR__, 2 ) . '/WordPress/ManagedReleaseRuntimeWordPressFunctions.php';
+		$plugin_path = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/' . self::PLUGIN_ID;
+		if ( $metadata_eligible ) {
+			if ( ! is_dir( dirname( $plugin_path ) ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create per-test temp header fixture directory.
+				mkdir( dirname( $plugin_path ), 0700, true );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write per-test temp Update URI header fixture.
+			file_put_contents( $plugin_path, "<?php\n/*\nPlugin Name: Example\nUpdate URI: https://github.com/owner/example\n*/\n" );
+		} elseif ( is_file( $plugin_path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove temp header fixture to exercise ineligible path.
+			unlink( $plugin_path );
+		}
+		if ( ! $enable_cooldown ) {
+			$GLOBALS['ran_booster_dashboard_test_transients'] = array();
+		}
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$themes    = $this->createStub( ThemeRepository::class );
@@ -548,12 +578,8 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 			$registrar,
 			$lock,
 			$providers,
-			can_manage: static fn (): bool => true,
-			metadata_eligible: static fn (): bool => $metadata_eligible,
 			public_lookup_profile: $public_lookup_profile,
 			source_guard: $guard,
-			check_without_offer: $enable_cooldown ? null : static fn (): null => null,
-			switch_install: $switch_install,
 			switch_check_store: $check_store,
 			release_bridge: $release_bridge
 		);

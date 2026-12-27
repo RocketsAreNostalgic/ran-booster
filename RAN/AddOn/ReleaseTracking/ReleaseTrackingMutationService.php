@@ -66,23 +66,8 @@ final readonly class ReleaseTrackingMutationService {
 		DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE,
 	);
 
-	/** @var (\Closure(string, string): mixed)|null */
-	private ?\Closure $refresh_target;
-
-	/** @var (\Closure(string, string): void)|null */
-	private ?\Closure $invalidate_native;
-
-	/** @var (\Closure(string, string): mixed)|null */
-	private ?\Closure $check_without_offer;
-
-	/** @var (\Closure(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string)|null */
-	private ?\Closure $switch_install;
-
 	/**
-	 * @param (callable(string, string): mixed)|null                                                                                               $refresh_target
-	 * @param (callable(string, string): void)|null                                                                                                $invalidate_native
-	 * @param (callable(string, string): mixed)|null                                                                                               $check_without_offer
-	 * @param (callable(string, string, string, string, bool, string, ?array{artifact_identity:string,artifact_sha256:string,installed_version:string}): string)|null $switch_install
+	 * Initialise the release-tracking mutation collaborator with Core repositories, lock, and executor dependencies.
 	 */
 	public function __construct(
 		private PluginRepository $plugins,
@@ -93,18 +78,9 @@ final readonly class ReleaseTrackingMutationService {
 		private ProviderRegistry $providers,
 		private WordPressCorePackageExecutor $branch_executor,
 		private ReleaseTrackingReadService $reader,
-		?callable $refresh_target = null,
-		?callable $invalidate_native = null,
-		?callable $check_without_offer = null,
-		private bool $check_cooldown = true,
-		?callable $switch_install = null,
 		private string $maintenance_path = '',
 		private ?ActivityStore $activity = null
 	) {
-		$this->refresh_target      = null === $refresh_target ? null : \Closure::fromCallable( $refresh_target );
-		$this->invalidate_native   = null === $invalidate_native ? null : \Closure::fromCallable( $invalidate_native );
-		$this->check_without_offer = null === $check_without_offer ? null : \Closure::fromCallable( $check_without_offer );
-		$this->switch_install      = null === $switch_install ? null : \Closure::fromCallable( $switch_install );
 	}
 
 	/**
@@ -198,9 +174,7 @@ final readonly class ReleaseTrackingMutationService {
 					return $this->enable_blocker_result( 'maintenance_active' );
 				}
 				try {
-					$installed = null !== $this->switch_install
-						? ( $this->switch_install )( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null )
-						: ManagedReleaseTargetRegistrar::install_release( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null );
+					$installed = ManagedReleaseTargetRegistrar::install_release( $type, $identifier, $confirmed_release['identity'], $confirmed_release['tag'], $allow_older, $confirmed_release['version'], $confirmed_release['confirmation'] ?? null );
 				} catch ( Throwable $failure ) {
 					$this->log_mutation_failure( 'Release switch installation failed unexpectedly.', $failure, $type, 'release_switch_install' );
 					// Pending native completion owns any recovery after an interrupted upgrade.
@@ -221,7 +195,7 @@ final readonly class ReleaseTrackingMutationService {
 				'failed' => 'wordpress_failed',
 				'refused' => 'switch_refused',
 				'uncertain' => 'management_state_uncertain',
-				'unsupported', 'runtime_busy', 'filesystem_unavailable', 'filesystem_unsupported', 'discovery_not_admitted', 'offer_token_unavailable', 'runtime_liveness_lost' => 'service_unavailable',
+				'unsupported' => 'service_unavailable',
 				'maintenance_active' => DeploymentOutcome::CODE_DEPLOYMENT_MAINTENANCE_ACTIVE,
 				'release_older' => 'release_older',
 				'confirmation_changed', 'candidate_descriptor_mismatch' => 'release_selection_changed',
@@ -307,7 +281,7 @@ final readonly class ReleaseTrackingMutationService {
 					if ( $changed ) {
 						ManagedReleaseTargetRegistrar::invalidate_cached_offers( $type );
 						try {
-							$this->request_native_recheck( $type, $identifier );
+							ReleaseRecheck::request( $type, $identifier );
 						// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed channel change is authoritative; cache cleanup is best effort.
 						} catch ( Throwable ) {
 						}
@@ -405,7 +379,7 @@ final readonly class ReleaseTrackingMutationService {
 				}
 				if ( $saved['changed'] > 0 && ReleaseRecheck::would_reset( $package->get_source(), $previous_policy, DeploymentPolicy::MANUAL ) ) {
 					try {
-						$this->request_native_recheck( $type, $identifier );
+						ReleaseRecheck::request( $type, $identifier );
 					// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed policy change is authoritative; cache cleanup is best effort.
 					} catch ( Throwable ) {
 					}
@@ -481,7 +455,7 @@ final readonly class ReleaseTrackingMutationService {
 					}
 					// Checks one target and updates only its cached offer; the rest of WordPress's update check stays (#1267).
 					// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The shared release updater owns this documented scoped refresh filter.
-					$report = null !== $this->refresh_target ? ( $this->refresh_target )( $type, $identifier ) : apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, $type, $identifier );
+					$report = apply_filters( 'ran_wp_release_updater_refresh_target_v1', null, $type, $identifier );
 					$status = is_array( $report ) ? ( $report['status'] ?? null ) : null;
 					$reason = is_array( $report ) ? ( $report['reason'] ?? null ) : null;
 					if ( ! in_array( $status, array( 'succeeded', 'rejected', 'skipped', 'failed' ), true ) || ! is_string( $reason )
@@ -662,11 +636,7 @@ final readonly class ReleaseTrackingMutationService {
 
 		if ( $transitioned ) {
 			try {
-				if ( null !== $this->invalidate_native ) {
-					( $this->invalidate_native )( $type, $identifier );
-				} else {
-					ReleaseRecheck::evict( $type, $identifier );
-				}
+				ReleaseRecheck::evict( $type, $identifier );
 			// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- The committed source transition is authoritative; cache cleanup is best effort.
 			} catch ( Throwable ) {
 			}
@@ -767,16 +737,8 @@ final readonly class ReleaseTrackingMutationService {
 		};
 	}
 
-	private function request_native_recheck( string $type, string $identifier ): void {
-		if ( null !== $this->invalidate_native ) {
-			( $this->invalidate_native )( $type, $identifier );
-		} else {
-			ReleaseRecheck::request( $type, $identifier );
-		}
-	}
-
 	private function schedule_native_recheck( string $type, string $identifier ): void {
-		add_action( 'shutdown', fn () => $this->request_native_recheck( $type, $identifier ), PHP_INT_MAX - 1, 0 );
+		add_action( 'shutdown', static fn () => ReleaseRecheck::request( $type, $identifier ), PHP_INT_MAX - 1, 0 );
 	}
 
 	/**
@@ -983,9 +945,16 @@ final readonly class ReleaseTrackingMutationService {
 	 * answer (an older runtime), which is unsupported and never up to date.
 	 */
 	private function answer_without_offer( string $type, string $identifier, bool $bypass_check_cooldown ): ?ReleaseTrackingResult {
-		$report = null !== $this->check_without_offer
-			? ( $this->check_without_offer )( $type, $identifier )
-			: $this->default_check_without_offer( $type, $identifier, $bypass_check_cooldown );
+		if ( ! $bypass_check_cooldown && false !== get_transient( self::check_cooldown_key( $type, $identifier ) ) ) {
+			$report = array(
+				'status'  => 'skipped',
+				'reason'  => 'cooldown_active',
+				'offered' => false,
+			);
+		} else {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The shared release updater owns this documented read-only check filter.
+			$report = apply_filters( 'ran_wp_release_updater_check_releases_v1', null, $type, $identifier );
+		}
 		$status = is_array( $report ) ? ( $report['status'] ?? null ) : null;
 		$reason = is_array( $report ) ? ( $report['reason'] ?? null ) : null;
 		if ( ! is_string( $status ) || ! is_string( $reason ) || false !== ( $report['offered'] ?? null )
@@ -1017,7 +986,7 @@ final readonly class ReleaseTrackingMutationService {
 			default => 'refresh_unchecked',
 		};
 		// Only a completed check starts the cooldown; any other answer can be retried at once.
-		if ( $this->check_cooldown && in_array( $code, array( 'refresh_newer_while_off', 'refresh_current_while_off', 'refresh_rejected' ), true ) ) {
+		if ( in_array( $code, array( 'refresh_newer_while_off', 'refresh_current_while_off', 'refresh_rejected' ), true ) ) {
 			set_transient( self::check_cooldown_key( $type, $identifier ), 1, MINUTE_IN_SECONDS );
 		}
 
@@ -1027,18 +996,6 @@ final readonly class ReleaseTrackingMutationService {
 			detail: 'refresh_newer_while_off' === $code ? $version : '',
 			check_reason: $limited ? 'rate_limited' : $qualified
 		);
-	}
-
-	private function default_check_without_offer( string $type, string $identifier, bool $bypass_check_cooldown ): mixed {
-		if ( ! $bypass_check_cooldown && false !== get_transient( self::check_cooldown_key( $type, $identifier ) ) ) {
-			return array(
-				'status'  => 'skipped',
-				'reason'  => 'cooldown_active',
-				'offered' => false,
-			);
-		}
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- The shared release updater owns this documented read-only check filter.
-		return apply_filters( 'ran_wp_release_updater_check_releases_v1', null, $type, $identifier );
 	}
 
 	private static function check_cooldown_key( string $type, string $identifier ): string {

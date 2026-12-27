@@ -74,6 +74,8 @@ use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\HtmxResponseCapture;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
@@ -87,17 +89,35 @@ use RAN\WordPress\WordPressUpdaterLock;
 
 final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
-	use \RAN\Tests\Support\CapturesBoosterLog;
+	use AssertsMarkupStrings;
+	use CapturesBoosterLog;
 
 	private const SECRET_PADDING = '-fixture-webhook-secret-padding';
 
-	private string $directory;
-	private string $path;
-	private SecretsFile $secrets;
+	/** @var array<string, string> */
+	private const STORAGE_MUTATION_METHODS = array(
+		'save access'    => 'save_credential',
+		'delete access'  => 'delete_credential',
+		'save webhook'   => 'save_webhook',
+		'delete webhook' => 'delete_webhook',
+	);
+
+	/** @var list<string> */
+	private const REJECTED_CREDENTIAL_URLS = array(
+		'https://user:pass@git.example.test/api',
+		'https:user:pass@git.example.test',
+		'https:/user:pass@git.example.test',
+		'https:\\\\user:pass@git.example.test',
+	);
+
+	private ?string $path         = null;
+	private ?SecretsFile $secrets = null;
+	private ProviderSecretPolicyCatalog $policies;
 	private ProviderRegistry $providers;
 	private WordPressUpdaterLock $updater_lock;
 	private mixed $previous_database                               = null;
 	private bool $replaced_database                                = false;
+	private ?CapturingProfileDashboard $last_dashboard             = null;
 	private ?CapturingProviderProfileInteraction $last_interaction = null;
 	/** @var list<string> */
 	private array $temp_dirs = array();
@@ -116,18 +136,14 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_test_capabilities']      = array();
 		$GLOBALS['ran_booster_test_nonce_valid']       = true;
 
-		$this->directory       = $this->temp_directory( 'ran-booster-provider-profile-' );
-		$this->path            = $this->directory . '/secrets.php';
-		$this->temp_sidecars[] = $this->path;
+		$this->path             = null;
+		$this->secrets          = null;
+		$this->last_dashboard   = null;
+		$this->last_interaction = null;
 
-		$policies        = new ProviderSecretPolicyCatalog();
-		$this->secrets   = SecretsFileTestFactory::create( $this->path, array(), $policies );
-		$this->providers = new ProviderRegistry( array( $this->provider() ), $policies );
-
-		$this->updater_lock = $this->createStub( WordPressUpdaterLock::class );
-		$this->updater_lock->method( 'acquire' )->willReturn( 'credential-fixture-lock' );
-		$this->updater_lock->method( 'release' )->willReturn( true );
-		$this->seed_stored_profiles();
+		$this->policies     = new ProviderSecretPolicyCatalog();
+		$this->providers    = new ProviderRegistry( array( $this->provider() ), $this->policies );
+		$this->updater_lock = $this->allowing_updater_lock();
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -179,8 +195,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_actual_classic_form_saves_and_edits(): void {
+		$path            = $this->sidecar_path();
 		$policies        = new ProviderSecretPolicyCatalog();
-		$secrets         = new SecretsFile( $this->path, array(), $policies, new InMemorySiteKeyStore( $this->path ) );
+		$secrets         = new SecretsFile( $path, array(), $policies, new InMemorySiteKeyStore( $path ) );
 		$provider        = GitHubProvider::create(
 			$secrets->credentials_for( 'gh' ),
 			$this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class ),
@@ -192,9 +209,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertNotNull( $admin );
 		self::assertSame( array(), $admin->get_credential_kind( 'classic' )?->fields );
 
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = array(
+		$dashboard = $this->dashboard( secrets: $secrets );
+		$request   = array(
 			'action'     => 'save-access-profile',
 			'provider'   => 'gh',
 			'label'      => 'Classic form',
@@ -202,8 +218,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'secret'     => 'ghp_' . str_repeat( 'a', 36 ),
 			'expires_on' => '',
 		);
-		$interaction          = new CapturingProviderProfileInteraction();
-		$response             = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction ) );
+		$response  = $this->dispatch_profile( $request, secrets: $secrets, dashboard: $dashboard );
 		self::assertSame( 'warning', $response->kind );
 		self::assertSame( 0, $dashboard->add_failure_message_calls );
 		$profiles = $secrets->credential_profiles( 'gh' );
@@ -213,11 +228,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array(), $original['configuration'] ?? null );
 		self::assertSame( 'Classic form', $original['label'] ?? null );
 
-		$_POST['ran_booster']['id']     = $id;
-		$_POST['ran_booster']['label']  = 'Renamed classic form';
-		$_POST['ran_booster']['secret'] = '';
-		$interaction                    = new CapturingProviderProfileInteraction();
-		$response                       = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction ) );
+		$request['id']     = $id;
+		$request['label']  = 'Renamed classic form';
+		$request['secret'] = '';
+		$response          = $this->dispatch_profile( $request, secrets: $secrets, dashboard: $dashboard );
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( 0, $dashboard->add_failure_message_calls );
 		$edited = $secrets->credential_material( 'gh', $id );
@@ -227,30 +241,25 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_actual_lock_rejects_invalid_options_host_before_sidecar_save(): void {
-		$interaction        = new CapturingProviderProfileInteraction();
-		$dashboard          = $this->dashboard();
+		$secrets            = $this->secrets();
 		$this->updater_lock = new WordPressUpdaterLock();
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Compare the encrypted fixture bytes without exposing credential material.
-		$before = file_get_contents( $this->path );
-		self::assertIsString( $before );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'label'  => 'Rejected before sidecar mutation',
-				'secret' => 'test-only-rejected-profile',
-			)
-		);
-		$had_database         = array_key_exists( 'wpdb', $GLOBALS );
-		$database             = $GLOBALS['wpdb'] ?? null;
+		$before             = $this->sidecar_bytes();
+		$had_database       = array_key_exists( 'wpdb', $GLOBALS );
+		$database           = $GLOBALS['wpdb'] ?? null;
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Supply the invalid database boundary for this isolated sidecar-admission test.
 		$GLOBALS['wpdb'] = new \stdClass();
 		try {
-			$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction ) );
+			$message = $this->dispatch_native_failure(
+				self::access_request(
+					array(
+						'label'  => 'Rejected before sidecar mutation',
+						'secret' => 'test-only-rejected-profile',
+					)
+				)
+			);
 			self::assertSame( 'Booster could not complete the credential request.', $message );
-			self::assertSame( 0, $dashboard->add_message_calls );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Compare the encrypted fixture bytes without exposing credential material.
-			self::assertSame( $before, file_get_contents( $this->path ) );
-			self::assertNotContains( 'Rejected before sidecar mutation', array_column( $this->secrets->credential_profiles( 'fixture' ), 'label' ) );
+			self::assertSame( $before, $this->sidecar_bytes() );
+			self::assertNotContains( 'Rejected before sidecar mutation', array_column( $secrets->credential_profiles( 'fixture' ), 'label' ) );
 		} finally {
 			if ( $had_database ) {
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the database boundary saved before the isolated invalid-host test.
@@ -264,46 +273,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** @return array<string, array{array<string, mixed>, string}> */
 	public static function successful_mutations(): array {
 		return array(
-			'save access'    => array(
-				array(
-					'action'        => 'save-access-profile',
-					'provider'      => 'fixture',
-					'label'         => 'Deployment access',
-					'kind'          => 'api-key',
-					'configuration' => array( 'tenant' => 'deployment' ),
-					'secret'        => 'secret-canary-access',
-				),
-				'Repository credential saved.',
-			),
-			'delete access'  => array(
-				array(
-					'action'    => 'delete-access-profile',
-					'provider'  => 'fixture',
-					'id'        => 'credential_existing',
-					'confirmed' => '1',
-				),
-				'Repository credential removed. Public repository lookup now uses anonymous access.',
-			),
-			'save webhook'   => array(
-				array(
-					'action'   => 'save-webhook-profile',
-					'provider' => 'fixture',
-					'label'    => 'Owner hook',
-					'scope'    => 'owner',
-					'target'   => 'workspace',
-					'secret'   => 'secret-canary-webhook-secret-value',
-				),
-				'Webhook secret saved.',
-			),
-			'delete webhook' => array(
-				array(
-					'action'    => 'delete-webhook-profile',
-					'provider'  => 'fixture',
-					'id'        => 'webhook_existing',
-					'confirmed' => '1',
-				),
-				'Webhook secret removed.',
-			),
+			'save access'    => array( self::access_request(), 'Repository credential saved.' ),
+			'delete access'  => array( self::delete_access_request(), 'Repository credential removed. Public repository lookup now uses anonymous access.' ),
+			'save webhook'   => array( self::webhook_request(), 'Webhook secret saved.' ),
+			'delete webhook' => array( self::delete_webhook_request(), 'Webhook secret removed.' ),
 		);
 	}
 
@@ -409,15 +382,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				$_SERVER['REQUEST_METHOD'] = $method;
 			}
 			$failure = $this->capture_runtime_exception(
-				static function () use ( $controller, $action, $payload ): void {
-					if ( 'save-public-lookup-profile' === $action ) {
-						$controller->manage_public_lookup_profile( $payload, false );
-					} elseif ( 'validate-access-profile' === $action ) {
-						$controller->manage_credential_validation( $payload, false );
-					} else {
-						$controller->manage_credential_profiles( $payload );
-					}
-				},
+				fn () => $this->invoke_controller_action( $controller, $action, $payload ),
 				'Direct non-POST call to ProviderProfileAdminController must fail closed.'
 			);
 			self::assertSame( 'Invalid request method.', $failure->getMessage() );
@@ -455,15 +420,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$_POST['ran_booster']       = $payload;
 		$controller                 = $this->htmx_controller( $this->dashboard( secrets: $secrets ), $secrets, marker: 'HTMX_EXPIRED_TERMINATED' );
-		$invoke                     = static function () use ( $controller, $action, $payload ): void {
-			if ( 'save-public-lookup-profile' === $action ) {
-				$controller->manage_public_lookup_profile( $payload, true );
-			} elseif ( 'validate-access-profile' === $action ) {
-				$controller->manage_credential_validation( $payload, true );
-			} else {
-				$controller->manage_credential_profiles( $payload );
-			}
-		};
+		$invoke                     = fn () => $this->invoke_controller_action( $controller, $action, $payload, true );
 
 		ob_start();
 		try {
@@ -474,8 +431,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		self::assertSame( 'HTMX_EXPIRED_TERMINATED', $terminated->getMessage() );
 		self::assertSame( 422, $controller->captured_status );
-		self::assertStringContainsString( 'id="' . $expected_region . '"', $body );
-		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $body );
+		self::assert_contains_all( $body, array( 'id="' . $expected_region . '"', 'Your session expired. Reload the page and try again.' ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_test_nonce_checks'] );
 		if ( 'validate-access-profile' !== $action ) {
 			self::assertSame( '#' . $expected_region, $controller->captured_headers['HX-Retarget'] ?? null );
@@ -496,14 +452,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		array $request,
 		string $expected_message
 	): void {
-		$interaction                        = new CapturingProviderProfileInteraction();
 		$dashboard                          = $this->dashboard();
 		$dashboard->fail_on_failure_message = true;
-		$lookup                             = new InMemoryPublicRepositoryLookupProfileStore();
-		$lookup->profiles                   = array( 'fixture' => 'credential_existing' );
+		$lookup                             = $this->lookup_store( 'credential_existing' );
 		$action                             = (string) $request['action'];
-		$_GET['view']                       = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
-		$_POST['ran_booster']               = $request;
 
 		$lock = $this->createMock( WordPressUpdaterLock::class );
 		if ( str_contains( $action, 'access' ) ) {
@@ -515,7 +467,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		}
 		$this->updater_lock = $lock;
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup ) );
+		$response = $this->dispatch_profile( $request, dashboard: $dashboard, lookup: $lookup );
 		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( $expected_message, $response->feedback_message );
@@ -535,14 +487,14 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		if ( 'save-access-profile' === $action ) {
-			self::assertContains( 'Deployment access', array_column( $this->secrets->credential_profiles( 'fixture' ), 'label' ) );
+			self::assertContains( 'Deployment access', array_column( $this->secrets()->credential_profiles( 'fixture' ), 'label' ) );
 		} elseif ( 'delete-access-profile' === $action ) {
-			self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+			self::assertArrayNotHasKey( 'credential_existing', $this->secrets()->credential_profiles( 'fixture' ) );
 			self::assertSame( array(), $lookup->profiles );
 		} elseif ( 'save-webhook-profile' === $action ) {
-			self::assertContains( 'Owner hook', array_column( $this->secrets->webhook_profiles( 'fixture' ), 'label' ) );
+			self::assertContains( 'Owner hook', array_column( $this->secrets()->webhook_profiles( 'fixture' ), 'label' ) );
 		} else {
-			self::assertArrayNotHasKey( 'webhook_existing', $this->secrets->webhook_profiles( 'fixture' ) );
+			self::assertArrayNotHasKey( 'webhook_existing', $this->secrets()->webhook_profiles( 'fixture' ) );
 		}
 	}
 
@@ -550,29 +502,16 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	public static function invalid_mutations(): array {
 		return array(
 			'self-destruct without date' => array(
-				array(
-					'action'        => 'save-access-profile',
-					'provider'      => 'fixture',
-					'label'         => 'Temporary access',
-					'kind'          => 'api-key',
-					'configuration' => array( 'tenant' => 'deployment' ),
-					'secret'        => 'secret-canary-access',
-					'expires_on'    => '',
-					'self_destruct' => '1',
+				self::access_request(
+					array(
+						'label'         => 'Temporary access',
+						'expires_on'    => '',
+						'self_destruct' => '1',
+					)
 				),
 				'Enter an expiry / removal date before enabling automatic removal.',
 			),
-			'save access'                => array(
-				array(
-					'action'        => 'save-access-profile',
-					'provider'      => 'fixture',
-					'label'         => '',
-					'kind'          => 'api-key',
-					'configuration' => array( 'tenant' => 'deployment' ),
-					'secret'        => 'secret-canary-access',
-				),
-				'Enter a label for this credential.',
-			),
+			'save access'                => array( self::access_request( array( 'label' => '' ) ), 'Enter a label for this credential.' ),
 			'delete access'              => array(
 				array(
 					'action'   => 'delete-access-profile',
@@ -581,17 +520,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				),
 				'Choose a repository credential to remove.',
 			),
-			'save webhook'               => array(
-				array(
-					'action'   => 'save-webhook-profile',
-					'provider' => 'fixture',
-					'label'    => '',
-					'scope'    => 'owner',
-					'target'   => 'workspace',
-					'secret'   => 'secret-canary-webhook-secret-value',
-				),
-				'Enter a label for this credential.',
-			),
+			'save webhook'               => array( self::webhook_request( array( 'label' => '' ) ), 'Enter a label for this credential.' ),
 			'delete webhook'             => array(
 				array(
 					'action'   => 'delete-webhook-profile',
@@ -609,23 +538,16 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		array $request,
 		string $expected_message
 	): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$action               = (string) $request['action'];
-		$_GET['view']         = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
-		$_POST['ran_booster'] = $request;
-		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets, $interaction );
-
+		$action = (string) $request['action'];
 		if ( in_array( $action, array( 'save-access-profile', 'save-webhook-profile' ), true ) ) {
-			$message = $this->native_failure( $dashboard, $interaction, $dispatcher );
-			self::assertSame( 0, $dashboard->add_message_calls );
+			$message = $this->dispatch_native_failure( $request );
 			self::assertSame( $expected_message, $message );
 			self::assertStringNotContainsString( 'secret-canary', $message );
 			return;
 		}
 
-		$response = $interaction->dispatch( $dispatcher );
-		self::assertSame( 0, $dashboard->add_message_calls );
+		$response = $this->dispatch_profile( $request );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
 		self::assertSame( 'validation_failure', $response->kind );
 		self::assertSame( $expected_message, $response->feedback_message );
 		self::assertStringNotContainsString( 'secret-canary', $response->feedback_message );
@@ -635,24 +557,19 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	#[DataProvider( 'successful_mutations' )]
 	public function test_every_material_change_is_refused_when_the_site_disallows_file_changes( array $request ): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		$before               = array( $this->secrets->credential_profiles( 'fixture' ), $this->secrets->webhook_profiles( 'fixture' ) );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$action               = (string) $request['action'];
-		$_GET['view']         = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
-		$_POST['ran_booster'] = $request;
-		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets, $interaction );
-		$expected             = 'This site does not allow file changes, so Booster cannot change saved credentials.';
+		$secrets  = $this->secrets();
+		$before   = array( $secrets->credential_profiles( 'fixture' ), $secrets->webhook_profiles( 'fixture' ) );
+		$expected = 'This site does not allow file changes, so Booster cannot change saved credentials.';
 
-		if ( 'save-access-profile' === $action ) {
-			self::assertSame( $expected, $this->native_failure( $dashboard, $interaction, $dispatcher ) );
+		if ( 'save-access-profile' === (string) $request['action'] ) {
+			self::assertSame( $expected, $this->dispatch_native_failure( $request ) );
 		} else {
-			$response = $interaction->dispatch( $dispatcher );
+			$response = $this->dispatch_profile( $request );
+			self::assertSame( 0, $this->last_dashboard()->add_message_calls );
 			self::assertSame( 'validation_failure', $response->kind );
 			self::assertSame( $expected, $response->feedback_message );
 		}
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( $before, array( $this->secrets->credential_profiles( 'fixture' ), $this->secrets->webhook_profiles( 'fixture' ) ) );
+		self::assertSame( $before, array( $secrets->credential_profiles( 'fixture' ), $secrets->webhook_profiles( 'fixture' ) ) );
 	}
 
 	public function test_a_changed_secret_value_signs_its_id_into_the_native_and_enhanced_success_page(): void {
@@ -703,103 +620,85 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_automatic_removal_uses_the_recorded_expiry_as_its_encrypted_deadline(): void {
-		$expires_on           = gmdate( 'Y-m-d', time() + 30 * 86400 );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$expiry_observations  = new InMemoryCredentialExpiryObservationStore();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'label'         => 'Temporary access',
-				'expires_on'    => $expires_on,
-				'self_destruct' => '1',
-			)
+		$expires_on          = gmdate( 'Y-m-d', time() + 30 * 86400 );
+		$expiry_observations = new InMemoryCredentialExpiryObservationStore();
+		$response            = $this->dispatch_profile(
+			self::access_request(
+				array(
+					'label'         => 'Temporary access',
+					'expires_on'    => $expires_on,
+					'self_destruct' => '1',
+				)
+			),
+			expiry_observations: $expiry_observations
 		);
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, expiry_observations: $expiry_observations ) );
-
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 0, $dashboard->add_failure_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'success', $response->kind );
-		$profiles = array_values(
-			array_filter(
-				$this->secrets->credential_profiles( 'fixture' ),
-				static fn ( array $profile ): bool => 'Temporary access' === $profile['label']
-			)
-		);
-		self::assertCount( 1, $profiles );
-		self::assertTrue( $profiles[0]['self_destruct'] );
-		self::assertSame( $expires_on, $profiles[0]['destroy_on'] );
-		$observation = $expiry_observations->get( 'fixture', $profiles[0]['id'] );
+		$saved = $this->single_credential_by_label( 'Temporary access' );
+		self::assertTrue( $saved['self_destruct'] );
+		self::assertSame( $expires_on, $saved['destroy_on'] );
+		$observation = $expiry_observations->get( 'fixture', $saved['id'] );
 		self::assertArrayHasKey( 'manual_expires_on', $observation );
 		self::assertSame( $expires_on, $observation['manual_expires_on'] ?? null );
 	}
 
 	public function test_known_provider_expiry_rejects_alater_submitted_date_before_saving(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$expiry_observations  = $this->observed_expiry();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'            => 'credential_existing',
-				'label'         => 'Changed label',
-				'configuration' => array( 'tenant' => 'existing' ),
-				'secret'        => '',
-				'expires_on'    => '2026-09-11',
-			)
+		$message = $this->dispatch_native_failure(
+			self::access_request(
+				array(
+					'id'            => 'credential_existing',
+					'label'         => 'Changed label',
+					'configuration' => array( 'tenant' => 'existing' ),
+					'secret'        => '',
+					'expires_on'    => '2026-09-11',
+				)
+			),
+			expiry_observations: $this->observed_expiry()
 		);
-
-		$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction, expiry_observations: $expiry_observations ) );
-		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 'The expiry / removal date cannot be later than the expiry reported by the Git provider.', $message );
-		self::assertSame( 'Existing credential', $this->secrets->credential_profiles( 'fixture' )['credential_existing']['label'] );
+		self::assertSame( 'Existing credential', $this->secrets()->credential_profiles( 'fixture' )['credential_existing']['label'] );
 	}
 
 	public function test_past_automatic_removal_date_is_rejected_on_expires_on_without_overwriting_existing_credential(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'             => 'credential_existing',
-				'label'          => 'Replaced label',
-				'configuration'  => array( 'tenant' => 'existing' ),
-				'secret'         => 'replacement-secret-must-not-write',
-				'require_secret' => '1',
-				'expires_on'     => gmdate( 'Y-m-d', time() - 86400 ),
-				'self_destruct'  => '1',
+		$expected = 'The automatic removal date must be today or a future date (UTC).';
+		$message  = $this->dispatch_native_failure(
+			self::access_request(
+				array(
+					'id'             => 'credential_existing',
+					'label'          => 'Replaced label',
+					'configuration'  => array( 'tenant' => 'existing' ),
+					'secret'         => 'replacement-secret-must-not-write',
+					'require_secret' => '1',
+					'expires_on'     => gmdate( 'Y-m-d', time() - 86400 ),
+					'self_destruct'  => '1',
+				)
 			)
 		);
-
-		$expected = 'The automatic removal date must be today or a future date (UTC).';
-		$message  = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction ) );
-		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( $expected, $message );
 		self::assertSame( array( 'expires_on' => $expected ), ProviderProfileAdminController::take_field_errors( 'fixture' ) );
-		$stored = $this->secrets->credential_material( 'fixture', 'credential_existing' );
+		$stored = $this->secrets()->credential_material( 'fixture', 'credential_existing' );
 		self::assertSame( array( 'Existing credential', 'fixture-existing-access-secret' ), array( $stored['label'] ?? null, $stored['secret'] ?? null ) );
 	}
 
 	public function test_unchanged_provider_fallback_does_not_become_amanual_expiry(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$expiry_observations  = $this->observed_expiry();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'            => 'credential_existing',
-				'label'         => 'Renamed credential',
-				'configuration' => array( 'tenant' => 'existing' ),
-				'secret'        => '',
-				'expires_on'    => '2026-09-10',
-			)
+		$expiry_observations = $this->observed_expiry();
+		$response            = $this->dispatch_profile(
+			self::access_request(
+				array(
+					'id'            => 'credential_existing',
+					'label'         => 'Renamed credential',
+					'configuration' => array( 'tenant' => 'existing' ),
+					'secret'        => '',
+					'expires_on'    => '2026-09-10',
+				)
+			),
+			expiry_observations: $expiry_observations
 		);
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, expiry_observations: $expiry_observations ) );
-
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 0, $dashboard->add_failure_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'success', $response->kind );
 		$observation = $expiry_observations->get( 'fixture', 'credential_existing' );
 		self::assertArrayHasKey( 'provider_expires_at', $observation );
@@ -808,27 +707,25 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_replacement_does_not_inherit_the_previous_tokens_provider_expiry(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$expiry_observations  = $this->observed_expiry();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'            => 'credential_existing',
-				'label'         => 'Replacement credential',
-				'configuration' => array( 'tenant' => 'existing' ),
-				'secret'        => 'replacement-secret-canary',
-				'expires_on'    => '',
-			)
+		$expiry_observations = $this->observed_expiry();
+		$response            = $this->dispatch_profile(
+			self::access_request(
+				array(
+					'id'            => 'credential_existing',
+					'label'         => 'Replacement credential',
+					'configuration' => array( 'tenant' => 'existing' ),
+					'secret'        => 'replacement-secret-canary',
+					'expires_on'    => '',
+				)
+			),
+			expiry_observations: $expiry_observations
 		);
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, expiry_observations: $expiry_observations ) );
-
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 0, $dashboard->add_failure_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( array( 'event_generation' => 1 ), $expiry_observations->get( 'fixture', 'credential_existing' ) );
-		self::assertSame( 'Replacement credential', $this->secrets->credential_profiles( 'fixture' )['credential_existing']['label'] );
+		self::assertSame( 'Replacement credential', $this->secrets()->credential_profiles( 'fixture' )['credential_existing']['label'] );
 	}
 
 	/** @return array<string, array{CredentialValidationResult, string}> */
@@ -850,29 +747,25 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$this->use_checking_provider(
 			function ( string $id ) use ( $events, &$checked, $result ): CredentialValidationResult {
 				$events->append( 'check' );
-				$material  = $this->secrets->credential_material( 'fixture', $id );
+				$material  = $this->secrets()->credential_material( 'fixture', $id );
 				$checked[] = array( $id, is_array( $material ) ? ( $material['source'] ?? null ) : null );
 				self::assertStringStartsWith( 'tmp_', $id );
 				self::assertSame( 'Deployment access', is_array( $material ) ? ( $material['label'] ?? null ) : null );
-				self::assertArrayNotHasKey( $id, $this->secrets->credential_profiles( 'fixture' ) );
+				self::assertArrayNotHasKey( $id, $this->secrets()->credential_profiles( 'fixture' ) );
 				$this->assert_secrets_lock_is_free();
 				return $result;
 			}
 		);
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request();
 
-		$response = $this->dispatch_save( $expiry, new ActivityStore( $database, 'test_activity' ) );
+		$response = $this->dispatch_save( self::access_request(), $expiry, new ActivityStore( $database, 'test_activity' ) );
 
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( 'Repository credential saved.' . $check, $response->feedback_message );
 		self::assertSame( array( 'check', 'lock', 'unlock' ), $events->getArrayCopy() );
 		self::assertCount( 1, $checked );
 		self::assertSame( 'temporary', $checked[0][1] );
-		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
-		self::assertCount( 1, $saved );
-		$saved_id = $saved[0]['id'];
-		self::assertNotNull( $this->secrets->credential_material_tag( 'fixture', $saved_id ) );
+		$saved_id = $this->single_credential_by_label( 'Deployment access' )['id'];
+		self::assertNotNull( $this->secrets()->credential_material_tag( 'fixture', $saved_id ) );
 		self::assertSame( $result->expiry?->expires_at, $expiry->get( 'fixture', $saved_id )['provider_expires_at'] ?? null );
 		self::assertSame( 'credential.validate', $database->inserted[0]['operation'] ?? null );
 		$completion = end( $database->prepared );
@@ -886,7 +779,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$this->use_checking_provider(
 			function ( string $id ) use ( $events, &$checked ): CredentialValidationResult {
 				$events->append( 'check' );
-				$material  = $this->secrets->credential_material( 'fixture', $id );
+				$material  = $this->secrets()->credential_material( 'fixture', $id );
 				$checked[] = is_array( $material ) ? ( $material['secret'] ?? null ) : null;
 				self::assertStringStartsWith( 'tmp_', $id );
 				$this->assert_secrets_lock_is_free();
@@ -894,72 +787,74 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			}
 		);
 		$expiry     = $this->observed_expiry();
-		$before_tag = $this->secrets->credential_material_tag( 'fixture', 'credential_existing' );
+		$before_tag = $this->secrets()->credential_material_tag( 'fixture', 'credential_existing' );
 		self::assertSame( '2026-09-10T12:00:00Z', $expiry->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'            => 'credential_existing',
-				'label'         => 'Replacement credential',
-				'configuration' => array( 'tenant' => 'existing' ),
-				'secret'        => 'replacement-secret-canary',
-				'expires_on'    => '',
-			)
-		);
 
-		$response = $this->dispatch_save( $expiry );
+		$response = $this->dispatch_save(
+			self::access_request(
+				array(
+					'id'            => 'credential_existing',
+					'label'         => 'Replacement credential',
+					'configuration' => array( 'tenant' => 'existing' ),
+					'secret'        => 'replacement-secret-canary',
+					'expires_on'    => '',
+				)
+			),
+			$expiry
+		);
 
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( 'Repository credential replaced. It expires on November 13, 2027.', $response->feedback_message );
 		self::assertSame( array( 'check', 'lock', 'unlock' ), $events->getArrayCopy() );
 		self::assertSame( array( 'replacement-secret-canary' ), $checked );
-		self::assertNotSame( $before_tag, $this->secrets->credential_material_tag( 'fixture', 'credential_existing' ) );
+		self::assertNotSame( $before_tag, $this->secrets()->credential_material_tag( 'fixture', 'credential_existing' ) );
 		// The previous secret's 2026-09-10 observation no longer applies; only the new secret's check is current.
 		self::assertSame( '2027-11-13T08:30:00Z', $expiry->get( 'fixture', 'credential_existing' )['provider_expires_at'] ?? null );
 	}
 
 	public function test_replace_with_require_secret_rejects_blank_secret_and_never_reports_saved(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$before_secret        = $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null;
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'             => 'credential_existing',
-				'label'          => 'Attempted label change',
-				'configuration'  => array( 'tenant' => 'existing' ),
-				'secret'         => '   ',
-				'require_secret' => '1',
+		$secrets       = $this->secrets();
+		$before_secret = $secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null;
+		$message       = $this->dispatch_native_failure(
+			self::access_request(
+				array(
+					'id'             => 'credential_existing',
+					'label'          => 'Attempted label change',
+					'configuration'  => array( 'tenant' => 'existing' ),
+					'secret'         => '   ',
+					'require_secret' => '1',
+				)
 			)
 		);
 
-		$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction ) );
-
-		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 'Enter a new credential secret to replace the saved one.', $message );
-		self::assertSame( 'Existing credential', $this->secrets->credential_profiles( 'fixture' )['credential_existing']['label'] );
-		self::assertSame( $before_secret, $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
+		self::assertSame( 'Existing credential', $secrets->credential_profiles( 'fixture' )['credential_existing']['label'] );
+		self::assertSame( $before_secret, $secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
 	}
 
 	public function test_install_return_sets_credential_saved_on_add_and_preserves_access_on_replace_for_htmx_and_native(): void {
 		$dashboard  = $this->dashboard();
-		$controller = $this->htmx_controller( $dashboard, $this->secrets, marker: 'INSTALL_RETURN_TERMINATED' );
-		$run_return = function ( array $overrides, bool $replace = false ) use ( $controller ): string {
+		$controller = $this->htmx_controller( $dashboard, $this->secrets(), marker: 'INSTALL_RETURN_TERMINATED' );
+		$run_return = function ( string $page, string $repository, string $secret, array $extra = array(), bool $replace = false ) use ( $controller ): string {
 			$nonce_id = $replace ? 'credential_existing' : null;
-			$defaults = $replace
+			$defaults = array(
+				'secret'            => $secret,
+				'return_page'       => $page,
+				'return_repository' => $repository,
+			) + ( $replace
 				? array(
 					'id'             => 'credential_existing',
 					'label'          => 'Existing credential',
 					'configuration'  => array( 'tenant' => 'existing' ),
 					'require_secret' => '1',
 				)
-				: array();
+				: array() );
 			$controller->reset_captured();
 			$_POST['_wpnonce']          = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'save-access-profile', 'fixture', $nonce_id ) );
 			$_SERVER['HTTP_HX_REQUEST'] = 'true';
 			$_GET['view']               = 'credentials';
 			$terminated                 = $this->capture_runtime_exception(
-				fn () => $controller->manage_credential_profiles( $this->access_request( $overrides + $defaults ) ),
+				fn () => $controller->manage_credential_profiles( self::access_request( $extra + $defaults ) ),
 				'Expected HTMX install return to terminate response.'
 			);
 			self::assertSame( 'INSTALL_RETURN_TERMINATED', $terminated->getMessage() );
@@ -967,33 +862,15 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		};
 
 		// 1. Add a credential over HTMX returns HX-Redirect with credential_saved and retry_lookup=1.
-		$add_redirect = $run_return(
-			array(
-				'label'             => 'Added from lookup',
-				'secret'            => 'new-secret-canary',
-				'return_page'       => 'ran-booster-plugins-create',
-				'return_repository' => 'acme/private-plugin',
-			)
-		);
+		$add_redirect = $run_return( 'ran-booster-plugins-create', 'acme/private-plugin', 'new-secret-canary', array( 'label' => 'Added from lookup' ) );
 		self::assertSame( 200, $controller->captured_status );
-		self::assertStringContainsString( 'page=ran-booster-plugins-create', $add_redirect );
-		self::assertStringContainsString( 'credential_saved=', $add_redirect );
-		self::assertStringContainsString( 'retry_lookup=1', $add_redirect );
+		self::assert_contains_all( $add_redirect, array( 'page=ran-booster-plugins-create', 'credential_saved=', 'retry_lookup=1' ) );
 		self::assertStringNotContainsString( 'return_mode=replace', $add_redirect );
 
 		// 2. Replace a credential sets return_mode=replace and omits credential_saved.
-		$replace_redirect = $run_return(
-			array(
-				'secret'            => 'replaced-secret-canary',
-				'return_page'       => 'ran-booster-themes-create',
-				'return_repository' => 'acme/public-theme',
-			),
-			replace: true
-		);
+		$replace_redirect = $run_return( 'ran-booster-themes-create', 'acme/public-theme', 'replaced-secret-canary', replace: true );
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
-		self::assertStringContainsString( 'page=ran-booster-themes-create', $replace_redirect );
-		self::assertStringContainsString( 'return_mode=replace', $replace_redirect );
-		self::assertStringContainsString( 'retry_lookup=1', $replace_redirect );
+		self::assert_contains_all( $replace_redirect, array( 'page=ran-booster-themes-create', 'return_mode=replace', 'retry_lookup=1' ) );
 		self::assertStringNotContainsString( 'credential_saved=', $replace_redirect, 'Replacing the site Lookup credential must never switch Repository access away from Default / public repository.' );
 
 		// 3. Dashboard::get_plugins_create() omits return_credential_id whenever return_mode=replace.
@@ -1015,45 +892,24 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// 4. Connect and relink targets survive the credential save redirect, while invalid identifiers are dropped.
 		$connect_redirect = $run_return(
+			'ran-booster-plugins-create',
+			'acme/private-plugin',
+			'connect-secret-canary',
 			array(
-				'label'             => 'Added for connect',
-				'secret'            => 'connect-secret-canary',
-				'return_page'       => 'ran-booster-plugins-create',
-				'return_repository' => 'acme/private-plugin',
-				'return_connect'    => 'acme-plugin/acme-plugin.php',
+				'label'          => 'Added for connect',
+				'return_connect' => 'acme-plugin/acme-plugin.php',
 			)
 		);
-		self::assertStringContainsString( 'connect=acme-plugin%2Facme-plugin.php', $connect_redirect );
-		self::assertStringContainsString( 'repository=acme%2Fprivate-plugin', $connect_redirect );
+		self::assert_contains_all( $connect_redirect, array( 'connect=acme-plugin%2Facme-plugin.php', 'repository=acme%2Fprivate-plugin' ) );
 		self::assertStringNotContainsString( 'connect-secret-canary', $connect_redirect );
 
-		$relink_redirect = $run_return(
-			array(
-				'secret'            => 'relink-secret-canary',
-				'return_page'       => 'ran-booster-themes-create',
-				'return_repository' => 'acme/private-theme',
-				'return_relink'     => 'acme-theme',
-			),
-			replace: true
-		);
-		self::assertStringContainsString( 'relink=acme-theme', $relink_redirect );
-		self::assertStringContainsString( 'return_mode=replace', $relink_redirect );
-		self::assertStringNotContainsString( 'credential_saved=', $relink_redirect );
-		self::assertStringNotContainsString( 'relink-secret-canary', $relink_redirect );
+		$relink_redirect = $run_return( 'ran-booster-themes-create', 'acme/private-theme', 'relink-secret-canary', array( 'return_relink' => 'acme-theme' ), replace: true );
+		self::assert_contains_all( $relink_redirect, array( 'relink=acme-theme', 'return_mode=replace' ) );
+		self::assert_omits_all( $relink_redirect, array( 'credential_saved=', 'relink-secret-canary' ) );
 
-		$invalid_target_redirect = $run_return(
-			array(
-				'secret'            => 'invalid-target-canary',
-				'return_page'       => 'ran-booster-plugins-create',
-				'return_repository' => 'acme/private-plugin',
-				'return_connect'    => '../evil.php',
-			),
-			replace: true
-		);
+		$invalid_target_redirect = $run_return( 'ran-booster-plugins-create', 'acme/private-plugin', 'invalid-target-canary', array( 'return_connect' => '../evil.php' ), replace: true );
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
-		self::assertStringNotContainsString( 'connect=', $invalid_target_redirect );
-		self::assertStringNotContainsString( 'relink=', $invalid_target_redirect );
-		self::assertStringNotContainsString( 'invalid-target-canary', $invalid_target_redirect );
+		self::assert_omits_all( $invalid_target_redirect, array( 'connect=', 'relink=', 'invalid-target-canary' ) );
 		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 0, $dashboard->add_failure_message_calls );
 	}
@@ -1091,22 +947,22 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				return CredentialValidationResult::valid();
 			}
 		);
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $changes + $this->access_request(
-			array(
-				'id'            => 'credential_existing',
-				'label'         => 'Existing credential',
-				'configuration' => array( 'tenant' => 'existing' ),
-				'secret'        => '',
-			)
+		$response = $this->dispatch_save(
+			$changes + self::access_request(
+				array(
+					'id'            => 'credential_existing',
+					'label'         => 'Existing credential',
+					'configuration' => array( 'tenant' => 'existing' ),
+					'secret'        => '',
+				)
+			),
+			new InMemoryCredentialExpiryObservationStore()
 		);
-
-		$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
 
 		self::assertSame( 0, $calls );
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( $message, $response->feedback_message );
-		self::assertSame( 'fixture-existing-access-secret', $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
+		self::assertSame( 'fixture-existing-access-secret', $this->secrets()->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
 	}
 
 	/** @return array<string, array{\Closure(): CredentialValidationResult, string, string}> */
@@ -1145,17 +1001,14 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$expiry                                  = new InMemoryCredentialExpiryObservationStore();
 		$this->start_log_capture();
 		$this->use_checking_provider( $check );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request();
 
-		$response = $this->dispatch_save( $expiry, new ActivityStore( $database, 'test_activity' ) );
+		$response = $this->dispatch_save( self::access_request(), $expiry, new ActivityStore( $database, 'test_activity' ) );
 
 		self::assertSame( 'warning', $response->kind );
 		self::assertSame( $message, $response->feedback_message );
-		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
-		self::assertCount( 1, $saved );
-		self::assertSame( 'secret-canary-access', $this->secrets->credential_material( 'fixture', $saved[0]['id'] )['secret'] ?? null );
-		self::assertSame( array(), $expiry->get( 'fixture', $saved[0]['id'] ) );
+		$saved_id = $this->single_credential_by_label( 'Deployment access' )['id'];
+		self::assertSame( 'secret-canary-access', $this->secrets()->credential_material( 'fixture', $saved_id )['secret'] ?? null );
+		self::assertSame( array(), $expiry->get( 'fixture', $saved_id ) );
 		$completion = end( $database->prepared );
 		self::assertIsArray( $completion );
 		self::assertSame( 'failed', $completion['args'][0] );
@@ -1163,8 +1016,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertStringNotContainsString( 'confidential', $lines . $response->feedback_message );
 		self::assertStringNotContainsString( 'secret-canary-access', $lines );
 		if ( '' !== $logged ) {
-			self::assertStringContainsString( $logged, $lines );
-			self::assertStringContainsString( '"operation":"credential_validation"', $lines );
+			self::assert_contains_all( $lines, array( $logged, '"operation":"credential_validation"' ) );
 		}
 	}
 
@@ -1187,27 +1039,22 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				return CredentialValidationResult::invalid();
 			}
 		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify encrypted sidecar bytes remain unchanged on definite rejection.
-		$before_bytes         = file_get_contents( $this->path );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'     => $existing_id ?? '',
-				'secret' => 'rejected-secret-canary',
-			)
+		$before_bytes = $this->sidecar_bytes();
+		$error        = $this->dispatch_native_failure(
+			self::access_request(
+				array(
+					'id'     => $existing_id ?? '',
+					'secret' => 'rejected-secret-canary',
+				)
+			),
+			activity: new ActivityStore( $database, 'test_activity' )
 		);
-		$dashboard            = $this->dashboard();
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets, $interaction, activity: new ActivityStore( $database, 'test_activity' ) );
-		$error                = $this->native_failure( $dashboard, $interaction, $dispatcher );
 
-		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 'The repository provider rejected this credential.', $error );
 		self::assertSame( array( 'secret' => 'The repository provider rejected this credential.' ), ProviderProfileAdminController::take_field_errors( 'fixture' ) );
 		self::assertSame( array( 'check' ), $events->getArrayCopy() );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify encrypted sidecar bytes remain unchanged on definite rejection.
-		self::assertSame( $before_bytes, file_get_contents( $this->path ) );
-		self::assertSame( 'fixture-existing-access-secret', $this->secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
+		self::assertSame( $before_bytes, $this->sidecar_bytes() );
+		self::assertSame( 'fixture-existing-access-secret', $this->secrets()->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null );
 		$completion = end( $database->prepared );
 		self::assertIsArray( $completion );
 		self::assertSame( array( 'rejected', 'credential.invalid' ), array_slice( $completion['args'], 0, 2 ) );
@@ -1219,25 +1066,25 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$this->use_checking_provider(
 			static fn (): CredentialValidationResult => CredentialValidationResult::valid( CredentialExpiryReport::known( $provider . 'T00:00:00Z' ) )
 		);
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'expires_on'    => $manual,
-				'self_destruct' => '1',
-			)
-		);
 
-		$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
+		$response = $this->dispatch_save(
+			self::access_request(
+				array(
+					'expires_on'    => $manual,
+					'self_destruct' => '1',
+				)
+			),
+			new InMemoryCredentialExpiryObservationStore()
+		);
 
 		self::assertSame( 'success', $response->kind );
 		self::assertSame(
 			'Repository credential saved with automatic removal enabled. It expires on ' . PackageStatusProjection::format_site_date( $provider . 'T00:00:00Z', true ) . '.',
 			$response->feedback_message
 		);
-		$saved = array_values( array_filter( $this->secrets->credential_profiles( 'fixture' ), static fn ( array $profile ): bool => 'Deployment access' === $profile['label'] ) );
-		self::assertCount( 1, $saved );
+		$saved_id = $this->single_credential_by_label( 'Deployment access' )['id'];
 		// The earlier provider expiry becomes the encrypted removal deadline.
-		self::assertSame( $provider, $this->secrets->credential_material( 'fixture', $saved[0]['id'] )['destroy_on'] ?? null );
+		self::assertSame( $provider, $this->secrets()->credential_material( 'fixture', $saved_id )['destroy_on'] ?? null );
 	}
 
 	public function test_credential_save_confirmation_formats_provider_expiry_in_site_timezone_and_date_format(): void {
@@ -1249,10 +1096,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$this->use_checking_provider(
 				static fn (): CredentialValidationResult => CredentialValidationResult::valid( CredentialExpiryReport::known( '2027-11-13T01:30:00Z' ) )
 			);
-			$_GET['view']         = 'credentials';
-			$_POST['ran_booster'] = $this->access_request();
 
-			$response = $this->dispatch_save( new InMemoryCredentialExpiryObservationStore() );
+			$response = $this->dispatch_save( self::access_request(), new InMemoryCredentialExpiryObservationStore() );
 			self::assertSame( 'success', $response->kind );
 			self::assertSame( 'Repository credential saved. It expires on 12 Nov 2027.', $response->feedback_message );
 		} finally {
@@ -1302,29 +1147,26 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		string $check_field,
 		string $expected_after
 	): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$evidence             = new ReplacementAwareBranchCheckEvidenceStore(
-			function () use ( $check_field, $expected_after ): bool {
-				$material = $this->secrets->credential_material( 'fixture', 'credential_existing' );
+		$secrets  = $this->secrets();
+		$evidence = new ReplacementAwareBranchCheckEvidenceStore(
+			static function () use ( $secrets, $check_field, $expected_after ): bool {
+				$material = $secrets->credential_material( 'fixture', 'credential_existing' );
 				$actual   = 'secret' === $check_field
 					? ( $material['secret'] ?? null )
 					: ( $material['configuration']['tenant'] ?? null );
 				return $expected_after === $actual;
 			}
 		);
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request( $overrides );
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, branch_check_evidence: $evidence ) );
+		$response = $this->dispatch_profile( self::access_request( $overrides ), branch_check_evidence: $evidence );
 
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 0, $dashboard->add_failure_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( array( 'fixture:credential_existing' ), $evidence->invalidated_profiles );
 		self::assertFalse( $evidence->replacement_was_persisted );
 		if ( 'tenant' === $check_field ) {
-			self::assertSame( $expected_after, $this->secrets->credential_profiles( 'fixture' )['credential_existing']['configuration']['tenant'] );
+			self::assertSame( $expected_after, $secrets->credential_profiles( 'fixture' )['credential_existing']['configuration']['tenant'] );
 		}
 	}
 
@@ -1336,121 +1178,88 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		string $expected_after
 	): void {
 		unset( $check_field, $expected_after );
-		$interaction    = new CapturingProviderProfileInteraction();
-		$dashboard      = $this->dashboard();
-		$profile_before = $this->secrets->credential_profiles( 'fixture' )['credential_existing'];
-		$material       = $this->secrets->credential_material( 'fixture', 'credential_existing' );
+		$secrets        = $this->secrets();
+		$profile_before = $secrets->credential_profiles( 'fixture' )['credential_existing'];
+		$material       = $secrets->credential_material( 'fixture', 'credential_existing' );
 		self::assertNotNull( $material );
-		$secret_before        = $material['secret'];
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request( $overrides );
+		$secret_before = $material['secret'];
 
-		$this->native_failure(
-			$dashboard,
-			$interaction,
-			$this->dispatcher( $dashboard, $this->secrets, $interaction, branch_check_evidence: new ThrowingBranchCheckEvidenceStore() )
-		);
-		self::assertSame( $profile_before, $this->secrets->credential_profiles( 'fixture' )['credential_existing'] );
-		$material = $this->secrets->credential_material( 'fixture', 'credential_existing' );
+		$this->dispatch_native_failure( self::access_request( $overrides ), branch_check_evidence: new ThrowingBranchCheckEvidenceStore() );
+		self::assertSame( $profile_before, $secrets->credential_profiles( 'fixture' )['credential_existing'] );
+		$material = $secrets->credential_material( 'fixture', 'credential_existing' );
 		self::assertNotNull( $material );
 		self::assertSame( $secret_before, $material['secret'] );
 	}
 
 	public function test_credential_deletion_invalidates_evidence_only_after_removing_secret_material(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$lookup               = new InMemoryPublicRepositoryLookupProfileStore();
-		$lookup->profiles     = array( 'fixture' => 'credential_existing' );
-		$evidence             = new ReplacementAwareBranchCheckEvidenceStore(
-			fn (): bool => null === $this->secrets->credential_material( 'fixture', 'credential_existing' )
+		$secrets  = $this->secrets();
+		$evidence = new ReplacementAwareBranchCheckEvidenceStore(
+			static fn (): bool => null === $secrets->credential_material( 'fixture', 'credential_existing' )
 		);
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request();
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup, branch_check_evidence: $evidence ) );
+		$response = $this->dispatch_profile( self::delete_access_request(), lookup: $this->lookup_store( 'credential_existing' ), branch_check_evidence: $evidence );
 
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 0, $dashboard->add_failure_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( array( 'fixture:credential_existing' ), $evidence->invalidated_profiles );
 		self::assertTrue( $evidence->replacement_was_persisted );
 	}
 
 	public function test_credential_deletion_clears_the_deleted_default_even_when_evidence_invalidation_fails(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$lookup               = new InMemoryPublicRepositoryLookupProfileStore();
-		$lookup->profiles     = array( 'fixture' => 'credential_existing' );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request();
+		$lookup   = $this->lookup_store( 'credential_existing' );
+		$response = $this->dispatch_profile( self::delete_access_request(), lookup: $lookup, branch_check_evidence: new ThrowingBranchCheckEvidenceStore() );
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup, branch_check_evidence: new ThrowingBranchCheckEvidenceStore() ) );
-
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 0, $dashboard->add_failure_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'success', $response->kind );
 		self::assertSame( 'Repository credential removed. Public repository lookup now uses anonymous access.', $response->feedback_message );
-		self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayNotHasKey( 'credential_existing', $this->secrets()->credential_profiles( 'fixture' ) );
 		self::assertSame( array(), $lookup->profiles );
 	}
 
 	public function test_access_profile_lock_contention_fails_before_credential_deletion(): void {
-		$interaction      = new CapturingProviderProfileInteraction();
-		$dashboard        = $this->dashboard();
-		$lookup           = new InMemoryPublicRepositoryLookupProfileStore();
-		$lookup->profiles = array( 'fixture' => 'credential_existing' );
-		$lock             = $this->createMock( WordPressUpdaterLock::class );
+		$lookup = $this->lookup_store( 'credential_existing' );
+		$lock   = $this->createMock( WordPressUpdaterLock::class );
 		$lock->expects( self::once() )->method( 'acquire' )->willThrowException( new \RuntimeException( 'busy' ) );
 		$lock->expects( self::never() )->method( 'release' );
-		$this->updater_lock   = $lock;
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request();
+		$this->updater_lock = $lock;
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup ) );
+		$response = $this->dispatch_profile( self::delete_access_request(), lookup: $lookup );
 
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 1, $dashboard->add_failure_message_calls );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 1, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'unexpected_failure', $response->kind );
 		self::assertSame( 'We could not complete that request. Please try again.', $response->feedback_message );
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_existing', $this->secrets()->credential_profiles( 'fixture' ) );
 		self::assertSame( array( 'fixture' => 'credential_existing' ), $lookup->profiles );
 		// A failure no lock refused carries no owner.
-		self::assertStringNotContainsString( 'ran_booster_interaction_lock', (string) $interaction->url );
+		self::assertStringNotContainsString( 'ran_booster_interaction_lock', (string) $this->last_interaction?->url );
 	}
 
 	public function test_access_profile_lock_release_failure_does_not_report_save_success(): void {
-		$interaction = new CapturingProviderProfileInteraction();
-		$dashboard   = $this->dashboard();
-		$lock        = $this->createMock( WordPressUpdaterLock::class );
+		$lock = $this->createMock( WordPressUpdaterLock::class );
 		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'credential-lock' );
 		$lock->expects( self::once() )->method( 'release' )->with( 'credential-lock' )->willReturn( false );
-		$this->updater_lock   = $lock;
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'label'  => 'Contended credential',
-				'secret' => 'secret-canary-release-failure',
+		$this->updater_lock = $lock;
+
+		$message = $this->dispatch_native_failure(
+			self::access_request(
+				array(
+					'label'  => 'Contended credential',
+					'secret' => 'secret-canary-release-failure',
+				)
 			)
 		);
-
-		$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction ) );
-		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 'Booster could not complete the credential request.', $message );
-		self::assertContains( 'Contended credential', array_column( $this->secrets->credential_profiles( 'fixture' ), 'label' ) );
+		self::assertContains( 'Contended credential', array_column( $this->secrets()->credential_profiles( 'fixture' ), 'label' ) );
 	}
 
 	/** @return array<string, array{array<string, mixed>, string, bool}> */
 	public static function unavailable_storage_mutations(): array {
 		$cases = array();
 		$valid = self::successful_mutations();
-		foreach (
-			array(
-				'save access'    => 'save_credential',
-				'delete access'  => 'delete_credential',
-				'save webhook'   => 'save_webhook',
-				'delete webhook' => 'delete_webhook',
-			) as $name => $method
-		) {
+		foreach ( self::STORAGE_MUTATION_METHODS as $name => $method ) {
 			$cases[ $name . ' native' ]   = array( $valid[ $name ][0], $method, false );
 			$cases[ $name . ' enhanced' ] = array( $valid[ $name ][0], $method, true );
 		}
@@ -1476,18 +1285,18 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		list( $interaction, $capture ) = $this->dispatch_htmx_storage_failure( $request, $method, $exception );
 		$html                          = $capture->body;
-		$action                        = (string) $request['action'];
-		self::assertTrue( $capture->terminated );
-		self::assertSame( 422, $interaction->status );
-		$error_region = $interaction->facade()->provider_profile_request( $action, 'fixture' )->error_region_id;
+		$error_region                  = $interaction->facade()->provider_profile_request( (string) $request['action'], 'fixture' )->error_region_id;
 		self::assertSame( '#' . $error_region, $interaction->retarget );
-		self::assertStringContainsString( 'id="' . $error_region . '"', $html );
 		self::assertNull( $interaction->response );
 		self::assertStringContainsString( $expected, wp_strip_all_tags( $html ) );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>', $html );
-		self::assertStringNotContainsString( 'fixture-host', $html );
-		self::assertStringNotContainsString( '/private/fixture/', $html );
-		self::assertStringNotContainsString( 'secret-canary', $html );
+		self::assert_contains_all(
+			$html,
+			array(
+				'id="' . $error_region . '"',
+				'<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>',
+			)
+		);
+		self::assert_omits_all( $html, array( 'fixture-host', '/private/fixture/', 'secret-canary' ) );
 	}
 
 	/** @return array<string, array{string, string, bool}> */
@@ -1526,38 +1335,20 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			self::assertSame( $source, $this->dispatch_native_storage_failure( $valid['save access'][0], 'save_credential', $exception ) );
 		}
 
-		foreach (
-			array(
-				'save webhook'   => 'save_webhook',
-				'delete access'  => 'delete_credential',
-				'delete webhook' => 'delete_webhook',
-			) as $name => $method
-		) {
-			$response = $this->dispatch_native_storage_failure( $valid[ $name ][0], $method, $exception );
-			self::assertInstanceOf( CapturedProviderProfileResponse::class, $response );
-			self::assertSame( 'validation_failure', $response->kind );
-			self::assertSame( $expected_signed, $response->feedback_message );
-			self::assertLessThanOrEqual( 255, strlen( $response->feedback_message ) );
-			self::assertStringNotContainsString( 'secret-canary', $response->feedback_message );
-			self::assertStringNotContainsString( '/private/fixture/', $response->feedback_message );
-		}
+		foreach ( self::STORAGE_MUTATION_METHODS as $name => $method ) {
+			if ( 'save access' !== $name ) {
+				$response = $this->dispatch_native_storage_failure( $valid[ $name ][0], $method, $exception );
+				self::assertInstanceOf( CapturedProviderProfileResponse::class, $response );
+				self::assertSame( 'validation_failure', $response->kind );
+				self::assertSame( $expected_signed, $response->feedback_message );
+				self::assertLessThanOrEqual( 255, strlen( $response->feedback_message ) );
+				self::assert_omits_all( $response->feedback_message, array( 'secret-canary', '/private/fixture/' ) );
+			}
 
-		foreach (
-			array(
-				'save access'    => 'save_credential',
-				'delete access'  => 'delete_credential',
-				'save webhook'   => 'save_webhook',
-				'delete webhook' => 'delete_webhook',
-			) as $name => $method
-		) {
-			list( $interaction, $capture ) = $this->dispatch_htmx_storage_failure( $valid[ $name ][0], $method, $exception );
-			$html                          = $capture->body;
-			self::assertTrue( $capture->terminated );
-			self::assertSame( 422, $interaction->status );
+			list( , $capture ) = $this->dispatch_htmx_storage_failure( $valid[ $name ][0], $method, $exception );
+			$html              = $capture->body;
 			self::assertStringContainsString( $expected_signed, wp_strip_all_tags( $html ) );
-			self::assertStringNotContainsString( 'fixture-host', $html );
-			self::assertStringNotContainsString( '/private/fixture/', $html );
-			self::assertStringNotContainsString( 'secret-canary', $html );
+			self::assert_omits_all( $html, array( 'fixture-host', '/private/fixture/', 'secret-canary' ) );
 		}
 	}
 
@@ -1573,48 +1364,27 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'credential request error' => new CredentialRequestException( $long_message ),
 			) as $exception
 		) {
-			foreach (
-				array(
-					'delete access'  => 'delete_credential',
-					'save webhook'   => 'save_webhook',
-					'delete webhook' => 'delete_webhook',
-				) as $name => $method
-			) {
-				$response = $this->dispatch_native_storage_failure( $valid[ $name ][0], $method, $exception );
-				self::assertInstanceOf( CapturedProviderProfileResponse::class, $response );
-				self::assertSame( 'validation_failure', $response->kind );
-				self::assertSame( 1, preg_match( '//u', $response->feedback_message ) );
-				self::assertLessThanOrEqual( 255, strlen( $response->feedback_message ) );
-				self::assertStringEndsWith( '...', $response->feedback_message );
-				self::assertStringStartsWith( 'aक', $response->feedback_message );
-			}
+			foreach ( self::STORAGE_MUTATION_METHODS as $name => $method ) {
+				if ( 'save access' !== $name ) {
+					$response = $this->dispatch_native_storage_failure( $valid[ $name ][0], $method, $exception );
+					self::assertInstanceOf( CapturedProviderProfileResponse::class, $response );
+					self::assertSame( 'validation_failure', $response->kind );
+					self::assertSame( 1, preg_match( '//u', $response->feedback_message ) );
+					self::assertLessThanOrEqual( 255, strlen( $response->feedback_message ) );
+					self::assertStringEndsWith( '...', $response->feedback_message );
+					self::assertStringStartsWith( 'aक', $response->feedback_message );
+				}
 
-			foreach (
-				array(
-					'save access'    => 'save_credential',
-					'delete access'  => 'delete_credential',
-					'save webhook'   => 'save_webhook',
-					'delete webhook' => 'delete_webhook',
-				) as $name => $method
-			) {
-				list( $interaction, $capture ) = $this->dispatch_htmx_storage_failure( $valid[ $name ][0], $method, $exception );
-				self::assertTrue( $capture->terminated );
-				self::assertSame( 422, $interaction->status );
+				list( , $capture ) = $this->dispatch_htmx_storage_failure( $valid[ $name ][0], $method, $exception );
 				self::assertSame( 1, preg_match( '//u', $capture->body ) );
-				self::assertStringContainsString( 'aक', $capture->body );
-				self::assertStringContainsString( '...', $capture->body );
+				self::assert_contains_all( $capture->body, array( 'aक', '...' ) );
 			}
 		}
 	}
 
 	public function test_unexpected_storage_failure_uses_only_generic_response_copy(): void {
-		$secrets              = $this->failing_secrets_mock( 'save_credential', new \RuntimeException( 'secret-canary-storage-fault' ), false );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$_POST['ran_booster'] = $this->access_request( array( 'secret' => 'secret-canary-unexpected' ) );
-		$_GET['view']         = 'credentials';
-
-		$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $secrets, $interaction ) );
+		$secrets = $this->failing_secrets_mock( 'save_credential', new \RuntimeException( 'secret-canary-storage-fault' ), false );
+		$message = $this->dispatch_native_failure( self::access_request( array( 'secret' => 'secret-canary-unexpected' ) ), secrets: $secrets );
 		self::assertSame( 'Booster could not complete the credential request.', $message );
 		self::assertStringNotContainsString( 'secret-canary', $message );
 	}
@@ -1637,21 +1407,21 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 					'The submitted credential does not match the selected credential kind. Choose the matching kind or enter another credential secret.'
 				)
 			);
-		$interaction         = new CapturingProviderProfileInteraction();
-		$dashboard           = $this->dashboard( secrets: $secrets );
 		$expiry_observations = $this->observed_expiry();
 		$expiry_observations->set_manual_expiry( 'fixture', 'credential_existing', '2026-09-01' );
-		$observation_before   = $expiry_observations->document;
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'id'         => 'credential_existing',
-				'secret'     => 'credential-secret-value-must-not-render',
-				'expires_on' => '',
-			)
-		);
-		$_GET['view']         = 'credentials';
+		$observation_before = $expiry_observations->document;
 
-		$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $secrets, $interaction, expiry_observations: $expiry_observations ) );
+		$message = $this->dispatch_native_failure(
+			self::access_request(
+				array(
+					'id'         => 'credential_existing',
+					'secret'     => 'credential-secret-value-must-not-render',
+					'expires_on' => '',
+				)
+			),
+			secrets: $secrets,
+			expiry_observations: $expiry_observations
+		);
 		self::assertSame(
 			'The submitted credential does not match the selected credential kind. Choose the matching kind or enter another credential secret.',
 			$message
@@ -1661,21 +1431,18 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_closed_webhook_input_failure_remains_actionable_and_never_reflects_the_secret(): void {
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$before               = $this->secrets->webhook_profiles( 'fixture' );
-		$_POST['ran_booster'] = $this->webhook_request(
-			array(
-				'label'  => 'Duplicate hook',
-				'target' => 'existing-workspace',
-				'secret' => 'secret-canary-webhook-value-that-must-not-render',
+		$secrets = $this->secrets();
+		$before  = $secrets->webhook_profiles( 'fixture' );
+		$message = $this->dispatch_native_failure(
+			self::webhook_request(
+				array(
+					'label'  => 'Duplicate hook',
+					'target' => 'existing-workspace',
+					'secret' => 'secret-canary-webhook-value-that-must-not-render',
+				)
 			)
 		);
-		$_GET['view']         = 'signing-secrets';
 
-		$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction ) );
-
-		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertSame( 'A webhook secret already exists for this owner or repository. Edit the existing secret instead.', $message );
 		self::assertStringNotContainsString( 'secret-canary', $message );
 		$pending = ProviderProfileAdminController::take_webhook_failure( 'fixture' );
@@ -1685,7 +1452,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$pending['field_errors']
 		);
 		self::assertStringNotContainsString( 'secret-canary', (string) wp_json_encode( $pending ) );
-		self::assertSame( $before, $this->secrets->webhook_profiles( 'fixture' ) );
+		self::assertSame( $before, $secrets->webhook_profiles( 'fixture' ) );
 	}
 
 	/** @return array<string, array{InvalidWebhookInput, int}> */
@@ -1698,21 +1465,19 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	#[DataProvider( 'capacity_failures' )]
 	public function test_capacity_failure_returns_translated_copy_naming_the_active_limit( InvalidWebhookInput $failure, int $limit ): void {
-		$secrets              = $this->failing_secrets_mock( 'save_webhook', $failure, false );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$_POST['ran_booster'] = $this->webhook_request(
-			array(
-				'label'  => 'Overflow',
-				'target' => 'new-workspace',
-				'secret' => 'secret-canary-webhook-value-that-must-not-render',
-			)
+		$secrets  = $this->failing_secrets_mock( 'save_webhook', $failure, false );
+		$response = $this->dispatch_profile(
+			self::webhook_request(
+				array(
+					'label'  => 'Overflow',
+					'target' => 'new-workspace',
+					'secret' => 'secret-canary-webhook-value-that-must-not-render',
+				)
+			),
+			secrets: $secrets
 		);
-		$_GET['view']         = 'signing-secrets';
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction ) );
-
-		self::assertSame( 1, $dashboard->add_failure_message_calls );
+		self::assertSame( 1, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'validation_failure', $response->kind );
 		self::assertSame(
 			'This Git provider already has its limit of ' . $limit . ' webhook secrets. Use one shared owner secret for several repositories, or remove a secret before adding another.',
@@ -1731,29 +1496,17 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** @param list<WebhookScopeMetadata> $scopes */
 	#[DataProvider( 'providers_without_owner_scope' )]
 	public function test_retired_owner_secrets_above_the_limit_can_be_deleted_back_within_it( array $scopes, string $refused_copy ): void {
+		$this->secrets();
 		$policies        = new ProviderSecretPolicyCatalog();
 		$this->providers = new ProviderRegistry( array( $this->provider( $scopes ) ), $policies );
-		$raised          = SecretsFileTestFactory::create( $this->path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), $policies );
+		$raised          = SecretsFileTestFactory::create( $this->sidecar_path(), array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), $policies );
 		foreach ( range( 2, 17 ) as $index ) {
-			$raised->save_webhook(
-				'fixture',
-				null,
-				array(
-					'label'        => 'Owner ' . $index,
-					'scope'        => 'owner',
-					'target'       => 'owner' . $index,
-					'authority_id' => '',
-					'origin'       => 'manual',
-				),
-				'fixture-owner-webhook-secret-value-' . str_pad( (string) $index, 8, '0', STR_PAD_LEFT )
-			);
+			$this->seed_webhook( $raised, null, 'Owner ' . $index, 'owner', 'owner' . $index, '', 'fixture-owner-webhook-secret-value-' . str_pad( (string) $index, 8, '0', STR_PAD_LEFT ) );
 		}
 		// The provider no longer offers owner scope and the limit falls back to 16.
-		$secrets = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$secrets = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $policies );
 		self::assertCount( 17, $secrets->webhook_profiles( 'fixture' ) );
-		$dashboard        = $this->dashboard( secrets: $secrets );
-		$_GET['view']     = 'signing-secrets';
-		$save             = $this->webhook_request(
+		$save             = self::webhook_request(
 			array(
 				'label'  => 'Site',
 				'scope'  => 'repository',
@@ -1763,32 +1516,22 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$plugins          = $this->plugins_returning( array( 'site/site.php' => $this->fixture_package( 'acme/site', 'R_site' ) ) );
 		$themes           = $this->themes_returning( array() );
-		$dispatch         = function ( array $request ) use ( $dashboard, $secrets, $plugins, $themes ): CapturedProviderProfileResponse {
-			$_POST['ran_booster'] = $request;
-			$interaction          = new CapturingProviderProfileInteraction();
-			return $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction, plugins: $plugins, themes: $themes ) );
-		};
-		$dispatch_refusal = function ( array $request ) use ( $scopes, $secrets, $plugins, $themes, $dispatch ): string {
+		$dispatch_refusal = function ( array $request ) use ( $scopes, $secrets, $plugins, $themes ): string {
 			if ( array() === $scopes ) {
-				$_POST['ran_booster'] = $request;
-				$native_dashboard     = $this->dashboard( secrets: $secrets );
-				$native_interaction   = new CapturingProviderProfileInteraction();
-				return $this->native_failure( $native_dashboard, $native_interaction, $this->dispatcher( $native_dashboard, $secrets, $native_interaction, plugins: $plugins, themes: $themes ) );
+				return $this->dispatch_native_failure( $request, secrets: $secrets, plugins: $plugins, themes: $themes );
 			}
-			$refused = $dispatch( $request );
+			$refused = $this->dispatch_profile( $request, secrets: $secrets, plugins: $plugins, themes: $themes );
 			self::assertSame( 'validation_failure', $refused->kind );
 			return $refused->feedback_message;
 		};
 
 		self::assertSame( $refused_copy, $dispatch_refusal( $save ), 'No owner advice, and no save without a listed scope.' );
 
-		$deleted = $dispatch(
-			array(
-				'action'    => 'delete-webhook-profile',
-				'provider'  => 'fixture',
-				'id'        => (string) array_key_first( $secrets->webhook_profiles( 'fixture' ) ),
-				'confirmed' => '1',
-			)
+		$deleted = $this->dispatch_profile(
+			self::delete_webhook_request( array( 'id' => (string) array_key_first( $secrets->webhook_profiles( 'fixture' ) ) ) ),
+			secrets: $secrets,
+			plugins: $plugins,
+			themes: $themes
 		);
 		self::assertSame( 'success', $deleted->kind );
 		self::assertCount( 16, $secrets->webhook_profiles( 'fixture' ) );
@@ -1797,21 +1540,19 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_unexpected_webhook_storage_failure_keeps_only_generic_response_copy(): void {
-		$secrets              = $this->failing_secrets_mock( 'save_webhook', new \RuntimeException( 'secret-canary-webhook-storage-fault' ), false );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$_POST['ran_booster'] = $this->webhook_request(
-			array(
-				'label'  => 'Storage failure',
-				'target' => 'new-workspace',
-				'secret' => 'secret-canary-webhook-value-that-must-not-render',
-			)
+		$secrets  = $this->failing_secrets_mock( 'save_webhook', new \RuntimeException( 'secret-canary-webhook-storage-fault' ), false );
+		$response = $this->dispatch_profile(
+			self::webhook_request(
+				array(
+					'label'  => 'Storage failure',
+					'target' => 'new-workspace',
+					'secret' => 'secret-canary-webhook-value-that-must-not-render',
+				)
+			),
+			secrets: $secrets
 		);
-		$_GET['view']         = 'signing-secrets';
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction ) );
-
-		self::assertSame( 1, $dashboard->add_failure_message_calls );
+		self::assertSame( 1, $this->last_dashboard()->add_failure_message_calls );
 		self::assertSame( 'unexpected_failure', $response->kind );
 		self::assertSame( 'We could not complete that request. Please try again.', $response->feedback_message );
 		self::assertStringNotContainsString( 'secret-canary', $response->feedback_message );
@@ -1834,7 +1575,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'tab'  => 'fixture',
 			'view' => 'credentials',
 		);
-		$_POST['ran_booster'] = $this->access_request(
+		$_POST['ran_booster'] = self::access_request(
 			array(
 				'id'            => $id,
 				'label'         => 'Native draft',
@@ -1846,7 +1587,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'secret'        => 'NEVER-REDISPLAY',
 			)
 		);
-		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets, $interaction );
+		$dispatcher           = $this->dispatcher( $dashboard, $this->secrets(), $interaction );
 		$capture              = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
 
 		self::assertFalse( $capture->terminated, 'Native failure must continue rendering this POST, not terminate with a redirect.' );
@@ -1868,21 +1609,18 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array( 'tenant' => 'Draft tenant' ), $draft['configuration'] );
 		self::assertArrayNotHasKey( 'secret', $draft );
 
-		$provider                = $view_data['provider'];
-		$credential_form         = $view_data['credential_form'];
-		$has_credential_settings = true;
-		$has_webhook_settings    = false;
-		$credentials_url         = '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials';
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
-		$html = (string) ob_get_clean();
-		self::assertStringContainsString( 'value="Native draft"', $html );
-		self::assertStringContainsString( 'data-credential-draft="true"', $html );
-		self::assertStringContainsString( 'name="ran_booster[id]" value="' . $id . '"', $html );
-		self::assertStringNotContainsString( 'NEVER-REDISPLAY', $html );
-		self::assertStringNotContainsString( 'DROP-ME', $html );
-		self::assertStringContainsString( 'name="_wpnonce"', $html );
-		self::assertCount( 1, $this->secrets->credential_profiles( 'fixture' ) );
+		$html = $this->render_provider_modals( $view_data );
+		self::assert_contains_all(
+			$html,
+			array(
+				'value="Native draft"',
+				'data-credential-draft="true"',
+				'name="ran_booster[id]" value="' . $id . '"',
+				'name="_wpnonce"',
+			)
+		);
+		self::assert_omits_all( $html, array( 'NEVER-REDISPLAY', 'DROP-ME' ) );
+		self::assertCount( 1, $this->secrets()->credential_profiles( 'fixture' ) );
 	}
 
 	/** @return array<string, array{array<string, mixed>, string, string}> */
@@ -1931,33 +1669,20 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		string $expected_field,
 		string $expected_error
 	): void {
-		$policies             = new ProviderSecretPolicyCatalog();
-		$this->providers      = new ProviderRegistry(
-			array(
-				$this->provider(
-					array(
-						new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ),
-						new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ),
-					)
-				),
-			),
-			$policies
-		);
-		$secrets              = SecretsFileTestFactory::create( $this->path, array(), $policies );
-		$plugins              = $this->plugins_returning( array( 'site/site.php' => $this->fixture_package( 'acme/site', 'R_site' ) ) );
-		$themes               = $this->themes_returning( array() );
-		$payload              = $this->webhook_request( $overrides );
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$_GET                 = array(
+		$policies        = new ProviderSecretPolicyCatalog();
+		$this->providers = new ProviderRegistry( array( $this->provider( $this->owner_and_repository_scopes() ) ), $policies );
+		$secrets         = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $policies );
+		$plugins         = $this->plugins_returning( array( 'site/site.php' => $this->fixture_package( 'acme/site', 'R_site' ) ) );
+		$payload         = self::webhook_request( $overrides );
+		$_GET            = array(
 			'page' => 'ran-booster',
 			'tab'  => 'fixture',
-			'view' => 'signing-secrets',
 		);
-		$_POST['ran_booster'] = $payload;
-		$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction, plugins: $plugins, themes: $themes );
 
-		self::assertSame( $expected_error, $this->native_failure( $dashboard, $interaction, $dispatcher ) );
+		self::assertSame(
+			$expected_error,
+			$this->dispatch_native_failure( $payload, secrets: $secrets, plugins: $plugins, themes: $this->themes_returning( array() ) )
+		);
 
 		$pending = ProviderProfileAdminController::take_webhook_failure( 'fixture' );
 		self::assertIsArray( $pending );
@@ -1979,12 +1704,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	#[DataProvider( 'lock_refused_profile_actions' )]
 	public function test_a_lock_refusal_names_its_owner_with_the_release_form_on_the_landing_page( string $action, bool $enhanced ): void {
-		$token                = $this->hold_updater_lock();
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$_GET['view']         = 'credentials';
-		$lock_request         = $this->lock_refused_request( $action );
-		$_POST['ran_booster'] = $lock_request;
+		$token        = $this->hold_updater_lock();
+		$lock_request = $this->lock_refused_request( $action );
 		if ( $enhanced ) {
 			$this->enable_htmx_interaction(
 				$action,
@@ -1995,46 +1716,50 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		ob_start();
 		try {
-			$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction ) );
+			$response = $this->dispatch_profile( $lock_request );
 		} finally {
 			$html = (string) ob_get_clean();
 		}
 
-		self::assertSame( 0, $dashboard->add_message_calls );
-		self::assertSame( 1, $dashboard->add_failure_message_calls );
+		$interaction = $this->last_interaction;
+		self::assertNotNull( $interaction );
+		self::assertSame( 0, $this->last_dashboard()->add_message_calls );
+		self::assertSame( 1, $this->last_dashboard()->add_failure_message_calls );
 		// The in-POST page names the same owner, so a native render keeps the #1331 notice.
-		self::assertSame( array( null, $token ), $dashboard->refusing_lock_owners );
+		self::assertSame( array( null, $token ), $this->last_dashboard()->refusing_lock_owners );
 		self::assertSame( 'unexpected_failure', $response->kind );
 		self::assertSame( $enhanced, $interaction->enhanced_redirect );
 		// The refusal loads the page instead of swapping an error into the submitted form.
 		self::assertNull( $interaction->retarget );
 		self::assertSame( '', $html );
 		self::assertSame( $enhanced ? 500 : null, $interaction->status );
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_existing', $this->secrets()->credential_profiles( 'fixture' ) );
 		self::assertStringContainsString( 'ran_booster_interaction_lock=' . rawurlencode( $token ), (string) $interaction->url );
 		self::assertStringNotContainsString( 'secret-canary', (string) $interaction->url );
 
 		// The landing page claims the outcome text the response held for it.
 		$GLOBALS['ran_booster_interaction_test_meta'][1][ SignedAdminInteractionFlow::MESSAGE_META_KEY ] = $interaction->held_row;
 		$landing = $this->land_on( (string) $interaction->url );
-		self::assertStringContainsString( 'We could not complete that request. Please try again.', $landing );
-		self::assertStringContainsString( 'id="ran-booster-updater-lock-owner"', $landing );
-		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-release-updater-lock|' . $token . '"', $landing );
-		self::assertStringContainsString( 'name="ran_booster[action]" value="release-updater-lock"', $landing );
-		self::assertStringContainsString( 'name="ran_booster[lock_token]" value="' . $token . '"', $landing );
-		self::assertStringContainsString( 'name="ran_booster[confirm_stopped]" value="1" required', $landing );
+		self::assert_contains_all(
+			$landing,
+			array(
+				'We could not complete that request. Please try again.',
+				'id="ran-booster-updater-lock-owner"',
+				'name="_wpnonce" value="ran-booster-release-updater-lock|' . $token . '"',
+				'name="ran_booster[action]" value="release-updater-lock"',
+				'name="ran_booster[lock_token]" value="' . $token . '"',
+				'name="ran_booster[confirm_stopped]" value="1" required',
+			)
+		);
 		self::assertStringNotContainsString( 'secret-canary', $landing );
 		// The refusal is reported once.
 		self::assertNull( WordPressUpdaterLock::take_refusal() );
 	}
 
 	public function test_a_lock_owner_renders_only_from_an_intact_marker_while_that_token_holds_the_lock(): void {
-		$token                = $this->hold_updater_lock();
-		$interaction          = new CapturingProviderProfileInteraction();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->lock_refused_request( 'delete-access-profile' );
-		$interaction->dispatch( $this->dispatcher( $this->dashboard(), $this->secrets, $interaction ) );
-		$url      = (string) $interaction->url;
+		$token = $this->hold_updater_lock();
+		$this->dispatch_profile( $this->lock_refused_request( 'delete-access-profile' ) );
+		$url      = (string) $this->last_interaction?->url;
 		$other    = time() . '.' . str_repeat( '7', 27 );
 		$lock_arg = 'ran_booster_interaction_lock=' . rawurlencode( $token );
 		self::assertNotSame( $token, $other );
@@ -2053,13 +1778,11 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		}
 
 		// The same values added to a marker that carried no token fail it too.
-		$interaction               = new CapturingProviderProfileInteraction();
-		$this->updater_lock        = $this->createStub( WordPressUpdaterLock::class );
+		$this->updater_lock        = $this->allowing_updater_lock();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
-		$_POST['ran_booster']      = $this->delete_access_request( array( 'id' => 'missing_profile' ) );
-		$_GET                      = array( 'view' => 'credentials' );
-		$interaction->dispatch( $this->dispatcher( $this->dashboard(), $this->secrets, $interaction ) );
-		$tokenless = (string) $interaction->url;
+		$_GET                      = array();
+		$this->dispatch_profile( self::delete_access_request( array( 'id' => 'missing_profile' ) ) );
+		$tokenless = (string) $this->last_interaction?->url;
 		self::assertStringNotContainsString( 'ran_booster_interaction_lock', $tokenless );
 		self::assertNotSame( '', $this->land_on( $tokenless ) );
 		foreach ( array( 'ran_booster_interaction_lock%5B%5D=1.2', 'ran_booster_interaction_lock=' . str_repeat( '1', 2049 ) ) as $added ) {
@@ -2077,72 +1800,53 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$landing                       = $this->land_on( $url );
 		self::assertStringContainsString( 'The result details are not available.', $landing );
-		self::assertStringNotContainsString( 'ran-booster-updater-lock-owner', $landing );
-		self::assertStringNotContainsString( 'release-updater-lock', $landing );
+		self::assert_omits_all( $landing, array( 'ran-booster-updater-lock-owner', 'release-updater-lock' ) );
 	}
 
 	public function test_unconfirmed_deletes_refuse_execution_and_stage_nojs_confirm_step(): void {
+		$secrets     = $this->secrets();
 		$interaction = new CapturingProviderProfileInteraction();
-		$dispatcher  = $this->dispatcher( $this->dashboard(), $this->secrets, $interaction );
+		$dispatcher  = $this->dispatcher( $this->dashboard(), $secrets, $interaction );
 
 		// Native unconfirmed delete-access-profile refuses deletion and stages pending confirm.
 		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request( array( 'confirmed' => '0' ) );
-		$dispatcher->dispatch_post_requests();
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
-		self::assertSame(
-			array(
-				'kind' => 'delete-credential',
-				'id'   => 'credential_existing',
-			),
-			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
-		);
+		$_POST['ran_booster'] = self::delete_access_request( array( 'confirmed' => '0' ) );
+		self::assertFalse( $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() )->terminated );
+		self::assertArrayHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
+		$this->assert_pending_confirm( 'delete-credential' );
 
 		// Native unconfirmed delete-webhook-profile refuses deletion and stages pending confirm.
+		$unconfirmed_webhook  = self::delete_webhook_request( array( 'confirmed' => '0' ) );
 		$_GET['view']         = 'signing-secrets';
-		$_POST['ran_booster'] = array(
-			'action'    => 'delete-webhook-profile',
-			'provider'  => 'fixture',
-			'id'        => 'webhook_existing',
-			'confirmed' => '0',
-		);
-		$dispatcher->dispatch_post_requests();
-		self::assertArrayHasKey( 'webhook_existing', $this->secrets->webhook_profiles( 'fixture' ) );
-		self::assertSame(
-			array(
-				'kind' => 'delete-webhook-secret',
-				'id'   => 'webhook_existing',
-			),
-			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
-		);
+		$_POST['ran_booster'] = $unconfirmed_webhook;
+		self::assertFalse( $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() )->terminated );
+		self::assertArrayHasKey( 'webhook_existing', $secrets->webhook_profiles( 'fixture' ) );
+		$this->assert_pending_confirm( 'delete-webhook-secret', 'webhook_existing' );
 
 		// HTMX unconfirmed delete refuses deletion with a 422 validation error.
-		$this->enable_htmx_interaction( 'delete-webhook-profile', 'fixture', 'webhook_existing' );
-		$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
-		self::assertTrue( $capture->terminated );
-		self::assertSame( 422, $interaction->status );
+		list( , $capture ) = $this->dispatch_htmx_422( $unconfirmed_webhook );
 		self::assertStringContainsString( 'Confirm this deletion before continuing.', $capture->body );
-		self::assertArrayHasKey( 'webhook_existing', $this->secrets->webhook_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'webhook_existing', $secrets->webhook_profiles( 'fixture' ) );
 	}
 
 	public function test_deleting_in_use_credential_with_replacement_reassigns_packages_before_deletion(): void {
 		$this->seed_credential( 'credential_backup', 'Backup credential' );
 		$usage_db = $this->usage_database( 2, 2 );
-		$lookup   = new InMemoryPublicRepositoryLookupProfileStore();
-		$lookup->set( 'fixture', 'credential_existing' );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request( array( 'replacement_id' => 'credential_backup' ) );
+		$lookup   = $this->lookup_store( 'credential_existing' );
 
-		$response = $interaction->dispatch( $this->dispatcher( $this->dashboard(), $this->secrets, $interaction, $lookup, usage_database: $usage_db ) );
+		$response = $this->dispatch_profile(
+			self::delete_access_request( array( 'replacement_id' => 'credential_backup' ) ),
+			lookup: $lookup,
+			usage_database: $usage_db
+		);
 
 		self::assertSame( 'success', $response->kind );
 		self::assertSame(
 			'Repository credential removed. 2 connected packages now use Backup credential. Public repository lookup now uses anonymous access.',
 			$response->feedback_message
 		);
-		self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
-		self::assertArrayHasKey( 'credential_backup', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayNotHasKey( 'credential_existing', $this->secrets()->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_backup', $this->secrets()->credential_profiles( 'fixture' ) );
 		self::assertNull( $lookup->get( 'fixture' ) );
 		self::assertSame( '0', $usage_db->count );
 		self::assertContains( 'COMMIT', $usage_db->queries );
@@ -2150,22 +1854,19 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	public function test_swapping_credential_consumers_reassigns_packages_transfers_public_lookup_and_keeps_source_credential(): void {
 		$this->seed_credential( 'credential_backup', 'Backup credential' );
+		$secrets  = $this->secrets();
 		$usage_db = $this->usage_database( 2, 2 );
-		$lookup   = new InMemoryPublicRepositoryLookupProfileStore();
-		$lookup->set( 'fixture', 'credential_existing' );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->swap_access_request();
+		$lookup   = $this->lookup_store( 'credential_existing' );
 
-		$response = $interaction->dispatch( $this->dispatcher( $this->dashboard(), $this->secrets, $interaction, $lookup, usage_database: $usage_db ) );
+		$response = $this->dispatch_profile( self::swap_access_request(), lookup: $lookup, usage_database: $usage_db );
 
 		self::assertSame( 'success', $response->kind );
 		self::assertSame(
 			'2 connected packages now use Backup credential. The previous credential was kept. Public repository lookup now uses Backup credential.',
 			$response->feedback_message
 		);
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
-		self::assertArrayHasKey( 'credential_backup', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_backup', $secrets->credential_profiles( 'fixture' ) );
 		self::assertSame( 'credential_backup', $lookup->get( 'fixture' ) );
 		self::assertSame( '0', $usage_db->count );
 		self::assertContains( 'COMMIT', $usage_db->queries );
@@ -2175,45 +1876,42 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		// Public-lookup-only swap (0 connected packages) transfers default lookup without deleting the source credential.
-		$public_interaction   = new CapturingProviderProfileInteraction();
-		$_POST['ran_booster'] = $this->swap_access_request(
-			array(
-				'id'             => 'credential_backup',
-				'replacement_id' => 'credential_existing',
-			)
-		);
-		$public_response      = $public_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $public_interaction, $lookup, usage_database: $this->usage_database( 0 ) )
+		$public_response = $this->dispatch_profile(
+			self::swap_access_request(
+				array(
+					'id'             => 'credential_backup',
+					'replacement_id' => 'credential_existing',
+				)
+			),
+			lookup: $lookup,
+			usage_database: $this->usage_database( 0 )
 		);
 		self::assertSame( 'success', $public_response->kind );
 		self::assertSame( 'Public repository lookup now uses Existing credential. The previous credential was kept.', $public_response->feedback_message );
 		self::assertSame( 'credential_existing', $lookup->get( 'fixture' ) );
-		self::assertArrayHasKey( 'credential_backup', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_backup', $secrets->credential_profiles( 'fixture' ) );
 
 		// Standalone swap rejects Default / public repository (:default) and leaves DB and public lookup untouched.
-		$default_db           = $this->usage_database( 1 );
-		$default_interaction  = new CapturingProviderProfileInteraction();
-		$default_dashboard    = $this->dashboard();
-		$_POST['ran_booster'] = $this->swap_access_request( array( 'replacement_id' => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT ) );
-		$default_error        = $this->native_failure(
-			$default_dashboard,
-			$default_interaction,
-			$this->dispatcher( $default_dashboard, $this->secrets, $default_interaction, $lookup, usage_database: $default_db )
+		$default_db    = $this->usage_database( 1 );
+		$default_error = $this->dispatch_native_failure(
+			self::swap_access_request( array( 'replacement_id' => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT ) ),
+			lookup: $lookup,
+			usage_database: $default_db
 		);
-		self::assertSame( 0, $default_dashboard->add_message_calls );
 		self::assertSame( 'Choose a different saved repository credential as the replacement.', $default_error );
 		self::assertSame( array(), $default_db->queries );
 		self::assertSame( 'credential_existing', $lookup->get( 'fixture' ) );
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
 		ProviderProfileAdminController::take_pending_confirm( 'fixture' );
 		ProviderProfileAdminController::take_field_errors( 'fixture' );
 	}
 
 	public function test_replace_token_refuses_deleted_cross_provider_or_constant_credential_without_recreating_it(): void {
+		$secrets = $this->secrets();
 		$this->seed_credential( 'credential_deleted', 'Deleted credential', 'old', 'fixture-deleted-access-secret' );
-		self::assertTrue( $this->secrets->delete_credential( 'fixture', 'credential_deleted' ) );
-		self::assertArrayNotHasKey( 'credential_deleted', $this->secrets->credential_profiles( 'fixture' ) );
-		$this->secrets->save_credential(
+		self::assertTrue( $secrets->delete_credential( 'fixture', 'credential_deleted' ) );
+		self::assertArrayNotHasKey( 'credential_deleted', $secrets->credential_profiles( 'fixture' ) );
+		$secrets->save_credential(
 			'gh',
 			'credential_other_provider',
 			array(
@@ -2221,26 +1919,23 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'kind'          => 'classic',
 				'configuration' => array( 'owner' => '' ),
 			),
-			'ghp_otherprovidersecretvalue123456'
+			'ghp_' . str_repeat( 'b', 36 )
 		);
 
-		$_GET['view'] = 'credentials';
 		foreach ( array( 'credential_deleted', 'credential_other_provider', SecretsFile::CONSTANT_PROFILE ) as $refused_id ) {
-			$interaction          = new CapturingProviderProfileInteraction();
-			$dashboard            = $this->dashboard();
-			$_POST['ran_booster'] = $this->access_request(
-				array(
-					'id'             => $refused_id,
-					'label'          => 'Attempted hijack',
-					'configuration'  => array( 'tenant' => 'old' ),
-					'secret'         => 'new-replacement-secret-value',
-					'require_secret' => '1',
+			$message = $this->dispatch_native_failure(
+				self::access_request(
+					array(
+						'id'             => $refused_id,
+						'label'          => 'Attempted hijack',
+						'configuration'  => array( 'tenant' => 'old' ),
+						'secret'         => 'new-replacement-secret-value',
+						'require_secret' => '1',
+					)
 				)
 			);
-			$message              = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction ) );
-			self::assertSame( 0, $dashboard->add_message_calls );
 			self::assertSame( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', $message );
-			self::assertArrayNotHasKey( $refused_id, $this->secrets->credential_profiles( 'fixture' ) );
+			self::assertArrayNotHasKey( $refused_id, $secrets->credential_profiles( 'fixture' ) );
 		}
 	}
 
@@ -2249,57 +1944,43 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$usage_db = $this->usage_database( 1 );
 
 		// Unconfirmed native swap refuses execution and stages swap-credential confirmation.
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->swap_access_request(
+		$unconfirmed_interaction = new CapturingProviderProfileInteraction();
+		$unconfirmed_dispatcher  = $this->dispatcher( $this->dashboard(), $this->secrets(), $unconfirmed_interaction, usage_database: $usage_db );
+		$_GET['view']            = 'credentials';
+		$_POST['ran_booster']    = self::swap_access_request(
 			array(
 				'confirmed'              => '0',
 				'replacement_id'         => '',
 				'transfer_public_lookup' => '0',
 			)
 		);
-		$this->dispatcher( $this->dashboard(), $this->secrets, new CapturingProviderProfileInteraction(), usage_database: $usage_db )->dispatch_post_requests();
-		self::assertSame(
-			array(
-				'kind' => 'swap-credential',
-				'id'   => 'credential_existing',
-			),
-			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
-		);
+		self::assertFalse( $unconfirmed_interaction->capture_call( static fn () => $unconfirmed_dispatcher->dispatch_post_requests() )->terminated );
+		$this->assert_pending_confirm( 'swap-credential' );
 
 		// Missing replacement on native swap stages pending confirm + replacement_id field error.
-		$native_interaction   = new CapturingProviderProfileInteraction();
-		$native_dashboard     = $this->dashboard();
-		$_POST['ran_booster'] = $this->swap_access_request(
-			array(
-				'replacement_id'         => '',
-				'transfer_public_lookup' => '0',
-			)
-		);
-		$message              = $this->native_failure( $native_dashboard, $native_interaction, $this->dispatcher( $native_dashboard, $this->secrets, $native_interaction, usage_database: $usage_db ) );
-		self::assertSame( 0, $native_dashboard->add_message_calls );
-		self::assertSame( 'Choose a replacement credential before swapping.', $message );
-		self::assertSame(
-			array(
-				'kind' => 'swap-credential',
-				'id'   => 'credential_existing',
+		$message = $this->dispatch_native_failure(
+			self::swap_access_request(
+				array(
+					'replacement_id'         => '',
+					'transfer_public_lookup' => '0',
+				)
 			),
-			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
+			usage_database: $usage_db
 		);
+		self::assertSame( 'Choose a replacement credential before swapping.', $message );
+		$this->assert_pending_confirm( 'swap-credential' );
 		self::assertSame( array( 'replacement_id' => 'Choose a replacement credential before swapping.' ), ProviderProfileAdminController::take_field_errors( 'fixture' ) );
 
 		// Invalid replacement on HTMX swap returns 422 targeting #ran-booster-swap-access-profile-error without role="alert".
-		$htmx_interaction = new CapturingProviderProfileInteraction();
-		$htmx_dispatcher  = $this->dispatcher( $this->dashboard(), $this->secrets, $htmx_interaction, usage_database: $usage_db );
-		$this->enable_htmx_interaction( 'swap-access-profile', 'fixture', 'credential_existing' );
-		$_POST['ran_booster'] = $this->swap_access_request(
-			array(
-				'replacement_id'         => 'cred_missing',
-				'transfer_public_lookup' => '0',
-			)
+		list( $htmx_interaction, $capture ) = $this->dispatch_htmx_422(
+			self::swap_access_request(
+				array(
+					'replacement_id'         => 'cred_missing',
+					'transfer_public_lookup' => '0',
+				)
+			),
+			usage_database: $usage_db
 		);
-		$capture              = $htmx_interaction->capture_call( static fn () => $htmx_dispatcher->dispatch_post_requests() );
-		self::assertTrue( $capture->terminated );
-		self::assertSame( 422, $htmx_interaction->status );
 		self::assertSame( '#ran-booster-swap-access-profile-error', $htmx_interaction->retarget );
 		self::assertStringContainsString( 'The chosen replacement credential is no longer available.', $capture->body );
 		self::assertStringNotContainsString( 'role="alert"', $capture->body );
@@ -2307,12 +1988,12 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// Concurrent CAS change on public lookup during package swap is never clobbered, reports partial outcome, and invalidates branch evidence once.
 		$this->clear_htmx_request();
-		$cas_lookup           = $this->lookup_store( 'credential_existing', concurrent_winner: 'credential_other' );
-		$cas_evidence         = $this->expect_single_profile_invalidation( 'fixture', 'credential_existing' );
-		$cas_interaction      = new CapturingProviderProfileInteraction();
-		$_POST['ran_booster'] = $this->swap_access_request();
-		$cas_response         = $cas_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $cas_interaction, $cas_lookup, branch_check_evidence: $cas_evidence, usage_database: $this->usage_database( 1, 1 ) )
+		$cas_lookup   = $this->lookup_store( 'credential_existing', concurrent_winner: 'credential_other' );
+		$cas_response = $this->dispatch_profile(
+			self::swap_access_request(),
+			lookup: $cas_lookup,
+			branch_check_evidence: $this->expect_single_profile_invalidation( 'fixture', 'credential_existing' ),
+			usage_database: $this->usage_database( 1, 1 )
 		);
 		self::assertSame( 'success', $cas_response->kind );
 		self::assertSame( 'credential_other', $cas_lookup->get( 'fixture' ) );
@@ -2326,9 +2007,11 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$lookup_only_evidence = $this->createMock( RepositoryBranchCheckEvidenceStore::class );
 		$lookup_only_evidence->expects( self::never() )->method( 'bump_profile_generation' );
 		$lookup_only_evidence->expects( self::never() )->method( 'bump_provider_generation' );
-		$lookup_only_interaction = new CapturingProviderProfileInteraction();
-		$lookup_only_response    = $lookup_only_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $lookup_only_interaction, $lookup_only_store, branch_check_evidence: $lookup_only_evidence, usage_database: $this->usage_database( 0 ) )
+		$lookup_only_response = $this->dispatch_profile(
+			self::swap_access_request(),
+			lookup: $lookup_only_store,
+			branch_check_evidence: $lookup_only_evidence,
+			usage_database: $this->usage_database( 0 )
 		);
 		self::assertSame( 'validation_failure', $lookup_only_response->kind );
 		self::assertSame(
@@ -2338,11 +2021,11 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 'credential_other', $lookup_only_store->get( 'fixture' ) );
 
 		// Throwing lookup transfer AFTER package swap commits still invalidates branch evidence once and returns a partial-outcome notice.
-		$throw_swap_lookup      = $this->lookup_store( 'credential_existing', write_failure: new \RuntimeException( 'Simulated option write failure.' ) );
-		$throw_swap_evidence    = $this->expect_single_profile_invalidation( 'fixture', 'credential_existing' );
-		$throw_swap_interaction = new CapturingProviderProfileInteraction();
-		$throw_swap_response    = $throw_swap_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $throw_swap_interaction, $throw_swap_lookup, branch_check_evidence: $throw_swap_evidence, usage_database: $this->usage_database( 1, 1 ) )
+		$throw_swap_response = $this->dispatch_profile(
+			self::swap_access_request(),
+			lookup: $this->lookup_store( 'credential_existing', write_failure: new \RuntimeException( 'Simulated option write failure.' ) ),
+			branch_check_evidence: $this->expect_single_profile_invalidation( 'fixture', 'credential_existing' ),
+			usage_database: $this->usage_database( 1, 1 )
 		);
 		self::assertSame( 'success', $throw_swap_response->kind );
 		self::assertSame(
@@ -2351,12 +2034,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		// DB failure rolls back and leaves public lookup untouched.
-		$fail_db          = $this->usage_database( 1, fail_on: 'UPDATE ' );
-		$fail_lookup      = $this->lookup_store( 'credential_existing' );
-		$fail_interaction = new CapturingProviderProfileInteraction();
-		$fail_response    = $fail_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $fail_interaction, $fail_lookup, usage_database: $fail_db )
-		);
+		$fail_db       = $this->usage_database( 1, fail_on: 'UPDATE ' );
+		$fail_lookup   = $this->lookup_store( 'credential_existing' );
+		$fail_response = $this->dispatch_profile( self::swap_access_request(), lookup: $fail_lookup, usage_database: $fail_db );
 		self::assertSame( 'unexpected_failure', $fail_response->kind );
 		self::assertSame( 'ROLLBACK', end( $fail_db->queries ) );
 		self::assertSame( 'credential_existing', $fail_lookup->get( 'fixture' ) );
@@ -2364,41 +2044,40 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	public function test_deleting_in_use_credential_transfers_default_public_lookup_when_requested_and_respects_cas_race(): void {
 		$this->seed_credential( 'credential_backup', 'Backup credential' );
-		$lookup               = $this->lookup_store( 'credential_existing' );
-		$transfer_evidence    = $this->expect_single_profile_invalidation( 'fixture', 'credential_existing' );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request(
-			array(
-				'replacement_id'         => 'credential_backup',
-				'transfer_public_lookup' => '1',
-			)
-		);
-
-		$response = $interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $interaction, $lookup, branch_check_evidence: $transfer_evidence, usage_database: $this->usage_database( 2, 2 ) )
+		$secrets  = $this->secrets();
+		$lookup   = $this->lookup_store( 'credential_existing' );
+		$response = $this->dispatch_profile(
+			self::delete_access_request(
+				array(
+					'replacement_id'         => 'credential_backup',
+					'transfer_public_lookup' => '1',
+				)
+			),
+			lookup: $lookup,
+			branch_check_evidence: $this->expect_single_profile_invalidation( 'fixture', 'credential_existing' ),
+			usage_database: $this->usage_database( 2, 2 )
 		);
 		self::assertSame( 'success', $response->kind );
 		self::assertSame(
 			'Repository credential removed. 2 connected packages now use Backup credential. Public repository lookup now uses Backup credential.',
 			$response->feedback_message
 		);
-		self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayNotHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
 		self::assertSame( 'credential_backup', $lookup->get( 'fixture' ) );
 
 		// Concurrent CAS change before delete writes public lookup never clobbers the concurrent winner and reports partial outcome.
 		$this->seed_credential( 'credential_third', 'Third credential', 'third', 'fixture-third-access-secret' );
-		$cas_lookup           = $this->lookup_store( 'credential_backup', concurrent_winner: 'credential_concurrent' );
-		$cas_interaction      = new CapturingProviderProfileInteraction();
-		$_POST['ran_booster'] = $this->delete_access_request(
-			array(
-				'id'                     => 'credential_backup',
-				'replacement_id'         => 'credential_third',
-				'transfer_public_lookup' => '1',
-			)
-		);
-		$cas_response         = $cas_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $cas_interaction, $cas_lookup, usage_database: $this->usage_database( 1, 1 ) )
+		$cas_lookup   = $this->lookup_store( 'credential_backup', concurrent_winner: 'credential_concurrent' );
+		$cas_response = $this->dispatch_profile(
+			self::delete_access_request(
+				array(
+					'id'                     => 'credential_backup',
+					'replacement_id'         => 'credential_third',
+					'transfer_public_lookup' => '1',
+				)
+			),
+			lookup: $cas_lookup,
+			usage_database: $this->usage_database( 1, 1 )
 		);
 		self::assertSame( 'success', $cas_response->kind );
 		self::assertSame( 'credential_concurrent', $cas_lookup->get( 'fixture' ) );
@@ -2409,21 +2088,20 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// Throwing lookup update AFTER delete commits still invalidates branch evidence once and returns a partial-outcome notice.
 		$this->seed_credential( 'credential_fourth', 'Fourth credential', 'fourth', 'fixture-fourth-access-secret' );
-		$throw_delete_lookup      = $this->lookup_store( 'credential_third', write_failure: new \RuntimeException( 'Simulated delete lookup write failure.' ) );
-		$throw_delete_evidence    = $this->expect_single_profile_invalidation( 'fixture', 'credential_third' );
-		$throw_delete_interaction = new CapturingProviderProfileInteraction();
-		$_POST['ran_booster']     = $this->delete_access_request(
-			array(
-				'id'                     => 'credential_third',
-				'replacement_id'         => 'credential_fourth',
-				'transfer_public_lookup' => '1',
-			)
-		);
-		$throw_delete_response    = $throw_delete_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $throw_delete_interaction, $throw_delete_lookup, branch_check_evidence: $throw_delete_evidence, usage_database: $this->usage_database( 1, 1 ) )
+		$throw_delete_response = $this->dispatch_profile(
+			self::delete_access_request(
+				array(
+					'id'                     => 'credential_third',
+					'replacement_id'         => 'credential_fourth',
+					'transfer_public_lookup' => '1',
+				)
+			),
+			lookup: $this->lookup_store( 'credential_third', write_failure: new \RuntimeException( 'Simulated delete lookup write failure.' ) ),
+			branch_check_evidence: $this->expect_single_profile_invalidation( 'fixture', 'credential_third' ),
+			usage_database: $this->usage_database( 1, 1 )
 		);
 		self::assertSame( 'success', $throw_delete_response->kind );
-		self::assertArrayNotHasKey( 'credential_third', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayNotHasKey( 'credential_third', $secrets->credential_profiles( 'fixture' ) );
 		self::assertSame(
 			'Repository credential removed. 1 connected package now uses Fourth credential. Default public repository lookup could not be updated and must be checked separately.',
 			$throw_delete_response->feedback_message
@@ -2432,23 +2110,14 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	public function test_deleting_in_use_credential_validates_replacement_and_preserves_credential_on_failure(): void {
 		$this->seed_credential( 'credential_backup', 'Backup credential' );
+		$secrets  = $this->secrets();
 		$usage_db = $this->usage_database( 2 );
 
 		// Native POST without replacement stages pending confirm + field error and leaves everything untouched.
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request( array( 'replacement_id' => '' ) );
-		$message              = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction, usage_database: $usage_db ) );
+		$message = $this->dispatch_native_failure( self::delete_access_request( array( 'replacement_id' => '' ) ), usage_database: $usage_db );
 		self::assertSame( 'This repository credential is used by 2 managed packages. Choose a replacement before deleting it.', $message );
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
-		self::assertSame(
-			array(
-				'kind' => 'delete-credential',
-				'id'   => 'credential_existing',
-			),
-			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
-		);
+		self::assertArrayHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
+		$this->assert_pending_confirm( 'delete-credential' );
 		self::assertSame(
 			array( 'replacement_id' => 'This repository credential is used by 2 managed packages. Choose a replacement before deleting it.' ),
 			ProviderProfileAdminController::take_field_errors( 'fixture' )
@@ -2461,37 +2130,33 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'cred_missing'        => 'The chosen replacement credential is no longer available. Choose another replacement.',
 			) as $bad_id => $expected_error
 		) {
-			$htmx_interaction = new CapturingProviderProfileInteraction();
-			$htmx_dispatcher  = $this->dispatcher( $this->dashboard(), $this->secrets, $htmx_interaction, usage_database: $usage_db );
-			$this->enable_htmx_interaction( 'delete-access-profile', 'fixture', 'credential_existing' );
-			$_POST['ran_booster'] = $this->delete_access_request( array( 'replacement_id' => $bad_id ) );
-			$capture              = $htmx_interaction->capture_call( static fn () => $htmx_dispatcher->dispatch_post_requests() );
-			self::assertTrue( $capture->terminated );
-			self::assertSame( 422, $htmx_interaction->status );
+			list( , $capture ) = $this->dispatch_htmx_422( self::delete_access_request( array( 'replacement_id' => $bad_id ) ), usage_database: $usage_db );
 			self::assertStringContainsString( $expected_error, $capture->body );
-			self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+			self::assertArrayHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
 			self::assertSame( array(), $usage_db->queries );
 		}
 
 		// Failed DB reassignment never deletes the credential.
 		$this->clear_htmx_request();
 		$usage_db->fail_query_on = 'UPDATE ';
-		$fail_interaction        = new CapturingProviderProfileInteraction();
-		$_POST['ran_booster']    = $this->delete_access_request( array( 'replacement_id' => 'credential_backup' ) );
-		$fail_response           = $fail_interaction->dispatch( $this->dispatcher( $this->dashboard(), $this->secrets, $fail_interaction, usage_database: $usage_db ) );
+		$fail_response           = $this->dispatch_profile(
+			self::delete_access_request( array( 'replacement_id' => 'credential_backup' ) ),
+			usage_database: $usage_db
+		);
 		self::assertSame( 'unexpected_failure', $fail_response->kind );
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
 		self::assertSame( 'ROLLBACK', end( $usage_db->queries ) );
 
 		// Unavailable encrypted storage blocks before mutating any database row.
 		$usage_db_unmodified = $this->usage_database( 2 );
 		$broken_secrets      = $this->createMock( SecretsFile::class );
-		$broken_secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
+		$broken_secrets->method( 'credential_profiles' )->willReturn( $secrets->credential_profiles( 'fixture' ) );
 		$broken_secrets->expects( self::once() )->method( 'assert_managed_storage_ready' )->willThrowException( new SecretsStorageUnavailable( 'storage unavailable' ) );
 		$broken_secrets->expects( self::never() )->method( 'delete_credential' );
-		$broken_interaction = new CapturingProviderProfileInteraction();
-		$broken_response    = $broken_interaction->dispatch(
-			$this->dispatcher( $this->dashboard( secrets: $broken_secrets ), $broken_secrets, $broken_interaction, usage_database: $usage_db_unmodified )
+		$broken_response = $this->dispatch_profile(
+			self::delete_access_request( array( 'replacement_id' => 'credential_backup' ) ),
+			secrets: $broken_secrets,
+			usage_database: $usage_db_unmodified
 		);
 		self::assertSame( 'validation_failure', $broken_response->kind );
 		self::assertSame( 'Encrypted credential storage is unavailable. Open Secure credential storage to set it up or repair it.', $broken_response->feedback_message );
@@ -2499,22 +2164,12 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_deleting_sole_in_use_credential_requires_choice_and_supports_default_public_replacement(): void {
-		$usage_db             = $this->usage_database( 1, 1 );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request( array( 'replacement_id' => '' ) );
-
-		$message = $this->native_failure( $dashboard, $interaction, $this->dispatcher( $dashboard, $this->secrets, $interaction, usage_database: $usage_db ) );
+		$secrets  = $this->secrets();
+		$usage_db = $this->usage_database( 1, 1 );
+		$message  = $this->dispatch_native_failure( self::delete_access_request( array( 'replacement_id' => '' ) ), usage_database: $usage_db );
 		self::assertSame( 'This repository credential is used by 1 managed package. Choose a replacement before deleting it.', $message );
-		self::assertArrayHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
-		self::assertSame(
-			array(
-				'kind' => 'delete-credential',
-				'id'   => 'credential_existing',
-			),
-			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
-		);
+		self::assertArrayHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
+		$this->assert_pending_confirm( 'delete-credential' );
 		self::assertSame(
 			array( 'replacement_id' => 'This repository credential is used by 1 managed package. Choose a replacement before deleting it.' ),
 			ProviderProfileAdminController::take_field_errors( 'fixture' )
@@ -2523,15 +2178,14 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// Selecting Default / public repository clears credential_id, advances source_revision, logs without secrets, and deletes.
 		$this->start_log_capture();
-		$public_interaction   = new CapturingProviderProfileInteraction();
-		$_POST['ran_booster'] = $this->delete_access_request( array( 'replacement_id' => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT ) );
-		$public_response      = $public_interaction->dispatch(
-			$this->dispatcher( $this->dashboard(), $this->secrets, $public_interaction, usage_database: $usage_db )
+		$public_response = $this->dispatch_profile(
+			self::delete_access_request( array( 'replacement_id' => CredentialProfileService::DEFAULT_PUBLIC_REPLACEMENT ) ),
+			usage_database: $usage_db
 		);
 
 		self::assertSame( 'success', $public_response->kind );
 		self::assertSame( 'Repository credential removed. 1 connected package now uses default or public access.', $public_response->feedback_message );
-		self::assertArrayNotHasKey( 'credential_existing', $this->secrets->credential_profiles( 'fixture' ) );
+		self::assertArrayNotHasKey( 'credential_existing', $secrets->credential_profiles( 'fixture' ) );
 		self::assertSame( '0', $usage_db->count );
 		self::assertContains(
 			'UPDATE %i SET credential_id = NULL, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)',
@@ -2545,46 +2199,48 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$logged_lines
 		);
 		foreach ( $logged_lines as $line ) {
-			self::assertStringNotContainsString( 'fixture-existing-access-secret', $line );
-			self::assertStringNotContainsString( 'credential_existing', $line );
+			self::assert_omits_all( $line, array( 'fixture-existing-access-secret', 'credential_existing' ) );
 		}
 	}
 
 	public function test_unconfigured_storage_bootstrap_creates_storage_on_first_save_and_prefixes_toast(): void {
 		$provisioned_path = $this->temp_sidecar( 'ran-booster-provisioned-' );
-		$policies         = new ProviderSecretPolicyCatalog();
-		$secrets          = new SecretsFile( null, array(), $policies, new InMemorySiteKeyStore( $provisioned_path ) );
-		$this->providers  = new ProviderRegistry( array( $this->provider() ), $policies );
-
-		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
-		$provisioner->expects( self::once() )->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
-		$provisioner->expects( self::once() )->method( 'provision' )->willReturn( SecretsStorageProvisioningResult::pending_verification( $provisioned_path ) );
-
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'label'         => 'First token',
-				'configuration' => array( 'tenant' => 'alpha' ),
-				'secret'        => 'fixture-first-access-secret',
-			)
+		$secrets          = $this->unconfigured_secrets( $provisioned_path );
+		$provisioner      = $this->provisioner_mock(
+			SecretsStorageProvisioningResult::setup_available( $provisioned_path ),
+			SecretsStorageProvisioningResult::pending_verification( $provisioned_path )
 		);
-		$response             = $interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $interaction, secrets_storage: $provisioner ) );
+		$dashboard        = $this->dashboard( secrets: $secrets );
+
+		$response = $this->dispatch_profile(
+			self::access_request(
+				array(
+					'label'         => 'First token',
+					'configuration' => array( 'tenant' => 'alpha' ),
+					'secret'        => 'fixture-first-access-secret',
+				)
+			),
+			secrets: $secrets,
+			dashboard: $dashboard,
+			secrets_storage: $provisioner
+		);
 		self::assertSame( 'success', $response->kind );
 		self::assertStringStartsWith( 'Encrypted storage created. Repository credential saved.', $response->feedback_message );
 		self::assertCount( 1, $secrets->credential_profiles( 'fixture' ) );
 
 		// A subsequent save on the now-configured store must NOT claim storage was created again.
-		$second_interaction   = new CapturingProviderProfileInteraction();
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'label'         => 'Second token',
-				'configuration' => array( 'tenant' => 'beta' ),
-				'secret'        => 'fixture-second-access-secret',
-			)
+		$second_response = $this->dispatch_profile(
+			self::access_request(
+				array(
+					'label'         => 'Second token',
+					'configuration' => array( 'tenant' => 'beta' ),
+					'secret'        => 'fixture-second-access-secret',
+				)
+			),
+			secrets: $secrets,
+			dashboard: $dashboard,
+			secrets_storage: $provisioner
 		);
-		$second_response      = $second_interaction->dispatch( $this->dispatcher( $dashboard, $secrets, $second_interaction, secrets_storage: $provisioner ) );
 		self::assertSame( 'success', $second_response->kind );
 		self::assertSame( 'Repository credential saved.', $second_response->feedback_message );
 		self::assertStringNotContainsString( 'Encrypted storage created.', $second_response->feedback_message );
@@ -2592,56 +2248,31 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	/** @return array<string, array{string, bool, string}> */
 	public static function storage_setup_failure_cases(): array {
+		$not_writable = 'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.';
+		$file_mods    = 'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage for manual setup instructions.';
 		return array(
-			'wp-config not writable native'    => array(
-				'wp_config_not_writable',
-				false,
-				'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.',
-			),
-			'wp-config not writable enhanced'  => array(
-				'wp_config_not_writable',
-				true,
-				'Nothing was saved. wp-config.php is not writable, so Booster cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.',
-			),
+			'wp-config not writable native'    => array( 'wp_config_not_writable', false, $not_writable ),
+			'wp-config not writable enhanced'  => array( 'wp_config_not_writable', true, $not_writable ),
 			'wp-config unavailable native'     => array(
 				'wp_config_unavailable',
 				false,
 				'Nothing was saved. Booster could not safely identify wp-config.php, so it cannot set up encrypted storage automatically. Open Secure credential storage in Settings for manual setup instructions.',
 			),
-			'file changes disallowed native'   => array(
-				'file_mods_disabled',
-				false,
-				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage for manual setup instructions.',
-			),
-			'file changes disallowed enhanced' => array(
-				'file_mods_disabled',
-				true,
-				'Nothing was saved. This site does not allow file changes, so Booster cannot set up encrypted storage. Open Secure credential storage for manual setup instructions.',
-			),
+			'file changes disallowed native'   => array( 'file_mods_disabled', false, $file_mods ),
+			'file changes disallowed enhanced' => array( 'file_mods_disabled', true, $file_mods ),
 		);
 	}
 
 	#[DataProvider( 'storage_setup_failure_cases' )]
 	public function test_unconfigured_storage_setup_failures_name_exact_reason_and_save_nothing( string $reason, bool $enhanced, string $expected ): void {
-		$policies        = new ProviderSecretPolicyCatalog();
-		$secrets         = new SecretsFile( null, array(), $policies, new InMemorySiteKeyStore( 'unconfigured-storage-setup-' . $reason ) );
-		$this->providers = new ProviderRegistry( array( $this->provider() ), $policies );
-		$provisioner     = $this->createMock( SecretsStorageProvisioner::class );
+		$secrets = $this->unconfigured_secrets( 'unconfigured-storage-setup-' . $reason );
 		if ( 'file_mods_disabled' === $reason ) {
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-			$provisioner->expects( self::never() )->method( 'status' );
-			$provisioner->expects( self::never() )->method( 'provision' );
+			$provisioner = $this->provisioner_mock( null );
 		} else {
-			$provisioner->expects( self::once() )->method( 'status' )
-				->willReturn( SecretsStorageProvisioningResult::manual_required( $reason, 'Fixture setup failure.' ) );
-			$provisioner->expects( self::never() )->method( 'provision' );
+			$provisioner = $this->provisioner_mock( SecretsStorageProvisioningResult::manual_required( $reason, 'Fixture setup failure.' ) );
 		}
-
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction, secrets_storage: $provisioner );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
+		$request = self::access_request(
 			array(
 				'label'         => 'Blocked token',
 				'configuration' => array( 'tenant' => 'alpha' ),
@@ -2650,16 +2281,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		if ( ! $enhanced ) {
-			self::assertSame( $expected, $this->native_failure( $dashboard, $interaction, $dispatcher ) );
+			self::assertSame( $expected, $this->dispatch_native_failure( $request, secrets: $secrets, secrets_storage: $provisioner ) );
 			self::assertSame( array(), $secrets->credential_profiles( 'fixture' ) );
 			return;
 		}
 
-		$this->enable_htmx_interaction( 'save-access-profile', 'fixture' );
-		$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
-		$html    = $capture->body;
-		self::assertTrue( $capture->terminated );
-		self::assertSame( 422, $interaction->status );
+		list( $interaction, $capture ) = $this->dispatch_htmx_422( $request, secrets: $secrets, secrets_storage: $provisioner );
+		$html                          = $capture->body;
 		self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
 		self::assertStringContainsString( $expected, wp_strip_all_tags( $html ) );
 		if ( 'file_mods_disabled' === $reason ) {
@@ -2671,44 +2299,39 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	public function test_unconfigured_storage_webhook_save_and_provision_write_failure_and_invalid_input_guard(): void {
 		$provisioned_path = $this->temp_sidecar( 'ran-booster-provisioned-wh-' );
-		$policies         = new ProviderSecretPolicyCatalog();
-		$secrets          = new SecretsFile( null, array(), $policies, new InMemorySiteKeyStore( $provisioned_path ) );
-		$this->providers  = new ProviderRegistry( array( $this->provider() ), $policies );
+		$secrets          = $this->unconfigured_secrets( $provisioned_path );
 
 		// Invalid credential input never invokes storage provisioning.
-		$never_provisioner = $this->createMock( SecretsStorageProvisioner::class );
-		$never_provisioner->expects( self::never() )->method( 'status' );
-		$never_provisioner->expects( self::never() )->method( 'provision' );
-		$invalid_interaction  = new CapturingProviderProfileInteraction();
-		$invalid_dashboard    = $this->dashboard( secrets: $secrets );
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->access_request(
-			array(
-				'label'         => '',
-				'configuration' => array( 'tenant' => 'alpha' ),
-				'secret'        => 'fixture-first-access-secret',
-			)
-		);
 		self::assertSame(
 			'Enter a label for this credential.',
-			$this->native_failure( $invalid_dashboard, $invalid_interaction, $this->dispatcher( $invalid_dashboard, $secrets, $invalid_interaction, secrets_storage: $never_provisioner ) )
+			$this->dispatch_native_failure(
+				self::access_request(
+					array(
+						'label'         => '',
+						'configuration' => array( 'tenant' => 'alpha' ),
+						'secret'        => 'fixture-first-access-secret',
+					)
+				),
+				secrets: $secrets,
+				secrets_storage: $this->provisioner_mock( null )
+			)
 		);
 
 		// Provisioning write failure (replace_failed) names wp-config.php not writable and saves nothing.
-		$write_fail_provisioner = $this->createMock( SecretsStorageProvisioner::class );
-		$write_fail_provisioner->expects( self::once() )->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
-		$write_fail_provisioner->expects( self::once() )->method( 'provision' )->willReturn( SecretsStorageProvisioningResult::manual_required( 'replace_failed', 'Could not atomically replace wp-config.php.' ) );
-		$write_fail_interaction = new CapturingProviderProfileInteraction();
-		$_GET['view']           = 'signing-secrets';
-		$_POST['ran_booster']   = $this->webhook_request(
+		$webhook             = self::webhook_request(
 			array(
 				'label'  => 'Org webhooks',
 				'target' => 'acme',
 				'secret' => 'fixture-webhook-secret-value-long-enough-1234',
 			)
 		);
-		$write_fail_response    = $write_fail_interaction->dispatch(
-			$this->dispatcher( $this->dashboard( secrets: $secrets ), $secrets, $write_fail_interaction, secrets_storage: $write_fail_provisioner )
+		$write_fail_response = $this->dispatch_profile(
+			$webhook,
+			secrets: $secrets,
+			secrets_storage: $this->provisioner_mock(
+				SecretsStorageProvisioningResult::setup_available( $provisioned_path ),
+				SecretsStorageProvisioningResult::manual_required( 'replace_failed', 'Could not atomically replace wp-config.php.' )
+			)
 		);
 		self::assertSame( 'validation_failure', $write_fail_response->kind );
 		self::assertSame(
@@ -2718,12 +2341,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array(), $secrets->webhook_profiles( 'fixture' ) );
 
 		// Successful webhook secret save bootstraps storage and prefixes toast with "Encrypted storage created.".
-		$ok_provisioner = $this->createMock( SecretsStorageProvisioner::class );
-		$ok_provisioner->expects( self::once() )->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $provisioned_path ) );
-		$ok_provisioner->expects( self::once() )->method( 'provision' )->willReturn( SecretsStorageProvisioningResult::pending_verification( $provisioned_path ) );
-		$ok_interaction = new CapturingProviderProfileInteraction();
-		$ok_response    = $ok_interaction->dispatch(
-			$this->dispatcher( $this->dashboard( secrets: $secrets ), $secrets, $ok_interaction, secrets_storage: $ok_provisioner )
+		$ok_response = $this->dispatch_profile(
+			$webhook,
+			secrets: $secrets,
+			secrets_storage: $this->provisioner_mock(
+				SecretsStorageProvisioningResult::setup_available( $provisioned_path ),
+				SecretsStorageProvisioningResult::pending_verification( $provisioned_path )
+			)
 		);
 		self::assertSame( 'success', $ok_response->kind );
 		self::assertSame( 'Encrypted storage created. Webhook secret saved.', $ok_response->feedback_message );
@@ -2731,48 +2355,12 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_provider_modals_show_storage_setup_line_only_when_automatic_setup_is_available(): void {
-		$provider                = array(
-			'code'             => 'gh',
-			'label'            => 'GitHub',
-			'credential_kinds' => array(
-				array(
-					'code'               => 'token',
-					'label'              => 'Token',
-					'secret_label'       => 'Token',
-					'secret_placeholder' => '',
-					'fields'             => array(),
-				),
-			),
-			'webhook_scopes'   => array(),
-		);
-		$has_credential_settings = true;
-		$has_webhook_settings    = false;
-		$webhook_profiles        = array();
-		$credentials_url         = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials';
-		$credential_form         = array(
-			'open'          => false,
-			'draft'         => false,
-			'id'            => '',
-			'label'         => '',
-			'kind'          => 'token',
-			'configuration' => array(),
-			'expires_on'    => '',
-			'provider_max'  => '',
-			'self_destruct' => false,
-			'field_errors'  => array(),
-		);
+		$view_data = $this->dashboard()->get_index( 'fixture' );
+		self::assertIsArray( $view_data );
+		$note = 'Booster will create encrypted storage for credentials and add one line to wp-config.php.';
 
-		$storage_setup_on_save = true;
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
-		$with_note = (string) ob_get_clean();
-		self::assertStringContainsString( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', $with_note );
-
-		$storage_setup_on_save = false;
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
-		$without_note = (string) ob_get_clean();
-		self::assertStringNotContainsString( 'Booster will create encrypted storage for credentials and add one line to wp-config.php.', $without_note );
+		self::assertStringContainsString( $note, $this->render_provider_modals( $view_data, true ) );
+		self::assertStringNotContainsString( $note, $this->render_provider_modals( $view_data, false ) );
 	}
 
 	/** @return array<string, array{string, string}> */
@@ -2789,10 +2377,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		string $region
 	): void {
 		// 1. Signed HTMX validation failure retargets the form source's own stable error ID without role="alert".
-		$interaction = new CapturingProviderProfileInteraction();
-		$dispatcher  = $this->dispatcher( $this->dashboard(), $this->secrets, $interaction );
-		$this->enable_htmx_interaction( 'save-webhook-profile', 'fixture' );
-		$submitted_request    = $this->webhook_request(
+		$submitted_request             = self::webhook_request(
 			array(
 				'form_source' => $form_source,
 				'label'       => '',
@@ -2801,18 +2386,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'secret'      => str_repeat( 'a', 32 ),
 			)
 		);
-		$_POST['ran_booster'] = $submitted_request;
-
-		$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
-		self::assertTrue( $capture->terminated );
-		self::assertSame( 422, $interaction->status );
+		list( $interaction, $capture ) = $this->dispatch_htmx_422( $submitted_request );
 		self::assertSame( '#' . $region, $interaction->retarget );
-		self::assertStringContainsString( 'id="' . $region . '"', $capture->body );
-		self::assertStringContainsString( 'Enter a label for this credential.', $capture->body );
+		self::assert_contains_all( $capture->body, array( 'id="' . $region . '"', 'Enter a label for this credential.' ) );
 		self::assertStringNotContainsString( 'role="alert"', $capture->body );
 
 		// 2. Expired HTMX nonce also targets the form source's own stable error ID without role="alert".
-		$controller        = $this->htmx_controller( $this->dashboard(), $this->secrets, interaction: $interaction->facade(), marker: 'EXPIRED_SENT' );
+		$controller        = $this->htmx_controller( $this->dashboard(), $this->secrets(), interaction: $interaction->facade(), marker: 'EXPIRED_SENT' );
 		$_POST['_wpnonce'] = 'expired';
 		ob_start();
 		try {
@@ -2833,7 +2413,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	public function test_access_profile_validates_url_fields_and_refuses_host_determining_edit_without_secret(): void {
 		$policies  = new ProviderSecretPolicyCatalog();
 		$registry  = new ProviderRegistry( array( $this->self_hosted_provider( 'selfhosted', 'Self Hosted', 'pat', true ) ), $policies );
-		$secrets   = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$secrets   = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $policies );
 		$usage     = new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) );
 		$presenter = new ProviderSettingsPresenter(
 			$registry,
@@ -2852,7 +2432,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$evidence           = new ReplacementAwareBranchCheckEvidenceStore( static fn (): bool => true );
 		$interaction        = new CapturingProviderProfileInteraction();
 		$controller         = $this->controller( $this->dashboard( $registry, $secrets ), $secrets, providers: $registry, interaction: $interaction->facade(), branch_check_evidence: $evidence );
-		$selfhosted_request = fn ( string $url, string $secret, array $extra = array(), string $owner = 'acme' ): array => $this->access_request(
+		$selfhosted_request = static fn ( string $url, string $secret, array $extra = array(), string $owner = 'acme' ): array => self::access_request(
 			$extra + array(
 				'provider'      => 'selfhosted',
 				'label'         => 'Self Hosted',
@@ -2864,11 +2444,33 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 				'secret'        => $secret,
 			)
 		);
+		$save_selfhosted    = static fn ( string $id, string $label, string $url, string $secret ): string => $secrets->save_credential(
+			'selfhosted',
+			$id,
+			array(
+				'label'         => $label,
+				'kind'          => 'pat',
+				'configuration' => array(
+					'instance_url' => $url,
+					'owner'        => 'acme',
+				),
+			),
+			$secret
+		);
 		$capture_success    = static function ( array $payload ) use ( $controller, $interaction ): void {
 			$interaction->response = null;
 			$interaction->capture_call( static fn () => $controller->manage_credential_profiles( $payload ) );
 			self::assertNotNull( $interaction->response );
 			self::assertSame( 'success', $interaction->response->kind );
+		};
+		$assert_htmx_error  = function ( array $payload, string $field, string $message, ?string $id = null ) use ( $controller, $interaction ): HtmxResponseCapture {
+			$this->enable_htmx_interaction( 'save-access-profile', 'selfhosted', $id );
+			$capture = $interaction->capture_call( static fn () => $controller->manage_credential_profiles( $payload ) );
+			self::assertTrue( $capture->terminated );
+			self::assertSame( 422, $interaction->status );
+			self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
+			self::assert_contains_all( $capture->body, array( 'data-ran-booster-error-field="' . $field . '"', $message ) );
+			return $capture;
 		};
 
 		// 2. Reject invalid and credential-bearing URLs on native POST with field error attached to configuration.instance_url.
@@ -2891,23 +2493,15 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array(), $secrets->credential_profiles( 'selfhosted' ) );
 
 		// 2b. Signed HTMX refusal for a credential-bearing URL carries data-ran-booster-error-field="configuration.instance_url".
-		$this->enable_htmx_interaction( 'save-access-profile', 'selfhosted' );
-		$bad_url_capture = $interaction->capture_call( static fn () => $controller->manage_credential_profiles( $selfhosted_request( 'https://user:pass@git.example.test/api', 'initial-secret-canary' ) ) );
-		self::assertTrue( $bad_url_capture->terminated );
-		self::assertSame( 422, $interaction->status );
-		self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
-		self::assertStringContainsString( 'data-ran-booster-error-field="configuration.instance_url"', $bad_url_capture->body );
-		self::assertStringContainsString( 'Enter a valid URL.', $bad_url_capture->body );
+		$bad_url_capture = $assert_htmx_error(
+			$selfhosted_request( 'https://user:pass@git.example.test/api', 'initial-secret-canary' ),
+			'configuration.instance_url',
+			'Enter a valid URL.'
+		);
 		self::assertStringNotContainsString( 'user:pass', $bad_url_capture->body );
 
 		// 2c. Draft URL sanitization keeps only URLs accepted by is_valid_credential_url(), suppressing credential-bearing and noncanonical URLs while preserving percent-encoded paths.
-		foreach ( array(
-			'https://user:pass@git.example.test/api',
-			'https://token@git.example.test',
-			'https:user:pass@git.example.test',
-			'https:/user:pass@git.example.test',
-			'https:\\\\user:pass@git.example.test',
-		) as $rejected_draft_url ) {
+		foreach ( array_merge( self::REJECTED_CREDENTIAL_URLS, array( 'https://token@git.example.test' ) ) as $rejected_draft_url ) {
 			self::assertSame( '', ProviderProfileAdminController::sanitize_draft_url_field( $rejected_draft_url ), 'Draft URL sanitizer must suppress invalid or credential-bearing URL: ' . $rejected_draft_url );
 		}
 		self::assertSame( 'https://git.example.test/api/my%20org/v4', ProviderProfileAdminController::sanitize_draft_url_field( 'https://git.example.test/api/my%20org/v4' ) );
@@ -2921,19 +2515,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$secrets->delete_credential( 'selfhosted', $percent_id );
 
 		// 3. Save a valid credential profile with a URL host-determining field.
-		$saved_id = $secrets->save_credential(
-			'selfhosted',
-			'cred_selfhosted_ui',
-			array(
-				'label'         => 'Self Hosted',
-				'kind'          => 'pat',
-				'configuration' => array(
-					'instance_url' => 'https://git.one.example',
-					'owner'        => 'acme',
-				),
-			),
-			'initial-secret-canary'
-		);
+		$saved_id = $save_selfhosted( 'cred_selfhosted_ui', 'Self Hosted', 'https://git.one.example', 'initial-secret-canary' );
 
 		// 4. Native POST editing a host-determining URL with blank secret fails on secret field without mutating storage or bumping evidence.
 		$this->clear_htmx_request();
@@ -2948,13 +2530,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( 'initial-secret-canary', $secrets->credential_material( 'selfhosted', $saved_id )['secret'] ?? null );
 
 		// 5. Signed HTMX POST editing the host-determining URL with blank secret returns 422 without mutating storage.
-		$this->enable_htmx_interaction( 'save-access-profile', 'selfhosted', $saved_id );
-		$refusal_capture = $interaction->capture_call( static fn () => $controller->manage_credential_profiles( $host_change_request ) );
-		self::assertTrue( $refusal_capture->terminated );
-		self::assertSame( 422, $interaction->status );
-		self::assertSame( '#ran-booster-access-profile-error', $interaction->retarget );
-		self::assertStringContainsString( 'data-ran-booster-error-field="secret"', $refusal_capture->body );
-		self::assertStringContainsString( 'Enter the credential secret again when changing a host setting.', $refusal_capture->body );
+		$assert_htmx_error( $host_change_request, 'secret', 'Enter the credential secret again when changing a host setting.', $saved_id );
 		self::assertSame( 'https://git.one.example', $secrets->credential_material( 'selfhosted', $saved_id )['configuration']['instance_url'] ?? null );
 
 		// 6. Editing a non-host-determining field with blank secret succeeds and retains the secret.
@@ -2995,33 +2571,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'cred_legacy_backslash_userinfo' => 'https:\\\\user:pass@git.example.test',
 		);
 		foreach ( $legacy_rejected_urls as $legacy_id => $legacy_url ) {
-			$secrets->save_credential(
-				'selfhosted',
-				$legacy_id,
-				array(
-					'label'         => 'Legacy ' . $legacy_id,
-					'kind'          => 'pat',
-					'configuration' => array(
-						'instance_url' => $legacy_url,
-						'owner'        => 'acme',
-					),
-				),
-				'legacy-secret-canary'
-			);
+			$save_selfhosted( $legacy_id, 'Legacy ' . $legacy_id, $legacy_url, 'legacy-secret-canary' );
 		}
-		$secrets->save_credential(
-			'selfhosted',
-			'cred_valid_percent',
-			array(
-				'label'         => 'Valid Percent Encoded',
-				'kind'          => 'pat',
-				'configuration' => array(
-					'instance_url' => 'https://git.example.test/api/my%20org/v4',
-					'owner'        => 'acme',
-				),
-			),
-			'valid-percent-secret-canary'
-		);
+		$save_selfhosted( 'cred_valid_percent', 'Valid Percent Encoded', 'https://git.example.test/api/my%20org/v4', 'valid-percent-secret-canary' );
 		$projected_by_id = array_column( $presenter->build( 'selfhosted' )['credential_profiles'], null, 'id' );
 		foreach ( $legacy_rejected_urls as $legacy_id => $legacy_url ) {
 			self::assertSame( '', $projected_by_id[ $legacy_id ]['configuration']['instance_url'] ?? null, 'Profile projection must suppress invalid or malformed URL: ' . $legacy_url );
@@ -3032,7 +2584,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	public function test_optional_absent_host_field_edit_preserves_absence_without_secret_reentry_and_native_draft_suppresses_userinfo(): void {
 		$policies        = new ProviderSecretPolicyCatalog();
 		$registry        = new ProviderRegistry( array( $this->self_hosted_provider( 'optself', 'Optional Self Hosted', 'self-hosted', false ) ), $policies );
-		$secrets         = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$secrets         = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $policies );
 		$interaction     = new CapturingProviderProfileInteraction();
 		$controller      = $this->controller(
 			$this->dashboard( $registry, $secrets ),
@@ -3041,7 +2593,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			interaction: $interaction->facade(),
 			branch_check_evidence: new ReplacementAwareBranchCheckEvidenceStore( static fn (): bool => true )
 		);
-		$optself_request = fn ( string $id, string $label, string $url, string $owner ): array => $this->access_request(
+		$optself_request = fn ( string $id, string $label, string $url, string $owner ): array => self::access_request(
 			array(
 				'provider'      => 'optself',
 				'id'            => $id,
@@ -3094,12 +2646,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$_GET['view']              = 'credentials';
 
-		foreach ( array(
-			'https://user:pass@git.example.test/api',
-			'https:user:pass@git.example.test',
-			'https:/user:pass@git.example.test',
-			'https:\\\\user:pass@git.example.test',
-		) as $rejected_native_url ) {
+		foreach ( self::REJECTED_CREDENTIAL_URLS as $rejected_native_url ) {
 			$_POST['ran_booster'] = $optself_request( '', 'Cred URL Draft', addslashes( $rejected_native_url ), 'acme' );
 			$view_data            = $dashboard->get_index( 'optself' );
 			self::assertIsArray( $view_data );
@@ -3123,23 +2670,19 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$this->start_log_capture();
 
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard();
-		$lookup               = new InMemoryPublicRepositoryLookupProfileStore();
-		$_GET['view']         = 'credentials';
-		$_POST['ran_booster'] = $this->delete_access_request();
-		$ok                   = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup, activity: $activity ) );
+		$ok = $this->dispatch_profile( self::delete_access_request(), activity: $activity );
 		self::assertSame( 'success', $ok->kind );
 
 		// Second delete on the now-missing credential records failed credential.delete Activity + log.
-		$fail = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, $lookup, activity: $activity ) );
+		$fail = $this->dispatch_profile( self::delete_access_request(), activity: $activity );
 		self::assertSame( 'validation_failure', $fail->kind );
 
 		self::assertCount( 2, $connection->inserted );
 		self::assertSame( array( 'credential.delete', 'credential.delete' ), array_column( $connection->inserted, 'operation' ) );
-		$lines = implode( "\n", $this->captured_log_lines() );
-		self::assertStringContainsString( '"outcome_code":"credential_deleted"', $lines );
-		self::assertStringContainsString( '"outcome_code":"credential_delete_failed"', $lines );
+		self::assert_contains_all(
+			implode( "\n", $this->captured_log_lines() ),
+			array( '"outcome_code":"credential_deleted"', '"outcome_code":"credential_delete_failed"' )
+		);
 	}
 
 	public function test_webhook_controller_preserves_verification_on_label_edit_and_clears_on_rotation_and_delete(): void {
@@ -3160,13 +2703,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 		$state->record_verified( 'fixture', '101', '2026-09-01T00:00:00Z', 'webhook_existing' );
 		$state->record_verified( 'fixture', '303', '2026-09-01T00:00:00Z', 'other_hook' );
-		$run  = function ( array $request ) use ( $state ): CapturedProviderProfileResponse {
-			$_POST['ran_booster'] = $request;
-			$_GET['view']         = 'signing-secrets';
-			$interaction          = new CapturingProviderProfileInteraction();
-			return $interaction->dispatch( $this->dispatcher( $this->dashboard(), $this->secrets, $interaction, webhook_state: $state ) );
-		};
-		$save = $this->webhook_request(
+		$save = self::webhook_request(
 			array(
 				'id'     => 'webhook_existing',
 				'label'  => 'Renamed hook',
@@ -3175,27 +2712,61 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			)
 		);
 
-		self::assertSame( 'success', $run( $save )->kind );
+		self::assertSame( 'success', $this->dispatch_profile( $save, webhook_state: $state )->kind );
 		self::assertSame( '2026-09-01T00:00:00Z', $state->find( 'fixture', '101' )['last_verified_at'] ?? null );
 
 		$save['secret'] = 'rotated-webhook-secret-value-0123456789abcdef';
-		self::assertSame( 'success', $run( $save )->kind );
+		self::assertSame( 'success', $this->dispatch_profile( $save, webhook_state: $state )->kind );
 		self::assertNull( $state->find( 'fixture', '101' ) );
 		self::assertSame( 'other_hook', $state->find( 'fixture', '303' )['last_verified_secret_id'] ?? null );
 
 		$state->record_verified( 'fixture', '101', '2026-09-02T00:00:00Z', 'webhook_existing' );
-		self::assertSame(
-			'success',
-			$run(
-				array(
-					'action'    => 'delete-webhook-profile',
-					'provider'  => 'fixture',
-					'id'        => 'webhook_existing',
-					'confirmed' => '1',
-				)
-			)->kind
-		);
+		self::assertSame( 'success', $this->dispatch_profile( self::delete_webhook_request(), webhook_state: $state )->kind );
 		self::assertNull( $state->find( 'fixture', '101' ) );
+	}
+
+	private function sidecar_path(): string {
+		if ( null === $this->path ) {
+			$this->path            = $this->temp_directory( 'ran-booster-provider-profile-' ) . '/secrets.php';
+			$this->temp_sidecars[] = $this->path;
+		}
+		return $this->path;
+	}
+
+	private function secrets(): SecretsFile {
+		if ( null === $this->secrets ) {
+			$secrets       = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $this->policies );
+			$this->secrets = $secrets;
+			$this->seed_stored_profiles();
+			return $secrets;
+		}
+		return $this->secrets;
+	}
+
+	private function last_dashboard(): CapturingProfileDashboard {
+		self::assertNotNull( $this->last_dashboard );
+		return $this->last_dashboard;
+	}
+
+	private function sidecar_bytes(): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Compare encrypted fixture bytes without exposing credential material.
+		$bytes = file_get_contents( $this->sidecar_path() );
+		self::assertIsString( $bytes );
+		return $bytes;
+	}
+
+	private function allowing_updater_lock(): WordPressUpdaterLock {
+		return new class() extends WordPressUpdaterLock {
+			public function acquire( string $owner_operation = self::DEFAULT_OPERATION ): string {
+				unset( $owner_operation );
+				return 'credential-fixture-lock';
+			}
+
+			public function release( string $token ): bool {
+				unset( $token );
+				return true;
+			}
+		};
 	}
 
 	private function temp_directory( string $prefix ): string {
@@ -3247,7 +2818,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		?InMemoryCredentialExpiryObservationStore $expiry = null
 	): CapturingProfileDashboard {
 		$providers ??= $this->providers;
-		$secrets   ??= $this->secrets;
+		$secrets   ??= $this->secrets();
 		$database    = $this->createStub( Database::class );
 		$plugins     = $this->empty_plugins();
 		$themes      = $this->empty_themes();
@@ -3283,29 +2854,155 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	private function failing_secrets_mock( string $method, \Throwable $exception, bool $include_profiles = true ): SecretsFile {
 		$secrets = $this->createMock( SecretsFile::class );
 		if ( $include_profiles ) {
-			$secrets->method( 'credential_profiles' )->willReturn( $this->secrets->credential_profiles( 'fixture' ) );
-			$secrets->method( 'webhook_profiles' )->willReturn( $this->secrets->webhook_profiles( 'fixture' ) );
+			$seeded = $this->secrets();
+			$secrets->method( 'credential_profiles' )->willReturn( $seeded->credential_profiles( 'fixture' ) );
+			$secrets->method( 'webhook_profiles' )->willReturn( $seeded->webhook_profiles( 'fixture' ) );
 		}
 		$secrets->expects( self::once() )->method( $method )->willThrowException( $exception );
 		return $secrets;
+	}
+
+	private function view_for_action( string $action ): string {
+		return str_contains( $action, 'webhook' ) ? 'signing-secrets' : 'credentials';
+	}
+
+	/**
+	 * Dispatch a provider-profile POST request through the signed interaction flow.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	private function dispatch_profile(
+		array $request,
+		?SecretsFile $secrets = null,
+		?CapturingProfileDashboard $dashboard = null,
+		?InMemoryPublicRepositoryLookupProfileStore $lookup = null,
+		?InMemoryCredentialExpiryObservationStore $expiry_observations = null,
+		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null,
+		?ActivityStore $activity = null,
+		?CredentialUsageDatabase $usage_database = null,
+		?SecretsStorageProvisioner $secrets_storage = null,
+		?WebhookStateStore $webhook_state = null
+	): CapturedProviderProfileResponse {
+		$secrets              ??= $this->secrets();
+		$dashboard            ??= $this->dashboard( secrets: $secrets );
+		$interaction            = new CapturingProviderProfileInteraction();
+		$action                 = is_string( $request['action'] ?? null ) ? $request['action'] : '';
+		$_GET['view']           = $this->view_for_action( $action );
+		$_POST['ran_booster']   = $request;
+		$this->last_dashboard   = $dashboard;
+		$this->last_interaction = $interaction;
+
+		return $interaction->dispatch(
+			$this->dispatcher(
+				$dashboard,
+				$secrets,
+				$interaction,
+				$lookup,
+				$expiry_observations,
+				$branch_check_evidence,
+				$plugins,
+				$themes,
+				$activity,
+				$usage_database,
+				$secrets_storage,
+				$webhook_state
+			)
+		);
+	}
+
+	/**
+	 * Dispatch a native provider-profile POST that must fail inline without redirecting.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	private function dispatch_native_failure(
+		array $request,
+		?SecretsFile $secrets = null,
+		?InMemoryPublicRepositoryLookupProfileStore $lookup = null,
+		?InMemoryCredentialExpiryObservationStore $expiry_observations = null,
+		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null,
+		?ActivityStore $activity = null,
+		?CredentialUsageDatabase $usage_database = null,
+		?SecretsStorageProvisioner $secrets_storage = null
+	): string {
+		$secrets              ??= $this->secrets();
+		$dashboard              = $this->dashboard( secrets: $secrets );
+		$interaction            = new CapturingProviderProfileInteraction();
+		$action                 = is_string( $request['action'] ?? null ) ? $request['action'] : '';
+		$_GET['view']           = $this->view_for_action( $action );
+		$_POST['ran_booster']   = $request;
+		$this->last_dashboard   = $dashboard;
+		$this->last_interaction = $interaction;
+
+		return $this->native_failure(
+			$dashboard,
+			$interaction,
+			$this->dispatcher(
+				$dashboard,
+				$secrets,
+				$interaction,
+				$lookup,
+				$expiry_observations,
+				$branch_check_evidence,
+				$plugins,
+				$themes,
+				$activity,
+				$usage_database,
+				$secrets_storage
+			)
+		);
+	}
+
+	/**
+	 * Dispatch an enhanced HTMX provider-profile POST and assert a terminated 422 response.
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array{CapturingProviderProfileInteraction, HtmxResponseCapture}
+	 */
+	private function dispatch_htmx_422(
+		array $request,
+		?SecretsFile $secrets = null,
+		?CredentialUsageDatabase $usage_database = null,
+		?SecretsStorageProvisioner $secrets_storage = null
+	): array {
+		$secrets            ??= $this->secrets();
+		$interaction          = new CapturingProviderProfileInteraction();
+		$dispatcher           = $this->dispatcher(
+			$this->dashboard( secrets: $secrets ),
+			$secrets,
+			$interaction,
+			usage_database: $usage_database,
+			secrets_storage: $secrets_storage
+		);
+		$action               = is_string( $request['action'] ?? null ) ? $request['action'] : '';
+		$_GET['view']         = $this->view_for_action( $action );
+		$_POST['ran_booster'] = $request;
+		$this->enable_htmx_interaction(
+			$action,
+			is_string( $request['provider'] ?? null ) ? $request['provider'] : 'fixture',
+			is_string( $request['id'] ?? null ) ? $request['id'] : null
+		);
+		$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+		self::assertTrue( $capture->terminated );
+		self::assertSame( 422, $interaction->status );
+
+		return array( $interaction, $capture );
 	}
 
 	/**
 	 * @param array<string, mixed> $request
 	 */
 	private function dispatch_native_storage_failure( array $request, string $method, \Throwable $exception ): string|CapturedProviderProfileResponse {
-		$secrets              = $this->failing_secrets_mock( $method, $exception );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction );
-		$action               = (string) $request['action'];
-		$_POST['ran_booster'] = $request;
-		$_GET['view']         = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
+		$secrets = $this->failing_secrets_mock( $method, $exception );
 		$this->clear_htmx_request();
 
-		return 'save-access-profile' === $action
-			? $this->native_failure( $dashboard, $interaction, $dispatcher )
-			: $interaction->dispatch( $dispatcher );
+		return 'save-access-profile' === (string) $request['action']
+			? $this->dispatch_native_failure( $request, secrets: $secrets )
+			: $this->dispatch_profile( $request, secrets: $secrets );
 	}
 
 	/**
@@ -3313,28 +3010,100 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	 * @return array{CapturingProviderProfileInteraction, HtmxResponseCapture}
 	 */
 	private function dispatch_htmx_storage_failure( array $request, string $method, \Throwable $exception ): array {
-		$secrets              = $this->failing_secrets_mock( $method, $exception );
-		$interaction          = new CapturingProviderProfileInteraction();
-		$dashboard            = $this->dashboard( secrets: $secrets );
-		$dispatcher           = $this->dispatcher( $dashboard, $secrets, $interaction );
-		$action               = (string) $request['action'];
-		$_POST['ran_booster'] = $request;
-		$_GET['view']         = str_contains( $action, 'access' ) ? 'credentials' : 'signing-secrets';
-		$this->enable_htmx_interaction(
-			$action,
-			is_string( $request['provider'] ?? null ) ? $request['provider'] : 'fixture',
-			is_string( $request['id'] ?? null ) ? $request['id'] : null
-		);
-		$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
+		return $this->dispatch_htmx_422( $request, secrets: $this->failing_secrets_mock( $method, $exception ) );
+	}
 
-		return array( $interaction, $capture );
+	/**
+	 * @param array<string, mixed> $payload
+	 */
+	private function invoke_controller_action(
+		ProviderProfileAdminController $controller,
+		string $action,
+		array $payload,
+		bool $htmx = false
+	): void {
+		if ( 'save-public-lookup-profile' === $action ) {
+			$controller->manage_public_lookup_profile( $payload, $htmx );
+		} elseif ( 'validate-access-profile' === $action ) {
+			$controller->manage_credential_validation( $payload, $htmx );
+		} else {
+			$controller->manage_credential_profiles( $payload );
+		}
+	}
+
+	/** @return array<string, mixed> */
+	private function single_credential_by_label( string $label, string $provider = 'fixture' ): array {
+		$matches = array_values(
+			array_filter(
+				$this->secrets()->credential_profiles( $provider ),
+				static fn ( array $profile ): bool => $label === $profile['label']
+			)
+		);
+		self::assertCount( 1, $matches );
+		return $matches[0];
+	}
+
+	private function assert_pending_confirm( string $kind, string $id = 'credential_existing', string $provider = 'fixture' ): void {
+		self::assertSame(
+			array(
+				'kind' => $kind,
+				'id'   => $id,
+			),
+			ProviderProfileAdminController::take_pending_confirm( $provider )
+		);
+	}
+
+	private function unconfigured_secrets( string $key_id ): SecretsFile {
+		$policies        = new ProviderSecretPolicyCatalog();
+		$this->providers = new ProviderRegistry( array( $this->provider() ), $policies );
+		return new SecretsFile( null, array(), $policies, new InMemorySiteKeyStore( $key_id ) );
+	}
+
+	private function provisioner_mock(
+		?SecretsStorageProvisioningResult $status,
+		?SecretsStorageProvisioningResult $provision = null
+	): SecretsStorageProvisioner {
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		if ( null === $status ) {
+			$provisioner->expects( self::never() )->method( 'status' );
+		} else {
+			$provisioner->expects( self::once() )->method( 'status' )->willReturn( $status );
+		}
+		if ( null === $provision ) {
+			$provisioner->expects( self::never() )->method( 'provision' );
+		} else {
+			$provisioner->expects( self::once() )->method( 'provision' )->willReturn( $provision );
+		}
+		return $provisioner;
+	}
+
+	/** @return list<WebhookScopeMetadata> */
+	private function owner_and_repository_scopes(): array {
+		return array(
+			new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ),
+			new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ),
+		);
+	}
+
+	/** @param array<string, mixed> $view_data */
+	private function render_provider_modals( array $view_data, bool $setup_available = false ): string {
+		$provider                = $view_data['provider'];
+		$credential_form         = $view_data['credential_form'];
+		$storage_setup_on_save   = $setup_available;
+		$has_credential_settings = true;
+		$has_webhook_settings    = false;
+		$webhook_profiles        = array();
+		$credentials_url         = '/wp-admin/admin.php?page=ran-booster&tab=fixture&view=credentials';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/provider/modals.php';
+		return (string) ob_get_clean();
 	}
 
 	/**
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
-	private function access_request( array $overrides = array() ): array {
+	private static function access_request( array $overrides = array() ): array {
 		return $overrides + array(
 			'action'        => 'save-access-profile',
 			'provider'      => 'fixture',
@@ -3349,7 +3118,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
-	private function delete_access_request( array $overrides = array() ): array {
+	private static function delete_access_request( array $overrides = array() ): array {
 		return $overrides + array(
 			'action'    => 'delete-access-profile',
 			'provider'  => 'fixture',
@@ -3362,7 +3131,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
-	private function swap_access_request( array $overrides = array() ): array {
+	private static function swap_access_request( array $overrides = array() ): array {
 		return $overrides + array(
 			'action'                 => 'swap-access-profile',
 			'provider'               => 'fixture',
@@ -3377,7 +3146,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
-	private function webhook_request( array $overrides = array() ): array {
+	private static function webhook_request( array $overrides = array() ): array {
 		return $overrides + array(
 			'action'   => 'save-webhook-profile',
 			'provider' => 'fixture',
@@ -3388,13 +3157,49 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, mixed>
+	 */
+	private static function delete_webhook_request( array $overrides = array() ): array {
+		return $overrides + array(
+			'action'    => 'delete-webhook-profile',
+			'provider'  => 'fixture',
+			'id'        => 'webhook_existing',
+			'confirmed' => '1',
+		);
+	}
+
+	private function seed_webhook(
+		SecretsFile $secrets,
+		?string $id,
+		string $label,
+		string $scope,
+		string $target,
+		string $authority_id,
+		string $secret
+	): void {
+		$secrets->save_webhook(
+			'fixture',
+			$id,
+			array(
+				'label'        => $label,
+				'scope'        => $scope,
+				'target'       => $target,
+				'authority_id' => $authority_id,
+				'origin'       => 'manual',
+			),
+			$secret
+		);
+	}
+
 	private function seed_credential(
 		string $id,
 		string $label,
 		string $tenant = 'backup',
 		string $secret = 'fixture-backup-access-secret'
 	): void {
-		$this->secrets->save_credential(
+		$this->secrets()->save_credential(
 			'fixture',
 			$id,
 			array(
@@ -3489,25 +3294,21 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	/** @return array<array-key, mixed> */
-	private function canonical_query( CapturedProviderProfileResponse $response ): array {
+	private function query_from_url( string $url ): array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
-		parse_str( (string) parse_url( $response->request->canonical_url, PHP_URL_QUERY ), $query );
+		parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $query );
 		return $query;
 	}
 
+	/** @return array<array-key, mixed> */
+	private function canonical_query( CapturedProviderProfileResponse $response ): array {
+		return $this->query_from_url( $response->request->canonical_url );
+	}
+
 	private function save_changed_webhook( ?string $id, string $scope, string $target, string $secret, bool $enhanced = false ): CapturedProviderProfileResponse {
+		$secrets         = $this->secrets();
 		$policies        = new ProviderSecretPolicyCatalog();
-		$this->providers = new ProviderRegistry(
-			array(
-				$this->provider(
-					array(
-						new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ),
-						new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ),
-					)
-				),
-			),
-			$policies
-		);
+		$this->providers = new ProviderRegistry( array( $this->provider( $this->owner_and_repository_scopes() ) ), $policies );
 		$plugins         = $this->plugins_returning(
 			array(
 				$this->fixture_package( 'owner/zeta', '106' ),
@@ -3521,25 +3322,12 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			'webhook_owner' => array( 'owner', 'owner', '', 'fixture-owner-webhook-secret-value' ),
 			'webhook_beta'  => array( 'repository', 'owner/beta', '102', 'fixture-beta-webhook-secret-value' ),
 		) as $seed_id => $seed ) {
-			$this->secrets->save_webhook(
-				'fixture',
-				$seed_id,
-				array(
-					'label'        => 'Seeded ' . $seed_id,
-					'scope'        => $seed[0],
-					'target'       => $seed[1],
-					'authority_id' => $seed[2],
-					'origin'       => 'manual',
-				),
-				$seed[3]
-			);
+			$this->seed_webhook( $secrets, $seed_id, 'Seeded ' . $seed_id, $seed[0], $seed[1], $seed[2], $seed[3] );
 		}
 
-		$interaction                        = new CapturingProviderProfileInteraction();
 		$dashboard                          = $this->dashboard();
 		$dashboard->fail_on_failure_message = true;
-		$_GET['view']                       = 'signing-secrets';
-		$_POST['ran_booster']               = array_filter(
+		$request                            = array_filter(
 			array(
 				'action'   => 'save-webhook-profile',
 				'provider' => 'fixture',
@@ -3555,9 +3343,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		if ( $enhanced ) {
 			$this->enable_htmx_interaction( 'save-webhook-profile', 'fixture', $id );
 		}
-		$this->last_interaction = $interaction;
 
-		$response = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, plugins: $plugins, themes: $themes ) );
+		$response = $this->dispatch_profile( $request, dashboard: $dashboard, plugins: $plugins, themes: $themes );
 		self::assertSame( 0, $dashboard->add_message_calls );
 		return $response;
 	}
@@ -3580,8 +3367,9 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	 * @param (\Closure(string): CredentialValidationResult)|(\Closure(): CredentialValidationResult) $validate
 	 */
 	private function use_checking_provider( \Closure $validate ): void {
+		$this->secrets();
 		$policies        = new ProviderSecretPolicyCatalog();
-		$this->secrets   = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$this->secrets   = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $policies );
 		$this->providers = new ProviderRegistry( array( $this->provider( validate: $validate ) ), $policies );
 	}
 
@@ -3608,7 +3396,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** The secrets file's own lock is free, so a provider call can never hold the save. */
 	private function assert_secrets_lock_is_free(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- flock needs a native handle on the fixture's lock file.
-		$handle = fopen( $this->path . '.lock', 'c' );
+		$handle = fopen( $this->sidecar_path() . '.lock', 'c' );
 		self::assertIsResource( $handle );
 		try {
 			self::assertTrue( flock( $handle, LOCK_EX | LOCK_NB ) );
@@ -3619,11 +3407,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		}
 	}
 
-	private function dispatch_save( InMemoryCredentialExpiryObservationStore $expiry, ?ActivityStore $activity = null ): CapturedProviderProfileResponse {
-		$dashboard   = $this->dashboard();
-		$interaction = new CapturingProviderProfileInteraction();
-		$response    = $interaction->dispatch( $this->dispatcher( $dashboard, $this->secrets, $interaction, expiry_observations: $expiry, activity: $activity ) );
-		self::assertSame( 0, $dashboard->add_failure_message_calls );
+	/** @param array<string, mixed> $request */
+	private function dispatch_save( array $request, InMemoryCredentialExpiryObservationStore $expiry, ?ActivityStore $activity = null ): CapturedProviderProfileResponse {
+		$response = $this->dispatch_profile( $request, expiry_observations: $expiry, activity: $activity );
+		self::assertSame( 0, $this->last_dashboard()->add_failure_message_calls );
 		return $response;
 	}
 
@@ -3648,8 +3435,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	/** @return array<string, mixed> */
 	private function lock_refused_request( string $action ): array {
 		return 'delete-access-profile' === $action
-			? $this->delete_access_request()
-			: $this->access_request(
+			? self::delete_access_request()
+			: self::access_request(
 				array(
 					'label'  => 'Refused credential',
 					'secret' => 'secret-canary-lock-refusal',
@@ -3659,9 +3446,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	/** Load the signed outcome URL as the next admin GET and return the notices it renders. */
 	private function land_on( string $url ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused signed redirect fixture.
-		parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $query );
-		$_GET                      = $query;
+		$_GET                      = $this->query_from_url( $url );
 		$_POST                     = array();
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		$this->clear_htmx_request();
@@ -3674,10 +3459,11 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		return (string) ob_get_clean();
 	}
 
-	private function native_failure( Dashboard $dashboard, CapturingProviderProfileInteraction $interaction, Dispatcher $dispatcher ): string {
+	private function native_failure( CapturingProfileDashboard $dashboard, CapturingProviderProfileInteraction $interaction, Dispatcher $dispatcher ): string {
 		$capture = $interaction->capture_call( static fn () => $dispatcher->dispatch_post_requests() );
 		self::assertFalse( $capture->terminated, 'Native failures must return to rendering the current POST.' );
 		self::assertNull( $interaction->response, 'No redirect or flash outcome may be produced.' );
+		self::assertSame( 0, $dashboard->add_message_calls );
 		self::assertCount( 1, $dashboard->messages );
 		$message = $dashboard->messages[0];
 		self::assertIsArray( $message );
@@ -3688,26 +3474,16 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	/** A store bound to the fixture secrets, holding a provider observation of the existing credential. */
 	private function observed_expiry(): InMemoryCredentialExpiryObservationStore {
-		$store = new InMemoryCredentialExpiryObservationStore();
-		$store->read_material_tags_with( $this->secrets->credential_material_tag( ... ) );
-		$store->record_provider_expiry( 'fixture', 'credential_existing', CredentialExpiryReport::known( '2026-09-10T12:00:00Z' ), '2026-08-08T12:00:00Z', $this->secrets->credential_material_tag( 'fixture', 'credential_existing' ) ?? '' );
+		$secrets = $this->secrets();
+		$store   = new InMemoryCredentialExpiryObservationStore();
+		$store->read_material_tags_with( $secrets->credential_material_tag( ... ) );
+		$store->record_provider_expiry( 'fixture', 'credential_existing', CredentialExpiryReport::known( '2026-09-10T12:00:00Z' ), '2026-08-08T12:00:00Z', $secrets->credential_material_tag( 'fixture', 'credential_existing' ) ?? '' );
 		return $store;
 	}
 
 	private function seed_stored_profiles(): void {
 		$this->seed_credential( 'credential_existing', 'Existing credential', 'existing', 'fixture-existing-access-secret' );
-		$this->secrets->save_webhook(
-			'fixture',
-			'webhook_existing',
-			array(
-				'label'        => 'Existing webhook',
-				'scope'        => 'owner',
-				'target'       => 'existing-workspace',
-				'authority_id' => '',
-				'origin'       => 'manual',
-			),
-			'fixture-existing-webhook-secret-value'
-		);
+		$this->seed_webhook( $this->secrets(), 'webhook_existing', 'Existing webhook', 'owner', 'existing-workspace', '', 'fixture-existing-webhook-secret-value' );
 	}
 
 	/**
@@ -3772,73 +3548,44 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	private function self_hosted_provider( string $code, string $label, string $kind, bool $url_required ): RepositoryProvider {
-		return new class( $code, $label, $kind, $url_required ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public function __construct(
-				private readonly string $code,
-				private readonly string $label,
-				private readonly string $kind,
-				private readonly bool $url_required
-			) {}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata(
-					ProviderCode::parse( $this->code ),
-					$this->label,
-					'https://git.one.example/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array(
-							new CredentialKindMetadata(
-								$this->kind,
-								'Personal access token',
-								'Access token',
-								'tok_...',
-								array(
-									new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', $this->url_required, 'https://git.example', 'API base URL.', true ),
-									new CredentialFieldMetadata( 'owner', 'Owner', 'text', false, 'acme', 'Default owner.' ),
-								)
-							),
+		$provider_code = ProviderCode::parse( $code );
+		$policy        = $this->createStub( ProviderCredentialPolicy::class );
+		$policy->method( 'get_provider' )->willReturn( $provider_code );
+		$policy->method( 'normalize_credential' )->willReturnCallback(
+			static fn ( array $metadata, mixed $secret ): array => array(
+				'label'         => (string) ( $metadata['label'] ?? '' ),
+				'kind'          => (string) ( $metadata['kind'] ?? '' ),
+				'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+				'secret'        => (string) $secret,
+			)
+		);
+		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class ) );
+		$provider->method( 'get_metadata' )->willReturn(
+			new ProviderMetadata(
+				$provider_code,
+				$label,
+				'https://git.one.example/',
+				'Owner',
+				new ProviderAdminMetadata(
+					array(
+						new CredentialKindMetadata(
+							$kind,
+							'Personal access token',
+							'Access token',
+							'tok_...',
+							array(
+								new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', $url_required, 'https://git.example', 'API base URL.', true ),
+								new CredentialFieldMetadata( 'owner', 'Owner', 'text', false, 'acme', 'Default owner.' ),
+							)
 						),
-						array()
-					)
-				);
-			}
-
-			public function get_credential_policy(): ProviderCredentialPolicy {
-				$code = $this->code;
-				return new class( $code ) implements ProviderCredentialPolicy {
-					public function __construct( private readonly string $code ) {}
-
-					public function get_provider(): ProviderCode {
-						return ProviderCode::parse( $this->code );
-					}
-
-					public function normalize_credential( array $metadata, mixed $secret ): array {
-						return array(
-							'label'         => (string) ( $metadata['label'] ?? '' ),
-							'kind'          => (string) ( $metadata['kind'] ?? '' ),
-							'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
-							'secret'        => (string) $secret,
-						);
-					}
-
-					public function get_constant_names(): array {
-						return array();
-					}
-
-					public function credential_from_constants( array $constants ): ?array {
-						unset( $constants );
-						return null;
-					}
-
-					public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
-						unset( $metadata, $secret );
-					}
-				};
-			}
-		};
+					),
+					array()
+				)
+			)
+		);
+		$provider->method( 'get_credential_policy' )->willReturn( $policy );
+		self::assertInstanceOf( RepositoryProvider::class, $provider );
+		return $provider;
 	}
 
 	private function controller(
@@ -3847,19 +3594,28 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		?ProviderRegistry $providers = null,
 		?InMemoryPublicRepositoryLookupProfileStore $lookup = null,
 		?CoreAdminInteractionFacade $interaction = null,
-		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null
+		?RepositoryBranchCheckEvidenceStore $branch_check_evidence = null,
+		?ManagedPackageWebhookAuthorityResolver $webhook_authority = null,
+		?CredentialUsageReader $usage = null,
+		?InMemoryCredentialExpiryObservationStore $expiry_observations = null,
+		?ActivityStore $activity = null,
+		?SecretsStorageProvisioner $secrets_storage = null,
+		?WebhookStateStore $webhook_state = null
 	): ProviderProfileAdminController {
 		return new ProviderProfileAdminController(
 			$dashboard,
 			$providers ?? $this->providers,
 			$secrets,
-			new ManagedPackageWebhookAuthorityResolver( $this->empty_plugins(), $this->empty_themes() ),
+			$webhook_authority ?? new ManagedPackageWebhookAuthorityResolver( $this->empty_plugins(), $this->empty_themes() ),
 			$this->updater_lock,
-			new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ),
+			$usage ?? new CredentialUsageReader( new CredentialUsageDatabase(), 'wp_ran_booster_packages', $this->createStub( Database::class ) ),
 			$lookup ?? new InMemoryPublicRepositoryLookupProfileStore(),
-			new InMemoryCredentialExpiryObservationStore(),
+			$expiry_observations ?? new InMemoryCredentialExpiryObservationStore(),
 			$interaction,
-			$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class )
+			$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ),
+			$activity,
+			$secrets_storage,
+			$webhook_state
 		);
 	}
 
@@ -3903,6 +3659,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$themes              ??= $this->empty_themes();
 		$lookup              ??= new InMemoryPublicRepositoryLookupProfileStore();
 		$expiry_observations ??= new InMemoryCredentialExpiryObservationStore();
+		$webhook_authority     = new ManagedPackageWebhookAuthorityResolver( $plugins, $themes );
 		$usage                 = new CredentialUsageReader(
 			$usage_database ?? new CredentialUsageDatabase(),
 			'wp_ran_booster_packages',
@@ -3913,27 +3670,25 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$dashboard,
 			$this->providers,
 			$secrets,
-			new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
+			$webhook_authority,
 			new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $this->providers ), plugins: $plugins, themes: $themes, providers: $this->providers ),
 			$this->updater_lock,
 			credential_usage: $usage,
 			public_lookup_profiles: $lookup,
 			expiry_observations: $expiry_observations,
 			secrets_storage: $secrets_storage,
-			provider_profile_interaction: new ProviderProfileAdminController(
+			provider_profile_interaction: $this->controller(
 				$dashboard,
-				$this->providers,
 				$secrets,
-				new ManagedPackageWebhookAuthorityResolver( $plugins, $themes ),
-				$this->updater_lock,
-				$usage,
-				$lookup,
-				$expiry_observations,
-				$interaction->facade(),
-				$branch_check_evidence ?? $this->createStub( RepositoryBranchCheckEvidenceStore::class ),
-				$activity,
-				$secrets_storage,
-				$webhook_state
+				lookup: $lookup,
+				interaction: $interaction->facade(),
+				branch_check_evidence: $branch_check_evidence,
+				webhook_authority: $webhook_authority,
+				usage: $usage,
+				expiry_observations: $expiry_observations,
+				activity: $activity,
+				secrets_storage: $secrets_storage,
+				webhook_state: $webhook_state
 			)
 		);
 	}

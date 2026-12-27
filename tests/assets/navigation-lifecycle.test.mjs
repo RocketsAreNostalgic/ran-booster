@@ -64,11 +64,24 @@ function fixture({ fail = false } = {}) {
 			this.children.push(node);
 			return node;
 		}
+		replaceChildren(...nodes) {
+			this.children.forEach((node) => {
+				node.parentElement = null;
+			});
+			this.children = [];
+			nodes.forEach((node) => this.appendChild(node));
+		}
 		contains(node) {
 			return (
 				node === this ||
 				this.children.some((child) => child.contains(node))
 			);
+		}
+		closest(selector) {
+			return selector === '[aria-busy="true"]' &&
+				this.getAttribute('aria-busy') === 'true'
+				? this
+				: this.parentElement?.closest(selector) || null;
 		}
 		querySelectorAll(selector) {
 			if (selector === ':scope > a') {

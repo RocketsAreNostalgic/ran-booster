@@ -195,6 +195,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_actual_classic_form_saves_and_edits(): void {
+		$this->secrets();
 		$path            = $this->sidecar_path();
 		$policies        = new ProviderSecretPolicyCatalog();
 		$secrets         = new SecretsFile( $path, array(), $policies, new InMemorySiteKeyStore( $path ) );
@@ -309,7 +310,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			);
 
 			$failure = $this->capture_runtime_exception(
-				static fn () => $dispatcher->dispatch_post_requests(),
+				static fn () => HtmxResponseCapture::capture( static fn () => $dispatcher->dispatch_post_requests() ),
 				'An unauthorized provider-profile action must terminate before parsing state.'
 			);
 			self::assertSame( $denial, $failure->getMessage() );
@@ -335,7 +336,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		$failure = $this->capture_runtime_exception(
-			static fn () => $dispatcher->dispatch_post_requests(),
+			static fn () => HtmxResponseCapture::capture( static fn () => $dispatcher->dispatch_post_requests() ),
 			'An invalid provider-profile nonce must terminate before parsing state.'
 		);
 		self::assertSame( 'Invalid nonce.', $failure->getMessage() );
@@ -1950,7 +1951,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$_POST['ran_booster']    = self::swap_access_request(
 			array(
 				'confirmed'              => '0',
-				'replacement_id'         => '',
+				'replacement_id'         => 'credential_backup',
 				'transfer_public_lookup' => '0',
 			)
 		);
@@ -2411,6 +2412,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_access_profile_validates_url_fields_and_refuses_host_determining_edit_without_secret(): void {
+		$this->secrets();
 		$policies  = new ProviderSecretPolicyCatalog();
 		$registry  = new ProviderRegistry( array( $this->self_hosted_provider( 'selfhosted', 'Self Hosted', 'pat', true ) ), $policies );
 		$secrets   = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $policies );
@@ -2582,6 +2584,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	public function test_optional_absent_host_field_edit_preserves_absence_without_secret_reentry_and_native_draft_suppresses_userinfo(): void {
+		$this->secrets();
 		$policies        = new ProviderSecretPolicyCatalog();
 		$registry        = new ProviderRegistry( array( $this->self_hosted_provider( 'optself', 'Optional Self Hosted', 'self-hosted', false ) ), $policies );
 		$secrets         = SecretsFileTestFactory::create( $this->sidecar_path(), array(), $policies );
@@ -3032,10 +3035,10 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private function single_credential_by_label( string $label, string $provider = 'fixture' ): array {
+	private function single_credential_by_label( string $label ): array {
 		$matches = array_values(
 			array_filter(
-				$this->secrets()->credential_profiles( $provider ),
+				$this->secrets()->credential_profiles( 'fixture' ),
 				static fn ( array $profile ): bool => $label === $profile['label']
 			)
 		);
@@ -3043,13 +3046,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		return $matches[0];
 	}
 
-	private function assert_pending_confirm( string $kind, string $id = 'credential_existing', string $provider = 'fixture' ): void {
+	private function assert_pending_confirm( string $kind, string $id = 'credential_existing' ): void {
 		self::assertSame(
 			array(
 				'kind' => $kind,
 				'id'   => $id,
 			),
-			ProviderProfileAdminController::take_pending_confirm( $provider )
+			ProviderProfileAdminController::take_pending_confirm( 'fixture' )
 		);
 	}
 

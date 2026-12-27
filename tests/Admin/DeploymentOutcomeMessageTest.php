@@ -840,4 +840,51 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 			DeploymentOutcome::message_for_code( 'preflight_failed', $fs_facts )
 		);
 	}
+
+	public function test_refined_release_check_copy_and_closed_fault_reason_activity_facts(): void {
+		self::assertSame(
+			'No release changes since the last check.',
+			DeploymentOutcomeMessage::for_activity( 'succeeded', 'not_modified' )
+		);
+		self::assertSame(
+			'The Git provider could not access this repository. Check that the repository exists and the saved credential has access.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'repository_access_unavailable' )
+		);
+		self::assertSame(
+			'Booster reached its search limit before finding a matching release.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'search_exhausted' )
+		);
+		self::assertSame(
+			'Booster could not finish the release check. Review the failure cause if shown, or try again later.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'operation_failed' )
+		);
+		self::assertSame(
+			'Temporary release files could not be cleaned up after the check. Check temporary-file permissions and try again.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'cleanup_failed' )
+		);
+		self::assertSame(
+			'The published release package is not compatible with this package or site.',
+			DeploymentOutcomeMessage::for_activity( 'failed', 'package_incompatible' )
+		);
+		self::assertSame(
+			array( 'Failure cause' => 'Request timed out' ),
+			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"http_timeout"}' )
+		);
+		self::assertSame(
+			array( 'Failure cause' => 'Authentication rejected (HTTP 401)' ),
+			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"http_401"}' )
+		);
+		self::assertSame(
+			array( 'Failure cause' => 'Repository or release not found (HTTP 404)' ),
+			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"http_404"}' )
+		);
+		self::assertSame(
+			array(),
+			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"not_modified"}' )
+		);
+		self::assertSame(
+			array(),
+			DeploymentOutcomeMessage::activity_facts( '{"diagnostic_code":"unclosed_secret_canary"}' )
+		);
+	}
 }

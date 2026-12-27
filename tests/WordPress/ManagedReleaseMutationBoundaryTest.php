@@ -144,6 +144,40 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 		$lock->token = '1700000001';
 		$registrar->withdraw_return_to_branch( 'plugin', self::NATIVE_PLUGIN );
 		$this->assert_native_authority_error( $registrar->authorize_native_download( $staged, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
+
+		// Count-one bulk_upgrade() is NEVER passed through for themes (only single non-bulk theme upgrade is admitted).
+		$theme_package = $this->package( 'theme', 'example-theme', 'example-theme', DeploymentPolicy::MANUAL );
+		$theme_repo    = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme_package ) );
+		$theme_repo->method( 'booster_theme_from_stylesheet' )->willReturn( $theme_package );
+		$theme_store     = new RuntimeReleaseStore(
+			array( 'theme' . "\0" . 'example-theme' => new ManagedReleaseConfiguration( 'example-theme', 'style.css' ) )
+		);
+		$theme_registrar = $this->registrar( $plugins, $theme_repo, $theme_store, $lock, $this->release_metadata_registry() );
+		self::assertTrue( $theme_registrar->admit_return_to_branch( 'theme', 'example-theme', (string) $lock->token ) );
+		self::assertSame(
+			$staged,
+			$theme_registrar->authorize_native_download(
+				$staged,
+				'package.zip',
+				new \stdClass(),
+				array(
+					'action' => 'update',
+					'type'   => 'theme',
+					'theme'  => 'example-theme',
+				)
+			)
+		);
+		$this->assert_native_authority_error(
+			$theme_registrar->authorize_native_download(
+				$staged,
+				'package.zip',
+				$single_bulk_upgrader,
+				array(
+					'theme' => 'example-theme',
+				)
+			)
+		);
 	}
 
 	public function test_return_to_branch_and_preview_refuse_disabled_v1_provider_unresolved_attempt_and_busy_lock(): void {

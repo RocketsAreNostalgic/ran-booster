@@ -60,6 +60,7 @@ final class ManagedReleaseTargetRegistrar {
 		'archive_entry_limit'        => 'package_archive_entry_limit',
 		'archive_path_unsafe'        => 'package_archive_path_unsafe',
 		'archive_path_duplicate'     => 'package_archive_path_duplicate',
+		'archive_root_mismatch'      => 'package_archive_root_invalid',
 		'archive_root_not_single'    => 'package_archive_root_invalid',
 		'no_package_header'          => 'package_header_missing',
 		'header_name_missing'        => 'package_header_missing',
@@ -73,6 +74,33 @@ final class ManagedReleaseTargetRegistrar {
 		'header_version_mismatch'    => 'release_version_mismatch',
 		'header_requires_php_unmet'  => 'archive_php_requirement_incompatible',
 		'header_requires_wp_unmet'   => 'archive_wordpress_requirement_incompatible',
+	);
+
+	/** Closed `ReleaseFailure::FAULT_REASONS` codes (excluding non-failure `not_modified`) persisted secret-free on failed release checks. */
+	public const array CHECK_FAULT_REASONS = array(
+		'http_timeout',
+		'dns_failed',
+		'tls_failed',
+		'transport_other',
+		'redirect_blocked',
+		'signed_url_expired',
+		'http_401',
+		'http_403',
+		'http_404',
+		'http_422',
+		'http_5xx',
+		'rate_limited',
+		'rate_limited_secondary',
+		'plan_feature_unavailable',
+		'repository_identity_changed',
+		'response_invalid',
+		'response_too_large',
+		'credential_resolver_failed',
+		'credential_format_invalid',
+		'runtime_unavailable',
+		'operation_failed',
+		'search_exhausted',
+		'temp_unwritable',
 	);
 
 	/** @var array<string, RepositoryReleaseNativeTarget> */
@@ -101,6 +129,9 @@ final class ManagedReleaseTargetRegistrar {
 
 	/** @var array<string, int> */
 	private array $activity_checks = array();
+
+	/** @var array<string, array{type: string, identity: string, token: string, context: string}> Captured Activity context by observed check id. */
+	private array $check_contexts = array();
 
 	/** @var array<string, string> Target key by observed check id. */
 	private array $check_targets = array();
@@ -1331,6 +1362,12 @@ final class ManagedReleaseTargetRegistrar {
 		$id      = $this->activity->begin( (string) $package->get_provider_code(), new \RAN\Activity\ActivityRequest( 'release.check', $package->get_repository()->reference, $type, $identifier ), $capture );
 		if ( null !== $id ) {
 			$this->activity_checks[ $event['check_id'] ] = $id;
+			$this->check_contexts[ $event['check_id'] ]  = array(
+				'type'     => $type,
+				'identity' => $capture['subject_identity'],
+				'token'    => (string) $capture['adoption_token'],
+				'context'  => $capture['context'],
+			);
 		}
 	}
 
@@ -1370,18 +1407,33 @@ final class ManagedReleaseTargetRegistrar {
 			}
 			$facts[ $field ] = $value;
 		}
-		$fault_reason = is_array( $event['fault'] ) && is_string( $event['fault']['reason'] ?? null ) ? $event['fault']['reason'] : null;
+		$fault_reason = is_array( $event['fault'] )
+			&& is_string( $event['fault']['reason'] ?? null )
+			&& in_array( $event['fault']['reason'], self::CHECK_FAULT_REASONS, true )
+			? $event['fault']['reason']
+			: null;
 		$rate_limited = in_array( $fault_reason, array( 'rate_limited', 'rate_limited_secondary' ), true );
 		// The stored row keeps the same qualified reason, so a later page reads what this request observed.
 		$reason = match ( true ) {
-			$rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed' ), true ) => 'rate_limited',
+			$rate_limited && in_array( $event['reason'], array( 'release_list_failed', 'candidate_inspection_failed', 'operation_failed' ), true ) => 'rate_limited',
 			'candidate_rejected' === $event['reason'] && 'candidate_admission_rejected' === $event['candidate_validation_code'] => 'candidate_admission_rejected',
 			'candidate_invalid' === $event['reason'] && 'candidate_list_invalid' === $event['candidate_validation_code'] => 'candidate_list_invalid',
 			'no_newer_candidate' === $event['reason'] && 'candidate_not_newer' === $event['candidate_validation_code'] => 'candidate_not_newer',
 			default => $event['reason'],
 		};
+		$recorded_status = $event['status'];
+		if ( 'not_modified' === $reason ) {
+			$prior_reason = $this->prior_established_check_reason( $event['check_id'] );
+			if ( 'no_candidates' === $prior_reason ) {
+				$reason          = 'no_candidates';
+				$recorded_status = 'succeeded';
+			} elseif ( in_array( $prior_reason, array( 'update_available', 'newer_release_observed', 'no_newer_candidate', 'candidate_not_newer', 'not_modified' ), true ) ) {
+				$recorded_status = 'succeeded';
+			}
+		}
+		unset( $this->check_contexts[ $event['check_id'] ] );
 		$this->check_outcomes[ $key ] = array(
-			'status' => $event['status'],
+			'status' => $recorded_status,
 			'reason' => $reason,
 		);
 		if ( null === $this->activity || null === $id ) {
@@ -1395,9 +1447,26 @@ final class ManagedReleaseTargetRegistrar {
 			if ( array() !== $mapped_rejections ) {
 				$facts['rejections'] = implode( ',', $mapped_rejections );
 			}
+		} elseif ( 'failed' === $event['status'] && null !== $fault_reason ) {
+			$facts['diagnostic_code'] = $fault_reason;
 		}
 		\RAN\Activity\ActivityStore::defer_update_checks();
-		$this->activity->complete( $id, $event['status'], $reason, facts: $facts, effect: 'succeeded' === $event['status'] ? 'established' : 'none' );
+		$this->activity->complete( $id, $recorded_status, $reason, facts: $facts, effect: 'succeeded' === $recorded_status ? 'established' : 'none' );
+	}
+
+	/** Read the newest established release-check reason for this check's captured context so 304 responses preserve prior no_candidates or fail closed without history. */
+	private function prior_established_check_reason( string $check_id ): ?string {
+		$context = $this->check_contexts[ $check_id ] ?? null;
+		if ( null === $this->activity || null === $context || '' === $context['token'] ) {
+			return null;
+		}
+		$summary = $this->activity->summary( $context['type'], $context['identity'], $context['token'], $context['context'], 'release.check' );
+		if ( true !== $summary['available'] || ! is_array( $summary['observation'] ) ) {
+			return null;
+		}
+		$prior_reason = $summary['observation']['reason'] ?? null;
+
+		return is_string( $prior_reason ) && '' !== $prior_reason ? $prior_reason : null;
 	}
 
 	/**

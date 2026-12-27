@@ -102,10 +102,10 @@ offer_token_unavailable, update_available, release_list_failed,
 candidate_list_invalid, candidate_not_newer, candidate_admission_rejected,
 candidate_invalid, candidate_rejected, candidate_inspection_failed,
 candidate_descriptor_mismatch, candidate_validation_failed, no_candidates, no_newer_candidate,
-plan_feature_unavailable, repository_identity_changed, rate_limited,
+not_modified, plan_feature_unavailable, repository_identity_changed, rate_limited,
 invalid_configuration, invalid_release, runtime_not_ready, runtime_unavailable,
 unsupported_provider, credential_unavailable, repository_access_unavailable,
-release_unavailable, package_incompatible, release_changed, operation_failed
+search_exhausted, release_unavailable, package_incompatible, release_changed, operation_failed
 and cleanup_failed. On-screen
 codes additionally accept pathless lowercase/underscore codes up to 64 bytes;
 the shared export policy remains the closed list above.

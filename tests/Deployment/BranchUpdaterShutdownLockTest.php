@@ -777,6 +777,28 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		}
 		self::assertInstanceOf( \RAN\WPBranchUpdater\V1\Runtime\BranchFailure::class, $caught );
 		self::assertSame( \RAN\WPBranchUpdater\V1\Runtime\FailureReason::LOCK_RELEASE, $caught->reason );
+
+		// 4. Fatal shutdown retains lock and logs lock_retained when WordPressUpdaterLock::retain_lock() was signaled,
+		// even if target dir is intact and no upgrade-temp-backup directory exists.
+		$this->start_log_capture();
+		try {
+			$retained_dir = WP_PLUGIN_DIR . '/fatal-retained';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Existing intact target directory.
+			mkdir( $retained_dir, 0700, true );
+			$attempt4 = $this->running_update( 'fatal-retained/fatal-retained.php', 'fatal-retained', 'R_fatal4', 'owner/fatal4' );
+			$adapter4 = $this->adapter( $attempt4, $lock );
+			$adapter4->with_lock(
+				function () use ( $lock ): void {
+					WordPressUpdaterLock::retain_lock();
+					$this->fire_shutdown();
+					self::assertTrue( $lock->is_occupied(), 'Fatal shutdown must retain lock when retain_lock() was signaled.' );
+				}
+			);
+			self::assertFalse( $lock->is_occupied() );
+			self::assertStringContainsString( '"outcome_code":"lock_retained"', implode( "\n", $this->captured_log_lines() ) );
+		} finally {
+			$this->stop_log_capture();
+		}
 	}
 
 	/** @param array<string, mixed> $hook_extra */

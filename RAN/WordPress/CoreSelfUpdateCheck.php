@@ -116,7 +116,10 @@ final class CoreSelfUpdateCheck {
 		$status          = $observation['status'] ?? null;
 		$reason          = $observation['reason'] ?? null;
 		$validation_code = $observation['candidate_validation_code'] ?? null;
+		$fault           = is_array( $observation['fault'] ?? null ) ? $observation['fault'] : null;
+		$fault_reason    = is_string( $fault['reason'] ?? null ) ? $fault['reason'] : null;
 		$code            = match ( true ) {
+			in_array( $fault_reason, array( 'rate_limited', 'rate_limited_secondary' ), true ) && in_array( $reason, array( 'release_list_failed', 'candidate_inspection_failed', 'operation_failed' ), true ) => 'rate_limited',
 			'rejected' === $status && 'candidate_rejected' === $reason && 'candidate_admission_rejected' === $validation_code => 'candidate_admission_rejected',
 			'failed' === $status && 'candidate_invalid' === $reason && 'candidate_list_invalid' === $validation_code => 'candidate_list_invalid',
 			'succeeded' === $status && 'no_newer_candidate' === $reason && 'candidate_not_newer' === $validation_code => 'candidate_not_newer',
@@ -125,7 +128,7 @@ final class CoreSelfUpdateCheck {
 		if ( ! $this->allowed() ) {
 			return $this->finish( $claim, 'skipped', 'native_discovery_disabled' );
 		}
-		if ( 'succeeded' === $status ) {
+		if ( 'succeeded' === $status || ( 'skipped' === $status && 'not_modified' === $reason ) ) {
 			return $this->finish( $claim, 'success', is_string( $code ) ? $code : 'check_succeeded' );
 		}
 		if ( 'rejected' === $status || 'skipped' === $status ) {
@@ -280,6 +283,7 @@ final class CoreSelfUpdateCheck {
 	private function matches_core_completion( array $payload, string $check_id ): bool {
 		return ( $payload['check_id'] ?? null ) === $check_id
 			&& is_string( $payload['status'] ?? null )
-			&& is_string( $payload['reason'] ?? null );
+			&& is_string( $payload['reason'] ?? null )
+			&& 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/', $payload['reason'] );
 	}
 }

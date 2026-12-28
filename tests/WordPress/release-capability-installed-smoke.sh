@@ -34,6 +34,7 @@ proof="$root/tests/WordPress/release-capability-installed-smoke.php"
 native_seed="$root/tests/WordPress/native-lifecycle-installed-seed.php"
 native_proof="$root/tests/WordPress/native-lifecycle-installed-smoke.php"
 public_release_proof="$root/tests/WordPress/public-release-installed-smoke.php"
+self_update_proof="$root/tests/WordPress/core-self-update-installed-smoke.php"
 # These proofs fake every provider response, so they must not depend on real DNS either (#2242).
 pinned_dns=(-d disable_functions=gethostbyname -d "auto_prepend_file=$root/tests/Support/pinned-provider-dns.php")
 fixture_source="$root/tests/fixtures/ran-booster-release-capability-provider"
@@ -83,8 +84,16 @@ fi
 archive_root="$(mktemp -d "$RUNNER_TEMP/ran-booster-release-capability.XXXXXX")"
 probe_source=''
 probe_target=''
+self_update_secrets_configured=0
 cleanup() {
 	if [[ -n "${probe_target:-}" && -n "${probe_source:-}" && -f "$probe_target" && ! -L "$probe_target" ]] && cmp -s "$probe_source" "$probe_target"; then rm -- "$probe_target"; fi
+	if [[ -f "$archive_root/ran-booster-candidate.zip" && ! -f "$wordpress/wp-content/plugins/ran-booster/ran-booster.php" ]]; then
+		unzip -oq "$archive_root/ran-booster-candidate.zip" -d "$wordpress/wp-content/plugins" || true
+	fi
+	if [[ "$self_update_secrets_configured" == '1' ]]; then
+		RAN_BOOSTER_SELF_UPDATE_PROOF_PHASE=cleanup "$php_bin" "$wp_cli" eval-file "$self_update_proof" --use-include --user=admin --path="$wordpress" || echo "Core self-update fixture cleanup failed." >&2
+		"$php_bin" "$wp_cli" config delete RAN_BOOSTER_ENCRYPTED_SECRETS_DIR --path="$wordpress" >/dev/null 2>&1 || true
+	fi
 	"$php_bin" "$wp_cli" eval-file "$root/tests/WordPress/native-lifecycle-installed-cleanup.php" --user=admin --path="$wordpress" || echo "Native fixture cleanup failed; ownership manifest retained." >&2
 	"$php_bin" "$wp_cli" option delete ran_booster_p2_plugin_archive ran_booster_p2_theme_archive ran_booster_p2_last_artifact --path="$wordpress" >/dev/null 2>&1 || true
 	if [[ -d "$fixture_target" && ! -L "$fixture_target" ]]; then
@@ -153,6 +162,29 @@ if [[ -e "$plugin_target" || -L "$plugin_target" || -e "$theme_target" || -L "$t
 	echo 'The installed release-capability proof left a package fixture behind.' >&2
 	exit 1
 fi
+
+# Prove Booster Core self-update in place (older verified release -> exact candidate ZIP)
+# and verify post-upgrade survival + follow-up update in a fresh PHP process (#2517).
+if "$php_bin" "$wp_cli" config has RAN_BOOSTER_ENCRYPTED_SECRETS_DIR --path="$wordpress" >/dev/null 2>&1; then
+	echo 'Core self-update proof refuses to overwrite an existing RAN_BOOSTER_ENCRYPTED_SECRETS_DIR constant.' >&2
+	exit 2
+fi
+if [[ -L "$wordpress/wp-content/plugins/ran-booster" || ! -f "$wordpress/wp-content/plugins/ran-booster/ran-booster.php" ]]; then
+	echo 'Core self-update proof requires an installed non-symlinked Booster directory.' >&2
+	exit 2
+fi
+( cd "$wordpress/wp-content/plugins" && unset ZIP ZIPOPT && zip -qr "$archive_root/ran-booster-candidate.zip" ran-booster )
+mkdir -m 0700 "$archive_root/self-update-secrets"
+self_update_secrets_dir="$(cd "$archive_root/self-update-secrets" && pwd -P)"
+"$php_bin" "$wp_cli" config set RAN_BOOSTER_ENCRYPTED_SECRETS_DIR "$self_update_secrets_dir" --type=constant --path="$wordpress" >/dev/null
+self_update_secrets_configured=1
+
+RAN_BOOSTER_SELF_UPDATE_PROOF_PHASE=prepare "$php_bin" "$wp_cli" eval-file "$self_update_proof" --use-include --user=admin --path="$wordpress"
+RAN_BOOSTER_SELF_UPDATE_PROOF_PHASE=upgrade "$php_bin" "${pinned_dns[@]}" "$wp_cli" eval-file "$self_update_proof" --use-include --user=admin --path="$wordpress"
+RAN_BOOSTER_SELF_UPDATE_PROOF_PHASE=verify "$php_bin" "${pinned_dns[@]}" "$wp_cli" eval-file "$self_update_proof" --use-include --user=admin --path="$wordpress"
+RAN_BOOSTER_SELF_UPDATE_PROOF_PHASE=cleanup "$php_bin" "$wp_cli" eval-file "$self_update_proof" --use-include --user=admin --path="$wordpress"
+"$php_bin" "$wp_cli" config delete RAN_BOOSTER_ENCRYPTED_SECRETS_DIR --path="$wordpress" >/dev/null
+self_update_secrets_configured=0
 
 "$php_bin" "$wp_cli" option delete ran_booster_p2_plugin_archive ran_booster_p2_theme_archive --path="$wordpress"
 "$php_bin" "$wp_cli" plugin deactivate ran-booster-release-capability-provider --path="$wordpress"

@@ -50,6 +50,7 @@ final class ExtensionUpdatesTest extends TestCase {
 		)->register();
 
 		self::assertCount( 2, $runtime->plugins );
+		self::assertSame( array(), $runtime->guards );
 		self::assertSame( 'manual', $runtime->plugins[0][5] );
 		self::assertSame( 'manual', $runtime->plugins[1][5] );
 		self::assertSame( 2097152, $runtime->plugins[0][7] );
@@ -74,8 +75,23 @@ final class ExtensionUpdatesTest extends TestCase {
 		)->register();
 
 		self::assertCount( 1, $recheck_runtime->plugins );
+		self::assertSame( array(), $recheck_runtime->guards );
 		self::assertFalse( ( $recheck_runtime->admissions[0] )( $this->descriptor() ) );
 		self::assertSame( 2, $calls );
+
+		// 3. Offer suppression remains safe without WordPress hook functions loaded.
+		self::assertFalse( function_exists( 'add_filter' ) );
+		$headless_checks = 0;
+		$this->updates(
+			new \stdClass(),
+			static function ( string $plugin ) use ( &$headless_checks ): bool {
+				unset( $plugin );
+				++$headless_checks;
+				return false;
+			},
+			fn (): array => array( $this->extension( 'Active' ) )
+		)->register();
+		self::assertSame( 1, $headless_checks );
 	}
 
 	public function test_does_not_register_a_compatible_catalogue_extension_with_existing_management(): void {

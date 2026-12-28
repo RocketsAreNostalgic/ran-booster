@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared signing and fixture helpers for security advisory tests.
+ * Shared signing, fixture, and lifecycle helpers for security advisory tests.
  *
  * @package RAN\Booster\Tests
  */
@@ -12,8 +12,60 @@ namespace RAN\Tests\Advisories;
 use PHPUnit\Framework\Assert;
 use RAN\Advisories\AdvisoryVerifier;
 
-/** Builds signed Ed25519 advisory fixtures and temporary plugin directories for tests. */
+/** Builds signed Ed25519 advisory fixtures, temporary plugin directories, and shared test lifecycle state. */
 final class AdvisoryTestHelper {
+
+	public const string PLUGIN_VERSION = '1.0.0-beta.60';
+
+	/**
+	 * Load WordPress/advisory test stubs, reset common advisory globals, and swap in a fresh wpdb double.
+	 *
+	 * @return array{had_wpdb: bool, previous_wpdb: mixed}
+	 */
+	public static function set_up_state(): array {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		require_once __DIR__ . '/AdvisoryWordPressFunctions.php';
+
+		$snapshot = array(
+			'had_wpdb'      => array_key_exists( 'wpdb', $GLOBALS ),
+			'previous_wpdb' => $GLOBALS['wpdb'] ?? null,
+		);
+
+		$GLOBALS['ran_booster_storage_test_options']    = array();
+		$GLOBALS['ran_booster_advisories_test_filters'] = array();
+		self::clear_general_preference_globals();
+		self::set_wpdb( new \wpdb() );
+
+		return $snapshot;
+	}
+
+	/**
+	 * Remove temporary fixture directories, clear common advisory globals, and restore the saved wpdb double.
+	 *
+	 * @param array{had_wpdb: bool, previous_wpdb: mixed}|null $wpdb_snapshot
+	 * @param list<string>                                     $temp_dirs
+	 */
+	public static function tear_down_state( ?array $wpdb_snapshot, array &$temp_dirs ): void {
+		self::cleanup_temp_dirs( $temp_dirs );
+		unset( $GLOBALS['ran_booster_storage_test_options'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_advisories_test_filters'], $GLOBALS['ran_booster_attempt_cache_deletes'] );
+		self::clear_general_preference_globals();
+		if ( null !== $wpdb_snapshot && $wpdb_snapshot['had_wpdb'] ) {
+			self::set_wpdb( $wpdb_snapshot['previous_wpdb'] );
+		} elseif ( null !== $wpdb_snapshot ) {
+			unset( $GLOBALS['wpdb'] );
+		}
+	}
+
+	/** Clear GeneralPreferenceStore test globals between runs. */
+	public static function clear_general_preference_globals(): void {
+		unset( $GLOBALS['ran_booster_general_preference_raw'], $GLOBALS['ran_booster_general_preference_cached_option'], $GLOBALS['ran_booster_general_preference_reads'], $GLOBALS['ran_booster_general_preference_swap_after_first_read'] );
+	}
+
+	/** Replace the global wpdb test double in-process. */
+	public static function set_wpdb( mixed $wpdb ): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace and restore the wpdb double so fresh preference reads succeed in-process.
+		$GLOBALS['wpdb'] = $wpdb;
+	}
 
 	/**
 	 * Sign an advisory document directly with an ephemeral Ed25519 keypair.
@@ -100,15 +152,18 @@ final class AdvisoryTestHelper {
 	}
 
 	/**
+	 * Create a temporary plugin fixture directory and return its main plugin file path.
+	 *
 	 * @param list<string> $temp_dirs
 	 */
-	public static function create_plugin_fixture( string $version, bool $with_marker, bool $with_composer, array &$temp_dirs ): string {
+	public static function plugin_fixture( array &$temp_dirs, string $version = self::PLUGIN_VERSION, bool $with_marker = true, bool $with_composer = false ): string {
 		$dir = sys_get_temp_dir() . '/ran-booster-advisory-fixture-' . bin2hex( random_bytes( 6 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated unit test fixture.
 		Assert::assertTrue( mkdir( $dir, 0700, true ) );
 		$temp_dirs[] = $dir;
+		$plugin_file = $dir . '/ran-booster.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated unit test fixture.
-		file_put_contents( $dir . '/ran-booster.php', "<?php\n" );
+		file_put_contents( $plugin_file, "<?php\n" );
 		if ( $with_marker ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Isolated release marker fixture.
 			$marker_json = json_encode(
@@ -128,7 +183,7 @@ final class AdvisoryTestHelper {
 			file_put_contents( $dir . '/composer.json', '{}' );
 		}
 
-		return $dir;
+		return $plugin_file;
 	}
 
 	/**

@@ -100,4 +100,7 @@ RAN_BOOSTER_LIVE_PHASE=install "$php_bin" "$wp_cli" eval-file "$proof" --use-inc
 # Request 2 crosses a fresh after_setup_theme lifecycle to prove live native WordPress release discovery and update.
 RAN_BOOSTER_LIVE_PHASE=native-update "$php_bin" "$wp_cli" eval-file "$proof" --use-include --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
 
+# Request 3 verifies Request 2's shutdown check recorded release_updated in Activity before removing the fixture.
+RAN_BOOSTER_LIVE_PHASE=verify-cleanup "$php_bin" "$wp_cli" eval-file "$proof" --use-include --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
+
 trap - EXIT

@@ -50,9 +50,9 @@
         "ext-sodium": "*",
         "ext-zip": "*",
         "rocketsarenostalgic/booster-github": "1.0.0-beta.41",
-        "rocketsarenostalgic/updater-support": "1.0.0-beta.22",
-        "rocketsarenostalgic/wp-branch-updater": "1.0.0-beta.24",
-        "rocketsarenostalgic/wp-release-updater": "1.0.0-beta.37"
+        "rocketsarenostalgic/updater-support": "1.0.0-beta.23",
+        "rocketsarenostalgic/wp-branch-updater": "1.0.0-beta.25",
+        "rocketsarenostalgic/wp-release-updater": "1.0.0-beta.38"
     },
     "extra": {
         "ran-updater-runtime-protocol": 16
@@ -130,7 +130,7 @@
     },
     "require-dev": {
         "phpunit/phpunit": "^11.0",
-        "ran/admin-shell": "2.2.1",
+        "ran/admin-shell": "2.2.2",
         "ran/coding-standards": "^1.1.0",
         "phpcompatibility/php-compatibility": "10.0.0-alpha2",
         "phpcompatibility/phpcompatibility-paragonie": "2.0.0-alpha2",

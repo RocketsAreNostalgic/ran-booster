@@ -436,6 +436,13 @@ body.admin-bar .ran-admin-shell {
 		--ran-section-indicator-hover-color: Highlight;
 		--ran-section-focus-color: Highlight;
 	}
+
+	/* Transparent bottom borders render in currentColor under forced-colors; match Canvas on inactive tabs so only the current tab stays underlined. */
+	.ran-admin-shell__navigation > a:not([aria-current="page"]),
+	.ran-section-navigation
+		.ran-section-navigation__link:not([aria-current="page"]) {
+		border-block-end-color: Canvas;
+	}
 }
 
 .ran-admin-shell__navigation > a:hover {

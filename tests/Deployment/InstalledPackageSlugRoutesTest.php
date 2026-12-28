@@ -51,15 +51,16 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 
 	#[Before]
 	protected function set_up_installed_slug_routes_fixture(): void {
+		$tests = dirname( __DIR__ );
 		require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
 		require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
+		require_once $tests . '/Support/WordPressTestStubs.php';
+		require_once $tests . '/Support/WpThemeStub.php';
 		require_once __DIR__ . '/PackageMutationGuardWordPressFunctions.php';
 		require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
-		require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
-		require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		require_once $tests . '/Storage/StorageTestEnvironment.php';
+		require_once $tests . '/Support/RepositoryAdminWordPressFunctions.php';
+		require_once $tests . '/Activity/ActivityWordPressFunctions.php';
 		$this->directory = sys_get_temp_dir() . '/installed-slug-' . bin2hex( random_bytes( 8 ) );
 		foreach ( array( $this->directory, ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {
 			if ( ! is_dir( $path ) ) {
@@ -76,252 +77,48 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 
 	#[After]
 	protected function tear_down_installed_slug_routes_fixture(): void {
-		$this->clear_globals();
+		$this->clear_globals( false );
 		$this->remove_tree( $this->directory );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_manual_refusals_and_snapshot_drift_preserve_closed_codes(): void {
-		$refusals = array(
-			'stale form'                       => array( 'stale', DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED ),
-			'package disabled for deployments' => array( 'disabled', DeploymentOutcome::CODE_POLICY_BLOCKED ),
-			'release-managed package'          => array( 'release', DeploymentOutcome::CODE_DEPLOYMENT_RELEASE_SOURCE_BLOCKED ),
-			'file modifications disabled'      => array( 'file_mods', DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED ),
-			'unregistered provider'            => array( 'provider_unregistered', DeploymentOutcome::CODE_PROVIDER_UNREGISTERED ),
-		);
-		foreach ( $refusals as $label => list( $scenario, $code ) ) {
-			$this->reset_case();
-			$package = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
-			$this->inventory( 'plugin', $package );
-			$expected = array();
-			if ( 'disabled' === $scenario ) {
-				$package->set_deployment_policy( DeploymentPolicy::DISABLED );
-				$expected = array( 'expected_deployment_policy' => 'disabled' );
-			} elseif ( 'release' === $scenario ) {
-				$package->set_source( PackageSource::RELEASE_ASSET, 1 );
-				$expected = array( 'expected_source' => 'release_asset' );
-			} elseif ( 'file_mods' === $scenario ) {
-				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-			} elseif ( 'provider_unregistered' === $scenario ) {
-				$this->providers = new ProviderRegistry();
-			}
-			$command = $this->update_command( 'plugin', $package, $expected );
-			if ( 'stale' === $scenario ) {
-				$package->set_deployment_policy( DeploymentPolicy::MANUAL );
-			}
+	public function test_installed_slug_routes_cover_refusals_updates_links_and_archive_limit(): void {
+		$this->assert_manual_refusals_and_snapshot_drift();
+		$this->assert_update_routes_and_new_subdirectory_install();
+		$this->assert_connect_existing_and_conflicting_management();
 
-			$coordinator = $this->coordinator();
-			$failure     = self::assert_throws( DeploymentCheckFailure::class, static fn () => $coordinator->execute_manual( $command ), $label );
-			self::assertSame( $code, $failure->outcome_code, $label );
-			self::assertFalse( $coordinator->last_manual_attempt_admitted(), $label );
-			self::assertSame( array(), $this->database->rows, $label . ': nothing is admitted or recorded.' );
-		}
-
-		// Unregistered provider refuses a manual install before admission.
+		// Define the invalid-limit constant last so no earlier scenario in this process observes it.
 		$this->reset_case();
-		$this->providers = new ProviderRegistry();
-		$coordinator     = $this->coordinator();
-		$install_command = PackageOperation::from_input( 'install-plugin', $this->install_input() );
-		$install_failure = self::assert_throws(
-			DeploymentCheckFailure::class,
-			static fn () => $coordinator->execute_manual( $install_command ),
-			'An unregistered provider must refuse a manual install before admission.'
-		);
-		self::assertSame( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, $install_failure->outcome_code );
-		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
-		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
-
-		// Unlinked plugin/theme carries snapshot-changed while genuine storage errors propagate.
-		$this->reset_case();
-		$plugin = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
-		$theme  = $this->package( 'theme', 'mytheme', 'packages/MyTheme' );
-		$this->plugins->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound( 'Unlinked.' ) );
-		$this->themes->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound( 'Unlinked.' ) );
-		$coordinator = $this->coordinator();
-
-		foreach ( array(
-			'unlinked plugin' => $this->update_command( 'plugin', $plugin ),
-			'unlinked theme'  => $this->update_command( 'theme', $theme ),
-		) as $label => $command ) {
-			$failure = self::assert_throws( DeploymentCheckFailure::class, static fn () => $coordinator->execute_manual( $command ), $label );
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome_code, $label );
-		}
-
-		$this->plugins = $this->createMock( PluginRepository::class );
-		$storage_error = PackageStorageFailure::query_failed();
-		$this->plugins->method( 'booster_plugin_from_file' )->willThrowException( $storage_error );
-		$caught = self::assert_throws(
-			PackageStorageFailure::class,
-			fn () => $this->coordinator()->execute_manual( $this->update_command( 'plugin', $plugin ) ),
-			'Genuine storage failure must propagate.'
-		);
-		self::assertSame( $storage_error, $caught );
-		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
-
-		// Transactional snapshot drift refuses with snapshot-changed while insert failure stays DeploymentStorageFailure.
-		$this->reset_case();
-		$package    = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
-		$identifier = (string) $package->get_identifier();
-		$this->inventory( 'plugin', $package );
-		$this->seed_management_row( $package, 'release-v2', 2 );
-		$coordinator = $this->coordinator();
-
-		$drift_failure = self::assert_throws(
-			DeploymentCheckFailure::class,
-			fn () => $coordinator->execute_manual( $this->update_command( 'plugin', $package ) ),
-			'Transactional snapshot drift must refuse manual update.'
-		);
-		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $drift_failure->outcome_code );
-		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
-		self::assertSame( array(), $this->database->rows );
-		self::assertContains( 'ROLLBACK', $this->database->queries );
-
-		$this->database->management_rows[ $identifier ]['branch']          = 'main';
-		$this->database->management_rows[ $identifier ]['source_revision'] = 1;
-		$this->database->fail_insert                                       = true;
-		self::assert_throws(
-			DeploymentStorageFailure::class,
-			fn () => $coordinator->execute_manual( $this->update_command( 'plugin', $package ) ),
-			'Genuine storage failure must stay DeploymentStorageFailure.'
-		);
-		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
-		self::assertSame( array(), $this->database->rows );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_a_manual_install_and_update_refuse_an_invalid_archive_limit_constant_with_its_closed_code(): void {
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 512 );
-		$package = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
+		$package = $this->package( 'plugin' );
 		$this->inventory( 'plugin', $package );
 		$coordinator = $this->coordinator();
-
 		foreach ( array(
-			'install' => PackageOperation::from_input( 'install-plugin', $this->install_input() ),
+			'install' => $this->install_command( 'plugin' ),
 			'update'  => $this->update_command( 'plugin', $package ),
 		) as $route => $command ) {
-			$failure = self::assert_throws( DeploymentCheckFailure::class, static fn () => $coordinator->execute_manual( $command ), $route );
-			self::assertSame( DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID, $failure->outcome_code, $route );
-			self::assertFalse( $coordinator->last_manual_attempt_admitted(), $route );
-		}
-		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_installed_folder_survives_every_update_route_and_new_subdirectory_install(): void {
-		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			foreach ( array( 'packages/MyPackage', 'packages/renamed-source' ) as $subdirectory ) {
-				foreach ( array( 'manual', 'bulk', 'webhook' ) as $route ) {
-					foreach ( array( 'mypackage', 'MyPackage' ) as $slug ) {
-						$label = "$type $subdirectory $route $slug";
-						$this->reset_case();
-						$package    = $this->package( $type, $slug, $subdirectory );
-						$identifier = (string) $package->get_identifier();
-						$this->inventory( $type, $package );
-						$this->seed_management_row( $package );
-						$this->archive( $type, $subdirectory );
-						$details  = array();
-						$executor = $this->createMock( WordPressCorePackageExecutor::class );
-						$executor->expects( self::once() )->method( 'update_' . $type )->with(
-							self::isInstanceOf( PreparedPackageArtifact::class ),
-							$slug,
-							$subdirectory,
-							$identifier
-						)->willReturnCallback(
-							function ( PreparedPackageArtifact $artifact, string $actual_slug, ?string $source, string $installed ) use ( $type, &$package, $subdirectory, &$details, $label ): CorePackageExecutionResult {
-								self::assertSame( $subdirectory, $source, $label );
-								self::assertSame( $package->get_slug(), $actual_slug, $label );
-								self::assertSame( $package->get_identifier(), $installed, $label );
-								$probe = new WordPressCorePackageExecutor();
-								foreach ( array(
-									array( 'wrong-folder', $installed ),
-									array( $actual_slug, 'plugin' === $type ? 'foreign/package.php' : 'foreign' ),
-									array( strtoupper( $actual_slug ), $installed ),
-								) as list( $probe_slug, $probe_installed ) ) {
-									$probe_result = 'plugin' === $type
-										? $probe->update_plugin( $artifact, $probe_slug, $source, $probe_installed )
-										: $probe->update_theme( $artifact, $probe_slug, $source, $probe_installed );
-									$details[]    = $probe_result->get_detail();
-								}
-								$package = $this->package( $type, $actual_slug, $subdirectory, '2.0.0' );
-								return CorePackageExecutionResult::succeeded();
-							}
-						);
-						$coordinator = $this->coordinator( $executor );
-						if ( 'manual' === $route ) {
-							$result = $coordinator->execute_manual( $this->update_command( $type, $package ) );
-							self::assertSame( 'succeeded', $result['status'], $label );
-							self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $label );
-						} else {
-							if ( 'bulk' === $route ) {
-								self::assertSame( 1, $this->queue_bulk_update( $coordinator, $type, $package )->queued, $label );
-							} else {
-								$this->dispatch_webhook_update( $coordinator, $label );
-							}
-							$attempt = $this->attempts->claim_next();
-							self::assertNotNull( $attempt, $label );
-							self::assertSame( $slug, $attempt->get_request()->package_slug, $label );
-							self::assertSame( $subdirectory, $attempt->get_request()->subdirectory, $label );
-							$outcome = $coordinator->execute_claimed( $attempt );
-							self::assertSame( DeploymentState::SUCCEEDED, $outcome->get_state(), $label . ': ' . $outcome->get_code() );
-						}
-						self::assertSame( $slug, $package->get_slug(), $label );
-						self::assertSame( array( 'identifier_mismatch', 'identifier_mismatch', 'identifier_mismatch' ), $details, $label );
-						self::assertSame( '2.0.0', $package->get_version(), $label );
-						self::assertSame( $identifier, $package->get_identifier(), $label );
-						self::assertSame( 'succeeded', $this->database->rows[0]['state'], $label );
-						$request = DeploymentRequest::from_json( (string) $this->database->rows[0]['request_json'] );
-						self::assertSame( $slug, $request->package_slug, $label );
-						self::assertSame( $subdirectory, $request->subdirectory, $label );
-					}
-				}
-			}
-		}
-
-		// New subdirectory install keeps the lowercase destination slug for both plugins and themes.
-		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			$this->reset_case();
-			$command = PackageOperation::from_input( 'install-' . $type, $this->install_input() );
-			self::assertSame( 'mypackage', $command->package_slug, $type );
-			self::assertSame( 'packages/MyPackage', $command->subdirectory, $type );
-			$package = $this->package( $type, 'mypackage', 'packages/MyPackage' );
-			$this->inventory( $type, $package );
-			( 'plugin' === $type ? $this->plugins : $this->themes )->method( 'adopt' )->willReturn( PackageMutationResult::changed( PackageStorageOperation::INSERT ) );
-			$this->archive( $type, 'packages/MyPackage' );
-			$executor = $this->createMock( WordPressCorePackageExecutor::class );
-			$executor->expects( self::once() )->method( 'install_' . $type )->with( self::isInstanceOf( PreparedPackageArtifact::class ), 'mypackage', 'packages/MyPackage' )->willReturnCallback(
-				function () use ( $type, &$package ): CorePackageExecutionResult {
-					$package = $this->package( $type, 'mypackage', 'packages/MyPackage', '2.0.0' );
-					return CorePackageExecutionResult::succeeded();
-				}
-			);
-			$result = $this->coordinator( $executor )->execute_manual( $command );
-			self::assertSame( 'succeeded', $result['status'], $type );
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $type );
+			$this->assert_manual_refused( $coordinator, $command, DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID, $route );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_a_site_that_pauses_branch_sources_refuses_every_route_and_rechecks_at_execution(): void {
-		require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
-		$package = $this->package( 'plugin', 'mypackage', 'packages/MyPackage' );
+		// Isolate this file load so RAN\Settings\* functions never mask earlier scenarios or suffer namespace lookup caching.
+		require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
+		$package = $this->package( 'plugin' );
 		$this->inventory( 'plugin', $package );
 		$this->seed_management_row( $package );
-		$executor = $this->createMock( WordPressCorePackageExecutor::class );
-		$executor->expects( self::never() )->method( self::anything() );
-		$coordinator                                  = $this->coordinator( $executor );
+		$coordinator                                  = $this->coordinator();
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 
 		foreach ( array(
-			'install' => PackageOperation::from_input( 'install-plugin', $this->install_input() ),
+			'install' => $this->install_command( 'plugin' ),
 			'update'  => $this->update_command( 'plugin', $package ),
 		) as $route => $command ) {
-			$failure = self::assert_throws( DeploymentCheckFailure::class, static fn () => $coordinator->execute_manual( $command ), $route );
-			self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $failure->outcome_code, $route );
+			$this->assert_manual_refused( $coordinator, $command, DeploymentOutcome::CODE_SOURCE_PAUSED, $route );
 		}
 		$skipped = $this->queue_bulk_update( $coordinator, 'plugin', $package );
 		self::assertSame( array( 0, array( 'paused' => 1 ) ), array( $skipped->queued, $skipped->skipped_by_reason ) );
@@ -346,91 +143,237 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		self::assertSame( array( DeploymentState::FAILED, DeploymentOutcome::CODE_SOURCE_PAUSED ), array( $outcome->get_state(), $outcome->get_code() ) );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_connect_existing_uses_installed_identity_and_refuses_conflicting_management(): void {
-		$conflict = PackageMutationResult::conflict(
-			PackageStorageOperation::INSERT,
-			'ran_booster_storage_adoption_conflict',
-			'Existing package management data was found.'
+	private function assert_manual_refusals_and_snapshot_drift(): void {
+		foreach ( array(
+			'stale form'                       => array( 'stale', DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED ),
+			'package disabled for deployments' => array( 'disabled', DeploymentOutcome::CODE_POLICY_BLOCKED ),
+			'release-managed package'          => array( 'release', DeploymentOutcome::CODE_DEPLOYMENT_RELEASE_SOURCE_BLOCKED ),
+			'file modifications disabled'      => array( 'file_mods', DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED ),
+			'unregistered provider'            => array( 'provider_unregistered', DeploymentOutcome::CODE_PROVIDER_UNREGISTERED ),
+		) as $label => list( $scenario, $code ) ) {
+			$this->reset_case();
+			$package = $this->package( 'plugin' );
+			$this->inventory( 'plugin', $package );
+			$expected = array();
+			if ( 'disabled' === $scenario ) {
+				$package->set_deployment_policy( DeploymentPolicy::DISABLED );
+				$expected['expected_deployment_policy'] = 'disabled';
+			} elseif ( 'release' === $scenario ) {
+				$package->set_source( PackageSource::RELEASE_ASSET, 1 );
+				$expected['expected_source'] = 'release_asset';
+			} elseif ( 'file_mods' === $scenario ) {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+			} elseif ( 'provider_unregistered' === $scenario ) {
+				$this->providers = new ProviderRegistry();
+			}
+			$command = $this->update_command( 'plugin', $package, $expected );
+			if ( 'stale' === $scenario ) {
+				$package->set_deployment_policy( DeploymentPolicy::MANUAL );
+			}
+			$this->assert_manual_refused( $this->coordinator(), $command, $code, $label );
+		}
+
+		// Unregistered provider refuses a manual install before admission.
+		$this->reset_case();
+		$this->providers = new ProviderRegistry();
+		$this->assert_manual_refused( $this->coordinator(), $this->install_command( 'plugin' ), DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, 'unregistered provider install' );
+
+		// Unlinked plugin/theme carries snapshot-changed while genuine storage errors propagate.
+		$this->reset_case();
+		$plugin = $this->package( 'plugin' );
+		$theme  = $this->package( 'theme', 'mytheme', 'packages/MyTheme' );
+		$this->plugins->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound( 'Unlinked.' ) );
+		$this->themes->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound( 'Unlinked.' ) );
+		$coordinator = $this->coordinator();
+		foreach ( array(
+			'unlinked plugin' => $this->update_command( 'plugin', $plugin ),
+			'unlinked theme'  => $this->update_command( 'theme', $theme ),
+		) as $label => $command ) {
+			$this->assert_manual_refused( $coordinator, $command, DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $label );
+		}
+
+		$this->plugins = $this->createMock( PluginRepository::class );
+		$storage_error = PackageStorageFailure::query_failed();
+		$this->plugins->method( 'booster_plugin_from_file' )->willThrowException( $storage_error );
+		$caught = self::assert_throws( PackageStorageFailure::class, fn () => $this->coordinator()->execute_manual( $this->update_command( 'plugin', $plugin ) ), 'Genuine storage failure must propagate.' );
+		self::assertSame( $storage_error, $caught );
+		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
+
+		// Transactional snapshot drift refuses with snapshot-changed while insert failure stays DeploymentStorageFailure.
+		$this->reset_case();
+		$package    = $this->package( 'plugin' );
+		$identifier = (string) $package->get_identifier();
+		$this->inventory( 'plugin', $package );
+		$this->seed_management_row( $package, 'release-v2', 2 );
+		$coordinator = $this->coordinator();
+		$this->assert_manual_refused( $coordinator, $this->update_command( 'plugin', $package ), DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'transactional snapshot drift' );
+		self::assertContains( 'ROLLBACK', $this->database->queries );
+
+		$this->database->management_rows[ $identifier ]['branch']          = 'main';
+		$this->database->management_rows[ $identifier ]['source_revision'] = 1;
+		$this->database->fail_insert                                       = true;
+		self::assert_throws( DeploymentStorageFailure::class, fn () => $coordinator->execute_manual( $this->update_command( 'plugin', $package ) ), 'Genuine storage failure must stay DeploymentStorageFailure.' );
+		self::assertFalse( $coordinator->last_manual_attempt_admitted() );
+		self::assertSame( array(), $this->database->rows );
+	}
+
+	private function assert_update_routes_and_new_subdirectory_install(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			foreach ( array( 'packages/MyPackage', 'packages/renamed-source' ) as $subdirectory ) {
+				foreach ( array( 'manual', 'bulk', 'webhook' ) as $route ) {
+					foreach ( array( 'mypackage', 'MyPackage' ) as $slug ) {
+						$this->assert_update_route_preserves_installed_folder( $type, $subdirectory, $route, $slug );
+					}
+				}
+			}
+
+			// New subdirectory install keeps the lowercase destination slug for both plugins and themes.
+			$this->reset_case();
+			$command = $this->install_command( $type );
+			self::assertSame( 'mypackage', $command->package_slug, $type );
+			self::assertSame( 'packages/MyPackage', $command->subdirectory, $type );
+			$package = $this->package( $type );
+			$this->inventory( $type, $package );
+			$this->repository_for( $type )->method( 'adopt' )->willReturn( PackageMutationResult::changed( PackageStorageOperation::INSERT ) );
+			$this->archive( $type, 'packages/MyPackage' );
+			$executor = $this->createMock( WordPressCorePackageExecutor::class );
+			$executor->expects( self::once() )->method( 'install_' . $type )->with( self::isInstanceOf( PreparedPackageArtifact::class ), 'mypackage', 'packages/MyPackage' )->willReturnCallback(
+				function () use ( $type, &$package ): CorePackageExecutionResult {
+					$package = $this->package( $type, version: '2.0.0' );
+					return CorePackageExecutionResult::succeeded();
+				}
+			);
+			$result = $this->coordinator( $executor )->execute_manual( $command );
+			self::assertSame( 'succeeded', $result['status'], $type );
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $type );
+		}
+	}
+
+	private function assert_update_route_preserves_installed_folder( string $type, string $subdirectory, string $route, string $slug ): void {
+		$label = "$type $subdirectory $route $slug";
+		$this->reset_case();
+		$package    = $this->package( $type, $slug, $subdirectory );
+		$identifier = (string) $package->get_identifier();
+		$this->inventory( $type, $package );
+		$this->seed_management_row( $package );
+		$this->archive( $type, $subdirectory );
+		$details  = array();
+		$executor = $this->createMock( WordPressCorePackageExecutor::class );
+		$executor->expects( self::once() )->method( 'update_' . $type )->with( self::isInstanceOf( PreparedPackageArtifact::class ), $slug, $subdirectory, $identifier )->willReturnCallback(
+			function ( PreparedPackageArtifact $artifact, string $actual_slug, ?string $source, string $installed ) use ( $type, &$package, $subdirectory, &$details, $label ): CorePackageExecutionResult {
+				self::assertSame( $subdirectory, $source, $label );
+				self::assertSame( $package->get_slug(), $actual_slug, $label );
+				self::assertSame( $package->get_identifier(), $installed, $label );
+				$probe = new WordPressCorePackageExecutor();
+				foreach ( array(
+					array( 'wrong-folder', $installed ),
+					array( $actual_slug, 'plugin' === $type ? 'foreign/package.php' : 'foreign' ),
+					array( strtoupper( $actual_slug ), $installed ),
+				) as list( $probe_slug, $probe_installed ) ) {
+					$details[] = ( 'plugin' === $type
+						? $probe->update_plugin( $artifact, $probe_slug, $source, $probe_installed )
+						: $probe->update_theme( $artifact, $probe_slug, $source, $probe_installed ) )->get_detail();
+				}
+				$package = $this->package( $type, $actual_slug, $subdirectory, '2.0.0' );
+				return CorePackageExecutionResult::succeeded();
+			}
 		);
+		$coordinator = $this->coordinator( $executor );
+		if ( 'manual' === $route ) {
+			$result = $coordinator->execute_manual( $this->update_command( $type, $package ) );
+			self::assertSame( 'succeeded', $result['status'], $label );
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $label );
+		} else {
+			if ( 'bulk' === $route ) {
+				self::assertSame( 1, $this->queue_bulk_update( $coordinator, $type, $package )->queued, $label );
+			} else {
+				$this->dispatch_webhook_update( $coordinator, $label );
+			}
+			$attempt = $this->attempts->claim_next();
+			self::assertNotNull( $attempt, $label );
+			self::assertSame( $slug, $attempt->get_request()->package_slug, $label );
+			self::assertSame( $subdirectory, $attempt->get_request()->subdirectory, $label );
+			$outcome = $coordinator->execute_claimed( $attempt );
+			self::assertSame( DeploymentState::SUCCEEDED, $outcome->get_state(), $label . ': ' . $outcome->get_code() );
+		}
+		self::assertSame( $slug, $package->get_slug(), $label );
+		self::assertSame( array( 'identifier_mismatch', 'identifier_mismatch', 'identifier_mismatch' ), $details, $label );
+		self::assertSame( '2.0.0', $package->get_version(), $label );
+		self::assertSame( $identifier, $package->get_identifier(), $label );
+		self::assertSame( 'succeeded', $this->database->rows[0]['state'], $label );
+		$request = DeploymentRequest::from_json( (string) $this->database->rows[0]['request_json'] );
+		self::assertSame( $slug, $request->package_slug, $label );
+		self::assertSame( $subdirectory, $request->subdirectory, $label );
+	}
+
+	private function assert_connect_existing_and_conflicting_management(): void {
+		$conflict = PackageMutationResult::conflict( PackageStorageOperation::INSERT, 'ran_booster_storage_adoption_conflict', 'Existing package management data was found.' );
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			foreach ( array( false, true ) as $exact ) {
 				foreach ( array( false, true ) as $managed ) {
 					$label = $type . ( $exact ? ' identifier' : ' slug' ) . ( $managed ? ' repeat' : ' fresh' );
 					$this->reset_case();
-					$package = $this->package( $type, 'mypackage', 'packages/MyPackage' );
+					$package = $this->package( $type );
 					$this->inventory( $type, $package );
-					$repository = 'plugin' === $type ? $this->plugins : $this->themes;
-					$repository->expects( self::once() )->method( $exact ? ( 'plugin' === $type ? 'installed_plugin_from_file' : 'installed_theme_from_stylesheet' ) : 'from_slug' )
+					$repository = $this->repository_for( $type );
+					$repository->expects( self::once() )->method( $exact ? $this->installed_lookup_method( $type ) : 'from_slug' )
 						->with( $exact ? $package->get_identifier() : 'mypackage' )->willReturn( $package );
 					$repository->expects( self::once() )->method( 'adopt' )->with( $package )->willReturn(
 						$managed ? $conflict : PackageMutationResult::changed( PackageStorageOperation::INSERT )
 					);
-					$input                 = $this->install_input();
-					$input['subdirectory'] = $exact ? 'packages/MyPackage' : 'packages/mypackage';
-					$result                = $this->link_service()->execute(
-						PackageOperation::from_input( 'install-' . $type, $input, true, $exact ? (string) $package->get_identifier() : null )
-					);
+					$subdirectory = $exact ? 'packages/MyPackage' : 'packages/mypackage';
+					$result       = $this->link_service()->execute( $this->install_command( $type, true, $exact ? (string) $package->get_identifier() : null, array( 'subdirectory' => $subdirectory ) ) );
 					self::assertSame( $managed ? 'already-managed' : 'linked', $result['status'], $label );
 					self::assertArrayHasKey( 'package', $result, $label );
 					self::assertSame( $package, $result['package'] ?? null, $label );
 					self::assertSame( 'mypackage', $package->get_slug(), $label );
-					self::assertSame( $input['subdirectory'], $package->get_subdirectory(), $label );
+					self::assertSame( $subdirectory, $package->get_subdirectory(), $label );
 				}
 			}
-		}
 
-		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			foreach ( array( 'identifier', 'provider', 'repository-id', 'repository', 'subdirectory' ) as $mismatch ) {
 				$label = "$type $mismatch";
 				$this->reset_case();
-				$requested = $this->package( $type, 'mypackage', 'packages/MyPackage' );
-				$existing  = $this->package(
-					$type,
-					'mypackage',
-					'packages/MyPackage',
-					identifier: 'identifier' === $mismatch ? ( 'plugin' === $type ? 'mypackage/foreign.php' : 'foreign-theme' ) : null
-				);
+				$requested = $this->package( $type );
+				$existing  = $this->package( $type, identifier: 'identifier' === $mismatch ? ( 'plugin' === $type ? 'mypackage/foreign.php' : 'foreign-theme' ) : null );
 				if ( 'subdirectory' === $mismatch ) {
 					$existing->set_subdirectory( 'packages/foreign-source' );
 				} elseif ( 'identifier' !== $mismatch ) {
-					$existing->set_repository(
-						new ManagedRepository(
-							'provider' === $mismatch ? 'fixture' : 'gh',
-							'repository' === $mismatch ? 'owner/other' : 'owner/example',
-							'repository-id' === $mismatch ? 'R_other' : 'R_example',
-							'main'
-						)
-					);
+					$existing->set_repository( new ManagedRepository( 'provider' === $mismatch ? 'fixture' : 'gh', 'repository' === $mismatch ? 'owner/other' : 'owner/example', 'repository-id' === $mismatch ? 'R_other' : 'R_example', 'main' ) );
 				}
 				$this->inventory( $type, $requested, $existing );
-				$repository = 'plugin' === $type ? $this->plugins : $this->themes;
-				$repository->method( 'plugin' === $type ? 'installed_plugin_from_file' : 'installed_theme_from_stylesheet' )->willReturn( $requested );
+				$repository = $this->repository_for( $type );
+				$repository->method( $this->installed_lookup_method( $type ) )->willReturn( $requested );
 				$repository->method( 'adopt' )->willReturn( $conflict );
 				$service = $this->link_service();
-				self::assert_throws(
-					PackageStorageFailure::class,
-					fn () => $service->execute( PackageOperation::from_input( 'install-' . $type, $this->install_input(), true, (string) $requested->get_identifier() ) ),
-					$label
-				);
+				self::assert_throws( PackageStorageFailure::class, fn () => $service->execute( $this->install_command( $type, true, (string) $requested->get_identifier() ) ), $label );
 			}
 		}
 	}
 
-	private function clear_globals(): void {
-		unset(
-			$GLOBALS['ran_booster_wp_theme_stub_data'],
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
-			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
-			$GLOBALS['ran_booster_admitted_download_fixture'],
-			$GLOBALS['ran_booster_admitted_http_calls'],
-			$GLOBALS['ran_booster_admitted_http_guards'],
-			$GLOBALS['ran_booster_admitted_sleeps'],
-			$GLOBALS['ran_booster_test_environment_type'],
-			$GLOBALS['ran_booster_test_home_url'],
-			$GLOBALS['ran_booster_general_preference_cached_option']
-		);
+	private function assert_manual_refused( DeploymentCoordinator $coordinator, PackageOperation $command, string $code, string $label ): void {
+		$failure = self::assert_throws( DeploymentCheckFailure::class, static fn () => $coordinator->execute_manual( $command ), $label );
+		self::assertSame( $code, $failure->outcome_code, $label );
+		self::assertFalse( $coordinator->last_manual_attempt_admitted(), $label );
+		self::assertSame( array(), $this->database->rows, $label . ': nothing is admitted or recorded.' );
+	}
+
+	/** @return (PluginRepository|ThemeRepository)&\PHPUnit\Framework\MockObject\MockObject */
+	private function repository_for( string $type ): PluginRepository|ThemeRepository {
+		return 'plugin' === $type ? $this->plugins : $this->themes;
+	}
+
+	private function installed_lookup_method( string $type ): string {
+		return 'plugin' === $type ? 'installed_plugin_from_file' : 'installed_theme_from_stylesheet';
+	}
+
+	private function clear_globals( bool $keep_fixture = true ): void {
+		$preserved = $keep_fixture ? array( 'ran_booster_admitted_temp_root', 'ran_booster_worker_doing_cron' ) : array();
+		foreach ( array_keys( $GLOBALS ) as $name ) {
+			if ( str_starts_with( (string) $name, 'ran_booster_' ) && ! in_array( $name, $preserved, true ) ) {
+				unset( $GLOBALS[ $name ] );
+			}
+		}
 	}
 
 	private function reset_case(): void {
@@ -448,11 +391,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		$provider->method( 'normalize_webhook' )->willReturn( WebhookEnvelope::events( new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'installed-slug-delivery' ) ) );
 		$this->providers    = new ProviderRegistry( array( $provider ) );
 		$this->provider     = $provider;
-		$this->attempts     = new DeploymentAttemptRepository(
-			$this->database,
-			'wp_ran_booster_deployment_attempts',
-			database_lifecycle: $this->createStub( Database::class )
-		);
+		$this->attempts     = new DeploymentAttemptRepository( $this->database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ) );
 		$this->plugins      = $this->createMock( PluginRepository::class );
 		$this->themes       = $this->createMock( ThemeRepository::class );
 		$this->source_guard = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
@@ -463,18 +402,11 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		$coordinator = $this->createMock( DeploymentCoordinator::class );
 		$coordinator->expects( self::never() )->method( 'execute_manual' );
 		$lock = new WordPressUpdaterLock();
-		return new PackageOperationService(
-			$this->plugins,
-			$this->themes,
-			$coordinator,
-			new PackageRemovalService( $this->plugins, $this->themes, $this->createStub( PackageRemovalGateway::class ), $this->attempts, $lock ),
-			$lock,
-			$this->source_guard
-		);
+		return new PackageOperationService( $this->plugins, $this->themes, $coordinator, new PackageRemovalService( $this->plugins, $this->themes, $this->createStub( PackageRemovalGateway::class ), $this->attempts, $lock ), $lock, $this->source_guard );
 	}
 
 	private function inventory( string $type, Plugin|Theme &$package, Plugin|Theme|null $existing = null ): void {
-		$repository = 'plugin' === $type ? $this->plugins : $this->themes;
+		$repository = $this->repository_for( $type );
 		$current    = static function () use ( &$package ): Plugin|Theme {
 			return $package;
 		};
@@ -484,18 +416,12 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		$repository->method( 'plugin' === $type ? 'booster_plugin_from_file' : 'booster_theme_from_stylesheet' )
 			->willReturnCallback( static fn (): Plugin|Theme => $existing ?? $package );
 		// An update re-reads only its exact installed target, so the folder must still hold it.
-		$repository->method( 'plugin' === $type ? 'installed_plugin_from_file' : 'installed_theme_from_stylesheet' )
+		$repository->method( $this->installed_lookup_method( $type ) )
 			->with( (string) $package->get_identifier() )
 			->willReturnCallback( $current );
 	}
 
-	private function package(
-		string $type,
-		string $slug,
-		string $subdirectory,
-		string $version = '1.0.0',
-		?string $identifier = null
-	): Plugin|Theme {
+	private function package( string $type, string $slug = 'mypackage', string $subdirectory = 'packages/MyPackage', string $version = '1.0.0', ?string $identifier = null ): Plugin|Theme {
 		if ( 'plugin' === $type ) {
 			$package = Plugin::from_wp_array( $identifier ?? $slug . '/package.php', array( 'Version' => $version ) );
 		} else {
@@ -534,8 +460,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 
 	private function queue_bulk_update( DeploymentCoordinator $coordinator, string $type, Plugin|Theme $package ): BulkPackageResult {
 		$identifier = (string) $package->get_identifier();
-		$service    = new BulkPackageActionService( $this->plugins, $this->themes, $this->providers, new SecretsFile(), $coordinator, new WordPressUpdaterLock() );
-		return $service->execute(
+		return ( new BulkPackageActionService( $this->plugins, $this->themes, $this->providers, new SecretsFile(), $coordinator, new WordPressUpdaterLock() ) )->execute(
 			BulkPackageAction::from_input(
 				$type,
 				array(
@@ -551,36 +476,47 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 	private function update_command( string $type, Package $package, array $expected = array() ): PackageOperation {
 		return PackageOperation::from_input(
 			'update-' . $type,
-			$expected + array(
-				'plugin' === $type ? 'file' : 'stylesheet' => $package->get_identifier(),
-				'repository'                               => 'owner/example',
-				'expected_provider'                        => 'gh',
-				'expected_provider_repository_id'          => 'R_example',
-				'expected_repository'                      => 'owner/example',
-				'expected_branch'                          => 'main',
-				'expected_credential_id'                   => '',
-				'expected_subdirectory'                    => $package->get_subdirectory(),
-				'expected_private'                         => false,
-				'expected_package_slug'                    => $package->get_slug(),
-				'expected_deployment_policy'               => 'automatic',
-				'expected_source'                          => 'branch',
-				'expected_source_revision'                 => '1',
-				'expected_adoption_token'                  => AdoptionIdentity::of( $package ),
+			array_replace(
+				array(
+					'plugin' === $type ? 'file' : 'stylesheet' => $package->get_identifier(),
+					'repository'                      => 'owner/example',
+					'expected_provider'               => 'gh',
+					'expected_provider_repository_id' => 'R_example',
+					'expected_repository'             => 'owner/example',
+					'expected_branch'                 => 'main',
+					'expected_credential_id'          => '',
+					'expected_subdirectory'           => $package->get_subdirectory(),
+					'expected_private'                => false,
+					'expected_package_slug'           => $package->get_slug(),
+					'expected_deployment_policy'      => 'automatic',
+					'expected_source'                 => 'branch',
+					'expected_source_revision'        => '1',
+					'expected_adoption_token'         => AdoptionIdentity::of( $package ),
+				),
+				$expected
 			)
 		);
 	}
 
-	/** @return array<string, string> */
-	private function install_input(): array {
-		return array(
-			'repository'                          => 'owner/example',
-			'provider'                            => 'gh',
-			'provider_repository_id'              => 'R_example',
-			'provider_repository_identity_source' => 'resolved',
-			'branch'                              => 'main',
-			'package_slug'                        => 'mypackage',
-			'subdirectory'                        => 'packages/MyPackage',
-			'deployment_policy'                   => 'automatic',
+	/** @param array<string, string> $overrides */
+	private function install_command( string $type, bool $connect_existing = false, ?string $identifier = null, array $overrides = array() ): PackageOperation {
+		return PackageOperation::from_input(
+			'install-' . $type,
+			array_replace(
+				array(
+					'repository'                          => 'owner/example',
+					'provider'                            => 'gh',
+					'provider_repository_id'              => 'R_example',
+					'provider_repository_identity_source' => 'resolved',
+					'branch'                              => 'main',
+					'package_slug'                        => 'mypackage',
+					'subdirectory'                        => 'packages/MyPackage',
+					'deployment_policy'                   => 'automatic',
+				),
+				$overrides
+			),
+			$connect_existing,
+			$identifier
 		);
 	}
 
@@ -624,7 +560,11 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 	}
 
 	private function coordinator( ?WordPressCorePackageExecutor $executor = null ): DeploymentCoordinator {
-		return new DeploymentCoordinator( $this->attempts, $this->plugins, $this->themes, $this->providers, new WordPressWorkerWakeup( $this->attempts ), $this->directory . '/.maintenance', new WordPressUpdaterLock(), source_guard: $this->source_guard, branch_executor: $executor ?? $this->createMock( WordPressCorePackageExecutor::class ) );
+		if ( null === $executor ) {
+			$executor = $this->createMock( WordPressCorePackageExecutor::class );
+			$executor->expects( self::never() )->method( self::anything() );
+		}
+		return new DeploymentCoordinator( $this->attempts, $this->plugins, $this->themes, $this->providers, new WordPressWorkerWakeup( $this->attempts ), $this->directory . '/.maintenance', new WordPressUpdaterLock(), source_guard: $this->source_guard, branch_executor: $executor );
 	}
 
 	private function remove_tree( string $path ): void {

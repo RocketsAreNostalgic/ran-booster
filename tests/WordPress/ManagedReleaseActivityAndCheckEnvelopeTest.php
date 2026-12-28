@@ -283,16 +283,18 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		}
 
 		// Non-rate-limit ProviderFailure reasons are preserved across managed list, inspect, and browser operations.
+		$browser_checks = array(
+			'list_candidates' => static fn (): array => $operations->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ),
+			'inspect'         => static fn (): array => $operations->inspect( 'plugin', self::NATIVE_PLUGIN, 1, '103', 'v2.0.0', 'stable', $scope ),
+		);
 		foreach ( array( 'credential_expired', 'permission_denied', 'http_5xx' ) as $reason ) {
 			$rejection->throwable = new ProviderRequestFailed( new ProviderFailure( $reason ) );
 
-			foreach ( array(
-				$operations->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ),
-				$operations->inspect( 'plugin', self::NATIVE_PLUGIN, 1, '103', 'v2.0.0', 'stable', $scope ),
-			) as $result ) {
-				self::assertSame( 'unable_to_check', $result['code'], $reason );
-				self::assertSame( array( 'provider_failure' => $reason ), $result['data'], $reason );
-				self::assertSame( $reason, $facade->lookup_provider_failure(), $reason );
+			foreach ( $browser_checks as $operation => $run ) {
+				$result = $run();
+				self::assertSame( 'unable_to_check', $result['code'], $reason . ':' . $operation );
+				self::assertSame( array( 'provider_failure' => $reason ), $result['data'], $reason . ':' . $operation );
+				self::assertSame( $reason, $facade->lookup_provider_failure(), $reason . ':' . $operation );
 			}
 		}
 
@@ -342,13 +344,11 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				$context              = (string) $status_code;
 				$rejection->throwable = new \RuntimeException( 'Upstream failed', $status_code );
 
-				foreach ( array(
-					$operations->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ),
-					$operations->inspect( 'plugin', self::NATIVE_PLUGIN, 1, '103', 'v2.0.0', 'stable', $scope ),
-				) as $result ) {
-					self::assertSame( 'unable_to_check', $result['code'], $context );
-					self::assertSame( array( 'provider_failure' => $expected_reason ), $result['data'], $context );
-					$assert_no_cooldown_failure( $facade, $expected_reason, $context );
+				foreach ( $browser_checks as $operation => $run ) {
+					$result = $run();
+					self::assertSame( 'unable_to_check', $result['code'], $context . ':' . $operation );
+					self::assertSame( array( 'provider_failure' => $expected_reason ), $result['data'], $context . ':' . $operation );
+					$assert_no_cooldown_failure( $facade, $expected_reason, $context . ':' . $operation );
 				}
 
 				$legacy_preflight = $branch_facade->preflight( 'plugin', self::NATIVE_PLUGIN, 2, 'stable' );
@@ -372,13 +372,11 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 			// Unrecognized plain RuntimeException (code 0) is never misclassified as a provider failure.
 			$rejection->throwable = new \RuntimeException( 'Unexpected internal error', 0 );
-			foreach ( array(
-				$operations->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ),
-				$operations->inspect( 'plugin', self::NATIVE_PLUGIN, 1, '103', 'v2.0.0', 'stable', $scope ),
-			) as $unrecognized ) {
-				self::assertSame( 'unable_to_check', $unrecognized['code'] );
-				self::assertSame( array(), $unrecognized['data'] );
-				self::assertNull( $facade->lookup_provider_failure() );
+			foreach ( $browser_checks as $operation => $run ) {
+				$unrecognized = $run();
+				self::assertSame( 'unable_to_check', $unrecognized['code'], $operation );
+				self::assertSame( array(), $unrecognized['data'], $operation );
+				self::assertNull( $facade->lookup_provider_failure(), $operation );
 			}
 
 			$preflight_unrecognized = $branch_facade->preflight( 'plugin', self::NATIVE_PLUGIN, 2, 'stable' );
@@ -1177,17 +1175,13 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		);
 	}
 
-	/**
-	 * @param array<string, mixed> $completed
-	 * @param array<string, mixed> $started
-	 */
+	/** @param array<string, mixed> $completed */
 	private function record_check(
 		ManagedReleaseTargetRegistrar $registrar,
 		string $check_id,
-		array $completed = array(),
-		array $started = array()
+		array $completed = array()
 	): void {
-		$registrar->activity_check_started( $this->check_started_event( $check_id, $started ) );
+		$registrar->activity_check_started( $this->check_started_event( $check_id ) );
 		$registrar->activity_check_completed( $this->check_completed_event( $check_id, $completed ) );
 	}
 

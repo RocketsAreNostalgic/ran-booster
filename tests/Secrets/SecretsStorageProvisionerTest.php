@@ -106,6 +106,9 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_runtime_directory_and_plugin_constants_and_deploy_owned_config_boundaries(): void {
+		// Load shared-host filesystem shims before any RAN\Secrets code resolves lstat()/is_writable().
+		require __DIR__ . '/fixtures/shared-host-functions.php';
+
 		// 1. Symlinked WP_PLUGIN_DIR resolves its canonical boundary without breaking healthy automatic storage.
 		$real_plugins = $this->root . '/real-plugins';
 		$plugins_link = $this->root . '/plugins-link';
@@ -139,7 +142,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( $operator_dir . '/ran-booster-store.json', ( new SecretsFile() )->path() );
 
 		// 3. Safe deploy-owned operator wp-config.php works without DOCUMENT_ROOT.
-		require __DIR__ . '/fixtures/shared-host-functions.php';
 		$deployed = $this->root . '/deployed-private';
 		$this->make_dir( $deployed );
 		$this->write_manual_config( $deployed );
@@ -752,6 +754,10 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$provisioner = $this->provisioner( $private . '/ran-booster-store.json' );
 		self::assert_result( $provisioner->status(), SecretsStorageProvisioningResult::PATH_CONFIGURED, path_source: SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN );
 
+		$provisioner->local_platform = false;
+		self::assert_result( $provisioner->status(), SecretsStorageProvisioningResult::PATH_CONFIGURED, path_source: SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN );
+		$provisioner->local_platform = true;
+
 		$provisioner->document_root_missing = true;
 		$cron_status                        = $provisioner->status();
 		self::assert_result( $cron_status, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, 'configured_path_unsafe', SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN );
@@ -938,13 +944,14 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( $this->candidate, $failed->candidate_path() );
 		self::assertSame( array( $old, $old ), $writer_provisioner->authenticated_candidates );
 
-		// 3. Confirmed adoption retargets wp-config.php and removes the superseded leaf, lock, and crash temp file.
-		[ $adopted_provisioner, $adopted_tok ] = $prepare( $this->candidate );
-		self::assertTrue( $adopted_provisioner->adopt_recovery( $adopted_tok )->requires_next_request_verification() );
+		// 3. Retrying on the same instance after refusal retargets wp-config.php and removes the superseded leaf, lock, and crash temp file.
+		$refused_provisioner->retarget_refused         = false;
+		$refused_provisioner->authenticated_candidates = array();
+		self::assertTrue( $refused_provisioner->adopt_recovery( $refused_tok )->requires_next_request_verification() );
 		$after_config = $this->read_file_bytes( $this->config_path );
 		self::assertStringContainsString( dirname( $old ), $after_config );
 		self::assertStringNotContainsString( dirname( $this->candidate ), $after_config );
-		self::assertSame( array( $old, $old ), $adopted_provisioner->authenticated_candidates );
+		self::assertSame( array( $old ), $refused_provisioner->authenticated_candidates );
 		self::assertDirectoryDoesNotExist( dirname( $this->candidate ) );
 		self::assertFileExists( $old );
 		self::assertFileExists( $old . '.lock' );
@@ -967,29 +974,46 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	}
 
 	#[DataProvider( 'sibling_recovery_discovery_cases' )]
-	public function test_sibling_recovery_discovers_candidates_across_locks_128_bit_leaves_and_deny_stubs(
+	public function test_sibling_recovery_discovers_and_adopts_candidates_across_absent_locks_128_bit_leaves_and_deny_stubs(
 		string $current_leaf,
 		string $sibling_leaf,
-		bool $seed_lock,
+		string $current_leaf_state,
 		bool $seed_deny_stubs
 	): void {
 		$base_dir = dirname( dirname( $this->candidate ) );
 		$current  = $base_dir . '/' . $current_leaf . '/ran-booster-store.json';
 		$sibling  = $this->recovery_store( $sibling_leaf );
-		$seed_lock ? $this->seed_lock_only_leaf( $current ) : $this->make_dir( dirname( $current ) );
+		if ( 'lock_only' === $current_leaf_state ) {
+			$this->seed_lock_only_leaf( $current );
+		} elseif ( 'empty_dir' === $current_leaf_state ) {
+			$this->make_dir( dirname( $current ) );
+		} else {
+			self::assertDirectoryDoesNotExist( dirname( $current ) );
+		}
 		if ( $seed_deny_stubs ) {
 			$this->write_file( $base_dir . '/.htaccess', "Require all denied\n" );
 			$this->write_file( $base_dir . '/index.php', "<?php\n// Silence is golden.\n" );
 		}
 		$this->write_owned_config( $current );
 
-		self::assertSame( $sibling, $this->assert_recovery_offer( $this->provisioner( $current, 'storage_file_missing' ), 'available' )['candidate_path'] );
+		$provisioner = $this->provisioner( $current, 'storage_file_missing' );
+		$recovery    = $this->assert_recovery_offer( $provisioner, 'available' );
+		self::assertSame( $sibling, $recovery['candidate_path'] );
+		self::assertMatchesRegularExpression( '/\A[a-f0-9]{64}\z/D', (string) $recovery['token'] );
+
+		self::assertTrue( $provisioner->adopt_recovery( (string) $recovery['token'] )->requires_next_request_verification() );
+		$after_config = $this->read_file_bytes( $this->config_path );
+		self::assertStringContainsString( dirname( $sibling ), $after_config );
+		self::assertStringNotContainsString( dirname( $current ), $after_config );
+		self::assertDirectoryDoesNotExist( dirname( $current ) );
+		self::assertFileExists( $sibling );
 	}
 
-	/** @return iterable<string, array{string, string, bool, bool}> */
+	/** @return iterable<string, array{string, string, string, bool}> */
 	public static function sibling_recovery_discovery_cases(): iterable {
-		yield 'existing managed lock does not hide sibling' => array( '0123456789abcdef', 'abcdef0123456789', true, false );
-		yield '128-bit leaf ignores deny stubs' => array( str_repeat( '1', 32 ), str_repeat( '2', 32 ), false, true );
+		yield 'absent current leaf' => array( '0123456789abcdef', 'abcdef0123456789', 'absent', false );
+		yield 'existing managed lock does not hide sibling' => array( '0123456789abcdef', 'abcdef0123456789', 'lock_only', false );
+		yield '128-bit leaf ignores deny stubs' => array( str_repeat( '1', 32 ), str_repeat( '2', 32 ), 'empty_dir', true );
 	}
 
 	public function test_lock_only_storage_is_treated_as_empty_path_configured_and_orphan_lock_reason_is_removed(): void {

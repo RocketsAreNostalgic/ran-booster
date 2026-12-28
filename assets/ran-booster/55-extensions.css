@@ -58,23 +58,23 @@
 		180deg,
 		color-mix(
 			in srgb,
-			var(--ran-ext-accent, var(--ran-booster-shell-gradient-start)) 3%,
+			var(--ran-ext-accent, var(--ran-booster-brand-surface)) 3%,
 			var(--ran-booster-color-neutral-0)
 		),
 		color-mix(
 			in srgb,
-			var(--ran-ext-accent, var(--ran-booster-shell-gradient-start)) 9%,
+			var(--ran-ext-accent, var(--ran-booster-brand-surface)) 9%,
 			var(--ran-booster-color-neutral-0)
 		)
 	);
 }
 
 .ran-booster-extension-tile__rings {
-	stroke: var(--ran-ext-accent, var(--ran-booster-shell-gradient-start));
+	stroke: var(--ran-ext-accent, var(--ran-booster-brand-surface));
 }
 
 .ran-booster-extension-tile__mark {
-	fill: var(--ran-ext-accent, var(--ran-booster-shell-gradient-start));
+	fill: var(--ran-ext-accent, var(--ran-booster-brand-surface));
 }
 
 .ran-booster-admin .ran-booster-extensions__grid > .plugin-card {
@@ -300,8 +300,8 @@
 }
 
 /*
- * Banner artwork fills a 772:250 frame. Without artwork, the Booster shell
- * gradient carries the extension icon so the header still looks finished.
+ * Banner artwork fills a 772:250 frame. Without artwork, the flat Booster
+ * brand surface carries the extension icon so the header still looks finished.
  */
 
 .ran-booster-extension-banner {
@@ -326,17 +326,7 @@
 }
 
 .ran-booster-extension-banner--fallback {
-	background:
-		radial-gradient(
-			circle at 82% 45%,
-			color-mix(in srgb, var(--ran-booster-accent) 30%, transparent),
-			transparent 55%
-		),
-		linear-gradient(
-			135deg,
-			var(--ran-booster-shell-gradient-start) 0%,
-			var(--ran-booster-shell-gradient-end) 100%
-		);
+	background: var(--ran-booster-brand-surface);
 }
 
 .ran-booster-extension-banner__icon {

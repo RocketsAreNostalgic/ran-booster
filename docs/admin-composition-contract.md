@@ -573,9 +573,11 @@ product styling belongs in `assets/ran-booster/00-foundations.css` after the
 shell stylesheet. The development dependency is not a plugin runtime package.
 
 The inverse identity renders Booster with Rockets Are Nostalgic below it and
-the decorative cream nozzle asset. The consumer supplies the 135-degree
-`#10364E` to `#1E4D6B` gradient and removes bottom padding from the identity row when section navigation
-follows it. A header without section navigation keeps the Shell spacing.
+the decorative cream nozzle asset. The consumer supplies the flat
+`--ran-booster-brand-surface` (`#10364e`) background (scoped inside
+`@media (forced-colors: none)`) and removes bottom padding from the identity
+row when section navigation follows it. A header without section navigation
+keeps the Shell spacing.
 Current destinations keep their indicator;
 hover and keyboard focus receive an underline, with the keyboard outline
 retained. Forced colours use system colours. No branding script or React
@@ -1330,10 +1332,10 @@ literals and no new persistent state (#770, #1464):
   (`.ran-booster-onboarding__welcome`) sits at the top of onboarding above the
   local-development notice and Get started checklist, holding the page heading,
   introductory copy and the existing `Skip onboarding` toggle
-  (`.ran-booster-onboarding__welcome-skip`). It reuses the Admin Shell's
-  135-degree gradient tokens (`--ran-booster-shell-gradient-start` to
-  `--ran-booster-shell-gradient-end`), existing cream/body foreground tokens
-  (`--ran-booster-welcome-cream`, `--ran-booster-welcome-body`) and the
+  (`.ran-booster-onboarding__welcome-skip`). It reuses the flat brand surface
+  and foreground tokens (`--ran-booster-brand-surface`,
+  `--ran-booster-brand-ink`, `--ran-booster-brand-body`, and
+  `--ran-booster-brand-hover`) and the
   decorative `aria-hidden="true"` cream nozzle SVG asset
   (`assets/booster-nozzle-10364e-cream-transparent.svg`), with a `forced-colors`
   fallback that switches to `Canvas` / `CanvasText` and hides the decorative
@@ -1439,7 +1441,7 @@ CSS built from existing Booster primitives and tokens, adding zero new
 | Overview Recent Activity mini-cards | `#966` | Bordered inset surface (`--ran-booster-radius-inset`), 4px semantic left stripe, `<time>`, `StatusBadge` | `views/overview-dashboard.php`, `assets/ran-booster-onboarding.css` |
 | Overview Managed packages large total & proportion bar | `#966`, `#1464` | Tabular `28px` numeral (`.ran-booster-overview-package-count`), decorative `aria-hidden="true"` `.ran-booster-overview-proportion-bar` + accessible text legend (`@wordpress/ui` `Meter` rejected) | `views/overview-dashboard.php`, `assets/ran-booster-onboarding.css` |
 | Overview & Onboarding underlined card headers & stacked group | `#966` | Static Card frame, shared `.ran-booster-settings-section__header` / `__body`, container-queried `.ran-booster-overview-stack` | `views/onboarding.php`, `views/overview-dashboard.php`, `assets/ran-booster-onboarding.css`, `assets/ran-booster/65-package-settings.css` |
-| Onboarding branded welcome band | `#770` | Admin Shell 135° gradient tokens, cream nozzle SVG asset, `forced-colors` fallback | `views/onboarding.php`, `assets/ran-booster-onboarding.css`, `assets/booster-nozzle-10364e-cream-transparent.svg` |
+| Onboarding branded welcome band | `#770` | Flat brand surface/foreground tokens (`--ran-booster-brand-*`), cream nozzle SVG asset, `forced-colors` fallback | `views/onboarding.php`, `assets/ran-booster-onboarding.css`, `assets/booster-nozzle-10364e-cream-transparent.svg` |
 | Onboarding three-segment progress bar & checklist | `#770`, `#1464` | Static Card, decorative `aria-hidden="true"` `.ran-booster-onboarding__progress-bar` (optional storage segment tinted with dashed border), text progress summary, `NoticeIcon`, `StatusBadge`, `ButtonClasses` (`@wordpress/ui` `Meter` rejected) | `views/onboarding.php`, `assets/ran-booster-onboarding.css` |
 | Repository and branch lookup list *(branch-field reuse built in `#1505` / PR `#1680`)* | `#894`, `#1464`, `#1505` (PR `#1680`) | Tinted panel (`.ran-booster-repository-picker`), single-line count/filter toolbar on the repository picker (the branch picker places its status line below the filter toolbar), `ButtonClasses::for( 'neutral', 'minimal' )`, boxed result buttons, native fallback (`formnovalidate` on package repository and branch pickers; ordinary native submit on Switch to branch) | `views/packages/fields/repository.php`, `views/packages/fields/branch.php`, `RAN/Admin/RepositoryPickerController.php`, `RAN/Admin/PackageAdminController.php`, `RAN/RepositoryProvider/RepositoryBranchLister.php`, `RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php`, `assets/ran-booster/20-repository-picker.css`, `assets/ran-booster-repository-picker.js`, `assets/ran-booster-release-management.js` |
 | Install source choice cards | `#894`, `#1626` | Native `aria-pressed` `<button>` cards (`.ran-booster-source-choice`), decorative radio circle, `StatusBadge::for_intent( 'Selected', 'informational' )`, existing surface/control tokens | `views/packages/source-choices.php`, `views/packages/source-settings.php`, `views/packages/create.php`, `assets/ran-booster/65-package-settings.css`, `assets/ran-booster-release-management.css` |
@@ -2412,8 +2414,9 @@ or a third of the viewport, and crops with `object-fit: cover`, so keep text
 and logos inside the central area and clear of the lower-left title bar and
 the upper-right close button. Phones show at least a 120px-tall slice.
 
-Without artwork the banner draws the Booster shell gradient from design tokens
-with the extension icon, which hides on phones. No artwork ships in the
+Without artwork the banner draws the flat Booster brand surface
+(`--ran-booster-brand-surface`) with the extension icon, which hides on phones.
+No artwork ships in the
 repository until marketing supplies it.
 
 After provider registration, Core may register an installed, active or inactive

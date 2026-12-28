@@ -4,6 +4,19 @@ import test from 'node:test';
 
 const readCss = (relativePath) =>
 	fs.readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+const boosterStylesheets = () => {
+	const assetsDir = new URL('../../assets/', import.meta.url);
+	return [
+		...fs
+			.readdirSync(assetsDir)
+			.filter((name) => name.endsWith('.css'))
+			.map((name) => new URL(name, assetsDir)),
+		...fs
+			.readdirSync(new URL('ran-booster/', assetsDir))
+			.filter((name) => name.endsWith('.css'))
+			.map((name) => new URL(`ran-booster/${name}`, assetsDir)),
+	];
+};
 const matchAll = (css, patterns) =>
 	patterns.forEach((pattern) => assert.match(css, pattern));
 const matchPairs = (pairs) =>
@@ -14,10 +27,14 @@ const buttons = readCss('../../assets/ran-booster/10-buttons.css');
 const primitives = readCss('../../assets/ran-booster/25-admin-primitives.css');
 const provider = readCss('../../assets/ran-booster/30-provider-cards.css');
 const tables = readCss('../../assets/ran-booster/40-tables-and-pills.css');
+const extensions = readCss('../../assets/ran-booster/55-extensions.css');
 const packages = readCss('../../assets/ran-booster/60-packages.css');
 const settings = readCss('../../assets/ran-booster/65-package-settings.css');
 const responsive = readCss('../../assets/ran-booster/80-responsive.css');
 const onboarding = readCss('../../assets/ran-booster-onboarding.css');
+const releaseManagement = readCss(
+	'../../assets/ran-booster-release-management.css'
+);
 
 function parseHex(hex) {
 	const clean = hex.replace('#', '');
@@ -109,6 +126,159 @@ test('status-ok, status-warning, and control-border tokens meet WCAG 2.2 AA cont
 	assert.match(
 		settings,
 		/\.ran-booster-source-choice__radio\s*\{[^}]*border:\s*2px solid var\(--ran-booster-control-border\);/
+	);
+});
+
+test('flat RAN-DS 1.0 brand tokens, flattened surfaces, and aligned link blue meet WCAG 2.2 AA contracts', () => {
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-brand-surface'),
+		'#10364e'
+	);
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-brand-ink'),
+		'#f2efe5'
+	);
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-brand-body'),
+		'#d6e0e8'
+	);
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-brand-hover'),
+		'rgb(242 239 229 / 14%)'
+	);
+	assert.equal(
+		extractTokenValue(foundations, '--ran-booster-link'),
+		'var(--ran-booster-color-blue-400)'
+	);
+	assert.equal(
+		resolveColorToken(foundations, '--ran-booster-brand'),
+		'#10364e'
+	);
+
+	const brandSurface = resolveColorToken(
+		foundations,
+		'--ran-booster-brand-surface'
+	);
+	for (const [token, background] of [
+		['--ran-booster-brand-ink', brandSurface],
+		['--ran-booster-brand-body', brandSurface],
+		['--ran-booster-brand', '#ffffff'],
+		['--ran-booster-link', '#ffffff'],
+		['--ran-booster-link', '#f0f0f1'],
+		['--ran-booster-link', '#f6f7f7'],
+		['--ran-booster-link', '#f0f6fc'],
+		['--ran-booster-link', '#e5f3ff'],
+		['--ran-booster-link-strong', '#ffffff'],
+		['--ran-booster-link-strong', '#f0f0f1'],
+		['--ran-booster-link-strong', '#f6f7f7'],
+		['--ran-booster-link-strong', '#f0f6fc'],
+		['--ran-booster-link-strong', '#e5f3ff'],
+	]) {
+		const hex = resolveColorToken(foundations, token);
+		assert.ok(
+			contrastRatio(hex, background) >= 4.5,
+			`${token} (${hex}) must meet 4.5:1 on ${background}`
+		);
+	}
+
+	const retiredTokens = [
+		'--ran-booster-shell-gradient-start',
+		'--ran-booster-shell-gradient-end',
+		'--ran-booster-welcome-cream',
+		'--ran-booster-welcome-body',
+		'--ran-booster-welcome-hover',
+		'--ran-booster-color-blue-200',
+		'--ran-booster-color-blue-600',
+		'--ran-booster-accent',
+	];
+	for (const fileUrl of boosterStylesheets()) {
+		const css = fs.readFileSync(fileUrl, 'utf8');
+		for (const token of retiredTokens) {
+			assert.equal(
+				css.includes(token),
+				false,
+				`${fileUrl.pathname} must not reference retired token ${token}`
+			);
+		}
+	}
+
+	matchPairs([
+		[
+			foundations,
+			/@media\s*\(forced-colors:\s*none\)\s*\{\s*\.ran-admin-shell\s*\{\s*background:\s*var\(--ran-booster-brand-surface\);\s*\}\s*\}/,
+		],
+		[
+			foundations,
+			/@media\s*\(forced-colors:\s*active\)\s*\{\s*\.ran-admin-shell\s*\{\s*background:\s*Canvas;\s*\}\s*\}/,
+		],
+		[
+			onboarding,
+			/\.ran-booster-admin\s+\.ran-booster-onboarding__welcome\s*\{[^}]*border:\s*1px solid var\(--ran-booster-brand-surface\);[^}]*background:\s*var\(--ran-booster-brand-surface\);[^}]*color:\s*var\(--ran-booster-brand-ink\);/,
+		],
+		[
+			extensions,
+			/\.ran-booster-extension-banner--fallback\s*\{\s*background:\s*var\(--ran-booster-brand-surface\);\s*\}/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-mist\s+\.ran-booster-transition-card__icon--target\s*\{[^}]*background-color:\s*var\(--ran-booster-brand-surface\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-mist\s+\.ran-booster-transition-card__side--after\s+\.ran-booster-transition-card__label\s*\{[^}]*color:\s*var\(--ran-booster-brand-surface\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-mist\s+\.ran-booster-transition-card__choice:has\(input:checked\)\s*\{[^}]*border-color:\s*var\(--ran-booster-brand-surface\);/,
+		],
+	]);
+	assert.doesNotMatch(releaseManagement, /#(?:10364e|1e4d6b|12395b)\b/i);
+});
+
+test('every var(--ran-booster-*) read across Booster stylesheets is defined or explicitly runtime-supplied', () => {
+	const externallySupplied = new Set([
+		// Runtime JS / PHP inline custom properties:
+		'--ran-booster-shell-offset',
+		'--ran-booster-proportion-weight',
+		'--ran-booster-icon-brand-color',
+		// Documented overridable admin-accent bridge seam (with fallbacks):
+		'--ran-booster-brand-action',
+		'--ran-booster-brand-action-active',
+		'--ran-booster-brand-action-deep',
+		'--ran-booster-brand-action-contrast',
+		'--ran-booster-brand-action-tint',
+	]);
+	const defined = new Set();
+	const referenced = new Map();
+
+	for (const fileUrl of boosterStylesheets()) {
+		const css = fs
+			.readFileSync(fileUrl, 'utf8')
+			.replace(/\/\*[\s\S]*?\*\//g, '');
+		for (const [, name] of css.matchAll(
+			/(--ran-booster-[a-z0-9-]+)\s*:/g
+		)) {
+			defined.add(name);
+		}
+		for (const [, name] of css.matchAll(
+			/var\(\s*(--ran-booster-[a-z0-9-]+)/g
+		)) {
+			if (!referenced.has(name)) {
+				referenced.set(name, []);
+			}
+			referenced.get(name).push(fileUrl.pathname.split('/').pop());
+		}
+	}
+
+	const undefinedTokens = Object.fromEntries(
+		[...referenced.entries()].filter(
+			([name]) => !defined.has(name) && !externallySupplied.has(name)
+		)
+	);
+	assert.deepEqual(
+		undefinedTokens,
+		{},
+		'Every var(--ran-booster-*) must match a stylesheet definition or explicit runtime-supplied allowlist entry.'
 	);
 });
 
@@ -321,17 +491,7 @@ test('receiver setup tabs preserve 2px inset focus ring and hide ::after when no
 });
 
 test('no Booster stylesheet uses invalid relative combinators inside :is() or :where()', () => {
-	const assetsDir = new URL('../../assets/', import.meta.url);
-	const stylesheets = [
-		...fs
-			.readdirSync(assetsDir)
-			.filter((name) => name.endsWith('.css'))
-			.map((name) => new URL(name, assetsDir)),
-		...fs
-			.readdirSync(new URL('ran-booster/', assetsDir))
-			.filter((name) => name.endsWith('.css'))
-			.map((name) => new URL(`ran-booster/${name}`, assetsDir)),
-	];
+	const stylesheets = boosterStylesheets();
 	assert.ok(stylesheets.length > 0, 'Expected Booster CSS files');
 
 	for (const fileUrl of stylesheets) {

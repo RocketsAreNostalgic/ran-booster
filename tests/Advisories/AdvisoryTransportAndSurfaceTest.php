@@ -11,6 +11,8 @@ namespace RAN\Tests\Advisories;
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Advisories\AdvisoryService;
 use RAN\Advisories\AdvisoryVerifier;
@@ -56,6 +58,7 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 		unset(
 			$GLOBALS['ran_booster_storage_test_options'],
 			$GLOBALS['ran_booster_test_capabilities'],
+			$GLOBALS['ran_booster_test_capability_checks'],
 			$GLOBALS['ran_booster_test_home_url'],
 			$GLOBALS['ran_booster_test_site_url'],
 			$GLOBALS['ran_booster_admin_test_translations'],
@@ -213,6 +216,9 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 		self::assertStringNotContainsString( 'attacker.example', $logs );
 	}
 
+	// Isolated so dashboard-widget rendering does not cache global get_option() in RAN\Activity for later tests.
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_surface_placement_across_booster_wide_overview_and_dashboard_widget(): void {
 		$GLOBALS['ran_booster_storage_test_options'][ AdvisoryService::OPTION_NAME ] = array(
 			'schema_version' => 1,

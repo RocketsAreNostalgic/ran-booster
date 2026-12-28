@@ -10,9 +10,11 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Theme;
 
 final class PackageMagicReadTest extends TestCase {
+	use AssertsNoPhpWarnings;
 
 	public function test_removal_identifier_bounds_follow_package_type(): void {
 		foreach ( array( array( 'plugin', 195, true ), array( 'plugin', 255, true ), array( 'plugin', 256, false ), array( 'theme', 191, true ), array( 'theme', 192, false ) ) as $case ) {
@@ -43,24 +45,18 @@ final class PackageMagicReadTest extends TestCase {
 	}
 
 	public function test_unhydrated_optional_repository_getters_return_null_without_warnings(): void {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Regression promotes unexpected unhydrated getter warnings to exceptions.
-		set_error_handler(
-			static function ( int $severity, string $message ): never {
-				throw new \ErrorException( $message, 0, $severity );
+		self::assert_no_php_warnings(
+			static function (): void {
+				foreach ( array( new Plugin(), new Theme() ) as $package ) {
+					self::assertNull( $package->get_branch() );
+					self::assertNull( $package->get_provider_code() );
+					self::assertNull( $package->get_provider_repository_id() );
+					self::assertNull( $package->is_private() );
+					self::assertNull( $package->get_private() );
+					self::assertSame( '', $package->get_credential_id() );
+				}
 			}
 		);
-		try {
-			foreach ( array( new Plugin(), new Theme() ) as $package ) {
-				self::assertNull( $package->get_branch() );
-				self::assertNull( $package->get_provider_code() );
-				self::assertNull( $package->get_provider_repository_id() );
-				self::assertNull( $package->is_private() );
-				self::assertNull( $package->get_private() );
-				self::assertSame( '', $package->get_credential_id() );
-			}
-		} finally {
-			restore_error_handler();
-		}
 	}
 
 	public function test_unhydrated_required_repository_getter_retains_type_error(): void {

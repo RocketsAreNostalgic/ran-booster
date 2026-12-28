@@ -36,6 +36,7 @@ use RAN\Tests\PackageOperation\OperationThemeRepository;
 use RAN\Tests\PackageOperation\OperationUpdaterLock;
 use RAN\Tests\PackageOperation\PackageOperationServiceTestCase;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
@@ -44,6 +45,7 @@ use RuntimeException;
 
 final class PackageOperationServiceTest extends PackageOperationServiceTestCase {
 	use AssertsExceptions;
+	use AssertsNoPhpWarnings;
 
 	/** @return list<array{string, bool}> */
 	public static function operation_matrix(): array {
@@ -481,23 +483,6 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 				}
 			}
 		);
-	}
-
-	private static function assert_no_php_warnings( callable $callback ): void {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing revision values emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			$callback();
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 	}
 
 	#[DataProvider( 'edit_actions' )]

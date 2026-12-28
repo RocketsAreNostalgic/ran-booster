@@ -16,12 +16,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RuntimeException;
 use Throwable;
 
 #[CoversClass( TemporaryDebugCapture::class )]
 final class TemporaryDebugCaptureTest extends TestCase {
 	use AssertsExceptions;
+	use AssertsNoPhpWarnings;
 
 	private string $directory;
 	private string $secrets_path;
@@ -256,32 +258,22 @@ final class TemporaryDebugCaptureTest extends TestCase {
 	}
 
 	public function test_read_only_0400_capture_can_be_verified_and_deleted(): void {
-		$capture  = $this->capture();
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert zero PHP warnings during read-only fallback deletion.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
+		$capture = $this->capture();
+		self::assert_no_php_warnings(
+			function () use ( $capture ): void {
+				$capture->start();
+				self::set_mode( $this->capture_path, 0400 );
+				$capture->assert_managed_storage_deletable();
+				$capture->delete_managed_storage();
+				self::assertFileDoesNotExist( $this->capture_path );
 
-				return true;
+				$capture->start();
+				self::set_mode( $this->capture_path, 0400 );
+				self::assertFalse( $capture->append( '[ran-booster] attempt finished {"attempt_id":1}' ) );
+				self::assertTrue( $capture->delete() );
+				self::assertFileDoesNotExist( $this->capture_path );
 			}
 		);
-		try {
-			$capture->start();
-			self::set_mode( $this->capture_path, 0400 );
-			$capture->assert_managed_storage_deletable();
-			$capture->delete_managed_storage();
-			self::assertFileDoesNotExist( $this->capture_path );
-
-			$capture->start();
-			self::set_mode( $this->capture_path, 0400 );
-			self::assertFalse( $capture->append( '[ran-booster] attempt finished {"attempt_id":1}' ) );
-			self::assertTrue( $capture->delete() );
-			self::assertFileDoesNotExist( $this->capture_path );
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 	}
 
 	/** @return array<string, array{string}> */

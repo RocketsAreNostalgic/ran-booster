@@ -15,12 +15,14 @@ use RAN\Admin\BoosterNoticeScope;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 final class FeedbackFlashTest extends TestCase {
 
 	use AssertsMarkupStrings;
+	use AssertsNoPhpWarnings;
 
 	private const KEY = FeedbackFlash::USER_META_KEY;
 
@@ -251,50 +253,40 @@ final class FeedbackFlashTest extends TestCase {
 	}
 
 	public function test_unknown_or_tampered_stored_values_are_dropped_without_warnings(): void {
-		$at       = time();
-		$warnings = 0;
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Count PHP warnings raised by malformed stored data.
-		set_error_handler(
-			static function () use ( &$warnings ): bool {
-				++$warnings;
-
-				return true;
-			}
-		);
-		try {
-			foreach ( array(
-				'null codes'    => array(
-					'site'  => 1,
-					'at'    => $at,
-					'codes' => null,
-				),
-				'invalid codes' => array(
-					'site'  => 1,
-					'at'    => $at,
-					'codes' => array( 'unknown', 7, array( 'x' ), '<b>x</b>' ),
-				),
-				'string at'     => array(
-					'site'  => 1,
-					'at'    => (string) $at,
-					'codes' => array( 'release_check_current' ),
-				),
-				'string codes'  => array(
-					'site'  => 1,
-					'at'    => $at,
-					'codes' => 'release_check_current',
-				),
-				'scalar record' => 'release_check_current',
-			) as $label => $tampered ) {
-				$warnings = 0;
-				$GLOBALS['ran_booster_feedback_test']['meta'][1][ self::KEY ] = $tampered;
-				self::assertSame( '', $this->render(), $label );
-				self::assertSame( 0, $warnings, $label );
-				if ( 'null codes' === $label ) {
-					self::assertSame( array(), $this->meta()[1], $label );
-				}
-			}
-		} finally {
-			restore_error_handler();
+		$at = time();
+		foreach ( array(
+			'null codes'    => array(
+				'site'  => 1,
+				'at'    => $at,
+				'codes' => null,
+			),
+			'invalid codes' => array(
+				'site'  => 1,
+				'at'    => $at,
+				'codes' => array( 'unknown', 7, array( 'x' ), '<b>x</b>' ),
+			),
+			'string at'     => array(
+				'site'  => 1,
+				'at'    => (string) $at,
+				'codes' => array( 'release_check_current' ),
+			),
+			'string codes'  => array(
+				'site'  => 1,
+				'at'    => $at,
+				'codes' => 'release_check_current',
+			),
+			'scalar record' => 'release_check_current',
+		) as $label => $tampered ) {
+			self::assert_no_php_warnings(
+				function () use ( $label, $tampered ): void {
+					$GLOBALS['ran_booster_feedback_test']['meta'][1][ self::KEY ] = $tampered;
+					self::assertSame( '', $this->render(), $label );
+					if ( 'null codes' === $label ) {
+						self::assertSame( array(), $this->meta()[1], $label );
+					}
+				},
+				$label
+			);
 		}
 	}
 

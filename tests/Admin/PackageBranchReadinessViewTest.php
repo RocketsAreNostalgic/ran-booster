@@ -14,9 +14,11 @@ require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressF
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 
 /** Contracts for capability gating, escaping, nonces, repo-identity blocking, and evidence precedence in Branch readiness. */
 final class PackageBranchReadinessViewTest extends TestCase {
+	use AssertsNoPhpWarnings;
 
 	public function test_missing_or_conflicting_identity_and_missing_edit_context_fail_closed(): void {
 		$no_id = self::render_readiness( array_combine( array( 'provider_repository_id', 'package_branch_readiness' ), array( '', self::json_row( '{"site":{"status":"ready","reason_codes":[]},"repository":{"reason_codes":["repository_identity_unavailable"],"local_secret_coverage":"unknown"}}' ) ) ) );
@@ -29,30 +31,25 @@ final class PackageBranchReadinessViewTest extends TestCase {
 
 		// Missing $is_package_edit defaults to non-editable with zero PHP warnings.
 		$buffer_level = ob_get_level();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Promote render warnings to exceptions.
-		set_error_handler(
-			static function ( int $severity, string $message, string $file, int $line ): never {
-				throw new \ErrorException( $message, 0, $severity, $file, $line );
-			}
-		);
 		try {
-			$non_edit = ( static function (): string {
-				$provider_code              = 'gh';
-				$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
-				$provider_webhook_available = true;
-				$branch_value               = 'main';
-				$deployment_policy          = DeploymentPolicy::MANUAL->value;
-				$package_mutation_available = true;
-				$package_branch_readiness   = self::json_row( '{"site":{"status":"ready","reason_codes":[]},"repository":{"reason_codes":["repository_identity_unavailable"],"local_secret_coverage":"unknown"}}' );
-				ob_start();
-				require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
-				return (string) ob_get_clean();
-			} )();
+			$non_edit = self::assert_no_php_warnings(
+				static function (): string {
+					$provider_code              = 'gh';
+					$settings_url               = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
+					$provider_webhook_available = true;
+					$branch_value               = 'main';
+					$deployment_policy          = DeploymentPolicy::MANUAL->value;
+					$package_mutation_available = true;
+					$package_branch_readiness   = self::json_row( '{"site":{"status":"ready","reason_codes":[]},"repository":{"reason_codes":["repository_identity_unavailable"],"local_secret_coverage":"unknown"}}' );
+					ob_start();
+					require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+					return (string) ob_get_clean();
+				}
+			);
 		} finally {
 			while ( ob_get_level() > $buffer_level ) {
 				ob_end_clean();
 			}
-			restore_error_handler();
 		}
 		self::assertStringNotContainsString( '>Check now</button>', $non_edit );
 		self::assertStringContainsString( 'disabled aria-disabled="true">Manage webhooks</button>', $non_edit );

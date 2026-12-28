@@ -27,6 +27,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RANBoosterTestCase;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RuntimeException;
 use Throwable;
@@ -39,6 +40,7 @@ require_once dirname( __DIR__ ) . '/WordPress/disposable-management-cleanup.php'
 final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 
 	use AssertsExceptions;
+	use AssertsNoPhpWarnings;
 
 	private const string DEFAULT_PACKAGE        = 'example/example.php';
 	private const string DEFAULT_ADOPTION_TOKEN = 'gh:repository-id:12345678-1234-4234-8234-123456789abc';
@@ -323,21 +325,10 @@ final class PackagePersistenceFailureTest extends RANBoosterTestCase {
 		$input = $this->edit_input();
 		unset( $input['repository'] );
 
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning capture verifies the omitted-key guard emits zero PHP warnings.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
+		$result = self::assert_no_php_warnings(
+			fn (): PackageMutationResult => $this->storage()->edit_for_test( self::DEFAULT_PACKAGE, $input )
 		);
-		try {
-			$result = $this->storage()->edit_for_test( self::DEFAULT_PACKAGE, $input );
-		} finally {
-			restore_error_handler();
-		}
 
-		self::assertSame( array(), $warnings );
 		self::assertSame( PackageMutationStatus::FAILED, $result->get_status() );
 		self::assertSame( 'ran_booster_storage_invalid_provider_identity', $result->get_diagnostic_id() );
 		self::assertSame( array(), $wpdb->updates );

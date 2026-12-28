@@ -25,6 +25,7 @@ use RAN\PackageSource;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
@@ -35,6 +36,7 @@ use RAN\WordPress\CoreSelfUpdatePolicy;
  * so namespace-local RAN\Settings doubles never leak into the parent PHPUnit process.
  */
 final class GeneralPreferenceStoreTest extends TestCase {
+	use AssertsNoPhpWarnings;
 	use CapturesBoosterLog;
 
 	private const PREFERENCE_CONSTANTS = array(
@@ -746,21 +748,12 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		$this->store->view_snapshot();
 		self::assertSame( 0, self::gadget_wake_count() );
 
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert truncated serialized bytes fail closed without leaking E_NOTICE/E_WARNING.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = array( $severity, $message );
-				return true;
+		self::assert_no_php_warnings(
+			function (): void {
+				$GLOBALS['ran_booster_general_preference_raw'] = 'a:2:{s:4:"hide";b:1;';
+				self::assertTrue( $this->store->snapshot()['malformed'] );
 			}
 		);
-		try {
-			$GLOBALS['ran_booster_general_preference_raw'] = 'a:2:{s:4:"hide";b:1;';
-			self::assertTrue( $this->store->snapshot()['malformed'] );
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 		$this->reset_case();
 
 		// Deployment failure emails default On and save without site-address binding.

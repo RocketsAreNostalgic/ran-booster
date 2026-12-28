@@ -144,11 +144,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 	public function test_connect_existing_returns_the_disabled_package_read_back(): void {
 		$plugins   = new OperationPluginRepository( $this->plugin() );
 		$service   = $this->service_for_plugin( $plugins );
-		$operation = PackageOperation::from_input(
-			'install-plugin',
-			$this->input( 'install-plugin', array( 'deployment_policy' => DeploymentPolicy::DISABLED->value ) ),
-			true
-		);
+		$operation = $this->connect_operation( 'install-plugin', array( 'deployment_policy' => DeploymentPolicy::DISABLED->value ) );
 
 		$result = $service->execute( $operation );
 
@@ -184,47 +180,34 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 				return $GLOBALS['ran_booster_general_preference_raw'];
 			}
 		};
-		try {
-			// Warm the cached option as allowed, then pause in the database before execute() runs.
-			self::assertFalse( PackageSourceGate::pauses( PackageSource::BRANCH ), 'Cached option starts allowed.' );
-			$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
-			self::assertFalse( PackageSourceGate::pauses( PackageSource::BRANCH ), 'Cached read still appears allowed.' );
 
-			$plugins   = new OperationPluginRepository( $this->plugin() );
-			$service   = $this->service_with_activity(
-				$plugins,
-				new OperationThemeRepository( new OperationTheme( 'example' ) ),
-				new OperationUpdaterLock(),
-				$activity
-			);
-			$operation = PackageOperation::from_input(
-				'install-plugin',
-				$this->input( 'install-plugin', array( 'deployment_policy' => DeploymentPolicy::DISABLED->value ) ),
-				true
-			);
+		// Warm the cached option as allowed, then pause in the database before execute() runs.
+		self::assertFalse( PackageSourceGate::pauses( PackageSource::BRANCH ), 'Cached option starts allowed.' );
+		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+		self::assertFalse( PackageSourceGate::pauses( PackageSource::BRANCH ), 'Cached read still appears allowed.' );
 
-			$failure = self::assert_throws(
-				DeploymentCheckFailure::class,
-				static fn (): array => $service->execute( $operation ),
-				'Paused branch sources must refuse link-only adoption.'
-			);
-			self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $failure->outcome_code );
+		$plugins   = new OperationPluginRepository( $this->plugin() );
+		$service   = $this->service_with_activity(
+			$plugins,
+			new OperationThemeRepository( new OperationTheme( 'example' ) ),
+			new OperationUpdaterLock(),
+			$activity
+		);
+		$operation = $this->connect_operation( 'install-plugin', array( 'deployment_policy' => DeploymentPolicy::DISABLED->value ) );
 
-			self::assertNull( $plugins->stored, 'Paused branch sources must not persist an adoption record.' );
-			self::assertCount( 1, $connection->inserted );
-			$completions = self::activity_completions( $connection );
-			self::assertCount( 1, $completions );
-			self::assertSame( 'skipped', $completions[0]['args'][0] );
-			self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $completions[0]['args'][1] );
-		} finally {
-			unset(
-				$GLOBALS['ran_booster_activity_options'],
-				$GLOBALS['ran_booster_test_environment_type'],
-				$GLOBALS['ran_booster_test_home_url'],
-				$GLOBALS['ran_booster_general_preference_raw'],
-				$GLOBALS['wpdb']
-			);
-		}
+		$failure = self::assert_throws(
+			DeploymentCheckFailure::class,
+			static fn (): array => $service->execute( $operation ),
+			'Paused branch sources must refuse link-only adoption.'
+		);
+		self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $failure->outcome_code );
+
+		self::assertNull( $plugins->stored, 'Paused branch sources must not persist an adoption record.' );
+		self::assertCount( 1, $connection->inserted );
+		$completions = self::activity_completions( $connection );
+		self::assertCount( 1, $completions );
+		self::assertSame( 'skipped', $completions[0]['args'][0] );
+		self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $completions[0]['args'][1] );
 	}
 
 	/** @return iterable<string, array{string, string, string, ?string}> Type, package slug input, subdirectory, the source named in the refusal (null when the folder matches). */
@@ -244,14 +227,14 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$themes    = new OperationThemeRepository( new OperationTheme( 'example' ) );
 		$service   = $this->service( $plugins, $themes, new OperationCoordinator() );
 		$action    = 'install-' . $type;
-		$input     = $this->input(
+		$operation = $this->connect_operation(
 			$action,
 			array(
 				'package_slug' => $slug,
 				'subdirectory' => $subdirectory,
-			)
+			),
+			'plugin' === $type ? 'example/example.php' : 'example'
 		);
-		$operation = PackageOperation::from_input( $action, $input, true, 'plugin' === $type ? 'example/example.php' : 'example' );
 
 		if ( null === $source ) {
 			self::assertSame( 'linked', $service->execute( $operation )['status'] );
@@ -276,16 +259,12 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$connect = fn ( string $source ): array => $this->service_for_plugin(
 			new OperationPluginRepository( $this->plugin( 'tnyGmaps/tnyGmaps.php' ) )
 		)->execute(
-			PackageOperation::from_input(
+			$this->connect_operation(
 				'install-plugin',
-				$this->input(
-					'install-plugin',
-					array(
-						'package_slug' => 'tnyGmaps',
-						'subdirectory' => 'plugins/' . $source,
-					)
+				array(
+					'package_slug' => 'tnyGmaps',
+					'subdirectory' => 'plugins/' . $source,
 				),
-				true,
 				'tnyGmaps/tnyGmaps.php'
 			)
 		);
@@ -300,24 +279,25 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		self::assertSame( array( 'tnyGmaps', 'plugins/tnygmaps', 'tnygmaps' ), array( $failure->folder, $failure->source, $failure->slug ) );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_a_folder_mismatch_shows_its_sentence_for_a_plugin_and_for_a_theme(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		foreach ( array(
-			'plugin' => 'This plugin is in the folder example, but plugins/forms-v2 would install as forms-v2.',
-			'theme'  => 'This theme is in the folder example, but plugins/forms-v2 would install as forms-v2.',
-		) as $type => $sentence ) {
-			$coordinator          = new OperationCoordinator();
-			$coordinator->failure = new PackageFolderMismatch( 'example', 'plugins/forms-v2', 'forms-v2' );
-			$dashboard            = $this->dashboard( $coordinator );
-			$input                = $this->input( 'install-' . $type, array( 'subdirectory' => 'plugins/forms-v2' ) );
+		try {
+			foreach ( array(
+				'plugin' => 'This plugin is in the folder example, but plugins/forms-v2 would install as forms-v2.',
+				'theme'  => 'This theme is in the folder example, but plugins/forms-v2 would install as forms-v2.',
+			) as $type => $sentence ) {
+				unset( $GLOBALS['ran_booster_test_status_header'] );
+				$coordinator          = new OperationCoordinator();
+				$coordinator->failure = new PackageFolderMismatch( 'example', 'plugins/forms-v2', 'forms-v2' );
+				$dashboard            = $this->dashboard( $coordinator );
+				$input                = $this->input( 'install-' . $type, array( 'subdirectory' => 'plugins/forms-v2' ) );
 
-			self::assertFalse( $dashboard->post_package_operation( 'install-' . $type, $input ), $type );
-			self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'], $type );
-			self::assertCount( 1, $dashboard->messages, $type );
-			self::assertSame( $sentence, $dashboard->messages[0]['message'], $type );
-			self::assertSame( 'package_install_failed', $dashboard->messages[0]['feedback'], $type );
+				self::assertFalse( $dashboard->post_package_operation( 'install-' . $type, $input ), $type );
+				self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'], $type );
+				self::assertCount( 1, $dashboard->messages, $type );
+				self::assertSame( $sentence, $dashboard->messages[0]['message'], $type );
+				self::assertSame( 'package_install_failed', $dashboard->messages[0]['feedback'], $type );
+			}
+		} finally {
 			unset( $GLOBALS['ran_booster_test_status_header'] );
 		}
 	}
@@ -327,11 +307,8 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$themes  = new OperationThemeRepository( new OperationTheme( 'tnyGmaps' ) );
 		$service = $this->service( $plugins, $themes, new OperationCoordinator() );
 
-		$plugin_input = $this->input( 'install-plugin', array( 'package_slug' => 'tnyGmaps' ) );
-		$theme_input  = $this->input( 'install-theme', array( 'package_slug' => 'tnyGmaps' ) );
-
-		self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-plugin', $plugin_input, true ) )['status'] );
-		self::assertSame( 'linked', $service->execute( PackageOperation::from_input( 'install-theme', $theme_input, true ) )['status'] );
+		self::assertSame( 'linked', $service->execute( $this->connect_operation( 'install-plugin', array( 'package_slug' => 'tnyGmaps' ) ) )['status'] );
+		self::assertSame( 'linked', $service->execute( $this->connect_operation( 'install-theme', array( 'package_slug' => 'tnyGmaps' ) ) )['status'] );
 		self::assertSame( 'tnyGmaps', $plugins->requested_slug );
 		self::assertSame( 'tnyGmaps', $themes->requested_slug );
 	}
@@ -354,8 +331,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$themes->exact_slug  = true;
 		$service             = $this->service( $plugins, $themes, new OperationCoordinator() );
 		$repository          = 'plugin' === $type ? $plugins : $themes;
-		$input               = $this->input( 'install-' . $type, array( 'package_slug' => $source ) );
-		$operation           = PackageOperation::from_input( 'install-' . $type, $input, true );
+		$operation           = $this->connect_operation( 'install-' . $type, array( 'package_slug' => $source ) );
 
 		if ( null === $found ) {
 			self::assert_throws(
@@ -416,7 +392,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 
 	public function test_a_connect_existing_operation_must_name_its_working_copy_with_updates_disabled(): void {
 		$service   = $this->service_for_plugin();
-		$operation = PackageOperation::from_input( 'install-plugin', $this->input( 'install-plugin' ), true, 'example/example.php' );
+		$operation = $this->connect_operation( 'install-plugin', link_identifier: 'example/example.php' );
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'The connect operation is invalid.' );
@@ -437,12 +413,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 				$message
 			);
 
-			$link_operation = PackageOperation::from_input(
-				'install-plugin',
-				$this->input( 'install-plugin', array( 'deployment_policy' => 'disabled' ) ),
-				true,
-				$identifier
-			);
+			$link_operation = $this->connect_operation( 'install-plugin', array( 'deployment_policy' => 'disabled' ), $identifier );
 			self::assert_throws(
 				RuntimeException::class,
 				static fn (): array => $service->connect( $link_operation, $identifier, static fn (): bool => true ),
@@ -475,11 +446,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 	public function test_linking_the_installed_booster_plugin_is_rejected_before_storage(): void {
 		$plugins   = new OperationPluginRepository( $this->plugin( 'ran-booster/ran-booster.php' ) );
 		$service   = $this->service_for_plugin( $plugins );
-		$operation = PackageOperation::from_input(
-			'install-plugin',
-			$this->input( 'install-plugin', array( 'package_slug' => 'ran-booster' ) ),
-			true
-		);
+		$operation = $this->connect_operation( 'install-plugin', array( 'package_slug' => 'ran-booster' ) );
 
 		$failure = self::assert_throws(
 			RuntimeException::class,
@@ -494,11 +461,7 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		$plugin    = $this->plugin( 'ran-booster-extra/ran-booster.php' );
 		$plugins   = new OperationPluginRepository( $plugin );
 		$service   = $this->service_for_plugin( $plugins );
-		$operation = PackageOperation::from_input(
-			'install-plugin',
-			$this->input( 'install-plugin', array( 'package_slug' => 'ran-booster-extra' ) ),
-			true
-		);
+		$operation = $this->connect_operation( 'install-plugin', array( 'package_slug' => 'ran-booster-extra' ) );
 
 		$result = $service->execute( $operation );
 
@@ -814,13 +777,15 @@ final class PackageAdoptionAndConnectTest extends PackageOperationServiceTestCas
 		);
 	}
 
-	private function release_adoption_operation( string $type = 'plugin' ): PackageOperation {
-		$action = 'install-' . $type;
+	/** @param array<string, mixed> $overrides */
+	private function connect_operation( string $action, array $overrides = array(), ?string $link_identifier = null ): PackageOperation {
+		return PackageOperation::from_input( $action, $this->input( $action, $overrides ), true, $link_identifier );
+	}
 
-		return PackageOperation::from_input(
-			$action,
-			$this->input( $action, array( 'deployment_policy' => 'disabled' ) ),
-			true,
+	private function release_adoption_operation( string $type = 'plugin' ): PackageOperation {
+		return $this->connect_operation(
+			'install-' . $type,
+			array( 'deployment_policy' => 'disabled' ),
 			'plugin' === $type ? 'example/example.php' : 'example'
 		);
 	}

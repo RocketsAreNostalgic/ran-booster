@@ -1329,9 +1329,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			'third'  => array( 1, array( 'install', 'blocked', 'blocked', 'blocked', 'install' ), null ),
 		);
 		$start     = 0;
+		$next      = null;
 		foreach ( $rounds as $label => $round ) {
 			[ $expected_next, $expected_actions, $tail_reason ] = $round;
-			$next  = null;
 			$items = $service->review( $blueprint, array(), array(), $start, $next );
 			self::assertSame( $expected_next, $next, $label );
 			self::assertSame( $expected_actions, $actions( $items ), $label );

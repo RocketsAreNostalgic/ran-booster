@@ -90,9 +90,9 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 					$this->assert_lowest_storage_and_attempt_mutation_seams_reject_direct_calls( ... ),
 					$this->assert_stale_worker_cannot_claim_or_transition_attempt( ... ),
 					$this->assert_webhook_processing_stays_unavailable_for_direct_route_registration( ... ),
-					// Phases below load additional WordPress test doubles; keep them after the bootstrap-only phases.
-					$this->assert_package_operations_and_queued_work_reject_before_repositories_or_attempts( ... ),
+					// Phases below load additional WordPress doubles; keep log capture (WordPressTestStubs) last so get_option() stays undefined for ExtensionInstaller.
 					$this->assert_extension_installer_refuses_before_download_lock_or_executor( ... ),
+					$this->assert_package_operations_and_queued_work_reject_before_repositories_or_attempts( ... ),
 				) as $phase
 			) {
 				$this->reset_phase_state();
@@ -287,25 +287,6 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 		self::assertSame( 'ran-booster/v1', $GLOBALS['ran_booster_rest_routes'][0]['namespace'] );
 	}
 
-	private function assert_package_operations_and_queued_work_reject_before_repositories_or_attempts(): void {
-		$service     = $this->package_operation_service();
-		$coordinator = $this->deployment_coordinator();
-		$unlink      = $this->unlink_operation();
-
-		$this->start_log_capture();
-		try {
-			$this->assert_unsupported_runtime( static fn (): array => $service->execute( $unlink ), 'Package operations must be unavailable.' );
-			self::assertSame(
-				array( '[ran-booster] mutation guard blocked deployment {"step":"single_site_guard","event":"multisite_blocked"}' ),
-				$this->captured_log_lines()
-			);
-			$this->assert_unsupported_runtime( static fn (): array => $coordinator->queue_manual_updates( array() ), 'Queued mutations must be unavailable.' );
-			$this->assert_unsupported_runtime( fn (): mixed => $coordinator->execute_claimed( $this->deployment_attempt() ), 'Claimed execution must be unavailable.' );
-		} finally {
-			$this->stop_log_capture();
-		}
-	}
-
 	private function assert_extension_installer_refuses_before_download_lock_or_executor(): void {
 		// The installer's WordPress doubles load their own RAN\Runtime\is_multisite(); keep it reporting Multisite.
 		self::assertFalse( function_exists( 'RAN\\Runtime\\is_multisite' ) );
@@ -336,6 +317,28 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 		self::assertSame( 1, $catalogue_reads );
 		// The download runs before the lock and the executor, so neither was reached.
 		self::assertArrayNotHasKey( 'ran_booster_extension_test_url', $GLOBALS );
+	}
+
+	private function assert_package_operations_and_queued_work_reject_before_repositories_or_attempts(): void {
+		// The installer phase loaded RAN\Runtime\is_multisite(), which reads this global after reset_phase_state() clears it.
+		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
+
+		$service     = $this->package_operation_service();
+		$coordinator = $this->deployment_coordinator();
+		$unlink      = $this->unlink_operation();
+
+		$this->start_log_capture();
+		try {
+			$this->assert_unsupported_runtime( static fn (): array => $service->execute( $unlink ), 'Package operations must be unavailable.' );
+			self::assertSame(
+				array( '[ran-booster] mutation guard blocked deployment {"step":"single_site_guard","event":"multisite_blocked"}' ),
+				$this->captured_log_lines()
+			);
+			$this->assert_unsupported_runtime( static fn (): array => $coordinator->queue_manual_updates( array() ), 'Queued mutations must be unavailable.' );
+			$this->assert_unsupported_runtime( fn (): mixed => $coordinator->execute_claimed( $this->deployment_attempt() ), 'Claimed execution must be unavailable.' );
+		} finally {
+			$this->stop_log_capture();
+		}
 	}
 
 	private function release_tracking_facade(): NativeReleaseTrackingFacade {

@@ -21,6 +21,22 @@ That artifact contains the installable ZIP, its checksum, repository-local runti
 
 The canonical Release Please branch is handled as a candidate lane only when it is the unique open bot-owned release proposal for `main`. Candidate Quality remains read-only and installs/reads back the exact ZIP. Generic candidate comments, lifecycle markers, trusted-run rediscovery, changed-path evidence catalogues, and main-push artifact-reuse fallback are no longer local architecture.
 
+## Black-box verification
+
+These checks install the built ZIP on a disposable WordPress site and use Booster as a site would.
+
+| Check | What it proves | When it runs | What it doesn't cover |
+| --- | --- | --- | --- |
+| Booster self-update, in `Quality` | An older Booster updates itself to the built ZIP; managed packages, settings, and saved credentials survive; the updated Booster can then update another plugin | Ordinary pull requests and pushes to `main`, on WordPress 7.2 with MySQL 8.4 and MariaDB 10.11 | Real GitHub: responses are simulated. Release proposals skip it. |
+| `Playwright smoke` | Main admin tasks in Chromium, with and without JavaScript | The smoke set on pull requests that change the paths listed in the workflow; the full set every night on `main` | Real GitHub or Bitbucket |
+| `Live provider smoke` | Branch and release installs and updates of a public example plugin from the real GitHub | Twice a week, after `Quality` passes on a release proposal, and by hand | Private repositories and Bitbucket |
+
+`Quality` includes only the first check. Protected `main` requires `Runtime archive`, `Quality`, and `Release candidate install readback`; `Playwright smoke` and `Live provider smoke` don't block a merge through `Quality`, so check their results in the Actions tab.
+
+Live provider smoke uses no token. If GitHub's anonymous rate limit stops it, that is neither a pass nor a provider regression: run it again later.
+
+Private repositories are checked by hand before each release. See [Contributor release checks](../RELEASE.md#contributor-release-checks).
+
 ## Release promotion boundary
 
 The release workflow is a thin caller to the pinned shared Profile B contract in `RocketsAreNostalgic/.github`. The shared workflow admits only the exact successful push-triggered `main` Quality revision from the canonical workflow, invokes Release Please, ensures the exact release candidate has successful Quality, resolves the exact draft release ID and prerelease classification, downloads the exact main Quality artifact, validates every promotion digest, publishes, and reads back the immutable release.

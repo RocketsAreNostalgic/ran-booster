@@ -28,6 +28,10 @@ on the full lane; the release-candidate lane requires those jobs to be skipped
 and retains exact archive and candidate install readback. This adds evidence,
 without changing release admission or artifact promotion.
 
+Some checks run outside `Quality`, including the browser tests and the live GitHub test. See
+[Black-box verification](docs/ci-architecture.md#black-box-verification) for what each one proves
+and when it runs.
+
 For a quick local pre-push check, `composer analyze:changed` runs level-8 analysis on only the development PHP under `scripts/` and `tests/` that changed from `origin/main` (committed, staged, unstaged and untracked), using the same configurations and profile routing as the full runner, and takes seconds. It does not reproduce the runner's batching partition, so it can differ for files whose test classes collide with other declarations. The full `composer check` and CI remain authoritative. `test:unit` runs PHPUnit with the memory limit lifted so `composer check` finishes on a default 128M PHP.
 
 Runtime, archive, release-candidate, and WordPress lifecycle changes need the focused proof required by [AGENTS.md](AGENTS.md). Do not commit generated release ZIPs, secret sidecars, WordPress runtime state, or credentials.

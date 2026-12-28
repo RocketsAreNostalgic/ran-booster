@@ -158,10 +158,11 @@ final class SecretsFileStatFailureTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_fs_warning_faults_and_open_basedir_restrictions_stay_silent(): void {
 		require __DIR__ . '/WarningOnFailureFsFunctions.php';
-		require_once __DIR__ . '/SecretsStorageWordPressFunctions.php';
 
 		$this->assert_posix_locked_file_warning_faults();
 		$this->assert_encrypted_secrets_store_warning_faults();
+		// Load translation stubs only after low-level PosixLockedFile, EncryptedSecretsStore, and SecretsFile phases finish.
+		require_once __DIR__ . '/SecretsStorageWordPressFunctions.php';
 		$this->assert_posix_filesystem_probe_warning_faults();
 		$this->assert_resolver_warning_faults();
 		$this->assert_wp_config_writer_warning_faults();

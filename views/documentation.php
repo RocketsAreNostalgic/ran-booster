@@ -334,7 +334,7 @@ unset( $chapter );
 						} elseif ( str_starts_with( $chapter_id, 'provider-' ) ) {
 							\RAN\Admin\Component\AdminIcon::print_provider( $documentation_chapter_extensions[ $chapter_id ] ?? null, '', 14, true );
 						} else {
-							\RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true );
+							\RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 14, true );
 						}
 						?>
 						<span><?php echo esc_html( $chapter['title'] ); ?></span>
@@ -1002,7 +1002,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				continue; }
 			?>
 			<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapter['heading_id'] ); ?>">
-				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
+				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 16, true ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
 				<?php $documentation_hooks->render_prepared_sections( $chapter['sections'] ); ?>
 			</section>
 		<?php } ?>

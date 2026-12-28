@@ -28,7 +28,7 @@ final class ExtensionMetadataTest extends TestCase {
 		self::assertNull( $metadata->version );
 		self::assertNull( $metadata->homepage_url );
 		self::assertNull( $metadata->support_url );
-		self::assertFalse( ( new \ReflectionClass( ExtensionMetadata::class ) )->hasProperty( 'short_label' ) );
+		self::assertFalse( property_exists( ExtensionMetadata::class, 'short_label' ) );
 		self::assertNull( $metadata->icon_paths );
 		self::assertSame( '0 0 24 24', $metadata->icon_view_box );
 		self::assertNull( $metadata->primary_color );

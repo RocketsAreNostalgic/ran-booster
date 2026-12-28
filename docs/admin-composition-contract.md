@@ -1177,7 +1177,7 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
   states, reserving `AdminIcon::extension_tile_markup()` for entries without a
   curated `image_url`. See
   [Extension icons and branding contract](provider-extension-contract.md#extension-icons-and-branding-contract)
-  for the full three-case color model, Option B role fallbacks, non-provider
+  for the full three-case color model, role fallbacks, non-provider
   3-surface cap, and feature-detection contract.
 - **DOM focus order:** `.ran-booster-package-summary` remains in its natural
   DOM order after the main column (never reordered visually with CSS `order`).

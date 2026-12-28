@@ -481,7 +481,7 @@ All constructor parameters are optional and default to `null` except
   round-trip cleanly without errors).
 - `icon_paths` (`list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd', tone?: 'primary'|'secondary'}>|null = null`):
   nullable so trademark-safe extensions can omit custom artwork and inherit
-  Core's Series 0100 category fallback glyph. When non-null, it must be a
+  Core's category fallback glyph (from Booster's own icon family, Series 0100). When non-null, it must be a
   non-empty list of 1 to 8 path entries totaling at most 4,096 bytes of raw
   supplied path data (counted before trimming). Each entry is either a path `d`
   string (implicitly `'tone' => 'primary'`) or an array with a required string
@@ -496,6 +496,11 @@ All constructor parameters are optional and default to `null` except
   `url()`, alpha channels, 3-digit shorthand and named colors are rejected.
   Colors are decorative accent inputs only; Core renderers verify contrast
   before applying custom colors and collapse them under `forced-colors: active`.
+
+`ExtensionMetadata` carries no `short_label` property or constructor parameter
+under the pre-`1.0` Provider API 17 baseline (providers declare compact labels
+via `ProviderMetadata::$label` and add-ons via `AdminAddOnTab::$label`). Do not
+pass a `short_label` named argument when constructing `ExtensionMetadata`.
 
 #### Extension icons and branding contract
 
@@ -523,25 +528,29 @@ requiring `>= 3.0:1`):
 3. **Case 3 — No custom paths (`icon_paths: null`, recommended default):**
    Prefer omitting `icon_paths` (`null`) and supplying `primary_color` /
    `secondary_color` rather than copying Core path strings or shipping
-   unlicensed third-party logos. Core supplies Series 0100 two-tone filled
-   `24x24` role fallbacks for Git providers (`git-host`) and migrators
-   (`migrator`, painting `secondary` before `primary`):
-   - When `secondary_color` holds `>= 3.0:1` against `#f0f0f1`: inline and
-     framed `40x40` marks render two-tone (contrast-guarded `primary_color` or
-     `currentColor` on primary, `secondary_color` on secondary) on neutral
-     `#ffffff` framed stock.
-   - Else when `primary_color` and `secondary_color` are both set,
-     `secondary_color` is `< 3.0:1` against `#f0f0f1`, and
+   unlicensed third-party logos. Git providers automatically receive Core's
+   two-tone filled `24x24` `git-host` role fallback (painting `secondary`
+   before `primary`; Core also keeps a two-tone `migrator` glyph internally for
+   Core migrator surfaces, while non-provider `AdminAddOnTab` surfaces
+   automatically receive the `extensions` fallback):
+   - On `git-host` when `secondary_color` holds `>= 3.0:1` against `#f0f0f1`:
+     inline and framed `40x40` marks render two-tone (contrast-guarded
+     `primary_color` or `currentColor` on primary, `secondary_color` on
+     secondary) on neutral `#ffffff` framed stock.
+   - Else on `git-host` when `primary_color` and `secondary_color` are both
+     set, `secondary_color` is `< 3.0:1` against `#f0f0f1`, and
      `contrast_ratio( $primary, $secondary ) >= 3.0`: inline marks render
      single-tone contrast-guarded `primary_color` (else `currentColor`), while
      framed `40x40` marks render single-tone `primary_color` ink on
      `secondary_color` flat stock.
-   - Else (no `secondary_color` or neither contrast check holds): inline marks
-     render contrast-guarded `primary_color` (else `currentColor`), and framed
-     `40x40` marks stay on `#ffffff` stock with contrast-guarded `primary_color`
-     (else `currentColor`).
-   - Non-split fallbacks such as `extensions` apply contrast-guarded
-     `primary_color` inline (else `currentColor`) and apply `secondary_color`
+   - Else on `git-host` (no `secondary_color` or neither contrast check holds):
+     inline marks render contrast-guarded `primary_color` (else
+     `currentColor`), and framed `40x40` marks stay on `#ffffff` stock with
+     contrast-guarded `primary_color` (else `currentColor`).
+   - Non-provider add-on surfaces (`AdminAddOnContext::identity_mark_html()`,
+     Documentation chapters, and no-artwork Extensions tiles) receive the
+     `extensions` category fallback, which applies contrast-guarded
+     `primary_color` inline (else `currentColor`) and applies `secondary_color`
      stock + `primary_color` ink on framed `40x40` marks when
      `contrast_ratio( $primary, $secondary ) >= 3.0` (else neutral `#ffffff`
      stock + contrast-guarded `primary_color` / `currentColor`).
@@ -555,14 +564,14 @@ requiring `>= 3.0:1`):
 - Core never renders third-party `ExtensionMetadata::$icon_paths` at `128x128`.
   Curated **Booster > Extensions** cards keep their static `128x128` SVG across
   both inactive and active states; `AdminIcon::extension_tile_markup()` renders
-  the Series 0100 Parchment (`#f2efe5`) fallback tile with Core's category
-  glyph and contrast-verified footer band (`>= 3.0:1` vs `#f2efe5`, defaulting
-  to `#10364e`) strictly when an entry has no curated `image_url`.
+  the Parchment (`#f2efe5`) fallback tile with Core's category glyph and
+  contrast-verified footer band (`>= 3.0:1` vs `#f2efe5`, defaulting to
+  `#10364e`) strictly when an entry has no curated `image_url`.
 - Every emitted SVG is decorative (`aria-hidden="true" focusable="false"`).
-  Custom colors are delivered exclusively via CSS custom properties so
-  `@media (forced-colors: active)` collapses all inline marks, secondary paths,
-  tinted identity frames, and fallback tiles cleanly to `Canvas` / `CanvasText`.
-  Author silhouettes so they remain recognizable when collapsed to one color.
+  Inline and framed marks take custom colors from CSS custom properties; the
+  fallback tile uses SVG attributes. Under `@media (forced-colors: active)`,
+  Core's CSS overrides both with `Canvas` / `CanvasText`. Author silhouettes so
+  they remain recognizable when collapsed to one color.
 
 **UI surface and pixel-size matrix:**
 
@@ -571,13 +580,11 @@ requiring `>= 3.0:1`):
 | **Git provider** (`ProviderMetadata::$extension`) | Provider overview identity header (`views/provider.php`), Repository & Package Row 2 metadata, provider buttons/links, Documentation sidebar & chapter headings, no-artwork Extensions fallback tile | `40x40` frame (`22px` glyph), `16px` headings, `15px` CTAs, `14px` inline/sidebar, `128x128` fallback tile (no custom `icon_paths`) | Top-level Admin Shell navigation tabs remain text-only. |
 | **Non-provider add-on** (`AdminAddOnTab::extension()`) — **3-surface cap** | 1. Add-on's own tab header via `$context->identity_mark_html()`; 2. Documentation chapter sidebar (`14px`) & chapter `<h3>` (`16px`, matched by optional `add_on_slug` or chapter `id === add_on_slug`); 3. No-artwork Extensions fallback tile (`128x128`, no custom `icon_paths`) | `40x40` frame (`22px` glyph), `14px` / `16px` Documentation chapter icons, `128x128` fallback tile | Top-level Admin Shell navigation tabs remain text-only, and Core injects no unsolicited banner into add-on tabs. |
 
-**Feature detection (no API version bump):**
+**Feature detection:**
 
-Both `ExtensionMetadata` `'tone'` path entries and
-`AdminAddOnContext::identity_mark_html()` ship together without bumping
-`RAN_BOOSTER_PROVIDER_API_VERSION` or `RAN_BOOSTER_ADDON_API_VERSION`.
-Extensions targeting multiple Core patch releases should feature-detect both
-capabilities with one check:
+Neither `ExtensionMetadata` `'tone'` path entries nor
+`AdminAddOnContext::identity_mark_html()` has its own API version, so check for
+both with:
 
 ```php
 if ( method_exists( \RAN\Admin\AdminAddOnContext::class, 'identity_mark_html' ) ) {

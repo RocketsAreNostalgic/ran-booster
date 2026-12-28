@@ -674,12 +674,12 @@ final class DocumentationViewTest extends TestCase {
 		self::assert_contains_all(
 			$html,
 			array(
-				\RAN\Admin\Component\AdminIcon::extension_markup( $explicit_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true ),
-				\RAN\Admin\Component\AdminIcon::extension_markup( $explicit_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ),
-				\RAN\Admin\Component\AdminIcon::extension_markup( $id_match_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true ),
-				\RAN\Admin\Component\AdminIcon::extension_markup( $id_match_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ),
-				\RAN\Admin\Component\AdminIcon::extension_markup( null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true ),
-				\RAN\Admin\Component\AdminIcon::extension_markup( null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( $explicit_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 14, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( $explicit_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 16, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( $id_match_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 14, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( $id_match_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 16, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 14, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, 'ran-booster-icon--muted', 16, true ),
 			)
 		);
 	}

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
+use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Activity\ActivityRequest;
@@ -25,7 +26,14 @@ use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 
+/** Verifies WordPress update-call announcement deferral, nested/unwound isolation, last-check reads, and skip-thinning heartbeats. */
 final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRuntimeTestCase {
+
+	#[After]
+	protected function reset_activity_globals(): void {
+		unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_storage_test_options'], $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'] );
+		ActivityStore::announce_held();
+	}
 
 	/** Emits the updater's start and completion actions for one check. */
 	private function emit_check( ManagedReleaseTargetRegistrar $registrar, string $status, string $reason, bool $rate_limited = false ): void {
@@ -78,27 +86,17 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 	}
 
 	/**
-	 * Resets this separate process for WordPress's update calls: global doubles of wp_update_plugins(),
-	 * wp_update_themes() and set_site_transient(), queued package calls, and a listener recording each
-	 * announcement's reason, stored row count, and saves made by then. Checks run through check().
+	 * Resets this separate process between update-call phases: queued package calls, transient/hook state,
+	 * pending Activity holds, and a listener recording each announcement's reason, stored row count, and saves made by then.
 	 *
 	 * @param list<list<\Closure(): mixed>> $calls
 	 * @return \ArrayObject<int, array{string, int, list<string>}>
 	 */
 	private function update_call_world( bool $throwing = true, array $calls = array() ): \ArrayObject {
-		require_once __DIR__ . '/UpdateCallWordPressFunctions.php';
-		unset(
-			$GLOBALS['ran_booster_activity_listeners'],
-			$GLOBALS['ran_booster_checked'],
-			$GLOBALS['ran_booster_transients'],
-			$GLOBALS['ran_booster_saves'],
-			$GLOBALS['ran_booster_read_filters'],
-			$GLOBALS['ran_booster_pre_set_filters'],
-			$GLOBALS['ran_booster_post_set_actions'],
-			$GLOBALS['ran_booster_nested'],
-			$GLOBALS['ran_booster_started']
-		);
-		$GLOBALS['ran_booster_update_calls'] = $calls;
+		unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'] );
+		unset( $GLOBALS['ran_booster_checked'], $GLOBALS['ran_booster_transients'], $GLOBALS['ran_booster_saves'], $GLOBALS['ran_booster_read_filters'], $GLOBALS['ran_booster_pre_set_filters'], $GLOBALS['ran_booster_post_set_actions'] );
+		$GLOBALS['ran_booster_runtime_actions'] = array();
+		$GLOBALS['ran_booster_update_calls']    = $calls;
 		ActivityStore::announce_after( static fn (): null => null );
 		[$registrar, , $connection] = $this->recording_world();
 		/** @var \ArrayObject<int, array{string, int, list<string>}> $heard */
@@ -148,7 +146,23 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_word_press_update_calls_announce_checks_once_final_saves_complete(): void {
+	public function test_word_press_update_calls_defer_announcements_across_final_nested_and_unwound_saves(): void {
+		// Clean-slate preflight: global wp_update_*() doubles must not exist in this isolated subprocess before loading them.
+		self::assertFalse( function_exists( 'wp_update_plugins' ) );
+		self::assertFalse( function_exists( 'wp_update_themes' ) );
+		require_once __DIR__ . '/UpdateCallWordPressFunctions.php';
+
+		// Phase 1: Standard, unchanged-preliminary, nested-trigger, pre-save, and post-save final announcements.
+		$this->assert_final_save_announcements();
+
+		// Phase 2: Nested update calls, nested transient writes, and interleaved announce_after() work never release early.
+		$this->assert_nested_saves_and_interleaved_work();
+
+		// Phase 3: Unwound calls release on the next announcement; unchanged final saves release at shutdown last (flips ActivityStore::$finishing).
+		$this->assert_unwound_and_unchanged_releases();
+	}
+
+	private function assert_final_save_announcements(): void {
 		$two_checks = self::checks( 'no_newer_candidate', 'update_available' );
 
 		foreach ( array( 'update_plugins', 'update_themes' ) as $transient ) {
@@ -182,13 +196,7 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 				},
 			);
 			set_site_transient( 'unrelated', 'value' );
-			self::assertSame(
-				array(
-					array( 'no_newer_candidate', 2, $unchanged_saves ),
-					array( 'update_available', 2, $unchanged_saves ),
-				),
-				$returned
-			);
+			self::assertSame( array( array( 'no_newer_candidate', 2, $unchanged_saves ), array( 'update_available', 2, $unchanged_saves ) ), $returned );
 			self::assertSame( array_merge( $unchanged_saves, array( 'unrelated=value' ) ), $GLOBALS['ran_booster_saves'] );
 
 			// 4. Outcome stored inside the final pre-save filter announces after that save writes.
@@ -219,13 +227,7 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 			unset( $GLOBALS['ran_booster_checked'][ $transient ], $GLOBALS['ran_booster_transients'][ $transient ] );
 			self::update( $transient )();
 			$two_call_saves = array_merge( array( "{$transient}=preliminary", "{$transient}=preliminary unchanged" ), $saves );
-			self::assertSame(
-				array(
-					array( 'no_newer_candidate', 2, $two_call_saves ),
-					array( 'update_available', 2, $two_call_saves ),
-				),
-				$heard->getArrayCopy()
-			);
+			self::assertSame( array( array( 'no_newer_candidate', 2, $two_call_saves ), array( 'update_available', 2, $two_call_saves ) ), $heard->getArrayCopy() );
 
 			// 6. Outcome stored in the generic post-save action announces before the update call returns.
 			$heard                                   = $this->update_call_world( false, array( self::checks( 'no_newer_candidate' ) ) );
@@ -237,13 +239,7 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 				},
 			);
 			self::update( $transient )();
-			self::assertSame(
-				array(
-					array( 'no_newer_candidate', 1, $saves ),
-					array( 'update_available', 2, $saves ),
-				),
-				$heard->getArrayCopy()
-			);
+			self::assertSame( array( array( 'no_newer_candidate', 1, $saves ), array( 'update_available', 2, $saves ) ), $heard->getArrayCopy() );
 
 			// 7. Same-type update started from the generic post-save action (and a follow-up check) announces before returning.
 			$heard                                   = $this->update_call_world( false, array( self::checks( 'no_newer_candidate' ), self::checks( 'update_available' ) ) );
@@ -265,28 +261,14 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 				},
 			);
 			self::update( $transient )();
-			$nested_saves = array_merge( $saves, $saves );
-			self::assertSame(
-				array(
-					array( 'no_newer_candidate', 1, $saves ),
-					array( 'update_available', 2, $nested_saves ),
-				),
-				$after_nested
-			);
-			self::assertSame(
-				array(
-					array( 'no_newer_candidate', 1, $saves ),
-					array( 'update_available', 2, $nested_saves ),
-					array( 'no_candidates', 3, $nested_saves ),
-				),
-				$after_post_save
-			);
+			$nested_saves    = array_merge( $saves, $saves );
+			$expected_nested = array( array( 'no_newer_candidate', 1, $saves ), array( 'update_available', 2, $nested_saves ) );
+			self::assertSame( $expected_nested, $after_nested );
+			self::assertSame( array_merge( $expected_nested, array( array( 'no_candidates', 3, $nested_saves ) ) ), $after_post_save );
 		}
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_nested_saves_and_interleaved_work_never_announce_an_update_call_early(): void {
+	private function assert_nested_saves_and_interleaved_work(): void {
 		$three_checks        = self::checks( 'no_newer_candidate', 'release_list_failed', 'update_available' );
 		$three_no_candidates = self::checks( 'no_candidates', 'no_candidates', 'no_candidates' );
 
@@ -317,10 +299,11 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 
 			// 2. Write nested in the final pre-save filter never announces before the outer final save completes.
 			$heard                                  = $this->update_call_world( true, array( $three_checks ) );
+			$nested                                 = false;
 			$GLOBALS['ran_booster_pre_set_filters'] = array(
-				static function ( string $saving, mixed $value ): void {
-					if ( 'checked' === $value && ! isset( $GLOBALS['ran_booster_nested'] ) ) {
-						$GLOBALS['ran_booster_nested'] = true;
+				static function ( string $saving, mixed $value ) use ( &$nested ): void {
+					if ( 'checked' === $value && ! $nested ) {
+						$nested = true;
 						set_site_transient( $saving, 'nested' );
 					}
 				},
@@ -330,10 +313,11 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 
 			// 3. Same call started from the preliminary save's pre-save filter never lets the outer preliminary save announce.
 			$heard                                  = $this->update_call_world( true, array( $three_checks, $three_no_candidates ) );
+			$started                                = false;
 			$GLOBALS['ran_booster_pre_set_filters'] = array(
-				static function ( string $saving, mixed $value ): void {
-					if ( 'preliminary' === $value && ! isset( $GLOBALS['ran_booster_started'] ) ) {
-						$GLOBALS['ran_booster_started'] = true;
+				static function ( string $saving, mixed $value ) use ( &$started ): void {
+					if ( 'preliminary' === $value && ! $started ) {
+						$started = true;
 						self::update( $saving )();
 					}
 				},
@@ -344,10 +328,11 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 
 			// 4. Same call started from the initial site_transient_{$outer} read filter never lets the outer preliminary save announce.
 			$heard                               = $this->update_call_world( true, array( $three_checks, $three_no_candidates ) );
+			$started                             = false;
 			$GLOBALS['ran_booster_read_filters'] = array(
-				static function ( string $reading ): void {
-					if ( ! isset( $GLOBALS['ran_booster_started'] ) ) {
-						$GLOBALS['ran_booster_started'] = true;
+				static function ( string $reading ) use ( &$started ): void {
+					if ( ! $started ) {
+						$started = true;
 						self::update( $reading )();
 					}
 				},
@@ -381,9 +366,7 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 		}
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_unchanged_saves_and_unwound_update_calls_release_outcomes_later(): void {
+	private function assert_unwound_and_unchanged_releases(): void {
 		// 1. An exception unwinding wp_update_plugins() leaves its hostname filter on wp_current_filter; the next Booster announcement delivers stranded outcomes once.
 		$failure = new \LogicException( 'Package filter failed.' );
 		$heard   = $this->update_call_world(
@@ -440,16 +423,11 @@ final class ManagedReleaseUpdateCallAnnouncementTest extends ManagedReleaseRunti
 				$check();
 			}
 		};
-		try {
-			// Only WordPress's global functions hold: a check inside a method of the same name announces at once.
-			$wrapper->wp_update_plugins( fn () => $this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' ) );
-			self::assertSame( array( 'no_newer_candidate' ), $fired );
-			$wrapper->wp_update_themes( fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' ) );
-			self::assertCount( 2, $fired );
-		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'] );
-			ActivityStore::announce_held();
-		}
+		// Only WordPress's global functions hold: a check inside a method of the same name announces at once.
+		$wrapper->wp_update_plugins( fn () => $this->emit_check( $registrar, 'succeeded', 'no_newer_candidate' ) );
+		self::assertSame( array( 'no_newer_candidate' ), $fired );
+		$wrapper->wp_update_themes( fn () => $this->emit_check( $registrar, 'succeeded', 'update_available' ) );
+		self::assertCount( 2, $fired );
 	}
 
 	public function test_last_check_reads_shared_row_validates_timestamps_and_scopes_to_current_revision(): void {

@@ -1199,10 +1199,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 
 	public function test_the_vendored_updater_still_registers_the_read_only_check_this_adoption_consumes(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a vendored local source file, not a remote URL.
-		$updater_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativePackageUpdater.php' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a vendored local source file, not a remote URL.
-		$discovery_source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/ReleaseDiscoveryCoordinator.php' );
-		$source           = $updater_source . "\n" . $discovery_source;
+		$source = file_get_contents( dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/WordPress/NativePackageUpdater.php' );
+		self::assertIsString( $source );
 
 		self::assertStringContainsString( "add_filter( 'ran_wp_release_updater_check_releases_v1'", $source );
 		foreach ( array( 'status', 'reason', 'policy', 'relationship', 'installed_version', 'candidate_version', 'candidate_validation_code' ) as $key ) {

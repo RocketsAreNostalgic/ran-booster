@@ -12,117 +12,71 @@ namespace RAN\Tests\WordPress;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ArchiveRequest;
+use RAN\RepositoryProvider\PreparedArchive;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseTargetRegistrar;
 
 final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRuntimeTestCase {
 
-	#[DataProvider( 'release_adoption_targets' )]
-	public function test_release_adoption_readiness_accepts_unmanaged_plugin_and_theme_targets( string $type, string $identifier, ManagedReleaseConfiguration $configuration ): void {
-		$package = $this->package( $type, $identifier, 'plugin' === $type ? 'example' : 'example-theme', DeploymentPolicy::DISABLED );
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
-		$this->install_update_uri_fixture( $type, $identifier );
-		$store     = new RuntimeReleaseStore();
-		$lock      = new RuntimeUpdaterLock();
-		$providers = $this->release_metadata_registry();
-		$facade    = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-			$lock,
-			$providers
+	#[DataProvider( 'release_adoption_cases' )]
+	public function test_release_adoption_readiness(
+		string $type,
+		string $identifier,
+		string $slug,
+		string $header_file,
+		bool|string $collision,
+		bool $expected_ready
+	): void {
+		$package                   = $this->package( $type, $identifier, $slug, DeploymentPolicy::DISABLED );
+		$providers                 = $this->release_metadata_registry(
+			collision: is_string( $collision ) ? new \RuntimeException( $collision ) : $collision
 		);
+		[ $facade, $store, $lock ] = $this->build_facade( $type, $package, providers: $providers, with_update_uri: true );
 
-		self::assertTrue( $facade->release_adoption_ready( $type, $package, $configuration ) );
+		self::assertSame(
+			$expected_ready,
+			$facade->release_adoption_ready( $type, $package, new ManagedReleaseConfiguration( $slug, $header_file ) )
+		);
 		self::assertSame( 0, $lock->acquires );
 		self::assertSame( array(), $store->transitions );
 	}
 
-	/** @return iterable<string, array{string,string,ManagedReleaseConfiguration}> */
-	public static function release_adoption_targets(): iterable {
-		yield 'plugin' => array( 'plugin', 'example/example.php', new ManagedReleaseConfiguration( 'example', 'example.php' ) );
-		yield 'theme' => array( 'theme', 'example-theme', new ManagedReleaseConfiguration( 'example-theme', 'style.css' ) );
-	}
-
-	public function test_release_adoption_readiness_refuses_a_provider_native_target_collision(): void {
-		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED );
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes = $this->createStub( ThemeRepository::class );
-		$store  = new RuntimeReleaseStore();
-		$lock   = new RuntimeUpdaterLock();
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-		$providers = $this->release_metadata_registry( collision: true );
-		$facade    = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-			$lock,
-			$providers
-		);
-
-		self::assertFalse( $facade->release_adoption_ready( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		self::assertSame( 0, $lock->acquires );
-		self::assertSame( array(), $store->transitions );
-	}
-
-	public function test_release_adoption_readiness_fails_closed_when_the_native_target_probe_is_unavailable(): void {
-		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED );
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes = $this->createStub( ThemeRepository::class );
-		$store  = new RuntimeReleaseStore();
-		$lock   = new RuntimeUpdaterLock();
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-		$providers = $this->release_metadata_registry( collision: new \RuntimeException( 'native target query unavailable' ) );
-		$facade    = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-			$lock,
-			$providers
-		);
-
-		self::assertFalse( $facade->release_adoption_ready( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		self::assertSame( 0, $lock->acquires );
-		self::assertSame( array(), $store->transitions );
+	/** @return iterable<string, array{string, string, string, string, bool|string, bool}> */
+	public static function release_adoption_cases(): iterable {
+		yield 'unmanaged plugin' => array( 'plugin', 'example/example.php', 'example', 'example.php', false, true );
+		yield 'unmanaged theme' => array( 'theme', 'example-theme', 'example-theme', 'style.css', false, true );
+		yield 'provider native target collision' => array( 'plugin', 'example/example.php', 'example', 'example.php', true, false );
+		yield 'native target probe unavailable' => array( 'plugin', 'example/example.php', 'example', 'example.php', 'native target query unavailable', false );
 	}
 
 	public function test_read_only_preflight_binds_target_revision_and_channel_without_mutation(): void {
-		$plugin  = $this->package(
-			'plugin',
-			'example/example.php',
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
-		);
-		$theme   = $this->package(
-			'theme',
-			'example-theme',
-			'example-theme',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH,
-			repository_id: 'theme-preflight-repository'
-		);
+		$plugin  = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$theme   = $this->package( 'theme', 'example-theme', 'example-theme', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, repository_id: 'theme-preflight-repository' );
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
-			static function () use ( &$plugin ) {
+			static function () use ( &$plugin ): Package {
 				return $plugin;
 			}
 		);
@@ -137,23 +91,27 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		$listings    = array();
 		$inspections = array();
 		$providers   = $this->release_metadata_registry(
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The release-runtime fixture callback retains the registered factory or provider callable signature while returning a controlled result.
 			list_releases: static function ( string $type, RepositoryReference $repository, string $channel ) use ( &$listings ): RepositoryReleaseCandidateList {
-				$listings[] = compact( 'type', 'repository', 'channel' );
+				$listings[] = array(
+					'type'       => $type,
+					'repository' => $repository,
+					'channel'    => $channel,
+				);
 				$ids        = 'plugin' === $type ? array( '101', '102' ) : array( '201' );
 
-				$candidates = array_map(
-					static fn ( string $id ): RepositoryReleaseCandidate => new RepositoryReleaseCandidate(
-						$id,
-						'v2.0.0',
-						'2.0.0',
-						false,
-						'2026-08-17T12:00:00Z',
-						array( 'example.zip' )
-					),
-					$ids
+				return new RepositoryReleaseCandidateList(
+					array_map(
+						static fn ( string $id ): RepositoryReleaseCandidate => new RepositoryReleaseCandidate(
+							$id,
+							'v2.0.0',
+							'2.0.0',
+							false,
+							'2026-08-17T12:00:00Z',
+							array( 'example.zip' )
+						),
+						$ids
+					)
 				);
-				return new RepositoryReleaseCandidateList( $candidates );
 			},
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ) use ( &$inspections ): RepositoryReleaseInspection {
 				$inspections[] = array(
@@ -178,17 +136,11 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				);
 			}
 		);
-		$facade = $this->facade(
+		$facade      = $this->facade(
 			$plugins,
 			$themes,
 			$store,
-			$this->registrar(
-				$plugins,
-				$themes,
-				$store,
-				$lock,
-				$this->release_metadata_registry()
-			),
+			$this->registrar( $plugins, $themes, $store, $lock, $this->release_metadata_registry() ),
 			$lock,
 			$providers
 		);
@@ -204,16 +156,13 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 2, 'stable' ) );
 		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'preview' ) );
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'prerelease' ) );
-		unset( $GLOBALS['ran_booster_test_capabilities'] );
+		try {
+			self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'prerelease' ) );
+		} finally {
+			unset( $GLOBALS['ran_booster_test_capabilities'] );
+		}
 
-		$plugin = $this->package(
-			'plugin',
-			'example/example.php',
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::RELEASE_ASSET
-		);
+		$plugin = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::RELEASE_ASSET );
 		self::assertNull( $facade->preflight( 'plugin', 'example/example.php', 1, 'stable' ) );
 
 		self::assertSame( array( 'plugin', 'theme' ), array_column( $listings, 'type' ) );
@@ -226,49 +175,25 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertSame( 0, $lock->acquires );
 	}
 
-	public function test_enable_refuses_arepository_already_owned_by_another_branch_package(): void {
-		$root    = $this->package(
-			'plugin',
-			'example/example.php',
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
-		);
-		$nested  = $this->package(
-			'plugin',
-			'other/other.php',
-			'other',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH,
-			subdirectory: 'packages/other'
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $root );
-		$plugins->method( 'all_deployment_plugins' )->willReturn(
-			array(
-				'example/example.php' => $root,
-				'other/other.php'     => $nested,
-			)
-		);
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$store          = new RuntimeReleaseStore();
-		$lock           = new RuntimeUpdaterLock();
-		$provider_calls = 0;
-		$providers      = $this->release_metadata_registry(
+	public function test_enable_refuses_repository_already_owned_by_another_branch_package(): void {
+		$root                      = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$nested                    = $this->package( 'plugin', 'other/other.php', 'other', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, subdirectory: 'packages/other' );
+		$provider_calls            = 0;
+		$providers                 = $this->release_metadata_registry(
 			list_releases: static function () use ( &$provider_calls ): never {
 				++$provider_calls;
 				throw new \RuntimeException( 'Provider preflight must not run for a repository conflict.' );
 			}
 		);
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-			$lock,
-			$providers
+		[ $facade, $store, $lock ] = $this->build_facade(
+			'plugin',
+			$root,
+			providers: $providers,
+			all_plugins: array(
+				'example/example.php' => $root,
+				'other/other.php'     => $nested,
+			),
+			with_update_uri: true
 		);
 
 		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
@@ -284,42 +209,37 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertSame( 1, $root->get_source_revision() );
 	}
 
-	public function test_enable_treats_missing_repository_identity_and_guard_read_failure_as_unavailable(): void {
-		foreach ( array( 'missing identity', 'unavailable guard' ) as $case ) {
-			$package = $this->package(
-				'plugin',
-				'example/example.php',
-				'example',
-				DeploymentPolicy::MANUAL,
-				source: PackageSource::BRANCH,
-				provider_repository_id: 'missing identity' === $case ? '' : null
-			);
-			if ( 'unavailable guard' === $case ) {
-				$this->repository_rows["plugin\0example/example.php"]->source = 'unknown';
-			}
-			$plugins = $this->createStub( PluginRepository::class );
-			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-			$themes = $this->createStub( ThemeRepository::class );
-			$store  = new RuntimeReleaseStore();
-			$lock   = new RuntimeUpdaterLock();
-			$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-			$facade = $this->facade(
-				$plugins,
-				$themes,
-				$store,
-				$this->registrar( $plugins, $themes, $store, $lock, $this->release_metadata_registry() ),
-				$lock,
-				$this->release_metadata_registry()
-			);
-
-			$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
-			self::assertSame( 'release_unavailable', $result->code(), $case );
-			if ( 'unavailable guard' === $case ) {
-				self::assertSame( 'release_unavailable', $facade->status( 'plugin', 'example/example.php' )->failure_code(), $case );
-			}
-			self::assertSame( array(), $store->transitions, $case );
-			self::assertSame( 0, $lock->acquires, $case );
+	#[DataProvider( 'unavailable_enable_cases' )]
+	public function test_enable_treats_missing_repository_identity_and_guard_read_failure_as_unavailable(
+		?string $provider_repository_id,
+		bool $corrupt_guard_row
+	): void {
+		$package = $this->package(
+			'plugin',
+			'example/example.php',
+			'example',
+			DeploymentPolicy::MANUAL,
+			source: PackageSource::BRANCH,
+			provider_repository_id: $provider_repository_id
+		);
+		if ( $corrupt_guard_row ) {
+			$this->repository_rows["plugin\0example/example.php"]->source = 'unknown';
 		}
+		[ $facade, $store, $lock ] = $this->build_facade( 'plugin', $package, with_update_uri: true );
+
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
+		self::assertSame( 'release_unavailable', $result->code() );
+		if ( $corrupt_guard_row ) {
+			self::assertSame( 'release_unavailable', $facade->status( 'plugin', 'example/example.php' )->failure_code() );
+		}
+		self::assertSame( array(), $store->transitions );
+		self::assertSame( 0, $lock->acquires );
+	}
+
+	/** @return iterable<string, array{?string, bool}> */
+	public static function unavailable_enable_cases(): iterable {
+		yield 'missing identity' => array( '', false );
+		yield 'unavailable guard' => array( null, true );
 	}
 
 	public function test_switch_download_is_refused_when_a_repository_conflict_appears_after_admission(): void {
@@ -337,38 +257,19 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
 	}
 
-	public function test_facade_refuses_branch_package_reserved_by_core_self_updater(): void {
-		$identifier = 'ran-booster/ran-booster.php';
-		$package    = $this->package(
-			'plugin',
-			$identifier,
-			'ran-booster',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
-		);
-		$plugins    = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore();
-		$providers = $this->release_metadata_registry();
-		$registrar = $this->registrar(
-			$plugins,
-			$themes,
-			$store,
-			new RuntimeUpdaterLock(),
-			$providers
-		);
-		$registrar->reserve_core_self_update_target( $identifier );
-		$expected_action = 'ran-booster-release-tracking-enable-plugin-' . $identifier . '-1-gh:123456789:11111111-1111-4111-8111-111111111111';
-		$this->install_update_uri_fixture( 'plugin', $identifier );
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$providers
-		);
+	#[DataProvider( 'ran_updater_conflict_cases' )]
+	public function test_facade_refuses_branch_package_already_managed_by_ran_updater(
+		string $identifier,
+		string $slug,
+		bool $reserve_self_update,
+		bool $provider_collision
+	): void {
+		$package                          = $this->package( 'plugin', $identifier, $slug, DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$providers                        = $this->release_metadata_registry( collision: $provider_collision );
+		[ $facade, $store, , $registrar ] = $this->build_facade( 'plugin', $package, providers: $providers, with_update_uri: true );
+		if ( $reserve_self_update ) {
+			$registrar->reserve_core_self_update_target( $identifier );
+		}
 
 		$status = $facade->status( 'plugin', $identifier );
 		$result = $facade->enable( 'plugin', $identifier, 1, 'stable' );
@@ -380,76 +281,25 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertCount( 0, $store->transitions );
 	}
 
-	public function test_facade_refuses_branch_package_already_registered_by_the_ranupdater(): void {
-		$package = $this->package(
-			'plugin',
-			'example/example.php',
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes          = $this->createStub( ThemeRepository::class );
-		$store           = new RuntimeReleaseStore();
-		$registrar       = $this->registrar(
-			$plugins,
-			$themes,
-			$store,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry( collision: true )
-		);
-		$expected_action = 'ran-booster-release-tracking-enable-plugin-example/example.php-1-gh:123456789:11111111-1111-4111-8111-111111111111';
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry( collision: true )
-		);
-
-		$status = $facade->status( 'plugin', 'example/example.php' );
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
-
-		self::assertSame( ReleaseTrackingEligibility::TARGET_ALREADY_USES_RAN_UPDATER, $status->eligibility()->code() );
-		self::assertFalse( $status->eligible() );
-		self::assertSame( 'target_already_uses_ran_updater', $result->code() );
-		self::assertFalse( $result->successful() );
-		self::assertCount( 0, $store->transitions );
+	/** @return iterable<string, array{string, string, bool, bool}> */
+	public static function ran_updater_conflict_cases(): iterable {
+		yield 'reserved by core self updater' => array( 'ran-booster/ran-booster.php', 'ran-booster', true, false );
+		yield 'already registered by provider' => array( 'example/example.php', 'example', false, true );
 	}
 
 	public function test_failed_fresh_release_validation_leaves_source_state_unchanged(): void {
-		$package = $this->package(
+		$package            = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::AUTOMATIC, source: PackageSource::BRANCH );
+		$providers          = $this->release_metadata_registry(
+			inspect: static function (): RepositoryReleaseInspection {
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
+			}
+		);
+		[ $facade, $store ] = $this->build_facade(
 			'plugin',
-			'example/example.php',
-			'example',
-			DeploymentPolicy::AUTOMATIC,
-			source: PackageSource::BRANCH
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store     = new RuntimeReleaseStore();
-		$registrar = $this->registrar(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
-		);
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-		$facade = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry(
-				inspect: static function (): RepositoryReleaseInspection {
-					throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
-				}
-			)
+			$package,
+			providers: $providers,
+			registrar_providers: $this->release_metadata_registry(),
+			with_update_uri: true
 		);
 
 		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
@@ -461,38 +311,27 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertSame( DeploymentPolicy::AUTOMATIC, $package->get_deployment_policy() );
 	}
 
-	public function test_nested_branch_plugin_is_rejected_before_release_provider_work(): void {
-		$package = $this->package(
-			'plugin',
-			'example/example.php',
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH,
-			subdirectory: 'packages/example'
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes     = $this->createStub( ThemeRepository::class );
-		$store      = new RuntimeReleaseStore();
-		$list_calls = 0;
-		$providers  = $this->release_metadata_registry(
+	#[DataProvider( 'nested_branch_cases' )]
+	public function test_nested_branch_package_is_rejected_before_release_provider_work(
+		string $type,
+		string $identifier,
+		string $slug,
+		string $subdirectory,
+		string $channel
+	): void {
+		$package            = $this->package( $type, $identifier, $slug, DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, subdirectory: $subdirectory );
+		$list_calls         = 0;
+		$providers          = $this->release_metadata_registry(
 			list_releases: static function () use ( &$list_calls ): RepositoryReleaseCandidateList {
 				++$list_calls;
 
 				return new RepositoryReleaseCandidateList( array() );
 			}
 		);
-		$facade     = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $providers ),
-			new RuntimeUpdaterLock(),
-			$providers
-		);
+		[ $facade, $store ] = $this->build_facade( $type, $package, providers: $providers );
 
-		$status = $facade->status( 'plugin', 'example/example.php' );
-		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
+		$status = $facade->status( $type, $identifier );
+		$result = $facade->enable( $type, $identifier, 1, $channel );
 
 		self::assertSame( 'subdirectory_not_supported', $status->eligibility()->code() );
 		self::assertSame( 'subdirectory_not_supported', $result->code() );
@@ -500,75 +339,24 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertSame( array(), $store->transitions );
 	}
 
-	public function test_nested_branch_theme_is_rejected_for_prerelease_before_release_provider_work(): void {
-		$package = $this->package(
-			'theme',
-			'example-theme',
-			'example-theme',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH,
-			subdirectory: 'themes/example'
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
-		$store      = new RuntimeReleaseStore();
-		$list_calls = 0;
-		$providers  = $this->release_metadata_registry(
-			list_releases: static function () use ( &$list_calls ): RepositoryReleaseCandidateList {
-				++$list_calls;
-
-				return new RepositoryReleaseCandidateList( array() );
-			}
-		);
-		$facade     = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $providers ),
-			new RuntimeUpdaterLock(),
-			$providers
-		);
-
-		$status = $facade->status( 'theme', 'example-theme' );
-		$result = $facade->enable( 'theme', 'example-theme', 1, 'prerelease' );
-
-		self::assertSame( 'subdirectory_not_supported', $status->eligibility()->code() );
-		self::assertSame( 'subdirectory_not_supported', $result->code() );
-		self::assertSame( 0, $list_calls );
-		self::assertSame( array(), $store->transitions );
+	/** @return iterable<string, array{string, string, string, string, string}> */
+	public static function nested_branch_cases(): iterable {
+		yield 'plugin stable' => array( 'plugin', 'example/example.php', 'example', 'packages/example', 'stable' );
+		yield 'theme prerelease' => array( 'theme', 'example-theme', 'example-theme', 'themes/example', 'prerelease' );
 	}
 
 	public function test_legacy_nested_release_status_and_channel_changes_use_the_same_bounded_reason(): void {
-		$package = $this->package(
+		$package                   = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, subdirectory: 'packages/example' );
+		[ $facade, $store, $lock ] = $this->build_facade(
 			'plugin',
-			'example/example.php',
-			'example',
-			DeploymentPolicy::MANUAL,
-			subdirectory: 'packages/example'
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore(
-			array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
-		);
-		$lock      = new RuntimeUpdaterLock();
-		$providers = $this->release_metadata_registry();
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-			$lock,
-			$providers
+			$package,
+			configurations: array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) ),
+			with_update_uri: true
 		);
 
 		$status = $facade->status( 'plugin', 'example/example.php' );
 		foreach ( array( 'stable', 'prerelease' ) as $channel ) {
-			$result = $facade->change_channel( 'plugin', 'example/example.php', 1, $channel );
-			self::assertSame( 'subdirectory_not_supported', $result->code() );
+			self::assertSame( 'subdirectory_not_supported', $facade->change_channel( 'plugin', 'example/example.php', 1, $channel )->code() );
 		}
 
 		self::assertSame( 'subdirectory_not_supported', $status->eligibility()->code() );
@@ -577,9 +365,12 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		self::assertSame( 0, $lock->acquires );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_a_paused_site_refuses_switching_to_branch_while_allowing_preview(): void {
+		$previous_environment = $GLOBALS['ran_booster_test_environment_type'] ?? null;
+		$previous_home_url    = $GLOBALS['ran_booster_test_home_url'] ?? null;
+		$previous_options     = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		$previous_wpdb        = $GLOBALS['wpdb'] ?? null;
+
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		$GLOBALS['ran_booster_storage_test_options']  = array();
@@ -595,32 +386,16 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				return null;
 			}
 		};
-		$package         = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL );
-		$plugins         = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore(
-			array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
-		);
-		$lock      = new RuntimeUpdaterLock();
-		$providers = $this->release_metadata_registry();
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-			$lock,
-			$providers
-		);
 
-		$directory = sys_get_temp_dir() . '/ran-booster-paused-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-19T12:00:00Z' ) );
-		$capture->start();
-		\RAN\Logging\BoosterLogger::configure_capture( $capture );
 		try {
+			$package            = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL );
+			[ $facade, $store ] = $this->build_facade(
+				'plugin',
+				$package,
+				configurations: array( "plugin\0example/example.php" => new ManagedReleaseConfiguration( 'example', 'example.php' ) ),
+				with_update_uri: true
+			);
+
 			self::assertSame(
 				array( 'source_paused', 'release_channel_changed', 'source_changed', 'release_channel_current' ),
 				array(
@@ -630,24 +405,39 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 					$facade->change_channel( 'plugin', 'example/example.php', 1, 'stable' )->code(),
 				)
 			);
-			$entries = array_column( $capture->snapshot()['entries'], 'line' );
+			// Only the branch switch refusal writes a source_paused line.
+			self::assertSame(
+				array( '[ran-booster] release operation refused {"event":"release_operation_refused","outcome_code":"source_paused"}' ),
+				$this->captured_log_lines()
+			);
+			self::assertSame( array(), $store->transitions );
+			self::assertSame( array( 'prerelease' ), array_column( $store->channel_changes, 'channel' ) );
 		} finally {
-			\RAN\Logging\BoosterLogger::configure_capture( null );
-			foreach ( (array) glob( $directory . '/*' ) as $path ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
-				unlink( (string) $path );
+			if ( null === $previous_environment ) {
+				unset( $GLOBALS['ran_booster_test_environment_type'] );
+			} else {
+				$GLOBALS['ran_booster_test_environment_type'] = $previous_environment;
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
-			rmdir( $directory );
+			if ( null === $previous_home_url ) {
+				unset( $GLOBALS['ran_booster_test_home_url'] );
+			} else {
+				$GLOBALS['ran_booster_test_home_url'] = $previous_home_url;
+			}
+			if ( null === $previous_options ) {
+				unset( $GLOBALS['ran_booster_storage_test_options'] );
+			} else {
+				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+			if ( null === $previous_wpdb ) {
+				unset( $GLOBALS['wpdb'] );
+			} else {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the prior database handle after the paused-site policy check.
+				$GLOBALS['wpdb'] = $previous_wpdb;
+			}
 		}
-		// Only the branch switch refusal writes a source_paused line.
-		self::assertSame( array( '[ran-booster] release operation refused {"event":"release_operation_refused","outcome_code":"source_paused"}' ), $entries );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_enable_forwards_allow_older_to_exact_install_only_when_explicitly_confirmed(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),
@@ -692,19 +482,9 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 		);
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_enable_refuses_disabled_policy_before_install(): void {
-		$installs      = 0;
-		$disabled      = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source: PackageSource::BRANCH );
-		$disabled_repo = $this->createStub( PluginRepository::class );
-		$disabled_repo->method( 'booster_plugin_from_file' )->willReturn( $disabled );
-		$disabled_repo->method( 'all_deployment_plugins' )->willReturn( array() );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore();
-		$providers = $this->release_metadata_registry();
-		$registrar = $this->registrar( $disabled_repo, $themes, $store, new RuntimeUpdaterLock(), $providers );
-		$this->install_update_uri_fixture( 'plugin', 'example/example.php' );
+		$installs = 0;
+		$disabled = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::DISABLED, source: PackageSource::BRANCH );
 		$this->seed_update_transient( 'plugin', 'example/example.php' );
 		$this->stub_exact_install(
 			static function () use ( &$installs ): string {
@@ -712,17 +492,11 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				return 'installed';
 			}
 		);
-		$disabled_facade = $this->facade(
-			$disabled_repo,
-			$themes,
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$providers
-		);
-		$disabled_result = $disabled_facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
-		self::assertFalse( $disabled_result->successful() );
-		self::assertSame( 'policy_disabled', $disabled_result->code() );
+		[ $facade ] = $this->build_facade( 'plugin', $disabled, all_plugins: array(), with_update_uri: true );
+
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
+		self::assertFalse( $result->successful() );
+		self::assertSame( 'policy_disabled', $result->code() );
 		self::assertSame( 0, $installs );
 		self::assertSame( array(), $this->shutdown_rechecks() );
 		$this->assert_recheck_not_requested( 'plugin', 'example/example.php' );
@@ -741,7 +515,8 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				return 'installed';
 			}
 		);
-		$result     = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
+
+		$result = $facade->enable( 'plugin', 'example/example.php', 1, 'stable' );
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'policy_forced_off', $result->code() );
 		self::assertSame( 0, $installs );
@@ -750,46 +525,22 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 	}
 
 	public function test_expected_update_uri_provider_request_failure_surfaces_provider_access_unavailable(): void {
-		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes    = $this->createStub( ThemeRepository::class );
-		$store     = new RuntimeReleaseStore();
-		$lock      = new RuntimeUpdaterLock();
-		$provider  = new class() implements \RAN\RepositoryProvider\RepositoryProvider, \RAN\RepositoryProvider\RepositoryReleaseSupport {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+		$package   = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		$provider  = new class() implements RepositoryProvider, RepositoryReleaseSupport {
+			use SuppliesProviderDiagnostics;
 
-			public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
-				return new \RAN\RepositoryProvider\ProviderMetadata(
-					\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
-					'GitHub',
-					'https://github.com/',
-					'Owner'
-				);
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
 			}
 
-			public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
-				return new \RAN\RepositoryProvider\RepositoryDescriptor(
-					\RAN\RepositoryProvider\ProviderCode::parse( 'gh' ),
-					$request->locator,
-					'example',
-					'123456789',
-					false,
-					'main',
-					$request->credential_id
-				);
-			}
-
-			public function prepare_archive( \RAN\RepositoryProvider\ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
+			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
 				unset( $request );
 				throw new \RuntimeException( 'Unused.' );
 			}
 
 			public function expected_update_uri( RepositoryReference $repository ): string {
 				unset( $repository );
-				throw new \RAN\RepositoryProvider\ProviderRequestFailed(
-					new \RAN\RepositoryProvider\ProviderFailure( 'credential_missing' )
-				);
+				throw new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) );
 			}
 
 			public function release_details_url( RepositoryReference $repository, string $tag ): string {
@@ -807,19 +558,51 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				throw new \RuntimeException( 'Unused.' );
 			}
 		};
-		$providers = new \RAN\RepositoryProvider\ProviderRegistry( array( $provider ) );
+		$providers = new ProviderRegistry( array( $provider ) );
 		$providers->seal();
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $providers ),
-			$lock,
-			$providers
-		);
+		[ $facade ] = $this->build_facade( 'plugin', $package, providers: $providers );
 
 		$status = $facade->status( 'plugin', 'example/example.php' );
 		self::assertSame( ReleaseTrackingEligibility::PROVIDER_ACCESS_UNAVAILABLE, $status->eligibility()->code() );
 		self::assertSame( 'credential_missing', $status->eligibility()->provider_failure_reason() );
+	}
+
+	/**
+	 * Build a single-package facade wired with matched registrar, store, and lock doubles.
+	 *
+	 * @param array<string, ManagedReleaseConfiguration> $configurations
+	 * @param array<string, Package>|null                $all_plugins
+	 * @return array{NativeReleaseTrackingFacade, RuntimeReleaseStore, RuntimeUpdaterLock, ManagedReleaseTargetRegistrar}
+	 */
+	private function build_facade(
+		string $type,
+		Package $package,
+		?ProviderRegistry $providers = null,
+		?ProviderRegistry $registrar_providers = null,
+		array $configurations = array(),
+		?array $all_plugins = null,
+		bool $with_update_uri = false
+	): array {
+		$plugins = $this->createStub( PluginRepository::class );
+		$themes  = $this->createStub( ThemeRepository::class );
+		if ( 'plugin' === $type ) {
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		} else {
+			$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
+		}
+		if ( null !== $all_plugins ) {
+			$plugins->method( 'all_deployment_plugins' )->willReturn( $all_plugins );
+			$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		}
+		if ( $with_update_uri ) {
+			$this->install_update_uri_fixture( $type, $package->get_identifier() );
+		}
+		$store       = new RuntimeReleaseStore( $configurations );
+		$lock        = new RuntimeUpdaterLock();
+		$providers ??= $this->release_metadata_registry();
+		$registrar   = $this->registrar( $plugins, $themes, $store, $lock, $registrar_providers ?? $providers );
+		$facade      = $this->facade( $plugins, $themes, $store, $registrar, $lock, $providers );
+
+		return array( $facade, $store, $lock, $registrar );
 	}
 }

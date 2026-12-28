@@ -1,12 +1,19 @@
 <?php
+/**
+ * Tests GitHub provider superseding, conflict isolation, namespace guards, and claimant path attribution.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\ProviderCode;
@@ -18,17 +25,24 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Tests\Support\CapturesBoosterLog;
 
-require_once __DIR__ . '/GitHubSupersedeWordPressFunctions.php';
-
 /** A plugin supersedes the bundled GitHub module for the request; a failed or conflicting claim leaves GitHub unavailable. */
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
 final class GitHubSupersedeRegistrationTest extends TestCase {
 	use CapturesBoosterLog;
 
 	private int $bundled_calls = 0;
 
 	private bool $bundled_fails = false;
+
+	#[Before]
+	protected function clear_supersede_globals(): void {
+		unset( $GLOBALS['ran_booster_supersede_provider'], $GLOBALS['wp_plugin_paths'] );
+	}
+
+	#[After]
+	protected function restore_test_state(): void {
+		$this->stop_log_capture();
+		unset( $GLOBALS['ran_booster_supersede_provider'], $GLOBALS['wp_plugin_paths'] );
+	}
 
 	public function test_without_a_claim_core_registers_the_bundled_module_at_seal(): void {
 		$registry = $this->registry();
@@ -65,34 +79,45 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		$this->assert_unavailable( $registry );
 	}
 
-	/** @return iterable<string, array{string, list<string>}> */
+	/** @return iterable<string, array{string}> */
 	public static function failed_claims(): iterable {
-		yield 'a factory defined outside the plugin directories' => array( 'outside', array() );
-		yield 'a factory without the Provider API 15 signature' => array( 'legacy', array( 'alpha' ) );
-		yield 'a factory that throws' => array( 'throws', array( 'alpha' ) );
-		yield 'a provider that is not GitHub' => array( 'foreign', array( 'alpha' ) );
+		yield 'a factory without the Provider API 15 signature' => array( 'legacy' );
+		yield 'a factory that throws' => array( 'throws' );
+		yield 'a provider that is not GitHub' => array( 'foreign' );
 	}
 
-	/** @param list<string> $claimants */
 	#[DataProvider( 'failed_claims' )]
-	public function test_a_failed_claim_leaves_github_unavailable_without_the_bundled_module( string $claim, array $claimants ): void {
+	public function test_a_failed_claim_leaves_github_unavailable_without_the_bundled_module( string $claim ): void {
 		$GLOBALS['ran_booster_supersede_provider'] = match ( $claim ) {
-			'throws' => null,
+			'throws'  => null,
 			'foreign' => $this->provider( 'https://gitlab.com/' ),
-			default => $this->provider(),
+			default   => $this->provider(),
 		};
 		$registry = $this->registry();
+		$registry->supersede_github( 'legacy' === $claim ? self::alpha()['legacy'] : self::alpha()['valid'] );
+		$registry->seal();
+		self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $registry->github_supplier() );
+		self::assertSame( array( 'alpha' ), $registry->github_claimants() );
+		$this->assert_unavailable( $registry );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_an_unattributed_outside_claim_leaves_github_unavailable_without_running_factory(): void {
+		self::assertFalse( defined( 'WP_PLUGIN_DIR' ) );
+		self::assertFalse( function_exists( 'plugin_basename' ) );
+		require_once __DIR__ . '/GitHubSupersedeWordPressFunctions.php';
+
+		$registry = $this->registry();
 		$registry->supersede_github(
-			match ( $claim ) {
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The unattributed claim keeps the Provider API 15 factory signature so only attribution can fail; it must never run.
-				'outside' => static fn ( ProviderCredentialStore $credentials, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ): never => throw new \LogicException( 'An unattributed claim must never run.' ),
-				'legacy' => self::alpha()['legacy'],
-				default => self::alpha()['valid'],
+			static function ( ProviderCredentialStore $credentials, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ): never {
+				unset( $credentials, $evidence, $context );
+				throw new \LogicException( 'An unattributed claim must never run.' );
 			}
 		);
 		$registry->seal();
 		self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $registry->github_supplier() );
-		self::assertSame( $claimants, $registry->github_claimants() );
+		self::assertSame( array(), $registry->github_claimants() );
 		$this->assert_unavailable( $registry );
 	}
 
@@ -124,27 +149,17 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		$registry            = $this->registry();
 		$before_seal         = $registry->bundled_github_failed();
 		$this->start_log_capture();
-		try {
-			$registry->seal();
-			self::assertSame( 1, $this->bundled_calls );
-			self::assertNull( $registry->github_supplier() );
-			self::assertArrayNotHasKey( 'gh', $registry->metadata() );
-			self::assertFalse( $before_seal );
-			self::assertTrue( $registry->bundled_github_failed() );
-			$lines = $this->captured_log_lines();
-			self::assertNotEmpty(
-				array_filter(
-					$lines,
-					static fn ( string $line ): bool => str_contains( $line, '"step":"provider_factory"' )
-						&& str_contains( $line, '"provider":"gh"' )
-						&& str_contains( $line, '"provider_source":"bundled"' )
-				)
-			);
-			foreach ( $lines as $line ) {
-				self::assertStringNotContainsString( 'bundled failure', $line );
-			}
-		} finally {
-			$this->stop_log_capture();
+
+		$registry->seal();
+		self::assertSame( 1, $this->bundled_calls );
+		self::assertNull( $registry->github_supplier() );
+		self::assertArrayNotHasKey( 'gh', $registry->metadata() );
+		self::assertFalse( $before_seal );
+		self::assertTrue( $registry->bundled_github_failed() );
+		$lines = $this->captured_log_lines();
+		$this->assert_logged_factory_failure( $lines, 'bundled' );
+		foreach ( $lines as $line ) {
+			self::assertStringNotContainsString( 'bundled failure', $line );
 		}
 	}
 
@@ -152,25 +167,15 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		$GLOBALS['ran_booster_supersede_provider'] = null;
 		$registry                                  = $this->registry();
 		$this->start_log_capture();
-		try {
-			$registry->supersede_github( self::alpha()['valid'] );
-			$registry->seal();
-			self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $registry->github_supplier() );
-			$lines = $this->captured_log_lines();
-			self::assertNotEmpty(
-				array_filter(
-					$lines,
-					static fn ( string $line ): bool => str_contains( $line, '"step":"provider_factory"' )
-						&& str_contains( $line, '"provider":"gh"' )
-						&& str_contains( $line, '"provider_source":"addon"' )
-				)
-			);
-			foreach ( $lines as $line ) {
-				self::assertStringNotContainsString( 'The test supplies no provider.', $line );
-				self::assertStringNotContainsString( dirname( __DIR__ ), $line );
-			}
-		} finally {
-			$this->stop_log_capture();
+
+		$registry->supersede_github( self::alpha()['valid'] );
+		$registry->seal();
+		self::assertSame( ProviderRegistry::GITHUB_SUPERSEDE_FAILED, $registry->github_supplier() );
+		$lines = $this->captured_log_lines();
+		$this->assert_logged_factory_failure( $lines, 'addon' );
+		foreach ( $lines as $line ) {
+			self::assertStringNotContainsString( 'The test supplies no provider.', $line );
+			self::assertStringNotContainsString( dirname( __DIR__ ), $line );
 		}
 	}
 
@@ -185,26 +190,22 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		$bitbucket                                 = $this->provider( 'https://bitbucket.org/', 'bb', 'Bitbucket' );
 		$GLOBALS['ran_booster_supersede_provider'] = $gitlab;
 		$registry                                  = $this->registry();
-
 		$this->start_log_capture();
-		try {
-			$registry->register_with_credential_store( 'gl', self::alpha()['valid'] );
-			$registry->register_with_credential_store( 'gl', require dirname( __DIR__ ) . '/fixtures/github-supersede/beta/factory.php' );
-			$registry->register( $bitbucket );
-			$registry->seal();
 
-			self::assertSame( array( 'gl' => array( 'alpha', 'beta' ) ), $registry->conflicted_providers() );
-			self::assertArrayNotHasKey( 'gl', $registry->all() );
-			self::assertArrayNotHasKey( 'gl', $registry->metadata() );
-			self::assertSame( $bitbucket, $registry->get( 'bb' ) );
-			self::assertArrayHasKey( 'gh', $registry->metadata() );
-			self::assertSame(
-				array( '[ran-booster] Repository provider claim refused. {"step":"provider_registration","provider":"gl","outcome_code":"provider_conflict"}' ),
-				$this->captured_log_lines()
-			);
-		} finally {
-			$this->stop_log_capture();
-		}
+		$registry->register_with_credential_store( 'gl', self::alpha()['valid'] );
+		$registry->register_with_credential_store( 'gl', require dirname( __DIR__ ) . '/fixtures/github-supersede/beta/factory.php' );
+		$registry->register( $bitbucket );
+		$registry->seal();
+
+		self::assertSame( array( 'gl' => array( 'alpha', 'beta' ) ), $registry->conflicted_providers() );
+		self::assertArrayNotHasKey( 'gl', $registry->all() );
+		self::assertArrayNotHasKey( 'gl', $registry->metadata() );
+		self::assertSame( $bitbucket, $registry->get( 'bb' ) );
+		self::assertArrayHasKey( 'gh', $registry->metadata() );
+		self::assertSame(
+			array( '[ran-booster] Repository provider claim refused. {"step":"provider_registration","provider":"gl","outcome_code":"provider_conflict"}' ),
+			$this->captured_log_lines()
+		);
 	}
 
 	public function test_conflicting_non_github_claimants_never_invoke_factories_or_issue_credential_stores(): void {
@@ -261,19 +262,19 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		self::assertSame( $bundled, $registry->get( 'gh' ) );
 	}
 
-	public function test_wp_plugin_paths_requires_a_directory_boundary_so_sibling_paths_do_not_bleed(): void {
-		$root         = sys_get_temp_dir() . '/ran-wp-plugin-paths-' . bin2hex( random_bytes( 6 ) );
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_wp_plugin_paths_boundary_and_symlinked_plugin_directory_attribution(): void {
+		self::assertFalse( defined( 'WP_PLUGIN_DIR' ) );
+		self::assertFalse( function_exists( 'plugin_basename' ) );
+		require_once __DIR__ . '/GitHubSupersedeWordPressFunctions.php';
+
+		$root         = sys_get_temp_dir() . '/ran-claimant-attribution-' . bin2hex( random_bytes( 6 ) );
 		$plugins_dir  = $root . '/plugins';
 		$supplier_dir = $root . '/dev/supplier';
 		$neighbor_dir = $root . '/dev/supplier-neighbor';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated wp_plugin_paths boundary fixture.
-		mkdir( $plugins_dir, 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated wp_plugin_paths boundary fixture.
-		mkdir( $supplier_dir, 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated wp_plugin_paths boundary fixture.
-		mkdir( $neighbor_dir, 0700, true );
-
-		$factory_code  = <<<'PHP'
+		$target_dir   = $root . '/dev-checkout/symlink-github';
+		$factory_code = <<<'PHP'
 <?php
 declare(strict_types=1);
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
@@ -285,21 +286,26 @@ return static function ( ProviderCredentialStore $credentials, AuthenticatedWebh
 	return $GLOBALS['ran_booster_supersede_provider'];
 };
 PHP;
-		$supplier_file = $supplier_dir . '/plugin.php';
-		$neighbor_file = $neighbor_dir . '/plugin.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated wp_plugin_paths boundary fixture.
-		file_put_contents( $supplier_file, $factory_code );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated wp_plugin_paths boundary fixture.
-		file_put_contents( $neighbor_file, $factory_code );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate WP_PLUGIN_DIR in this separate process.
-		define( 'WP_PLUGIN_DIR', $plugins_dir );
-		$real_supplier = realpath( $supplier_dir );
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Emulate WordPress's $wp_plugin_paths realpath map in this isolated process.
-		$GLOBALS['wp_plugin_paths'] = array(
-			$plugins_dir . '/supplier' => is_string( $real_supplier ) ? $real_supplier : $supplier_dir,
-		);
 
 		try {
+			foreach ( array( $plugins_dir, $supplier_dir, $neighbor_dir, $target_dir ) as $dir ) {
+				$this->make_dir( $dir );
+			}
+			$supplier_file = $supplier_dir . '/plugin.php';
+			$neighbor_file = $neighbor_dir . '/plugin.php';
+			$this->write_file( $supplier_file, $factory_code );
+			$this->write_file( $neighbor_file, $factory_code );
+			$this->write_file( $target_dir . '/factory.php', $factory_code );
+			$this->write_file( $target_dir . '/holder.php', "<?php\ndeclare(strict_types=1);\nreturn new class() {};\n" );
+
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate WP_PLUGIN_DIR in this separate process.
+			define( 'WP_PLUGIN_DIR', $plugins_dir );
+			$real_supplier = realpath( $supplier_dir );
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Emulate WordPress's $wp_plugin_paths realpath map in this isolated process.
+			$GLOBALS['wp_plugin_paths'] = array(
+				$plugins_dir . '/supplier' => is_string( $real_supplier ) ? $real_supplier : $supplier_dir,
+			);
+
 			$provider                                  = $this->provider();
 			$GLOBALS['ran_booster_supersede_provider'] = $provider;
 
@@ -316,81 +322,24 @@ PHP;
 			self::assertSame( 'supplier', $supplier_registry->github_supplier() );
 			self::assertSame( array( 'supplier' ), $supplier_registry->github_claimants() );
 			self::assertSame( $provider, $supplier_registry->get( 'gh' ) );
-		} finally {
+
+			// Transition to symlinked plugin directory attribution without $wp_plugin_paths.
 			unset( $GLOBALS['wp_plugin_paths'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated wp_plugin_paths boundary cleanup.
-			unlink( $supplier_file );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated wp_plugin_paths boundary cleanup.
-			unlink( $neighbor_file );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
-			rmdir( $supplier_dir );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
-			rmdir( $neighbor_dir );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
-			rmdir( $root . '/dev' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
-			rmdir( $plugins_dir );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated wp_plugin_paths boundary cleanup.
-			rmdir( $root );
-		}
-	}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_symlink -- Isolated symlink attribution fixture.
+			self::assertTrue( symlink( $target_dir, $plugins_dir . '/symlink-github' ) );
 
-	public function test_claimant_attribution_resolves_symlinked_plugin_directory_and_bound_wrapper_factory(): void {
-		$root        = sys_get_temp_dir() . '/ran-symlink-claimant-' . bin2hex( random_bytes( 6 ) );
-		$plugins_dir = $root . '/plugins';
-		$target_dir  = $root . '/dev-checkout/symlink-github';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated symlink attribution fixture.
-		mkdir( $plugins_dir, 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated symlink attribution fixture.
-		mkdir( $target_dir, 0700, true );
-		$factory_file = $target_dir . '/factory.php';
-		$helper_file  = $target_dir . '/holder.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated symlink attribution fixture.
-		file_put_contents(
-			$factory_file,
-			<<<'PHP'
-<?php
-declare(strict_types=1);
-use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
-use RAN\RepositoryProvider\ProviderCredentialStore;
-use RAN\RepositoryProvider\ProviderRegistrationContext;
-use RAN\RepositoryProvider\RepositoryProvider;
-return static function ( ProviderCredentialStore $credentials, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ): RepositoryProvider {
-	unset( $credentials, $evidence, $context );
-	return $GLOBALS['ran_booster_supersede_provider'];
-};
-PHP
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated symlink attribution fixture.
-		file_put_contents(
-			$helper_file,
-			<<<'PHP'
-<?php
-declare(strict_types=1);
-return new class() {};
-PHP
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_symlink -- Isolated symlink attribution fixture.
-		symlink( $target_dir, $plugins_dir . '/symlink-github' );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Emulate the WordPress plugin root in a separate process.
-		define( 'WP_PLUGIN_DIR', $plugins_dir );
-
-		try {
-			$provider                                  = $this->provider();
-			$GLOBALS['ran_booster_supersede_provider'] = $provider;
-			$registry                                  = $this->registry();
-			$symlink_factory                           = require $plugins_dir . '/symlink-github/factory.php';
-			$registry->supersede_github( $symlink_factory );
-			$registry->seal();
-
-			self::assertSame( 'symlink-github', $registry->github_supplier() );
-			self::assertSame( array( 'symlink-github' ), $registry->github_claimants() );
-			self::assertSame( $provider, $registry->get( 'gh' ) );
+			$symlink_registry = $this->registry();
+			$symlink_factory  = require $plugins_dir . '/symlink-github/factory.php';
+			$symlink_registry->supersede_github( $symlink_factory );
+			$symlink_registry->seal();
+			self::assertSame( 'symlink-github', $symlink_registry->github_supplier() );
+			self::assertSame( array( 'symlink-github' ), $symlink_registry->github_claimants() );
+			self::assertSame( $provider, $symlink_registry->get( 'gh' ) );
 
 			$holder          = require $plugins_dir . '/symlink-github/holder.php';
 			$wrapped_factory = \Closure::bind(
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Provider API 15 factory signature.
 				function ( ProviderCredentialStore $credentials, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ) use ( $provider ): RepositoryProvider {
+					unset( $credentials, $evidence, $context );
 					return $provider;
 				},
 				$holder
@@ -400,24 +349,10 @@ PHP
 			$wrapped_registry = $this->registry();
 			$wrapped_registry->supersede_github( $wrapped_factory );
 			$wrapped_registry->seal();
-
 			self::assertSame( 'symlink-github', $wrapped_registry->github_supplier() );
 			self::assertSame( array( 'symlink-github' ), $wrapped_registry->github_claimants() );
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated symlink attribution cleanup.
-			unlink( $plugins_dir . '/symlink-github' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated symlink attribution cleanup.
-			unlink( $factory_file );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated symlink attribution cleanup.
-			unlink( $helper_file );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated symlink attribution cleanup.
-			rmdir( $target_dir );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated symlink attribution cleanup.
-			rmdir( $root . '/dev-checkout' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated symlink attribution cleanup.
-			rmdir( $plugins_dir );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated symlink attribution cleanup.
-			rmdir( $root );
+			$this->remove_tree( $root );
 		}
 	}
 
@@ -462,8 +397,10 @@ PHP
 	}
 
 	private function provider_in_namespace( string $provider_namespace, string $short_name ): RepositoryProvider {
-		$file = sys_get_temp_dir() . '/ran-gh-ns-guard-' . bin2hex( random_bytes( 6 ) ) . '.php';
-		$code = <<<PHP
+		$suffix     = bin2hex( random_bytes( 6 ) );
+		$class_base = $short_name . '_' . $suffix;
+		$file       = sys_get_temp_dir() . '/ran-gh-ns-guard-' . $suffix . '.php';
+		$code       = <<<PHP
 <?php
 declare(strict_types=1);
 namespace {$provider_namespace};
@@ -476,7 +413,7 @@ use RAN\\RepositoryProvider\\ProviderMetadata;
 use RAN\\RepositoryProvider\\RepositoryDescriptor;
 use RAN\\RepositoryProvider\\RepositoryLookupRequest;
 use RAN\\RepositoryProvider\\RepositoryProvider;
-final class {$short_name} implements RepositoryProvider {
+final class {$class_base} implements RepositoryProvider {
 	public function get_metadata(): ProviderMetadata {
 		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
 	}
@@ -498,19 +435,29 @@ final class {$short_name} implements RepositoryProvider {
 	}
 }
 PHP;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated temporary fixture exercising runtime namespace guard.
-		file_put_contents( $file, $code );
 		try {
+			$this->write_file( $file, $code );
 			require_once $file;
-			$class_name = $provider_namespace . '\\' . $short_name;
+			$class_name = $provider_namespace . '\\' . $class_base;
 			$instance   = new $class_name();
 			self::assertInstanceOf( RepositoryProvider::class, $instance );
 
 			return $instance;
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary namespace fixture.
-			unlink( $file );
+			$this->remove_tree( $file );
 		}
+	}
+
+	/** @param list<string> $lines */
+	private function assert_logged_factory_failure( array $lines, string $provider_source ): void {
+		self::assertNotEmpty(
+			array_filter(
+				$lines,
+				static fn ( string $line ): bool => str_contains( $line, '"step":"provider_factory"' )
+					&& str_contains( $line, '"provider":"gh"' )
+					&& str_contains( $line, '"provider_source":"' . $provider_source . '"' )
+			)
+		);
 	}
 
 	private function assert_unavailable( ProviderRegistry $registry ): void {
@@ -547,5 +494,36 @@ PHP;
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( $code ), $label, $url_base, 'Owner' ) );
 		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( ProviderDiagnostics::class ) );
 		return $provider;
+	}
+
+	private function make_dir( string $dir ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated attribution fixture directory.
+		self::assertTrue( mkdir( $dir, 0700, true ) );
+	}
+
+	private function write_file( string $path, string $content ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable isolated fixture file.
+		self::assertSame( strlen( $content ), file_put_contents( $path, $content ) );
+	}
+
+	private function remove_tree( string $path ): void {
+		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
+			return;
+		}
+		if ( is_link( $path ) || ! is_dir( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test fixture file or symlink without traversing link targets.
+			self::assertTrue( unlink( $path ) );
+			return;
+		}
+		$entries = scandir( $path );
+		self::assertIsArray( $entries );
+		foreach ( $entries as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			$this->remove_tree( $path . '/' . $entry );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test fixture directory.
+		self::assertTrue( rmdir( $path ) );
 	}
 }

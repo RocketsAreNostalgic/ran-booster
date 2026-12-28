@@ -55,7 +55,6 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once __DIR__ . '/DiagnosticRunMemory.php';
 require_once __DIR__ . '/DiagnosticRunFixture.php';
-require_once __DIR__ . '/SupportReportProvider.php';
 
 /** Contracts for TroubleshootingService sweeps, passive context, retention, activity, and failure redaction. */
 final class TroubleshootingServiceTest extends TestCase {
@@ -849,7 +848,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		$this->service( array( $this->provider() ), retained_runs: $runs )->diagnose( 'gh', null, null );
 
 		$attribution = $runs->available()['runs'][0]['implementation'];
-		$current     = new InstallationFacts( new ProviderRegistry( array( new SupportReportProvider( 'gh', 'GitHub replacement' ) ) ) );
+		$current     = new InstallationFacts( new ProviderRegistry( array( $this->webhook_provider( array( 'gh.connectivity' ) ) ) ) );
 		self::assertNotSame( $attribution, $current->implementation( 'gh' ) );
 
 		$report = ( new SupportReport( $current, $runs ) )->generate( array() );

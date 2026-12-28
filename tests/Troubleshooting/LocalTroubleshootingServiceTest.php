@@ -12,23 +12,18 @@ namespace RAN\Tests\Troubleshooting;
 use Closure;
 use FilesystemIterator;
 use LogicException;
-use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\{After, Before, CoversClass, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\RepositoryProvider\ProviderDiagnosticResult;
-use RAN\RepositoryProvider\WebhookRejected;
-use RAN\Secrets\PosixLockedFile;
-use RAN\Secrets\SecretsFile;
-use RAN\Storage\Database;
-use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\RepositoryProvider\{ProviderDiagnosticResult, WebhookRejected};
+use RAN\Secrets\{PosixLockedFile, SecretsFile};
+use RAN\Storage\{Database, DatabaseLifecycleFailure};
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Webhook\WebhookStateStore;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use ReflectionMethod;
 use RuntimeException;
 
 #[CoversClass( LocalTroubleshootingService::class )]
@@ -39,13 +34,11 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 	private string $secrets_directory;
 	private string $plugin_directory;
 	private string $theme_directory;
-	private bool $wpdb_overridden         = false;
-	private mixed $previous_wpdb          = null;
-	private bool $translations_overridden = false;
-	private mixed $previous_translations  = null;
+	private bool $wpdb_overridden = false;
+	private mixed $previous_wpdb  = null;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function prepare_fixture(): void {
 		$temporary_root = realpath( sys_get_temp_dir() );
 		self::assertIsString( $temporary_root );
 		$this->directory           = $temporary_root . '/ran-booster-local-diagnostics-' . bin2hex( random_bytes( 8 ) );
@@ -59,11 +52,9 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		}
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function clean_fixture(): void {
 		$this->restore_wpdb();
-		$this->restore_translations();
-
 		if ( ! is_dir( $this->directory ) ) {
 			return;
 		}
@@ -72,19 +63,16 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			new RecursiveDirectoryIterator( $this->directory, FilesystemIterator::SKIP_DOTS ),
 			RecursiveIteratorIterator::CHILD_FIRST
 		);
-
 		foreach ( $iterator as $item ) {
 			if ( $item->isLink() || $item->isFile() ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
 				unlink( $item->getPathname() );
 			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-				rmdir( $item->getPathname() );
+				$this->remove_directory( $item->getPathname() );
 			}
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $this->directory );
+		$this->remove_directory( $this->directory );
 	}
 
 	public function test_returns_exactly_five_ordered_results_with_real_operational_state(): void {
@@ -94,13 +82,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertFalse( $payload['partial'] );
 		self::assertCount( 5, $payload['results'] );
 		self::assertSame(
-			array(
-				'local.runtime.ready',
-				'local.filesystem.ready',
-				'local.destinations.ready',
-				'local.deployment_attempts.ready',
-				'local.deployment_worker.ready',
-			),
+			array( 'local.runtime.ready', 'local.filesystem.ready', 'local.destinations.ready', 'local.deployment_attempts.ready', 'local.deployment_worker.ready' ),
 			$this->codes( $payload['results'] )
 		);
 		self::assertSame(
@@ -108,8 +90,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			array_map( static fn( ProviderDiagnosticResult $result ): string => $result->status, $payload['results'] )
 		);
 		self::assertSame( array(), $this->marker_files() );
-		self::assertSame( 1, $service->deployment_snapshot_reads );
-		self::assertSame( 1, $service->worker_inspection_reads );
+		self::assertSame( array( 1, 1 ), array( $service->deployment_snapshot_reads, $service->worker_inspection_reads ) );
 	}
 
 	public function test_operational_rows_do_not_introduce_options_schedulers_or_logging(): void {
@@ -124,59 +105,42 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		}
 	}
 
-	public function test_unavailable_journal_and_worker_fail_explicitly(): void {
-		$service                      = $this->service();
-		$service->deployment_snapshot = null;
-		$payload                      = $service->diagnose();
+	public function test_operational_rows_report_journal_retention_and_worker_states(): void {
+		$unavailable                      = $this->service();
+		$unavailable->deployment_snapshot = null;
+		$rows                             = $unavailable->diagnose()['results'];
+		self::assert_diagnostic( $rows[3], 'local.deployment_attempts.unavailable', ProviderDiagnosticResult::FAILED );
+		self::assert_diagnostic( $rows[4], 'local.deployment_worker.unavailable', ProviderDiagnosticResult::FAILED );
 
-		self::assertSame( 'local.deployment_attempts.unavailable', $payload['results'][3]->code );
-		self::assertSame( 'local.deployment_worker.unavailable', $payload['results'][4]->code );
-	}
+		$unresolved                      = $this->service();
+		$unresolved->deployment_snapshot = $this->snapshot( 2, 0, 1, '2026-07-19 00:00:00', '2026-07-19 00:01:00' );
+		$unresolved->worker_inspection   = $this->worker_inspection( 'missing' );
+		$rows                            = $unresolved->diagnose()['results'];
+		self::assert_diagnostic( $rows[3], 'local.deployment_attempts.attention_required', ProviderDiagnosticResult::WARNING );
+		self::assert_diagnostic( $rows[4], 'local.deployment_worker.wakeup_missing', ProviderDiagnosticResult::WARNING );
 
-	public function test_unresolved_attempts_and_missing_queued_wakeup_are_warnings(): void {
-		$service                      = $this->service();
-		$service->deployment_snapshot = $this->snapshot( 2, 0, 1, '2026-07-19 00:00:00', '2026-07-19 00:01:00' );
-		$service->worker_inspection   = $this->worker_inspection( 'missing' );
-		$payload                      = $service->diagnose();
-
-		self::assertSame( 'local.deployment_attempts.attention_required', $payload['results'][3]->code );
-		self::assertSame( ProviderDiagnosticResult::WARNING, $payload['results'][3]->status );
-		self::assertSame( 'local.deployment_worker.wakeup_missing', $payload['results'][4]->code );
-		self::assertSame( ProviderDiagnosticResult::WARNING, $payload['results'][4]->status );
-	}
-
-	public function test_invalid_attempt_retention_constant_is_reported_with_the_safe_fallback(): void {
-		$service                          = $this->service();
-		$service->retention_configuration = array(
+		$invalid_retention                          = $this->service();
+		$invalid_retention->retention_configuration = array(
 			'valid'        => false,
 			'maximum_rows' => 200,
 			'source'       => 'configured',
 		);
-		$row                              = $service->diagnose()['results'][3];
+		self::assert_diagnostic(
+			$invalid_retention->diagnose()['results'][3],
+			'local.deployment_attempts.retention_configuration_invalid',
+			ProviderDiagnosticResult::WARNING,
+			array( 'default for that setting' ),
+			array( '200 through 100000' )
+		);
 
-		self::assertSame( 'local.deployment_attempts.retention_configuration_invalid', $row->code );
-		self::assertSame( ProviderDiagnosticResult::WARNING, $row->status );
-		self::assertStringContainsString( 'default for that setting', $row->message );
-		self::assertStringContainsString( '200 through 100000', $row->remediation );
-	}
+		$unavailable_worker                    = $this->service();
+		$unavailable_worker->worker_inspection = $this->worker_inspection( 'unavailable' );
+		self::assert_diagnostic( $unavailable_worker->diagnose()['results'][4], 'local.deployment_worker.unavailable', ProviderDiagnosticResult::FAILED );
 
-	public function test_unavailable_worker_inspection_fails_even_when_the_queue_is_empty(): void {
-		$service                    = $this->service();
-		$service->worker_inspection = $this->worker_inspection( 'unavailable' );
-		$worker                     = $service->diagnose()['results'][4];
-
-		self::assertSame( 'local.deployment_worker.unavailable', $worker->code );
-		self::assertSame( ProviderDiagnosticResult::FAILED, $worker->status );
-	}
-
-	public function test_missing_wakeup_is_healthy_while_the_worker_is_running(): void {
-		$service                      = $this->service();
-		$service->deployment_snapshot = $this->snapshot( 2, 1, 0, '2026-07-19 00:00:00' );
-		$service->worker_inspection   = $this->worker_inspection( 'missing' );
-		$worker                       = $service->diagnose()['results'][4];
-
-		self::assertSame( 'local.deployment_worker.ready', $worker->code );
-		self::assertSame( ProviderDiagnosticResult::PASSED, $worker->status );
+		$running                      = $this->service();
+		$running->deployment_snapshot = $this->snapshot( 2, 1, 0, '2026-07-19 00:00:00' );
+		$running->worker_inspection   = $this->worker_inspection( 'missing' );
+		self::assert_diagnostic( $running->diagnose()['results'][4], 'local.deployment_worker.ready', ProviderDiagnosticResult::PASSED );
 	}
 
 	public function test_deployment_snapshot_dependency_failure_is_isolated_to_operational_rows(): void {
@@ -209,27 +173,14 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			deployment_attempts: new DeploymentAttemptRepository( $database, 'wp_ran_booster_deployment_attempts' )
 		);
 		$service->use_deployment_dependency = true;
-		$payload                            = $service->diagnose();
+		$rows                               = $service->diagnose()['results'];
 
-		self::assertSame( 'local.runtime.ready', $payload['results'][0]->code );
-		self::assertSame( 'local.deployment_attempts.unavailable', $payload['results'][3]->code );
-		self::assertSame( 'local.deployment_worker.unavailable', $payload['results'][4]->code );
+		self::assertSame( array( 'local.runtime.ready', 'local.deployment_attempts.unavailable', 'local.deployment_worker.unavailable' ), array( $rows[0]->code, $rows[3]->code, $rows[4]->code ) );
 		self::assertSame( 1, $service->deployment_snapshot_reads );
 	}
 
-	public function test_multisite_stops_before_any_filesystem_work(): void {
-		$service            = $this->service();
-		$service->multisite = true;
-		$payload            = $service->diagnose();
-
-		self::assertTrue( $payload['partial'] );
-		self::assertSame( array( 'local.runtime.multisite_unsupported' ), $this->codes( $payload['results'] ) );
-		self::assertSame( 0, $service->filesystem_reads );
-		self::assertSame( 0, $service->marker_opens );
-	}
-
-	public function test_unsupported_database_is_reported_without_custom_table_or_filesystem_access(): void {
-		$connection = new class() {
+	public function test_blocked_prologues_stop_before_filesystem_and_operational_access_for_diagnose_and_support_report(): void {
+		$unsupported_connection = new class() {
 			public string $last_error = '';
 
 			public function db_server_info(): string {
@@ -242,24 +193,36 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 				throw new LogicException( 'An old server must fail before engine or custom-table reads.' );
 			}
 		};
-		$service    = $this->service( database: new Database( $connection ) );
-		$payload    = $service->diagnose();
+		$unready_database       = $this->createStub( Database::class );
+		$unready_database->method( 'is_supported' )->willReturn( true );
+		$unready_database->method( 'is_ready' )->willReturn( false );
 
-		self::assertTrue( $payload['partial'] );
-		self::assertSame( array( 'local.runtime.ready', 'local.database.unsupported' ), $this->codes( $payload['results'] ) );
-		self::assertSame( 0, $service->filesystem_reads );
-		self::assertSame( 0, $service->deployment_snapshot_reads );
-	}
+		$cases = array(
+			'multisite'            => array( array( 'local.runtime.multisite_unsupported' ), null ),
+			'unsupported database' => array( array( 'local.runtime.ready', 'local.database.unsupported' ), null ),
+			'unready schema'       => array( array( 'local.runtime.ready', 'local.database.schema_unavailable' ), DatabaseLifecycleFailure::REQUIREMENT ),
+		);
+		foreach ( $cases as $kind => list( $expected_codes, $expected_remediation ) ) {
+			foreach ( array( 'diagnose', 'diagnose_for_support_report' ) as $method ) {
+				$service = match ( $kind ) {
+					'unsupported database' => $this->service( database: new Database( $unsupported_connection ) ),
+					'unready schema'       => $this->service( database: $unready_database ),
+					'multisite'            => $this->service(),
+				};
+				if ( 'multisite' === $kind ) {
+					$service->multisite = true;
+				}
+				$payload = 'diagnose' === $method ? $service->diagnose() : $service->diagnose_for_support_report();
+				$context = $kind . ' (' . $method . ')';
 
-	public function test_schema_lifecycle_failure_is_reported_without_custom_table_or_filesystem_access(): void {
-		$service = $this->service( database: $this->stub_database( true, false ) );
-		$payload = $service->diagnose();
-
-		self::assertTrue( $payload['partial'] );
-		self::assertSame( array( 'local.runtime.ready', 'local.database.schema_unavailable' ), $this->codes( $payload['results'] ) );
-		self::assertSame( DatabaseLifecycleFailure::REQUIREMENT, $payload['results'][1]->remediation );
-		self::assertSame( 0, $service->filesystem_reads );
-		self::assertSame( 0, $service->deployment_snapshot_reads );
+				self::assertTrue( $payload['partial'], $context );
+				self::assertSame( $expected_codes, $this->codes( $payload['results'] ), $context );
+				if ( null !== $expected_remediation ) {
+					self::assertSame( $expected_remediation, $payload['results'][1]->remediation, $context );
+				}
+				self::assertSame( array( 0, 0, 0 ), array( $service->filesystem_reads, $service->marker_opens, $service->deployment_snapshot_reads ), $context );
+			}
+		}
 	}
 
 	public function test_support_report_skips_journal_and_worker_inspection(): void {
@@ -268,147 +231,55 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 
 		self::assertFalse( $payload['partial'] );
 		self::assertSame( array( 'local.runtime.ready', 'local.filesystem.ready', 'local.destinations.ready' ), $this->codes( $payload['results'] ) );
-		self::assertSame( 0, $service->deployment_snapshot_reads );
-		self::assertSame( 0, $service->worker_inspection_reads );
+		self::assertSame( array( 0, 0 ), array( $service->deployment_snapshot_reads, $service->worker_inspection_reads ) );
 	}
 
-	/** @return array<string, array{'multisite'|'unsupported_database'|'unready_schema', list<string>}> */
-	public static function provide_support_report_blocked_prologue_cases(): array {
-		return array(
-			'multisite'            => array( 'multisite', array( 'local.runtime.multisite_unsupported' ) ),
-			'unsupported database' => array( 'unsupported_database', array( 'local.runtime.ready', 'local.database.unsupported' ) ),
-			'unready schema'       => array( 'unready_schema', array( 'local.runtime.ready', 'local.database.schema_unavailable' ) ),
-		);
-	}
-
-	/**
-	 * @param 'multisite'|'unsupported_database'|'unready_schema' $block_kind
-	 * @param list<string>                                        $expected_codes
-	 */
-	#[DataProvider( 'provide_support_report_blocked_prologue_cases' )]
-	public function test_support_report_preserves_blocked_prologues( string $block_kind, array $expected_codes ): void {
-		$service = match ( $block_kind ) {
-			'unsupported_database' => $this->service( database: $this->stub_database( false ) ),
-			'unready_schema'       => $this->service( database: $this->stub_database( true, false ) ),
-			'multisite'            => $this->service(),
-		};
-		if ( 'multisite' === $block_kind ) {
-			$service->multisite = true;
-		}
-		$payload = $service->diagnose_for_support_report();
-
-		self::assertTrue( $payload['partial'] );
-		self::assertSame( $expected_codes, $this->codes( $payload['results'] ) );
-		self::assertSame( 0, $service->filesystem_reads );
-	}
-
-	public function test_reports_an_unsupported_runtime_without_hiding_other_local_rows(): void {
-		$service                    = $this->service();
-		$service->wordpress_version = '6.9.9';
-		$payload                    = $service->diagnose();
-
+	public function test_runtime_version_gating_reports_unsupported_wordpress_and_php_without_hiding_other_rows(): void {
+		$wp_old                    = $this->service();
+		$wp_old->wordpress_version = '6.9.9';
+		$payload                   = $wp_old->diagnose();
 		self::assertFalse( $payload['partial'] );
 		self::assertSame( 'local.runtime.unsupported', $payload['results'][0]->code );
 		self::assertCount( 5, $payload['results'] );
-	}
 
-	public function test_accepts_php_eight_three_and_rejects_older_php_versions(): void {
-		$service = $this->service();
-		self::assertSame( 'local.runtime.ready', $service->diagnose()['results'][0]->code );
+		$php_check = $this->service();
+		self::assertSame( 'local.runtime.ready', $php_check->diagnose()['results'][0]->code );
 
-		$service->php_version = '8.2.99';
-		$result               = $service->diagnose()['results'][0];
+		$php_check->php_version = '8.2.99';
+		$result                 = $php_check->diagnose()['results'][0];
 		self::assertSame( 'local.runtime.unsupported', $result->code );
 		self::assertSame( 'Upgrade to WordPress 7.0 or newer and PHP 8.3 or newer, then run diagnostics again.', $result->remediation );
 	}
 
-	public function test_reports_disabled_file_modifications_before_marker_writes(): void {
-		$service                             = $this->service();
-		$service->file_modifications_allowed = false;
+	public function test_disabled_file_modifications_and_direct_filesystem_unavailable_diagnostics(): void {
+		$disabled                             = $this->service();
+		$disabled->file_modifications_allowed = false;
+		self::assertSame( 'local.filesystem.modifications_disabled', $disabled->diagnose()['results'][1]->code );
+		self::assertSame( 2, $disabled->marker_opens, 'Only the plugin and theme destination probes should run.' );
 
-		self::assertSame( 'local.filesystem.modifications_disabled', $service->diagnose()['results'][1]->code );
-		self::assertSame( 2, $service->marker_opens, 'Only the plugin and theme destination probes should run.' );
-	}
-
-	/** @return array<string, array{string, ?bool, ?string, ?string, ?string}> */
-	public static function provide_direct_filesystem_unavailable_cases(): array {
-		return array(
-			'non-direct ftpext method'    => array( 'ftpext', null, 'WordPress resolved ftpext instead of direct', null, null ),
-			'plugin ownership mismatch'   => array( 'ftpext', true, 'detected ftpext; the PHP process user does not own WP_PLUGIN_DIR', 'Align WordPress file and WP_PLUGIN_DIR ownership with the PHP process user', null ),
-			'no-posix fallback'           => array( 'ftpsockets', null, 'WordPress resolved ftpsockets instead of direct', null, 'does not own WP_PLUGIN_DIR' ),
-			'unsafe secret method canary' => array( 'ghp_secret_method_canary', null, null, null, 'ghp_secret_method_canary' ),
+		$cases = array(
+			'non-direct ftpext method'    => array( 'ftpext', null, array( 'WordPress resolved ftpext instead of direct' ), array(), array() ),
+			'plugin ownership mismatch'   => array( 'ftpext', true, array( 'detected ftpext; the PHP process user does not own WP_PLUGIN_DIR' ), array( 'Align WordPress file and WP_PLUGIN_DIR ownership with the PHP process user' ), array() ),
+			'no-posix fallback'           => array( 'ftpsockets', null, array( 'WordPress resolved ftpsockets instead of direct' ), array(), array( 'does not own WP_PLUGIN_DIR' ) ),
+			'unsafe secret method canary' => array( 'ghp_secret_method_canary', null, array(), array(), array( 'ghp_secret_method_canary' ) ),
 		);
-	}
+		foreach ( $cases as $label => list( $method, $ownership_mismatch, $messages, $remediations, $forbidden ) ) {
+			$service                            = $this->service();
+			$service->filesystem_method         = $method;
+			$service->plugin_ownership_mismatch = $ownership_mismatch;
+			$result                             = $service->diagnose()['results'][1];
 
-	#[DataProvider( 'provide_direct_filesystem_unavailable_cases' )]
-	public function test_direct_filesystem_unavailable_diagnostic_handles_method_ownership_and_sanitization(
-		string $method,
-		?bool $ownership_mismatch,
-		?string $expected_message,
-		?string $expected_remediation,
-		?string $forbidden_message
-	): void {
-		$service                            = $this->service();
-		$service->filesystem_method         = $method;
-		$service->plugin_ownership_mismatch = $ownership_mismatch;
-		$result                             = $service->diagnose()['results'][1];
-
-		self::assertSame( 'local.filesystem.direct_unavailable', $result->code );
-		self::assertSame( 2, $service->marker_opens, 'Only the plugin and theme destination probes should run.' );
-		if ( null !== $expected_message ) {
-			self::assertStringContainsString( $expected_message, $result->message );
-		}
-		if ( null !== $expected_remediation ) {
-			self::assertStringContainsString( $expected_remediation, $result->remediation );
-		}
-		if ( null !== $forbidden_message ) {
-			self::assertStringNotContainsString( $forbidden_message, $result->message );
+			self::assert_diagnostic( $result, 'local.filesystem.direct_unavailable', messages: $messages, remediations: $remediations, forbidden_messages: $forbidden, context: $label );
+			self::assertSame( 2, $service->marker_opens, 'Only the plugin and theme destination probes should run.' );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_direct_filesystem_diagnostic_reports_matching_fs_method_constant_without_conflating_filter_overrides(): void {
+	public function test_filesystem_constants_and_file_mod_filter_attribution(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress FS_METHOD constant.
-		define( 'FS_METHOD', 'ssh2' );
 
-		$matching                    = $this->service();
-		$matching->filesystem_method = 'ssh2';
-		$matching_result             = $matching->diagnose()['results'][1];
-		self::assertSame( 'local.filesystem.direct_unavailable', $matching_result->code );
-		self::assertStringContainsString( 'detected ssh2 via explicit FS_METHOD constant', $matching_result->message );
-		self::assertStringContainsString( 'FS_METHOD constant in wp-config.php', $matching_result->remediation );
-
-		// If a filesystem_method filter resolved a different method than FS_METHOD, never misattribute it to FS_METHOD.
-		$overridden                    = $this->service();
-		$overridden->filesystem_method = 'ftpext';
-		$overridden_result             = $overridden->diagnose()['results'][1];
-		self::assertSame( 'local.filesystem.direct_unavailable', $overridden_result->code );
-		self::assertStringContainsString( 'WordPress resolved ftpext instead of direct', $overridden_result->message );
-		self::assertStringNotContainsString( 'via explicit FS_METHOD constant', $overridden_result->message );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_file_mod_disabled_diagnostic_reports_disallow_file_mods_constant(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress policy constant.
-		define( 'DISALLOW_FILE_MODS', true );
-
-		$service                             = $this->service();
-		$service->file_modifications_allowed = false;
-		$result                              = $service->diagnose()['results'][1];
-
-		self::assertSame( 'local.filesystem.modifications_disabled', $result->code );
-		self::assertStringContainsString( 'DISALLOW_FILE_MODS constant in wp-config.php', $result->message );
-		self::assertStringContainsString( 'wp-config.php', $result->remediation );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_file_mod_disabled_diagnostic_attributes_only_when_every_callback_is_attributable(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		// 1. file_mod_allowed filter attribution (before DISALLOW_FILE_MODS is defined): attribute only when every callback maps cleanly.
 		$mu_dir     = $this->directory . '/secret-host-root/mu-plugins';
 		$plugin_dir = $this->directory . '/secret-host-root/plugins';
 		$this->make_directory( $mu_dir );
@@ -435,12 +306,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		$set_callbacks( array( 'mu' => array( 'function' => $mu_closure ) ) );
 		$service                             = $this->service();
 		$service->file_modifications_allowed = false;
-		$mu_result                           = $service->diagnose()['results'][1];
-
-		self::assertSame( 'local.filesystem.modifications_disabled', $mu_result->code );
-		self::assertStringContainsString( 'file_mod_allowed filter (registered by must-use plugin host-lockdown.php)', $mu_result->message );
-		self::assertStringNotContainsString( 'secret-host-root', $mu_result->message );
-		self::assertStringNotContainsString( $this->directory, $mu_result->message );
+		self::assert_diagnostic( $service->diagnose()['results'][1], 'local.filesystem.modifications_disabled', messages: array( 'file_mod_allowed filter (registered by must-use plugin host-lockdown.php)' ), forbidden_messages: array( 'secret-host-root', $this->directory ) );
 
 		// Co-registered unattributable callback (e.g. outside plugin roots or internal function) must NEVER blame audit-logger.
 		$set_callbacks(
@@ -450,133 +316,135 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			)
 		);
 		$mixed_result = $service->diagnose()['results'][1];
-
 		self::assertSame( 'local.filesystem.modifications_disabled', $mixed_result->code );
 		self::assertSame( 'WordPress file modifications are disabled by a file_mod_allowed filter.', $mixed_result->message );
 		self::assertStringNotContainsString( 'audit-logger', $mixed_result->message );
+		unset( $GLOBALS['wp_filter'] );
+
+		// 2. DISALLOW_FILE_MODS constant reports wp-config.php cause.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress policy constant.
+		define( 'DISALLOW_FILE_MODS', true );
+		$constant_service                             = $this->service();
+		$constant_service->file_modifications_allowed = false;
+		self::assert_diagnostic( $constant_service->diagnose()['results'][1], 'local.filesystem.modifications_disabled', messages: array( 'DISALLOW_FILE_MODS constant in wp-config.php' ), remediations: array( 'wp-config.php' ) );
+
+		// 3. Matching FS_METHOD constant is reported without conflating filter overrides.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress FS_METHOD constant.
+		define( 'FS_METHOD', 'ssh2' );
+		$matching                    = $this->service();
+		$matching->filesystem_method = 'ssh2';
+		self::assert_diagnostic( $matching->diagnose()['results'][1], 'local.filesystem.direct_unavailable', messages: array( 'detected ssh2 via explicit FS_METHOD constant' ), remediations: array( 'FS_METHOD constant in wp-config.php' ) );
+
+		$overridden                    = $this->service();
+		$overridden->filesystem_method = 'ftpext';
+		self::assert_diagnostic( $overridden->diagnose()['results'][1], 'local.filesystem.direct_unavailable', messages: array( 'WordPress resolved ftpext instead of direct' ), forbidden_messages: array( 'via explicit FS_METHOD constant' ) );
 	}
 
-	public function test_rejects_a_symbolic_link_at_the_credential_sidecar_path(): void {
-		$target = $this->directory . '/credential-target';
-		$link   = $this->secrets_directory . '/secrets.json';
-		$this->write_fixture_file( $target, 'credential target canary' );
-		symlink( $target, $link );
+	public function test_canonical_path_resolution_and_marker_permissions_before_promotion(): void {
+		$restricted = $this->service();
+		$restricted->diagnose();
+		self::assertSame( array_fill( 0, 4, 0600 ), $restricted->permissions_before_promotion );
+		self::assertSame( array(), $this->marker_files() );
 
-		self::assertSame( 'local.filesystem.unavailable', $this->service( $link )->diagnose()['results'][1]->code );
-		self::assertSame( 'credential target canary', $this->read_fixture_file( $target ) );
-	}
-
-	public function test_resolves_an_ancestor_alias_and_uses_only_the_canonical_root(): void {
 		$real_parent = $this->directory . '/real-parent';
 		$link_parent = $this->directory . '/linked-parent';
 		$this->make_directory( $real_parent . '/nested' );
 		symlink( $real_parent, $link_parent );
 
-		$service                      = $this->service();
-		$service->temporary_directory = $link_parent . '/nested';
-		$payload                      = $service->diagnose();
-
-		self::assertSame( 'local.filesystem.ready', $payload['results'][1]->code );
-		self::assertNotSame( array(), $service->opened_paths );
-		self::assertStringStartsWith( $real_parent . '/nested/', $service->opened_paths[0] );
-		self::assertStringNotContainsString( $link_parent, $service->opened_paths[0] );
+		$aliased                      = $this->service();
+		$aliased->temporary_directory = $link_parent . '/nested';
+		self::assertSame( 'local.filesystem.ready', $aliased->diagnose()['results'][1]->code );
+		self::assertNotSame( array(), $aliased->opened_paths );
+		self::assertStringStartsWith( $real_parent . '/nested/', $aliased->opened_paths[0] );
+		self::assertStringNotContainsString( $link_parent, $aliased->opened_paths[0] );
 		self::assertSame( array(), $this->marker_files( $real_parent ) );
-	}
 
-	public function test_resolves_dot_segments_before_writing(): void {
-		$service                      = $this->service();
-		$service->temporary_directory = $this->temporary_directory . '/../temporary';
-
-		self::assertSame( 'local.filesystem.ready', $service->diagnose()['results'][1]->code );
-		self::assertStringStartsWith( $this->temporary_directory . '/', $service->opened_paths[0] );
-		self::assertStringNotContainsString( '..', $service->opened_paths[0] );
+		$dotted                      = $this->service();
+		$dotted->temporary_directory = $this->temporary_directory . '/../temporary';
+		self::assertSame( 'local.filesystem.ready', $dotted->diagnose()['results'][1]->code );
+		self::assertStringStartsWith( $this->temporary_directory . '/', $dotted->opened_paths[0] );
+		self::assertStringNotContainsString( '..', $dotted->opened_paths[0] );
 		self::assertSame( array(), $this->marker_files( $this->temporary_directory ) );
 	}
 
-	public function test_exclusive_creation_rejects_a_raced_marker_name_without_removing_it(): void {
-		$service = $this->service();
-		$marker  = $this->temporary_directory . '/.ran-booster-diagnostic-' . $service->next_suffix() . '.pending';
+	public function test_filesystem_probe_faults_races_symlink_guards_and_destination_failure(): void {
+		// Reject symbolic link at the credential sidecar path without touching the target.
+		$target          = $this->directory . '/credential-target';
+		$link            = $this->secrets_directory . '/symlink-secrets.json';
+		$symlink_service = $this->service( $link );
+		$this->write_fixture_file( $target, 'credential target canary' );
+		symlink( $target, $link );
+		self::assertSame( 'local.filesystem.unavailable', $symlink_service->diagnose()['results'][1]->code );
+		self::assertSame( 2, $symlink_service->marker_opens );
+		self::assertSame( 'credential target canary', $this->read_fixture_file( $target ) );
+
+		// Exclusive creation rejects a raced marker name without removing it.
+		$raced_dir = $this->temporary_directory . '/raced-marker';
+		$this->make_directory( $raced_dir );
+		$raced                      = $this->service();
+		$raced->temporary_directory = $raced_dir;
+		$marker                     = $raced_dir . '/.ran-booster-diagnostic-' . $raced->next_suffix() . '.pending';
 		$this->write_fixture_file( $marker, 'race canary' );
-
-		self::assertSame( 'local.filesystem.unavailable', $service->diagnose()['results'][1]->code );
+		self::assertSame( 'local.filesystem.unavailable', $raced->diagnose()['results'][1]->code );
+		self::assertSame( 2, $raced->marker_opens );
 		self::assertSame( 'race canary', $this->read_fixture_file( $marker ) );
-	}
 
-	/** @return array<string, array{'replace_directory_on_open'|'fail_permission'|'fail_promotion'|'fail_cleanup'|'race_on_promotion'|'race_destination', 'empty'|'non_empty'|'canary', ?string}> */
-	public static function provide_filesystem_probe_failure_cases(): array {
-		return array(
-			'directory replaced before open'   => array( 'replace_directory_on_open', 'empty', null ),
-			'permission failure cleans marker' => array( 'fail_permission', 'empty', null ),
-			'promotion failure cleans marker'  => array( 'fail_promotion', 'empty', null ),
-			'cleanup failure leaves marker'    => array( 'fail_cleanup', 'non_empty', null ),
-			'path substitution preserved'      => array( 'race_on_promotion', 'canary', 'attacker replacement canary' ),
-			'raced destination preserved'      => array( 'race_destination', 'canary', 'destination race canary' ),
+		// Probe faults and TOCTOU races fail safely, each in its own isolated temporary subdirectory.
+		$fault_cases = array(
+			'replace_directory_on_open' => array( 'empty', null ),
+			'fail_permission'           => array( 'empty', null ),
+			'fail_promotion'            => array( 'empty', null ),
+			'fail_cleanup'              => array( 'non_empty', null ),
+			'race_on_promotion'         => array( 'canary', 'attacker replacement canary' ),
+			'race_destination'          => array( 'canary', 'destination race canary' ),
 		);
-	}
+		foreach ( $fault_cases as $fault => list( $expected_marker_state, $expected_canary ) ) {
+			$fault_dir = $this->temporary_directory . '/' . $fault;
+			$this->make_directory( $fault_dir );
+			$service                      = $this->service();
+			$service->temporary_directory = $fault_dir;
+			match ( $fault ) {
+				'replace_directory_on_open' => $service->replace_directory_on_open = $fault_dir,
+				'fail_permission'           => $service->fail_permission           = true,
+				'fail_promotion'            => $service->fail_promotion            = $fault_dir,
+				'fail_cleanup'              => $service->fail_cleanup              = $fault_dir,
+				'race_on_promotion'         => $service->race_on_promotion         = $fault_dir,
+				'race_destination'          => $service->race_destination          = $fault_dir,
+			};
 
-	/**
-	 * @param 'replace_directory_on_open'|'fail_permission'|'fail_promotion'|'fail_cleanup'|'race_on_promotion'|'race_destination' $fault
-	 * @param 'empty'|'non_empty'|'canary'                                                                                         $expected_marker_state
-	 */
-	#[DataProvider( 'provide_filesystem_probe_failure_cases' )]
-	public function test_filesystem_probe_faults_and_races_fail_safely(
-		string $fault,
-		string $expected_marker_state,
-		?string $expected_canary
-	): void {
-		$service = $this->service();
-		match ( $fault ) {
-			'replace_directory_on_open' => $service->replace_directory_on_open = $this->temporary_directory,
-			'fail_permission'           => $service->fail_permission           = true,
-			'fail_promotion'            => $service->fail_promotion            = $this->temporary_directory,
-			'fail_cleanup'              => $service->fail_cleanup              = $this->temporary_directory,
-			'race_on_promotion'         => $service->race_on_promotion         = $this->temporary_directory,
-			'race_destination'          => $service->race_destination          = $this->temporary_directory,
-		};
-
-		self::assertSame( 'local.filesystem.unavailable', $service->diagnose()['results'][1]->code );
-		if ( 'empty' === $expected_marker_state ) {
-			self::assertSame( array(), $this->marker_files( $this->temporary_directory ) );
-		} elseif ( 'non_empty' === $expected_marker_state ) {
-			self::assertNotSame( array(), $this->marker_files( $this->temporary_directory ) );
-		} else {
-			self::assertIsString( $expected_canary );
-			self::assertContains( $expected_canary, $this->marker_contents( $this->temporary_directory ) );
+			self::assertSame( 'local.filesystem.unavailable', $service->diagnose()['results'][1]->code, $fault );
+			self::assertContains( $fault_dir, array_map( 'dirname', $service->opened_paths ), $fault );
+			if ( 'empty' === $expected_marker_state ) {
+				self::assertSame( array(), $this->marker_files( $fault_dir ), $fault );
+			} elseif ( 'non_empty' === $expected_marker_state ) {
+				self::assertNotSame( array(), $this->marker_files( $fault_dir ), $fault );
+			} else {
+				self::assertIsString( $expected_canary, $fault );
+				self::assertContains( $expected_canary, $this->marker_contents( $fault_dir ), $fault );
+			}
 		}
-	}
 
-	public function test_permission_path_substitution_does_not_change_the_symlink_target_mode(): void {
-		$target = $this->directory . '/permission-target';
-		$this->write_fixture_file( $target, 'permission target canary' );
+		// Permission path substitution never changes the symlink target's POSIX mode or contents.
+		$perm_dir    = $this->temporary_directory . '/permission-substitution';
+		$perm_target = $this->directory . '/permission-target';
+		$this->make_directory( $perm_dir );
+		$this->write_fixture_file( $perm_target, 'permission target canary' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
-		chmod( $target, 0644 );
+		chmod( $perm_target, 0644 );
+		$perm_service                               = $this->service();
+		$perm_service->temporary_directory          = $perm_dir;
+		$perm_service->plugin_directory             = $perm_dir;
+		$perm_service->substitute_before_permission = $perm_target;
+		self::assertSame( 'local.filesystem.unavailable', $perm_service->diagnose()['results'][1]->code );
+		self::assertContains( $perm_dir, array_map( 'dirname', $perm_service->opened_paths ) );
+		clearstatcache( true, $perm_target );
+		self::assertSame( 0644, fileperms( $perm_target ) & 0777 );
+		self::assertSame( 'permission target canary', $this->read_fixture_file( $perm_target ) );
 
-		$service                               = $this->service();
-		$service->substitute_before_permission = $target;
-		$payload                               = $service->diagnose();
-
-		clearstatcache( true, $target );
-		self::assertSame( 'local.filesystem.unavailable', $payload['results'][1]->code );
-		self::assertSame( 0644, fileperms( $target ) & 0777 );
-		self::assertSame( 'permission target canary', $this->read_fixture_file( $target ) );
-	}
-
-	public function test_destination_root_failure_is_reported_in_the_third_row(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $this->plugin_directory );
-		$payload = $this->service()->diagnose();
-
-		self::assertSame( 'local.filesystem.ready', $payload['results'][1]->code );
-		self::assertSame( 'local.destinations.unavailable', $payload['results'][2]->code );
-	}
-
-	public function test_markers_are_restricted_before_no_clobber_promotion(): void {
-		$service = $this->service();
-		$service->diagnose();
-
-		self::assertNotSame( array(), $service->permissions_before_promotion );
-		self::assertSame( array_fill( 0, 4, 0600 ), $service->permissions_before_promotion );
-		self::assertSame( array(), $this->marker_files() );
+		// Destination root failure is isolated to the third row after filesystem readiness succeeds.
+		$this->remove_directory( $this->plugin_directory );
+		$rows = $this->service()->diagnose()['results'];
+		self::assertSame( array( 'local.filesystem.ready', 'local.destinations.unavailable' ), array( $rows[1]->code, $rows[2]->code ) );
 	}
 
 	public function test_result_payload_never_contains_secret_or_path_canaries(): void {
@@ -589,56 +457,32 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		$service->temporary_directory = $directory;
 		$service->fail_promotion      = $directory;
 
-		$payload = array_map(
-			static fn( ProviderDiagnosticResult $result ): array => $result->to_array(),
-			$service->diagnose()['results']
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Preserve native JSON bytes for the isolated fixture/trace assertion without loading WordPress.
-		$encoded = json_encode( $payload, JSON_THROW_ON_ERROR );
+		$payload = array_map( static fn( ProviderDiagnosticResult $result ): array => $result->to_array(), $service->diagnose()['results'] );
+		$encoded = wp_json_encode( $payload, JSON_THROW_ON_ERROR );
+		self::assertIsString( $encoded );
 
 		foreach ( array( $secret_canary, $path_canary, $this->directory, 'Authorization:' ) as $canary ) {
 			self::assertStringNotContainsString( $canary, $encoded );
 		}
 	}
 
-	/** @return array<string, array{bool, bool, ?string, string, ?string, bool, ?string}> */
-	public static function provide_database_installation_status_cases(): array {
-		return array(
+	public function test_database_installation_and_package_inventory_status_report_without_running_upgrades(): void {
+		$db_cases = array(
 			'unsupported database' => array( false, false, '15.0', 'unsupported', '15.0', true, 'MySQL 8.0' ),
 			'schema unavailable'   => array( true, false, null, 'schema_unavailable', 'Unavailable', true, null ),
-			'ready database'       => array( true, true, Database::$booster_db_version, 'ready', null, false, null ),
+			'ready database'       => array( true, true, Database::$booster_db_version, 'ready', Database::$booster_db_version, false, null ),
 		);
-	}
-
-	#[DataProvider( 'provide_database_installation_status_cases' )]
-	public function test_database_installation_status_reports_ordered_steps_without_running_upgrades(
-		bool $supported,
-		bool $ready,
-		?string $recorded_schema_version,
-		string $expected_state,
-		?string $expected_schema_version,
-		bool $expect_steps,
-		?string $expected_first_step_substring
-	): void {
-		$db_status = $this->installation_service( $supported, $ready, $upgrades )->database_installation_status( $recorded_schema_version );
-
-		self::assertSame( 0, $upgrades );
-		self::assertIsArray( $db_status );
-		self::assertSame( $expected_state, $db_status['state'] );
-		if ( null !== $expected_schema_version ) {
-			self::assertSame( $expected_schema_version, $db_status['schema_version'] );
+		foreach ( $db_cases as $label => list( $supported, $is_ready, $recorded_schema, $state, $schema_version, $expect_steps, $first_step ) ) {
+			$db_status = $this->installation_service( $supported, $is_ready, $upgrades )->database_installation_status( $recorded_schema );
+			self::assertSame( 0, $upgrades, $label );
+			self::assertIsArray( $db_status, $label );
+			self::assertIsArray( $db_status['steps'] ?? null, $label );
+			self::assertSame( array( $state, $schema_version, $expect_steps ), array( $db_status['state'], $db_status['schema_version'], array() !== $db_status['steps'] ), $label );
+			if ( null !== $first_step ) {
+				self::assertStringContainsString( $first_step, $db_status['steps'][0], $label );
+			}
 		}
-		if ( $expect_steps ) {
-			self::assertNotEmpty( $db_status['steps'] );
-		} else {
-			self::assertSame( array(), $db_status['steps'] );
-		}
-		if ( null !== $expected_first_step_substring ) {
-			self::assertStringContainsString( $expected_first_step_substring, $db_status['steps'][0] );
-		}
-	}
 
-	public function test_package_inventory_status_reports_unavailable_incomplete_and_ready_without_running_upgrades(): void {
 		$inv_status = $this->installation_service( false, false, $unsupported_upgrades )->package_inventory_status();
 		self::assertSame( 0, $unsupported_upgrades );
 		self::assertIsArray( $inv_status );
@@ -673,48 +517,45 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		};
 		$this->override_wpdb( $wpdb_stub );
 
-		$cases = array(
+		$inventory_cases = array(
 			array( array( $make_row( 'broken/broken.php', 'INVALID_PROVIDER' ) ), 'incomplete', false, null, '1 saved package record has invalid settings', true ),
 			array( array_map( static fn ( int $index ): object => $make_row( "pkg-{$index}/pkg-{$index}.php" ), range( 1, 101 ) ), 'incomplete', true, null, 'more than 100 package records', true ),
 			array( array( $make_row( 'healthy/healthy.php' ) ), 'ready', true, 1, null, false ),
 		);
-		foreach ( $cases as list( $rows, $state, $check_counts, $plugins, $message, $expect_steps ) ) {
+		foreach ( $inventory_cases as list( $rows, $state, $check_counts, $plugins, $message, $expect_steps ) ) {
 			$wpdb_stub->plugin_rows = $rows;
 			$status                 = $ready->package_inventory_status();
 			self::assertIsArray( $status );
-			self::assertSame( $state, $status['state'] );
+			self::assertIsArray( $status['steps'] ?? null );
+			self::assertSame( array( $state, $expect_steps, 0 ), array( $status['state'], array() !== $status['steps'], $ready_upgrades ) );
 			if ( $check_counts ) {
-				self::assertSame( $plugins, $status['plugins'] );
-				self::assertSame( 0, $status['themes'] );
+				self::assertSame( array( $plugins, 0 ), array( $status['plugins'], $status['themes'] ) );
 			}
 			if ( null !== $message ) {
 				self::assertStringContainsString( $message, $status['message'] );
 			}
-			if ( $expect_steps ) {
-				self::assertNotEmpty( $status['steps'] );
-			} else {
-				self::assertSame( array(), $status['steps'] );
-			}
-			self::assertSame( 0, $ready_upgrades );
 		}
 	}
 
 	public function test_zero_inode_file_identity_comparisons_are_rejected(): void {
-		$zero_pair    = array(
+		$zero_pair = array(
 			'dev' => 42,
 			'ino' => 0,
 		);
-		$nonzero_pair = array(
+		$nonzero   = array(
 			'dev' => 42,
 			'ino' => 12345,
 		);
-		$zero_stat    = $zero_pair + array(
-			'mode'  => 0100600,
-			'nlink' => 1,
+		$zero_stat = array_replace(
+			$zero_pair,
+			array(
+				'mode'  => 0100600,
+				'nlink' => 1,
+			)
 		);
 
 		self::assertFalse( PosixLockedFile::same_inode( $zero_pair, $zero_pair ) );
-		self::assertTrue( PosixLockedFile::same_inode( $nonzero_pair, $nonzero_pair ) );
+		self::assertTrue( PosixLockedFile::same_inode( $nonzero, $nonzero ) );
 
 		$zero_inode_service = new class( new SecretsFile( $this->secrets_directory . '/secrets.json', array() ), $zero_stat ) extends LocalTroubleshootingService {
 			/** @var list<string> */
@@ -733,7 +574,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		};
 
 		// Irreducible private-method probe: handle_matches_path() is private and probe_directory() calls native fstat(), which never yields ino => 0 on real POSIX files.
-		$handle_matches = new \ReflectionMethod( LocalTroubleshootingService::class, 'handle_matches_path' );
+		$handle_matches = new ReflectionMethod( LocalTroubleshootingService::class, 'handle_matches_path' );
 		$marker         = $this->temporary_directory . '/zero-inode-marker';
 
 		self::assertFalse( $handle_matches->invoke( $zero_inode_service, $zero_stat, $marker ) );
@@ -770,10 +611,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			self::assertCount( 5, $service->diagnose()['results'], $reason );
 			$row = $service->webhook_intake_rejection_result( 'gh' );
 			self::assertInstanceOf( ProviderDiagnosticResult::class, $row, $reason );
-			self::assertSame( ProviderDiagnosticResult::WARNING, $row->status, $reason );
-			self::assertSame( 'local.webhook_intake.rejected', $row->code, $reason );
-			self::assertStringContainsString( $reason, $row->message, $reason );
-			self::assertStringContainsString( WebhookStateStore::utc_seconds( $timestamp ), $row->message, $reason );
+			self::assert_diagnostic( $row, 'local.webhook_intake.rejected', ProviderDiagnosticResult::WARNING, array( $reason, WebhookStateStore::utc_seconds( $timestamp ) ), context: $reason );
 		}
 
 		// Signature missing, oversized payload, and mismatch guidance are clearly distinguished, and provider scoping isolates unrelated providers.
@@ -782,9 +620,9 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			'value'  => array(),
 		);
 		$guidance_cases = array(
-			array( 'signature_missing', '2026-09-03T10:00:00Z', 'missing webhook signature header', array( 'stripping the signature header' ), null, true ),
-			array( 'request_too_large', '2026-09-03T10:02:00Z', '512 KiB', array( '512 KiB', 'Reinstall', 'Git provider webhook history' ), 'Reduce webhook payload size', false ),
-			array( 'signature_mismatch', '2026-09-03T10:05:00Z', 'did not match any saved signing secret', array(), null, false ),
+			array( 'signature_missing', '2026-09-03T10:00:00Z', 'missing webhook signature header', array( 'stripping the signature header' ), array(), true ),
+			array( 'request_too_large', '2026-09-03T10:02:00Z', '512 KiB', array( '512 KiB', 'Reinstall', 'Git provider webhook history' ), array( 'Reduce webhook payload size' ), false ),
+			array( 'signature_mismatch', '2026-09-03T10:05:00Z', 'did not match any saved signing secret', array(), array(), false ),
 		);
 		foreach ( $guidance_cases as list( $reason, $timestamp, $expected_message, $expected_remediation, $forbidden_remediation, $check_unrelated_provider ) ) {
 			$store->record_rejected( 'gh', $reason, $timestamp );
@@ -793,13 +631,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			}
 			$row = $service->webhook_intake_rejection_result( 'gh' );
 			self::assertInstanceOf( ProviderDiagnosticResult::class, $row );
-			self::assertStringContainsString( $expected_message, $row->message );
-			foreach ( $expected_remediation as $phrase ) {
-				self::assertStringContainsString( $phrase, $row->remediation );
-			}
-			if ( null !== $forbidden_remediation ) {
-				self::assertStringNotContainsString( $forbidden_remediation, $row->remediation );
-			}
+			self::assert_diagnostic( $row, 'local.webhook_intake.rejected', messages: array( $expected_message ), remediations: $expected_remediation, forbidden_remediations: $forbidden_remediation );
 		}
 
 		// Multiple providers are ordered newest-first and bounded safely when > 3 providers are present.
@@ -808,11 +640,13 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		$store->record_rejected( 'gt', 'scope_mismatch', '2026-09-03T10:01:00Z' );
 		$multi_row = $service->webhook_intake_rejection_result();
 		self::assertInstanceOf( ProviderDiagnosticResult::class, $multi_row );
-		self::assertSame( ProviderDiagnosticResult::WARNING, $multi_row->status );
 		self::assertLessThanOrEqual( 512, strlen( $multi_row->message ) );
-		self::assertStringContainsString( 'bb signature_malformed at 2026-09-03T10:10:00Z', $multi_row->message );
-		self::assertStringContainsString( 'gh signature_mismatch at 2026-09-03T10:05:00Z', $multi_row->message );
-		self::assertStringContainsString( 'and 1 more provider.', $multi_row->message );
+		self::assert_diagnostic(
+			$multi_row,
+			'local.webhook_intake.rejected',
+			ProviderDiagnosticResult::WARNING,
+			array( 'bb signature_malformed at 2026-09-03T10:10:00Z', 'gh signature_mismatch at 2026-09-03T10:05:00Z', 'and 1 more provider.' )
+		);
 
 		// Read-time suppression ignores any rejection older than or equal to the provider's newest last_verified_at.
 		$storage = array(
@@ -849,22 +683,13 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			$now - 750 => array( 'ran_booster_run_deployment' => array( 'abc' => array( 'schedule' => false ) ) ),
 			'version'  => 2,
 		);
-		$worker                           = $service->diagnose()['results'][4];
-		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
-		self::assertSame( 'local.deployment_worker.wakeup_overdue', $worker->code );
-		self::assertStringContainsString( '3 queued, 0 running', $worker->message );
-		self::assertStringContainsString( '2026-09-03T09:45:00Z', $worker->message );
-		self::assertStringContainsString( 'ran_booster_run_deployment overdue by 12m 30s', $worker->message );
+		self::assert_diagnostic( $service->diagnose()['results'][4], 'local.deployment_worker.wakeup_overdue', ProviderDiagnosticResult::WARNING, array( '3 queued, 0 running', '2026-09-03T09:45:00Z', 'ran_booster_run_deployment overdue by 12m 30s' ) );
 
 		// 2. Legitimate <5m doing_cron lock does not false-alarm; stuck >=5m doing_cron lock takes precedence.
 		$service->doing_cron_lock = sprintf( '%.22F', (float) ( $now - 180 ) );
 		self::assertSame( 'local.deployment_worker.wakeup_overdue', $service->diagnose()['results'][4]->code );
 		$service->doing_cron_lock = sprintf( '%.22F', (float) ( $now - 600 ) );
-		$worker                   = $service->diagnose()['results'][4];
-		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
-		self::assertSame( 'local.deployment_worker.cron_lock_stuck', $worker->code );
-		self::assertStringContainsString( 'doing_cron lock held for 10m', $worker->message );
-		self::assertStringContainsString( 'ran_booster_run_deployment overdue by 12m 30s', $worker->message );
+		self::assert_diagnostic( $service->diagnose()['results'][4], 'local.deployment_worker.cron_lock_stuck', ProviderDiagnosticResult::WARNING, array( 'doing_cron lock held for 10m', 'ran_booster_run_deployment overdue by 12m 30s' ) );
 
 		// 3. DISABLE_WP_CRON enabled with queued work and no recent worker tick skips HTTP loopback probe.
 		$disabled                          = $this->service();
@@ -873,11 +698,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		$disabled->deployment_snapshot     = $this->snapshot( queued: 2 );
 		$disabled->worker_inspection       = $this->worker_inspection( 'scheduled', $now - 30 );
 		$disabled->last_worker_activity_at = null;
-		$worker                            = $disabled->diagnose()['results'][4];
-		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
-		self::assertSame( 'local.deployment_worker.cron_disabled', $worker->code );
-		self::assertStringContainsString( '2 queued, 0 running; no recent worker activity recorded', $worker->message );
-		self::assertStringContainsString( 'DISABLE_WP_CRON is enabled with no recent worker tick', $worker->message );
+		self::assert_diagnostic( $disabled->diagnose()['results'][4], 'local.deployment_worker.cron_disabled', ProviderDiagnosticResult::WARNING, array( '2 queued, 0 running; no recent worker activity recorded', 'DISABLE_WP_CRON is enabled with no recent worker tick' ) );
 		self::assertSame( 0, $disabled->loopback_probe_calls );
 
 		// 4. Overdue non-Booster WP-Cron task count excludes ran_booster_* and future hooks, and flags both wp_maybe_auto_update and wp_version_check.
@@ -891,17 +712,10 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			),
 			$now + 300 => array( 'wp_version_check' => array( 'h4' => array( 'schedule' => 'twicedaily' ) ) ),
 		);
-		$worker              = $backlog->diagnose()['results'][4];
-		self::assertSame( ProviderDiagnosticResult::WARNING, $worker->status );
-		self::assertSame( 'local.deployment_worker.cron_backlog', $worker->code );
-		self::assertStringContainsString( '2 overdue non-Booster WP-Cron tasks (including wp_maybe_auto_update)', $worker->message );
-		self::assertStringContainsString( 'WordPress automatic updates', $worker->remediation );
+		self::assert_diagnostic( $backlog->diagnose()['results'][4], 'local.deployment_worker.cron_backlog', ProviderDiagnosticResult::WARNING, array( '2 overdue non-Booster WP-Cron tasks (including wp_maybe_auto_update)' ), array( 'WordPress automatic updates' ) );
 
 		$backlog->cron_array = array( $now - 360 => array( 'wp_version_check' => array( 'h4' => array( 'schedule' => 'twicedaily' ) ) ) );
-		$version_check_row   = $backlog->diagnose()['results'][4];
-		self::assertSame( ProviderDiagnosticResult::WARNING, $version_check_row->status );
-		self::assertSame( 'local.deployment_worker.cron_backlog', $version_check_row->code );
-		self::assertStringContainsString( '1 overdue non-Booster WP-Cron task (including wp_version_check, which triggers wp_maybe_auto_update)', $version_check_row->message );
+		self::assert_diagnostic( $backlog->diagnose()['results'][4], 'local.deployment_worker.cron_backlog', ProviderDiagnosticResult::WARNING, array( '1 overdue non-Booster WP-Cron task (including wp_version_check, which triggers wp_maybe_auto_update)' ) );
 	}
 
 	public function test_deployment_worker_resolves_last_activity_from_attempts_wpdb_and_recorded_wakeup(): void {
@@ -922,46 +736,47 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			'request_json'            => '{"repository":"owner/repo","credential_id":null,"private":false,"configured_branch":"main","package_slug":"demo-plugin","subdirectory":null,"deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}',
 			'resolved_at'             => null,
 			'resolved_by'             => null,
+			'resolved_ref'            => null,
+			'state'                   => 'queued',
+			'mutation_started_at'     => null,
+			'outcome_code'            => null,
+			'created_at'              => '2026-09-03 09:59:30',
+			'finished_at'             => null,
 		);
 		$rows         = array(
-			8 => $base_attempt + array(
-				'id'                  => 8,
-				'correlation_id'      => str_repeat( 'b', 32 ),
-				'resolved_ref'        => str_repeat( 'c', 40 ),
-				'state'               => 'succeeded',
-				'mutation_started_at' => '2026-09-03 09:54:00',
-				'outcome_code'        => 'deployed',
-				'created_at'          => '2026-09-03 09:53:50',
-				'finished_at'         => '2026-09-03 09:55:15',
+			8 => array_replace(
+				$base_attempt,
+				array(
+					'id'                  => 8,
+					'correlation_id'      => str_repeat( 'b', 32 ),
+					'resolved_ref'        => str_repeat( 'c', 40 ),
+					'state'               => 'succeeded',
+					'mutation_started_at' => '2026-09-03 09:54:00',
+					'outcome_code'        => 'deployed',
+					'created_at'          => '2026-09-03 09:53:50',
+					'finished_at'         => '2026-09-03 09:55:15',
+				)
 			),
 		);
 		for ( $i = 1; $i <= 30; ++$i ) {
 			$id          = 8 + $i;
-			$rows[ $id ] = $base_attempt + array(
-				'id'                  => $id,
-				'correlation_id'      => str_pad( dechex( $id ), 32, 'a', STR_PAD_LEFT ),
-				'resolved_ref'        => null,
-				'state'               => 'queued',
-				'mutation_started_at' => null,
-				'outcome_code'        => null,
-				'created_at'          => '2026-09-03 09:59:30',
-				'finished_at'         => null,
+			$rows[ $id ] = array_replace(
+				$base_attempt,
+				array(
+					'id'             => $id,
+					'correlation_id' => str_pad( dechex( $id ), 32, 'a', STR_PAD_LEFT ),
+				)
 			);
 		}
 		$attempt_db->rows                         = $rows;
-		$real_attempts                            = $this->service(
-			deployment_attempts: new DeploymentAttemptRepository( $attempt_db, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ) )
-		);
+		$real_attempts                            = $this->service( deployment_attempts: $this->attempt_repository( $attempt_db ) );
 		$real_attempts->use_deployment_dependency = true;
 		$real_attempts->disable_wp_cron           = true;
 		$real_attempts->now                       = $now;
 		$real_attempts->worker_inspection         = $this->worker_inspection( 'scheduled', $now - 10 );
 
 		// >25 queued backlog does not hide a recent worker finish (both repository pagination and direct $wpdb aggregate).
-		$worker = $real_attempts->diagnose()['results'][4];
-		self::assertSame( 'local.deployment_worker.ready', $worker->code );
-		self::assertStringContainsString( '30 queued, 0 running; last worker activity 2026-09-03T09:55:15Z', $worker->message );
-		self::assertStringNotContainsString( '09:59:30', $worker->message );
+		self::assert_diagnostic( $real_attempts->diagnose()['results'][4], 'local.deployment_worker.ready', messages: array( '30 queued, 0 running; last worker activity 2026-09-03T09:55:15Z' ), forbidden_messages: array( '09:59:30' ) );
 
 		$wpdb_stub = new class() {
 			public string $prefix     = 'wp_';
@@ -986,24 +801,18 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			}
 		};
 		$this->override_wpdb( $wpdb_stub );
-		$direct_worker = $real_attempts->diagnose()['results'][4];
-		self::assertSame( 'local.deployment_worker.ready', $direct_worker->code );
-		self::assertStringContainsString( 'last worker activity 2026-09-03T09:58:00Z', $direct_worker->message );
+		self::assert_diagnostic( $real_attempts->diagnose()['results'][4], 'local.deployment_worker.ready', messages: array( 'last worker activity 2026-09-03T09:58:00Z' ) );
 		self::assertStringContainsString( 'wp_ran_booster_deployment_attempts', $wpdb_stub->last_query );
 		$this->restore_wpdb();
 
 		// Recorded last worker wake-up timestamp satisfies recent-tick visibility even with empty attempts history.
-		$wakeup_only                            = $this->service(
-			deployment_attempts: new DeploymentAttemptRepository( new AttemptRepositoryDatabase(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ) )
-		);
+		$wakeup_only                            = $this->service( deployment_attempts: $this->attempt_repository( new AttemptRepositoryDatabase() ) );
 		$wakeup_only->use_deployment_dependency = true;
 		$wakeup_only->disable_wp_cron           = true;
 		$wakeup_only->now                       = $now;
 		$wakeup_only->last_worker_wakeup_at     = $now - 120;
 		$wakeup_only->worker_inspection         = $this->worker_inspection( 'scheduled', $now - 30 );
-		$wakeup_worker                          = $wakeup_only->diagnose()['results'][4];
-		self::assertSame( 'local.deployment_worker.ready', $wakeup_worker->code );
-		self::assertStringContainsString( 'last worker activity 2026-09-03T09:58:00Z', $wakeup_worker->message );
+		self::assert_diagnostic( $wakeup_only->diagnose()['results'][4], 'local.deployment_worker.ready', messages: array( 'last worker activity 2026-09-03T09:58:00Z' ) );
 		self::assertSame( 0, $wakeup_only->loopback_probe_calls );
 
 		// Passive wp_cron_status() exposes the last_worker_wakeup_at key without triggering loopback HTTP.
@@ -1026,10 +835,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertSame( array(), $service->loopback_requests );
 
 		// Explicit diagnose() runs one bounded, credential-free, non-redirecting loopback request.
-		$ready = $service->diagnose()['results'][4];
-		self::assertSame( ProviderDiagnosticResult::PASSED, $ready->status );
-		self::assertSame( 'local.deployment_worker.ready', $ready->code );
-		self::assertStringContainsString( 'wp-cron.php loopback HTTP 200', $ready->message );
+		self::assert_diagnostic( $service->diagnose()['results'][4], 'local.deployment_worker.ready', ProviderDiagnosticResult::PASSED, array( 'wp-cron.php loopback HTTP 200' ) );
 		self::assertSame( 1, $service->loopback_probe_calls );
 		self::assertSame(
 			array(
@@ -1049,6 +855,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		);
 
 		// HTTP 401/403/500 report only the exact status code and never echo response bodies or auth headers.
+		$http_canaries = array( 'secret_realm', 'secret_cookie', '/var/www', 'ghp_hostile_body_canary', '<html>' );
 		foreach ( array( 401, 403, 500 ) as $status_code ) {
 			$service->loopback_response = array(
 				'response' => array( 'code' => $status_code ),
@@ -1058,18 +865,12 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 				),
 				'body'     => '<html>/var/www/private/wp-config.php Authorization: Bearer ghp_hostile_body_canary</html>',
 			);
-			$result                     = $service->diagnose()['results'][4];
-			self::assertSame( ProviderDiagnosticResult::WARNING, $result->status );
-			self::assertSame( 'local.deployment_worker.loopback_failed', $result->code );
-			self::assertStringContainsString( 'wp-cron.php loopback returned HTTP ' . $status_code, $result->message );
-			foreach ( array( 'secret_realm', 'secret_cookie', '/var/www', 'ghp_hostile_body_canary', '<html>' ) as $canary ) {
-				self::assertStringNotContainsString( $canary, $result->message );
-				self::assertStringNotContainsString( $canary, $result->remediation );
-			}
+			self::assert_diagnostic( $service->diagnose()['results'][4], 'local.deployment_worker.loopback_failed', ProviderDiagnosticResult::WARNING, array( 'wp-cron.php loopback returned HTTP ' . $status_code ), forbidden_messages: $http_canaries, forbidden_remediations: $http_canaries );
 		}
 
 		// Transport errors map strictly to closed ASCII categories without leaking raw error strings.
-		$transport_cases = array(
+		$transport_canaries = array( '/var/www', 'ghp_tls_canary', 'internal.secret.local', '127.0.0.1', 'cURL' );
+		$transport_cases    = array(
 			'cURL error 28: Operation timed out after 3001ms on /var/www/site'      => 'wp-cron.php loopback timed out',
 			'cURL error 60: SSL certificate problem for internal.host ghp_tls_canary' => 'wp-cron.php loopback failed with a TLS transport error',
 			'cURL error 6: Could not resolve host: internal.secret.local'           => 'wp-cron.php loopback failed with a DNS transport error',
@@ -1078,79 +879,105 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		foreach ( $transport_cases as $raw_error => $expected_phrase ) {
 			$service->loopback_response = new class( $raw_error ) {
 				public function __construct( private readonly string $message ) {}
+
 				public function get_error_message(): string {
 					return $this->message;
 				}
 			};
-			$result                     = $service->diagnose()['results'][4];
-			self::assertSame( ProviderDiagnosticResult::WARNING, $result->status );
-			self::assertSame( 'local.deployment_worker.loopback_failed', $result->code );
-			self::assertStringContainsString( $expected_phrase, $result->message );
-			foreach ( array( '/var/www', 'ghp_tls_canary', 'internal.secret.local', '127.0.0.1', 'cURL' ) as $canary ) {
-				self::assertStringNotContainsString( $canary, $result->message );
-			}
+			self::assert_diagnostic( $service->diagnose()['results'][4], 'local.deployment_worker.loopback_failed', ProviderDiagnosticResult::WARNING, array( $expected_phrase ), forbidden_messages: $transport_canaries );
 		}
 
 		// Credential-bearing URLs are refused before dispatching any HTTP call.
 		$service->loopback_requests = array();
 		$service->loopback_response = array( 'response' => array( 'code' => 200 ) );
 		$service->loopback_url      = 'https://admin:secretpass@example.test/wp-cron.php';
-		$refused                    = $service->diagnose()['results'][4];
-		self::assertSame( 'local.deployment_worker.loopback_failed', $refused->code );
+		self::assert_diagnostic( $service->diagnose()['results'][4], 'local.deployment_worker.loopback_failed', forbidden_messages: array( 'secretpass' ) );
 		self::assertSame( array(), $service->loopback_requests );
-		self::assertStringNotContainsString( 'secretpass', $refused->message );
 	}
 
-	public function test_rejected_translation_falls_back_to_safe_english_without_failing_healthy_checks(): void {
-		$this->override_translations(
-			array(
-				'WordPress temporary storage and the credential-file location support secure local writes.' => 'Der temporäre WordPress-Speicher und die WordPress-Zugangsdatendatei unterstützen sichere lokale Schreibvorgänge.',
-				'The sequential worker state is available (%s)' => 'Die Bereitstellungswarteschlange ist verfügbar (%s)',
-				'No action is required.' => 'Keine Maßnahme erforderlich.',
-			)
-		);
+	public function test_translations_preserve_printable_utf8_and_fall_back_safely_when_rejected(): void {
+		$previous_translations = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
+		try {
+			$GLOBALS['ran_booster_admin_test_translations'] = array(
+				'ran-booster' => array(
+					'WordPress temporary storage and the credential-file location support secure local writes.' => 'Der temporäre WordPress-Speicher und die WordPress-Zugangsdatendatei unterstützen sichere lokale Schreibvorgänge.',
+					'The sequential worker state is available (%s)' => 'Die Bereitstellungswarteschlange ist verfügbar (%s)',
+					'No action is required.' => 'Keine Maßnahme erforderlich.',
+				),
+			);
 
-		$payload = $this->service()->diagnose();
-		self::assertFalse( $payload['partial'] );
-		self::assertCount( 5, $payload['results'] );
+			$payload = $this->service()->diagnose();
+			self::assertFalse( $payload['partial'] );
+			self::assertCount( 5, $payload['results'] );
+			foreach ( array(
+				1 => 'local.filesystem.ready',
+				4 => 'local.deployment_worker.ready',
+			) as $index => $code ) {
+				self::assertSame( array( ProviderDiagnosticResult::PASSED, $code, 'Diagnostic result available.', 'Keine Maßnahme erforderlich.' ), array( $payload['results'][ $index ]->status, $payload['results'][ $index ]->code, $payload['results'][ $index ]->message, $payload['results'][ $index ]->remediation ) );
+			}
 
-		// Rejected filesystem and worker translations must still pass and fall back to the safe constant.
-		foreach ( array(
-			1 => 'local.filesystem.ready',
-			4 => 'local.deployment_worker.ready',
-		) as $index => $code ) {
-			self::assertSame( ProviderDiagnosticResult::PASSED, $payload['results'][ $index ]->status );
-			self::assertSame( $code, $payload['results'][ $index ]->code );
-			self::assertSame( 'Diagnostic result available.', $payload['results'][ $index ]->message );
-			self::assertSame( 'Keine Maßnahme erforderlich.', $payload['results'][ $index ]->remediation );
+			// Rejected remediation translation falls back to the safe remediation constant without failing the check.
+			$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['No action is required.'] = 'Überprüfen Sie die Bereitstellungswarteschlange.';
+			$remediation_row = $this->service()->diagnose()['results'][1];
+			self::assertSame( array( ProviderDiagnosticResult::PASSED, 'Review Troubleshooting and run diagnostics again.' ), array( $remediation_row->status, $remediation_row->remediation ) );
+
+			// Printable UTF-8 translations with accents pass through unchanged.
+			$GLOBALS['ran_booster_admin_test_translations'] = array(
+				'ran-booster' => array(
+					'WordPress temporary storage and the credential-file location support secure local writes.' => 'Le stockage temporaire WordPress et l’emplacement des identifiants prennent en charge les écritures locales sécurisées.',
+					'The sequential worker state is available (%s)' => 'L’état du processus séquentiel est disponible (%s)',
+					'%1$d queued, %2$d running' => '%1$d en attente, %2$d en cours',
+					'No action is required.'    => 'Aucune action n’est requise.',
+				),
+			);
+
+			$utf8_results = $this->service()->diagnose()['results'];
+			foreach ( array(
+				1 => array( 'local.filesystem.ready', 'Le stockage temporaire WordPress et l’emplacement des identifiants prennent en charge les écritures locales sécurisées.' ),
+				4 => array( 'local.deployment_worker.ready', 'L’état du processus séquentiel est disponible (0 en attente, 0 en cours).' ),
+			) as $index => list( $code, $message ) ) {
+				self::assertSame( array( ProviderDiagnosticResult::PASSED, $code, $message, 'Aucune action n’est requise.' ), array( $utf8_results[ $index ]->status, $utf8_results[ $index ]->code, $utf8_results[ $index ]->message, $utf8_results[ $index ]->remediation ) );
+			}
+		} finally {
+			if ( null === $previous_translations ) {
+				unset( $GLOBALS['ran_booster_admin_test_translations'] );
+			} else {
+				$GLOBALS['ran_booster_admin_test_translations'] = $previous_translations;
+			}
 		}
-
-		// Rejected remediation translation falls back to the safe remediation constant without failing the check.
-		$GLOBALS['ran_booster_admin_test_translations']['ran-booster']['No action is required.'] = 'Überprüfen Sie die Bereitstellungswarteschlange.';
-		$remediation_payload = $this->service()->diagnose();
-		self::assertSame( ProviderDiagnosticResult::PASSED, $remediation_payload['results'][1]->status );
-		self::assertSame( 'Review Troubleshooting and run diagnostics again.', $remediation_payload['results'][1]->remediation );
 	}
 
-	public function test_printable_utf8_translations_with_accents_pass_through_unchanged(): void {
-		$this->override_translations(
-			array(
-				'WordPress temporary storage and the credential-file location support secure local writes.' => 'Le stockage temporaire WordPress et l’emplacement des identifiants prennent en charge les écritures locales sécurisées.',
-				'The sequential worker state is available (%s)' => 'L’état du processus séquentiel est disponible (%s)',
-				'%1$d queued, %2$d running' => '%1$d en attente, %2$d en cours',
-				'No action is required.'    => 'Aucune action n’est requise.',
-			)
-		);
-
-		$payload = $this->service()->diagnose();
-		foreach ( array(
-			1 => array( 'local.filesystem.ready', 'Le stockage temporaire WordPress et l’emplacement des identifiants prennent en charge les écritures locales sécurisées.' ),
-			4 => array( 'local.deployment_worker.ready', 'L’état du processus séquentiel est disponible (0 en attente, 0 en cours).' ),
-		) as $index => list( $code, $message ) ) {
-			self::assertSame( ProviderDiagnosticResult::PASSED, $payload['results'][ $index ]->status );
-			self::assertSame( $code, $payload['results'][ $index ]->code );
-			self::assertSame( $message, $payload['results'][ $index ]->message );
-			self::assertSame( 'Aucune action n’est requise.', $payload['results'][ $index ]->remediation );
+	/**
+	 * @param list<string> $messages
+	 * @param list<string> $remediations
+	 * @param list<string> $forbidden_messages
+	 * @param list<string> $forbidden_remediations
+	 */
+	private static function assert_diagnostic(
+		ProviderDiagnosticResult $result,
+		string $code,
+		?string $status = null,
+		array $messages = array(),
+		array $remediations = array(),
+		array $forbidden_messages = array(),
+		array $forbidden_remediations = array(),
+		string $context = ''
+	): void {
+		self::assertSame( $code, $result->code, $context );
+		if ( null !== $status ) {
+			self::assertSame( $status, $result->status, $context );
+		}
+		foreach ( $messages as $expected ) {
+			self::assertStringContainsString( $expected, $result->message, $context );
+		}
+		foreach ( $remediations as $expected ) {
+			self::assertStringContainsString( $expected, $result->remediation, $context );
+		}
+		foreach ( $forbidden_messages as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $result->message, $context );
+		}
+		foreach ( $forbidden_remediations as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $result->remediation, $context );
 		}
 	}
 
@@ -1172,14 +999,8 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		);
 	}
 
-	private function stub_database( bool $supported, ?bool $ready = null ): Database {
-		$database = $this->createStub( Database::class );
-		$database->method( 'is_supported' )->willReturn( $supported );
-		if ( null !== $ready ) {
-			$database->method( 'is_ready' )->willReturn( $ready );
-		}
-
-		return $database;
+	private function attempt_repository( AttemptRepositoryDatabase $database ): DeploymentAttemptRepository {
+		return new DeploymentAttemptRepository( $database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ) );
 	}
 
 	/** @param-out int $upgrades */
@@ -1237,8 +1058,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			$this->previous_wpdb   = $GLOBALS['wpdb'] ?? null;
 			$this->wpdb_overridden = true;
 		}
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace wpdb with an isolated read-only double for this test.
-		$GLOBALS['wpdb'] = $wpdb;
+		$this->assign_wpdb( $wpdb );
 	}
 
 	private function restore_wpdb(): void {
@@ -1249,35 +1069,23 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		if ( null === $this->previous_wpdb ) {
 			unset( $GLOBALS['wpdb'] );
 		} else {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the test runner's previous database global.
-			$GLOBALS['wpdb'] = $this->previous_wpdb;
+			$this->assign_wpdb( $this->previous_wpdb );
 		}
 	}
 
-	/** @param array<string, string> $strings */
-	private function override_translations( array $strings ): void {
-		if ( ! $this->translations_overridden ) {
-			$this->previous_translations   = $GLOBALS['ran_booster_admin_test_translations'] ?? null;
-			$this->translations_overridden = true;
-		}
-		$GLOBALS['ran_booster_admin_test_translations'] = array( 'ran-booster' => $strings );
-	}
-
-	private function restore_translations(): void {
-		if ( ! $this->translations_overridden ) {
-			return;
-		}
-		$this->translations_overridden = false;
-		if ( null === $this->previous_translations ) {
-			unset( $GLOBALS['ran_booster_admin_test_translations'] );
-		} else {
-			$GLOBALS['ran_booster_admin_test_translations'] = $this->previous_translations;
-		}
+	private function assign_wpdb( mixed $wpdb ): void {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace or restore wpdb for an isolated read-only double.
+		$GLOBALS['wpdb'] = $wpdb;
 	}
 
 	private function make_directory( string $directory ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
 		mkdir( $directory, 0700, true );
+	}
+
+	private function remove_directory( string $directory ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
+		rmdir( $directory );
 	}
 
 	private function write_fixture_file( string $path, string $contents ): void {

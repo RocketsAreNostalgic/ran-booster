@@ -16,7 +16,7 @@ use RAN\BoosterGitHubProvider\V1\WebhookNormalizer as GitHubWebhookNormalizer;
 use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, DeploymentPolicy, PackageMutationGuard, WordPressWorkerWakeup};
 use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\{ManagedRepository, PackageSource, Plugin};
-use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, ProviderWebhookPolicy, PushEvent, RepositoryProvider, WebhookNormalizer, WebhookRequest};
+use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, PushEvent, RepositoryProvider, WebhookNormalizer, WebhookRequest};
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\{Database, PluginRepository, ThemeRepository};
 use RAN\Tests\Activity\ActivityConnection;
@@ -32,7 +32,7 @@ final class UnmatchedPushTest extends TestCase {
 	private const SECRET = 'unmatched-push-test-webhook-secret-01';
 
 	public function test_matched_packages_are_unchanged_and_the_closest_rejection_is_named(): void {
-		$event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'delivery-one' );
+		$event = $this->push_event();
 		foreach ( array( PackageSource::BRANCH, PackageSource::RELEASE_ASSET ) as $source ) {
 			foreach ( DeploymentPolicy::cases() as $policy ) {
 				foreach ( array( 'gh', 'bb' ) as $provider ) {
@@ -40,7 +40,7 @@ final class UnmatchedPushTest extends TestCase {
 						foreach ( array( 'main', 'develop' ) as $branch ) {
 							foreach ( array( 'R_example', 'R_other' ) as $repository_id ) {
 								foreach ( array( 'example/example.php', PackageMutationGuard::BOOSTER_PLUGIN_FILE ) as $file ) {
-									$package = $this->package( $file, $source, $policy, new ManagedRepository( $provider, $repository, $repository_id, $branch ) );
+									$package = $this->package( $file, $repository, $repository_id, $branch, $provider, $source, $policy );
 									// Candidates match on provider + immutable repository ID + normalized locator; ID-only drift reports repository_renamed, and locator-only drift rejects recreated-repo ID mismatches.
 									$matched = PackageSource::BRANCH === $source && $policy->allows_webhook_mutation() && ! PackageMutationGuard::is_booster_plugin_file( $file )
 										&& 'gh' === $provider && 'main' === $branch && 'R_example' === $repository_id && 'owner/example' === $repository;
@@ -67,19 +67,17 @@ final class UnmatchedPushTest extends TestCase {
 		}
 
 		// Among several candidates the one that passed the most checks names the reason.
-		$repository = new ManagedRepository( 'gh', 'owner/example', 'R_example', 'develop' );
 		$candidates = array(
-			$this->package( 'release/release.php', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, $repository ),
-			$this->package( 'branch/branch.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, $repository ),
-			$this->package( 'manual/manual.php', PackageSource::BRANCH, DeploymentPolicy::MANUAL, $repository ),
+			$this->package( 'release/release.php', branch: 'develop', source: PackageSource::RELEASE_ASSET ),
+			$this->package( 'branch/branch.php', branch: 'develop' ),
+			$this->package( 'manual/manual.php', branch: 'develop', policy: DeploymentPolicy::MANUAL ),
 		);
 		self::assertSame( array( 0, 'branch_mismatch' ), $this->match( $candidates, $event ) );
 		self::assertSame( array( 0, 'no_candidate' ), $this->match( array(), $event ) );
 	}
 
 	public function test_renamed_repository_reports_rename_guidance_while_unchanged_locator_matches_and_mismatched_id_is_rejected(): void {
-		$event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/renamed-repo', 'R_immutable_42', 'main', str_repeat( 'a', 40 ), 'delivery-rename' );
-
+		$event = $this->push_event( 'owner/renamed-repo', 'R_immutable_42', 'delivery-rename' );
 		foreach ( array(
 			'renamed locator'      => array( 'gh', 'owner/original-repo', 'R_immutable_42', 'main', array( 0, 'repository_renamed' ) ),
 			'unchanged locator'    => array( 'gh', 'owner/renamed-repo', 'R_immutable_42', 'main', 1 ),
@@ -87,29 +85,21 @@ final class UnmatchedPushTest extends TestCase {
 			'other provider'       => array( 'bb', 'owner/original-repo', 'R_immutable_42', 'main', array( 0, 'no_candidate' ) ),
 			'recreated repo id'    => array( 'gh', 'owner/renamed-repo', 'R_original_99', 'main', array( 0, 'repository_id_mismatch' ) ),
 		) as $label => list( $provider, $repository, $repository_id, $branch, $expected ) ) {
-			$candidate = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( $provider, $repository, $repository_id, $branch ) );
-			$actual    = $this->match( array( $candidate ), $event );
+			$actual = $this->match( array( $this->package( repository: $repository, repository_id: $repository_id, branch: $branch, provider: $provider ) ), $event );
 			self::assertSame( $expected, is_int( $expected ) ? $actual[0] : $actual, $label );
 		}
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_id_matched_renamed_push_records_guidance_without_mutating_or_queuing_while_same_locator_queues(): void {
 		$this->with_webhook_admission_env(
 			function ( AttemptRepositoryDatabase $database, ActivityConnection $activity, DeploymentAttemptRepository $attempts, ?TemporaryDebugCapture $capture ): void {
 				$token   = 'gh:R_immutable_42:11111111-1111-4111-8111-111111111111';
-				$package = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'main' ), $token );
+				$package = $this->package( repository: 'owner/original-repo', repository_id: 'R_immutable_42', adoption_token: $token );
 				$this->seed_management_row( $database, 'example/example.php', $token, 'R_immutable_42', 'owner/original-repo' );
-
-				$plugins = $this->createMock( PluginRepository::class );
-				$plugins->method( 'all_deployment_plugins' )->willReturn( array( $package ) );
-				$plugins->expects( self::never() )->method( 'edit_plugin' );
-				$coordinator = $this->coordinator( $attempts, $plugins, $this->provider_with_policy( $this->github_webhook_policy() ) );
+				$coordinator = $this->coordinator( $attempts, array( $package ), github: true, forbid_edit: true );
 
 				// 1. Verified push with matching immutable ID and changed locator skips without mutating or queuing.
-				$renamed_event = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/renamed-private', 'R_immutable_42', 'main', str_repeat( 'a', 40 ), 'delivery-renamed-1' );
-				$admission     = $coordinator->accept_webhook( array( $renamed_event ), hash( 'sha256', 'signed-renamed-push' ) );
+				$admission = $coordinator->accept_webhook( array( $this->push_event( 'owner/renamed-private', 'R_immutable_42', 'delivery-renamed-1' ) ), hash( 'sha256', 'signed-renamed-push' ) );
 				self::assertSame( 'owner/original-repo', (string) $package->get_repository() );
 				$this->assert_unmatched_delivery_recorded( $admission, $database, $activity, 'repository_renamed' );
 				self::assertNotNull( $capture );
@@ -118,8 +108,7 @@ final class UnmatchedPushTest extends TestCase {
 				self::assertStringNotContainsString( 'renamed-private', implode( "\n", $log_lines ) );
 
 				// 2. Verified push with matching immutable ID and same normalized locator queues normally.
-				$matching_event = new PushEvent( ProviderCode::parse( 'gh' ), 'Owner/Original-Repo', 'R_immutable_42', 'main', str_repeat( 'b', 40 ), 'delivery-same-2' );
-				$queued         = $coordinator->accept_webhook( array( $matching_event ), hash( 'sha256', 'signed-same-push' ) );
+				$queued = $coordinator->accept_webhook( array( $this->push_event( 'Owner/Original-Repo', 'R_immutable_42', 'delivery-same-2', 'b' ) ), hash( 'sha256', 'signed-same-push' ) );
 				self::assertSame( 'accepted', $queued['status'] );
 				self::assertSame( 1, $queued['accepted_targets'] );
 				$claimed = $attempts->claim_next();
@@ -130,23 +119,17 @@ final class UnmatchedPushTest extends TestCase {
 		);
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_mixed_delivery_queues_current_locator_package_and_records_rename_guidance_for_stale_package(): void {
 		$this->with_webhook_admission_env(
 			function ( AttemptRepositoryDatabase $database, ActivityConnection $activity, DeploymentAttemptRepository $attempts, ?TemporaryDebugCapture $capture ): void {
 				$current_token = 'gh:R_immutable_42:11111111-1111-4111-8111-111111111111';
 				$stale_token   = 'gh:R_immutable_42:22222222-2222-4222-8222-222222222222';
-				$current       = $this->package( 'current/current.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/renamed-repo', 'R_immutable_42', 'main' ), $current_token );
-				$stale         = $this->package( 'stale/stale.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/original-repo', 'R_immutable_42', 'main' ), $stale_token );
+				$current       = $this->package( 'current/current.php', 'owner/renamed-repo', 'R_immutable_42', adoption_token: $current_token );
+				$stale         = $this->package( 'stale/stale.php', 'owner/original-repo', 'R_immutable_42', adoption_token: $stale_token );
 				$this->seed_management_row( $database, 'current/current.php', $current_token, 'R_immutable_42', 'owner/renamed-repo' );
+				$coordinator = $this->coordinator( $attempts, array( $current, $stale ), github: true, forbid_edit: true );
 
-				$plugins = $this->createMock( PluginRepository::class );
-				$plugins->method( 'all_deployment_plugins' )->willReturn( array( $current, $stale ) );
-				$plugins->expects( self::never() )->method( 'edit_plugin' );
-				$coordinator = $this->coordinator( $attempts, $plugins, $this->provider_with_policy( $this->github_webhook_policy() ) );
-
-				$event     = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/renamed-repo', 'R_immutable_42', 'main', str_repeat( 'c', 40 ), 'delivery-mixed-1' );
+				$event     = $this->push_event( 'owner/renamed-repo', 'R_immutable_42', 'delivery-mixed-1', 'c' );
 				$digest    = hash( 'sha256', 'signed-mixed-push' );
 				$admission = $coordinator->accept_webhook( array( $event ), $digest );
 				self::assertSame( 'accepted', $admission['status'] );
@@ -178,9 +161,9 @@ final class UnmatchedPushTest extends TestCase {
 	}
 
 	public function test_a_push_that_would_deploy_on_a_paused_site_is_recorded_as_paused(): void {
-		$event                                        = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'delivery-paused' );
-		$matching                                     = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-		$elsewhere                                    = $this->package( 'other/other.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'develop' ) );
+		$event                                        = $this->push_event( delivery_id: 'delivery-paused' );
+		$matching                                     = $this->package();
+		$elsewhere                                    = $this->package( 'other/other.php', branch: 'develop' );
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		try {
@@ -194,50 +177,47 @@ final class UnmatchedPushTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_a_push_for_a_working_copy_is_unmatched_without_admitting_an_attempt(): void {
+	public function test_working_copy_and_disallow_file_mods_pushes_are_unmatched_without_admitting_attempts(): void {
+		self::assertFalse( defined( 'WP_PLUGIN_DIR' ) );
+		self::assertFalse( defined( 'DISALLOW_FILE_MODS' ) );
+
+		// Phase 1: Working-copy matching runs before DISALLOW_FILE_MODS or ActivityWordPressFunctions are active.
 		$root = sys_get_temp_dir() . '/ran-booster-push-wc-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable working-copy plugin directory.
-		mkdir( $root . '/working/.git', 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable clean plugin directory.
-		mkdir( $root . '/clean', 0700, true );
+		foreach ( array( '/working/.git', '/clean' ) as $suffix ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable plugin directories for working-copy push test.
+			self::assertTrue( mkdir( $root . $suffix, 0700, true ) );
+		}
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR for working-copy push test.
 		define( 'WP_PLUGIN_DIR', $root );
 
 		try {
-			$event   = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'delivery-wc' );
-			$working = $this->package( 'working/working.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-			$clean   = $this->package( 'clean/clean.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-
-			self::assertSame( array( 0, 'working_copy' ), $this->match( array( $working ), $event ) );
-			self::assertSame( 1, $this->match( array( $clean ), $event )[0] );
+			$wc_event = $this->push_event( delivery_id: 'delivery-wc' );
+			self::assertSame( array( 0, 'working_copy' ), $this->match( array( $this->package( 'working/working.php' ) ), $wc_event ) );
+			self::assertSame( 1, $this->match( array( $this->package( 'clean/clean.php' ) ), $wc_event )[0] );
 		} finally {
 			foreach ( array( '/working/.git', '/working', '/clean', '' ) as $suffix ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
-				rmdir( $root . $suffix );
+				if ( is_dir( $root . $suffix ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
+					rmdir( $root . $suffix );
+				}
 			}
 		}
-	}
+		self::assertDirectoryDoesNotExist( $root );
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_a_push_under_disallow_file_mods_records_skipped_at_admission_and_queues_zero_attempts(): void {
+		// Phase 2: DISALLOW_FILE_MODS runs after working-copy cleanup so it cannot mask clean-plugin matching above.
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines DISALLOW_FILE_MODS for webhook admission guard test.
 		define( 'DISALLOW_FILE_MODS', true );
 
 		$this->with_webhook_admission_env(
 			function ( AttemptRepositoryDatabase $database, ActivityConnection $activity, DeploymentAttemptRepository $attempts ): void {
-				$event     = new PushEvent( ProviderCode::parse( 'gh' ), 'owner/example', 'R_example', 'main', str_repeat( 'a', 40 ), 'delivery-file-mods' );
-				$matching  = $this->package( 'example/example.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-				$elsewhere = $this->package( 'other/other.php', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, new ManagedRepository( 'gh', 'owner/example', 'R_example', 'develop' ) );
+				$event     = $this->push_event( delivery_id: 'delivery-file-mods' );
+				$matching  = $this->package();
+				$elsewhere = $this->package( 'other/other.php', branch: 'develop' );
 
 				self::assertSame( array( 0, 'file_mods_disabled' ), $this->match( array( $matching ), $event ) );
 				self::assertSame( array( 0, 'branch_mismatch' ), $this->match( array( $elsewhere ), $event ), 'file_mods_disabled is named only for a push that would otherwise deploy.' );
 
-				$plugins = $this->createStub( PluginRepository::class );
-				$plugins->method( 'all_deployment_plugins' )->willReturn( array( $matching ) );
-				$coordinator = $this->coordinator( $attempts, $plugins, $this->provider_with_policy( $this->inert_webhook_policy() ) );
-				$admission   = $coordinator->accept_webhook( array( $event ), hash( 'sha256', 'signed-push' ) );
-
+				$admission = $this->coordinator( $attempts, array( $matching ) )->accept_webhook( array( $event ), hash( 'sha256', 'signed-push' ) );
 				self::assertNull( $attempts->claim_next() );
 				$this->assert_unmatched_delivery_recorded( $admission, $database, $activity, 'file_mods_disabled' );
 			}
@@ -256,12 +236,6 @@ final class UnmatchedPushTest extends TestCase {
 				),
 			)
 		);
-		$normalizer = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
-		$provider   = $this->createMockForIntersectionOfInterfaces( array( RepositoryProvider::class, WebhookNormalizer::class ) );
-		self::assertInstanceOf( RepositoryProvider::class, $provider );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->method( 'get_webhook_policy' )->willReturn( $normalizer->get_webhook_policy() );
-		$provider->method( 'normalize_webhook' )->willReturnCallback( static fn ( WebhookRequest $request ) => $normalizer->normalize_webhook( $request ) );
 		$coordinator = $this->createMock( DeploymentCoordinator::class );
 		$coordinator->expects( self::once() )->method( 'accept_webhook' )->willReturn(
 			array(
@@ -271,7 +245,7 @@ final class UnmatchedPushTest extends TestCase {
 				'runner_status'    => 'not_required',
 			)
 		);
-		$processor = new WebhookProcessor( new ProviderRegistry( array( $provider ) ), $coordinator, new SignedWebhookVerifier( $secrets ) );
+		$processor = new WebhookProcessor( new ProviderRegistry( array( $this->provider( github: true ) ) ), $coordinator, new SignedWebhookVerifier( $secrets ) );
 		$push      = static fn ( string $ref, bool $deleted = false ): string => (string) wp_json_encode(
 			array(
 				'ref'        => $ref,
@@ -306,19 +280,17 @@ final class UnmatchedPushTest extends TestCase {
 		}
 	}
 
-	/**
-	 * @param callable(AttemptRepositoryDatabase, ActivityConnection, DeploymentAttemptRepository, ?TemporaryDebugCapture): void $test
-	 */
+	/** @param callable(AttemptRepositoryDatabase, ActivityConnection, DeploymentAttemptRepository, ?TemporaryDebugCapture): void $test */
 	private function with_webhook_admission_env( callable $test, bool $capture_logs = false ): void {
-		require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
-		require_once __DIR__ . '/../Activity/ActivityConnection.php';
-		if ( $capture_logs ) {
-			require_once __DIR__ . '/../Support/WordPressTestStubs.php';
-		}
 
+		$had_options      = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
+		$previous_options = $GLOBALS['ran_booster_activity_options'] ?? null;
+		unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'], $GLOBALS['ran_booster_activity_option_failure'] );
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
-		$capture                                 = null;
+		WordPressWorkerWakeupCron::reset();
+
+		$capture = null;
 		if ( $capture_logs ) {
 			$capture = new TemporaryDebugCapture( sys_get_temp_dir() . '/ran-booster-rename-capture-' . bin2hex( random_bytes( 8 ) ) );
 			$capture->start();
@@ -328,29 +300,25 @@ final class UnmatchedPushTest extends TestCase {
 		try {
 			$database = new AttemptRepositoryDatabase();
 			$activity = new ActivityConnection();
-			$attempts = new DeploymentAttemptRepository(
-				$database,
-				'wp_ran_booster_deployment_attempts',
-				database_lifecycle: $this->createStub( Database::class ),
-				activity: new ActivityStore( $activity, 'wp_ran_booster_activity' )
-			);
+			$attempts = new DeploymentAttemptRepository( $database, 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ), activity: new ActivityStore( $activity, 'wp_ran_booster_activity' ) );
 			$test( $database, $activity, $attempts, $capture );
 		} finally {
 			if ( null !== $capture ) {
 				BoosterLogger::configure_capture( null );
 				$capture->delete();
 			}
-			unset( $GLOBALS['ran_booster_activity_options'] );
+			WordPressWorkerWakeupCron::reset();
+			unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'], $GLOBALS['ran_booster_activity_option_failure'] );
+			if ( $had_options ) {
+				$GLOBALS['ran_booster_activity_options'] = $previous_options;
+			} else {
+				unset( $GLOBALS['ran_booster_activity_options'] );
+			}
 		}
 	}
 
 	/** @param array{status: string, correlation_id: string, accepted_targets: int, runner_status: string} $admission */
-	private function assert_unmatched_delivery_recorded(
-		array $admission,
-		AttemptRepositoryDatabase $database,
-		ActivityConnection $activity,
-		string $reason
-	): void {
+	private function assert_unmatched_delivery_recorded( array $admission, AttemptRepositoryDatabase $database, ActivityConnection $activity, string $reason ): void {
 		self::assertSame( 'accepted', $admission['status'] );
 		self::assertSame( 0, $admission['accepted_targets'] );
 		self::assertSame( 'not_required', $admission['runner_status'] );
@@ -363,13 +331,7 @@ final class UnmatchedPushTest extends TestCase {
 		self::assertSame( array( 'skipped', 'webhook.unmatched.' . $reason ), array_slice( $complete['args'], 0, 2 ) );
 	}
 
-	private function seed_management_row(
-		AttemptRepositoryDatabase $database,
-		string $file,
-		string $token,
-		string $repository_id,
-		string $repository
-	): void {
+	private function seed_management_row( AttemptRepositoryDatabase $database, string $file, string $token, string $repository_id, string $repository ): void {
 		$database->management[ $file ]      = $token;
 		$database->management_rows[ $file ] = array(
 			'provider'               => 'gh',
@@ -385,34 +347,36 @@ final class UnmatchedPushTest extends TestCase {
 		);
 	}
 
-	private function inert_webhook_policy(): ProviderWebhookPolicy {
-		return new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) );
-	}
-
-	private function github_webhook_policy(): ProviderWebhookPolicy {
-		return ( new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() ) )->get_webhook_policy();
-	}
-
-	private function provider_with_policy( ProviderWebhookPolicy $policy ): RepositoryProvider {
+	private function provider( bool $github = false ): RepositoryProvider {
 		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, WebhookNormalizer::class ) );
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->method( 'get_webhook_policy' )->willReturn( $policy );
+		if ( $github ) {
+			$normalizer = new GitHubWebhookNormalizer( new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+			$provider->method( 'get_webhook_policy' )->willReturn( $normalizer->get_webhook_policy() );
+			$provider->method( 'normalize_webhook' )->willReturnCallback( static fn ( WebhookRequest $request ) => $normalizer->normalize_webhook( $request ) );
+		} else {
+			$provider->method( 'get_webhook_policy' )->willReturn( new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) ) );
+		}
+
 		return $provider;
 	}
 
-	private function coordinator(
-		DeploymentAttemptRepository $attempts,
-		PluginRepository $plugins,
-		RepositoryProvider $provider
-	): DeploymentCoordinator {
+	/** @param list<Plugin> $packages */
+	private function coordinator( DeploymentAttemptRepository $attempts, array $packages, bool $github = false, bool $forbid_edit = false ): DeploymentCoordinator {
+		$plugins = $forbid_edit ? $this->createMock( PluginRepository::class ) : $this->createStub( PluginRepository::class );
+		$plugins->method( 'all_deployment_plugins' )->willReturn( $packages );
+		if ( $forbid_edit ) {
+			$plugins->expects( self::never() )->method( 'edit_plugin' );
+		}
 		$themes = $this->createStub( ThemeRepository::class );
 		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+
 		return new DeploymentCoordinator(
 			$attempts,
 			$plugins,
 			$themes,
-			new ProviderRegistry( array( $provider ) ),
+			new ProviderRegistry( array( $this->provider( $github ) ) ),
 			new WordPressWorkerWakeup( $attempts ),
 			sys_get_temp_dir() . '/ran-booster-unmatched-maintenance',
 			$this->createStub( WordPressUpdaterLock::class )
@@ -424,14 +388,8 @@ final class UnmatchedPushTest extends TestCase {
 	 * @return array{0: int, 1: string} How many packages matched, and the reason when none did.
 	 */
 	private function match( array $plugins, PushEvent $event ): array {
-		$plugin_repository = $this->createStub( PluginRepository::class );
-		$plugin_repository->method( 'all_deployment_plugins' )->willReturn( $plugins );
-		$attempts    = new DeploymentAttemptRepository(
-			new stdClass(),
-			'wp_ran_booster_deployment_attempts',
-			database_lifecycle: $this->createStub( Database::class )
-		);
-		$coordinator = $this->coordinator( $attempts, $plugin_repository, $this->provider_with_policy( $this->inert_webhook_policy() ) );
+		$attempts    = new DeploymentAttemptRepository( new stdClass(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $this->createStub( Database::class ) );
+		$coordinator = $this->coordinator( $attempts, $plugins );
 		// Irreducible private-method boundary: matching_packages() classifies candidate matrices directly without seeding admission rows or adoption tokens.
 		$result  = ( new ReflectionMethod( DeploymentCoordinator::class, 'matching_packages' ) )->invoke( $coordinator, $event );
 		$matches = is_array( $result ) ? $result[0] ?? null : null;
@@ -442,15 +400,13 @@ final class UnmatchedPushTest extends TestCase {
 		return array( count( $matches ), $reason );
 	}
 
-	private function package(
-		string $file,
-		PackageSource $source,
-		DeploymentPolicy $policy,
-		ManagedRepository $repository,
-		?string $adoption_token = null
-	): Plugin {
+	private function push_event( string $repository = 'owner/example', string $repository_id = 'R_example', string $delivery_id = 'delivery-one', string $commit_char = 'a' ): PushEvent {
+		return new PushEvent( ProviderCode::parse( 'gh' ), $repository, $repository_id, 'main', str_repeat( $commit_char, 40 ), $delivery_id );
+	}
+
+	private function package( string $file = 'example/example.php', string $repository = 'owner/example', string $repository_id = 'R_example', string $branch = 'main', string $provider = 'gh', PackageSource $source = PackageSource::BRANCH, DeploymentPolicy $policy = DeploymentPolicy::AUTOMATIC, ?string $adoption_token = null ): Plugin {
 		$package = Plugin::from_wp_array( $file, array() );
-		$package->set_repository( $repository );
+		$package->set_repository( new ManagedRepository( $provider, $repository, $repository_id, $branch ) );
 		$package->set_source( $source, 1 );
 		$package->set_deployment_policy( $policy );
 		if ( null !== $adoption_token ) {

@@ -820,21 +820,46 @@ provider-facing methods on the same registered provider aggregate:
   `artifact_identity`, nullable `artifact_size`, nullable `artifact_sha256`,
   `assurance_facts` (`publication_immutable` and `provenance_verified`; optional
   legacy keys are ignored), and Hop-1 `download` descriptor with `url`,
-  `allowed_origins`, optional `headers` (`Accept` only), and optional
+  `allowed_origins`, optional `redirect_origins`, optional `max_redirects`,
+  optional `headers` (`Accept` and `X-GitHub-Api-Version`), and optional
   `#[\SensitiveParameter]` `authorize` closure). Core downloads, verifies
   measured SHA-256 and package headers, discards temporary bytes on inspection,
   and enforces automatic-update immutability policy (mutable release
   auto-updates are off by default across all environments unless explicitly
   opted in via `RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES` or the
-  address-bound General Settings toggle). Providers on hosts with partial or
-  historical digest coverage (such as pre-2025 GitHub release assets returning
-  `digest: null`) emit `artifact_sha256: null` with
-  `publication_immutable: false` and `provenance_verified: false` — admitting Manual install, update, and switch
-  via the updater-observed hash while keeping unattended Automatic updates
-  blocked by default unless the site explicitly opts into mutable release
-  auto-updates via `RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES` or the
-  General Settings toggle (corrupt non-null digest strings must still fail
-  closed with `digest_missing`).
+  address-bound General Settings toggle).
+  - **Release download redirect policy (releases only):** Hop 1 is always pinned
+    to `allowed_origins` (1–8 exact canonical HTTPS origins, standard port 443
+    only). Omit `redirect_origins` to allow redirects to any canonical public
+    port-443 HTTPS host (use this when storage or CDN hosts can change or when
+    self-hosted servers delegate downloads to separate storage), or supply 1–8
+    exact canonical HTTPS origins in `redirect_origins` to narrow redirects to
+    fixed hosts (any other target fails closed with `redirect_blocked`). Passing
+    an explicit `null` or an empty `redirect_origins` list is refused as
+    `package_incompatible` so an accidental empty value never widens access.
+    Optional `max_redirects` accepts `0`–`5` and defaults to `5`. On every
+    redirect hop, the updater requires a full `https://` `Location` (relative
+    redirects are refused), port 443 only, no IP-address hosts, no single-label
+    or punycode (`xn--`) hosts, no userinfo, and no host resolving to private,
+    reserved, CGNAT (`100.64.0.0/10`), multicast, documentation, or disallowed
+    embedded-IPv4 DNS records (even if `http_request_host_is_external` allows
+    it). Leaving the Hop-1 origin permanently drops `Authorization`,
+    `Private-Token`, `Accept`, and `X-GitHub-Api-Version` for every subsequent
+    hop, even if a later redirect returns to the first host. This multi-hop
+    policy applies to published release downloads only: tracked-branch archives
+    still follow at most one HTTPS redirect without credentials (see
+    `prepare_archive()` above), and `ran-wp-release-updater`'s built-in GitHub
+    and JSON-manifest sources retain their own explicit allowlists.
+  - **Digestless / historical releases:** Providers on hosts with partial or
+    historical digest coverage (such as pre-2025 GitHub release assets returning
+    `digest: null`) emit `artifact_sha256: null` with
+    `publication_immutable: false` and `provenance_verified: false` — admitting
+    Manual install, update, and switch via the updater-observed hash while
+    keeping unattended Automatic updates blocked by default unless the site
+    explicitly opts into mutable release auto-updates via
+    `RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES` or the General Settings
+    toggle (corrupt non-null digest strings must still fail closed with
+    `digest_missing`).
 
 `RepositoryWebUrlResolver` is an optional two-method `ProviderCapability`
 (`repository_web_url()` and `repository_webhook_settings_url()`) for
@@ -1405,7 +1430,7 @@ available to consumers of `message()`; not every consumer displays it.
 | `dns_failed`                        | The host name did not resolve                                                                                           | None                                       | The site could not look up the provider host.                      |
 | `tls_failed`                        | TLS negotiation or certificate verification failed                                                                      | None                                       | The site could not make a secure connection.                       |
 | `blocked_by_site`                   | WordPress or the site refused the request (for example `WP_HTTP_BLOCK_EXTERNAL`, an `http_request_not_executed` result) | None                                       | This site blocks outbound requests to the provider.                |
-| `redirect_blocked`                  | A redirect went to a disallowed host or scheme, or exceeded the redirect limit                                          | None                                       | The provider redirected the request somewhere not allowed.         |
+| `redirect_blocked`                  | A redirect went to a disallowed or unsafe target (or non-public DNS record), or exceeded the redirect limit; when a release descriptor omits `redirect_origins`, only unsafe targets or exceeding `max_redirects` cause it | None | The provider redirected the request somewhere not allowed. |
 | `transport_other`                   | Any other failure before an HTTP status existed                                                                         | None                                       | The provider could not be reached.                                 |
 | `http_4xx_other`                    | Any 4xx not covered above                                                                                               | `http_status`                              | The provider refused the request.                                  |
 | `http_5xx`                          | Any 5xx                                                                                                                 | `http_status`                              | The provider reported an error.                                    |

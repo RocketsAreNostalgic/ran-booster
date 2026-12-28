@@ -4,6 +4,7 @@
 
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
+use RAN\Secrets\SecretsFile;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 
@@ -38,6 +39,7 @@ $ran_booster_assert( ! defined( 'FS_METHOD' ) && ! isset( $wp_filesystem ), 'Pub
 $ran_booster_container = require __DIR__ . '/core-container-fixture.php';
 $ran_booster_facade    = $ran_booster_container->make( NativeProspectiveReleaseFacade::class );
 $ran_booster_reader    = $ran_booster_container->make( ProspectiveReleaseCandidateReader::class );
+$ran_booster_secrets   = $ran_booster_container->make( SecretsFile::class );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 $plugins            = $ran_booster_container->make( PluginRepository::class );
 $ran_booster_themes = $ran_booster_container->make( ThemeRepository::class );
@@ -53,6 +55,22 @@ $ran_booster_streams        = array();
 $ran_booster_fixtures       = array();
 $ran_booster_measurements   = array();
 $ran_booster_selected_theme = get_stylesheet();
+$ran_booster_redirect_token = 'ghp_' . str_repeat( 'a', 36 );
+$ran_booster_redirect       = new class() {
+	public string $mode     = 'normal';
+	public int $hop1_assets = 0;
+	public int $hop1_auth   = 0;
+	public int $hop2_clean  = 0;
+	public int $chain_hops  = 0;
+	/** @var list<string> */
+	public array $blocked_streams = array();
+
+	public function start( string $mode ): void {
+		$this->mode        = $mode;
+		$this->hop1_assets = 0;
+		$this->chain_hops  = 0;
+	}
+};
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 foreach ( array( 'plugin', 'theme' ) as $type ) {
 	$ran_booster_slug      = 'ran-booster-c4-prospective-' . $type;
@@ -81,12 +99,67 @@ foreach ( array( 'plugin', 'theme' ) as $type ) {
 	);
 }
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Preserve the WordPress callback argument positions; the fixture uses only the arguments needed for its controlled result.
-$ran_booster_http = static function ( mixed $pre, array $args, string $url ) use ( &$ran_booster_counts, &$ran_booster_streams, $ran_booster_fixtures ): mixed {
+$ran_booster_http = static function ( mixed $pre, array $args, string $url ) use ( &$ran_booster_counts, &$ran_booster_streams, $ran_booster_redirect, $ran_booster_fixtures, $ran_booster_redirect_token, $ran_booster_assert ): mixed {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Controlled HTTP fixture parses exact native URL components; retain native return and failure semantics.
+	$scheme = strtolower( (string) parse_url( $url, PHP_URL_SCHEME ) );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Controlled HTTP fixture parses exact native URL components; retain native return and failure semantics.
 	$path = parse_url( $url, PHP_URL_PATH );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Controlled HTTP fixture parses exact native URL components; retain native return and failure semantics.
-	if ( 'api.github.com' !== parse_url( $url, PHP_URL_HOST ) ) {
-		return new WP_Error( 'c4_external_http_denied' ); }
+	$host          = parse_url( $url, PHP_URL_HOST );
+	$raw_headers   = is_array( $args['headers'] ?? null ) ? $args['headers'] : array();
+	$headers_lower = array_change_key_case( $raw_headers, CASE_LOWER );
+	if ( 'https' === $scheme && 'release-assets.githubusercontent.com' === $host ) {
+		if ( true !== ( $args['stream'] ?? false ) || ! is_string( $args['filename'] ?? null ) || 0 !== ( $args['redirection'] ?? null ) ) {
+			return new WP_Error( 'c4_redirect_stream_invalid' );
+		}
+		$ran_booster_assert(
+			array() === array_intersect( array_keys( $headers_lower ), array( 'authorization', 'private-token', 'accept', 'x-github-api-version' ) ),
+			'Cross-host release redirect retained Authorization or provider headers on Hop 2.'
+		);
+		++$ran_booster_counts['http'];
+		if ( is_string( $path ) && 1 === preg_match( '/\A\/github-production-release-asset\/hop\/([1-9][0-9]*)\z/D', $path, $hop_match ) ) {
+			++$ran_booster_redirect->chain_hops;
+			return array(
+				'body'     => '',
+				'headers'  => array(
+					'location' => 'https://release-assets.githubusercontent.com/github-production-release-asset/hop/' . ( (int) $hop_match[1] + 1 ),
+				),
+				'response' => array(
+					'code'    => 302,
+					'message' => 'Found',
+				),
+				'filename' => $args['filename'],
+			);
+		}
+		foreach ( $ran_booster_fixtures as $ran_booster_fixture ) {
+			if ( '/github-production-release-asset/' . $ran_booster_fixture['slug'] . '.zip' !== $path ) {
+				continue;
+			}
+			if ( ! copy( $ran_booster_fixture['archive'], $args['filename'] ) ) {
+				return new WP_Error( 'c4_stream_invalid' );
+			}
+			$ran_booster_streams[] = $args['filename'];
+			++$ran_booster_counts['zip'];
+			$ran_booster_counts['zip_bytes'] += filesize( $ran_booster_fixture['archive'] );
+			++$ran_booster_redirect->hop2_clean;
+			return array(
+				'body'     => '',
+				'headers'  => array(),
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'filename' => $args['filename'],
+			);
+		}
+		return new WP_Error( 'c4_redirect_route_invalid' );
+	}
+	if ( 'https' !== $scheme || 'api.github.com' !== $host ) {
+		if ( true === ( $args['stream'] ?? false ) ) {
+			$ran_booster_redirect->blocked_streams[] = $scheme . '://' . ( is_string( $host ) ? $host : '' );
+		}
+		return new WP_Error( 'c4_external_http_denied' );
+	}
 	foreach ( $ran_booster_fixtures as $type => $ran_booster_fixture ) {
 		$repo = $ran_booster_fixture['repository'];
 		$base = '/repos/' . $repo;
@@ -113,19 +186,45 @@ $ran_booster_http = static function ( mixed $pre, array $args, string $url ) use
 			),
 		);
 		if ( true === ( $args['stream'] ?? false ) ) {
-			if ( $path !== $base . '/releases/assets/43' || ! is_string( $args['filename'] ?? null ) || ! copy( $ran_booster_fixture['archive'], $args['filename'] ) ) {
+			if ( $path !== $base . '/releases/assets/43' || ! is_string( $args['filename'] ?? null ) || 0 !== ( $args['redirection'] ?? null ) ) {
 				return new WP_Error( 'c4_stream_invalid' ); }
+			++$ran_booster_redirect->hop1_assets;
+			$ran_booster_assert(
+				'application/octet-stream' === ( $headers_lower['accept'] ?? null ),
+				'Hop 1 release asset request lost Accept: application/octet-stream.'
+			);
+			if ( 'auth' === $ran_booster_redirect->mode ) {
+				$ran_booster_assert(
+					hash_equals( 'Bearer ' . $ran_booster_redirect_token, (string) ( $headers_lower['authorization'] ?? '' ) ),
+					'Authenticated Hop 1 release asset request did not send Authorization.'
+				);
+				++$ran_booster_redirect->hop1_auth;
+			}
 			$ran_booster_streams[] = $args['filename'];
-			++$ran_booster_counts['zip'];
-			$ran_booster_counts['zip_bytes'] += filesize( $ran_booster_fixture['archive'] );
-			$body                             = '';
+			$location              = match ( $ran_booster_redirect->mode ) {
+				'http_downgrade' => 'http://release-assets.githubusercontent.com/github-production-release-asset/' . $ran_booster_fixture['slug'] . '.zip',
+				'loopback_ip'    => 'https://127.0.0.1/github-production-release-asset/' . $ran_booster_fixture['slug'] . '.zip',
+				'too_many_hops'  => 'https://release-assets.githubusercontent.com/github-production-release-asset/hop/1',
+				default          => 'https://release-assets.githubusercontent.com/github-production-release-asset/' . $ran_booster_fixture['slug'] . '.zip',
+			};
+			return array(
+				'body'     => '',
+				'headers'  => array(
+					'location' => $location,
+				),
+				'response' => array(
+					'code'    => 302,
+					'message' => 'Found',
+				),
+				'filename' => $args['filename'],
+			);
 		} elseif ( $path === $base || '/repositories/' . $id === $path ) {
 			$body = wp_json_encode(
 				array(
 					'id'             => $id,
 					'name'           => $ran_booster_fixture['slug'],
 					'full_name'      => $repo,
-					'private'        => false,
+					'private'        => 'auth' === $ran_booster_redirect->mode,
 					'default_branch' => 'main',
 					'html_url'       => 'https://github.com/' . $repo,
 					'owner'          => array( 'login' => 'ran-booster-c4' ),
@@ -164,6 +263,49 @@ $ran_booster_successful    = static function ( RAN\AddOn\ReleaseTracking\Prospec
 	$ran_booster_assert( $ran_booster_result->successful() && $code === $ran_booster_result->code(), 'Public prospective result: ' . $ran_booster_result->code() . ', expected ' . $code . '; ZIP downloads so far: ' . $ran_booster_counts['zip'] );
 };
 try {
+	// Authenticated cross-host 302 proof: Hop 1 sends Authorization to api.github.com; Hop 2 strips it on release-assets.githubusercontent.com.
+	$ran_booster_redirect->start( 'auth' );
+	$ran_booster_secrets->with_temporary_credential(
+		'gh',
+		array(
+			'label'         => 'Redirect proof',
+			'kind'          => 'classic',
+			'configuration' => array(),
+		),
+		$ran_booster_redirect_token,
+		static function ( string $ran_booster_credential_id ) use ( $ran_booster_facade, $ran_booster_fixtures, $ran_booster_successful, $ran_booster_assert, $ran_booster_clean_streams, $ran_booster_redirect ): void {
+			$ran_booster_auth_request    = array(
+				'provider'      => 'gh',
+				'repository'    => $ran_booster_fixtures['plugin']['repository'],
+				'credential_id' => $ran_booster_credential_id,
+				'branch'        => 'main',
+			);
+			$ran_booster_auth_inspection = $ran_booster_facade->inspect( 'plugin', $ran_booster_auth_request, '42', 'v2.0.0', 'stable' );
+			$ran_booster_successful( $ran_booster_auth_inspection, 'release_ready' );
+			$ran_booster_assert( 1 === $ran_booster_redirect->hop1_auth && 1 === $ran_booster_redirect->hop2_clean, 'Authenticated 302 proof did not exercise Hop 1 Authorization and stripped Hop 2.' );
+			$ran_booster_clean_streams();
+		}
+	);
+	// Negative controls on the exact same installed pipeline: http:// downgrade, loopback IP, and >5 redirect hops all fail closed.
+	foreach ( array( 'http_downgrade', 'loopback_ip', 'too_many_hops' ) as $ran_booster_negative_mode ) {
+		$ran_booster_zip_before = $ran_booster_counts['zip'];
+		$ran_booster_redirect->start( $ran_booster_negative_mode );
+		$ran_booster_negative_request = array(
+			'provider'      => 'gh',
+			'repository'    => $ran_booster_fixtures['plugin']['repository'],
+			'credential_id' => '',
+			'branch'        => 'main',
+		);
+		$ran_booster_negative_result  = $ran_booster_facade->inspect( 'plugin', $ran_booster_negative_request, '42', 'v2.0.0', 'stable' );
+		$ran_booster_assert( ! $ran_booster_negative_result->successful(), 'Blocked redirect mode ' . $ran_booster_negative_mode . ' unexpectedly succeeded.' );
+		$ran_booster_assert( 1 === $ran_booster_redirect->hop1_assets, 'Blocked redirect mode ' . $ran_booster_negative_mode . ' did not reach Hop 1 asset download.' );
+		$ran_booster_assert( $ran_booster_counts['zip'] === $ran_booster_zip_before && array() === $ran_booster_redirect->blocked_streams, 'Blocked redirect mode ' . $ran_booster_negative_mode . ' downloaded a ZIP or streamed to blocked hosts: ' . implode( ', ', $ran_booster_redirect->blocked_streams ) );
+		if ( 'too_many_hops' === $ran_booster_negative_mode ) {
+			$ran_booster_assert( 5 === $ran_booster_redirect->chain_hops, 'Redirect hop cap did not stop cleanly after 5 redirects.' );
+		}
+		$ran_booster_clean_streams();
+	}
+	$ran_booster_redirect->start( 'normal' );
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
 	foreach ( $ran_booster_fixtures as $type => $ran_booster_fixture ) {
 		$ran_booster_request = array(
@@ -210,6 +352,10 @@ try {
 			$ran_booster_assert( $ran_booster_counts['zip'] === $ran_booster_before['zip'] + 3, 'Picker listings or missing-digest inspection acquired a ZIP.' );
 			$ran_booster_measurements[ $type ] = array_map( static fn ( string $key ): int => $ran_booster_counts[ $key ] - $ran_booster_before[ $key ], array_keys( $ran_booster_counts ) );
 	}
+	$ran_booster_assert(
+		7 === $ran_booster_redirect->hop2_clean && array() === $ran_booster_redirect->blocked_streams,
+		'Installed release proof completed ' . $ran_booster_redirect->hop2_clean . ' of 7 cross-host 302 downloads; blocked streams: ' . implode( ', ', $ran_booster_redirect->blocked_streams )
+	);
 } finally {
 	remove_filter( 'pre_http_request', $ran_booster_http, PHP_INT_MIN );
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.

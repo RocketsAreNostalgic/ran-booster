@@ -800,6 +800,9 @@ final class DeploymentOutcomeMessageTest extends TestCase {
 
 		foreach ( array(
 			'{"diagnostic_code":"http_timeout"}'           => array( 'Failure cause' => 'Request timed out' ),
+			'{"diagnostic_code":"dns_failed"}'             => array( 'Failure cause' => 'DNS lookup failed' ),
+			'{"diagnostic_code":"blocked_by_site"}'        => array( 'Failure cause' => 'Outbound request blocked by this site' ),
+			'{"diagnostic_code":"credential_missing"}'     => array( 'Failure cause' => 'No credential is saved for this request' ),
 			'{"diagnostic_code":"http_401"}'               => array( 'Failure cause' => 'Authentication rejected (HTTP 401)' ),
 			'{"diagnostic_code":"http_404"}'               => array( 'Failure cause' => 'Repository or release not found (HTTP 404)' ),
 			'{"diagnostic_code":"not_modified"}'           => array(),

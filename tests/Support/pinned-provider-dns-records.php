@@ -22,7 +22,7 @@ if ( ! function_exists( __NAMESPACE__ . '\\dns_get_record' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Scoped test stub matching PHP's dns_get_record() inside the release updater provider namespace.
 	function dns_get_record( string $hostname, int $type = DNS_ANY ): array {
 		unset( $type );
-		$faked = array( 'api.github.com', 'github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'api.bitbucket.org', 'bitbucket.org', 'example.com' );
+		$faked = array( 'api.github.com', 'github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'api.bitbucket.org', 'bitbucket.org', 'example.com' );
 		$host  = strtolower( $hostname );
 		if ( ! in_array( $host, $faked, true ) ) {
 			return array();

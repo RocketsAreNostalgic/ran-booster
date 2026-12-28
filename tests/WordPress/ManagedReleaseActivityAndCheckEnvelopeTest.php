@@ -950,7 +950,9 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		$cases = array(
 			array( 'failed', 'repository_access_unavailable', 'repository_access_unavailable', 'http_401', 'failed', 'repository_access_unavailable', 'http_401', 'Authentication rejected (HTTP 401)', 0, 'is-error' ),
 			array( 'failed', 'repository_access_unavailable', 'repository_access_unavailable', 'http_404', 'failed', 'repository_access_unavailable', 'http_404', 'Repository or release not found (HTTP 404)', 0, 'is-error' ),
+			array( 'failed', 'credential_unavailable', 'credential_unavailable', 'credential_missing', 'failed', 'credential_unavailable', 'credential_missing', 'No credential is saved for this request', 0, 'is-error' ),
 			array( 'failed', 'credential_unavailable', 'credential_unavailable', 'credential_resolver_failed', 'failed', 'credential_unavailable', 'credential_resolver_failed', 'Saved credential could not be read', 0, 'is-error' ),
+			array( 'failed', 'operation_failed', 'release_list_failed', 'blocked_by_site', 'failed', 'operation_failed', 'blocked_by_site', 'Outbound request blocked by this site', 0, 'is-warning' ),
 			array( 'failed', 'operation_failed', 'release_list_failed', 'http_timeout', 'failed', 'operation_failed', 'http_timeout', 'Request timed out', 0, 'is-warning' ),
 			array( 'failed', 'rate_limited', 'rate_limited', 'rate_limited_secondary', 'failed', 'rate_limited', 'rate_limited_secondary', 'Secondary rate limit', 0, 'is-warning' ),
 			array( 'failed', 'operation_failed', 'release_list_failed', 'rate_limited', 'failed', 'rate_limited', 'rate_limited', 'Rate limited', 0, 'is-warning' ),

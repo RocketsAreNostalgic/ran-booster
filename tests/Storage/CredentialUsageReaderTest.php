@@ -279,10 +279,18 @@ final class CredentialUsageReaderTest extends TestCase {
 	/** @return array<string, array{mixed, list<object>}> */
 	public static function malformed_results(): array {
 		return array(
-			'null count'         => array( null, array() ),
-			'boolean count'      => array( false, array() ),
-			'noncanonical count' => array( '01', array() ),
-			'boolean type'       => array(
+			'null count'                     => array( null, array() ),
+			'boolean false count'            => array( false, array() ),
+			'boolean true count'             => array( true, array() ),
+			'noncanonical count 01'          => array( '01', array() ),
+			'noncanonical count 00'          => array( '00', array() ),
+			'spaced count'                   => array( ' 5 ', array() ),
+			'plus-signed count'              => array( '+5', array() ),
+			'negative-zero count'            => array( '-0', array() ),
+			'negative int count'             => array( -1, array() ),
+			'overflow count PHP_INT_MAX + 1' => array( '9223372036854775808', array() ),
+			'overflow count 19 nines'        => array( '9999999999999999999', array() ),
+			'boolean type'                   => array(
 				'1',
 				array(
 					(object) array(
@@ -291,7 +299,7 @@ final class CredentialUsageReaderTest extends TestCase {
 					),
 				),
 			),
-			'unknown type'       => array(
+			'unknown type'                   => array(
 				'1',
 				array(
 					(object) array(
@@ -300,7 +308,7 @@ final class CredentialUsageReaderTest extends TestCase {
 					),
 				),
 			),
-			'trimmed identity'   => array(
+			'trimmed identity'               => array(
 				'1',
 				array(
 					(object) array(
@@ -325,6 +333,21 @@ final class CredentialUsageReaderTest extends TestCase {
 		} catch ( RuntimeException $exception ) {
 			self::assertSame( 'Booster could not verify repository credential usage.', $exception->getMessage() );
 			self::assertStringNotContainsString( 'canary_profile', $exception->getMessage() );
+		}
+	}
+
+	public function test_count_private_accepts_canonical_boundaries_including_php_int_max(): void {
+		$database = new CredentialUsageDatabase();
+		$reader   = new CredentialUsageReader( $database, 'wp_ran_booster_packages', $this->createStub( \RAN\Storage\Database::class ) );
+
+		foreach ( array(
+			array( '0', 0 ),
+			array( '1', 1 ),
+			array( (string) PHP_INT_MAX, PHP_INT_MAX ),
+			array( PHP_INT_MAX, PHP_INT_MAX ),
+		) as list( $raw, $expected ) ) {
+			$database->private_count = $raw;
+			self::assertSame( $expected, $reader->count_private( 'gh', 'profile_one' ) );
 		}
 	}
 

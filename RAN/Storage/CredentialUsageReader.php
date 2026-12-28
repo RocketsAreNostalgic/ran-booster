@@ -267,8 +267,8 @@ final class CredentialUsageReader {
 			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 
-		$total = (int) $count;
-		if ( $total < 0 || ( is_string( $count ) && (string) $total !== $count ) ) {
+		$total = is_int( $count ) ? $count : filter_var( $count, FILTER_VALIDATE_INT );
+		if ( false === $total || $total < 0 ) {
 			throw self::failure( 'ran_booster_credential_usage_verify_failed' );
 		}
 

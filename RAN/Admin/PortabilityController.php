@@ -1675,14 +1675,14 @@ final readonly class PortabilityController {
 		$ids = array();
 		foreach ( $input as $index => $value ) {
 			$canonical = is_int( $index ) ? (string) $index : $index;
-			if ( ! ctype_digit( $canonical ) || (string) (int) $canonical !== $canonical
-				|| (int) $canonical >= PackageBlueprint::MAX_PACKAGES
+			$parsed    = ctype_digit( $canonical ) ? filter_var( $canonical, FILTER_VALIDATE_INT ) : false;
+			if ( false === $parsed || $parsed >= PackageBlueprint::MAX_PACKAGES
 				|| ! is_string( $value ) || SecretsFile::CONSTANT_PROFILE === wp_unslash( $value )
 				|| ( '' !== $value && 1 !== preg_match( '/\A[A-Za-z0-9_-]{3,64}\z/', wp_unslash( $value ) ) ) ) {
 				throw new InvalidArgumentException();
 			}
 			if ( '' !== $value ) {
-				$ids[ (int) $index ] = wp_unslash( $value );
+				$ids[ $parsed ] = wp_unslash( $value );
 			}
 		}
 
@@ -1761,12 +1761,12 @@ final readonly class PortabilityController {
 		$entries = array();
 		foreach ( $input as $ordinal => $value ) {
 			$canonical = is_int( $ordinal ) ? (string) $ordinal : $ordinal;
-			if ( ! ctype_digit( $canonical ) || (string) (int) $canonical !== $canonical
-				|| (int) $canonical >= count( $blueprint->credentials ) || ! is_array( $value ) || array_is_list( $value )
+			$parsed    = ctype_digit( $canonical ) ? filter_var( $canonical, FILTER_VALIDATE_INT ) : false;
+			if ( false === $parsed || $parsed >= count( $blueprint->credentials ) || ! is_array( $value ) || array_is_list( $value )
 				|| array_diff( array_keys( $value ), $allowed_keys ) ) {
 				throw new InvalidArgumentException();
 			}
-			$entries[ (int) $canonical ] = $value;
+			$entries[ $parsed ] = $value;
 		}
 
 		return $entries;

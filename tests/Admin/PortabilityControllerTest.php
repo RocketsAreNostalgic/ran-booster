@@ -1895,7 +1895,7 @@ final class PortabilityControllerTest extends TestCase {
 				self::assertTrue( $accepted['success'] ?? false );
 				self::assertStringContainsString( 'value="saved-profile" selected', (string) ( $accepted['data']['html'] ?? '' ) );
 
-				foreach ( array( 'not-an-array', array( '01' => 'profile' ), array( 128 => 'profile' ), array( 0 => array( 'profile' ) ), array( 0 => '<profile>' ), array( 0 => SecretsFile::CONSTANT_PROFILE ), array( 0 => str_repeat( 'x', 65 ) ) ) as $invalid ) {
+				foreach ( array( 'not-an-array', array( '00' => 'profile' ), array( '01' => 'profile' ), array( ' 0 ' => 'profile' ), array( '+0' => 'profile' ), array( '-0' => 'profile' ), array( -1 => 'profile' ), array_fill_keys( array( '9223372036854775808' ), 'profile' ), array_fill_keys( array( '9999999999999999999' ), 'profile' ), array( 128 => 'profile' ), array( 0 => array( 'profile' ) ), array( 0 => '<profile>' ), array( 0 => SecretsFile::CONSTANT_PROFILE ), array( 0 => str_repeat( 'x', 65 ) ) ) as $invalid ) {
 					$_POST['target_credentials'] = $invalid;
 					$rejected                    = $controller->handle_preview();
 					self::assertIsArray( $rejected );
@@ -1956,6 +1956,13 @@ final class PortabilityControllerTest extends TestCase {
 		yield 'scalar root' => array( 'import' );
 		yield 'unknown ordinal' => array( array( 1 => array( 'action' => 'import' ) ) );
 		yield 'non-canonical ordinal' => array( array( '00' => array( 'action' => 'import' ) ) );
+		yield 'leading-zero ordinal 01' => array( array( '01' => array( 'action' => 'import' ) ) );
+		yield 'spaced ordinal' => array( array( ' 0 ' => array( 'action' => 'import' ) ) );
+		yield 'plus-signed ordinal' => array( array( '+0' => array( 'action' => 'import' ) ) );
+		yield 'negative-zero ordinal' => array( array( '-0' => array( 'action' => 'import' ) ) );
+		yield 'negative ordinal' => array( array( -1 => array( 'action' => 'import' ) ) );
+		yield 'overflow ordinal PHP_INT_MAX + 1' => array( array_fill_keys( array( '9223372036854775808' ), array( 'action' => 'import' ) ) );
+		yield 'overflow ordinal 19 nines' => array( array_fill_keys( array( '9999999999999999999' ), array( 'action' => 'import' ) ) );
 		yield 'unknown action' => array( array( 0 => array( 'action' => 'automatic' ) ) );
 		yield 'extra key' => array(
 			array(

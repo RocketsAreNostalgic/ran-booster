@@ -399,6 +399,7 @@ final class SignedWebhookVerifierTest extends TestCase {
 		foreach ( array(
 			'expired_301s' => self::STANDARD_NOW - 301,
 			'future_301s'  => self::STANDARD_NOW + 301,
+			'php_int_max'  => PHP_INT_MAX,
 		) as $id => $ts ) {
 			$this->assert_rejected_with_secret_reads( $this->signed_standard_request( $id, '{}', $ts ), $policy, 'timestamp_expired', 0, self::standard_materials() );
 		}
@@ -447,8 +448,11 @@ final class SignedWebhookVerifierTest extends TestCase {
 				'hex timestamp'                           => sprintf( '0x%x', self::STANDARD_NOW ),
 				'spaced timestamp'                        => ' ' . $ts . ' ',
 				'negative timestamp'                      => '-' . $ts,
+				'negative-zero timestamp'                 => '-0',
 				'plus-signed timestamp'                   => '+' . $ts,
 				'leading-zero timestamp'                  => '0' . $ts,
+				'leading-zero zero timestamp'             => '00',
+				'PHP_INT_MAX + 1 overflow timestamp'      => '9223372036854775808',
 				'overflow timestamp'                      => '9999999999999999999',
 			),
 			'webhook-signature' => array(

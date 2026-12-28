@@ -1,4 +1,9 @@
 <?php
+/**
+ * Validated read-only projection of a persisted deployment attempt row.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -226,19 +231,23 @@ final readonly class DeploymentAttempt {
 	}
 
 	private static function positive_int( mixed $value ): int {
-		if ( ! is_numeric( $value ) || (int) $value < 1 || (string) (int) $value !== (string) $value ) {
-			throw new InvalidArgumentException( 'The deployment attempt ID is invalid.' );
-		}
-
-		return (int) $value;
+		return self::bounded_int( $value, 1, 'The deployment attempt ID is invalid.' );
 	}
 
 	private static function non_negative_int( mixed $value ): int {
-		if ( ! is_numeric( $value ) || (int) $value < 0 || (string) (int) $value !== (string) $value ) {
-			throw new InvalidArgumentException( 'The package source revision is invalid.' );
+		return self::bounded_int( $value, 0, 'The package source revision is invalid.' );
+	}
+
+	private static function bounded_int( mixed $value, int $minimum, string $message ): int {
+		if ( ! is_numeric( $value ) ) {
+			throw new InvalidArgumentException( $message );
+		}
+		$int = filter_var( $value, FILTER_VALIDATE_INT );
+		if ( false === $int || $int < $minimum || (string) $int !== (string) $value ) {
+			throw new InvalidArgumentException( $message );
 		}
 
-		return (int) $value;
+		return $int;
 	}
 
 	private static function nullable_positive_int( mixed $value ): ?int {

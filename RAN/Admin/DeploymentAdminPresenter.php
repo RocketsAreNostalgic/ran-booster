@@ -1183,9 +1183,9 @@ final class DeploymentAdminPresenter {
 		if ( 1 !== preg_match( '/^[1-9][0-9]*$/D', $value ) || strlen( $value ) > strlen( (string) PHP_INT_MAX ) ) {
 			return null;
 		}
-		$integer = (int) $value;
+		$integer = filter_var( $value, FILTER_VALIDATE_INT );
 
-		return $integer > 0 && (string) $integer === $value ? $integer : null;
+		return false !== $integer && $integer > 0 ? $integer : null;
 	}
 
 	/** @return array{message: array{type: string, code: string, message: string}, context: array{correlation_id: string, operation: string, step: string, outcome_code?: string}} */

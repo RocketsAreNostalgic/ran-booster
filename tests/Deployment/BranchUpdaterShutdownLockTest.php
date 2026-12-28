@@ -1,6 +1,6 @@
 <?php
 /**
- * Reproduction and contract tests for deferring Branch updater lock release until shutdown backup restore (#1839).
+ * Contract tests for Branch updater shutdown lock deferral, fatal recovery, and secret-free boundary logging.
  *
  * @package RAN\Booster
  */
@@ -12,7 +12,7 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\{After, Before, PreserveGlobalState, RunInSeparateProcess};
+use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\{
 	AdmittedBranchHostAdapter,
@@ -47,7 +47,8 @@ use ZipArchive;
 
 /**
  * Verifies Branch deployments hold `auto_updater.lock` until `shutdown` at `PHP_INT_MAX - 1`
- * whenever a mid-install `WP_Error` leaves a WordPress temporary backup pending restore.
+ * whenever a mid-install `WP_Error` leaves a WordPress temporary backup pending restore, retain
+ * the lock on failed restoration or fatal shutdown hazards, and emit secret-free boundary logs.
  */
 final class BranchUpdaterShutdownLockTest extends TestCase {
 	use AssertsExceptions;
@@ -57,68 +58,53 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 	private DeploymentAttemptRepository $attempts;
 	private PluginRepository $plugins;
 	private ThemeRepository $themes;
+	private Database $stub_database;
+	private WordPressUpdaterLock $lock;
 	/** @var array<string, Plugin> */
 	private array $plugin_records = array();
 	/** @var array<string, bool> */
 	private array $unreadable_plugins = array();
-	private string $temp_root;
-	private int $random_byte = 1;
-
-	#[Before]
-	protected function prepare_fixture(): void {
-		require_once __DIR__ . '/BranchUpdaterShutdownLockWordPressFunctions.php';
-
-		$this->temp_root = sys_get_temp_dir() . '/ran-booster-shutdown-lock-' . bin2hex( random_bytes( 8 ) );
-		$this->ensure_dir( $this->temp_root );
-		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR ) as $directory ) {
-			$this->ensure_dir( $directory );
-		}
-		if ( str_contains( ABSPATH, 'ran-booster-branch-shutdown-lock-' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Empty wp-admin/includes/file.php stub for preflight require_once.
-			file_put_contents( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
-		}
-
-		$this->themes = $this->createStub( ThemeRepository::class );
-		$this->reset_scenario_state();
-	}
-
-	#[After]
-	protected function clean_fixture(): void {
-		$this->stop_log_capture();
-		WordPressUpdaterLock::clear_retained_lock();
-		WordPressUpdaterLock::take_refusal();
-		unset(
-			$GLOBALS['wpdb'],
-			$GLOBALS['wp_filter'],
-			$GLOBALS['wp_actions'],
-			$GLOBALS['wp_current_filter'],
-			$GLOBALS['ran_booster_branch_shutdown_doing_cron'],
-			$GLOBALS['ran_booster_branch_shutdown_temp_dir'],
-			$GLOBALS['ran_booster_branch_shutdown_archives']
-		);
-		$this->remove_tree( $this->temp_root );
-		foreach ( array( ABSPATH, WP_CONTENT_DIR, WP_PLUGIN_DIR ) as $path ) {
-			if ( str_contains( $path, 'ran-booster-branch-shutdown-lock-' ) ) {
-				$this->remove_tree( rtrim( $path, '/\\' ) );
-			}
-		}
-	}
+	private string $temp_root         = '';
+	private int $random_byte          = 1;
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_adapter_lock_lifecycle_deferral_throw_cleanup_and_failed_restore_retention(): void {
+	public function test_branch_updater_shutdown_lock_lifecycle_recovery_and_secret_free_logging(): void {
+		foreach ( array( 'ABSPATH', 'WP_CONTENT_DIR', 'WP_PLUGIN_DIR' ) as $constant ) {
+			self::assertFalse( defined( $constant ) );
+		}
+		foreach ( array( 'add_filter', 'apply_filters', 'wp_safe_remote_get' ) as $function ) {
+			self::assertFalse( function_exists( $function ) );
+		}
+
+		try {
+			$this->prepare_fixture();
+
+			$this->assert_adapter_lock_lifecycle_deferral_throw_cleanup_and_failed_restore_retention();
+			$this->assert_coordinator_deployments_defer_lock_only_for_temp_backup_errors_and_release_otherwise();
+			$this->assert_fatal_shutdown_recovery_without_log_capture();
+
+			// Keep log-capture phases (which load WordPressTestStubs.php) dead last so earlier phases run strictly against BranchUpdaterShutdownLockWordPressFunctions.php.
+			self::assertFalse( function_exists( 'wp_json_encode' ) );
+			$this->assert_fatal_shutdown_retained_lock_and_secret_free_boundary_logging();
+		} finally {
+			$this->clean_fixture();
+		}
+	}
+
+	private function assert_adapter_lock_lifecycle_deferral_throw_cleanup_and_failed_restore_retention(): void {
 		// 1. Mid-install temp-backup WP_Error holds lock until shutdown:PHP_INT_MAX-1 and cleans up the observer hook.
-		$lock    = new WordPressUpdaterLock();
-		$adapter = $this->adapter( $this->running_update( 'example' ), $lock );
+		$this->reset_scenario_state();
+		$adapter = $this->adapter( $this->running_update( 'example' ) );
 		$events  = array();
 
 		$result = $adapter->with_lock(
-			function () use ( &$events, $lock ): string {
+			function () use ( &$events ): string {
 				$this->fire_copy_failed( $this->plugin_hook_extra( 'example/example.php', $this->plugin_temp_backup( 'example' ) ) );
 				\add_action(
 					'shutdown',
-					static function () use ( &$events, $lock ): void {
-						$events[] = 'restore_temp_backup:locked=' . ( $lock->is_occupied() ? 'yes' : 'no' );
+					function () use ( &$events ): void {
+						$events[] = 'restore_temp_backup:locked=' . ( $this->lock->is_occupied() ? 'yes' : 'no' );
 					},
 					10,
 					0
@@ -129,16 +115,15 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		);
 
 		self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $result );
-		$this->assert_lock_deferred_to_shutdown( $lock );
+		$this->assert_lock_deferred_to_shutdown();
 
 		$this->fire_shutdown();
 		self::assertSame( array( 'restore_temp_backup:locked=yes' ), $events );
-		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->lock->is_occupied() );
 
 		// 2. Observer hook is cleaned up when the locked operation throws, both before and after a temp-backup WP_Error.
 		$this->reset_scenario_state();
-		$lock    = new WordPressUpdaterLock();
-		$adapter = $this->adapter( $this->running_update( 'example' ), $lock );
+		$adapter = $this->adapter( $this->running_update( 'example' ) );
 
 		self::assert_throws(
 			RuntimeException::class,
@@ -152,7 +137,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			},
 			expected_message: 'boom before temp backup'
 		);
-		$this->assert_lock_released_cleanly( $lock );
+		$this->assert_lock_released_cleanly();
 
 		self::assert_throws(
 			RuntimeException::class,
@@ -166,15 +151,14 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			},
 			expected_message: 'boom after temp backup'
 		);
-		$this->assert_lock_deferred_to_shutdown( $lock );
+		$this->assert_lock_deferred_to_shutdown();
 
 		$this->fire_shutdown();
-		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->lock->is_occupied() );
 
 		// 3. Temp-backup failure while already executing inside shutdown releases the lock immediately.
 		$this->reset_scenario_state();
-		$lock    = new WordPressUpdaterLock();
-		$adapter = $this->adapter( $this->running_update( 'example' ), $lock );
+		$adapter = $this->adapter( $this->running_update( 'example' ) );
 
 		$GLOBALS['wp_current_filter'][] = 'shutdown'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate executing inside shutdown.
 		try {
@@ -189,21 +173,18 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			array_pop( $GLOBALS['wp_current_filter'] );
 		}
 		self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $result );
-		$this->assert_lock_released_cleanly( $lock );
+		$this->assert_lock_released_cleanly();
 
 		// 4. Deferred shutdown release swallows an externally replaced lock without breaking later shutdown listeners.
 		$this->reset_scenario_state();
-		$lock    = new WordPressUpdaterLock();
-		$adapter = $this->adapter( $this->running_update( 'example' ), $lock );
-
-		$adapter->with_lock(
+		$this->adapter( $this->running_update( 'example' ) )->with_lock(
 			function (): string {
 				$this->fire_copy_failed();
 
 				return DeploymentOutcome::CODE_RESTORATION_UNCERTAIN;
 			}
 		);
-		$this->assert_lock_deferred_to_shutdown( $lock );
+		$this->assert_lock_deferred_to_shutdown();
 		$this->database->option_rows['auto_updater.lock'] = '1999999999';
 
 		$after_ran = false;
@@ -221,11 +202,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 		// 5. Synchronous retain_lock() and missing restored target on shutdown both retain lock and attempt owner.
 		$this->reset_scenario_state();
-		$lock    = new WordPressUpdaterLock();
 		$attempt = $this->running_update( 'example' );
-		$adapter = $this->adapter( $attempt, $lock );
-
-		$result = $adapter->with_lock(
+		$result  = $this->adapter( $attempt )->with_lock(
 			static function (): string {
 				WordPressUpdaterLock::retain_lock();
 
@@ -233,21 +211,20 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			}
 		);
 		self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $result );
-		self::assertTrue( $lock->is_occupied() );
-		self::assertNotNull( $lock->recorded_attempt_owner( $attempt->get_id() ) );
+		self::assertTrue( $this->lock->is_occupied() );
+		self::assertNotNull( $this->lock->recorded_attempt_owner( $attempt->get_id() ) );
 		self::assertFalse( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
 
-		$held_token = $lock->current_token();
+		$held_token = $this->lock->current_token();
 		self::assertIsString( $held_token );
-		self::assertTrue( $lock->release( $held_token ) );
-		self::assertFalse( $lock->is_occupied() );
+		self::assertTrue( $this->lock->release( $held_token ) );
+		self::assertFalse( $this->lock->is_occupied() );
 
 		$plugin_dir = WP_PLUGIN_DIR . '/second';
 		$this->ensure_dir( $plugin_dir );
 		$attempt2 = $this->running_update( 'second' );
-		$adapter2 = $this->adapter( $attempt2, $lock );
 
-		$adapter2->with_lock(
+		$this->adapter( $attempt2 )->with_lock(
 			function () use ( $plugin_dir ): string {
 				$this->remove_tree( $plugin_dir );
 				$this->fire_copy_failed( $this->plugin_hook_extra( 'second/second.php', $this->plugin_temp_backup( 'second' ) ) );
@@ -256,21 +233,18 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			}
 		);
 
-		$this->assert_lock_deferred_to_shutdown( $lock );
+		$this->assert_lock_deferred_to_shutdown();
 		$this->fire_shutdown();
-		self::assertTrue( $lock->is_occupied() );
-		self::assertNotNull( $lock->recorded_attempt_owner( $attempt2->get_id() ) );
+		self::assertTrue( $this->lock->is_occupied() );
+		self::assertNotNull( $this->lock->recorded_attempt_owner( $attempt2->get_id() ) );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_coordinator_deployments_defer_lock_only_for_temp_backup_errors_and_release_otherwise(): void {
+	private function assert_coordinator_deployments_defer_lock_only_for_temp_backup_errors_and_release_otherwise(): void {
 		// 1. Mid-install WP_Error with temp_backup holds lock until shutdown, blocks contending attempt, and is replay-idempotent.
+		$this->reset_scenario_state();
 		$events      = array();
-		$lock        = new WordPressUpdaterLock();
 		$coordinator = $this->coordinator_for(
-			$lock,
-			function ( string $plugin_file ) use ( &$events, $lock ): mixed {
+			function ( string $plugin_file ) use ( &$events ): mixed {
 				unset( $plugin_file );
 				$events[]                                        = 'executor:first';
 				$this->unreadable_plugins['example/example.php'] = true;
@@ -285,8 +259,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 				) as $priority => $label ) {
 					\add_action(
 						'shutdown',
-						static function () use ( &$events, $lock, $label ): void {
-							$events[] = $label . ':locked=' . ( $lock->is_occupied() ? 'yes' : 'no' );
+						function () use ( &$events, $label ): void {
+							$events[] = $label . ':locked=' . ( $this->lock->is_occupied() ? 'yes' : 'no' );
 						},
 						$priority,
 						0
@@ -303,14 +277,14 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		self::assertSame( DeploymentOutcome::CODE_RESTORATION_UNCERTAIN, $outcome->get_code() );
 		self::assertSame( DeploymentState::NEEDS_ATTENTION, $outcome->get_state() );
 		self::assertSame( DeploymentState::QUEUED, $this->attempts->find_exact( $second->get_id() )?->get_state() );
-		self::assertNotNull( $lock->recorded_attempt_owner( $first->get_id() ) );
-		$this->assert_lock_deferred_to_shutdown( $lock );
+		self::assertNotNull( $this->lock->recorded_attempt_owner( $first->get_id() ) );
+		$this->assert_lock_deferred_to_shutdown();
 
 		$second_outcome = $this->claim_and_execute( $coordinator, $second );
 		self::assertSame( DeploymentOutcome::CODE_LOCK_UNAVAILABLE, $second_outcome->get_code() );
 		self::assertSame( array( 'executor:first' ), $events );
-		self::assertTrue( $lock->is_occupied() );
-		self::assertNotNull( $lock->recorded_attempt_owner( $first->get_id() ) );
+		self::assertTrue( $this->lock->is_occupied() );
+		self::assertNotNull( $this->lock->recorded_attempt_owner( $first->get_id() ) );
 
 		$this->fire_shutdown();
 		self::assertSame(
@@ -322,8 +296,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			),
 			$events
 		);
-		self::assertFalse( $lock->is_occupied() );
-		self::assertNull( $lock->recorded_owner() );
+		self::assertFalse( $this->lock->is_occupied() );
+		self::assertNull( $this->lock->recorded_owner() );
 
 		$count_deletes         = fn (): int => count( array_filter( $this->database->queries, static fn ( string $query ): bool => str_contains( $query, 'DELETE FROM' ) ) );
 		$deletes_before_replay = $count_deletes();
@@ -332,9 +306,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 		// 2. Normal success releases lock immediately across consecutive deployments.
 		$this->reset_scenario_state();
-		$lock        = new WordPressUpdaterLock();
 		$coordinator = $this->coordinator_for(
-			$lock,
 			function ( string $plugin_file ): bool {
 				$slug       = dirname( $plugin_file );
 				$hook_extra = $this->plugin_hook_extra( $plugin_file, $this->plugin_temp_backup( $slug ) );
@@ -359,14 +331,12 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$second = $this->queued_update( 'second' );
 		foreach ( array( $first, $second ) as $queued ) {
 			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $this->claim_and_execute( $coordinator, $queued )->get_code() );
-			$this->assert_lock_released_cleanly( $lock );
+			$this->assert_lock_released_cleanly();
 		}
 
 		// 3. Non-backup failure (empty temp_backup) releases lock immediately so the next attempt succeeds.
 		$this->reset_scenario_state();
-		$lock        = new WordPressUpdaterLock();
 		$coordinator = $this->coordinator_for(
-			$lock,
 			function ( string $plugin_file ): mixed {
 				if ( 'example/example.php' === $plugin_file ) {
 					return $this->fire_install_package_result(
@@ -382,82 +352,81 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$first  = $this->queued_update( 'example' );
 		$second = $this->queued_update( 'second' );
 		self::assertSame( DeploymentOutcome::CODE_UPGRADER_FAILED, $this->claim_and_execute( $coordinator, $first )->get_code() );
-		$this->assert_lock_released_cleanly( $lock );
+		$this->assert_lock_released_cleanly();
 		self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $this->claim_and_execute( $coordinator, $second )->get_code() );
-		$this->assert_lock_released_cleanly( $lock );
+		$this->assert_lock_released_cleanly();
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_fatal_shutdown_recovery_and_secret_free_boundary_logging(): void {
-		$lock = new WordPressUpdaterLock();
+	private function assert_fatal_shutdown_recovery_without_log_capture(): void {
+		$this->reset_scenario_state();
 
 		// 1. Fatal shutdown retains lock when target directory is missing (moved to temp backup before fatal).
 		$missing_dir = WP_PLUGIN_DIR . '/fatal-missing';
 		$this->ensure_dir( $missing_dir );
-		$this->adapter( $this->running_update( 'fatal-missing' ), $lock )
+		$this->adapter( $this->running_update( 'fatal-missing' ) )
 			->with_lock(
-				function () use ( $missing_dir, $lock ): void {
+				function () use ( $missing_dir ): void {
 					$this->remove_tree( $missing_dir );
 					$this->fire_shutdown();
-					self::assertTrue( $lock->is_occupied(), 'Fatal shutdown must retain lock when the target directory is missing.' );
+					self::assertTrue( $this->lock->is_occupied(), 'Fatal shutdown must retain lock when the target directory is missing.' );
 				}
 			);
-		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->lock->is_occupied() );
 
 		// 2. Fatal shutdown retains lock while upgrade-temp-backup survives, even when target directory exists.
 		$this->ensure_dir( WP_PLUGIN_DIR . '/fatal-backup' );
 		$this->ensure_dir( WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/fatal-backup' );
-		$this->adapter( $this->running_update( 'fatal-backup' ), $lock )
+		$this->adapter( $this->running_update( 'fatal-backup' ) )
 			->with_lock(
-				function () use ( $lock ): void {
+				function (): void {
 					$this->fire_shutdown();
-					self::assertTrue( $lock->is_occupied(), 'Fatal shutdown must retain lock while upgrade-temp-backup survives.' );
+					self::assertTrue( $this->lock->is_occupied(), 'Fatal shutdown must retain lock while upgrade-temp-backup survives.' );
 				}
 			);
-		self::assertFalse( $lock->is_occupied() );
+		self::assertFalse( $this->lock->is_occupied() );
 
 		// 3. Fatal shutdown releases lock when target is intact and no surviving backup remains.
 		$this->ensure_dir( WP_PLUGIN_DIR . '/fatal-clean' );
-		$clean_adapter = $this->adapter( $this->running_update( 'fatal-clean' ), $lock );
+		$clean_adapter = $this->adapter( $this->running_update( 'fatal-clean' ) );
 		$caught        = self::assert_throws(
 			BranchFailure::class,
-			function () use ( $clean_adapter, $lock ): void {
+			function () use ( $clean_adapter ): void {
 				$clean_adapter->with_lock(
-					function () use ( $lock ): void {
+					function (): void {
 						$this->fire_shutdown();
-						self::assertFalse( $lock->is_occupied(), 'Fatal shutdown should release lock when target is intact and no backup remains.' );
+						self::assertFalse( $this->lock->is_occupied(), 'Fatal shutdown should release lock when target is intact and no backup remains.' );
 					}
 				);
 			}
 		);
 		self::assertSame( FailureReason::LOCK_RELEASE, $caught->reason );
+	}
 
-		// 4. Fatal shutdown retains lock and logs lock_retained when retain_lock() was signaled, even with intact target and no backup.
+	private function assert_fatal_shutdown_retained_lock_and_secret_free_boundary_logging(): void {
+		// 1. Fatal shutdown retains lock and logs lock_retained when retain_lock() was signaled, even with intact target and no backup.
+		$this->reset_scenario_state();
 		$this->start_log_capture();
 		try {
 			$this->ensure_dir( WP_PLUGIN_DIR . '/fatal-retained' );
-			$this->adapter( $this->running_update( 'fatal-retained' ), $lock )
+			$this->adapter( $this->running_update( 'fatal-retained' ) )
 				->with_lock(
-					function () use ( $lock ): void {
+					function (): void {
 						WordPressUpdaterLock::retain_lock();
 						$this->fire_shutdown();
-						self::assertTrue( $lock->is_occupied(), 'Fatal shutdown must retain lock when retain_lock() was signaled.' );
+						self::assertTrue( $this->lock->is_occupied(), 'Fatal shutdown must retain lock when retain_lock() was signaled.' );
 					}
 				);
-			self::assertFalse( $lock->is_occupied() );
+			self::assertFalse( $this->lock->is_occupied() );
 			self::assertStringContainsString( '"outcome_code":"lock_retained"', implode( "\n", $this->captured_log_lines() ) );
 		} finally {
 			$this->stop_log_capture();
 		}
 
-		// 5. Boundary logging brackets lock, file swap, WP_Error, deferred restore, contention, and baseline drift without leaking secrets.
+		// 2. Boundary logging brackets lock, file swap, WP_Error, deferred restore, contention, and baseline drift without leaking secrets.
 		$this->reset_scenario_state();
 		$this->start_log_capture();
 		try {
-			$lock        = new WordPressUpdaterLock();
 			$coordinator = $this->coordinator_for(
-				$lock,
 				function ( string $plugin_file ): mixed {
 					if ( 'example/example.php' === $plugin_file ) {
 						$this->unreadable_plugins['example/example.php'] = true;
@@ -482,7 +451,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $this->claim_and_execute( $coordinator, $third )->get_code() );
 
 			// Hostile WP_Error codes are dropped and baseline drift logs baseline_changed.
-			$drift_adapter = $this->adapter( $this->running_update( 'second' ), $lock );
+			$drift_adapter = $this->adapter( $this->running_update( 'second' ) );
 			$drift_adapter->read_target( 'locked' );
 			$drift_adapter->with_lock(
 				function (): string {
@@ -534,19 +503,61 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		}
 	}
 
+	private function prepare_fixture(): void {
+		require_once __DIR__ . '/BranchUpdaterShutdownLockWordPressFunctions.php';
+
+		$this->temp_root = sys_get_temp_dir() . '/ran-booster-shutdown-lock-' . bin2hex( random_bytes( 8 ) );
+		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR ) as $directory ) {
+			$this->ensure_dir( $directory );
+		}
+		if ( str_contains( ABSPATH, 'ran-booster-branch-shutdown-lock-' ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Empty wp-admin/includes/file.php stub for preflight require_once.
+			self::assertNotFalse( file_put_contents( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" ) );
+		}
+
+		$this->themes        = $this->createStub( ThemeRepository::class );
+		$this->stub_database = $this->createStub( Database::class );
+	}
+
+	private function clean_fixture(): void {
+		$this->stop_log_capture();
+		WordPressUpdaterLock::clear_retained_lock();
+		WordPressUpdaterLock::take_refusal();
+		$this->clear_ran_booster_globals();
+		unset(
+			$GLOBALS['wpdb'],
+			$GLOBALS['wp_filter'],
+			$GLOBALS['wp_actions'],
+			$GLOBALS['wp_current_filter']
+		);
+		if ( '' !== $this->temp_root ) {
+			$this->remove_tree( $this->temp_root );
+			$this->temp_root = '';
+		}
+		foreach ( array( 'ABSPATH', 'WP_CONTENT_DIR', 'WP_PLUGIN_DIR' ) as $constant ) {
+			if ( ! defined( $constant ) ) {
+				continue;
+			}
+			$path = constant( $constant );
+			if ( is_string( $path ) && str_contains( $path, 'ran-booster-branch-shutdown-lock-' ) ) {
+				$this->remove_tree( rtrim( $path, '/\\' ) );
+			}
+		}
+	}
+
 	private function reset_scenario_state(): void {
 		WordPressUpdaterLock::clear_retained_lock();
 		WordPressUpdaterLock::take_refusal();
+		$this->clear_ran_booster_globals();
+		unset( $GLOBALS['wp_filter'], $GLOBALS['wp_actions'], $GLOBALS['wp_current_filter'] );
+
 		$this->random_byte = 1;
 		$this->database    = new AttemptRepositoryDatabase();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated separate-process test owns the database and hook doubles.
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated separate-process test owns the wpdb test double.
 		$GLOBALS['wpdb']                                   = $this->database;
-		$GLOBALS['wp_filter']                              = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Separate-process WordPress hook table.
-		$GLOBALS['wp_actions']                             = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Separate-process WordPress action counter.
-		$GLOBALS['wp_current_filter']                      = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Separate-process WordPress filter stack.
 		$GLOBALS['ran_booster_branch_shutdown_doing_cron'] = true;
 		$GLOBALS['ran_booster_branch_shutdown_temp_dir']   = $this->temp_root;
-		unset( $GLOBALS['ran_booster_branch_shutdown_archives'] );
+		$this->lock                                        = new WordPressUpdaterLock();
 
 		$this->attempts = new DeploymentAttemptRepository(
 			$this->database,
@@ -555,7 +566,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			function ( int $length ): string {
 				return str_repeat( chr( $this->random_byte++ ), $length );
 			},
-			$this->createStub( Database::class )
+			$this->stub_database
 		);
 
 		$this->plugin_records     = array(
@@ -565,6 +576,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$this->unreadable_plugins = array();
 		$this->plugins            = $this->plugin_repository();
 
+		$this->remove_tree( $this->temp_root );
+		$this->ensure_dir( $this->temp_root );
 		if ( str_contains( WP_CONTENT_DIR, 'ran-booster-branch-shutdown-lock-' ) ) {
 			$this->remove_tree( WP_CONTENT_DIR . '/upgrade-temp-backup' );
 		}
@@ -574,14 +587,22 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		}
 	}
 
-	private function assert_lock_released_cleanly( WordPressUpdaterLock $lock ): void {
-		self::assertFalse( $lock->is_occupied() );
+	private function clear_ran_booster_globals(): void {
+		foreach ( array_keys( $GLOBALS ) as $global_key ) {
+			if ( is_string( $global_key ) && str_starts_with( $global_key, 'ran_booster_' ) ) {
+				unset( $GLOBALS[ $global_key ] );
+			}
+		}
+	}
+
+	private function assert_lock_released_cleanly(): void {
+		self::assertFalse( $this->lock->is_occupied() );
 		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertFalse( $this->has_registered_hook( 'shutdown' ) );
 	}
 
-	private function assert_lock_deferred_to_shutdown( WordPressUpdaterLock $lock ): void {
-		self::assertTrue( $lock->is_occupied(), 'auto_updater.lock must remain held until shutdown finishes restoring the temp backup.' );
+	private function assert_lock_deferred_to_shutdown(): void {
+		self::assertTrue( $this->lock->is_occupied(), 'auto_updater.lock must remain held until shutdown finishes restoring the temp backup.' );
 		self::assertFalse( $this->has_registered_hook( 'upgrader_install_package_result' ) );
 		self::assertTrue( $this->has_registered_hook( 'shutdown', PHP_INT_MAX - 1 ) );
 	}
@@ -725,11 +746,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 					throw new RuntimeException( 'Missing fixture archive URL.' );
 				}
 
-				return new class( $url, str_repeat( 'a', 40 ) ) implements ProviderPreparedArchive {
-					public function __construct(
-						private readonly string $url,
-						private readonly string $resolved_ref
-					) {
+				return new class( $url ) implements ProviderPreparedArchive {
+					public function __construct( private readonly string $url ) {
 					}
 
 					public function get_url(): string {
@@ -737,7 +755,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 					}
 
 					public function get_resolved_ref(): string {
-						return $this->resolved_ref;
+						return str_repeat( 'a', 40 );
 					}
 
 					public function verify_current_head(): void {
@@ -751,7 +769,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 	}
 
 	/** @param callable(string): mixed $on_plugin */
-	private function coordinator_for( WordPressUpdaterLock $lock, callable $on_plugin ): DeploymentCoordinator {
+	private function coordinator_for( callable $on_plugin ): DeploymentCoordinator {
 		$executor = new WordPressCorePackageExecutor(
 			static function ( string $action, string $type, string $archive_path, ?object $offer ) use ( $on_plugin ): mixed {
 				unset( $action, $type, $archive_path );
@@ -768,21 +786,21 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			new ProviderRegistry( array( $this->provider_with_archives() ) ),
 			new WordPressWorkerWakeup( $this->attempts ),
 			$this->temp_root . '/.maintenance',
-			$lock,
-			source_guard: new RepositorySourceGuard( $this->database, $this->createStub( Database::class ) ),
+			$this->lock,
+			source_guard: new RepositorySourceGuard( $this->database, $this->stub_database ),
 			branch_executor: $executor
 		);
 	}
 
-	private function adapter( DeploymentAttempt $attempt, WordPressUpdaterLock $lock ): AdmittedBranchHostAdapter {
+	private function adapter( DeploymentAttempt $attempt ): AdmittedBranchHostAdapter {
 		return new AdmittedBranchHostAdapter(
 			$attempt,
 			$this->attempts,
 			$this->plugins,
 			$this->themes,
 			new ProviderRegistry(),
-			new RepositorySourceGuard( $this->database, $this->createStub( Database::class ) ),
-			$lock
+			new RepositorySourceGuard( $this->database, $this->stub_database ),
+			$this->lock
 		);
 	}
 
@@ -845,7 +863,13 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 	private function plugin( string $slug, string $version = '1.0.0' ): Plugin {
 		$repo_id = "R_{$slug}";
-		$plugin  = $this->build_plugin( "{$slug}/{$slug}.php", $slug, $version );
+		$plugin  = Plugin::from_wp_array(
+			"{$slug}/{$slug}.php",
+			array(
+				'Name'    => ucfirst( $slug ),
+				'Version' => $version,
+			)
+		);
 		$plugin->set_adoption_token( "gh:{$repo_id}:11111111-1111-4111-8111-111111111111" );
 		$plugin->set_repository( new ManagedRepository( 'gh', "owner/{$slug}", $repo_id, 'main' ) );
 		$plugin->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
@@ -858,38 +882,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		if ( null === $existing ) {
 			return;
 		}
-		$updated = $this->build_plugin( $identifier, $existing->get_slug(), $version );
-		$token   = $existing->get_adoption_token();
-		if ( null !== $token ) {
-			$updated->set_adoption_token( $token );
-		}
-		$repository = $existing->find_repository();
-		if ( null !== $repository ) {
-			$updated->set_repository( $repository );
-		}
-		$updated->set_deployment_policy( $existing->get_deployment_policy() );
-		$this->plugin_records[ $identifier ] = $updated;
-	}
-
-	private function build_plugin( string $identifier, string $slug, string $version ): Plugin {
-		$name = ucfirst( $slug );
-
-		return Plugin::from_wp_array(
-			$identifier,
-			array(
-				'Name'        => $name,
-				'PluginURI'   => '',
-				'Version'     => $version,
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => $name,
-				'AuthorName'  => '',
-			)
-		);
+		$this->plugin_records[ $identifier ] = $this->plugin( $existing->get_slug(), $version );
 	}
 
 	private function create_plugin_zip( string $slug, string $version ): string {
@@ -908,17 +901,17 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 	private function ensure_dir( string $path ): void {
 		if ( ! is_dir( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated per-test WordPress fixture directory.
-			mkdir( $path, 0700, true );
+			self::assertTrue( mkdir( $path, 0700, true ) );
 		}
 	}
 
 	private function remove_tree( string $path ): void {
-		if ( ! file_exists( $path ) ) {
+		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
 			return;
 		}
 		if ( ! is_dir( $path ) || is_link( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test fixture cleanup.
-			unlink( $path );
+			self::assertTrue( unlink( $path ) );
 
 			return;
 		}
@@ -931,6 +924,6 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			}
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup.
-		rmdir( $path );
+		self::assertTrue( rmdir( $path ) );
 	}
 }

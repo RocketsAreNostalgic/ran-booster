@@ -389,7 +389,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	/** @return iterable<string, array{array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null}> */
 	public static function invalid_release_reviews(): iterable {
 		yield 'missing review tuple' => array( null );
-		yield 'legacy unprefixed fingerprint' => array( array( 'fingerprint' => str_repeat( 'a', 64 ) ) + self::release_review() );
+		yield 'legacy unprefixed fingerprint' => array( array_replace( self::release_review(), array( 'fingerprint' => str_repeat( 'a', 64 ) ) ) );
 	}
 
 	#[DataProvider( 'release_install_pre_acquire_refusals' )]
@@ -504,7 +504,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			$secrets->expects( self::never() )->method( 'import_credentials_if_absent' );
 		}
 		$secrets->method( 'credential_profiles' )->willReturnCallback(
-			static fn (): array => $persisted ? array( $persisted_id => array( 'id' => $persisted_id ) ) : array()
+			static function () use ( &$persisted, $persisted_id ): array {
+				return $persisted ? array( $persisted_id => array( 'id' => $persisted_id ) ) : array();
+			}
 		);
 		$secrets->method( 'credential_material' )->willReturnCallback(
 			fn ( ProviderCode|string $provider, ?string $id ): ?array => ( $reject_fresh || 'gh' === (string) $provider ) && in_array( $id, $allowed_ids, true )

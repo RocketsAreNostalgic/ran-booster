@@ -366,14 +366,17 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 	}
 
 	public function test_a_paused_site_refuses_switching_to_branch_while_allowing_preview(): void {
-		$previous_environment = $GLOBALS['ran_booster_test_environment_type'] ?? null;
-		$previous_home_url    = $GLOBALS['ran_booster_test_home_url'] ?? null;
-		$previous_options     = $GLOBALS['ran_booster_storage_test_options'] ?? null;
-		$previous_wpdb        = $GLOBALS['wpdb'] ?? null;
+		$previous_environment      = $GLOBALS['ran_booster_test_environment_type'] ?? null;
+		$previous_home_url         = $GLOBALS['ran_booster_test_home_url'] ?? null;
+		$previous_options          = $GLOBALS['ran_booster_storage_test_options'] ?? null;
+		$had_activity_options      = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
+		$previous_activity_options = $GLOBALS['ran_booster_activity_options'] ?? null;
+		$previous_wpdb             = $GLOBALS['wpdb'] ?? null;
 
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		$GLOBALS['ran_booster_storage_test_options']  = array();
+		unset( $GLOBALS['ran_booster_activity_options'] );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Fresh policy reads inspect this controlled options table.
 		$GLOBALS['wpdb'] = new class() {
 			public string $options = 'wp_options';
@@ -427,6 +430,11 @@ final class ManagedReleaseAdoptionAndEligibilityTest extends ManagedReleaseRunti
 				unset( $GLOBALS['ran_booster_storage_test_options'] );
 			} else {
 				$GLOBALS['ran_booster_storage_test_options'] = $previous_options;
+			}
+			if ( $had_activity_options ) {
+				$GLOBALS['ran_booster_activity_options'] = $previous_activity_options;
+			} else {
+				unset( $GLOBALS['ran_booster_activity_options'] );
 			}
 			if ( null === $previous_wpdb ) {
 				unset( $GLOBALS['wpdb'] );

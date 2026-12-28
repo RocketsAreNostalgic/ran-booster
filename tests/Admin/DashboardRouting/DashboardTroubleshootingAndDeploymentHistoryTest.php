@@ -508,6 +508,52 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		);
 	}
 
+	public function test_activity_positive_integer_parsing_enforces_canonical_bounds_without_warnings(): void {
+		$row            = DashboardActivityWpdb::attempt( PHP_INT_MAX, 'succeeded' );
+		$reference      = (string) $row['correlation_id'];
+		$database       = new DashboardActivityWpdb();
+		$database->rows = array( $row );
+		$attempts       = $this->deployment_attempts( $database );
+		$warnings       = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing activity IDs emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$_GET  = array(
+				'attempt'   => (string) PHP_INT_MAX,
+				'reference' => $reference,
+			);
+			$valid = ( new DeploymentAdminPresenter( attempts: $attempts ) )->activity();
+			self::assertSame( 'detail', $valid['mode'] );
+			self::assertInstanceOf( \RAN\Deployment\DeploymentAttempt::class, $valid['detail'] );
+			self::assertSame( PHP_INT_MAX, $valid['detail']->get_id() );
+
+			foreach ( array( '9223372036854775808', '9999999999999999999', '0', '00', '01', ' 5 ', '+5', '-0' ) as $invalid_id ) {
+				$_GET   = array(
+					'attempt'   => $invalid_id,
+					'reference' => $reference,
+				);
+				$detail = ( new DeploymentAdminPresenter( attempts: $attempts ) )->activity();
+				self::assertSame( 'detail', $detail['mode'], $invalid_id );
+				self::assertArrayNotHasKey( 'detail', $detail, $invalid_id );
+
+				$_GET = array(
+					'before' => 'v1|' . hash( 'sha256', '' ) . '|2026-07-19 00:00:00|activity|' . $invalid_id,
+				);
+				$list = ( new DeploymentAdminPresenter( attempts: $attempts ) )->activity();
+				self::assertSame( 'list', $list['mode'], $invalid_id );
+				self::assertTrue( $list['unavailable'], $invalid_id );
+			}
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
+	}
+
 	/** @param array<string, mixed> $data */
 	private function render_diagnostics_page( array $data ): string {
 		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the actual Dashboard payload to its production view.

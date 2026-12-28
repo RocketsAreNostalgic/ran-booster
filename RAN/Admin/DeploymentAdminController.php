@@ -128,8 +128,8 @@ final class DeploymentAdminController {
 				'resolve-needs-attention'     => 'deployment_retry_failed',
 				default                       => 'deployment_action_failed',
 			};
-			$raw_attempt = is_string( $request['attempt_id'] ?? null ) ? $request['attempt_id'] : '';
-			$attempt_id  = 1 === preg_match( '/^[1-9][0-9]*$/D', $raw_attempt ) && (string) (int) $raw_attempt === $raw_attempt ? (int) $raw_attempt : null;
+			$raw_attempt = is_string( $request['attempt_id'] ?? null ) && 1 === preg_match( '/^[1-9][0-9]*$/D', $request['attempt_id'] ) ? filter_var( $request['attempt_id'], FILTER_VALIDATE_INT ) : false;
+			$attempt_id  = false !== $raw_attempt && $raw_attempt > 0 ? $raw_attempt : null;
 			$error       = new \WP_Error(
 				'ran_booster_deployment_action_unavailable',
 				__( 'Booster could not safely accept this deployment action. Refresh the activity record and try again.', 'ran-booster' ),
@@ -213,8 +213,8 @@ final class DeploymentAdminController {
 		if ( ! is_string( $value ) || 1 !== preg_match( '/^[1-9][0-9]*$/D', $value ) || strlen( $value ) > strlen( (string) PHP_INT_MAX ) ) {
 			throw new \RuntimeException( 'The deployment attempt identity is invalid.' );
 		}
-		$attempt_id = (int) $value;
-		if ( $attempt_id <= 0 || (string) $attempt_id !== $value ) {
+		$attempt_id = filter_var( $value, FILTER_VALIDATE_INT );
+		if ( false === $attempt_id || $attempt_id <= 0 ) {
 			throw new \RuntimeException( 'The deployment attempt identity is invalid.' );
 		}
 

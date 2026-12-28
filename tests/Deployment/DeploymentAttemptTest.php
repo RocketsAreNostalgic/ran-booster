@@ -154,6 +154,62 @@ final class DeploymentAttemptTest extends TestCase {
 		DeploymentAttempt::from_database( $row );
 	}
 
+	public function test_integer_fields_enforce_canonical_bounds_and_reject_overflow_without_warnings(): void {
+		$resolved_row                        = $this->row();
+		$resolved_row['state']               = 'needs_attention';
+		$resolved_row['mutation_started_at'] = '2026-07-19 00:00:30';
+		$resolved_row['outcome_code']        = 'interrupted';
+		$resolved_row['finished_at']         = '2026-07-19 00:01:00';
+		$resolved_row['resolved_at']         = '2026-07-19 00:02:00';
+		$resolved_row['resolved_by']         = '1';
+		$warnings                            = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing attempt integers emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			foreach ( array(
+				array( '1', '0', '1', 1, 0, 1 ),
+				array( (string) PHP_INT_MAX, (string) PHP_INT_MAX, (string) PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ),
+				array( PHP_INT_MAX, 0, PHP_INT_MAX, PHP_INT_MAX, 0, PHP_INT_MAX ),
+			) as list( $id, $revision, $resolved_by, $expected_id, $expected_revision, $expected_resolved_by ) ) {
+				$row                            = $resolved_row;
+				$row['id']                      = $id;
+				$row['package_source_revision'] = $revision;
+				$row['resolved_by']             = $resolved_by;
+				$safe                           = DeploymentAttempt::from_database( $row )->safe_data();
+
+				self::assertSame( $expected_id, $safe['id'] );
+				self::assertSame( $expected_revision, $safe['package_source_revision'] );
+				self::assertSame( $expected_resolved_by, $safe['resolved_by'] );
+			}
+
+			$common_invalid = array( ' 5 ', '+5', '-0', '-1', true, '01', '00', '9223372036854775808', '9999999999999999999' );
+			foreach ( array(
+				'id'                      => array_merge( array( 0, '0' ), $common_invalid ),
+				'resolved_by'             => array_merge( array( 0, '0' ), $common_invalid ),
+				'package_source_revision' => $common_invalid,
+			) as $field => $invalid_values ) {
+				foreach ( $invalid_values as $invalid ) {
+					$row           = $resolved_row;
+					$row[ $field ] = $invalid;
+					try {
+						DeploymentAttempt::from_database( $row );
+						self::fail( sprintf( 'Invalid %s (%s) was accepted.', $field, get_debug_type( $invalid ) ) );
+					} catch ( DeploymentStorageFailure ) {
+						self::addToAssertionCount( 1 );
+					}
+				}
+			}
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
+	}
+
 	/** @return array<string, mixed> A webhook row carrying every stored provider text field with a legitimate value. */
 	private function provider_text_row(): array {
 		return array(

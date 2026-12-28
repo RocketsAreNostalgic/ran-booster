@@ -285,8 +285,8 @@ final readonly class SignedWebhookVerifier {
 		if ( 1 !== preg_match( '/\A(?:0|[1-9][0-9]{0,18})\z/D', $value ) ) {
 			throw $this->authentication_failed( 'signature_malformed' );
 		}
-		$timestamp = (int) $value;
-		if ( (string) $timestamp !== $value ) {
+		$timestamp = filter_var( $value, FILTER_VALIDATE_INT );
+		if ( false === $timestamp ) {
 			throw $this->authentication_failed( 'signature_malformed' );
 		}
 

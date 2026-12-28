@@ -97,6 +97,7 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 			) {
 				$this->reset_phase_state();
 				$phase();
+				self::assertSame( array(), $GLOBALS['ran_booster_test_capability_checks'], 'Capabilities must not be checked on unsupported Multisite.' );
 			}
 		} finally {
 			$this->stop_log_capture();
@@ -106,7 +107,8 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 
 	private function reset_phase_state(): void {
 		$this->clear_ran_booster_globals();
-		$GLOBALS['ran_booster_rest_routes'] = array();
+		$GLOBALS['ran_booster_rest_routes']            = array();
+		$GLOBALS['ran_booster_test_capability_checks'] = array();
 
 		$this->database      = new Database();
 		$guard_database      = new class() extends Database {
@@ -313,10 +315,30 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 			}
 		);
 
-		self::assertSame( 'failed', $installer->install( 'example' ) );
-		self::assertSame( 1, $catalogue_reads );
-		// The download runs before the lock and the executor, so neither was reached.
-		self::assertArrayNotHasKey( 'ran_booster_extension_test_url', $GLOBALS );
+		$temp_dir = sys_get_temp_dir() . '/ran-booster-multisite-ext-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Test-only fixture custody and cleanup.
+		self::assertTrue( mkdir( $temp_dir, 0700 ) );
+		$GLOBALS['ran_booster_extension_test_temp_dir']   = $temp_dir;
+		$GLOBALS['ran_booster_extension_test_temp_paths'] = array();
+		$GLOBALS['ran_booster_extension_test_download']   = 'multisite-guard-canary';
+
+		try {
+			self::assertSame( 'failed', $installer->install( 'example' ) );
+			self::assertSame( 1, $catalogue_reads );
+			// The download runs before the lock and the executor, so neither was reached.
+			self::assertArrayNotHasKey( 'ran_booster_extension_test_url', $GLOBALS );
+			self::assertSame( array(), $GLOBALS['ran_booster_extension_test_temp_paths'] );
+		} finally {
+			unset(
+				$GLOBALS['ran_booster_extension_test_temp_dir'],
+				$GLOBALS['ran_booster_extension_test_temp_paths'],
+				$GLOBALS['ran_booster_extension_test_download'],
+				$GLOBALS['ran_booster_extension_test_url'],
+				$GLOBALS['ran_booster_extension_test_limit'],
+				$GLOBALS['ran_booster_extension_test_requests']
+			);
+			$this->remove_temp_directory( $temp_dir );
+		}
 	}
 
 	private function assert_package_operations_and_queued_work_reject_before_repositories_or_attempts(): void {
@@ -417,5 +439,26 @@ final class UnsupportedMultisiteMutationBoundaryTest extends TestCase {
 		}
 
 		self::fail( $message );
+	}
+
+	private function remove_temp_directory( string $directory ): void {
+		if ( ! is_dir( $directory ) ) {
+			return;
+		}
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $directory, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $iterator as $entry ) {
+			if ( $entry->isDir() && ! $entry->isLink() ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test-only fixture custody and cleanup.
+				self::assertTrue( rmdir( $entry->getPathname() ) );
+			} else {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only fixture custody and cleanup.
+				self::assertTrue( unlink( $entry->getPathname() ) );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test-only fixture custody and cleanup.
+		self::assertTrue( rmdir( $directory ) );
 	}
 }

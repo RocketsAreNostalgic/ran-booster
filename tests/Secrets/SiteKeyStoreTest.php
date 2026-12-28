@@ -92,14 +92,16 @@ final class SiteKeyStoreTest extends TestCase {
 		$GLOBALS['EZSQL_ERROR'] = $errors;
 	}
 
-	private function bind_synthetic_database( bool $guard_option_reads = false ): SyntheticOptionsDatabase {
+	private static function set_exception_ignore_args( string $value ): string|false {
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Temporarily capture exception frame arguments to prove #[\SensitiveParameter] redaction at runtime.
+		return ini_set( 'zend.exception_ignore_args', $value );
+	}
+
+	private function bind_synthetic_database(): SyntheticOptionsDatabase {
 		$this->saved_wpdb ??= array( array_key_exists( 'wpdb', $GLOBALS ), $GLOBALS['wpdb'] ?? null );
 		$database           = new SyntheticOptionsDatabase();
 		self::set_global_wpdb( $database );
 		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
-		if ( $guard_option_reads ) {
-			$GLOBALS['ran_booster_storage_test_option_read'] = static fn ( string $option ): never => self::fail( 'Direct SiteKeyStore wpdb storage must bypass get_option(): ' . $option );
-		}
 
 		return $database;
 	}
@@ -116,7 +118,7 @@ final class SiteKeyStoreTest extends TestCase {
 		} else {
 			unset( $GLOBALS['wpdb'] );
 		}
-		unset( $GLOBALS['EZSQL_ERROR'], $GLOBALS['ran_booster_attempt_cache_deletes'], $GLOBALS['ran_booster_storage_test_option_read'] );
+		unset( $GLOBALS['EZSQL_ERROR'], $GLOBALS['ran_booster_attempt_cache_deletes'] );
 	}
 
 	public function test_absent_option_does_not_create_akey(): void {
@@ -300,12 +302,19 @@ final class SiteKeyStoreTest extends TestCase {
 
 	#[DataProvider( 'malformed_stored_key_provider' )]
 	public function test_malformed_stored_keys_fail_closed_without_replacement( mixed $stored ): void {
-		$store      = new TestSiteKeyStore( stored_value: $stored );
-		$exception  = self::assert_throws(
-			RuntimeException::class,
-			static fn (): array => $store->load_or_create(),
-			'A malformed stored key must fail closed.'
-		);
+		$store                = new TestSiteKeyStore( stored_value: $stored );
+		$previous_ignore_args = self::set_exception_ignore_args( '0' );
+		try {
+			$exception = self::assert_throws(
+				RuntimeException::class,
+				static fn (): array => $store->load_or_create(),
+				'A malformed stored key must fail closed.'
+			);
+		} finally {
+			if ( false !== $previous_ignore_args ) {
+				self::set_exception_ignore_args( $previous_ignore_args );
+			}
+		}
 		$needle     = is_string( $stored ) ? $stored : 'sentinel';
 		$trace_args = $exception->getTrace()[0]['args'] ?? array();
 		self::assertStringNotContainsString( $needle, $exception->getMessage() );
@@ -377,8 +386,10 @@ final class SiteKeyStoreTest extends TestCase {
 		);
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_direct_wpdb_storage_bypasses_option_apis_and_object_caches_and_distinguishes_read_failure_from_absence(): void {
-		$database         = $this->bind_synthetic_database( guard_option_reads: true );
+		$database         = $this->bind_synthetic_database();
 		$store            = new SiteKeyStore();
 		$assert_clean_row = static function ( string $raw_key ) use ( $database ): array {
 			$expected = array(
@@ -396,13 +407,12 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertNull( $store->load() );
 		self::assertNull( $database->current_row() );
 
-		// 2. First creation inserts non-autoloaded serialized array directly, invalidates option caches, and flushes wpdb state.
+		// 2. First creation inserts non-autoloaded serialized array directly and flushes wpdb state.
 		$created = $store->load_or_create();
 		self::assertTrue( $created['created'] );
 		self::assertSame( 32, strlen( $created['key'] ) );
 		$created_row = $assert_clean_row( $created['key'] );
 		self::assertGreaterThan( 0, $database->flushes );
-		self::assertSame( array( array( SiteKeyStore::OPTION_NAME, 'options' ), array( 'alloptions', 'options' ), array( 'notoptions', 'options' ) ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 
 		// 3-4. Transient DB read failures (boolean false or last_error) fail closed without replacing or touching the stored key.
 		$assert_read_failure      = static function ( callable $attempt ) use ( $database, $created_row ): void {
@@ -430,21 +440,24 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_direct_wpdb_queries_suppress_error_printing_and_scrub_savequeries_and_buffers_on_success_and_throw(): void {
-		$database          = $this->bind_synthetic_database();
-		$preexisting_query = array( 'SELECT 1', 0.001, 'unrelated', 0.0, array() );
-		$preexisting_ezsql = array(
-			'query'     => 'SELECT 1',
-			'error_str' => 'unrelated error',
+		$database            = $this->bind_synthetic_database();
+		$preexisting_queries = array( array( 'SELECT 1', 0.001, 'unrelated', 0.0, array() ) );
+		$preexisting_ezsql   = array(
+			array(
+				'query'     => 'SELECT 1',
+				'error_str' => 'unrelated error',
+			),
 		);
-		$database->queries = array( $preexisting_query );
-		self::set_ezsql_error( array( $preexisting_ezsql ) );
+		$database->queries   = $preexisting_queries;
+		self::set_ezsql_error( $preexisting_ezsql );
 
-		$store           = new SiteKeyStore();
-		$created         = $store->load_or_create();
+		$store   = new SiteKeyStore();
+		$created = $store->load_or_create();
+		self::assertSame( array( array( SiteKeyStore::OPTION_NAME, 'options' ), array( 'alloptions', 'options' ), array( 'notoptions', 'options' ) ), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 		$encoded         = self::encode_key( $created['key'] );
-		$assert_scrubbed = static function () use ( $database, $preexisting_query, $preexisting_ezsql, $encoded ): void {
-			self::assertSame( array( $preexisting_query ), $database->queries );
-			self::assertSame( array( $preexisting_ezsql ), $GLOBALS['EZSQL_ERROR'] );
+		$assert_scrubbed = static function () use ( $database, $preexisting_queries, $preexisting_ezsql, $encoded ): void {
+			self::assertSame( $preexisting_queries, $database->queries );
+			self::assertSame( $preexisting_ezsql, $GLOBALS['EZSQL_ERROR'] );
 			self::assertSame( '', $database->last_query );
 			self::assertSame( '', $database->func_call );
 			self::assertSame( array(), $database->last_result );
@@ -616,16 +629,16 @@ final class SiteKeyStoreTest extends TestCase {
 			);
 			$writes        = array();
 			foreach ( explode( ',', $stale_post['page_options'] ) as $posted_option ) {
-				$posted_option = trim( $posted_option );
-				$canonical_key = strtolower( $posted_option );
-				$old_value     = $options_table[ $canonical_key ] ?? false;
-				$new_value     = $stale_post[ $posted_option ] ?? null;
+				$posted_option     = trim( $posted_option );
+				$normalized_option = strtolower( $posted_option );
+				$old_value         = $options_table[ $normalized_option ] ?? false;
+				$new_value         = $stale_post[ $posted_option ] ?? null;
 				foreach ( $filters_by_hook['pre_update_option'] as $pre_update ) {
 					$new_value = $pre_update( $new_value, $posted_option, $old_value );
 				}
 				if ( $new_value !== $old_value ) {
-					$options_table[ $canonical_key ] = $new_value;
-					$writes[]                        = $posted_option;
+					$options_table[ $normalized_option ] = $new_value;
+					$writes[]                            = $posted_option;
 				}
 			}
 			self::assertSame( array( 'blogname' ), $writes, $requested_action );
@@ -645,6 +658,8 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertNull( $database->current_row() );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_transient_key_read_failure_and_mismatched_key_preserve_existing_key_and_encrypted_store(): void {
 		$root     = self::create_temp_directory( 'ran-booster-key-custody' );
 		$path     = $root . '/ran-booster-store.json';

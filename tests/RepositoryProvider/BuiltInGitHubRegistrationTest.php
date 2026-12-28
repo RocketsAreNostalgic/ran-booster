@@ -281,12 +281,11 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertGreaterThan( 0, $wpdb->site_key_reads, 'Positive control: credential material lookup must increment site_key_reads.' );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github', $metadata->extension->homepage_url );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github/issues', $metadata->extension->support_url );
-		self::assertSame( 'GitHub', $metadata->extension->short_label );
-		self::assertIsArray( $metadata->extension->icon_paths );
-		self::assertNotSame( array(), $metadata->extension->icon_paths );
-		self::assertSame( '0 0 16 16', $metadata->extension->icon_view_box );
-		self::assertSame( '#24292f', $metadata->extension->primary_color );
-		self::assertSame( '#57606a', $metadata->extension->secondary_color );
+		self::assertFalse( property_exists( $metadata->extension, 'short_label' ) );
+		self::assertNull( $metadata->extension->icon_paths );
+		self::assertSame( '0 0 24 24', $metadata->extension->icon_view_box );
+		self::assertSame( '#1f2328', $metadata->extension->primary_color );
+		self::assertSame( '#526576', $metadata->extension->secondary_color );
 
 		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
 		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );

@@ -1126,7 +1126,6 @@ final class ProviderContractsTest extends TestCase {
 		$extension = new ExtensionMetadata(
 			version: '1.2.3-beta.1',
 			homepage_url: 'https://example.test/extension',
-			short_label: 'Fixture',
 			icon_paths: array( 'M0 0L24 24' ),
 			primary_color: '#123456'
 		);

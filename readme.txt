@@ -315,9 +315,7 @@ Third-party admin icons in `RAN/Admin/Component/AdminIcon.php`:
 
 * GitHub Primer Octicons (`@primer/octicons`): 30 UI and domain glyphs
   (including `repo` via `git-merge`) adapted and bundled under the MIT License
-  (Copyright (c) 2026 GitHub Inc.). The bundled `rocketsarenostalgic/booster-github`
-  package also includes `@primer/octicons` `mark-github` (MIT; the GitHub mark
-  remains a GitHub trademark excluded from the GPL license).
+  (Copyright (c) 2026 GitHub Inc.).
 
 Bundled runtime notices: RAN Booster originated as a fork of WP Pusher 3.0.13
 (all inherited upstream source code has since been replaced) and is distributed

@@ -1,22 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-hidden="true">
-  <defs>
-    <linearGradient id="ran-ext-bb-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f7faff"/>
-      <stop offset="100%" stop-color="#e8f0fc"/>
-    </linearGradient>
-    <clipPath id="ran-ext-bb-clip">
-      <rect width="128" height="128" rx="8"/>
-    </clipPath>
-  </defs>
-  <rect width="128" height="128" rx="8" fill="url(#ran-ext-bb-bg)"/>
-  <g clip-path="url(#ran-ext-bb-clip)" fill="none" stroke="#0052CC" stroke-opacity="0.12">
-    <circle cx="64" cy="64" r="54" stroke-width="1.6"/>
-    <circle cx="66.6" cy="61.4" r="42.6" stroke-width="1.3"/>
-    <circle cx="69.2" cy="58.8" r="31.3" stroke-width="1.1"/>
-    <circle cx="71.8" cy="56.2" r="20.5" stroke-width="0.9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" fill="#f2efe5"/>
+  <g transform="translate(32 16) scale(2.6667)">
+    <path fill="#10364e" d="M5.63 8.55H7.87V13.20H5.63Z M10.50 15.88H14.35A2.28 2.28 0 0 0 16.63 13.60V10.10H18.87V13.60A4.52 4.52 0 0 1 14.35 18.12H10.50Z M3.40 5.50A3.35 3.35 0 1 1 10.10 5.50A3.35 3.35 0 1 1 3.40 5.50Z M5.50 5.50A1.25 1.25 0 1 0 8.00 5.50A1.25 1.25 0 1 0 5.50 5.50Z M14.40 7.25A3.35 3.35 0 1 1 21.10 7.25A3.35 3.35 0 1 1 14.40 7.25Z M16.50 7.25A1.25 1.25 0 1 0 19.00 7.25A1.25 1.25 0 1 0 16.50 7.25Z"/>
+    <path fill="#1868db" d="M4.85 13.00H8.65A2.10 2.10 0 0 1 10.75 15.10V18.90A2.10 2.10 0 0 1 8.65 21.00H4.85A2.10 2.10 0 0 1 2.75 18.90V15.10A2.10 2.10 0 0 1 4.85 13.00Z"/>
   </g>
-  <rect x="0.75" y="0.75" width="126.5" height="126.5" rx="7.25" fill="none" stroke="#dbdbdb" stroke-width="1.5"/>
-  <g transform="translate(32.5 34) scale(3.75)" fill="#0052CC">
-    <path d="M5.45 5.154A4.25 4.25 0 0 0 9.25 7.5h1.378a2.251 2.251 0 1 1 0 1.5H9.25A5.734 5.734 0 0 1 5 7.123v3.505a2.25 2.25 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.95-.218ZM4.25 13.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm8.5-4.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM5 3.25a.75.75 0 1 0 0 .005V3.25Z"/>
+  <rect x="0" y="98" width="128" height="30" fill="#1868db"/>
+  <g transform="translate(27.62 107.0) scale(0.75)" fill="none" stroke="#f2efe5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path transform="translate(0 0)" d="M5 0L10 5V11L5 16L0 11V5Z"/>
+    <path transform="translate(14.5 0)" d="M1.5 4L5 0V16"/>
+    <path transform="translate(29 0)" d="M5 0L10 5V11L5 16L0 11V5Z"/>
+    <path transform="translate(43.5 0)" d="M5 0L10 5V11L5 16L0 11V5Z"/>
+    <path transform="translate(58 0)" d="M1.5 8.2H8.5"/>
+    <path transform="translate(72.5 0)" d="M5 0L10 5V11L5 16L0 11V5Z"/>
+    <path transform="translate(87 0)" d="M0 4L4 0H7L10 3.5V6L0 16H10"/>
   </g>
+  <rect x="0.5" y="0.5" width="127" height="127" fill="none" stroke="#10364e" stroke-opacity="0.16"/>
 </svg>

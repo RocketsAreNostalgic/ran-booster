@@ -16,11 +16,13 @@ use RAN\Extension\ExtensionMetadata;
  * and contrast-guarded extension brand marks without runtime JS icon bundles.
  *
  * Keeps NoticeIcon focused on 24x24 status/notice semantics while owning:
- * - 10 Booster-owned 24x24 stroke domain/tool glyphs,
+ * - 8 Booster-owned 24x24 stroke domain/tool glyphs,
+ * - 2 Series 0100 24x24 two-tone filled role fallback glyphs (git-host, migrator),
  * - 30 crisp 16x16 filled marks (Primer Octicons),
  * - validated path-list SVG construction from RAN\Extension\ExtensionMetadata
- *   (never accepting raw SVG XML), with automatic category fallbacks,
- * - the 40x40 single-icon entity identity mark, and
+ *   with a 3-case contrast-guarded color model (never accepting raw SVG XML),
+ * - the 40x40 single-icon entity identity mark,
+ * - the 128x128 Series 0100 no-artwork fallback tile, and
  * - one per-page <template> for JS-toggled eye/eye-off and close chrome icons.
  */
 final class AdminIcon {
@@ -32,8 +34,10 @@ final class AdminIcon {
 	public const string FALLBACK_ADDON    = 'extensions';
 
 	private const float MIN_NON_TEXT_CONTRAST        = 3.0;
-	private const float CANVAS_RELATIVE_LUMINANCE    = 0.871963150;
+	private const string CANVAS_HEX                  = '#f0f0f1';
+	private const string TILE_FIELD_HEX              = '#f2efe5';
 	private const string EXTENSION_TILE_FALLBACK_HEX = '#10364e';
+	private const string TILE_HATCH_PATH             = 'M0 10L10 0M7.5 10L17.5 0M15 10L25 0M22.5 10L32.5 0M30 10L40 0M37.5 10L47.5 0M45 10L55 0M52.5 10L62.5 0M60 10L70 0';
 
 	/**
 	 * Icon keys emitted in the per-page toggle template for JS-managed controls.
@@ -143,6 +147,22 @@ final class AdminIcon {
 	);
 
 	/**
+	 * Series 0100 24x24 pure filled role fallback path pairs (secondary painted before primary).
+	 *
+	 * @var array<string, array{secondary: string, primary: string}>
+	 */
+	private const array ROLE_FALLBACK_24_PATHS = array(
+		self::FALLBACK_PROVIDER => array(
+			'secondary' => 'M5.63 8.55H7.87V13.20H5.63Z M10.50 15.88H14.35A2.28 2.28 0 0 0 16.63 13.60V10.10H18.87V13.60A4.52 4.52 0 0 1 14.35 18.12H10.50Z M3.40 5.50A3.35 3.35 0 1 1 10.10 5.50A3.35 3.35 0 1 1 3.40 5.50Z M5.50 5.50A1.25 1.25 0 1 0 8.00 5.50A1.25 1.25 0 1 0 5.50 5.50Z M14.40 7.25A3.35 3.35 0 1 1 21.10 7.25A3.35 3.35 0 1 1 14.40 7.25Z M16.50 7.25A1.25 1.25 0 1 0 19.00 7.25A1.25 1.25 0 1 0 16.50 7.25Z',
+			'primary'   => 'M4.85 13.00H8.65A2.10 2.10 0 0 1 10.75 15.10V18.90A2.10 2.10 0 0 1 8.65 21.00H4.85A2.10 2.10 0 0 1 2.75 18.90V15.10A2.10 2.10 0 0 1 4.85 13.00Z',
+		),
+		self::FALLBACK_MIGRATOR => array(
+			'secondary' => 'M5.38 11.00V7.50A3.62 3.62 0 0 1 9.00 3.88H15.00A3.62 3.62 0 0 1 18.62 7.50V8.86L19.88 7.59A0.88 0.88 0 1 1 21.12 8.81L18.37 11.61A0.88 0.88 0 0 1 17.13 11.61L14.38 8.81A0.88 0.88 0 1 1 15.62 7.59L16.88 8.86V7.50A1.88 1.88 0 0 0 15.00 5.62H9.00A1.88 1.88 0 0 0 7.12 7.50V11.00A0.88 0.88 0 0 1 5.38 11.00Z M15.90 13.10H19.60A2.30 2.30 0 0 1 21.90 15.40V19.10A2.30 2.30 0 0 1 19.60 21.40H15.90A2.30 2.30 0 0 1 13.60 19.10V15.40A2.30 2.30 0 0 1 15.90 13.10Z M15.90 14.90A0.50 0.50 0 0 0 15.40 15.40V19.10A0.50 0.50 0 0 0 15.90 19.60H19.60A0.50 0.50 0 0 0 20.10 19.10V15.40A0.50 0.50 0 0 0 19.60 14.90Z',
+			'primary'   => 'M4.40 13.10H8.10A2.30 2.30 0 0 1 10.40 15.40V19.10A2.30 2.30 0 0 1 8.10 21.40H4.40A2.30 2.30 0 0 1 2.10 19.10V15.40A2.30 2.30 0 0 1 4.40 13.10Z',
+		),
+	);
+
+	/**
 	 * Booster-owned 24x24 stroke domain/tool glyphs.
 	 *
 	 * @var array<string, string>
@@ -150,8 +170,6 @@ final class AdminIcon {
 	private const array CUSTOM_24_SHAPES = array(
 		'blocks'           => '<rect x="3.5" y="13.5" width="7" height="7" rx="1.2" stroke-width="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2" stroke-width="1.8"/><rect x="3.5" y="3.5" width="7" height="7" rx="1.2" stroke-width="1.8"/><rect x="14.5" y="2.5" width="7" height="7" rx="1.2" stroke-width="1.8"/>',
 		'site-frame'       => '<rect x="3" y="4" width="18" height="16" rx="2" stroke-width="1.8"/><line x1="3" y1="9" x2="21" y2="9" stroke-width="1.8"/><line x1="9.5" y1="9" x2="9.5" y2="20" stroke-width="1.8"/>',
-		'git-host'         => '<circle cx="12" cy="12" r="8.5" stroke-width="1.75"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5" stroke-width="1.5"/><path d="M4 9.2h16M4 14.8h16" stroke-width="1.5"/>',
-		'migrator'         => '<rect x="3" y="14" width="6.5" height="6.5" rx="1.4" stroke-width="1.6" stroke-dasharray="2.4 2"/><rect x="14.5" y="14" width="6.5" height="6.5" rx="1.4" stroke-width="1.8"/><path d="M6.25 11 V7.5 A2.75 2.75 0 0 1 9 4.75 H15 A2.75 2.75 0 0 1 17.75 7.5 V11" stroke-width="1.75" stroke-linecap="round"/><path d="M15 8.2 L17.75 11 L20.5 8.2" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
 		'transporter'      => '<path d="M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Z" stroke-width="1.75" stroke-linejoin="round"/><path d="M4.5 7.2 12 11.4l7.5-4.2M12 11.4V21" stroke-width="1.6" stroke-linejoin="round"/><path d="m8.25 5.1 7.5 4.2" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/>',
 		'blueprint-export' => '<path d="M5.5 13v5.2L12 21.8l6.5-3.6V13" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 12 16.5 18.5 13M12 16.5v5.3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 2.3 10.6 5.2 8.7 6.8 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 13 21.7 10.6 18.8 8.7 17.2 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 2.6v9.6m0 0L9.5 9.7M12 12.2l2.5-2.5" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
 		'blueprint-import' => '<path d="M5.5 13v5.2L12 21.8l6.5-3.6V13" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 12 16.5 18.5 13M12 16.5v5.3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 13 2.3 10.6 5.2 8.7 6.8 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 13 21.7 10.6 18.8 8.7 17.2 10.1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12.6V2.6m0 0L9.4 5.2M12 2.6l2.6 2.6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -164,18 +182,7 @@ final class AdminIcon {
 	 * Returns decorative inline SVG markup for a locked Core glyph key, or an empty string if unknown.
 	 */
 	public static function markup( string $icon, string $class_name = 'ran-booster-icon', int $size = 16 ): string {
-		$size    = max( 1, $size );
-		$classes = self::normalize_class_name( $class_name );
-
-		if ( isset( self::FILLED_16_PATHS[ $icon ] ) ) {
-			return self::filled_svg( $icon, '', $classes, $size );
-		}
-
-		if ( isset( self::CUSTOM_24_SHAPES[ $icon ] ) ) {
-			return '<svg class="' . esc_attr( $classes ) . '" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" aria-hidden="true" focusable="false">' . self::CUSTOM_24_SHAPES[ $icon ] . '</svg>';
-		}
-
-		return '';
+		return self::render_core_glyph( $icon, self::normalize_class_name( $class_name ), max( 1, $size ) );
 	}
 
 	/**
@@ -189,9 +196,9 @@ final class AdminIcon {
 	 * Builds a decorative SVG brand mark from validated ExtensionMetadata path definitions,
 	 * falling back to a Core category glyph when metadata or icon_paths is absent.
 	 *
-	 * Renders in neutral currentColor by default; applies primary_color only when requested
-	 * and verified to hold >= 3:1 WCAG non-text contrast against WordPress's #f0f0f1 canvas
-	 * (which also guarantees >= 3:1 against lighter #ffffff card/tile surfaces).
+	 * Renders in neutral currentColor by default; when $use_brand_color is true, applies
+	 * primary_color and optional secondary_color per the 3-case WCAG 2.2 (>= 3.0:1 against
+	 * #f0f0f1) color model across custom paths and Series 0100 role fallbacks.
 	 */
 	public static function extension_markup(
 		?ExtensionMetadata $extension,
@@ -200,11 +207,29 @@ final class AdminIcon {
 		int $size = 16,
 		bool $use_brand_color = false
 	): string {
+		$size    = max( 1, $size );
+		$classes = self::normalize_class_name( $class_name );
+
 		if ( null === $extension || null === $extension->icon_paths || array() === $extension->icon_paths ) {
 			$fallback_key = self::has_glyph( $fallback ) ? $fallback : self::FALLBACK_ADDON;
+			$primary      = $use_brand_color ? self::resolve_light_brand_color( $extension?->primary_color ) : null;
 
-			return self::markup( $fallback_key, $class_name, $size );
+			if ( isset( self::ROLE_FALLBACK_24_PATHS[ $fallback_key ] ) ) {
+				$secondary = $use_brand_color ? self::resolve_light_brand_color( $extension?->secondary_color ) : null;
+				$brand     = self::brand_attributes( $classes, $primary, $secondary );
+
+				return self::role_fallback_svg( $fallback_key, $brand['classes'], $size, $brand['style'], null !== $secondary );
+			}
+
+			$brand = self::brand_attributes( $classes, $primary );
+
+			return self::render_core_glyph( $fallback_key, $brand['classes'], $size, $brand['style'] );
 		}
+
+		$is_two_tone = self::has_secondary_tone( $extension );
+		$primary     = $use_brand_color ? self::resolve_light_brand_color( $extension->primary_color ) : null;
+		$secondary   = $use_brand_color && $is_two_tone ? self::resolve_light_brand_color( $extension->secondary_color ) : null;
+		$brand       = self::brand_attributes( $classes, $primary, $secondary );
 
 		$paths = '';
 		foreach ( $extension->icon_paths as $entry ) {
@@ -213,19 +238,27 @@ final class AdminIcon {
 				continue;
 			}
 
-			$fill_rule = isset( $entry['fill_rule'] ) ? ' fill-rule="' . esc_attr( $entry['fill_rule'] ) . '"' : '';
-			$paths    .= '<path d="' . esc_attr( $entry['d'] ) . '"' . $fill_rule . '></path>';
+			$tone_class = null !== $secondary && 'secondary' === ( $entry['tone'] ?? null )
+				? ' class="ran-booster-icon__secondary"'
+				: '';
+			$fill_rule  = isset( $entry['fill_rule'] ) ? ' fill-rule="' . esc_attr( $entry['fill_rule'] ) . '"' : '';
+			$paths     .= '<path' . $tone_class . ' d="' . esc_attr( $entry['d'] ) . '"' . $fill_rule . '></path>';
 		}
 
-		$size        = max( 1, $size );
-		$classes     = self::normalize_class_name( $class_name );
-		$brand_style = '';
-		if ( $use_brand_color && null !== $extension->primary_color && self::meets_light_surface_contrast( $extension->primary_color ) ) {
-			$classes    .= ' ran-booster-icon--branded';
-			$brand_style = ' style="--ran-booster-icon-brand-color: ' . esc_attr( $extension->primary_color ) . ';"';
-		}
+		return '<svg class="' . esc_attr( $brand['classes'] ) . '"' . $brand['style'] . ' xmlns="http://www.w3.org/2000/svg" viewBox="' . esc_attr( $extension->icon_view_box ) . '" width="' . $size . '" height="' . $size . '" fill="currentColor" aria-hidden="true" focusable="false">' . $paths . '</svg>';
+	}
 
-		return '<svg class="' . esc_attr( $classes ) . '"' . $brand_style . ' xmlns="http://www.w3.org/2000/svg" viewBox="' . esc_attr( $extension->icon_view_box ) . '" width="' . $size . '" height="' . $size . '" fill="currentColor" aria-hidden="true" focusable="false">' . $paths . '</svg>';
+	/**
+	 * Prints a decorative SVG brand mark from ExtensionMetadata or its Core category fallback.
+	 */
+	public static function print_extension(
+		?ExtensionMetadata $extension,
+		string $fallback = self::FALLBACK_ADDON,
+		string $class_name = 'ran-booster-icon',
+		int $size = 16,
+		bool $use_brand_color = false
+	): void {
+		echo self::extension_markup( $extension, $fallback, $class_name, $size, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- extension_markup() escapes all emitted SVG attributes.
 	}
 
 	/**
@@ -256,29 +289,41 @@ final class AdminIcon {
 	 * Returns the framed 40x40 entity identity mark.
 	 *
 	 * Pass a Core glyph key for fixed entities (repo, blocks, site-frame, transporter) or
-	 * ExtensionMetadata|null for provider-backed entities (falling back to git-host).
+	 * ExtensionMetadata|null for extension-backed entities (defaulting to git-host, or pass
+	 * FALLBACK_ADDON / FALLBACK_MIGRATOR for non-provider extensions).
 	 */
 	public static function identity_mark(
 		string|ExtensionMetadata|null $subject,
 		string $class_name = '',
-		bool $use_brand_color = false
+		bool $use_brand_color = false,
+		string $fallback = self::FALLBACK_PROVIDER
 	): string {
+		$classes = 'ran-booster-identity-mark';
+		$style   = '';
+
 		if ( is_string( $subject ) ) {
 			$primary = self::markup( $subject, 'ran-booster-identity-mark__glyph', 22 );
 			if ( '' === $primary ) {
 				return '';
 			}
 		} else {
-			$primary = self::provider_markup( $subject, 'ran-booster-identity-mark__glyph', 22, $use_brand_color );
+			$fallback_key = self::has_glyph( $fallback ) ? $fallback : self::FALLBACK_ADDON;
+			$tinted       = self::tinted_identity_colors( $subject, $fallback_key, $use_brand_color );
+			if ( null !== $tinted ) {
+				$classes .= ' ran-booster-identity-mark--tinted';
+				$style    = ' style="--ran-booster-identity-mark-bg: ' . esc_attr( $tinted['bg'] ) . '; --ran-booster-identity-mark-color: ' . esc_attr( $tinted['color'] ) . ';"';
+				$primary  = self::extension_markup( $subject, $fallback_key, 'ran-booster-identity-mark__glyph', 22, false );
+			} else {
+				$primary = self::extension_markup( $subject, $fallback_key, 'ran-booster-identity-mark__glyph', 22, $use_brand_color );
+			}
 		}
 
-		$classes = 'ran-booster-identity-mark';
-		$extra   = trim( $class_name );
+		$extra = trim( $class_name );
 		if ( '' !== $extra ) {
 			$classes .= ' ' . $extra;
 		}
 
-		return '<span class="' . esc_attr( $classes ) . '" aria-hidden="true">' . $primary . '</span>';
+		return '<span class="' . esc_attr( $classes ) . '"' . $style . ' aria-hidden="true">' . $primary . '</span>';
 	}
 
 	/**
@@ -287,53 +332,70 @@ final class AdminIcon {
 	public static function print_identity_mark(
 		string|ExtensionMetadata|null $subject,
 		string $class_name = '',
-		bool $use_brand_color = false
+		bool $use_brand_color = false,
+		string $fallback = self::FALLBACK_PROVIDER
 	): void {
-		echo self::identity_mark( $subject, $class_name, $use_brand_color ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/provider_markup().
+		echo self::identity_mark( $subject, $class_name, $use_brand_color, $fallback ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- identity_mark() escapes class names and delegates SVG construction to markup()/extension_markup().
 	}
 
 	/**
-	 * Returns the RAN-owned 128x128 git-merge repo mark + concentric-ring tile for an
-	 * active extension, tinted from ExtensionMetadata::$primary_color after WCAG >= 3:1
-	 * non-text contrast verification (falling back to Booster Navy #10364e).
+	 * Returns the Series 0100 128x128 no-artwork fallback tile on a Parchment (#f2efe5) field
+	 * with a centered 64x64 Core category glyph, a 30px full-bleed hatched footer band, and a
+	 * subtle inset edge, tinted from contrast-verified extension colors (defaulting to #10364e).
 	 *
 	 * Never renders third-party ExtensionMetadata::$icon_paths at 128x128.
 	 */
 	public static function extension_tile_markup(
 		?ExtensionMetadata $extension,
-		string $class_name = 'ran-booster-extension-tile'
+		string $class_name = 'ran-booster-extension-tile',
+		string $fallback = self::FALLBACK_ADDON
 	): string {
 		$primary_color = $extension?->primary_color;
-		$accent        = null !== $primary_color && self::meets_light_surface_contrast( $primary_color )
+		$accent        = null !== $primary_color && self::contrast_ratio( $primary_color, self::TILE_FIELD_HEX ) >= self::MIN_NON_TEXT_CONTRAST
 			? $primary_color
 			: self::EXTENSION_TILE_FALLBACK_HEX;
 		$trimmed       = trim( $class_name );
 		$classes       = '' === $trimmed
 			? 'ran-booster-extension-tile'
 			: ( str_contains( ' ' . $trimmed . ' ', ' ran-booster-extension-tile ' ) ? $trimmed : $trimmed . ' ran-booster-extension-tile' );
-		$repo_path     = self::FILLED_16_PATHS['repo'][0];
 
-		return '<svg class="' . esc_attr( $classes ) . '" style="--ran-ext-accent: ' . esc_attr( $accent ) . ';" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" aria-hidden="true" focusable="false">'
-			. '<g class="ran-booster-extension-tile__rings" fill="none" stroke-opacity="0.12">'
-			. '<circle cx="64" cy="64" r="54" stroke-width="1.6"/>'
-			. '<circle cx="66.6" cy="61.4" r="42.6" stroke-width="1.3"/>'
-			. '<circle cx="69.2" cy="58.8" r="31.3" stroke-width="1.1"/>'
-			. '<circle cx="71.8" cy="56.2" r="20.5" stroke-width="0.9"/>'
+		if ( isset( self::ROLE_FALLBACK_24_PATHS[ $fallback ] ) ) {
+			$secondary_color = $extension?->secondary_color;
+			$secondary_fill  = null !== $secondary_color && self::contrast_ratio( $secondary_color, self::TILE_FIELD_HEX ) >= self::MIN_NON_TEXT_CONTRAST
+				? $secondary_color
+				: $accent;
+			$pair            = self::ROLE_FALLBACK_24_PATHS[ $fallback ];
+			$glyph           = '<g class="ran-booster-extension-tile__mark ran-booster-extension-tile__mark--filled" transform="translate(32 16) scale(2.6667)">'
+				. '<path fill="' . esc_attr( $secondary_fill ) . '" d="' . esc_attr( $pair['secondary'] ) . '"/>'
+				. '<path fill="' . esc_attr( $accent ) . '" d="' . esc_attr( $pair['primary'] ) . '"/>'
+				. '</g>';
+		} else {
+			$stroke_shape = self::CUSTOM_24_SHAPES[ $fallback ] ?? self::CUSTOM_24_SHAPES[ self::FALLBACK_ADDON ];
+			$glyph        = '<g class="ran-booster-extension-tile__mark ran-booster-extension-tile__mark--stroke" transform="translate(32 16) scale(2.6667)" fill="none" stroke="' . esc_attr( $accent ) . '">'
+				. $stroke_shape
+				. '</g>';
+		}
+
+		return '<svg class="' . esc_attr( $classes ) . '" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" aria-hidden="true" focusable="false">'
+			. '<rect class="ran-booster-extension-tile__field" width="128" height="128" fill="' . self::TILE_FIELD_HEX . '"/>'
+			. $glyph
+			. '<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="' . esc_attr( $accent ) . '"/>'
+			. '<g class="ran-booster-extension-tile__hatch" transform="translate(29 108)" fill="none" stroke="' . self::TILE_FIELD_HEX . '" stroke-width="1.4" stroke-opacity="0.72">'
+			. '<path d="' . self::TILE_HATCH_PATH . '"/>'
 			. '</g>'
-			. '<g class="ran-booster-extension-tile__mark" transform="translate(32.5 34) scale(3.75)">'
-			. '<path d="' . esc_attr( $repo_path ) . '"/>'
-			. '</g>'
+			. '<rect class="ran-booster-extension-tile__edge" x="0.5" y="0.5" width="127" height="127" fill="none" stroke="' . self::EXTENSION_TILE_FALLBACK_HEX . '" stroke-opacity="0.16"/>'
 			. '</svg>';
 	}
 
 	/**
-	 * Prints the RAN-owned 128x128 extension tile markup.
+	 * Prints the Series 0100 128x128 no-artwork extension fallback tile markup.
 	 */
 	public static function print_extension_tile(
 		?ExtensionMetadata $extension,
-		string $class_name = 'ran-booster-extension-tile'
+		string $class_name = 'ran-booster-extension-tile',
+		string $fallback = self::FALLBACK_ADDON
 	): void {
-		echo self::extension_tile_markup( $extension, $class_name ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- extension_tile_markup() escapes dynamic classes, accent, and path data; the remaining SVG structure is constant.
+		echo self::extension_tile_markup( $extension, $class_name, $fallback ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- extension_tile_markup() escapes dynamic classes, colors, and path data; the remaining SVG structure is constant.
 	}
 
 	/**
@@ -395,19 +457,35 @@ final class AdminIcon {
 	}
 
 	/**
+	 * Returns the WCAG 2.2 relative-luminance contrast ratio between two strict 6-digit hex colors,
+	 * or 0.0 when either input is not a valid #rrggbb color.
+	 */
+	public static function contrast_ratio( string $color_a, string $color_b ): float {
+		$lum_a = self::relative_luminance( $color_a );
+		$lum_b = self::relative_luminance( $color_b );
+		if ( null === $lum_a || null === $lum_b ) {
+			return 0.0;
+		}
+
+		return ( max( $lum_a, $lum_b ) + 0.05 ) / ( min( $lum_a, $lum_b ) + 0.05 );
+	}
+
+	/**
 	 * Checks whether a strict 6-digit hex color achieves >= 3:1 WCAG non-text contrast against
 	 * WordPress's #f0f0f1 admin canvas (and therefore also against lighter #ffffff surfaces).
 	 */
 	public static function meets_light_surface_contrast( string $hex_color ): bool {
+		return self::contrast_ratio( $hex_color, self::CANVAS_HEX ) >= self::MIN_NON_TEXT_CONTRAST;
+	}
+
+	private static function relative_luminance( string $hex_color ): ?float {
 		if ( 1 !== preg_match( '/\A#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})\z/D', $hex_color, $matches ) ) {
-			return false;
+			return null;
 		}
 
-		$luminance = ( 0.2126 * self::linearize_channel( (int) hexdec( $matches[1] ) ) )
+		return ( 0.2126 * self::linearize_channel( (int) hexdec( $matches[1] ) ) )
 			+ ( 0.7152 * self::linearize_channel( (int) hexdec( $matches[2] ) ) )
 			+ ( 0.0722 * self::linearize_channel( (int) hexdec( $matches[3] ) ) );
-
-		return ( ( self::CANVAS_RELATIVE_LUMINANCE + 0.05 ) / ( $luminance + 0.05 ) ) >= self::MIN_NON_TEXT_CONTRAST;
 	}
 
 	private static function linearize_channel( int $channel ): float {
@@ -418,8 +496,108 @@ final class AdminIcon {
 			: ( ( $normalized + 0.055 ) / 1.055 ) ** 2.4;
 	}
 
+	private static function resolve_light_brand_color( ?string $color ): ?string {
+		return null !== $color && self::meets_light_surface_contrast( $color ) ? $color : null;
+	}
+
+	private static function has_secondary_tone( ExtensionMetadata $extension ): bool {
+		if ( null === $extension->icon_paths ) {
+			return false;
+		}
+
+		foreach ( $extension->icon_paths as $entry ) {
+			if ( is_array( $entry ) && 'secondary' === ( $entry['tone'] ?? null ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * @return array{bg: string, color: string}|null
+	 */
+	private static function tinted_identity_colors( ?ExtensionMetadata $extension, string $fallback_icon, bool $use_brand_color ): ?array {
+		if ( ! $use_brand_color || null === $extension || null === $extension->primary_color || null === $extension->secondary_color ) {
+			return null;
+		}
+
+		if ( self::contrast_ratio( $extension->primary_color, $extension->secondary_color ) < self::MIN_NON_TEXT_CONTRAST ) {
+			return null;
+		}
+
+		if ( null !== $extension->icon_paths && array() !== $extension->icon_paths ) {
+			$allow_tint = ! self::has_secondary_tone( $extension );
+		} elseif ( isset( self::ROLE_FALLBACK_24_PATHS[ $fallback_icon ] ) ) {
+			$allow_tint = ! self::meets_light_surface_contrast( $extension->secondary_color );
+		} else {
+			$allow_tint = true;
+		}
+
+		if ( ! $allow_tint ) {
+			return null;
+		}
+
+		return array(
+			'bg'    => $extension->secondary_color,
+			'color' => $extension->primary_color,
+		);
+	}
+
+	/**
+	 * @return array{classes: string, style: string}
+	 */
+	private static function brand_attributes( string $classes, ?string $primary_color, ?string $secondary_color = null ): array {
+		$declarations = array();
+		if ( null !== $primary_color ) {
+			$declarations[] = '--ran-booster-icon-brand-color: ' . esc_attr( $primary_color ) . ';';
+		}
+		if ( null !== $secondary_color ) {
+			$declarations[] = '--ran-booster-icon-secondary-color: ' . esc_attr( $secondary_color ) . ';';
+		}
+		if ( array() === $declarations ) {
+			return array(
+				'classes' => $classes,
+				'style'   => '',
+			);
+		}
+
+		return array(
+			'classes' => $classes . ' ran-booster-icon--branded',
+			'style'   => ' style="' . implode( ' ', $declarations ) . '"',
+		);
+	}
+
 	private static function has_glyph( string $icon ): bool {
-		return isset( self::FILLED_16_PATHS[ $icon ] ) || isset( self::CUSTOM_24_SHAPES[ $icon ] );
+		return isset( self::FILLED_16_PATHS[ $icon ] )
+			|| isset( self::ROLE_FALLBACK_24_PATHS[ $icon ] )
+			|| isset( self::CUSTOM_24_SHAPES[ $icon ] );
+	}
+
+	private static function render_core_glyph( string $icon, string $classes, int $size, string $style = '' ): string {
+		if ( isset( self::FILLED_16_PATHS[ $icon ] ) ) {
+			return self::filled_svg( $icon, '', $classes, $size, $style );
+		}
+
+		if ( isset( self::ROLE_FALLBACK_24_PATHS[ $icon ] ) ) {
+			return self::role_fallback_svg( $icon, $classes, $size, $style, false );
+		}
+
+		if ( isset( self::CUSTOM_24_SHAPES[ $icon ] ) ) {
+			return '<svg class="' . esc_attr( $classes ) . '"' . $style . ' xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" aria-hidden="true" focusable="false">' . self::CUSTOM_24_SHAPES[ $icon ] . '</svg>';
+		}
+
+		return '';
+	}
+
+	private static function role_fallback_svg( string $icon, string $classes, int $size, string $style, bool $two_tone ): string {
+		$pair            = self::ROLE_FALLBACK_24_PATHS[ $icon ];
+		$secondary_class = $two_tone ? ' class="ran-booster-icon__secondary"' : '';
+
+		return '<svg class="' . esc_attr( $classes ) . '"' . $style . ' xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="currentColor" aria-hidden="true" focusable="false">'
+			. '<path' . $secondary_class . ' d="' . esc_attr( $pair['secondary'] ) . '"></path>'
+			. '<path d="' . esc_attr( $pair['primary'] ) . '"></path>'
+			. '</svg>';
 	}
 
 	private static function normalize_class_name( string $class_name ): string {
@@ -438,7 +616,7 @@ final class AdminIcon {
 			: 'ran-booster-icon ' . implode( ' ', $tokens );
 	}
 
-	private static function filled_svg( string $icon, string $attributes, string $class_name, int $size ): string {
+	private static function filled_svg( string $icon, string $attributes, string $class_name, int $size, string $style = '' ): string {
 		if ( ! isset( self::FILLED_16_PATHS[ $icon ] ) ) {
 			return '';
 		}
@@ -448,6 +626,6 @@ final class AdminIcon {
 			$paths .= '<path d="' . esc_attr( $path_data ) . '"></path>';
 		}
 
-		return '<svg' . $attributes . ' class="' . esc_attr( $class_name ) . '" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="' . $size . '" height="' . $size . '" fill="currentColor" aria-hidden="true" focusable="false">' . $paths . '</svg>';
+		return '<svg' . $attributes . ' class="' . esc_attr( $class_name ) . '"' . $style . ' xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="' . $size . '" height="' . $size . '" fill="currentColor" aria-hidden="true" focusable="false">' . $paths . '</svg>';
 	}
 }

@@ -32,10 +32,10 @@
 }
 
 /*
- * The bundled logos are 128px SVGs with an 8px corner (rx="8"), shown at 128px,
- * so the logo keeps the Card radius. WordPress's own `a:focus .plugin-icon`
- * ring takes its radius from this element, so the ring hugs the logo's corners.
- * Ring colour and width stay with the core focus rule.
+ * Curated 128px extension catalogue SVGs clip cleanly to the Card radius.
+ * WordPress's own `a:focus .plugin-icon` ring takes its radius from this
+ * element, so the ring hugs the tile's corners. Ring colour and width stay
+ * with the core focus rule.
  */
 
 .ran-booster-admin .ran-booster-extensions__grid .plugin-icon {
@@ -43,8 +43,9 @@
 }
 
 /*
- * Active extension runtime tile: RAN-owned git-merge repo mark + concentric-ring
- * artwork tinted via --ran-ext-accent after AdminIcon's >= 3:1 contrast guard.
+ * No-artwork extension fallback tile: Series 0100 Parchment field, centered
+ * Core category glyph, full-bleed hatched footer band, and inset edge rendered
+ * by AdminIcon::extension_tile_markup().
  */
 
 .ran-booster-extension-tile {
@@ -52,29 +53,7 @@
 	overflow: hidden;
 	box-sizing: border-box;
 	aspect-ratio: 1;
-	border: 1.5px solid var(--ran-booster-color-neutral-200);
 	border-radius: var(--ran-booster-radius-card);
-	background: linear-gradient(
-		180deg,
-		color-mix(
-			in srgb,
-			var(--ran-ext-accent, var(--ran-booster-brand-surface)) 3%,
-			var(--ran-booster-color-neutral-0)
-		),
-		color-mix(
-			in srgb,
-			var(--ran-ext-accent, var(--ran-booster-brand-surface)) 9%,
-			var(--ran-booster-color-neutral-0)
-		)
-	);
-}
-
-.ran-booster-extension-tile__rings {
-	stroke: var(--ran-ext-accent, var(--ran-booster-brand-surface));
-}
-
-.ran-booster-extension-tile__mark {
-	fill: var(--ran-ext-accent, var(--ran-booster-brand-surface));
 }
 
 .ran-booster-admin .ran-booster-extensions__grid > .plugin-card {
@@ -464,17 +443,31 @@
 
 @media (forced-colors: active) {
 	.ran-booster-extension-tile {
-		border-width: 1px;
-		border-color: CanvasText;
+		border: 1px solid CanvasText;
+		border-radius: var(--ran-booster-radius-card);
 		background: Canvas;
 	}
 
-	.ran-booster-extension-tile__rings {
+	.ran-booster-extension-tile__field {
+		fill: Canvas;
+	}
+
+	.ran-booster-extension-tile__mark--stroke {
 		stroke: CanvasText;
 	}
 
-	.ran-booster-extension-tile__mark {
+	.ran-booster-extension-tile__mark--filled path,
+	.ran-booster-extension-tile__band {
 		fill: CanvasText;
+	}
+
+	.ran-booster-extension-tile__hatch {
+		stroke: Canvas;
+		stroke-opacity: 1;
+	}
+
+	.ran-booster-extension-tile__edge {
+		stroke: none;
 	}
 
 	/* Match > svg.is-success / > svg.is-error specificity so forced-colors overrides status tints. */

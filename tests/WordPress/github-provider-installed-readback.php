@@ -38,12 +38,13 @@ if ( ! $ran_booster_registry->is_sealed()
 	|| 'owner/repository' !== $ran_booster_admin->repository_locator_hint
 	|| 'https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository' !== $ran_booster_admin->setup?->releases_documentation_url
 	|| ! $ran_booster_metadata->extension instanceof RAN\Extension\ExtensionMetadata
-	|| 'GitHub' !== $ran_booster_metadata->extension->short_label
+	|| property_exists( $ran_booster_metadata->extension, 'short_label' )
 	|| 'https://github.com/RocketsAreNostalgic/ran-booster-github' !== $ran_booster_metadata->extension->homepage_url
 	|| 'https://github.com/RocketsAreNostalgic/ran-booster-github/issues' !== $ran_booster_metadata->extension->support_url
-	|| '0 0 16 16' !== $ran_booster_metadata->extension->icon_view_box
-	|| '#24292f' !== $ran_booster_metadata->extension->primary_color
-	|| '#57606a' !== $ran_booster_metadata->extension->secondary_color
+	|| null !== $ran_booster_metadata->extension->icon_paths
+	|| '0 0 24 24' !== $ran_booster_metadata->extension->icon_view_box
+	|| '#1f2328' !== $ran_booster_metadata->extension->primary_color
+	|| '#526576' !== $ran_booster_metadata->extension->secondary_color
 	|| array( 'fine-grained', 'classic' ) !== array_map( static fn ( $kind ): string => $kind->code, $ran_booster_admin->credential_kinds )
 	|| array( 'owner', 'repository' ) !== array_map( static fn ( $scope ): string => $scope->code, $ran_booster_admin->webhook_scopes )
 ) {

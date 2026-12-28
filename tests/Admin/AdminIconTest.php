@@ -13,14 +13,17 @@ final class AdminIconTest extends TestCase {
 	private const array EXPECTED_CUSTOM_24 = array(
 		'blocks',
 		'site-frame',
-		'git-host',
-		'migrator',
 		'transporter',
 		'blueprint-export',
 		'blueprint-import',
 		'extensions',
 		'layers',
 		'compass',
+	);
+
+	private const array EXPECTED_ROLE_FALLBACK_24 = array(
+		'git-host',
+		'migrator',
 	);
 
 	private const array EXPECTED_FILLED_16 = array(
@@ -61,6 +64,15 @@ final class AdminIconTest extends TestCase {
 			$svg = AdminIcon::markup( $key, 'ran-booster-icon', 24 );
 			self::assertStringStartsWith( '<svg class="ran-booster-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" aria-hidden="true" focusable="false">', $svg, $key );
 			self::assertStringEndsWith( '</svg>', $svg, $key );
+			self::assertStringNotContainsString( 'role=', $svg, $key );
+			self::assertStringNotContainsString( '<title', $svg, $key );
+		}
+
+		foreach ( self::EXPECTED_ROLE_FALLBACK_24 as $key ) {
+			$svg = AdminIcon::markup( $key, 'ran-booster-icon', 24 );
+			self::assertStringStartsWith( '<svg class="ran-booster-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false">', $svg, $key );
+			self::assertStringEndsWith( '</svg>', $svg, $key );
+			self::assertSame( 2, substr_count( $svg, '<path d="' ), $key );
 			self::assertStringNotContainsString( 'role=', $svg, $key );
 			self::assertStringNotContainsString( '<title', $svg, $key );
 		}
@@ -124,6 +136,10 @@ final class AdminIconTest extends TestCase {
 		AdminIcon::print_provider( $extension, 'provider-glyph', 20 );
 		self::assertSame( $neutral, ob_get_clean() );
 
+		ob_start();
+		AdminIcon::print_extension( $extension, AdminIcon::FALLBACK_ADDON, 'addon-glyph', 14, true );
+		self::assertSame( AdminIcon::extension_markup( $extension, AdminIcon::FALLBACK_ADDON, 'addon-glyph', 14, true ), ob_get_clean() );
+
 		self::assertSame(
 			AdminIcon::markup( 'migrator', 'migrator-glyph', 18 ),
 			AdminIcon::extension_markup( $empty_extension, AdminIcon::FALLBACK_MIGRATOR, 'migrator-glyph', 18 )
@@ -131,13 +147,26 @@ final class AdminIconTest extends TestCase {
 	}
 
 	public function test_brand_color_requires_explicit_opt_in_and_wcag_non_text_contrast(): void {
+		self::assertEqualsWithDelta( 21.0, AdminIcon::contrast_ratio( '#000000', '#ffffff' ), 0.01 );
+		self::assertEqualsWithDelta( 21.0, AdminIcon::contrast_ratio( '#ffffff', '#000000' ), 0.01 );
+		self::assertEqualsWithDelta( 1.0, AdminIcon::contrast_ratio( '#10364e', '#10364e' ), 0.001 );
+		self::assertGreaterThan( 3.0, AdminIcon::contrast_ratio( '#1f2328', '#f0f0f1' ) );
+		self::assertGreaterThan( 3.0, AdminIcon::contrast_ratio( '#526576', '#f0f0f1' ) );
+		self::assertSame( 0.0, AdminIcon::contrast_ratio( 'invalid', '#ffffff' ) );
+		self::assertSame( 0.0, AdminIcon::contrast_ratio( '#ffffff', '#fff' ) );
+
 		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#24292f' ) );
+		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#1f2328' ) );
+		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#526576' ) );
+		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#1868db' ) );
+		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#428bca' ) );
 		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#0052cc' ) );
 		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#2684ff' ) );
 		self::assertTrue( AdminIcon::meets_light_surface_contrast( '#8a8a8a' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#8b8b8b' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#949494' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#facc15' ) );
+		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#f2efe5' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( '#ffffff' ) );
 		self::assertFalse( AdminIcon::meets_light_surface_contrast( 'not-a-hex' ) );
 
@@ -157,6 +186,147 @@ final class AdminIconTest extends TestCase {
 		self::assertStringNotContainsString( 'ran-booster-icon--branded', $suppressed );
 		self::assertStringNotContainsString( '--ran-booster-icon-brand-color', $suppressed );
 		self::assertStringNotContainsString( 'style=', $suppressed );
+	}
+
+	public function test_three_case_color_model_across_inline_and_framed_identity_marks(): void {
+		// Case 1: Two-tone custom icon_paths (primary + secondary tone).
+		$two_tone_paths = array(
+			array(
+				'd'    => 'M0 0h12v12H0z',
+				'tone' => 'secondary',
+			),
+			array(
+				'd'         => 'M12 12h12v12H12z',
+				'fill_rule' => 'evenodd',
+				'tone'      => 'primary',
+			),
+		);
+		$case1_full     = new ExtensionMetadata( icon_paths: $two_tone_paths, primary_color: '#1868db', secondary_color: '#10364e' );
+		$case1_svg      = AdminIcon::extension_markup( $case1_full, AdminIcon::FALLBACK_ADDON, '', 16, true );
+		self::assertStringContainsString( 'class="ran-booster-icon ran-booster-icon--branded"', $case1_svg );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1868db; --ran-booster-icon-secondary-color: #10364e;"', $case1_svg );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M0 0h12v12H0z"></path><path d="M12 12h12v12H12z" fill-rule="evenodd"></path>', $case1_svg );
+		// Framed 40x40 stays neutral #ffffff stock for two-tone custom artwork.
+		$case1_framed = AdminIcon::identity_mark( $case1_full, '', true, AdminIcon::FALLBACK_ADDON );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $case1_framed );
+		self::assertStringNotContainsString( 'ran-booster-identity-mark--tinted', $case1_framed );
+
+		// Case 1 unbranded renders all paths in currentColor without secondary styling.
+		$case1_unbranded = AdminIcon::extension_markup( $case1_full, AdminIcon::FALLBACK_ADDON, '', 16, false );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $case1_unbranded );
+		self::assertStringNotContainsString( 'ran-booster-icon__secondary', $case1_unbranded );
+
+		// Case 1 with failing primary (#facc15) and passing secondary (#526576): primary uses currentColor, secondary uses #526576.
+		$case1_secondary_only = AdminIcon::extension_markup(
+			new ExtensionMetadata( icon_paths: $two_tone_paths, primary_color: '#facc15', secondary_color: '#526576' ),
+			AdminIcon::FALLBACK_ADDON,
+			'',
+			16,
+			true
+		);
+		self::assertStringContainsString( 'style="--ran-booster-icon-secondary-color: #526576;"', $case1_secondary_only );
+		self::assertStringNotContainsString( '--ran-booster-icon-brand-color', $case1_secondary_only );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M0 0h12v12H0z"></path>', $case1_secondary_only );
+
+		// Case 1 with passing primary (#1f2328) and failing secondary (#facc15): secondary inherits resolved primary color.
+		$case1_primary_only = AdminIcon::extension_markup(
+			new ExtensionMetadata( icon_paths: $two_tone_paths, primary_color: '#1f2328', secondary_color: '#facc15' ),
+			AdminIcon::FALLBACK_ADDON,
+			'',
+			16,
+			true
+		);
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1f2328;"', $case1_primary_only );
+		self::assertStringNotContainsString( '--ran-booster-icon-secondary-color', $case1_primary_only );
+		self::assertStringNotContainsString( 'ran-booster-icon__secondary', $case1_primary_only );
+
+		// Case 2: Monochrome custom icon_paths with light ink (#ffffff) on dark secondary stock (#1868db).
+		$case2_inverted = new ExtensionMetadata( icon_paths: array( 'M2 2h20v20H2z' ), primary_color: '#ffffff', secondary_color: '#1868db' );
+		$case2_inline   = AdminIcon::extension_markup( $case2_inverted, AdminIcon::FALLBACK_ADDON, '', 16, true );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $case2_inline );
+		$case2_framed = AdminIcon::identity_mark( $case2_inverted, '', true, AdminIcon::FALLBACK_ADDON );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark ran-booster-identity-mark--tinted" style="--ran-booster-identity-mark-bg: #1868db; --ran-booster-identity-mark-color: #ffffff;" aria-hidden="true">', $case2_framed );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $case2_framed );
+
+		// Case 2 with low primary/secondary pair contrast stays on neutral #ffffff stock with contrast-guarded primary.
+		$case2_low_pair = new ExtensionMetadata( icon_paths: array( 'M2 2h20v20H2z' ), primary_color: '#1868db', secondary_color: '#10364e' );
+		$case2_neutral  = AdminIcon::identity_mark( $case2_low_pair, '', true, AdminIcon::FALLBACK_ADDON );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $case2_neutral );
+		self::assertStringContainsString( '--ran-booster-icon-brand-color: #1868db;', $case2_neutral );
+
+		// Case 3a: Role fallback (git-host / migrator) with secondary >= 3:1 vs #f0f0f1 renders two-tone on neutral stock.
+		$github_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#1f2328', secondary_color: '#526576' );
+		$github_inline = AdminIcon::provider_markup( $github_meta, '', 16, true );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #1f2328; --ran-booster-icon-secondary-color: #526576;"', $github_inline );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M5.63 8.55', $github_inline );
+		self::assertStringContainsString( '></path><path d="M4.85 13.00', $github_inline );
+		$github_framed = AdminIcon::identity_mark( $github_meta, '', true );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $github_framed );
+		self::assertStringNotContainsString( 'ran-booster-identity-mark--tinted', $github_framed );
+
+		$migrator_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#428bca', secondary_color: '#10364e' );
+		$migrator_inline = AdminIcon::extension_markup( $migrator_meta, AdminIcon::FALLBACK_MIGRATOR, '', 16, true );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #428bca; --ran-booster-icon-secondary-color: #10364e;"', $migrator_inline );
+		self::assertStringContainsString( '<path class="ran-booster-icon__secondary" d="M5.38 11.00', $migrator_inline );
+		self::assertStringContainsString( '></path><path d="M4.40 13.10', $migrator_inline );
+
+		// Case 3b: Role fallback with light secondary (< 3:1 vs #f0f0f1) that pairs >= 3:1 with primary -> single-tone inline, tinted 40x40 stock.
+		$light_stock_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#10364e', secondary_color: '#f2efe5' );
+		$light_stock_inline = AdminIcon::provider_markup( $light_stock_meta, '', 16, true );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #10364e;"', $light_stock_inline );
+		self::assertStringNotContainsString( 'ran-booster-icon__secondary', $light_stock_inline );
+		$light_stock_framed = AdminIcon::identity_mark( $light_stock_meta, '', true );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark ran-booster-identity-mark--tinted" style="--ran-booster-identity-mark-bg: #f2efe5; --ran-booster-identity-mark-color: #10364e;" aria-hidden="true">', $light_stock_framed );
+		self::assertStringNotContainsString( 'ran-booster-icon--branded', $light_stock_framed );
+
+		// Case 3c: Role fallback with neither contrast passing renders unbranded currentColor on neutral stock.
+		$failing_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#facc15', secondary_color: '#f2efe5' );
+		$failing_framed = AdminIcon::identity_mark( $failing_meta, '', true );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark" aria-hidden="true">', $failing_framed );
+		self::assertStringNotContainsString( 'style=', $failing_framed );
+
+		// Case 3d: Non-split fallback (extensions) honors primary inline and tinted 40x40 stock when primary/secondary pair passes.
+		$addon_meta   = new ExtensionMetadata( icon_paths: null, primary_color: '#10364e', secondary_color: '#f2efe5' );
+		$addon_inline = AdminIcon::extension_markup( $addon_meta, AdminIcon::FALLBACK_ADDON, '', 16, true );
+		self::assertStringContainsString( 'style="--ran-booster-icon-brand-color: #10364e;"', $addon_inline );
+		self::assertStringContainsString( 'fill="none" stroke="currentColor"', $addon_inline );
+		$addon_framed = AdminIcon::identity_mark( $addon_meta, '', true, AdminIcon::FALLBACK_ADDON );
+		self::assertStringStartsWith( '<span class="ran-booster-identity-mark ran-booster-identity-mark--tinted" style="--ran-booster-identity-mark-bg: #f2efe5; --ran-booster-identity-mark-color: #10364e;" aria-hidden="true">', $addon_framed );
+		self::assertStringContainsString( AdminIcon::markup( 'extensions', 'ran-booster-identity-mark__glyph', 22 ), $addon_framed );
+	}
+
+	public function test_extension_tile_markup_renders_series_0100_layout_and_never_embeds_custom_paths(): void {
+		$default_tile = AdminIcon::extension_tile_markup( null );
+		self::assertStringContainsString( '<rect class="ran-booster-extension-tile__field" width="128" height="128" fill="#f2efe5"/>', $default_tile );
+		self::assertStringContainsString( '<g class="ran-booster-extension-tile__mark ran-booster-extension-tile__mark--stroke" transform="translate(32 16) scale(2.6667)" fill="none" stroke="#10364e">', $default_tile );
+		self::assertStringContainsString( '<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#10364e"/>', $default_tile );
+		self::assertStringContainsString( '<g class="ran-booster-extension-tile__hatch" transform="translate(29 108)" fill="none" stroke="#f2efe5" stroke-width="1.4" stroke-opacity="0.72"><path d="M0 10L10 0M7.5 10L17.5 0M15 10L25 0M22.5 10L32.5 0M30 10L40 0M37.5 10L47.5 0M45 10L55 0M52.5 10L62.5 0M60 10L70 0"/></g>', $default_tile );
+		self::assertStringContainsString( '<rect class="ran-booster-extension-tile__edge" x="0.5" y="0.5" width="127" height="127" fill="none" stroke="#10364e" stroke-opacity="0.16"/>', $default_tile );
+
+		// #2164 invariant: custom ExtensionMetadata::$icon_paths must never be rendered at 128x128.
+		$branded_provider = new ExtensionMetadata(
+			icon_paths: array( 'M1 2h14v12H1z' ),
+			primary_color: '#1868db',
+			secondary_color: '#10364e'
+		);
+		$provider_tile    = AdminIcon::extension_tile_markup( $branded_provider, 'plugin-icon', AdminIcon::FALLBACK_PROVIDER );
+		self::assertStringContainsString( 'class="plugin-icon ran-booster-extension-tile"', $provider_tile );
+		self::assertStringContainsString( '<path fill="#10364e" d="M5.63 8.55', $provider_tile );
+		self::assertStringContainsString( '<path fill="#1868db" d="M4.85 13.00', $provider_tile );
+		self::assertStringContainsString( '<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#1868db"/>', $provider_tile );
+		self::assertStringNotContainsString( 'M1 2h14v12H1z', $provider_tile );
+
+		// Low-contrast primary_color falls back to Booster Navy (#10364e).
+		$low_contrast_tile = AdminIcon::extension_tile_markup(
+			new ExtensionMetadata( primary_color: '#facc15', secondary_color: '#f2efe5' )
+		);
+		self::assertStringContainsString( 'stroke="#10364e"', $low_contrast_tile );
+		self::assertStringContainsString( 'fill="#10364e"', $low_contrast_tile );
+		self::assertStringNotContainsString( '#facc15', $low_contrast_tile );
+
+		ob_start();
+		AdminIcon::print_extension_tile( $branded_provider, 'plugin-icon', AdminIcon::FALLBACK_PROVIDER );
+		self::assertSame( $provider_tile, ob_get_clean() );
 	}
 
 	public function test_identity_mark_renders_single_icon_entity_and_provider_marks(): void {
@@ -183,6 +353,9 @@ final class AdminIconTest extends TestCase {
 
 		$fallback_provider_mark = AdminIcon::identity_mark( null );
 		self::assertStringContainsString( AdminIcon::markup( 'git-host', 'ran-booster-identity-mark__glyph', 22 ), $fallback_provider_mark );
+
+		$fallback_addon_mark = AdminIcon::identity_mark( null, '', true, AdminIcon::FALLBACK_ADDON );
+		self::assertStringContainsString( AdminIcon::markup( 'extensions', 'ran-booster-identity-mark__glyph', 22 ), $fallback_addon_mark );
 
 		ob_start();
 		AdminIcon::print_identity_mark( $provider, 'header-mark', true );

@@ -1874,6 +1874,9 @@ class Dashboard {
 			}
 			$defaults['provider_extensions'] = $extensions;
 		}
+		if ( ! isset( $data['add_on_extensions'] ) ) {
+			$defaults['add_on_extensions'] = $this->admin_add_ons?->extensions() ?? array();
+		}
 		if ( ! isset( $data['tabs'] ) ) {
 			$defaults['tabs'] = $this->tab_navigation( '' );
 		}

@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use LogicException;
+use RAN\Admin\Component\AdminIcon;
+use RAN\Extension\ExtensionMetadata;
 
 /**
  * The small, capability-checked context handed to a rendered add-on tab.
@@ -20,7 +22,8 @@ final readonly class AdminAddOnContext {
 		private string $tab_key,
 		private string $booster_url,
 		private string $scope,
-		private int $add_on_api_version
+		private int $add_on_api_version,
+		private ?ExtensionMetadata $extension = null
 	) {
 	}
 
@@ -33,7 +36,8 @@ final readonly class AdminAddOnContext {
 		string $tab_key,
 		string $booster_url,
 		string $scope,
-		int $add_on_api_version
+		int $add_on_api_version,
+		?ExtensionMetadata $extension = null
 	): self {
 		if ( ! in_array( $scope, array( 'site', 'network' ), true ) ) {
 			throw new LogicException( 'Add-on tabs require a known administration scope.' );
@@ -60,7 +64,8 @@ final readonly class AdminAddOnContext {
 			$tab_key,
 			$booster_url,
 			$scope,
-			$add_on_api_version
+			$add_on_api_version,
+			$extension
 		);
 	}
 
@@ -83,6 +88,16 @@ final readonly class AdminAddOnContext {
 	/** Return whether the current user holds Core's required administrator capability for this scope. */
 	public function can_manage(): bool {
 		return current_user_can( self::required_capability( $this->scope ) );
+	}
+
+	/**
+	 * Return the framed 40x40 identity mark HTML for this add-on's own tab header.
+	 *
+	 * Renders contrast-guarded branding from AdminAddOnTab::extension(), falling back to
+	 * Core's add-on category glyph when omitted.
+	 */
+	public function identity_mark_html(): string {
+		return AdminIcon::identity_mark( $this->extension, '', true, AdminIcon::FALLBACK_ADDON );
 	}
 
 	/**

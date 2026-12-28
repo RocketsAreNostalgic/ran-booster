@@ -4,6 +4,8 @@
  * View locals supplied by Dashboard::render().
  *
  * @var list<array{key: string, label: string, url: string, active: bool, provider: bool}> $tabs
+ * @var array<string, \RAN\Extension\ExtensionMetadata> $provider_extensions
+ * @var array<string, \RAN\Extension\ExtensionMetadata> $add_on_extensions
  */
 defined( 'WPINC' ) || die;
 $provider_documentation = isset( $provider_documentation ) && is_array( $provider_documentation ) ? $provider_documentation : array();
@@ -186,6 +188,7 @@ $chapters                          = array(
 	),
 );
 $documentation_provider_extensions = isset( $provider_extensions ) && is_array( $provider_extensions ) ? $provider_extensions : array();
+$documentation_add_on_extensions   = isset( $add_on_extensions ) && is_array( $add_on_extensions ) ? $add_on_extensions : array();
 $documentation_provider_extension  = static function ( array $guide ) use ( $documentation_provider_extensions ): ?\RAN\Extension\ExtensionMetadata {
 	$metadata = $guide['metadata'] ?? null;
 	if ( $metadata instanceof \RAN\RepositoryProvider\ProviderMetadata && null !== $metadata->extension ) {
@@ -238,6 +241,14 @@ if ( is_array( $definitions ) ) {
 			'items'    => array(),
 			'sections' => array(),
 		);
+		$chapter_add_on_slug        = is_string( $definition['add_on_slug'] ?? null ) ? trim( $definition['add_on_slug'] ) : '';
+		$chapter_extension          = null;
+		if ( '' !== $chapter_add_on_slug && ( $documentation_add_on_extensions[ $chapter_add_on_slug ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata ) {
+			$chapter_extension = $documentation_add_on_extensions[ $chapter_add_on_slug ];
+		} elseif ( ( $documentation_add_on_extensions[ $definition_id ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata ) {
+			$chapter_extension = $documentation_add_on_extensions[ $definition_id ];
+		}
+		$documentation_chapter_extensions[ $definition_id ] = $chapter_extension;
 	}
 }
 $chapters['reference'] = array(
@@ -323,7 +334,7 @@ unset( $chapter );
 						} elseif ( str_starts_with( $chapter_id, 'provider-' ) ) {
 							\RAN\Admin\Component\AdminIcon::print_provider( $documentation_chapter_extensions[ $chapter_id ] ?? null, '', 14, true );
 						} else {
-							\RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 14 );
+							\RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true );
 						}
 						?>
 						<span><?php echo esc_html( $chapter['title'] ); ?></span>
@@ -991,7 +1002,7 @@ if ( is_string( $ran_booster_secrets_dir ) &amp;&amp; '' !== trim( $ran_booster_
 				continue; }
 			?>
 			<section class="ran-booster-documentation__chapter" aria-labelledby="<?php echo esc_attr( $chapter['heading_id'] ); ?>">
-				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print( 'extensions', 'ran-booster-icon--muted', 16 ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
+				<h3 id="<?php echo esc_attr( $chapter['heading_id'] ); ?>"><?php \RAN\Admin\Component\AdminIcon::print_extension( $documentation_chapter_extensions[ $chapter_id ] ?? null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ); ?><span><?php echo esc_html( $chapter['title'] ); ?></span></h3>
 				<?php $documentation_hooks->render_prepared_sections( $chapter['sections'] ); ?>
 			</section>
 		<?php } ?>

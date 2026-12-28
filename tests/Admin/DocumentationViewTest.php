@@ -19,6 +19,7 @@ use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Admin\WebhookManagement\RepositoryWebhookManagementControls;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
+use RAN\Extension\ExtensionMetadata;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -625,6 +626,64 @@ final class DocumentationViewTest extends TestCase {
 		self::assertContains( 'ran-booster-deployment-recovery', $this->extract_unique_ids( $xpath ) );
 	}
 
+	public function test_add_on_chapter_icons_resolve_extension_metadata_by_slug_or_chapter_id(): void {
+		$explicit_extension = new ExtensionMetadata(
+			icon_paths: array( 'M2 2h20v20H2z' ),
+			primary_color: '#1868db'
+		);
+		$id_match_extension = new ExtensionMetadata(
+			icon_paths: null,
+			primary_color: '#428bca'
+		);
+
+		$GLOBALS['ran_booster_admin_view_filters']['ran_booster_documentation_chapters'][] = static fn ( array $chapters ): array => array_merge(
+			$chapters,
+			array(
+				array(
+					'id'          => 'explicit-guides',
+					'title'       => 'Explicit slug chapter',
+					'add_on_slug' => 'ran-booster-explicit',
+				),
+				array(
+					'id'    => 'ran-booster-id-match',
+					'title' => 'ID match chapter',
+				),
+				array(
+					'id'    => 'unmatched-guides',
+					'title' => 'Unmatched chapter',
+				),
+			)
+		);
+		$this->push_sections(
+			'ran_booster_documentation_sections_before_about',
+			array(
+				self::doc_section( 'explicit-article', 'Explicit article', '<p>Explicit.</p>', array( 'chapter' => 'explicit-guides' ) ),
+				self::doc_section( 'id-match-article', 'ID match article', '<p>ID match.</p>', array( 'chapter' => 'ran-booster-id-match' ) ),
+				self::doc_section( 'unmatched-article', 'Unmatched article', '<p>Unmatched.</p>', array( 'chapter' => 'unmatched-guides' ) ),
+			)
+		);
+
+		$html = $this->render_view(
+			$this->provider_documentation(),
+			array(
+				'ran-booster-explicit' => $explicit_extension,
+				'ran-booster-id-match' => $id_match_extension,
+			)
+		);
+
+		self::assert_contains_all(
+			$html,
+			array(
+				\RAN\Admin\Component\AdminIcon::extension_markup( $explicit_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( $explicit_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( $id_match_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( $id_match_extension, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 14, true ),
+				\RAN\Admin\Component\AdminIcon::extension_markup( null, \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON, '', 16, true ),
+			)
+		);
+	}
+
 	/** @param list<array<string, mixed>> $added */
 	private function push_sections( string $hook, array $added, bool $replace = false ): void {
 		$GLOBALS['ran_booster_documentation_test_filters'][ $hook ][] = static fn ( array $sections ): array => $replace ? $added : array_merge( $sections, $added );
@@ -674,10 +733,11 @@ final class DocumentationViewTest extends TestCase {
 	}
 
 	/**
-	 * @param list<array<string, mixed>> $provider_documentation Display-safe provider guidance.
+	 * @param list<array<string, mixed>>       $provider_documentation Display-safe provider guidance.
+	 * @param array<string, ExtensionMetadata> $add_on_extensions      Registered add-on ExtensionMetadata keyed by slug.
 	 */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The included production view reads these parameters as local template variables.
-	private function render_view( array $provider_documentation ): string {
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The included production view reads these parameters as local template variables.
+	private function render_view( array $provider_documentation, array $add_on_extensions = array() ): string {
 		$tabs                = array_map(
 			static fn ( array $tab ): array => array(
 				'key'   => $tab[0],

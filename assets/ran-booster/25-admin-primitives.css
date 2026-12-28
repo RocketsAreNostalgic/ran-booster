@@ -1870,6 +1870,10 @@ label + .ran-booster-secret-field {
 	color: var(--ran-booster-icon-brand-color, currentColor);
 }
 
+.ran-booster-icon--branded .ran-booster-icon__secondary {
+	fill: var(--ran-booster-icon-secondary-color, currentColor);
+}
+
 .ran-booster-inline-label:where(:not([hidden])) {
 	display: inline-flex;
 	align-items: center;
@@ -1908,6 +1912,11 @@ label + .ran-booster-secret-field {
 	background: var(--ran-booster-surface);
 	color: var(--ran-booster-text);
 	box-shadow: var(--ran-booster-shadow-surface);
+}
+
+.ran-booster-identity-mark--tinted {
+	background: var(--ran-booster-identity-mark-bg, var(--ran-booster-surface));
+	color: var(--ran-booster-identity-mark-color, var(--ran-booster-text));
 }
 
 /*
@@ -2341,7 +2350,12 @@ label + .ran-booster-secret-field {
 		color: CanvasText;
 	}
 
-	.ran-booster-identity-mark {
+	.ran-booster-icon--branded .ran-booster-icon__secondary {
+		fill: CanvasText;
+	}
+
+	.ran-booster-identity-mark,
+	.ran-booster-identity-mark--tinted {
 		border-color: CanvasText;
 		background: Canvas;
 		color: CanvasText;

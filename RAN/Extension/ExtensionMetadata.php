@@ -15,25 +15,23 @@ use RAN\Deployment\PackageSourceGate;
 /**
  * Immutable, display-safe metadata and branding declared by a Booster extension.
  *
- * Enforces bounded version, HTTPS URL, single-line short-label, SVG path, square
- * viewBox, and 6-digit hex color invariants without WordPress or Core layer dependencies.
+ * Enforces bounded version, HTTPS URL, SVG path, square viewBox, and 6-digit hex
+ * color invariants without WordPress or Core layer dependencies.
  */
 final readonly class ExtensionMetadata {
 
-	private const int MAX_URL_LENGTH         = 2048;
-	private const int MAX_SHORT_LABEL_LENGTH = 24;
-	private const int MAX_ICON_PATHS         = 8;
-	private const int MAX_ICON_PATH_BYTES    = 4096;
-	private const int MIN_ICON_VIEW_BOX      = 12;
-	private const int MAX_ICON_VIEW_BOX      = 512;
+	private const int MAX_URL_LENGTH      = 2048;
+	private const int MAX_ICON_PATHS      = 8;
+	private const int MAX_ICON_PATH_BYTES = 4096;
+	private const int MIN_ICON_VIEW_BOX   = 12;
+	private const int MAX_ICON_VIEW_BOX   = 512;
 
 	public ?string $version;
 	public ?string $homepage_url;
 	public ?string $support_url;
-	public ?string $short_label;
 
 	/**
-	 * @var list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd'}>|null
+	 * @var list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd', tone?: 'primary'|'secondary'}>|null
 	 */
 	public ?array $icon_paths;
 
@@ -44,14 +42,13 @@ final readonly class ExtensionMetadata {
 	/**
 	 * Constructs a validated extension metadata value object with optional display and branding fields.
 	 *
-	 * @param list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd'}>|null $icon_paths Optional bounded SVG path definitions; null keeps Core's category fallback glyph.
+	 * @param list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd', tone?: 'primary'|'secondary'}>|null $icon_paths Optional bounded SVG path definitions; null keeps Core's category fallback glyph.
 	 * @throws InvalidArgumentException When any supplied field violates its format, charset, or length bound.
 	 */
 	public function __construct(
 		?string $version = null,
 		?string $homepage_url = null,
 		?string $support_url = null,
-		?string $short_label = null,
 		?array $icon_paths = null,
 		string $icon_view_box = '0 0 24 24',
 		?string $primary_color = null,
@@ -60,7 +57,6 @@ final readonly class ExtensionMetadata {
 		$this->version         = null === $version ? null : self::validate_version( $version );
 		$this->homepage_url    = null === $homepage_url ? null : self::validate_https_url( $homepage_url );
 		$this->support_url     = null === $support_url ? null : self::validate_https_url( $support_url );
-		$this->short_label     = null === $short_label ? null : self::validate_short_label( $short_label );
 		$this->icon_paths      = null === $icon_paths ? null : self::validate_icon_paths( $icon_paths );
 		$this->icon_view_box   = self::validate_icon_view_box( $icon_view_box );
 		$this->primary_color   = null === $primary_color ? null : self::validate_hex_color( $primary_color );
@@ -195,31 +191,9 @@ final readonly class ExtensionMetadata {
 		return true;
 	}
 
-	private static function validate_short_label( string $short_label ): string {
-		if (
-			self::contains_control_characters( $short_label )
-			|| 1 !== preg_match( '//u', $short_label )
-			|| 1 === preg_match( '/\p{Cc}|\x{2028}|\x{2029}/u', $short_label )
-		) {
-			throw new InvalidArgumentException( 'Extension short labels must be non-empty single-line text of at most 24 characters.' );
-		}
-
-		$short_label = preg_replace( '/\A[\p{Z}\s]+|[\p{Z}\s]+\z/u', '', $short_label );
-		if ( ! is_string( $short_label ) || '' === $short_label ) {
-			throw new InvalidArgumentException( 'Extension short labels must be non-empty single-line text of at most 24 characters.' );
-		}
-
-		$length = preg_match_all( '/./u', $short_label );
-		if ( false === $length || $length > self::MAX_SHORT_LABEL_LENGTH ) {
-			throw new InvalidArgumentException( 'Extension short labels must be non-empty single-line text of at most 24 characters.' );
-		}
-
-		return $short_label;
-	}
-
 	/**
 	 * @param array<mixed> $icon_paths
-	 * @return list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd'}>
+	 * @return list<string|array{d: string, fill_rule?: 'nonzero'|'evenodd', tone?: 'primary'|'secondary'}>
 	 */
 	private static function validate_icon_paths( array $icon_paths ): array {
 		if ( array() === $icon_paths || ! array_is_list( $icon_paths ) || count( $icon_paths ) > self::MAX_ICON_PATHS ) {
@@ -257,12 +231,12 @@ final readonly class ExtensionMetadata {
 
 	/**
 	 * @param array<mixed> $entry
-	 * @return array{d: string, fill_rule?: 'nonzero'|'evenodd'}
+	 * @return array{d: string, fill_rule?: 'nonzero'|'evenodd', tone?: 'primary'|'secondary'}
 	 */
 	private static function validate_icon_path_entry( array $entry, string $raw_path ): array {
 		foreach ( array_keys( $entry ) as $key ) {
-			if ( 'd' !== $key && 'fill_rule' !== $key ) {
-				throw new InvalidArgumentException( 'Extension icon path entries allow only d and optional fill_rule keys.' );
+			if ( 'd' !== $key && 'fill_rule' !== $key && 'tone' !== $key ) {
+				throw new InvalidArgumentException( 'Extension icon path entries allow only d and optional fill_rule and tone keys.' );
 			}
 		}
 
@@ -272,6 +246,12 @@ final readonly class ExtensionMetadata {
 				throw new InvalidArgumentException( 'Extension icon path fill_rule must be nonzero or evenodd.' );
 			}
 			$path_entry['fill_rule'] = $entry['fill_rule'];
+		}
+		if ( array_key_exists( 'tone', $entry ) ) {
+			if ( 'primary' !== $entry['tone'] && 'secondary' !== $entry['tone'] ) {
+				throw new InvalidArgumentException( 'Extension icon path tone must be primary or secondary.' );
+			}
+			$path_entry['tone'] = $entry['tone'];
 		}
 
 		return $path_entry;

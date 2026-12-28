@@ -95,8 +95,9 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 
 	/**
 	 * WordPress rings a focused `a:focus .plugin-icon` with a box-shadow that
-	 * follows the icon's own radius, so the icon must carry the radius of the
-	 * bundled logos (rx="8" at the 128px display size) for the ring to hug them.
+	 * follows the icon's own radius, so `.plugin-icon` clips the square 128px
+	 * Series 0100 catalogue SVGs with the shared Card radius so the ring hugs
+	 * their corners cleanly.
 	 */
 	public function test_extension_logo_focus_ring_follows_the_logo_corner_radius(): void {
 		$extensions = $this->asset( 'ran-booster/55-extensions.css' );
@@ -113,7 +114,8 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		foreach ( $logos as $logo ) {
 			$svg = $this->asset( 'extensions/' . basename( $logo ) );
 			self::assertStringContainsString( 'viewBox="0 0 128 128"', $svg, $logo );
-			self::assertMatchesRegularExpression( '/<rect width="128" height="128" rx="8"/', $svg, $logo . ' corner radius must stay 8px at 128px.' );
+			self::assertStringContainsString( 'width="128" height="128"', $svg, $logo );
+			self::assertStringContainsString( '<rect width="128" height="128" fill="#f2efe5"/>', $svg, $logo . ' must preserve the full-bleed Series 0100 Parchment field.' );
 		}
 	}
 

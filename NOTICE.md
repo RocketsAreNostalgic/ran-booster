@@ -76,11 +76,6 @@ following third-party vector glyphs alongside Booster's own 24x24 stroke icons:
   `chevron-left`, and `chevron-right`) adapted and bundled under the MIT License
   (Copyright (c) 2026 GitHub Inc.).
 
-The bundled `rocketsarenostalgic/booster-github` package
-(`vendor/rocketsarenostalgic/booster-github/src/GitHubProvider.php`) also includes the
-`@primer/octicons` `mark-github` glyph under the MIT License below; the GitHub
-mark remains a trademark of GitHub, Inc. and is excluded from the GPL license.
-
 MIT License text applicable to the bundled GitHub Primer Octicons
 (`@primer/octicons`) icon paths above:
 

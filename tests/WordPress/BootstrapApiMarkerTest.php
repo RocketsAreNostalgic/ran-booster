@@ -104,4 +104,55 @@ final class BootstrapApiMarkerTest extends TestCase {
 		self::assertSame( 'single_site_supported', constant( 'RAN_BOOSTER_RUNTIME_MODE' ) );
 		self::assertSame( PortabilityFacade::API_VERSION, constant( 'RAN_BOOSTER_PORTABILITY_API_VERSION' ) );
 	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_ran_booster_version_constant_matches_plugin_header_and_manifest(): void {
+		$root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local bootstrap and manifest bytes for version parity verification.
+		$bootstrap = file_get_contents( $root . '/ran-booster.php' );
+		self::assertIsString( $bootstrap );
+		if ( 1 !== preg_match( '/^\s*\*\s*Version:\s*([^\s]+)\s*$/m', $bootstrap, $header_match ) ) {
+			self::fail( 'ran-booster.php must declare a Version plugin header.' );
+		}
+		$header_version = $header_match[1];
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local Release Please manifest bytes for version parity verification.
+		$manifest_json = file_get_contents( $root . '/.release-please-manifest.json' );
+		self::assertIsString( $manifest_json );
+		$manifest = json_decode( $manifest_json, true, 16, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $manifest );
+		self::assertSame( $header_version, $manifest['.'] ?? null );
+		self::assertSame(
+			1,
+			preg_match(
+				"/^\s*define\(\s*'RAN_BOOSTER_VERSION',\s*'" . preg_quote( $header_version, '/' ) . "'\s*\);\s*\/\/.*x-release-please-version/m",
+				$bootstrap
+			)
+		);
+
+		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
+		define( 'WPINC', 'wp-includes' );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
+		define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
+
+		require $root . '/ran-booster.php';
+
+		self::assertSame( $header_version, constant( 'RAN_BOOSTER_VERSION' ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_preexisting_ran_booster_version_constant_is_preserved(): void {
+		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
+		define( 'WPINC', 'wp-includes' );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
+		define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
+		define( 'RAN_BOOSTER_VERSION', '9.9.9-custom' );
+
+		require dirname( __DIR__, 2 ) . '/ran-booster.php';
+
+		self::assertSame( '9.9.9-custom', constant( 'RAN_BOOSTER_VERSION' ) );
+	}
 }

@@ -142,14 +142,14 @@ final class ReleaseScriptContractTest extends TestCase {
 			<<<'BASH'
 			printf '{".":"1.2.3"}\n' > .release-please-manifest.json
 			printf '# Changelog\n\n## [1.2.3](previous)\n\nPrevious release.\n' > CHANGELOG.md
-			printf '<?php\n/**\n * Version: 1.2.3\n */\n' > ran-booster.php
+			printf "<?php\n/**\n * Version: 1.2.3\n */\nif ( ! defined( 'RAN_BOOSTER_VERSION' ) ) {\n\tdefine( 'RAN_BOOSTER_VERSION', '1.2.3' ); // Release Please: x-release-please-version.\n}\n" > ran-booster.php
 			printf 'Stable tag: 1.2.3\n' > readme.txt
 			record_commit 'Seed candidate fixture'
 			base=$(git rev-parse HEAD)
 
 			printf '{".":"1.2.4"}\n' > .release-please-manifest.json
 			printf '# Changelog\n\n## [1.2.4](current)\n\nCurrent release.\n\n## [1.2.3](previous)\n\nPrevious release.\n' > CHANGELOG.md
-			printf '<?php\n/**\n * Version: 1.2.4\n */\n' > ran-booster.php
+			printf "<?php\n/**\n * Version: 1.2.4\n */\nif ( ! defined( 'RAN_BOOSTER_VERSION' ) ) {\n\tdefine( 'RAN_BOOSTER_VERSION', '1.2.4' ); // Release Please: x-release-please-version.\n}\n" > ran-booster.php
 			printf 'Stable tag: 1.2.4\n' > readme.txt
 			record_commit 'Valid release candidate'
 			candidate=$(git rev-parse HEAD)
@@ -161,9 +161,14 @@ final class ReleaseScriptContractTest extends TestCase {
 			reject_with 'must preserve generated release file modes' bash "$validator" "$base" HEAD
 			git reset --quiet --hard "$candidate"
 
-			printf '<?php\n/**\n * Version: 1.2.4 trailing text\n */\n' > ran-booster.php
+			printf "<?php\n/**\n * Version: 1.2.4 trailing text\n */\nif ( ! defined( 'RAN_BOOSTER_VERSION' ) ) {\n\tdefine( 'RAN_BOOSTER_VERSION', '1.2.4' ); // Release Please: x-release-please-version.\n}\n" > ran-booster.php
 			record_commit 'Append text to plugin Version'
 			reject_with 'release plugin header does not match' bash "$validator" "$base" HEAD
+			git reset --quiet --hard "$candidate"
+
+			printf "<?php\n/**\n * Version: 1.2.4\n */\nif ( ! defined( 'RAN_BOOSTER_VERSION' ) ) {\n\tdefine( 'RAN_BOOSTER_VERSION', '1.2.3' ); // Release Please: x-release-please-version.\n}\n" > ran-booster.php
+			record_commit 'Leave RAN_BOOSTER_VERSION stale'
+			reject_with 'release RAN_BOOSTER_VERSION does not match' bash "$validator" "$base" HEAD
 			git reset --quiet --hard "$candidate"
 
 			printf 'Stable tag: 1.2.4 trailing text\n' > readme.txt

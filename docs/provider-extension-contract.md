@@ -619,11 +619,18 @@ Provider API 17 owns shared helpers for ordinary vendor implementations:
   bundled and external providers share one implementation of bounded transport
   and state-machine invariants. `RAN\RepositoryProvider\Support\*` is versioned
   strictly under `RAN_BOOSTER_PROVIDER_API_VERSION` (with no separate SDK
-  version constant, no `RAN_BOOSTER_VERSION` constant, and no separate Composer
-  package): under the same `RAN_BOOSTER_PROVIDER_API_VERSION`, additive SDK
-  changes are new classes or new methods only (detectable via `class_exists()`
-  and `method_exists()`); changing any existing method signature, including
-  adding an optional parameter, bumps `RAN_BOOSTER_PROVIDER_API_VERSION`.
+  version constant and no separate Composer package): under the same
+  `RAN_BOOSTER_PROVIDER_API_VERSION`, additive SDK changes are new classes or
+  new methods only (detectable via `class_exists()` and `method_exists()`);
+  changing any existing method signature, including adding an optional
+  parameter, bumps `RAN_BOOSTER_PROVIDER_API_VERSION`. Core also defines
+  `RAN_BOOSTER_VERSION` (synchronized with the `Version:` plugin header via
+  Release Please) for diagnostics, display, and informational reporting only;
+  extensions must continue gating compatibility and conditional feature loading
+  on the four API version constants (`RAN_BOOSTER_PROVIDER_API_VERSION`,
+  `RAN_BOOSTER_ADDON_API_VERSION`, `RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION`,
+  and `RAN_BOOSTER_PORTABILITY_API_VERSION`) plus `class_exists()` /
+  `method_exists()`, never `version_compare( RAN_BOOSTER_VERSION, ... )`.
   - `OperationRefused` — typed `RuntimeException` thrown when Core's fresh
     `operation_allowed` guard refuses execution (propagated past generic catches
     in `PaginatedBrowser` and `StatelessWebhookLifecycleRunner`).

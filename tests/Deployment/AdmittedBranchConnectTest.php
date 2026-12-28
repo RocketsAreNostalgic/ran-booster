@@ -1,7 +1,7 @@
 <?php
+/** Tests Branch Connect admission, installed baselines and adoption under the updater lock. */
 
 declare(strict_types=1);
-
 
 namespace RAN\Tests\Deployment;
 
@@ -11,6 +11,9 @@ require_once __DIR__ . '/AdmittedBranchExecutionTest.php';
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\AdmittedBranchHostAdapter;
@@ -36,21 +39,22 @@ use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\Outcome;
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RuntimeException;
 
-/** Branch Connect replaces an unmanaged package through the runner's update path and adopts it under the lock (#1424). */
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Connect replaces an unmanaged package through the update path before adopting it. */
 final class AdmittedBranchConnectTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
 	private ConnectPluginRepository $plugins;
-	private int $random_byte = 1;
+	private int $random_byte;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		$this->database = new AttemptRepositoryDatabase();
+	/** Start each scenario with fresh attempts and deterministic correlation IDs. */
+	#[Before]
+	protected function set_up(): void {
+		$this->random_byte = 1;
+		$this->database    = new AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated test assigns the WordPress database double required by the updater lock.
 		$GLOBALS['wpdb'] = $this->database;
 		$this->attempts  = new DeploymentAttemptRepository(
@@ -65,8 +69,9 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$this->plugins   = new ConnectPluginRepository();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	/** Release the lock's database double after each test. */
+	#[After]
+	protected function tear_down(): void {
 		unset( $GLOBALS['wpdb'] );
 	}
 
@@ -87,8 +92,10 @@ final class AdmittedBranchConnectTest extends TestCase {
 		self::assertNull( $target->expected_identifier );
 	}
 
+	/** Keep path functions local to the scenarios that read installed packages. */
 	#[RunInSeparateProcess]
-	public function test_baseline_now_reads_the_unmanaged_installed_plugin_and_theme_for_connect(): void {
+	#[PreserveGlobalState( false )]
+	public function test_connect_reads_unmanaged_plugin_and_theme_baselines_and_validates_plugin_identifiers(): void {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
 		$plugin_adapter = $this->adapter( static fn (): bool => true );
 		$plugin_adapter->target();
@@ -122,11 +129,8 @@ final class AdmittedBranchConnectTest extends TestCase {
 			),
 			$theme_adapter->read_target( 'restored' )
 		);
-	}
 
-	#[RunInSeparateProcess]
-	public function test_connect_supports_mixed_case_valid_punctuation_and_max_191_byte_identifiers(): void {
-		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
+		$this->set_up();
 		$max_branch_identifier = 'example/' . str_repeat( 'a', 179 ) . '.php';
 		self::assertSame( 191, strlen( $max_branch_identifier ) );
 
@@ -249,16 +253,7 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'The connect attempt is invalid.' );
 
-		new AdmittedBranchHostAdapter(
-			$this->attempt( null ),
-			$this->attempts,
-			$this->plugins,
-			new BoundaryThemeRepository(),
-			new ProviderRegistry(),
-			new RepositorySourceGuard( $this->database, $this->createStub( \RAN\Storage\Database::class ) ),
-			new WordPressUpdaterLock(),
-			static fn (): bool => true
-		);
+		$this->adapter( static fn (): bool => true, null );
 	}
 
 	public function test_a_deployed_connect_adopts_the_package_before_the_lock_is_released(): void {
@@ -290,7 +285,7 @@ final class AdmittedBranchConnectTest extends TestCase {
 			$adapter->read_target( 'locked' );
 			self::fail( 'A package managed since the form opened must not be replaced.' );
 		} catch ( BranchFailure $failure ) {
-			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
 		}
 	}
 
@@ -301,7 +296,7 @@ final class AdmittedBranchConnectTest extends TestCase {
 			$adapter->read_target( 'locked' );
 			self::fail( 'A package that no longer passes the request checks must not be replaced.' );
 		} catch ( BranchFailure $failure ) {
-			self::assertSame( \RAN\Deployment\DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
 		}
 	}
 
@@ -322,7 +317,8 @@ final class AdmittedBranchConnectTest extends TestCase {
 		return $this->attempts->admit_and_claim_manual( 'install', $type, 'gh', 'R_example', $request, 'main', 'branch', 1 );
 	}
 
-	private function adapter( ?\Closure $ready, string $connect_identifier = 'example/example.php' ): AdmittedBranchHostAdapter {
+	/** Build a plugin adapter with an empty source registry, including attempts missing an identity. */
+	private function adapter( ?\Closure $ready, ?string $connect_identifier = 'example/example.php' ): AdmittedBranchHostAdapter {
 		$source_db = new class() {
 			public string $last_error = '';
 			public function prepare( string $query, mixed ...$args ): string {

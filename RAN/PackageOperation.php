@@ -437,14 +437,18 @@ final readonly class PackageOperation {
 		);
 	}
 
+	/** Parse a canonical non-negative integer revision without PHP 8.5 float-string overflow warnings. */
 	private static function expected_non_negative_int( mixed $value ): ?int {
-		if ( ! is_scalar( $value ) || 1 !== preg_match( '/^(?:0|[1-9][0-9]*)$/D', trim( (string) $value ) ) ) {
+		if ( is_int( $value ) ) {
+			return $value >= 0 ? $value : null;
+		}
+		if ( ! is_string( $value ) || 1 !== preg_match( '/\A(?:0|[1-9][0-9]*)\z/D', $value ) ) {
 			return null;
 		}
 
-		$revision = (int) $value;
+		$revision = filter_var( $value, FILTER_VALIDATE_INT );
 
-		return trim( (string) $value ) === (string) $revision ? $revision : null;
+		return false !== $revision && $revision >= 0 ? $revision : null;
 	}
 
 	/** @param array<string, mixed> $input */

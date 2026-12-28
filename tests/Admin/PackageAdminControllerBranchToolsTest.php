@@ -454,6 +454,94 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 		self::assert_operation_refused( $missing_subdir, 400, 'subdirectory_unavailable' );
 	}
 
+	public function test_edit_branch_operation_rejects_overflow_and_non_canonical_revisions_without_php_warnings(): void {
+		$this->grant_edit_caps();
+		$controller_rev_one = $this->controller_for(
+			$this->make_lister_provider(),
+			$this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: 1 )
+		);
+		$controller_int_max = $this->controller_for(
+			$this->make_lister_provider(),
+			$this->stored_plugin( branch: 'main', policy: DeploymentPolicy::MANUAL, revision: PHP_INT_MAX )
+		);
+
+		self::assert_no_php_warnings(
+			static function () use ( $controller_rev_one, $controller_int_max ): void {
+				foreach ( array(
+					'matching_string' => array( $controller_rev_one, array( 'expected_source_revision' => '1' ) ),
+					'matching_int'    => array( $controller_rev_one, array( 'expected_source_revision' => 1 ) ),
+					'int_max_string'  => array( $controller_int_max, array( 'expected_source_revision' => (string) PHP_INT_MAX ) ),
+					'int_max_int'     => array( $controller_int_max, array( 'expected_source_revision' => PHP_INT_MAX ) ),
+					'empty_string'    => array( $controller_rev_one, array( 'expected_source_revision' => '' ) ),
+					'null_omitted'    => array( $controller_rev_one, array( 'expected_source_revision' => null ) ),
+				) as $label => [ $controller, $override ] ) {
+					$result = $controller->dispatch_branch_operation( 'list', self::edit_branch_request( 1, $override ) );
+					self::assertTrue( $result['success'], $label );
+				}
+
+				$omitted_request = self::edit_branch_request( 1 );
+				unset( $omitted_request['expected_source_revision'] );
+				self::assertTrue( $controller_rev_one->dispatch_branch_operation( 'list', $omitted_request )['success'], 'omitted_key' );
+
+				foreach ( array(
+					'php_int_max_plus_one' => '9223372036854775808',
+					'huge_overflow'        => '9999999999999999999',
+					'zero_string'          => '0',
+					'zero_int'             => 0,
+					'double_zero'          => '00',
+					'leading_zero_one'     => '01',
+					'leading_zeros'        => '007',
+					'padded_whitespace'    => ' 1 ',
+					'leading_whitespace'   => ' 1',
+					'trailing_whitespace'  => '1 ',
+					'trailing_newline'     => "1\n",
+					'whitespace_only'      => '   ',
+					'plus_one'             => '+1',
+					'plus_five'            => '+5',
+					'negative_zero'        => '-0',
+					'negative_one_string'  => '-1',
+					'negative_one_int'     => -1,
+					'bool_true'            => true,
+					'bool_false'           => false,
+					'float_one'            => 1.0,
+					'float_fraction'       => 1.5,
+					'float_zero'           => 0.0,
+					'scientific_one'       => '1e0',
+					'scientific_large'     => '1e5',
+					'decimal_string'       => '1.0',
+					'hex_string'           => sprintf( '0x%x', 1 ),
+					'array_value'          => array( '1' ),
+					'mismatched_string'    => '2',
+					'mismatched_int'       => 2,
+				) as $label => $raw ) {
+					self::assert_operation_refused(
+						$controller_rev_one->dispatch_branch_operation( 'list', self::edit_branch_request( 1, array( 'expected_source_revision' => $raw ) ) ),
+						409,
+						'stale',
+						$label
+					);
+				}
+			}
+		);
+	}
+
+	private static function assert_no_php_warnings( callable $callback ): void {
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing revision values emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$callback();
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
+	}
+
 	public function test_list_package_branches_binds_stored_repository_identity_and_revision(): void {
 		$this->grant_edit_caps();
 		$controller = $this->controller_for(

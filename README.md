@@ -1,7 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-dark.svg">
-  <img src="docs/images/cover.svg" alt="">
-</picture>
+![RAN Booster — Deploy WordPress plugins and themes directly from Git. No middleman, no relay.](wordpress-org/assets/banner-1544x500.png)
 
 # RAN Booster
 

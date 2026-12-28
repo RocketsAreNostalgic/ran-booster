@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="RAN Booster">
+  <rect fill="#10364e" width="256" height="256"/>
+  <g transform="scale(0.5)">
+    <circle cx="256" cy="256" r="200" fill="none" stroke="#f2efe5" stroke-width="12"/>
+    <circle cx="266" cy="246" r="158" fill="none" stroke="#f2efe5" stroke-width="8"/>
+    <circle cx="276" cy="236" r="116" fill="none" stroke="#f2efe5" stroke-width="5.4"/>
+    <circle cx="286" cy="226" r="76" fill="none" stroke="#f2efe5" stroke-width="3"/>
+    <circle cx="296" cy="216" r="42" fill="#f2efe5"/>
+  </g>
+</svg>

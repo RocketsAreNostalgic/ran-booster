@@ -413,6 +413,93 @@ final class PackageOperationServiceTest extends PackageOperationServiceTestCase 
 		}
 	}
 
+	public function test_expected_source_revision_rejects_overflow_and_non_canonical_values_without_php_warnings(): void {
+		self::assert_no_php_warnings(
+			function (): void {
+				foreach ( array(
+					'zero_string'    => array( '0', 0 ),
+					'zero_int'       => array( 0, 0 ),
+					'one_string'     => array( '1', 1 ),
+					'one_int'        => array( 1, 1 ),
+					'int_max_string' => array( (string) PHP_INT_MAX, PHP_INT_MAX ),
+					'int_max_int'    => array( PHP_INT_MAX, PHP_INT_MAX ),
+				) as $label => [ $raw, $expected ] ) {
+					$operation = PackageOperation::from_input( 'edit-plugin', $this->input( 'edit-plugin', array( 'expected_source_revision' => $raw ) ) );
+					self::assertSame( $expected, $operation->get_expected_source_revision(), $label );
+					self::assertTrue( $operation->has_expected_package(), $label );
+
+					if ( $expected >= 1 ) {
+						$unlink = PackageOperation::from_input( 'unlink-plugin', $this->input( 'unlink-plugin', array( 'expected_source_revision' => $raw ) ) );
+						self::assertSame( $expected, $unlink->get_expected_source_revision(), $label );
+					} else {
+						self::assert_throws_exact(
+							InvalidArgumentException::class,
+							fn (): PackageOperation => PackageOperation::from_input( 'unlink-plugin', $this->input( 'unlink-plugin', array( 'expected_source_revision' => $raw ) ) ),
+							'Zero revision must be rejected for unlink: ' . $label,
+							'Refresh the package settings before continuing.'
+						);
+					}
+				}
+
+				foreach ( array(
+					'php_int_max_plus_one' => '9223372036854775808',
+					'huge_overflow'        => '9999999999999999999',
+					'double_zero'          => '00',
+					'leading_zero'         => '01',
+					'leading_zeros'        => '007',
+					'padded_whitespace'    => ' 5 ',
+					'leading_whitespace'   => ' 1',
+					'trailing_whitespace'  => '1 ',
+					'trailing_newline'     => "1\n",
+					'empty_string'         => '',
+					'whitespace_only'      => '   ',
+					'plus_sign'            => '+5',
+					'negative_zero'        => '-0',
+					'negative_string'      => '-1',
+					'negative_int'         => -1,
+					'bool_true'            => true,
+					'bool_false'           => false,
+					'float_whole'          => 1.0,
+					'float_fraction'       => 1.5,
+					'float_zero'           => 0.0,
+					'scientific_notation'  => '1e5',
+					'decimal_string'       => '1.0',
+					'hex_string'           => sprintf( '0x%x', 16 ),
+					'null_value'           => null,
+					'array_value'          => array( '1' ),
+				) as $label => $raw ) {
+					$operation = PackageOperation::from_input( 'edit-plugin', $this->input( 'edit-plugin', array( 'expected_source_revision' => $raw ) ) );
+					self::assertNull( $operation->get_expected_source_revision(), $label );
+					self::assertFalse( $operation->has_expected_package(), $label );
+
+					self::assert_throws_exact(
+						InvalidArgumentException::class,
+						fn (): PackageOperation => PackageOperation::from_input( 'unlink-plugin', $this->input( 'unlink-plugin', array( 'expected_source_revision' => $raw ) ) ),
+						'Invalid revision must be rejected for unlink: ' . $label,
+						'Refresh the package settings before continuing.'
+					);
+				}
+			}
+		);
+	}
+
+	private static function assert_no_php_warnings( callable $callback ): void {
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing revision values emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$callback();
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
+	}
+
 	#[DataProvider( 'edit_actions' )]
 	public function test_edit_returns_adistinct_authoritative_repository_reread( string $action ): void {
 		$plugins                       = new OperationPluginRepository( $this->plugin() );

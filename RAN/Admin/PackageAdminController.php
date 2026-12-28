@@ -1985,11 +1985,19 @@ final class PackageAdminController {
 			if ( ! $stored_package instanceof Package ) {
 				return self::branch_error( 404, 'package_not_found', __( 'The managed package could not be found. Refresh the page and try again.', 'ran-booster' ) );
 			}
-			if ( isset( $request['expected_source_revision'] ) && is_scalar( $request['expected_source_revision'] ) ) {
-				$expected_revision = trim( wp_unslash( (string) $request['expected_source_revision'] ) );
-				if ( '' !== $expected_revision
-					&& ( 1 !== preg_match( '/\A[1-9][0-9]*\z/D', $expected_revision )
-						|| (int) $expected_revision !== $stored_package->get_source_revision() ) ) {
+			if ( isset( $request['expected_source_revision'] ) && '' !== $request['expected_source_revision'] ) {
+				$raw_revision    = $request['expected_source_revision'];
+				$parsed_revision = false;
+				if ( is_int( $raw_revision ) ) {
+					$parsed_revision = $raw_revision;
+				} elseif ( is_string( $raw_revision ) ) {
+					$expected_revision = wp_unslash( $raw_revision );
+					$parsed_revision   = 1 === preg_match( '/\A[1-9][0-9]*\z/D', $expected_revision )
+						? filter_var( $expected_revision, FILTER_VALIDATE_INT )
+						: false;
+				}
+
+				if ( false === $parsed_revision || $parsed_revision < 1 || $parsed_revision !== $stored_package->get_source_revision() ) {
 					return self::branch_error( 409, 'stale', __( 'Package settings changed before this request. Refresh the page and try again.', 'ran-booster' ) );
 				}
 			}

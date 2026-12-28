@@ -1,4 +1,7 @@
 <?php
+/**
+ * Verify standalone beta.8 stays inert on either side of Core bootstrap.
+ */
 
 declare(strict_types=1);
 
@@ -11,18 +14,19 @@ use RAN\Tests\Runtime\Support\ReleaseManagementCutoverHookBus;
 use RAN\Tests\Runtime\Support\StaleReleaseDeploymentsBeta8Fixture;
 
 final class ReleaseManagementStaleStandaloneTest extends TestCase {
+	/** Core's API constant can only be published once per process. */
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_stale_beta_eight_loaded_before_core_gets_no_actionable_authority(): void {
-		$this->assert_stale_standalone_is_inert( true );
+	public function test_stale_beta_eight_gets_no_actionable_authority_in_either_load_order(): void {
+		self::assertFalse( defined( 'RAN_BOOSTER_ADDON_API_VERSION' ) );
+		$this->assert_stale_standalone_is_inert( stale_first: true );
+
+		$api = defined( 'RAN_BOOSTER_ADDON_API_VERSION' ) ? constant( 'RAN_BOOSTER_ADDON_API_VERSION' ) : null;
+		self::assertSame( 18, $api );
+		$this->assert_stale_standalone_is_inert( stale_first: false );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_stale_beta_eight_loaded_after_core_gets_no_actionable_authority(): void {
-		$this->assert_stale_standalone_is_inert( false );
-	}
-
+	/** Start each load order with fresh hooks, counters and option records. */
 	private function assert_stale_standalone_is_inert( bool $stale_first ): void {
 		$hooks   = new ReleaseManagementCutoverHookBus();
 		$stale   = new StaleReleaseDeploymentsBeta8Fixture( $hooks );
@@ -36,15 +40,11 @@ final class ReleaseManagementStaleStandaloneTest extends TestCase {
 			'ran_booster_release_deployments_setup_records' => $records,
 		);
 		$GLOBALS['ran_booster_release_deployments_test_option_updates'] = array();
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Raw option bytes are the cutover invariant.
-		$before = serialize( $records );
+		$before = $this->serialize_option( $records );
 
+		$stale->boot();
 		if ( $stale_first ) {
-			$stale->boot();
 			$this->publish_core_add_on_api();
-		} else {
-			$this->publish_core_add_on_api();
-			$stale->boot();
 		}
 		$hooks->fire( 'plugins_loaded' );
 
@@ -76,10 +76,15 @@ final class ReleaseManagementStaleStandaloneTest extends TestCase {
 		self::assertSame( 0, $stale->remote_calls );
 		self::assertSame( 0, $stale->mutations );
 		self::assertSame( array(), $GLOBALS['ran_booster_release_deployments_test_option_updates'] );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Raw option bytes are the cutover invariant.
-		self::assertSame( $before, serialize( $GLOBALS['ran_booster_release_deployments_test_options']['ran_booster_release_deployments_setup_records'] ) );
+		self::assertSame( $before, $this->serialize_option( $GLOBALS['ran_booster_release_deployments_test_options']['ran_booster_release_deployments_setup_records'] ) );
 	}
 
+	private function serialize_option( mixed $value ): string {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Raw option bytes are the cutover invariant.
+		return serialize( $value );
+	}
+
+	/** Read the API version from Core without loading the rest of WordPress. */
 	private function publish_core_add_on_api(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Direct local bootstrap contract read.
 		$bootstrap = file_get_contents( dirname( __DIR__, 2 ) . '/ran-booster.php' );

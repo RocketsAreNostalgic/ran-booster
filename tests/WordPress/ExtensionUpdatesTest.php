@@ -43,9 +43,9 @@ final class ExtensionUpdatesTest extends TestCase {
 	}
 
 	public function test_offer_suppression_and_unavailable_registrar_boundaries(): void {
-		$offer     = (object) array( 'new_version' => '1.2.4' );
-		$sibling   = array( 'other/other.php' => $offer );
-		$observers = array(
+		$offer         = (object) array( 'new_version' => '1.2.4' );
+		$sibling       = array( 'other/other.php' => $offer );
+		$observers     = array(
 			'ran_booster_external_fixture_addon_actions',
 			'ran_booster_external_fixture_actions',
 			'ran_booster_get_test_actions',
@@ -53,6 +53,8 @@ final class ExtensionUpdatesTest extends TestCase {
 			'ran_booster_extension_update_filters',
 			'ran_booster_runtime_actions',
 		);
+		$prior_actions = array_key_exists( 'ran_booster_extension_update_actions', $GLOBALS ) ? array( $GLOBALS['ran_booster_extension_update_actions'] ) : null;
+		$prior_filters = array_key_exists( 'ran_booster_extension_update_filters', $GLOBALS ) ? array( $GLOBALS['ran_booster_extension_update_filters'] ) : null;
 
 		try {
 			// 1. Shared hook stubs leave uninitialized observer globals untouched.
@@ -134,14 +136,14 @@ final class ExtensionUpdatesTest extends TestCase {
 				$this->extension( 'Active' ),
 				$this->extension( 'Active', array( 'plugin' => 'second/second.php' ) ),
 			);
-			$this->updates( new \stdClass(), static fn (): bool => false, static fn (): array => $two_extensions )->register();
+			$this->updates( new \stdClass(), self::unmanaged( ... ), static fn (): array => $two_extensions )->register();
 
 			self::assertSame( array(), $GLOBALS['ran_booster_extension_update_actions'] );
 			self::assertSame( array(), $this->read_offers( array_fill_keys( array( 'example/example.php', 'second/second.php' ), $offer ) ) );
 			$notice_calls = 0;
 			$this->updates(
 				new \stdClass(),
-				static fn (): bool => false,
+				self::unmanaged( ... ),
 				static fn (): array => $two_extensions,
 				null,
 				static function () use ( &$notice_calls ): void {
@@ -150,10 +152,16 @@ final class ExtensionUpdatesTest extends TestCase {
 			)->register();
 			self::assertSame( 1, $notice_calls );
 		} finally {
-			unset(
-				$GLOBALS['ran_booster_extension_update_actions'],
-				$GLOBALS['ran_booster_extension_update_filters']
-			);
+			if ( null !== $prior_actions ) {
+				$GLOBALS['ran_booster_extension_update_actions'] = $prior_actions[0];
+			} else {
+				unset( $GLOBALS['ran_booster_extension_update_actions'] );
+			}
+			if ( null !== $prior_filters ) {
+				$GLOBALS['ran_booster_extension_update_filters'] = $prior_filters[0];
+			} else {
+				unset( $GLOBALS['ran_booster_extension_update_filters'] );
+			}
 		}
 	}
 
@@ -170,7 +178,8 @@ final class ExtensionUpdatesTest extends TestCase {
 		$ownership_throws          = 0;
 		$this->updates(
 			$runtime,
-			function () use ( &$ownership_throws ): bool {
+			function ( string $plugin ) use ( &$ownership_throws ): bool {
+				unset( $plugin );
 				if ( $this->fail_ownership_read ) {
 					++$ownership_throws;
 					throw new \RuntimeException( 'Synthetic ownership read failure.' );
@@ -198,7 +207,7 @@ final class ExtensionUpdatesTest extends TestCase {
 		$calls           = 0;
 		$this->updates(
 			$recheck_runtime,
-			static fn (): bool => false,
+			self::unmanaged( ... ),
 			function () use ( &$calls ): array {
 				++$calls;
 				return array( $this->extension( 'Active', array( 'compatible' => 1 === $calls ) ) );
@@ -215,7 +224,8 @@ final class ExtensionUpdatesTest extends TestCase {
 		$headless_checks = 0;
 		$this->updates(
 			new \stdClass(),
-			static function () use ( &$headless_checks ): bool {
+			static function ( string $plugin ) use ( &$headless_checks ): bool {
+				unset( $plugin );
 				++$headless_checks;
 				return false;
 			},
@@ -242,7 +252,8 @@ final class ExtensionUpdatesTest extends TestCase {
 		$ownership_checks = 0;
 		$this->updates(
 			$guard_runtime,
-			static function () use ( &$ownership_checks ): bool {
+			static function ( string $plugin ) use ( &$ownership_checks ): bool {
+				unset( $plugin );
 				++$ownership_checks;
 				return false;
 			},
@@ -270,7 +281,7 @@ final class ExtensionUpdatesTest extends TestCase {
 		try {
 			$this->updates(
 				new \stdClass(),
-				static fn (): bool => throw new \RuntimeException( 'ghp_secret_register_extension_1234567890' ),
+				self::throwing_ownership( 'ghp_secret_register_extension_1234567890' ),
 				$active
 			)->register();
 
@@ -278,7 +289,8 @@ final class ExtensionUpdatesTest extends TestCase {
 			$this->fail_ownership_read = false;
 			$this->updates(
 				$admits_runtime,
-				function (): bool {
+				function ( string $plugin ): bool {
+					unset( $plugin );
 					if ( $this->fail_ownership_read ) {
 						throw new \RuntimeException( 'ghp_secret_admits_extension_1234567890' );
 					}
@@ -291,7 +303,7 @@ final class ExtensionUpdatesTest extends TestCase {
 
 			$this->updates(
 				new \stdClass(),
-				static fn (): bool => throw new \RuntimeException( 'ghp_secret_suppress_extension_1234567890' ),
+				self::throwing_ownership( 'ghp_secret_suppress_extension_1234567890' ),
 				static fn (): array => array( $ineligible )
 			)->register();
 			self::assertSame( array(), $this->read_offers( array( 'ineligible/ineligible.php' => $offer ) ) );
@@ -308,8 +320,8 @@ final class ExtensionUpdatesTest extends TestCase {
 			self::assertStringContainsString( '"package_slug":"ineligible"', $exception_lines[2] );
 
 			// Abnormal boot failures (registrar_unavailable, not_registered) still log.
-			$this->updates( new \stdClass(), static fn (): bool => false, $active )->register();
-			$this->updates( $this->recording_runtime( false ), static fn (): bool => false, $active )->register();
+			$this->updates( new \stdClass(), self::unmanaged( ... ), $active )->register();
+			$this->updates( $this->recording_runtime( false ), self::unmanaged( ... ), $active )->register();
 
 			$all_lines = $this->captured_log_lines();
 			self::assertCount( 5, $all_lines );
@@ -369,6 +381,19 @@ final class ExtensionUpdatesTest extends TestCase {
 		return new ExtensionUpdates( new ManagedReleaseUpdaterRegistrar( $runtime ), $managed_package_exists, $catalogue, $operation_allowed, $on_unavailable );
 	}
 
+	private static function unmanaged( string $plugin ): bool {
+		unset( $plugin );
+		return false;
+	}
+
+	/** @return \Closure(string): bool */
+	private static function throwing_ownership( string $message ): \Closure {
+		return static function ( string $plugin ) use ( $message ): bool {
+			unset( $plugin );
+			throw new \RuntimeException( $message );
+		};
+	}
+
 	private static function capture_output( callable $render ): string {
 		ob_start();
 		try {
@@ -383,7 +408,7 @@ final class ExtensionUpdatesTest extends TestCase {
 	private function render_unavailable_notice( string $screen_id ): array {
 		$GLOBALS['ran_booster_notice_scope_screen']      = (object) array( 'id' => $screen_id );
 		$GLOBALS['ran_booster_extension_update_actions'] = array();
-		$this->updates( new \stdClass(), static fn (): bool => false, fn (): array => array( $this->extension( 'Active' ) ), null, ExtensionsController::register_updates_unavailable_notice( ... ) )->register();
+		$this->updates( new \stdClass(), self::unmanaged( ... ), fn (): array => array( $this->extension( 'Active' ) ), null, ExtensionsController::register_updates_unavailable_notice( ... ) )->register();
 		self::assertIsArray( $GLOBALS['ran_booster_extension_update_actions']['admin_notices'] ?? null );
 		$output   = self::capture_output( $GLOBALS['ran_booster_extension_update_actions']['admin_notices'][0] );
 		$deferred = self::capture_output( BoosterNoticeScope::render_shell_notices( ... ) );

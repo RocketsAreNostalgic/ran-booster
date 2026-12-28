@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.0.0-beta.60](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.59...v1.0.0-beta.60) (2026-12-28)
+
+
+### Features
+
+* **docs:** add paused add-on help entry to Documentation ([#2341](https://github.com/RocketsAreNostalgic/ran-booster/issues/2341)) ([9f36c27](https://github.com/RocketsAreNostalgic/ran-booster/commit/9f36c27e644ae7c9609a79e0e85a632ea67142de))
+* **packages:** connect WordPress.org packages to branches ([#2337](https://github.com/RocketsAreNostalgic/ran-booster/issues/2337)) ([e3b3e09](https://github.com/RocketsAreNostalgic/ran-booster/commit/e3b3e0935b231f7a6fbfb56ae4336d3c11715756))
+* **secrets:** warn when storage belongs to another site ([#2339](https://github.com/RocketsAreNostalgic/ran-booster/issues/2339)) ([78e2365](https://github.com/RocketsAreNostalgic/ran-booster/commit/78e236543320bd06acd8a54a33a1ae3bb203d302))
+* **updater:** adopt rocketsarenostalgic 1.0 updater lockstep ([#2348](https://github.com/RocketsAreNostalgic/ran-booster/issues/2348)) ([8eb1429](https://github.com/RocketsAreNostalgic/ran-booster/commit/8eb14294ac7e3ee353c578a880a44e321cce1c78))
+
+
+### Bug Fixes
+
+* **admin-shell:** sync 2.2.2 forced-colors fix and updaters ([#2412](https://github.com/RocketsAreNostalgic/ran-booster/issues/2412)) ([b8ad56b](https://github.com/RocketsAreNostalgic/ran-booster/commit/b8ad56b5ae9f59a67e887aa53238e79c76402971))
+* **admin-ui:** finish beta.46 lookup hint, URL check and docs ([#2355](https://github.com/RocketsAreNostalgic/ran-booster/issues/2355)) ([f437547](https://github.com/RocketsAreNostalgic/ran-booster/commit/f437547ca31f8fc317f7b17dbd398a6551a6b740))
+* **admin-ui:** stop failure links opening unrelated articles ([#2367](https://github.com/RocketsAreNostalgic/ran-booster/issues/2367)) ([7e93526](https://github.com/RocketsAreNostalgic/ran-booster/commit/7e93526d90b1138b546b5d45dddd429f8aa41a29)), closes [#2229](https://github.com/RocketsAreNostalgic/ran-booster/issues/2229)
+* **credentials:** warn when cron would refuse the storage path ([#2335](https://github.com/RocketsAreNostalgic/ran-booster/issues/2335)) ([9acedf6](https://github.com/RocketsAreNostalgic/ran-booster/commit/9acedf6783779e889f77325dbc01aab06753eb2c))
+* **diagnostics:** wire screened branch_detail on Branch rows ([#2365](https://github.com/RocketsAreNostalgic/ran-booster/issues/2365)) ([8903320](https://github.com/RocketsAreNostalgic/ran-booster/commit/89033206ca9cd68743ea9c38db0d96aa62e89318))
+* **docs:** reserve direct Documentation view anchors ([#2334](https://github.com/RocketsAreNostalgic/ran-booster/issues/2334)) ([4369bdd](https://github.com/RocketsAreNostalgic/ran-booster/commit/4369bdd8ea40193691e7b2179704c8f02b309395))
+* **docs:** reserve every Documentation screen address ([#2357](https://github.com/RocketsAreNostalgic/ran-booster/issues/2357)) ([6658973](https://github.com/RocketsAreNostalgic/ran-booster/commit/6658973eaafe83752cb498f950402869f0c1ec4f)), closes [#2231](https://github.com/RocketsAreNostalgic/ran-booster/issues/2231)
+* **packages:** harden origin guard, wp.org freshness, and a11y ([#2345](https://github.com/RocketsAreNostalgic/ran-booster/issues/2345)) ([ac6ec80](https://github.com/RocketsAreNostalgic/ran-booster/commit/ac6ec80f9306f9f0c6141ba155b7241020cef531))
+* **packages:** omit hidden branch field on prospective releases ([#2346](https://github.com/RocketsAreNostalgic/ran-booster/issues/2346)) ([f6494c7](https://github.com/RocketsAreNostalgic/ran-booster/commit/f6494c784c7bfadd3c0f8019bb73eb212cb8f1f6))
+* **provider-api:** narrow ReleaseAssuranceFacts to Protocol 16 ([#2370](https://github.com/RocketsAreNostalgic/ran-booster/issues/2370)) ([9e093d1](https://github.com/RocketsAreNostalgic/ran-booster/commit/9e093d1de1a5ac1f281a7f0359996b2db98ce426)), closes [#2353](https://github.com/RocketsAreNostalgic/ran-booster/issues/2353)
+* **releases:** adopt unified check_completed hook and causes ([#2356](https://github.com/RocketsAreNostalgic/ran-booster/issues/2356)) ([5ea5b58](https://github.com/RocketsAreNostalgic/ran-booster/commit/5ea5b5838f163ddf1308500825a03069b25236e6))
+* **releases:** finish Protocol 16 registrar and 304 handling ([#2372](https://github.com/RocketsAreNostalgic/ran-booster/issues/2372)) ([568e542](https://github.com/RocketsAreNostalgic/ran-booster/commit/568e542478a784893049b261a3cfd6d848315ffc))
+* **releases:** map ProviderFailure reasons to fault codes ([#2362](https://github.com/RocketsAreNostalgic/ran-booster/issues/2362)) ([ed93451](https://github.com/RocketsAreNostalgic/ran-booster/commit/ed9345101a4405170a86fde35a838ea7cc3dceef)), closes [#2360](https://github.com/RocketsAreNostalgic/ran-booster/issues/2360)
+* **secrets:** handle invalid credential constants safely ([#2358](https://github.com/RocketsAreNostalgic/ran-booster/issues/2358)) ([c3573b2](https://github.com/RocketsAreNostalgic/ran-booster/commit/c3573b280f1f654cc51055e3d05c40c66fd6a2f4))
+* **webhooks:** clarify webhook removal failure guidance ([#2342](https://github.com/RocketsAreNostalgic/ran-booster/issues/2342)) ([12bc8a3](https://github.com/RocketsAreNostalgic/ran-booster/commit/12bc8a33f02209c5a4b9d5c385d183d128c122d4))
+
 ## [1.0.0-beta.59](https://github.com/RocketsAreNostalgic/ran-booster/compare/v1.0.0-beta.58...v1.0.0-beta.59) (2026-12-24)
 
 

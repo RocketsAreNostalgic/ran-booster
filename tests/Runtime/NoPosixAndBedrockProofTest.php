@@ -56,20 +56,15 @@ final class NoPosixAndBedrockProofTest extends TestCase {
 
 		self::make_dir( $this->site_root, $this->site_root . '/config', $this->document_root, $this->document_root . '/wp', $this->wp_content_dir, $this->wp_plugin_dir, $this->wp_plugin_dir . '/ran-booster' );
 
-		$shim = "<?php\nrequire_once dirname( __DIR__ ) . '/vendor/autoload.php';\nrequire_once dirname( __DIR__ ) . '/config/application.php';\nrequire_once ABSPATH . 'wp-settings.php';\n";
 		self::write_file( $this->site_root . '/config/application.php', "<?php\n// Bedrock application configuration.\n" );
-		self::write_file( $this->wp_config_path, $shim );
+		self::write_file( $this->wp_config_path, "<?php\nrequire_once dirname( __DIR__ ) . '/vendor/autoload.php';\nrequire_once dirname( __DIR__ ) . '/config/application.php';\nrequire_once ABSPATH . 'wp-settings.php';\n" );
 		self::assertTrue( self::chmod_path( $this->wp_config_path, 0600 ) );
 	}
 
 	#[After]
 	protected function tear_down(): void {
 		InMemorySiteKeyStore::reset();
-		foreach ( array( $this->root ?? '', $this->temporary_boundary ?? '' ) as $path ) {
-			if ( '' !== $path ) {
-				$this->remove_tree( $path );
-			}
-		}
+		array_map( $this->remove_tree( ... ), array_filter( array( $this->root ?? '', $this->temporary_boundary ?? '' ) ) );
 	}
 
 	public function test_disabled_posix_functions_fail_closed_with_accurate_diagnostics_and_zero_warnings(): void {
@@ -90,18 +85,12 @@ final class NoPosixAndBedrockProofTest extends TestCase {
 $config = json_decode( $argv[1], true, 512, JSON_THROW_ON_ERROR );
 error_reporting( E_ALL );
 set_error_handler( static function ( int $severity, string $message, string $file, int $line ): bool {
-	if ( 0 === ( error_reporting() & $severity ) ) {
-		return false;
-	}
-	throw new ErrorException( $message, 0, $severity, $file, $line );
+	return 0 === ( error_reporting() & $severity ) ? false : throw new ErrorException( $message, 0, $severity, $file, $line );
 } );
 require $config['repo_root'] . '/vendor/autoload.php';
 require $config['repo_root'] . '/tests/Support/WordPressTestStubs.php';
 
-$disabled = array();
-foreach ( $config['functions'] as $function_name ) {
-	$disabled[ $function_name ] = function_exists( $function_name );
-}
+$disabled    = array_combine( $config['functions'], array_map( 'function_exists', $config['functions'] ) );
 $provisioner = new RAN\Secrets\SecretsStorageProvisioner( resolver: new RAN\Secrets\PrivateLocationCandidateResolver( $config['tmp_boundary'] ) );
 $status      = $provisioner->status();
 $provision   = $provisioner->provision();
@@ -126,24 +115,19 @@ if ( is_array( $owned_leaf ) ) {
 	$probe->remove_owned_empty_leaf( $config['probe_target'], $owned_leaf );
 }
 $leftover = glob( dirname( $config['probe_target'] ) . '/.probe-*' );
-echo json_encode(
-	array(
-		'disabled'  => $disabled,
-		'status'    => array( $status->status(), $status->code(), $status->can_provision_automatically() ),
-		'provision' => array( $provision->status(), $provision->code() ),
-		'presenter' => array( $presented['status'], $presented['reason_code'], $presented['can_provision'] ),
-		'message'   => $status->message(),
-		'constant'  => $constant_material['secret'] ?? null,
-		'guards'    => array( $ready_failed, $save_failed, file_exists( $config['storage_file'] ), $owned, $probed, is_array( $leftover ) ? count( $leftover ) : 0 ),
-	),
-	JSON_THROW_ON_ERROR
-);
+echo json_encode( array(
+	'disabled'  => $disabled,
+	'status'    => array( $status->status(), $status->code(), $status->can_provision_automatically() ),
+	'provision' => array( $provision->status(), $provision->code() ),
+	'presenter' => array( $presented['status'], $presented['reason_code'], $presented['can_provision'] ),
+	'message'   => $status->message(),
+	'constant'  => $constant_material['secret'] ?? null,
+	'guards'    => array( $ready_failed, $save_failed, file_exists( $config['storage_file'] ), $owned, $probed, is_array( $leftover ) ? count( $leftover ) : 0 ),
+), JSON_THROW_ON_ERROR );
 PHP;
 		self::write_file( $probe_script, $script );
 
-		$encoded_payload = wp_json_encode( $payload, JSON_THROW_ON_ERROR );
-		self::assertIsString( $encoded_payload );
-		$command     = array( PHP_BINARY, '-d', 'error_reporting=E_ALL', '-d', 'display_errors=1', '-d', 'display_startup_errors=1', '-d', 'disable_functions=' . implode( ',', self::DISABLED_POSIX ), $probe_script, $encoded_payload );
+		$command     = array( PHP_BINARY, '-d', 'error_reporting=E_ALL', '-d', 'display_errors=1', '-d', 'display_startup_errors=1', '-d', 'disable_functions=' . implode( ',', self::DISABLED_POSIX ), $probe_script, (string) wp_json_encode( $payload, JSON_THROW_ON_ERROR ) );
 		$descriptors = array(
 			1 => array( 'pipe', 'w' ),
 			2 => array( 'pipe', 'w' ),
@@ -153,8 +137,7 @@ PHP;
 		self::assertIsResource( $process );
 		$stdout = (string) stream_get_contents( $pipes[1] );
 		$stderr = (string) stream_get_contents( $pipes[2] );
-		self::close_pipe( $pipes[1] );
-		self::close_pipe( $pipes[2] );
+		unset( $pipes );
 		self::assertSame( 0, proc_close( $process ), 'Subprocess failed: ' . $stderr . "\n" . $stdout );
 		self::assertSame( '', trim( $stderr ), 'Expected zero PHP warnings/notices on stderr.' );
 
@@ -205,8 +188,7 @@ PHP;
 		$storage_file = $storage_dir . '/ran-booster-store.json';
 		self::make_dir( $this->site_root . '/.ran-booster', $storage_dir );
 
-		$policies    = ShippedSecretPolicyCatalog::create();
-		$secrets     = SecretsFileTestFactory::create( $storage_file, array(), $policies );
+		$secrets     = SecretsFileTestFactory::create( $storage_file, array(), ShippedSecretPolicyCatalog::create() );
 		$provisioner = $this->bedrock_provisioner( $storage_file, $secrets );
 
 		$before = $provisioner->status();
@@ -321,9 +303,7 @@ PHP;
 
 	private static function read_file( string $path ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect exact fixture bytes on disk.
-		$contents = file_get_contents( $path );
-		self::assertIsString( $contents );
-		return $contents;
+		return (string) file_get_contents( $path );
 	}
 
 	private static function chmod_path( string $path, int $mode ): bool {
@@ -331,35 +311,22 @@ PHP;
 		return ! is_link( $path ) && file_exists( $path ) && chmod( $path, $mode );
 	}
 
-	/** @param resource $pipe */
-	private static function close_pipe( $pipe ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release child output pipes before waiting for exit.
-		fclose( $pipe );
-	}
-
 	/** Unlink symlinks themselves and avoid assertions during teardown. */
 	private function remove_tree( string $path ): void {
-		$link = is_link( $path );
-		if ( $link || ! is_dir( $path ) ) {
-			if ( $link || file_exists( $path ) ) {
+		if ( is_link( $path ) || ! is_dir( $path ) ) {
+			if ( is_link( $path ) || file_exists( $path ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove a fixture file or link without following it.
 				unlink( $path );
 			}
 			return;
 		}
-		if ( ! self::chmod_path( $path, 0700 ) ) {
-			return;
-		}
-		$entries = scandir( $path );
-		if ( false === $entries ) {
-			return;
-		}
-		foreach ( $entries as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
+		$entries = self::chmod_path( $path, 0700 ) ? scandir( $path ) : false;
+		if ( is_array( $entries ) ) {
+			foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
 				$this->remove_tree( $path . '/' . $entry );
 			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
+			rmdir( $path );
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
-		rmdir( $path );
 	}
 }

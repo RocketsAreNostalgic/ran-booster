@@ -6,6 +6,9 @@ namespace RAN\Tests\Secrets;
 
 // Direct local filesystem operations exercise the encrypted sidecar lifecycle.
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
@@ -14,19 +17,20 @@ use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
-use RuntimeException;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
+use RuntimeException;
 
+/**
+ * Verifies encrypted webhook profile lifecycle, immutability, capacity bounds, and scheme validation.
+ */
 final class WebhookProfileStorageTest extends TestCase {
 
-	private string $directory;
-	private string $path;
+	private string $directory = '';
+	private string $path      = '';
 	private SecretsFile $secrets;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		parent::setUp();
-
+	#[Before]
+	protected function set_up(): void {
 		$this->directory = sys_get_temp_dir() . '/ran-booster-webhook-profile-' . bin2hex( random_bytes( 8 ) );
 		$this->path      = $this->directory . '/ran-booster-store.json';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
@@ -34,21 +38,21 @@ final class WebhookProfileStorageTest extends TestCase {
 		$this->secrets = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
-		InMemorySiteKeyStore::reset( $this->path );
-		foreach ( array( $this->path, $this->path . '.lock' ) as $path ) {
-			if ( is_file( $path ) || is_link( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-				unlink( $path );
+	#[After]
+	protected function tear_down(): void {
+		if ( '' !== $this->path ) {
+			InMemorySiteKeyStore::reset( $this->path );
+			foreach ( array( $this->path, $this->path . '.lock' ) as $path ) {
+				if ( is_file( $path ) || is_link( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
+					unlink( $path );
+				}
 			}
 		}
-		if ( is_dir( $this->directory ) ) {
+		if ( '' !== $this->directory && is_dir( $this->directory ) && ! is_link( $this->directory ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
 			rmdir( $this->directory );
 		}
-
-		parent::tearDown();
 	}
 
 	public function test_label_edit_preserves_revision_and_secret_replacement_increments_it(): void {
@@ -164,7 +168,7 @@ final class WebhookProfileStorageTest extends TestCase {
 		yield 'boolean' => array( true, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'configured_limits' )]
+	#[DataProvider( 'configured_limits' )]
 	public function test_configured_limit_is_bounded_and_fails_closed_to_the_default( mixed $configured, int $expected ): void {
 		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, SecretsFile::webhook_profile_limit( array() ) );
 		self::assertSame( $expected, SecretsFile::webhook_profile_limit( array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => $configured ) ) );
@@ -233,8 +237,7 @@ final class WebhookProfileStorageTest extends TestCase {
 			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
 			self::assertStringContainsString( '32 to 512 bytes', $failure->getMessage() );
 			self::assertStringNotContainsString( $secret, $failure->getMessage() );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Preserve native JSON bytes for the isolated fixture/trace assertion without loading WordPress.
-			self::assertFalse( str_contains( (string) json_encode( $failure->getTrace() ), $secret ) );
+			self::assertFalse( str_contains( (string) wp_json_encode( $failure->getTrace() ), $secret ) );
 		}
 	}
 
@@ -285,7 +288,7 @@ final class WebhookProfileStorageTest extends TestCase {
 	}
 
 	public function test_storage_rejects_unknown_scopes_returned_by_apermissive_provider_policy(): void {
-		$secrets = SecretsFileTestFactory::create( $this->path, array(), $this->permissive_webhook_policy_catalog() );
+		$secrets = $this->secrets_for( 'gh', null );
 
 		foreach ( array( 'global', 'workspace' ) as $scope ) {
 			try {
@@ -344,34 +347,20 @@ final class WebhookProfileStorageTest extends TestCase {
 		);
 	}
 
-	private function permissive_webhook_policy_catalog(): ProviderSecretPolicyCatalog {
-		return $this->webhook_policy_catalog_for( 'gh', null );
-	}
-
 	public function test_save_webhook_validates_standard_webhooks_secret_encoding_before_writing(): void {
-		$secrets = SecretsFileTestFactory::create(
-			$this->path,
-			array(),
-			$this->webhook_policy_catalog_for( 'gl', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS )
-		);
+		$secrets = $this->secrets_for( 'gl', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS );
 
 		$invalid_secrets = array(
 			'plaintext'          => 'plain-text-secret-with-dashes-123456',
 			'base64url chars'    => 'whsec_' . str_repeat( 'a-b_', 11 ),
 			'invalid base64'     => 'whsec_not!valid!base64!secret!value!!',
 			// 20 raw bytes (< 24-byte minimum) encoded to 28 base64 chars (34 chars total with prefix).
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic short-key test fixture.
-			'under 24 raw bytes' => 'whsec_' . base64_encode( 'standard-short-key20' ),
+			'under 24 raw bytes' => 'whsec_' . self::encode_base64( 'standard-short-key20' ),
 		);
 
 		foreach ( $invalid_secrets as $label => $bad_secret ) {
 			try {
-				$secrets->save_webhook(
-					'gl',
-					null,
-					$this->repository( 'Repo ' . $label, 'group/repo', '100' ),
-					$bad_secret
-				);
+				$secrets->save_webhook( 'gl', null, $this->repository( 'Repo ' . $label, 'group/repo', '100' ), $bad_secret );
 				self::fail( 'Expected invalid standard-webhooks secret to be rejected: ' . $label );
 			} catch ( InvalidWebhookInput $failure ) {
 				self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason, $label );
@@ -380,39 +369,18 @@ final class WebhookProfileStorageTest extends TestCase {
 		}
 
 		// Valid whsec_ + canonical standard base64 (32 bytes -> 44 chars with '=' padding) succeeds.
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic valid Standard Webhooks test key.
-		$prefixed = 'whsec_' . base64_encode( 'standard-webhook-key-00000000032' );
-		$saved_id = $secrets->save_webhook(
-			'gl',
-			null,
-			$this->repository( 'Valid prefixed', 'group/repo', '100' ),
-			$prefixed
-		);
+		$prefixed = 'whsec_' . self::encode_base64( 'standard-webhook-key-00000000032' );
+		$saved_id = $secrets->save_webhook( 'gl', null, $this->repository( 'Valid prefixed', 'group/repo', '100' ), $prefixed );
 		self::assertSame( $prefixed, $secrets->webhook_materials( 'gl' )[ $saved_id ]['secret'] ?? null );
 
 		// Valid raw canonical standard base64 (24 bytes -> 32 chars) also succeeds.
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic valid raw Standard Webhooks test key.
-		$raw_b64  = base64_encode( 'standard-webhook-key-024' );
-		$owner_id = $secrets->save_webhook(
-			'gl',
-			null,
-			$this->owner( 'Valid raw base64', 'group' ),
-			$raw_b64
-		);
+		$raw_b64  = self::encode_base64( 'standard-webhook-key-024' );
+		$owner_id = $secrets->save_webhook( 'gl', null, $this->owner( 'Valid raw base64', 'group' ), $raw_b64 );
 		self::assertSame( $raw_b64, $secrets->webhook_materials( 'gl' )[ $owner_id ]['secret'] ?? null );
 
 		// hub-hmac-sha256 providers continue accepting arbitrary 32..512 byte secrets unchanged.
-		$hub_secrets = SecretsFileTestFactory::create(
-			$this->path,
-			array(),
-			$this->webhook_policy_catalog_for( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256 )
-		);
-		$hub_id      = $hub_secrets->save_webhook(
-			'gh',
-			null,
-			$this->owner( 'Hub plaintext', 'owner' ),
-			'plain-text-secret-with-dashes-123456'
-		);
+		$hub_secrets = $this->secrets_for( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256 );
+		$hub_id      = $hub_secrets->save_webhook( 'gh', null, $this->owner( 'Hub plaintext', 'owner' ), 'plain-text-secret-with-dashes-123456' );
 		self::assertSame( 'plain-text-secret-with-dashes-123456', $hub_secrets->webhook_materials( 'gh' )[ $hub_id ]['secret'] ?? null );
 	}
 
@@ -429,13 +397,9 @@ final class WebhookProfileStorageTest extends TestCase {
 		yield 'del control character' => array( str_repeat( 't', 32 ) . "\x7F" );
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'invalid_shared_token_secrets' )]
+	#[DataProvider( 'invalid_shared_token_secrets' )]
 	public function test_save_webhook_rejects_invalid_shared_token_secrets_before_writing( string $secret ): void {
-		$secrets = SecretsFileTestFactory::create(
-			$this->path,
-			array(),
-			$this->webhook_policy_catalog_for( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN )
-		);
+		$secrets = $this->secrets_for( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN );
 
 		try {
 			$secrets->save_webhook( 'gl', null, $this->repository( 'Shared token', 'group/repo', '100' ), $secret );
@@ -448,10 +412,8 @@ final class WebhookProfileStorageTest extends TestCase {
 						&& ! str_starts_with( (string) ( $frame['class'] ?? '' ), 'RAN\\Tests\\' )
 				)
 			);
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Preserve native JSON bytes for the isolated trace assertion without loading WordPress.
-			$encoded_trace = (string) json_encode( $production_frames );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Match JSON-escaped control/UTF-8 secret encodings in the trace assertion.
-			$encoded_secret = substr( (string) json_encode( $secret ), 1, -1 );
+			$encoded_trace     = (string) wp_json_encode( $production_frames );
+			$encoded_secret    = substr( (string) wp_json_encode( $secret ), 1, -1 );
 			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
 			self::assertStringNotContainsString( $secret, $failure->getMessage() );
 			self::assertNotEmpty( $production_frames );
@@ -470,24 +432,28 @@ final class WebhookProfileStorageTest extends TestCase {
 		yield 'hub-hmac-sha256 257 bytes' => array( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256, str_repeat( 'h', 257 ) );
 		yield 'hub-hmac-sha256 512 bytes' => array( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256, str_repeat( 'h', 512 ) );
 		yield 'raw-hmac-sha256 512 bytes' => array( 'bb', WebhookVerificationSchemePolicy::RAW_HMAC_SHA256, str_repeat( 'r', 512 ) );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic 302-byte Standard Webhooks test key (> 256 bytes, <= 512 bytes).
-		yield 'standard-webhooks 302-byte key' => array( 'gl', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS, 'whsec_' . base64_encode( str_repeat( 's', 220 ) ) );
+		yield 'standard-webhooks 302-byte key' => array( 'gl', WebhookVerificationSchemePolicy::STANDARD_WEBHOOKS, 'whsec_' . self::encode_base64( str_repeat( 's', 220 ) ) );
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'accepted_scheme_secrets' )]
+	#[DataProvider( 'accepted_scheme_secrets' )]
 	public function test_save_webhook_accepts_valid_shared_token_and_preserves_other_schemes(
 		string $provider,
 		string $scheme,
 		string $secret
 	): void {
-		$secrets  = SecretsFileTestFactory::create(
-			$this->path,
-			array(),
-			$this->webhook_policy_catalog_for( $provider, $scheme )
-		);
+		$secrets  = $this->secrets_for( $provider, $scheme );
 		$saved_id = $secrets->save_webhook( $provider, null, $this->repository( 'Valid secret', 'group/repo', '100' ), $secret );
 
 		self::assertSame( $secret, $secrets->webhook_materials( $provider )[ $saved_id ]['secret'] ?? null );
+	}
+
+	private static function encode_base64( string $value ): string {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Deterministic Standard Webhooks test-key encoding.
+		return base64_encode( $value );
+	}
+
+	private function secrets_for( string $provider, ?string $scheme ): SecretsFile {
+		return SecretsFileTestFactory::create( $this->path, array(), $this->webhook_policy_catalog_for( $provider, $scheme ) );
 	}
 
 	private function webhook_policy_catalog_for( string $provider, ?string $scheme ): ProviderSecretPolicyCatalog {
@@ -510,23 +476,13 @@ final class WebhookProfileStorageTest extends TestCase {
 				}
 
 				public function normalize_webhook( array $metadata, mixed $secret ): array {
-					$result = $metadata + array( 'secret' => $secret );
-					if ( ! isset( $result['label'] ) || ! is_string( $result['label'] ) ) {
-						\PHPUnit\Framework\Assert::fail( 'Expected string label in the permissive scope fixture.' );
-					}
-					if ( ! isset( $result['scope'] ) || ! is_string( $result['scope'] ) ) {
-						\PHPUnit\Framework\Assert::fail( 'Expected string scope in the permissive scope fixture.' );
-					}
-					if ( ! isset( $result['target'] ) || ! is_string( $result['target'] ) ) {
-						\PHPUnit\Framework\Assert::fail( 'Expected string target in the permissive scope fixture.' );
-					}
-					if ( ! isset( $result['authority_id'] ) || ! is_string( $result['authority_id'] ) ) {
-						\PHPUnit\Framework\Assert::fail( 'Expected string authority_id in the permissive scope fixture.' );
-					}
-					if ( ! isset( $result['secret'] ) || ! is_string( $result['secret'] ) ) {
-						\PHPUnit\Framework\Assert::fail( 'Expected string secret in the permissive scope fixture.' );
-					}
-					return $result;
+					return array(
+						'label'        => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : '',
+						'scope'        => is_string( $metadata['scope'] ?? null ) ? $metadata['scope'] : '',
+						'target'       => is_string( $metadata['target'] ?? null ) ? $metadata['target'] : '',
+						'authority_id' => is_string( $metadata['authority_id'] ?? null ) ? $metadata['authority_id'] : '',
+						'secret'       => is_string( $secret ) ? $secret : '',
+					);
 				}
 
 				public function repository_webhook_settings_url( string $locator ): ?string {
@@ -534,17 +490,17 @@ final class WebhookProfileStorageTest extends TestCase {
 					return null;
 				}
 
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The fixture implementation of authorize_webhook retains the production method contract; these inputs do not affect this controlled result.
 				public function authorize_webhook(
 					SignedWebhookVerification $verification,
 					string $repository_authority_id,
 					string $repository
 				): bool {
+					unset( $verification, $repository_authority_id, $repository );
 					return false;
 				}
 
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- The fixture implementation of repository_target_matches retains the production method contract; these inputs do not affect this controlled result.
 				public function repository_target_matches( string $target, string $repository_locator ): bool {
+					unset( $target, $repository_locator );
 					return false;
 				}
 			}

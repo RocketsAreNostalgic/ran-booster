@@ -19,18 +19,158 @@ use RAN\WordPress\ExtensionUpdates;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor;
 
+/** Verifies ExtensionUpdates registration, descriptor admission, offer suppression, admin-shell notice scoping, and secret-free logging. */
 final class ExtensionUpdatesTest extends TestCase {
 	use CapturesBoosterLog;
 
 	private bool $fail_ownership_read = false;
 
+	public function test_does_not_register_a_compatible_catalogue_extension_with_existing_management(): void {
+		$runtime = $this->recording_runtime();
+		$checked = array();
+		$this->updates(
+			$runtime,
+			static function ( string $plugin ) use ( &$checked ): bool {
+				$checked[] = $plugin;
+				return true;
+			},
+			fn (): array => array( $this->extension( 'Installed, inactive' ) )
+		)->register();
+
+		self::assertSame( array( 'example/example.php' ), $checked );
+		self::assertSame( array(), $runtime->plugins );
+		self::assertSame( array(), $runtime->admissions );
+	}
+
+	public function test_offer_suppression_and_unavailable_registrar_boundaries(): void {
+		$offer         = (object) array( 'new_version' => '1.2.4' );
+		$sibling       = array( 'other/other.php' => $offer );
+		$observers     = array(
+			'ran_booster_external_fixture_addon_actions',
+			'ran_booster_external_fixture_actions',
+			'ran_booster_get_test_actions',
+			'ran_booster_extension_update_actions',
+			'ran_booster_extension_update_filters',
+			'ran_booster_runtime_actions',
+		);
+		$prior_actions = array_key_exists( 'ran_booster_extension_update_actions', $GLOBALS ) ? array( $GLOBALS['ran_booster_extension_update_actions'] ) : null;
+		$prior_filters = array_key_exists( 'ran_booster_extension_update_filters', $GLOBALS ) ? array( $GLOBALS['ran_booster_extension_update_filters'] ) : null;
+
+		try {
+			// 1. Shared hook stubs leave uninitialized observer globals untouched.
+			foreach ( $observers as $key ) {
+				unset( $GLOBALS[ $key ] );
+			}
+			$callback = static function (): void {};
+			\add_action( 'admin_notices', $callback );
+			\add_filter( 'site_transient_update_plugins', static fn ( mixed $value ): mixed => $value, 20, 1 );
+			foreach ( $observers as $key ) {
+				self::assertArrayNotHasKey( $key, $GLOBALS, "Unopted observer global {$key} must stay absent." );
+			}
+			$GLOBALS['ran_booster_extension_update_actions'] = array();
+			\add_action( 'admin_notices', $callback );
+			self::assertSame( array( $callback ), $GLOBALS['ran_booster_extension_update_actions']['admin_notices'] );
+			foreach ( array_diff( $observers, array( 'ran_booster_extension_update_actions' ) ) as $key ) {
+				self::assertArrayNotHasKey( $key, $GLOBALS, "Unrelated observer global {$key} must stay absent." );
+			}
+			unset( $GLOBALS['ran_booster_extension_update_actions'] );
+
+			// 2. Ineligible ownership is checked lazily only for matching offers.
+			$GLOBALS['ran_booster_extension_update_filters'] = array();
+			$entries = array_map(
+				fn ( string $slug ): array => $this->extension(
+					'absent' === $slug ? 'Not installed' : 'Active',
+					array(
+						'plugin'     => "$slug/$slug.php",
+						'compatible' => 'absent' === $slug,
+					)
+				),
+				array( 'managed', 'unmanaged', 'unknown', 'absent' )
+			);
+			$checked = array();
+			$this->updates(
+				new \stdClass(),
+				static function ( string $plugin ) use ( &$checked ): bool {
+					$checked[] = $plugin;
+					if ( 'unknown/unknown.php' === $plugin ) {
+						throw new \RuntimeException( 'Synthetic ownership read failure.' );
+					}
+					return 'managed/managed.php' === $plugin;
+				},
+				static fn (): array => $entries
+			)->register();
+
+			self::assertSame( array(), $checked );
+			self::assertArrayNotHasKey( 'ran_booster_extension_update_actions', $GLOBALS );
+			self::assertSame( array(), $this->read_offers( array() ) );
+			self::assertSame( $sibling, $this->read_offers( $sibling ) );
+			self::assertSame( array(), $checked );
+			$plugin_ids = array_column( $entries, 'plugin' );
+			self::assertSame(
+				$sibling + array( 'managed/managed.php' => $offer ),
+				$this->read_offers( $sibling + array_fill_keys( $plugin_ids, $offer ) )
+			);
+			self::assertSame( $plugin_ids, $checked );
+
+			// 3. Eligible ownership read failure blocks registration and suppresses only its offer without rechecking.
+			$GLOBALS['ran_booster_extension_update_filters'] = array();
+			$failed_checks                                   = array();
+			$this->updates(
+				new \stdClass(),
+				static function ( string $plugin ) use ( &$failed_checks ): bool {
+					$failed_checks[] = $plugin;
+					throw new \RuntimeException( 'Synthetic ownership read failure.' );
+				},
+				fn (): array => array( $this->extension( 'Installed, inactive' ) )
+			)->register();
+
+			self::assertSame( array( 'example/example.php' ), $failed_checks );
+			self::assertArrayNotHasKey( 'ran_booster_extension_update_actions', $GLOBALS );
+			self::assertSame( $sibling, $this->read_offers( $sibling + array( 'example/example.php' => $offer ) ) );
+			self::assertSame( array( 'example/example.php' ), $failed_checks );
+
+			// 4. Unavailable registrar stays headless without a callback and invokes a supplied callback once.
+			$GLOBALS['ran_booster_extension_update_actions'] = array();
+			$GLOBALS['ran_booster_extension_update_filters'] = array();
+			$two_extensions                                  = array(
+				$this->extension( 'Active' ),
+				$this->extension( 'Active', array( 'plugin' => 'second/second.php' ) ),
+			);
+			$this->updates( new \stdClass(), self::unmanaged( ... ), static fn (): array => $two_extensions )->register();
+
+			self::assertSame( array(), $GLOBALS['ran_booster_extension_update_actions'] );
+			self::assertSame( array(), $this->read_offers( array_fill_keys( array( 'example/example.php', 'second/second.php' ), $offer ) ) );
+			$notice_calls = 0;
+			$this->updates(
+				new \stdClass(),
+				self::unmanaged( ... ),
+				static fn (): array => $two_extensions,
+				null,
+				static function () use ( &$notice_calls ): void {
+					++$notice_calls;
+				}
+			)->register();
+			self::assertSame( 1, $notice_calls );
+		} finally {
+			if ( null !== $prior_actions ) {
+				$GLOBALS['ran_booster_extension_update_actions'] = $prior_actions[0];
+			} else {
+				unset( $GLOBALS['ran_booster_extension_update_actions'] );
+			}
+			if ( null !== $prior_filters ) {
+				$GLOBALS['ran_booster_extension_update_filters'] = $prior_filters[0];
+			} else {
+				unset( $GLOBALS['ran_booster_extension_update_filters'] );
+			}
+		}
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_registration_and_descriptor_admission_enforce_limits_and_live_catalogue(): void {
+	public function test_registration_admission_guard_logging_and_admin_shell_dependency_notice(): void {
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 2097152 );
-		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
-			define( 'WP_PLUGIN_DIR', '/tmp/wp-plugins' );
-		}
+		define( 'WP_PLUGIN_DIR', '/tmp/wp-plugins' );
+		$active = fn (): array => array( $this->extension( 'Active' ) );
 
 		// 1. Compatible active and inactive catalogue extensions register through one path and enforce descriptor admission.
 		$runtime                   = $this->recording_runtime();
@@ -89,154 +229,26 @@ final class ExtensionUpdatesTest extends TestCase {
 				++$headless_checks;
 				return false;
 			},
-			fn (): array => array( $this->extension( 'Active' ) )
+			$active
 		)->register();
 		self::assertSame( 1, $headless_checks );
-	}
 
-	public function test_does_not_register_a_compatible_catalogue_extension_with_existing_management(): void {
-		$runtime = $this->recording_runtime();
-		$checked = array();
-		$this->updates(
-			$runtime,
-			static function ( string $plugin ) use ( &$checked ): bool {
-				$checked[] = $plugin;
-				return true;
-			},
-			fn (): array => array( $this->extension( 'Installed, inactive' ) )
-		)->register();
-
-		self::assertSame( array( 'example/example.php' ), $checked );
-		self::assertSame( array(), $runtime->plugins );
-		self::assertSame( array(), $runtime->admissions );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_offer_suppression_operation_guard_unavailable_registrar_and_secret_free_logging(): void {
+		// Load WordPress hook stubs only after verifying headless offer-suppression safety above.
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$offer   = (object) array( 'new_version' => '1.2.4' );
-		$sibling = array( 'other/other.php' => $offer );
-
-		// 1. Shared hook stubs leave uninitialized observer globals untouched.
-		$observers = array(
-			'ran_booster_external_fixture_addon_actions',
-			'ran_booster_external_fixture_actions',
-			'ran_booster_get_test_actions',
-			'ran_booster_extension_update_actions',
-			'ran_booster_extension_update_filters',
-			'ran_booster_runtime_actions',
-		);
-		foreach ( $observers as $key ) {
-			unset( $GLOBALS[ $key ] );
-		}
-		$callback = static function (): void {};
-		$filter   = static fn ( mixed $value ): mixed => $value;
-		\add_action( 'admin_notices', $callback );
-		\add_filter( 'site_transient_update_plugins', $filter, 20, 1 );
-		foreach ( $observers as $key ) {
-			self::assertArrayNotHasKey( $key, $GLOBALS, "Unopted observer global {$key} must stay absent." );
-		}
-		$GLOBALS['ran_booster_extension_update_actions'] = array();
-		\add_action( 'admin_notices', $callback );
-		self::assertSame( array( $callback ), $GLOBALS['ran_booster_extension_update_actions']['admin_notices'] );
-		foreach ( array_diff( $observers, array( 'ran_booster_extension_update_actions' ) ) as $key ) {
-			self::assertArrayNotHasKey( $key, $GLOBALS, "Unrelated observer global {$key} must stay absent." );
-		}
-		unset( $GLOBALS['ran_booster_extension_update_actions'] );
-
-		// 2. Ineligible ownership is checked lazily only for matching offers.
-		$GLOBALS['ran_booster_extension_update_filters'] = array();
-		$entries = array();
-		foreach ( array( 'managed', 'unmanaged', 'unknown', 'absent' ) as $slug ) {
-			$entries[] = $this->extension(
-				'absent' === $slug ? 'Not installed' : 'Active',
-				array(
-					'plugin'     => "$slug/$slug.php",
-					'compatible' => 'absent' === $slug,
-				)
-			);
-		}
-		$checked = array();
-		$this->updates(
-			new \stdClass(),
-			static function ( string $plugin ) use ( &$checked ): bool {
-				$checked[] = $plugin;
-				if ( 'unknown/unknown.php' === $plugin ) {
-					throw new \RuntimeException( 'Synthetic ownership read failure.' );
-				}
-				return 'managed/managed.php' === $plugin;
-			},
-			static fn (): array => $entries
-		)->register();
-
-		self::assertSame( array(), $checked );
-		self::assertArrayNotHasKey( 'ran_booster_extension_update_actions', $GLOBALS );
-		self::assertSame( array(), $this->read_offers( array() ) );
-		self::assertSame( $sibling, $this->read_offers( $sibling ) );
-		self::assertSame( array(), $checked );
-		$plugin_ids = array_column( $entries, 'plugin' );
-		self::assertSame(
-			$sibling + array( 'managed/managed.php' => $offer ),
-			$this->read_offers( $sibling + array_fill_keys( $plugin_ids, $offer ) )
-		);
-		self::assertSame( $plugin_ids, $checked );
-
-		// 3. Eligible ownership read failure blocks registration and suppresses only its offer without rechecking.
-		$GLOBALS['ran_booster_extension_update_filters'] = array();
-		$failed_checks                                   = array();
-		$this->updates(
-			new \stdClass(),
-			static function ( string $plugin ) use ( &$failed_checks ): bool {
-				$failed_checks[] = $plugin;
-				throw new \RuntimeException( 'Synthetic ownership read failure.' );
-			},
-			fn (): array => array( $this->extension( 'Installed, inactive' ) )
-		)->register();
-
-		self::assertSame( array( 'example/example.php' ), $failed_checks );
-		self::assertArrayNotHasKey( 'ran_booster_extension_update_actions', $GLOBALS );
-		self::assertSame( $sibling, $this->read_offers( $sibling + array( 'example/example.php' => $offer ) ) );
-		self::assertSame( array( 'example/example.php' ), $failed_checks );
-
-		// 4. Unavailable registrar stays headless without a callback and invokes a supplied callback once.
-		$GLOBALS['ran_booster_extension_update_actions'] = array();
-		$GLOBALS['ran_booster_extension_update_filters'] = array();
-		$two_extensions                                  = array(
-			$this->extension( 'Active' ),
-			$this->extension( 'Active', array( 'plugin' => 'second/second.php' ) ),
-		);
-		$this->updates( new \stdClass(), self::unmanaged( ... ), static fn (): array => $two_extensions )->register();
-
-		self::assertSame( array(), $GLOBALS['ran_booster_extension_update_actions'] );
-		self::assertSame( array(), $this->read_offers( array_fill_keys( array( 'example/example.php', 'second/second.php' ), $offer ) ) );
-		$notice_calls = 0;
-		$this->updates(
-			new \stdClass(),
-			self::unmanaged( ... ),
-			static fn (): array => $two_extensions,
-			null,
-			static function () use ( &$notice_calls ): void {
-				++$notice_calls;
-			}
-		)->register();
-		self::assertSame( 1, $notice_calls );
-
-		// 5. Operation guard is forwarded and short-circuits admission and suppression post-latch.
-		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
-			define( 'WP_PLUGIN_DIR', '/tmp/wp-plugins' );
-		}
-		$GLOBALS['ran_booster_extension_update_filters'] = array();
-
-		$allowed          = true;
-		$guard_runtime    = $this->recording_runtime();
-		$ineligible       = $this->extension(
+		$offer      = (object) array( 'new_version' => '1.2.4' );
+		$sibling    = array( 'other/other.php' => $offer );
+		$ineligible = $this->extension(
 			'Active',
 			array(
 				'plugin'     => 'ineligible/ineligible.php',
 				'compatible' => false,
 			)
 		);
+
+		// 4. Operation guard is forwarded and short-circuits admission and suppression post-latch.
+		$GLOBALS['ran_booster_extension_update_filters'] = array();
+		$allowed          = true;
+		$guard_runtime    = $this->recording_runtime();
 		$ownership_checks = 0;
 		$this->updates(
 			$guard_runtime,
@@ -263,17 +275,14 @@ final class ExtensionUpdatesTest extends TestCase {
 		self::assertSame( $sibling, $this->read_offers( array( 'ineligible/ineligible.php' => $offer ) + $sibling ) );
 		self::assertSame( 1, $ownership_checks, 'Post-latch suppression must drop offers without querying managed package ownership again.' );
 
-		// 6. Throwing register(), admits(), and suppress() callbacks and abnormal boot failures log secret-free diagnostics.
+		// 5. Throwing register(), admits(), and suppress() callbacks and abnormal boot failures log secret-free diagnostics.
 		$GLOBALS['ran_booster_extension_update_filters'] = array();
 		$this->start_log_capture();
 		try {
 			$this->updates(
 				new \stdClass(),
-				static function ( string $plugin ): bool {
-					unset( $plugin );
-					throw new \RuntimeException( 'ghp_secret_register_extension_1234567890' );
-				},
-				fn (): array => array( $this->extension( 'Active' ) )
+				self::throwing_ownership( 'ghp_secret_register_extension_1234567890' ),
+				$active
 			)->register();
 
 			$admits_runtime            = $this->recording_runtime();
@@ -287,17 +296,14 @@ final class ExtensionUpdatesTest extends TestCase {
 					}
 					return false;
 				},
-				fn (): array => array( $this->extension( 'Active' ) )
+				$active
 			)->register();
 			$this->fail_ownership_read = true;
 			self::assertFalse( ( $admits_runtime->admissions[0] )( $this->descriptor() ) );
 
 			$this->updates(
 				new \stdClass(),
-				static function ( string $plugin ): bool {
-					unset( $plugin );
-					throw new \RuntimeException( 'ghp_secret_suppress_extension_1234567890' );
-				},
+				self::throwing_ownership( 'ghp_secret_suppress_extension_1234567890' ),
 				static fn (): array => array( $ineligible )
 			)->register();
 			self::assertSame( array(), $this->read_offers( array( 'ineligible/ineligible.php' => $offer ) ) );
@@ -314,8 +320,8 @@ final class ExtensionUpdatesTest extends TestCase {
 			self::assertStringContainsString( '"package_slug":"ineligible"', $exception_lines[2] );
 
 			// Abnormal boot failures (registrar_unavailable, not_registered) still log.
-			$this->updates( new \stdClass(), self::unmanaged( ... ), fn (): array => array( $this->extension( 'Active' ) ) )->register();
-			$this->updates( $this->recording_runtime( false ), self::unmanaged( ... ), fn (): array => array( $this->extension( 'Active' ) ) )->register();
+			$this->updates( new \stdClass(), self::unmanaged( ... ), $active )->register();
+			$this->updates( $this->recording_runtime( false ), self::unmanaged( ... ), $active )->register();
 
 			$all_lines = $this->captured_log_lines();
 			self::assertCount( 5, $all_lines );
@@ -328,53 +334,41 @@ final class ExtensionUpdatesTest extends TestCase {
 		} finally {
 			$this->stop_log_capture();
 		}
-	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_dependency_notice_uses_admin_shell_scope_and_translated_submenu_hook(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		unset( $GLOBALS['ran_booster_test_plugin_page_hookname'] );
+		// 6. Dependency notice uses the admin-shell scope and follows translated Extensions submenu hook prefixes.
+		// Runs inside this isolated process because RAN\Admin\add_action() stubs loaded by sibling Admin tests shadow global add_action().
+		list( $output, $deferred ) = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
+		self::assertSame( '', $output );
+		self::assertStringContainsString( 'notice notice-warning inline', $deferred );
+		self::assertSame( 1, substr_count( $deferred, 'Native extension updates are unavailable' ) );
+		// Booster screens load the static Notice CSS, so the notice is a static Notice there.
+		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $deferred );
+		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>[^<]+</p></div><svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg></div>~', $deferred );
 
-		// 1. Default admin shell scope across Booster Extensions, Plugins, Dashboard, and legacy hook IDs.
-		foreach ( array( 'booster_page_ran-booster-extensions', 'plugins', 'dashboard', 'ran-booster_page_ran-booster-extensions' ) as $screen_id ) {
+		list( $output, $deferred ) = $this->render_unavailable_notice( 'plugins' );
+		self::assertStringContainsString( 'notice notice-warning', $output );
+		self::assertStringNotContainsString( 'notice notice-warning inline', $output );
+		// The Plugins screen may not load the static Notice CSS; it renders a native WordPress admin notice.
+		self::assertStringNotContainsString( 'ran-wp-ui-notice', $output );
+		self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $output );
+		self::assertStringContainsString( '<p>Native extension updates are unavailable', $output );
+		self::assertSame( '', $deferred );
+
+		foreach ( array( 'dashboard', 'ran-booster_page_ran-booster-extensions' ) as $screen_id ) {
 			list( $output, $deferred ) = $this->render_unavailable_notice( $screen_id );
-			if ( 'booster_page_ran-booster-extensions' === $screen_id ) {
-				self::assertSame( '', $output );
-				self::assertStringContainsString( 'notice notice-warning inline', $deferred );
-				self::assertSame( 1, substr_count( $deferred, 'Native extension updates are unavailable' ) );
-				// Booster screens load the static Notice CSS, so the notice is a static Notice there.
-				self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $deferred );
-				self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>[^<]+</p></div><svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg></div>~', $deferred );
-			} elseif ( 'plugins' === $screen_id ) {
-				self::assertStringContainsString( 'notice notice-warning', $output );
-				self::assertStringNotContainsString( 'notice notice-warning inline', $output );
-				// The Plugins screen may not load the static Notice CSS; it renders a native WordPress admin notice.
-				self::assertStringNotContainsString( 'ran-wp-ui-notice', $output );
-				self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $output );
-				self::assertStringContainsString( '<p>Native extension updates are unavailable', $output );
-				self::assertSame( '', $deferred );
-			} else {
-				self::assertSame( '', $output );
-				self::assertSame( '', $deferred );
-			}
+			self::assertSame( '', $output );
+			self::assertSame( '', $deferred );
 		}
 
-		// 2. Translated Extensions submenu hook prefix switches the Booster shell screen match cleanly.
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
-		try {
-			foreach ( array( 'propulseur_page_ran-booster-extensions', 'booster_page_ran-booster-extensions' ) as $screen_id ) {
-				list( $output, $deferred ) = $this->render_unavailable_notice( $screen_id );
-				self::assertSame( '', $output );
-				if ( 'propulseur_page_ran-booster-extensions' === $screen_id ) {
-					self::assertStringContainsString( 'notice notice-warning inline ran-wp-ui-notice', $deferred );
-				} else {
-					self::assertSame( '', $deferred );
-				}
-			}
-		} finally {
-			unset( $GLOBALS['ran_booster_test_plugin_page_hookname'] );
-		}
+
+		list( $output, $deferred ) = $this->render_unavailable_notice( 'propulseur_page_ran-booster-extensions' );
+		self::assertSame( '', $output );
+		self::assertStringContainsString( 'notice notice-warning inline ran-wp-ui-notice', $deferred );
+
+		list( $output, $deferred ) = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
+		self::assertSame( '', $output );
+		self::assertSame( '', $deferred );
 	}
 
 	/**
@@ -392,22 +386,33 @@ final class ExtensionUpdatesTest extends TestCase {
 		return false;
 	}
 
+	/** @return \Closure(string): bool */
+	private static function throwing_ownership( string $message ): \Closure {
+		return static function ( string $plugin ) use ( $message ): bool {
+			unset( $plugin );
+			throw new \RuntimeException( $message );
+		};
+	}
+
+	private static function capture_output( callable $render ): string {
+		ob_start();
+		try {
+			$render();
+			return (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+	}
+
 	/** @return array{0: string, 1: string} */
 	private function render_unavailable_notice( string $screen_id ): array {
 		$GLOBALS['ran_booster_notice_scope_screen']      = (object) array( 'id' => $screen_id );
 		$GLOBALS['ran_booster_extension_update_actions'] = array();
 		$this->updates( new \stdClass(), self::unmanaged( ... ), fn (): array => array( $this->extension( 'Active' ) ), null, ExtensionsController::register_updates_unavailable_notice( ... ) )->register();
 		self::assertIsArray( $GLOBALS['ran_booster_extension_update_actions']['admin_notices'] ?? null );
-		$notice = $GLOBALS['ran_booster_extension_update_actions']['admin_notices'][0];
-		ob_start();
-		$notice();
-		$output = (string) ob_get_clean();
-		ob_start();
-		BoosterNoticeScope::render_shell_notices();
-		$deferred = (string) ob_get_clean();
-		ob_start();
-		BoosterNoticeScope::render_shell_notices();
-		self::assertSame( '', (string) ob_get_clean() );
+		$output   = self::capture_output( $GLOBALS['ran_booster_extension_update_actions']['admin_notices'][0] );
+		$deferred = self::capture_output( BoosterNoticeScope::render_shell_notices( ... ) );
+		self::assertSame( '', self::capture_output( BoosterNoticeScope::render_shell_notices( ... ) ) );
 
 		return array( $output, $deferred );
 	}
@@ -461,13 +466,11 @@ final class ExtensionUpdatesTest extends TestCase {
 
 					public function plugin( mixed ...$arguments ): object {
 						( $this->record_plugin )( $arguments );
-						return new class( $this->register_result ) {
-							public function __construct( private bool $register_result ) {}
+						return $this;
+					}
 
-							public function register(): bool {
-								return $this->register_result;
-							}
-						};
+					public function register(): bool {
+						return $this->register_result;
 					}
 				};
 			}

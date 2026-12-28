@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for PackageMutationGuard runtime, filesystem, and PackageSnapshotMatcher guards.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,32 +12,31 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/PackageMutationGuardWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Portability/WpPusherCoexistenceWordPressFunctions.php';
 
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
-use RAN\Deployment\DeploymentCheckFailure;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\PackageMutationGuard;
-use RAN\Deployment\PackageSnapshotMatcher;
-use RAN\ManagedRepository;
-use RAN\PackageOperation;
-use RAN\PackageSource;
-use RAN\Plugin;
+use RAN\{ManagedRepository, PackageOperation, PackageSource, Plugin};
+use RAN\Deployment\{DeploymentCheckFailure, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, PackageMutationGuard, PackageSnapshotMatcher};
+use RAN\Tests\Support\AssertsExceptions;
+use ReflectionMethod;
 use RuntimeException;
 
+/** Verifies PackageMutationGuard safety checks and PackageSnapshotMatcher field parity. */
 final class PackageMutationGuardTest extends TestCase {
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	use AssertsExceptions;
+
+	private const ADOPTION_TOKEN     = 'gh:42:11111111-1111-4111-8111-111111111111';
+	private const ALT_ADOPTION_TOKEN = 'gh:42:22222222-2222-4222-8222-222222222222';
+
+	#[Before]
+	protected function set_up_guard_stubs(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$GLOBALS['ran_booster_package_mutation_guard_contexts']  = array();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function reset_guard_stubs(): void {
 		unset(
 			$GLOBALS['ran_booster_package_mutation_guard_multisite'],
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
@@ -45,26 +49,23 @@ final class PackageMutationGuardTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
 
 		foreach ( array( 'install-plugin', 'install-theme', 'edit-plugin', 'edit-theme', 'update-plugin', 'update-theme', 'unlink-plugin', 'unlink-theme', 'unlink-delete-plugin', 'unlink-delete-theme' ) as $action ) {
-			try {
-				PackageMutationGuard::assert_admin_action_allowed( action: $action, request: array() );
-				self::fail( 'Expected multisite package operations to be rejected.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertSame(
-					'Booster managed operations are unavailable on WordPress Multisite.',
-					$exception->getMessage()
-				);
-			}
+			self::assert_throws(
+				RuntimeException::class,
+				static fn () => PackageMutationGuard::assert_admin_action_allowed( action: $action, request: array() ),
+				'Expected multisite package operations to be rejected: ' . $action,
+				'Booster managed operations are unavailable on WordPress Multisite.'
+			);
 		}
 	}
 
 	public function test_only_the_exact_booster_plugin_file_is_rejected(): void {
 		foreach ( array( 'ran-booster/ran-booster.php', 'ran-booster\\ran-booster.php' ) as $identifier ) {
-			try {
-				PackageMutationGuard::assert_admin_action_allowed( 'update-plugin', array( 'file' => $identifier ) );
-				self::fail( 'Expected Booster to reject its exact plugin file.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertStringContainsString( 'own plugin files', $exception->getMessage() );
-			}
+			$exception = self::assert_throws(
+				RuntimeException::class,
+				static fn () => PackageMutationGuard::assert_admin_action_allowed( 'update-plugin', array( 'file' => $identifier ) ),
+				'Expected Booster to reject its exact plugin file: ' . $identifier
+			);
+			self::assertStringContainsString( 'own plugin files', $exception->getMessage() );
 		}
 	}
 
@@ -87,14 +88,13 @@ final class PackageMutationGuardTest extends TestCase {
 	}
 
 	public function test_installed_plugin_link_guard_rejects_only_the_exact_booster_file(): void {
-		$this->expectException( RuntimeException::class );
-		PackageMutationGuard::assert_plugin_file_allowed( 'ran-booster/ran-booster.php' );
-	}
-
-	public function test_installed_plugin_link_guard_allows_a_similar_name(): void {
 		PackageMutationGuard::assert_plugin_file_allowed( 'ran-booster-extra/ran-booster.php' );
-
-		$this->addToAssertionCount( 1 );
+		$exception = self::assert_throws(
+			RuntimeException::class,
+			static fn () => PackageMutationGuard::assert_plugin_file_allowed( 'ran-booster/ran-booster.php' ),
+			'Expected exact Booster plugin file to be rejected.'
+		);
+		self::assertStringContainsString( 'own plugin files', $exception->getMessage() );
 	}
 
 	public function test_target_cap_allows_sixty_four_targets_and_rejects_the_sixty_fifth(): void {
@@ -108,300 +108,201 @@ final class PackageMutationGuardTest extends TestCase {
 		self::assertSame( array( 'ran-booster' ), $GLOBALS['ran_booster_package_mutation_guard_contexts'] );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		try {
-			PackageMutationGuard::assert_filesystem_mutation_allowed();
-			self::fail( 'Disabled WordPress file modifications must refuse the mutation.' );
-		} catch ( DeploymentCheckFailure $failure ) {
-			// A closed code, so the administrator sees its copy instead of the generic notice.
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED, $failure->outcome_code );
-			self::assertInstanceOf( RuntimeException::class, $failure );
-		}
+
+		$failure = self::assert_throws(
+			DeploymentCheckFailure::class,
+			static fn () => PackageMutationGuard::assert_filesystem_mutation_allowed(),
+			'Disabled WordPress file modifications must refuse the mutation.'
+		);
+		// A closed code, so the administrator sees its copy instead of the generic notice.
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILE_MODS_DISABLED, $failure->outcome_code );
+		self::assertInstanceOf( RuntimeException::class, $failure );
 	}
 
-	public function test_only_a_plugin_folder_that_folds_to_booster_is_booster_folder(): void {
-		self::assertTrue( PackageMutationGuard::is_booster_folder( 'plugin', 'ran-booster' ) );
-		self::assertTrue( PackageMutationGuard::is_booster_folder( 'plugin', 'RAN-Booster' ) );
-		self::assertFalse( PackageMutationGuard::is_booster_folder( 'plugin', 'ran-booster-pro' ) );
-		self::assertFalse( PackageMutationGuard::is_booster_folder( 'theme', 'ran-booster' ) );
+	/** @return array<string, array{string, string, bool}> */
+	public static function booster_folder_cases(): array {
+		return array(
+			'exact plugin folder'  => array( 'plugin', 'ran-booster', true ),
+			'mixed-case plugin'    => array( 'plugin', 'RAN-Booster', true ),
+			'similar plugin slug'  => array( 'plugin', 'ran-booster-pro', false ),
+			'theme with same slug' => array( 'theme', 'ran-booster', false ),
+		);
+	}
+
+	#[DataProvider( 'booster_folder_cases' )]
+	public function test_only_a_plugin_folder_that_folds_to_booster_is_booster_folder( string $type, string $folder, bool $expected ): void {
+		self::assertSame( $expected, PackageMutationGuard::is_booster_folder( $type, $folder ) );
 	}
 
 	public function test_any_entry_at_a_plugin_install_destination_counts_as_existing(): void {
-		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
-			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-guard-plugins' );
-		}
-		$root = (string) constant( 'WP_PLUGIN_DIR' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Provide the disposable plugin root when no earlier suite did.
-		self::assertTrue( is_dir( $root ) || mkdir( $root, 0700, true ) );
-		$prefix  = 'ran-booster-guard-' . bin2hex( random_bytes( 6 ) );
-		$entries = array(
-			'folder' => $prefix . '-folder',
-			'file'   => $prefix . '-file',
-			'link'   => $prefix . '-link',
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable empty folder owned by this test.
-		mkdir( $root . '/' . $entries['folder'] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable file owned by this test.
-		file_put_contents( $root . '/' . $entries['file'], '' );
-		symlink( $root . '/' . $prefix . '-missing', $root . '/' . $entries['link'] );
-		try {
-			foreach ( $entries as $kind => $folder ) {
-				self::assertTrue( PackageMutationGuard::install_destination_exists( 'plugin', $folder ), $kind );
+		self::with_plugin_entries(
+			'ran-booster-guard',
+			false,
+			static function ( string $root, string $prefix, array $entries ): void {
+				unset( $root );
+				foreach ( $entries as $kind => $folder ) {
+					self::assertTrue( PackageMutationGuard::install_destination_exists( 'plugin', $folder ), $kind );
+				}
+				self::assertFalse( PackageMutationGuard::install_destination_exists( 'plugin', $prefix . '-absent' ) );
 			}
-			self::assertFalse( PackageMutationGuard::install_destination_exists( 'plugin', $prefix . '-absent' ) );
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable folder owned by this test.
-			rmdir( $root . '/' . $entries['folder'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
-			unlink( $root . '/' . $entries['file'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
-			unlink( $root . '/' . $entries['link'] );
-		}
+		);
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_install_destination_state_returns_null_for_unreadable_plugin_root_containing_partial_directory(): void {
-		$root = sys_get_temp_dir() . '/ran-booster-guard-unreadable-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable plugin root owned by this isolated test.
-		self::assertTrue( mkdir( $root, 0700, true ) );
-		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
-			define( 'WP_PLUGIN_DIR', $root );
-		}
+		self::assertFalse( defined( 'WP_PLUGIN_DIR' ) );
+		$root    = sys_get_temp_dir() . '/ran-booster-guard-unreadable-' . bin2hex( random_bytes( 6 ) );
 		$partial = $root . '/partial-plugin';
 		try {
+			self::make_dir( $root );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR under a disposable unreadable root.
+			define( 'WP_PLUGIN_DIR', $root );
 			self::assertFalse( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable partial directory owned by this isolated test.
-			self::assertTrue( mkdir( $partial, 0700, true ) );
+			self::make_dir( $partial );
 			self::assertTrue( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make plugin root unreadable and unsearchable.
-			self::assertTrue( chmod( $root, 0000 ) );
+			self::set_mode( $root, 0000 );
 			if ( is_readable( $root ) ) {
 				self::markTestSkipped( 'chmod 0000 remains readable under the current user (e.g. root).' );
 			}
 			self::assertNull( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before cleanup.
-			chmod( $root, 0700 );
-			if ( is_dir( $partial ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable partial directory.
-				rmdir( $partial );
-			}
 			if ( is_dir( $root ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable plugin root.
-				rmdir( $root );
+				self::set_mode( $root, 0700 );
 			}
+			self::remove_path( $partial );
+			self::remove_path( $root );
 		}
 	}
 
 	public function test_mixed_case_plugin_destination_entries_collide_on_case_sensitive_scan(): void {
-		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
-			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-guard-plugins' );
-		}
-		$root = (string) constant( 'WP_PLUGIN_DIR' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Provide the disposable plugin root when no earlier suite did.
-		self::assertTrue( is_dir( $root ) || mkdir( $root, 0700, true ) );
-		$prefix  = 'Ran-Booster-Case-' . bin2hex( random_bytes( 6 ) );
-		$entries = array(
-			'folder' => $prefix . '-Folder',
-			'file'   => $prefix . '-File',
-			'link'   => $prefix . '-Link',
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable mixed-case folder owned by this test.
-		mkdir( $root . '/' . $entries['folder'] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable mixed-case file owned by this test.
-		file_put_contents( $root . '/' . $entries['file'], '' );
-		symlink( $root . '/' . $prefix . '-Missing', $root . '/' . $entries['link'] );
-		$scan = new \ReflectionMethod( PackageMutationGuard::class, 'directory_has_colliding_entry' );
-		try {
-			foreach ( $entries as $kind => $entry ) {
-				$lower = strtolower( $entry );
-				self::assertTrue( PackageMutationGuard::install_destination_exists( 'plugin', $lower ), $kind );
-				// Exercise the directory scan directly so case-insensitive hosts also verify the ext4 code path.
-				self::assertTrue( (bool) $scan->invoke( null, $root, $lower ), 'scan ' . $kind );
+		$scan = new ReflectionMethod( PackageMutationGuard::class, 'directory_has_colliding_entry' );
+		self::with_plugin_entries(
+			'Ran-Booster-Case',
+			true,
+			static function ( string $root, string $prefix, array $entries ) use ( $scan ): void {
+				foreach ( $entries as $kind => $entry ) {
+					$lower = strtolower( $entry );
+					self::assertTrue( PackageMutationGuard::install_destination_exists( 'plugin', $lower ), $kind );
+					// Exercise the directory scan directly so case-insensitive hosts also verify the ext4 code path.
+					self::assertTrue( $scan->invoke( null, $root, $lower ), 'scan ' . $kind );
+				}
+				$lower_prefix = strtolower( $prefix );
+				self::assertFalse( PackageMutationGuard::install_destination_exists( 'plugin', $lower_prefix . '-folder-extra' ) );
+				self::assertFalse( $scan->invoke( null, $root, $lower_prefix . '-folder-extra' ) );
+				self::assertFalse( $scan->invoke( null, $root, $lower_prefix . '-absent' ) );
 			}
-			self::assertFalse( PackageMutationGuard::install_destination_exists( 'plugin', strtolower( $prefix ) . '-folder-extra' ) );
-			self::assertFalse( (bool) $scan->invoke( null, $root, strtolower( $prefix ) . '-folder-extra' ) );
-			self::assertFalse( (bool) $scan->invoke( null, $root, strtolower( $prefix ) . '-absent' ) );
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable folder owned by this test.
-			rmdir( $root . '/' . $entries['folder'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
-			unlink( $root . '/' . $entries['file'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable entries owned by this test.
-			unlink( $root . '/' . $entries['link'] );
-		}
+		);
 	}
 
 	public function test_pre_install_blocker_enforces_shared_local_checks_in_priority_order(): void {
 		$maintenance = sys_get_temp_dir() . '/ran-booster-guard-maint-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable maintenance fixture owned by this test.
-		file_put_contents( $maintenance, '<?php $upgrading = time();' );
-		$dangling = sys_get_temp_dir() . '/ran-booster-guard-dangling-' . bin2hex( random_bytes( 6 ) );
-		symlink( sys_get_temp_dir() . '/ran-booster-missing-' . bin2hex( random_bytes( 6 ) ), $dangling );
+		$dangling    = sys_get_temp_dir() . '/ran-booster-guard-dangling-' . bin2hex( random_bytes( 6 ) );
+		$yes         = static fn (): bool => true;
+		$no          = static fn (): bool => false;
 		try {
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-			self::assertSame(
-				'file_mods_disabled',
-				PackageMutationGuard::pre_install_blocker( 'plugin', 'RAN-Booster', PackageSource::RELEASE_ASSET, 'ran-booster/ran-booster.php', check_file_mods: true, check_destination: true, destination_exists: static fn (): bool => true, unresolved_attempt: static fn (): bool => true, check_maintenance: true, maintenance_path: $maintenance )
-			);
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-
-			self::assertSame(
-				'self_update_blocked',
-				PackageMutationGuard::pre_install_blocker( 'plugin', 'RAN-Booster', PackageSource::RELEASE_ASSET, 'RAN-Booster/other.php', check_file_mods: true, check_destination: true, destination_exists: static fn (): bool => true, unresolved_attempt: static fn (): bool => true, check_maintenance: true, maintenance_path: $maintenance )
-			);
-			self::assertSame(
-				'self_update_blocked',
-				PackageMutationGuard::pre_install_blocker( 'plugin', 'other', PackageSource::RELEASE_ASSET, 'ran-booster/ran-booster.php' )
-			);
-			self::assertSame(
-				'destination_exists',
-				PackageMutationGuard::pre_install_blocker( 'plugin', 'example', PackageSource::RELEASE_ASSET, 'example/example.php', check_destination: true, destination_exists: static fn (): bool => true, unresolved_attempt: static fn (): bool => true, check_maintenance: true, maintenance_path: $maintenance )
-			);
-			self::assertSame(
-				'unresolved_attempt',
-				PackageMutationGuard::pre_install_blocker( 'plugin', 'example', PackageSource::RELEASE_ASSET, 'example/example.php', check_destination: true, destination_exists: static fn (): bool => false, unresolved_attempt: static fn (): bool => true, check_maintenance: true, maintenance_path: $maintenance )
-			);
-			self::assertSame(
-				'maintenance_active',
-				PackageMutationGuard::pre_install_blocker( 'plugin', 'example', PackageSource::RELEASE_ASSET, 'example/example.php', check_destination: true, destination_exists: static fn (): bool => false, unresolved_attempt: static fn (): bool => false, check_maintenance: true, maintenance_path: $maintenance )
-			);
+			self::write_file( $maintenance, '<?php $upgrading = time();' );
+			self::assertTrue( symlink( sys_get_temp_dir() . '/ran-booster-missing-' . bin2hex( random_bytes( 6 ) ), $dangling ) );
+			foreach ( array(
+				array( 'file_mods_disabled', false, 'RAN-Booster', 'ran-booster/ran-booster.php', true, true, $yes, $yes, true, $maintenance ),
+				array( 'self_update_blocked', true, 'RAN-Booster', 'RAN-Booster/other.php', true, true, $yes, $yes, true, $maintenance ),
+				array( 'self_update_blocked', true, 'other', 'ran-booster/ran-booster.php', false, false, null, null, false, null ),
+				array( 'destination_exists', true, 'example', 'example/example.php', false, true, $yes, $yes, true, $maintenance ),
+				array( 'unresolved_attempt', true, 'example', 'example/example.php', false, true, $no, $yes, true, $maintenance ),
+				array( 'maintenance_active', true, 'example', 'example/example.php', false, true, $no, $no, true, $maintenance ),
+				array( null, true, 'example', 'example/example.php', true, true, $no, $no, true, $maintenance . '-absent' ),
+			) as [ $expected, $file_mods, $folder, $identifier, $check_file_mods, $check_destination, $destination_exists, $unresolved_attempt, $check_maintenance, $maintenance_path ] ) {
+				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods;
+				self::assertSame( $expected, PackageMutationGuard::pre_install_blocker( 'plugin', $folder, PackageSource::RELEASE_ASSET, $identifier, $check_file_mods, $check_destination, $destination_exists, $unresolved_attempt, $check_maintenance, $maintenance_path ) );
+			}
 			self::assertTrue( PackageMutationGuard::maintenance_active( $dangling ) );
-			self::assertNull(
-				PackageMutationGuard::pre_install_blocker( 'plugin', 'example', PackageSource::RELEASE_ASSET, 'example/example.php', check_file_mods: true, check_destination: true, destination_exists: static fn (): bool => false, unresolved_attempt: static fn (): bool => false, check_maintenance: true, maintenance_path: $maintenance . '-absent' )
-			);
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixtures owned by this test.
-			unlink( $maintenance );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the disposable maintenance fixtures owned by this test.
-			unlink( $dangling );
+			self::remove_path( $maintenance );
+			self::remove_path( $dangling );
 		}
 	}
 
 	public function test_package_snapshot_matcher_matches_and_rejects_every_field_across_all_three_shapes(): void {
-		$token     = 'gh:42:11111111-1111-4111-8111-111111111111';
-		$alt_token = 'gh:42:22222222-2222-4222-8222-222222222222';
-		$package   = Plugin::from_wp_array(
+		$package = Plugin::from_wp_array(
 			'example/example.php',
 			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
+				'Name'    => 'Example',
+				'Version' => '1.0.0',
 			)
 		);
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '42', 'main', true, 'cred-1' ) );
 		$package->set_subdirectory( 'plugins/example' );
 		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$package->set_source( PackageSource::BRANCH, 3 );
-		$package->set_adoption_token( $token );
+		$package->set_adoption_token( self::ADOPTION_TOKEN );
+
+		$fields   = array(
+			'package'                => array( 'example/example.php', 'example/other.php' ),
+			'adoption_token'         => array( self::ADOPTION_TOKEN, self::ALT_ADOPTION_TOKEN ),
+			'provider'               => array( 'gh', 'bb' ),
+			'provider_repository_id' => array( '42', '99' ),
+			'repository'             => array( 'owner/example', 'owner/other' ),
+			'branch'                 => array( 'main', 'develop' ),
+			'private'                => array( '1', '0' ),
+			'credential_id'          => array( 'cred-1', 'cred-2' ),
+			'subdirectory'           => array( 'plugins/example', 'plugins/other' ),
+			'deployment_policy'      => array( 'manual', 'automatic' ),
+			'source'                 => array( 'branch', 'release_asset' ),
+			'source_revision'        => array( '3', '4' ),
+		);
+		$baseline = array_map( static fn ( array $pair ): string => $pair[0], $fields );
+		$mutated  = array_map( static fn ( array $pair ): string => $pair[1], $fields );
 
 		$operation_input = array(
-			'file'                            => 'example/example.php',
-			'repository'                      => 'owner/example',
-			'expected_provider'               => 'gh',
-			'expected_provider_repository_id' => '42',
-			'expected_repository'             => 'owner/example',
-			'expected_branch'                 => 'main',
-			'expected_credential_id'          => 'cred-1',
-			'expected_subdirectory'           => 'plugins/example',
-			'expected_private'                => '1',
-			'expected_package_slug'           => 'example',
-			'expected_deployment_policy'      => 'manual',
-			'expected_source'                 => 'branch',
-			'expected_adoption_token'         => $token,
-			'expected_source_revision'        => '3',
+			'file'                  => $baseline['package'],
+			'repository'            => $baseline['repository'],
+			'expected_package_slug' => 'example',
 		);
-		$operation       = PackageOperation::from_input( 'update-plugin', $operation_input );
-		$request         = new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token );
-		$data            = array(
+		foreach ( array_diff_key( $baseline, array( 'package' => true ) ) as $field => $value ) {
+			$operation_input[ 'expected_' . $field ] = $value;
+		}
+		$request = self::snapshot_request();
+		$data    = array(
 			'provider'                => 'gh',
 			'provider_repository_id'  => '42',
 			'package_source'          => 'branch',
 			'package_source_revision' => 3,
 		);
-		$row             = (object) array(
-			'package'                => 'example/example.php',
-			'adoption_token'         => $token,
-			'provider'               => 'gh',
-			'provider_repository_id' => '42',
-			'repository'             => 'owner/example',
-			'branch'                 => 'main',
-			'private'                => '1',
-			'credential_id'          => 'cred-1',
-			'subdirectory'           => 'plugins/example',
-			'deployment_policy'      => 'manual',
-			'source'                 => 'branch',
-			'source_revision'        => '3',
-		);
 
-		self::assertTrue( PackageSnapshotMatcher::matches_operation( $operation, $package ) );
+		self::assertTrue( PackageSnapshotMatcher::matches_operation( PackageOperation::from_input( 'update-plugin', $operation_input ), $package ) );
 		self::assertTrue( PackageSnapshotMatcher::matches_attempt( $package, $data, $request ) );
-		self::assertTrue( PackageSnapshotMatcher::matches_database_row( $row, 'gh', '42', $request, 'branch', 3 ) );
+		self::assertTrue( PackageSnapshotMatcher::matches_database_row( (object) $baseline, 'gh', '42', $request, 'branch', 3 ) );
 
-		$operation_mutations = array(
-			'expected_provider'               => 'bb',
-			'expected_provider_repository_id' => '99',
-			'expected_repository'             => 'owner/other',
-			'expected_branch'                 => 'develop',
-			'expected_credential_id'          => 'cred-2',
-			'expected_subdirectory'           => 'plugins/other',
-			'expected_private'                => '0',
-			'expected_package_slug'           => 'other',
-			'expected_deployment_policy'      => 'automatic',
-			'expected_source'                 => 'release_asset',
-			'expected_adoption_token'         => $alt_token,
-			'expected_source_revision'        => '4',
-		);
-		foreach ( $operation_mutations as $field => $mutated_value ) {
-			$mutated_operation = PackageOperation::from_input( 'update-plugin', array( $field => $mutated_value ) + $operation_input );
-			self::assertFalse( PackageSnapshotMatcher::matches_operation( $mutated_operation, $package ), 'operation field ' . $field );
+		foreach ( array_replace( array_diff_key( $mutated, array( 'package' => true ) ), array( 'package_slug' => 'other' ) ) as $field => $value ) {
+			$mutated_operation = PackageOperation::from_input( 'update-plugin', array_replace( $operation_input, array( 'expected_' . $field => $value ) ) );
+			self::assertFalse( PackageSnapshotMatcher::matches_operation( $mutated_operation, $package ), 'operation field expected_' . $field );
 		}
 
-		$attempt_mutations = array(
-			'installed_identifier'    => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/other.php', $token ) ),
-			'adoption_token'          => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $alt_token ) ),
-			'provider'                => array( array( 'provider' => 'bb' ) + $data, $request ),
-			'provider_repository_id'  => array( array( 'provider_repository_id' => '99' ) + $data, $request ),
-			'repository'              => array( $data, new DeploymentRequest( 'owner/other', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
-			'branch'                  => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'develop', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
-			'credential_id'           => array( $data, new DeploymentRequest( 'owner/example', 'cred-2', true, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
-			'subdirectory'            => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/other', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
-			'private'                 => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', false, 'main', 'example', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
-			'package_slug'            => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'other', 'plugins/example', DeploymentPolicy::MANUAL, 7, 1048576, 'example/example.php', $token ) ),
-			'deployment_policy'       => array( $data, new DeploymentRequest( 'owner/example', 'cred-1', true, 'main', 'example', 'plugins/example', DeploymentPolicy::AUTOMATIC, 7, 1048576, 'example/example.php', $token ) ),
-			'package_source'          => array( array( 'package_source' => 'release_asset' ) + $data, $request ),
-			'package_source_revision' => array( array( 'package_source_revision' => 4 ) + $data, $request ),
-		);
-		foreach ( $attempt_mutations as $field => list( $mutated_data, $mutated_request ) ) {
-			self::assertFalse( PackageSnapshotMatcher::matches_attempt( $package, $mutated_data, $mutated_request ), 'attempt field ' . $field );
+		foreach ( array(
+			'provider'                => 'bb',
+			'provider_repository_id'  => '99',
+			'package_source'          => 'release_asset',
+			'package_source_revision' => 4,
+		) as $field => $value ) {
+			self::assertFalse( PackageSnapshotMatcher::matches_attempt( $package, array_replace( $data, array( $field => $value ) ), $request ), 'attempt field ' . $field );
+		}
+		foreach ( array(
+			'installed_identifier' => self::snapshot_request( installed_identifier: 'example/other.php' ),
+			'adoption_token'       => self::snapshot_request( adoption_token: self::ALT_ADOPTION_TOKEN ),
+			'repository'           => self::snapshot_request( repository: 'owner/other' ),
+			'branch'               => self::snapshot_request( branch: 'develop' ),
+			'credential_id'        => self::snapshot_request( credential_id: 'cred-2' ),
+			'subdirectory'         => self::snapshot_request( subdirectory: 'plugins/other' ),
+			'private'              => self::snapshot_request( is_private: false ),
+			'package_slug'         => self::snapshot_request( package_slug: 'other' ),
+			'deployment_policy'    => self::snapshot_request( deployment_policy: DeploymentPolicy::AUTOMATIC ),
+		) as $field => $mutated_request ) {
+			self::assertFalse( PackageSnapshotMatcher::matches_attempt( $package, $data, $mutated_request ), 'attempt field ' . $field );
 		}
 
-		$row_mutations = array(
-			'package'                => 'example/other.php',
-			'adoption_token'         => $alt_token,
-			'provider'               => 'bb',
-			'provider_repository_id' => '99',
-			'repository'             => 'owner/other',
-			'branch'                 => 'develop',
-			'private'                => '0',
-			'credential_id'          => 'cred-2',
-			'subdirectory'           => 'plugins/other',
-			'deployment_policy'      => 'automatic',
-			'source'                 => 'release_asset',
-			'source_revision'        => '4',
-		);
-		foreach ( $row_mutations as $column => $mutated_value ) {
-			$mutated_row            = clone $row;
-			$mutated_row->{$column} = $mutated_value;
-			self::assertFalse( PackageSnapshotMatcher::matches_database_row( $mutated_row, 'gh', '42', $request, 'branch', 3 ), 'row column ' . $column );
+		foreach ( $mutated as $column => $value ) {
+			$row = (object) array_replace( $baseline, array( $column => $value ) );
+			self::assertFalse( PackageSnapshotMatcher::matches_database_row( $row, 'gh', '42', $request, 'branch', 3 ), 'row column ' . $column );
 		}
 	}
 
@@ -424,6 +325,70 @@ final class PackageMutationGuardTest extends TestCase {
 			} else {
 				$GLOBALS['ran_booster_prospective_options'] = $previous;
 			}
+		}
+	}
+
+	private static function snapshot_request( string $repository = 'owner/example', string $credential_id = 'cred-1', bool $is_private = true, string $branch = 'main', string $package_slug = 'example', string $subdirectory = 'plugins/example', DeploymentPolicy $deployment_policy = DeploymentPolicy::MANUAL, string $installed_identifier = 'example/example.php', string $adoption_token = self::ADOPTION_TOKEN ): DeploymentRequest {
+		return new DeploymentRequest( $repository, $credential_id, $is_private, $branch, $package_slug, $subdirectory, $deployment_policy, 7, 1048576, $installed_identifier, $adoption_token );
+	}
+
+	/**
+	 * Seed disposable folder, file, and dangling-symlink entries under WP_PLUGIN_DIR and clean up on exit.
+	 *
+	 * @param callable(string, string, array<string, string>): void $callback
+	 */
+	private static function with_plugin_entries( string $prefix_base, bool $mixed_case, callable $callback ): void {
+		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+			define( 'WP_PLUGIN_DIR', sys_get_temp_dir() . '/ran-booster-guard-plugins' );
+		}
+		$root    = (string) constant( 'WP_PLUGIN_DIR' );
+		$prefix  = $prefix_base . '-' . bin2hex( random_bytes( 6 ) );
+		$entries = array(
+			'folder' => $prefix . ( $mixed_case ? '-Folder' : '-folder' ),
+			'file'   => $prefix . ( $mixed_case ? '-File' : '-file' ),
+			'link'   => $prefix . ( $mixed_case ? '-Link' : '-link' ),
+		);
+		$paths   = array_map( static fn ( string $name ): string => $root . '/' . $name, $entries );
+		try {
+			self::make_dir( $root, allow_existing: true );
+			self::make_dir( $paths['folder'] );
+			self::write_file( $paths['file'] );
+			self::assertTrue( symlink( $root . '/' . $prefix . ( $mixed_case ? '-Missing' : '-missing' ), $paths['link'] ) );
+			$callback( $root, $prefix, $entries );
+		} finally {
+			foreach ( $paths as $path ) {
+				self::remove_path( $path );
+			}
+		}
+	}
+
+	private static function make_dir( string $path, bool $allow_existing = false ): void {
+		if ( $allow_existing && is_dir( $path ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable fixture directory owned by this test.
+		self::assertTrue( mkdir( $path, 0700, true ) );
+	}
+
+	private static function write_file( string $path, string $contents = '' ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable fixture file owned by this test.
+		self::assertNotFalse( file_put_contents( $path, $contents ) );
+	}
+
+	private static function set_mode( string $path, int $mode ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restrict or restore disposable fixture permissions.
+		self::assertTrue( chmod( $path, $mode ) );
+	}
+
+	private static function remove_path( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files or links owned by this test.
+			self::assertTrue( unlink( $path ) );
+			return;
+		}
+		if ( is_dir( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable fixture directories owned by this test.
+			self::assertTrue( rmdir( $path ) );
 		}
 	}
 }

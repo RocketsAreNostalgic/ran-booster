@@ -9,6 +9,7 @@ require_once __DIR__ . '/fixtures/shared-host-functions.php';
 
 // Test fixtures deliberately exercise native filesystem semantics.
 
+use PHPUnit\Framework\Attributes\{After, Before};
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PrivateLocationCandidateResolver;
 
@@ -20,42 +21,30 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 	private string $root;
 	private string $temporary_boundary;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		$suffix                   = bin2hex( random_bytes( 6 ) );
 		$this->root               = sys_get_temp_dir() . '/ran-booster-shared-host-' . $suffix;
 		$this->temporary_boundary = sys_get_temp_dir() . '/ran-booster-shared-host-temp-' . $suffix;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->root . '/account/site/public/wp-content/plugins/ran-booster', 0700, true ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->root . '/account/site/.git', 0700 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->root . '/account/private/ran-booster', 0700, true ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->temporary_boundary, 0700 ) );
+		self::make_dir(
+			$this->root . '/account/site/public/wp-content/plugins/ran-booster',
+			$this->root . '/account/site/.git',
+			$this->root . '/account/private/ran-booster',
+			$this->temporary_boundary
+		);
 		$this->root = (string) realpath( $this->root );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		unset( $GLOBALS['ran_booster_shared_host_stat'] );
 		unset( $GLOBALS['ran_booster_shared_host_identity'] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
-		chmod( $this->root, 0700 );
 		$this->remove( $this->root );
 		$this->remove( $this->temporary_boundary );
 	}
 
 	public function test_accepts_ahost_managed_group_writable_ancestor_outside_the_php_identity(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
-		self::assertTrue( chmod( $this->root, 0770 ) );
-		$groups = posix_getgroups();
-		self::assertIsArray( $groups );
-		$GLOBALS['ran_booster_shared_host_stat'] = array(
-			'path' => $this->root,
-			'uid'  => posix_geteuid() + 10000,
-			'gid'  => max( array_merge( $groups, array( posix_getegid() ) ) ) + 10000,
-		);
+		$this->configure_host_ancestor( 0770 );
 
 		$resolver  = new PrivateLocationCandidateResolver( $this->temporary_boundary );
 		$wordpress = $this->root . '/account/site/public';
@@ -80,19 +69,7 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 	}
 
 	public function test_rejects_ahost_ancestor_in_the_php_effective_group(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
-		self::assertTrue( chmod( $this->root, 0770 ) );
-		$effective_group                             = posix_getegid();
-		$GLOBALS['ran_booster_shared_host_stat']     = array(
-			'path' => $this->root,
-			'uid'  => posix_geteuid() + 10000,
-			'gid'  => $effective_group,
-		);
-		$GLOBALS['ran_booster_shared_host_identity'] = array(
-			'uid'    => posix_geteuid(),
-			'gid'    => $effective_group,
-			'groups' => array(),
-		);
+		$this->configure_php_group_ancestor( 0770 );
 
 		$discarded = array();
 		self::assertNull( $this->resolve( $discarded ) );
@@ -100,8 +77,7 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 	}
 
 	public function test_fails_closed_when_supplementary_groups_cannot_be_read(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
-		self::assertTrue( chmod( $this->root, 0770 ) );
+		self::assertTrue( self::set_mode( $this->root, 0770 ) );
 		$GLOBALS['ran_booster_shared_host_stat']     = array(
 			'path' => $this->root,
 			'uid'  => posix_geteuid() + 10000,
@@ -119,25 +95,7 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 	}
 
 	public function test_operator_configured_path_is_deterministic_between_http_and_cli(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model a shared-host /home ancestor with mode 0775 owned by the host control plane.
-		self::assertTrue( chmod( $this->root, 0775 ) );
-		$groups = posix_getgroups();
-		self::assertIsArray( $groups );
-		$GLOBALS['ran_booster_shared_host_stat'] = array(
-			'path' => $this->root,
-			'uid'  => posix_geteuid() + 10000,
-			'gid'  => max( array_merge( $groups, array( posix_getegid() ) ) ) + 10000,
-		);
-
-		$doc_root  = $this->root . '/account/public_html';
-		$wordpress = $doc_root . '/blog';
-		$content   = $wordpress . '/wp-content';
-		$plugin    = $content . '/plugins/ran-booster';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create subdirectory WordPress install under public_html.
-		self::assertTrue( mkdir( $plugin, 0700, true ) );
-
-		$resolver = new PrivateLocationCandidateResolver( $this->temporary_boundary );
-		$sidecar  = $this->root . '/account/.ran-booster/' . str_repeat( 'a', 32 ) . '/ran-booster-store.json';
+		list( $resolver, $doc_root, $wordpress, $content, $plugin, $sidecar ) = $this->prepare_subdirectory_fixture();
 
 		// HTTP (DOCUMENT_ROOT present) and WP-CLI/cron (DOCUMENT_ROOT unset) must agree.
 		self::assertTrue( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, true ) );
@@ -154,42 +112,13 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 		);
 
 		// When the 0775 ancestor belongs to PHP's effective group, both HTTP and CLI reject it.
-		$effective_group                             = posix_getegid();
-		$GLOBALS['ran_booster_shared_host_stat']     = array(
-			'path' => $this->root,
-			'uid'  => posix_geteuid() + 10000,
-			'gid'  => $effective_group,
-		);
-		$GLOBALS['ran_booster_shared_host_identity'] = array(
-			'uid'    => posix_geteuid(),
-			'gid'    => $effective_group,
-			'groups' => array(),
-		);
-
+		$this->configure_php_group_ancestor();
 		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, true ) );
 		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, true ) );
 	}
 
 	public function test_automatic_configured_path_is_deterministic_between_http_and_cli(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model a shared-host /home ancestor with mode 0775 owned by the host control plane.
-		self::assertTrue( chmod( $this->root, 0775 ) );
-		$groups = posix_getgroups();
-		self::assertIsArray( $groups );
-		$GLOBALS['ran_booster_shared_host_stat'] = array(
-			'path' => $this->root,
-			'uid'  => posix_geteuid() + 10000,
-			'gid'  => max( array_merge( $groups, array( posix_getegid() ) ) ) + 10000,
-		);
-
-		$doc_root  = $this->root . '/account/public_html';
-		$wordpress = $doc_root . '/blog';
-		$content   = $wordpress . '/wp-content';
-		$plugin    = $content . '/plugins/ran-booster';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create subdirectory WordPress install under public_html.
-		self::assertTrue( mkdir( $plugin, 0700, true ) );
-
-		$resolver      = new PrivateLocationCandidateResolver( $this->temporary_boundary );
-		$sidecar       = $this->root . '/account/.ran-booster/' . str_repeat( 'a', 32 ) . '/ran-booster-store.json';
+		list( $resolver, $doc_root, $wordpress, $content, $plugin, $sidecar ) = $this->prepare_subdirectory_fixture();
 		$public_inside = $doc_root . '/.ran-booster/' . str_repeat( 'b', 32 ) . '/ran-booster-store.json';
 
 		// HTTP (DOCUMENT_ROOT present) and WP-CLI/cron (DOCUMENT_ROOT unset/empty) agree for verified automatic paths.
@@ -203,6 +132,26 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 		self::assertFalse( $resolver->validate_configured( $public_inside, $wordpress, $content, $plugin, null, false, true ) );
 
 		// When the 0775 ancestor belongs to PHP's effective group, both HTTP and CLI reject it.
+		$this->configure_php_group_ancestor();
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, false, true ) );
+		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, false, true ) );
+	}
+
+	private function configure_host_ancestor( int $mode ): void {
+		self::assertTrue( self::set_mode( $this->root, $mode ) );
+		$groups = posix_getgroups();
+		self::assertIsArray( $groups );
+		$GLOBALS['ran_booster_shared_host_stat'] = array(
+			'path' => $this->root,
+			'uid'  => posix_geteuid() + 10000,
+			'gid'  => max( array_merge( $groups, array( posix_getegid() ) ) ) + 10000,
+		);
+	}
+
+	private function configure_php_group_ancestor( ?int $mode = null ): void {
+		if ( null !== $mode ) {
+			self::assertTrue( self::set_mode( $this->root, $mode ) );
+		}
 		$effective_group                             = posix_getegid();
 		$GLOBALS['ran_booster_shared_host_stat']     = array(
 			'path' => $this->root,
@@ -214,12 +163,29 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 			'gid'    => $effective_group,
 			'groups' => array(),
 		);
-
-		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, $doc_root, false, true ) );
-		self::assertFalse( $resolver->validate_configured( $sidecar, $wordpress, $content, $plugin, null, false, true ) );
 	}
 
-		/** @param list<array{directory:string,code:string,reason:string,component:string|null}> $discarded */
+	/** @return array{PrivateLocationCandidateResolver, string, string, string, string, string} */
+	private function prepare_subdirectory_fixture(): array {
+		$this->configure_host_ancestor( 0775 );
+		$doc_root  = $this->root . '/account/public_html';
+		$wordpress = $doc_root . '/blog';
+		$content   = $wordpress . '/wp-content';
+		$plugin    = $content . '/plugins/ran-booster';
+		self::make_dir( $plugin );
+		$sidecar = $this->root . '/account/.ran-booster/' . str_repeat( 'a', 32 ) . '/ran-booster-store.json';
+
+		return array(
+			new PrivateLocationCandidateResolver( $this->temporary_boundary ),
+			$doc_root,
+			$wordpress,
+			$content,
+			$plugin,
+			$sidecar,
+		);
+	}
+
+	/** @param list<array{directory:string,code:string,reason:string,component:string|null}> $discarded */
 	private function resolve( array &$discarded ): ?string {
 		$wordpress = $this->root . '/account/site/public';
 
@@ -232,22 +198,34 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 		);
 	}
 
+	private static function make_dir( string ...$paths ): void {
+		foreach ( $paths as $path ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
+			self::assertTrue( mkdir( $path, 0700, true ) );
+		}
+	}
+
+	private static function set_mode( string $path, int $mode ): bool {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits on non-symlink fixture directories.
+		return ! is_link( $path ) && file_exists( $path ) && chmod( $path, $mode );
+	}
+
+	/** Unlink symlinks directly and keep teardown assertion-free. */
 	private function remove( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-			unlink( $path );
+		if ( is_link( $path ) || ! is_dir( $path ) ) {
+			if ( is_link( $path ) || file_exists( $path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
+				unlink( $path );
+			}
 			return;
 		}
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		$entries = scandir( $path );
-		foreach ( false === $entries ? array() : $entries as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
+		$entries = self::set_mode( $path, 0700 ) ? scandir( $path ) : false;
+		if ( is_array( $entries ) ) {
+			foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
 				$this->remove( $path . '/' . $entry );
 			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
+			rmdir( $path );
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $path );
 	}
 }

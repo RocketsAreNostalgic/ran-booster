@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Runtime;
 
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\{After, Before};
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\{ExtensionInstaller, PortabilityController, ProviderSettingsPresenter};
 use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, PreparedArtifact, ReleaseArtifactCleanupFailure, ReleaseArtifactCustodian, WordPressWorkerWakeup};
@@ -42,18 +43,16 @@ final class WindowsPortabilityProofTest extends TestCase {
 
 	private string $workspace;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		$this->workspace = rtrim( sys_get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-booster-win-proof-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated native workspace for real OS filesystem proofs.
-		self::assertTrue( mkdir( $this->workspace, 0700, true ) );
-		$real            = realpath( $this->workspace );
-		$this->workspace = is_string( $real ) ? $real : $this->workspace;
+	#[Before]
+	protected function set_up(): void {
+		$dir             = self::make_dir( rtrim( sys_get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-booster-win-proof-' . bin2hex( random_bytes( 8 ) ), true );
+		$real            = realpath( $dir );
+		$this->workspace = is_string( $real ) ? $real : $dir;
 		defined( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES' ) || define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 1048576 );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		InMemorySiteKeyStore::reset();
 		$this->remove_tree( $this->workspace );
 	}
@@ -87,14 +86,13 @@ final class WindowsPortabilityProofTest extends TestCase {
 		self::assertSame( $token, $material['secret'] ?? null );
 
 		if ( 'Windows' === PHP_OS_FAMILY ) {
-			$store_path  = $this->workspace . DIRECTORY_SEPARATOR . 'ran-booster-store.json';
-			$file_backed = SecretsFileTestFactory::create( $store_path, array(), $policies );
-			$metadata    = array(
+			$store_path = $this->workspace . DIRECTORY_SEPARATOR . 'ran-booster-store.json';
+			$metadata   = array(
 				'label'         => 'Stored',
 				'kind'          => 'classic',
 				'configuration' => array(),
 			);
-			self::assert_throws( SecretsStorageUnavailable::class, static fn () => $file_backed->save_credential( 'gh', 'stored', $metadata, implode( '_', array( 'ghp', str_repeat( '0', 36 ) ) ) ) );
+			self::assert_throws( SecretsStorageUnavailable::class, static fn () => SecretsFileTestFactory::create( $store_path, array(), $policies )->save_credential( 'gh', 'stored', $metadata, implode( '_', array( 'ghp', str_repeat( '0', 36 ) ) ) ) );
 			self::assertFileDoesNotExist( $store_path );
 		}
 	}
@@ -118,15 +116,11 @@ final class WindowsPortabilityProofTest extends TestCase {
 			self::assertSame( $blueprint->canonical_json(), $archive->read_from( $zip, $password )->canonical_json() );
 		}
 
-		$step       = 'temp_dir';
-		$stage_args = ( 'Windows' === PHP_OS_FAMILY ) ? array( $public, null, &$step ) : array( $public, null, &$step, true );
-		$bytes      = $stage_method->invokeArgs( $controller, $stage_args );
+		$step  = 'temp_dir';
+		$bytes = $stage_method->invokeArgs( $controller, ( 'Windows' === PHP_OS_FAMILY ) ? array( $public, null, &$step ) : array( $public, null, &$step, true ) );
 		self::assertIsString( $bytes );
 		self::assertStringStartsWith( 'PK', $bytes );
-		$staged_copy = $this->workspace . DIRECTORY_SEPARATOR . 'staged-public.zip';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist staged ZIP bytes to verify round-trip readability.
-		self::assertNotFalse( file_put_contents( $staged_copy, $bytes ) );
-		self::assertSame( $public->canonical_json(), $archive->read_from( $staged_copy, null )->canonical_json() );
+		self::assertSame( $public->canonical_json(), $archive->read_from( self::write_file( $this->workspace . DIRECTORY_SEPARATOR . 'staged-public.zip', $bytes ), null )->canonical_json() );
 		self::assert_no_matches( $staging_glob );
 
 		if ( 'Windows' === PHP_OS_FAMILY ) {
@@ -152,58 +146,44 @@ final class WindowsPortabilityProofTest extends TestCase {
 		$prepared->cleanup();
 		self::assertFileDoesNotExist( $copied );
 		self::assertDirectoryDoesNotExist( dirname( $copied ) );
-		$bad_src = $this->workspace . DIRECTORY_SEPARATOR . 'mismatch.zip';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Fixture bytes for custody mismatch cleanup proof.
-		file_put_contents( $bad_src, 'mismatch-payload' );
-		$failure = self::assert_throws(
-			RuntimeException::class,
-			static fn () => ReleaseArtifactCustodian::claim( new TestReleaseArtifactCustody( $bad_src, str_repeat( 'b', 40 ), '1.2.3', strlen( 'mismatch-payload' ), str_repeat( '0', 64 ) ) )
-		);
-		self::assertNotInstanceOf( ReleaseArtifactCleanupFailure::class, $failure );
+		$bad_src = self::write_file( $this->workspace . DIRECTORY_SEPARATOR . 'mismatch.zip', 'mismatch-payload' );
+		self::assertNotInstanceOf( ReleaseArtifactCleanupFailure::class, self::assert_throws( RuntimeException::class, static fn () => ReleaseArtifactCustodian::claim( new TestReleaseArtifactCustody( $bad_src, str_repeat( 'b', 40 ), '1.2.3', strlen( 'mismatch-payload' ), str_repeat( '0', 64 ) ) ) ) );
 		self::assertFileDoesNotExist( $bad_src );
 		list( $installer, $validate_method, $extension ) = self::extension_validator();
-		$source_archive                                  = $this->write_zip( 'extension-source.zip', array( 'example/example.php' => self::PLUGIN_HEADER ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local test fixture archive bytes.
-		$archive_bytes  = (string) file_get_contents( $source_archive );
+		$archive_bytes  = (string) file_get_contents( $this->write_zip( 'extension-source.zip', array( 'example/example.php' => self::PLUGIN_HEADER ) ) );
 		$archive_sha256 = hash( 'sha256', $archive_bytes );
-		$allocated_path = '';
+		$allocated_path = $this->workspace . DIRECTORY_SEPARATOR . 'ext-temp-' . bin2hex( random_bytes( 6 ) ) . '.zip';
 
-		$validated = TemporaryArchive::with_archive(
-			function () use ( &$allocated_path ): string {
-				$allocated_path = $this->workspace . DIRECTORY_SEPARATOR . 'ext-temp-' . bin2hex( random_bytes( 6 ) ) . '.zip';
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- Allocate an empty file matching wp_tempnam() custody contract.
-				self::assertTrue( touch( $allocated_path ) );
-				return $allocated_path;
-			},
-			static function ( string $path ) use ( $archive_bytes ): void {
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Mirror ExtensionInstaller::download() best-effort chmod.
-				@chmod( $path, 0600 );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Stream archive fixture bytes in place.
-				self::assertSame( strlen( $archive_bytes ), file_put_contents( $path, $archive_bytes ) );
-			},
-			static function ( string $path, string $digest ) use ( $installer, $validate_method, $extension ): string {
-				$identity = PreparedArtifact::regular_file_identity( $path );
-				self::assertIsArray( $identity );
-				$artifact = new PreparedArtifact( $path, $extension['id'], $extension['release_version'], $digest, $identity['device'], $identity['inode'], $identity['size'], $identity['permissions'], $identity['links'] );
-				$artifact->assert_unchanged();
-				$validate_method->invoke( $installer, $path, $extension, 1048576 );
-				return $digest;
-			},
-			1048576,
-			$archive_sha256
+		self::assertSame(
+			$archive_sha256,
+			TemporaryArchive::with_archive(
+				static function () use ( $allocated_path ): string {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- Allocate an empty file matching wp_tempnam() custody contract.
+					self::assertTrue( touch( $allocated_path ) );
+					return $allocated_path;
+				},
+				static function ( string $path ) use ( $archive_bytes ): void {
+					self::chmod_path( $path, 0600 );
+					self::write_file( $path, $archive_bytes );
+				},
+				static function ( string $path, string $digest ) use ( $installer, $validate_method, $extension ): string {
+					$identity = PreparedArtifact::regular_file_identity( $path );
+					self::assertIsArray( $identity );
+					$artifact = new PreparedArtifact( $path, $extension['id'], $extension['release_version'], $digest, $identity['device'], $identity['inode'], $identity['size'], $identity['permissions'], $identity['links'] );
+					$artifact->assert_unchanged();
+					$validate_method->invoke( $installer, $path, $extension, 1048576 );
+					return $digest;
+				},
+				1048576,
+				$archive_sha256
+			)
 		);
-		self::assertSame( $archive_sha256, $validated );
 		self::assertFileDoesNotExist( $allocated_path );
-		$readonly_dir = $this->workspace . DIRECTORY_SEPARATOR . 'readonly-copy';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Fixture directory for ReleaseArtifactCustodian::remove_copy() read-only cleanup proof.
-		self::assertTrue( mkdir( $readonly_dir, 0700 ) );
-		$readonly = $readonly_dir . DIRECTORY_SEPARATOR . 'archive.zip';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Fixture for ReleaseArtifactCustodian writable-before-unlink proof.
-		file_put_contents( $readonly, 'locked' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Mark fixture read-only to prove ReleaseArtifactCustodian::remove_copy() restores writability before unlink.
-		self::assertTrue( chmod( $readonly, 0444 ) );
-		$remove_copy = new ReflectionMethod( ReleaseArtifactCustodian::class, 'remove_copy' );
-		self::assertTrue( $remove_copy->invoke( null, $readonly, $readonly_dir ) );
+		$readonly_dir = self::make_dir( $this->workspace . DIRECTORY_SEPARATOR . 'readonly-copy' );
+		$readonly     = self::write_file( $readonly_dir . DIRECTORY_SEPARATOR . 'archive.zip', 'locked' );
+		self::assertTrue( self::chmod_path( $readonly, 0444 ) );
+		self::assertTrue( ( new ReflectionMethod( ReleaseArtifactCustodian::class, 'remove_copy' ) )->invoke( null, $readonly, $readonly_dir ) );
 		self::assertFileDoesNotExist( $readonly );
 		self::assertDirectoryDoesNotExist( $readonly_dir );
 	}
@@ -227,10 +207,7 @@ final class WindowsPortabilityProofTest extends TestCase {
 	public function test_path_and_archive_boundaries_enforce_drive_separator_case_and_reserved_rules(): void {
 		self::assertSame( 'C:/Sites/wp-content/plugins', PosixLockedFile::normalize_path( 'C:\\Sites\\wp-content\\plugins\\' ) );
 		self::assertFalse( PosixLockedFile::is_absolute_canonical_path( 'C:\\Sites\\ran-booster-store.json' ) );
-		$probe_file = $this->workspace . DIRECTORY_SEPARATOR . 'boundary.txt';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native path symlink-component probe fixture.
-		file_put_contents( $probe_file, 'ok' );
-		self::assertFalse( PosixLockedFile::has_symlink_component( $probe_file ) );
+		self::assertFalse( PosixLockedFile::has_symlink_component( self::write_file( $this->workspace . DIRECTORY_SEPARATOR . 'boundary.txt', 'ok' ) ) );
 
 		self::assertSame( 'path_unsafe_character', ArchiveSafety::path_failure( 'C:\\example\\example.php' ) );
 		self::assertSame( 'path_unsafe_character', ArchiveSafety::path_failure( 'example\\example.php' ) );
@@ -250,13 +227,8 @@ final class WindowsPortabilityProofTest extends TestCase {
 		);
 
 		foreach ( $cases as $label => [ $extra_paths, $expected_message ] ) {
-			$entries = array( 'example/example.php' => self::PLUGIN_HEADER );
-			foreach ( $extra_paths as $extra_path ) {
-				$entries[ $extra_path ] = 'payload';
-			}
-			$zip_path = $this->write_zip( $label . '.zip', $entries );
-			$failure  = self::assert_throws( RuntimeException::class, static fn () => $validate_method->invoke( $installer, $zip_path, $extension, 1048576 ) );
-			self::assertSame( $expected_message, $failure->getMessage() );
+			$zip_path = $this->write_zip( $label . '.zip', array( 'example/example.php' => self::PLUGIN_HEADER ) + array_fill_keys( $extra_paths, 'payload' ) );
+			self::assertSame( $expected_message, self::assert_throws( RuntimeException::class, static fn () => $validate_method->invoke( $installer, $zip_path, $extension, 1048576 ) )->getMessage() );
 		}
 	}
 
@@ -308,13 +280,29 @@ final class WindowsPortabilityProofTest extends TestCase {
 		self::assertSame( array(), is_array( $matches ) ? $matches : array() );
 	}
 
+	private static function make_dir( string $path, bool $recursive = false ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated test fixture directory for native OS proofs.
+		self::assertTrue( mkdir( $path, 0700, $recursive ) );
+		return $path;
+	}
+
+	private static function write_file( string $path, string $contents ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist isolated test fixture bytes on native OS filesystem.
+		self::assertSame( strlen( $contents ), file_put_contents( $path, $contents ) );
+		return $path;
+	}
+
+	private static function chmod_path( string $path, int $mode ): bool {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Adjust isolated test fixture permissions on native OS filesystem.
+		return chmod( $path, $mode );
+	}
+
 	private function remove_tree( string $path ): void {
 		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
 			return;
 		}
 		if ( is_link( $path ) || ! is_dir( $path ) ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Ensure read-only fixture files are removable on Windows.
-			@chmod( $path, 0600 );
+			is_link( $path ) || self::chmod_path( $path, 0600 );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated test fixture file.
 			unlink( $path );
 			return;

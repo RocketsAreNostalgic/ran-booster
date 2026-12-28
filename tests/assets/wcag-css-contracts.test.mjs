@@ -187,7 +187,9 @@ test('flat RAN-DS 1.0 brand tokens, flattened surfaces, and aligned link blue me
 		'--ran-booster-welcome-cream',
 		'--ran-booster-welcome-body',
 		'--ran-booster-welcome-hover',
+		'--ran-booster-color-blue-200',
 		'--ran-booster-color-blue-600',
+		'--ran-booster-accent',
 	];
 	for (const fileUrl of boosterStylesheets()) {
 		const css = fs.readFileSync(fileUrl, 'utf8');
@@ -219,10 +221,65 @@ test('flat RAN-DS 1.0 brand tokens, flattened surfaces, and aligned link blue me
 		],
 		[
 			releaseManagement,
-			/\.ran-booster-transition-card\.is-tone-mist[\s\S]*background-color:\s*var\(--ran-booster-brand-surface\);/,
+			/\.ran-booster-transition-card\.is-tone-mist\s+\.ran-booster-transition-card__icon--target\s*\{[^}]*background-color:\s*var\(--ran-booster-brand-surface\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-mist\s+\.ran-booster-transition-card__side--after\s+\.ran-booster-transition-card__label\s*\{[^}]*color:\s*var\(--ran-booster-brand-surface\);/,
+		],
+		[
+			releaseManagement,
+			/\.ran-booster-transition-card\.is-tone-mist\s+\.ran-booster-transition-card__choice:has\(input:checked\)\s*\{[^}]*border-color:\s*var\(--ran-booster-brand-surface\);/,
 		],
 	]);
 	assert.doesNotMatch(releaseManagement, /#(?:10364e|1e4d6b|12395b)\b/i);
+});
+
+test('every var(--ran-booster-*) read across Booster stylesheets is defined or explicitly runtime-supplied', () => {
+	const externallySupplied = new Set([
+		// Runtime JS / PHP inline custom properties:
+		'--ran-booster-shell-offset',
+		'--ran-booster-proportion-weight',
+		'--ran-booster-icon-brand-color',
+		// Documented overridable admin-accent bridge seam (with fallbacks):
+		'--ran-booster-brand-action',
+		'--ran-booster-brand-action-active',
+		'--ran-booster-brand-action-deep',
+		'--ran-booster-brand-action-contrast',
+		'--ran-booster-brand-action-tint',
+	]);
+	const defined = new Set();
+	const referenced = new Map();
+
+	for (const fileUrl of boosterStylesheets()) {
+		const css = fs
+			.readFileSync(fileUrl, 'utf8')
+			.replace(/\/\*[\s\S]*?\*\//g, '');
+		for (const [, name] of css.matchAll(
+			/(--ran-booster-[a-z0-9-]+)\s*:/g
+		)) {
+			defined.add(name);
+		}
+		for (const [, name] of css.matchAll(
+			/var\(\s*(--ran-booster-[a-z0-9-]+)/g
+		)) {
+			if (!referenced.has(name)) {
+				referenced.set(name, []);
+			}
+			referenced.get(name).push(fileUrl.pathname.split('/').pop());
+		}
+	}
+
+	const undefinedTokens = Object.fromEntries(
+		[...referenced.entries()].filter(
+			([name]) => !defined.has(name) && !externallySupplied.has(name)
+		)
+	);
+	assert.deepEqual(
+		undefinedTokens,
+		{},
+		'Every var(--ran-booster-*) must match a stylesheet definition or explicit runtime-supplied allowlist entry.'
+	);
 });
 
 test('enhanced switch fallback hide rule matches span and label fallbacks and outranks .ran-booster-settings__switch', () => {

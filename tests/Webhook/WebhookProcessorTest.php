@@ -45,7 +45,6 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\OptionsLeaseDatabase;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookProcessor;
@@ -56,9 +55,8 @@ use Throwable;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Verifies inbound webhook intake, authentication, passive verification, replay protection, and log/warning isolation. */
 final class WebhookProcessorTest extends TestCase {
-
-	use CapturesBoosterLog;
 
 	public const WEBHOOK_SECRET = 'processor-test-webhook-secret-0001';
 
@@ -93,11 +91,7 @@ final class WebhookProcessorTest extends TestCase {
 	public function test_callback_failure_reports_current_availability( Throwable $failure, int $expected ): void {
 		$secrets     = self::secrets_file();
 		$coordinator = self::coordinator();
-		$processor   = new WebhookProcessor(
-			self::envelope_registry( WebhookEnvelope::probe() ),
-			$coordinator,
-			new SignedWebhookVerifier( $secrets )
-		);
+		$processor   = new WebhookProcessor( self::envelope_registry( WebhookEnvelope::probe() ), $coordinator, new SignedWebhookVerifier( $secrets ) );
 		$response    = $processor->handle(
 			'gh',
 			static function () use ( $failure ): array {
@@ -257,11 +251,7 @@ final class WebhookProcessorTest extends TestCase {
 					self::assertTrue( BoosterLogger::log( 'capture control' ) );
 					$advance_clock();
 					self::assert_response( $invoke(), $status, $message, $label );
-					self::assertSame(
-						array( '[ran-booster] capture control []', self::intake_log_line( $reason ) ),
-						self::capture_lines( $capture ),
-						$label
-					);
+					self::assertSame( array( '[ran-booster] capture control []', self::intake_log_line( $reason ) ), self::capture_lines( $capture ), $label );
 					self::assertSame( $direct_baseline, self::read_file_contents( $php_log ), $label );
 				}
 			},
@@ -271,121 +261,22 @@ final class WebhookProcessorTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_capture_storage_warnings_cannot_escape_into_the_webhook_response_or_php_log(): void {
-		define( 'WP_DEBUG_LOG', true );
-
-		foreach ( array(
-			'lock open warning'                    => false,
-			'missing capture directory after lock' => true,
-		) as $label => $temporary_file_failure ) {
-			$directory         = sys_get_temp_dir() . '/ran-webhook-warning-' . bin2hex( random_bytes( 8 ) );
-			$capture_directory = $directory . '/capture';
-			$php_log           = $directory . '/php.log';
-			$capture_file      = $capture_directory . '/ran-booster-debug.php';
-			self::make_directory( $directory );
-			self::make_directory( $capture_directory );
-
-			/** @var bool $armed The clock reads this shared flag after start() returns and the test arms the failure. */
-			$armed   = false;
-			$capture = new TemporaryDebugCapture(
-				$capture_directory . '/secrets.json',
-				static function () use ( &$armed, $capture_directory ): int {
-					if ( $armed && is_dir( $capture_directory ) ) {
-						self::rename_path( $capture_directory, $capture_directory . '.moved' );
-					}
-
-					return time();
-				}
-			);
-			$capture->start();
-			$armed           = $temporary_file_failure;
-			$restore_capture = static function () use ( $capture_directory ): void {
-				if ( is_dir( $capture_directory . '.moved' ) ) {
-					self::rename_path( $capture_directory . '.moved', $capture_directory );
-				}
-			};
-			if ( ! $temporary_file_failure ) {
-				self::chmod_path( $capture_file, 0400 );
-			}
-
-			$previous_ini = self::set_ini_values(
-				array(
-					'error_log'      => $php_log,
-					'log_errors'     => '1',
-					'display_errors' => '1',
-					'html_errors'    => '0',
-				)
-			);
-			$diagnostics  = array();
-			$reporting    = self::set_error_reporting_level( E_ALL );
-			$previous     = static function ( int $severity ) use ( &$diagnostics ): bool {
-				$diagnostics[] = $severity;
-
-				return false;
-			};
-			self::install_error_handler( $previous );
-			BoosterLogger::configure_capture( $capture );
-			try {
-				self::emit_native_log( 'synthetic-warning-log-control' );
-				$baseline = self::read_file_contents( $php_log );
-				self::assertStringContainsString( 'synthetic-warning-log-control', $baseline, $label );
-				if ( ! $temporary_file_failure ) {
-					self::assertFalse( BoosterLogger::capture_webhook( 'signature_missing' ), $label );
-				}
-
-				$processor = $this->processor( self::envelope_registry( WebhookEnvelope::probe() ) );
-				ob_start();
-				try {
-					$response = $processor->handle( 'gh', self::request( '{}', array() ) );
-				} finally {
-					$output = ob_get_clean();
-					$restore_capture();
-				}
-
-				self::assert_response( $response, 401, 'Webhook authentication failed.', $label );
-				self::assertSame( '', $output, $label );
-				self::assertSame( $baseline, self::read_file_contents( $php_log ), $label );
-				self::assertSame( array(), $diagnostics, $label );
-				self::assertSame( $previous, self::install_error_handler( $previous ), $label );
-				restore_error_handler();
-
-				ob_start();
-				try {
-					self::assertTrue( BoosterLogger::log( 'ordinary storage warning control' ), $label );
-				} finally {
-					$ordinary_output = ob_get_clean();
-					$restore_capture();
-				}
-
-				self::assertSame( array(), $diagnostics, $label );
-				self::assertSame( '', $ordinary_output, $label );
-				$ordinary_log = self::read_file_contents( $php_log );
-				self::assertStringNotContainsString( $capture_directory, $ordinary_log, $label );
-				self::assertStringContainsString( 'ordinary storage warning control', $ordinary_log, $label );
-			} finally {
-				$restore_capture();
-				restore_error_handler();
-				self::set_error_reporting_level( $reporting );
-				BoosterLogger::configure_capture( null );
-				self::set_ini_values( $previous_ini );
-				if ( is_file( $capture_file ) ) {
-					self::chmod_path( $capture_file, 0600 );
-				}
-				self::remove_directory_tree( $directory, array( '/capture/ran-booster-debug.php', '/php.log' ), array( '/capture' ) );
-			}
-		}
+	public function test_intake_capture_is_private_when_wordpress_debug_log_is_disabled(): void {
+		$this->assert_intake_capture_privacy( false );
 	}
 
-	/** @return iterable<string, array{bool}> */
-	public static function wordpress_debug_modes(): iterable {
-		yield 'enabled' => array( true );
-		yield 'disabled' => array( false );
-	}
-
-	#[DataProvider( 'wordpress_debug_modes' )]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_intake_capture_is_private_with_wordpress_debug_log_in_either_mode( bool $enabled ): void {
+	public function test_intake_capture_is_private_and_storage_warnings_stay_isolated_when_wordpress_debug_log_is_enabled(): void {
+		// Phase 1: Intake capture stays private even when WP_DEBUG_LOG is enabled.
+		$this->assert_intake_capture_privacy( true );
+
+		// Phase 2: Capture storage warnings cannot escape into the webhook response or native PHP log.
+		$this->assert_capture_storage_warnings_isolated();
+	}
+
+	private function assert_intake_capture_privacy( bool $enabled ): void {
+		self::assertFalse( defined( 'WP_DEBUG_LOG' ) );
 		define( 'WP_DEBUG_LOG', $enabled );
 		$this->with_debug_capture(
 			'ran-webhook-private',
@@ -404,8 +295,11 @@ final class WebhookProcessorTest extends TestCase {
 				$body      = '{"private":"body-canary"}';
 				$headers   = headers_list();
 				ob_start();
-				$response = $processor->handle( 'gh', self::request( $body, self::signed_headers( $body ) ) );
-				$output   = ob_get_clean();
+				try {
+					$response = $processor->handle( 'gh', self::request( $body, self::signed_headers( $body ) ) );
+				} finally {
+					$output = ob_get_clean();
+				}
 
 				self::assertSame( '', $output );
 				self::assertSame( $headers, headers_list() );
@@ -421,8 +315,116 @@ final class WebhookProcessorTest extends TestCase {
 				self::assertSame( 202, $accepted->get_status() );
 				self::assertSame( array(), $capture->snapshot()['entries'] );
 			},
-			true
+			isolate_error_log: true,
+			restore_process_state: false
 		);
+	}
+
+	private function assert_capture_storage_warnings_isolated(): void {
+		self::set_error_reporting_level( E_ALL );
+		self::set_ini_values(
+			array(
+				'log_errors'     => '1',
+				'display_errors' => '1',
+				'html_errors'    => '0',
+			)
+		);
+
+		foreach ( array(
+			'lock open warning'                    => false,
+			'missing capture directory after lock' => true,
+		) as $label => $temporary_file_failure ) {
+			// Clear any prior phase or iteration capture before arming the next isolated storage-warning fixture.
+			BoosterLogger::configure_capture( null );
+			$directory         = sys_get_temp_dir() . '/ran-webhook-warning-' . bin2hex( random_bytes( 8 ) );
+			$capture_directory = $directory . '/capture';
+			$php_log           = $directory . '/php.log';
+			$capture_file      = $capture_directory . '/ran-booster-debug.php';
+			$restore_capture   = static function () use ( $capture_directory ): void {
+				if ( is_dir( $capture_directory . '.moved' ) ) {
+					self::rename_path( $capture_directory . '.moved', $capture_directory );
+				}
+			};
+			$run_isolated      = static function ( Closure $action ) use ( $restore_capture ): array {
+				ob_start();
+				try {
+					$result = $action();
+				} finally {
+					$output = ob_get_clean();
+					$restore_capture();
+				}
+
+				return array( $result, $output );
+			};
+			$handler_installed = false;
+			self::make_directory( $directory );
+			try {
+				self::make_directory( $capture_directory );
+
+				/** @var bool $armed The clock reads this shared flag after start() returns and the test arms the failure. */
+				$armed   = false;
+				$capture = new TemporaryDebugCapture(
+					$capture_directory . '/secrets.json',
+					static function () use ( &$armed, $capture_directory ): int {
+						if ( $armed && is_dir( $capture_directory ) ) {
+							self::rename_path( $capture_directory, $capture_directory . '.moved' );
+						}
+
+						return time();
+					}
+				);
+				$capture->start();
+				$armed = $temporary_file_failure;
+				if ( ! $temporary_file_failure ) {
+					self::chmod_path( $capture_file, 0400 );
+				}
+
+				self::set_ini_values( array( 'error_log' => $php_log ) );
+				$diagnostics = array();
+				$previous    = static function ( int $severity ) use ( &$diagnostics ): bool {
+					$diagnostics[] = $severity;
+
+					return false;
+				};
+				self::install_error_handler( $previous );
+				$handler_installed = true;
+				BoosterLogger::configure_capture( $capture );
+
+				self::emit_native_log( 'synthetic-warning-log-control' );
+				$baseline = self::read_file_contents( $php_log );
+				self::assertStringContainsString( 'synthetic-warning-log-control', $baseline, $label );
+				if ( ! $temporary_file_failure ) {
+					self::assertFalse( BoosterLogger::capture_webhook( 'signature_missing' ), $label );
+				}
+
+				$processor             = $this->processor( self::envelope_registry( WebhookEnvelope::probe() ) );
+				[ $response, $output ] = $run_isolated( static fn (): WebhookResponse => $processor->handle( 'gh', self::request( '{}', array() ) ) );
+
+				self::assert_response( $response, 401, 'Webhook authentication failed.', $label );
+				self::assertSame( '', $output, $label );
+				self::assertSame( $baseline, self::read_file_contents( $php_log ), $label );
+				self::assertSame( array(), $diagnostics, $label );
+				self::assertSame( $previous, self::install_error_handler( $previous ), $label );
+				restore_error_handler();
+
+				[ $logged, $ordinary_output ] = $run_isolated( static fn (): bool => BoosterLogger::log( 'ordinary storage warning control' ) );
+				self::assertTrue( $logged, $label );
+				self::assertSame( array(), $diagnostics, $label );
+				self::assertSame( '', $ordinary_output, $label );
+				$ordinary_log = self::read_file_contents( $php_log );
+				self::assertStringNotContainsString( $capture_directory, $ordinary_log, $label );
+				self::assertStringContainsString( 'ordinary storage warning control', $ordinary_log, $label );
+			} finally {
+				$restore_capture();
+				if ( $handler_installed ) {
+					restore_error_handler();
+				}
+				if ( ! is_link( $capture_file ) && is_file( $capture_file ) ) {
+					self::chmod_path( $capture_file, 0600 );
+				}
+				self::remove_directory_tree( $directory );
+			}
+		}
 	}
 
 	public function test_pre_intake_boundaries_never_invoke_coordinator(): void {
@@ -645,27 +647,20 @@ final class WebhookProcessorTest extends TestCase {
 			'ping excludes bad repo' => array( $probe( '4001' ), $other_repo, $owner_secret, 200, 'owner_profile' ),
 			'ping ambiguous bytes'   => array( $probe( '4001' ), $same_bytes, $owner_secret, 200, null ),
 		) as $label => [ $registry, $materials, $secret, $expected_status, $expected_secret_id ] ) {
-			$store = self::state_store();
-			self::assertSame(
-				$expected_status,
-				$this->processor( $registry, materials: $materials, state: $store['store'], managed_repositories: $managed )
-					->handle( 'gh', self::request( $body, self::signed_headers( $body, $secret ) ) )
-					->get_status(),
-				$label
-			);
+			$store    = self::state_store();
+			$response = $this->processor( $registry, materials: $materials, state: $store['store'], managed_repositories: $managed )
+				->handle( 'gh', self::request( $body, self::signed_headers( $body, $secret ) ) );
+			self::assertSame( $expected_status, $response->get_status(), $label );
 			self::assert_verified_row( $store['store']->find( 'gh', '4001' ), $expected_secret_id, null, null, $label );
 		}
 
 		// Unmanaged repository push under an owner-scoped secret admits cleanly but writes zero verification records.
-		$unmanaged_store = self::state_store();
-		$unmanaged_coord = self::coordinator();
-		$unmanaged_reg   = self::envelope_registry( WebhookEnvelope::events( self::push_event( 'owner/unmanaged-repo', '9999', 'main', '', 'delivery-unmanaged' ) ) );
-		self::assertSame(
-			202,
-			$this->processor( $unmanaged_reg, $unmanaged_coord, array( 'owner_profile' => self::profile( $owner_secret ) ), $unmanaged_store['store'], $managed )
-				->handle( 'gh', self::request( $body, self::signed_headers( $body, $owner_secret ) ) )
-				->get_status()
-		);
+		$unmanaged_store    = self::state_store();
+		$unmanaged_coord    = self::coordinator();
+		$unmanaged_reg      = self::envelope_registry( WebhookEnvelope::events( self::push_event( 'owner/unmanaged-repo', '9999', 'main', '', 'delivery-unmanaged' ) ) );
+		$unmanaged_response = $this->processor( $unmanaged_reg, $unmanaged_coord, array( 'owner_profile' => self::profile( $owner_secret ) ), $unmanaged_store['store'], $managed )
+			->handle( 'gh', self::request( $body, self::signed_headers( $body, $owner_secret ) ) );
+		self::assertSame( 202, $unmanaged_response->get_status() );
 		self::assertCount( 1, $unmanaged_coord->events );
 		self::assertSame( 0, ( $unmanaged_store['writes'] )() );
 		self::assertNull( $unmanaged_store['store']->find( 'gh', '9999' ) );
@@ -675,13 +670,10 @@ final class WebhookProcessorTest extends TestCase {
 		self::assertSame( 200, $this->processor( $probe( null ), state: $no_repo['store'], managed_repositories: $managed )->handle( 'gh', $request )->get_status() );
 		self::assertSame( 0, ( $no_repo['writes'] )() );
 
-		$unsigned = self::state_store();
-		self::assertSame(
-			401,
-			$this->processor( $probe( '4001' ), state: $unsigned['store'], managed_repositories: $managed )
-				->handle( 'gh', self::request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) )
-				->get_status()
-		);
+		$unsigned          = self::state_store();
+		$unsigned_response = $this->processor( $probe( '4001' ), state: $unsigned['store'], managed_repositories: $managed )
+			->handle( 'gh', self::request( $body, array( 'X-Hub-Signature-256' => 'sha256=' . str_repeat( '0', 64 ) ) ) );
+		self::assertSame( 401, $unsigned_response->get_status() );
 		self::assertSame( array(), $unsigned['store']->all() );
 		self::assertSame( 'signature_mismatch', $unsigned['store']->find_rejection( 'gh' )['reason'] ?? null );
 		self::assertSame( 1, ( $unsigned['writes'] )() );
@@ -859,24 +851,24 @@ final class WebhookProcessorTest extends TestCase {
 		$probe   = self::envelope_registry( WebhookEnvelope::probe( '4001' ) );
 		$managed = array( self::managed_repo( '4001', 'owner/example' ) );
 
-		$this->start_log_capture();
-		try {
-			$ok      = self::state_store();
-			$failing = self::state_store( array(), false );
-			$this->processor( $probe, state: $ok['store'], managed_repositories: $managed )->handle( 'gh', $request );
-			$this->processor( $probe, state: $failing['store'], managed_repositories: $managed )->handle( 'gh', $request );
+		$this->with_debug_capture(
+			'ran-webhook-verified-log',
+			function ( TemporaryDebugCapture $capture ) use ( $probe, $managed, $request ): void {
+				$ok      = self::state_store();
+				$failing = self::state_store( array(), false );
+				$this->processor( $probe, state: $ok['store'], managed_repositories: $managed )->handle( 'gh', $request );
+				$this->processor( $probe, state: $failing['store'], managed_repositories: $managed )->handle( 'gh', $request );
 
-			$lines = array_values( array_filter( $this->captured_log_lines(), static fn ( string $line ): bool => str_contains( $line, 'Webhook delivery' ) ) );
-			self::assertSame(
-				array(
-					'[ran-booster] Webhook delivery verified the repository webhook. {"provider":"gh"}',
-					'[ran-booster] Webhook delivery verification could not be recorded. {"provider":"gh"}',
-				),
-				$lines
-			);
-		} finally {
-			$this->stop_log_capture();
-		}
+				$lines = array_values( array_filter( self::capture_lines( $capture ), static fn ( string $line ): bool => str_contains( $line, 'Webhook delivery' ) ) );
+				self::assertSame(
+					array(
+						'[ran-booster] Webhook delivery verified the repository webhook. {"provider":"gh"}',
+						'[ran-booster] Webhook delivery verification could not be recorded. {"provider":"gh"}',
+					),
+					$lines
+				);
+			}
+		);
 	}
 
 	public function test_standard_webhooks_processor_keeps_failures_indistinguishable_and_prevents_replay_poisoning(): void {
@@ -985,12 +977,7 @@ final class WebhookProcessorTest extends TestCase {
 					'msg_delivery_conflict' => array( $default, self::coordinator( failure: DeploymentStorageFailure::delivery_conflict() ), 409 ),
 					'msg_ignored_event'     => array( self::envelope_registry( WebhookEnvelope::ignored( 'ignored_type' ), $policy ), self::coordinator(), 202 ),
 					'msg_scope_mismatch'    => array(
-						self::registry(
-							static fn ( WebhookRequest $request ): WebhookEnvelope => WebhookEnvelope::events(
-								self::push_event( 'other/repository', '9999', 'main', str_repeat( 'b', 40 ), (string) $request->get_header( 'webhook-id' ) )
-							),
-							$policy
-						),
+						self::registry( static fn ( WebhookRequest $request ): WebhookEnvelope => WebhookEnvelope::events( self::push_event( 'other/repository', '9999', 'main', str_repeat( 'b', 40 ), (string) $request->get_header( 'webhook-id' ) ) ), $policy ),
 						self::coordinator(),
 						401,
 					),
@@ -1110,18 +1097,15 @@ final class WebhookProcessorTest extends TestCase {
 		$policy          = self::webhook_policy( $scheme, $signature_header, $retained_headers );
 		$normalizer_runs = 0;
 		$coordinator     = self::coordinator();
-		$processor       = self::repo_processor(
-			self::registry(
-				static function () use ( &$normalizer_runs, $delivery_id ): WebhookEnvelope {
-					++$normalizer_runs;
+		$registry        = self::registry(
+			static function () use ( &$normalizer_runs, $delivery_id ): WebhookEnvelope {
+				++$normalizer_runs;
 
-					return WebhookEnvelope::events( self::push_event( 'owner/repository', '1001', 'main', '', $delivery_id ) );
-				},
-				$policy
-			),
-			$secret,
-			$coordinator
+				return WebhookEnvelope::events( self::push_event( 'owner/repository', '1001', 'main', '', $delivery_id ) );
+			},
+			$policy
 		);
+		$processor       = self::repo_processor( $registry, $secret, $coordinator );
 
 		self::assertSame( 202, $processor->handle( 'gh', self::request( $body, $request_headers ) )->get_status() );
 		self::assertSame( 1, $normalizer_runs );
@@ -1182,16 +1166,11 @@ final class WebhookProcessorTest extends TestCase {
 		$policy      = self::webhook_policy( WebhookVerificationSchemePolicy::SHARED_TOKEN, 'Authorization', array( 'x-gitlab-event' ) );
 		$coordinator = self::coordinator();
 		$processor   = self::repo_processor( self::envelope_registry( WebhookEnvelope::probe(), $policy ), $secret, $coordinator );
-		$response    = $processor->handle(
-			'gh',
-			self::request(
-				'{}',
-				array(
-					'X-Gitlab-Event' => 'Push Hook',
-					'Authorization'  => $secret,
-				)
-			)
+		$headers     = array(
+			'X-Gitlab-Event' => 'Push Hook',
+			'Authorization'  => $secret,
 		);
+		$response    = $processor->handle( 'gh', self::request( '{}', $headers ) );
 
 		self::assertSame( 400, $response->get_status() );
 		self::assertSame( 0, $coordinator->calls );
@@ -1220,41 +1199,28 @@ final class WebhookProcessorTest extends TestCase {
 			$policy          = self::webhook_policy( $scheme, $header, array( 'x-event' ) );
 			$normalizer_runs = 0;
 			$coordinator     = self::coordinator();
-			$processor       = self::repo_processor(
-				self::registry(
-					static function () use ( &$normalizer_runs ): WebhookEnvelope {
-						++$normalizer_runs;
+			$registry        = self::registry(
+				static function () use ( &$normalizer_runs ): WebhookEnvelope {
+					++$normalizer_runs;
 
-						return WebhookEnvelope::events( self::push_event( 'owner/other-repo', '9999', 'main', str_repeat( 'b', 40 ), 'delivery-scope-check' ) );
-					},
-					$policy
-				),
-				$secret,
-				$coordinator
+					return WebhookEnvelope::events( self::push_event( 'owner/other-repo', '9999', 'main', str_repeat( 'b', 40 ), 'delivery-scope-check' ) );
+				},
+				$policy
 			);
+			$processor       = self::repo_processor( $registry, $secret, $coordinator );
 
 			foreach ( array(
 				'wrong'     => $wrong_value,
 				'malformed' => $malformed_value,
 			) as $variant => $bad_value ) {
-				self::assert_response(
-					$processor->handle( 'gh', self::request( $body, array( $header => $bad_value ) ) ),
-					401,
-					'Webhook authentication failed.',
-					$case . ':' . $variant
-				);
+				self::assert_response( $processor->handle( 'gh', self::request( $body, array( $header => $bad_value ) ) ), 401, 'Webhook authentication failed.', $case . ':' . $variant );
 			}
 			self::assertSame( 0, $normalizer_runs, $case );
 
 			self::assertSame( 400, $processor->handle( 'gh', self::request( $body, array( $header => '' ) ) )->get_status(), $case );
 			self::assertSame( 0, $normalizer_runs, $case );
 
-			self::assert_response(
-				$processor->handle( 'gh', self::request( $body, array( $header => $valid_value ) ) ),
-				401,
-				'Webhook authentication failed.',
-				$case . ':scope'
-			);
+			self::assert_response( $processor->handle( 'gh', self::request( $body, array( $header => $valid_value ) ) ), 401, 'Webhook authentication failed.', $case . ':scope' );
 			self::assertSame( 1, $normalizer_runs, $case );
 			self::assertSame( 0, $coordinator->calls, $case );
 		}
@@ -1263,11 +1229,8 @@ final class WebhookProcessorTest extends TestCase {
 		$max_token       = str_repeat( 't', 256 );
 		$token_policy    = self::webhook_policy( WebhookVerificationSchemePolicy::SHARED_TOKEN, 'x-gitlab-token', array( 'x-gitlab-event' ) );
 		$token_coord     = self::coordinator();
-		$token_processor = self::repo_processor(
-			self::envelope_registry( WebhookEnvelope::events( self::push_event( 'owner/repository', '1001', 'main', str_repeat( 'c', 40 ), 'delivery-token-cap' ) ), $token_policy ),
-			$max_token,
-			$token_coord
-		);
+		$token_registry  = self::envelope_registry( WebhookEnvelope::events( self::push_event( 'owner/repository', '1001', 'main', str_repeat( 'c', 40 ), 'delivery-token-cap' ) ), $token_policy );
+		$token_processor = self::repo_processor( $token_registry, $max_token, $token_coord );
 		self::assertSame( 202, $token_processor->handle( 'gh', self::request( $body, array( 'X-Gitlab-Token' => $max_token ) ) )->get_status() );
 		self::assertSame( 1, $token_coord->calls );
 		self::assertSame( 400, $token_processor->handle( 'gh', self::request( $body, array( 'X-Gitlab-Token' => $max_token . 'x' ) ) )->get_status() );
@@ -1465,16 +1428,11 @@ final class WebhookProcessorTest extends TestCase {
 			state: $intake_store['store']
 		);
 
-		$missing_response = $processor->handle(
-			'gh',
-			self::request(
-				$payload_canary,
-				array(
-					'X-Forwarded-For' => '203.0.113.42',
-					'X-Custom-Header' => 'header-canary-value',
-				)
-			)
+		$missing_headers  = array(
+			'X-Forwarded-For' => '203.0.113.42',
+			'X-Custom-Header' => 'header-canary-value',
 		);
+		$missing_response = $processor->handle( 'gh', self::request( $payload_canary, $missing_headers ) );
 		self::assertSame( 401, $missing_response->get_status() );
 		self::assertSame( 1, ( $intake_store['writes'] )() );
 		self::assertSame( 'signature_missing', $intake_store['store']->find_rejection( 'gh' )['reason'] ?? null );
@@ -1505,12 +1463,7 @@ final class WebhookProcessorTest extends TestCase {
 	 *     runner_status: 'scheduled'|'already_scheduled'|'unavailable'|'not_required'
 	 * }
 	 */
-	public static function admission_result(
-		string $status,
-		string $correlation_id,
-		int $accepted_targets,
-		string $runner_status
-	): array {
+	public static function admission_result( string $status, string $correlation_id, int $accepted_targets, string $runner_status ): array {
 		return array(
 			'status'           => $status,
 			'correlation_id'   => $correlation_id,
@@ -1520,12 +1473,7 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	/** @return array{scope: string, target: string, authority_id: string, secret: string} */
-	public static function profile(
-		string $secret = self::WEBHOOK_SECRET,
-		string $scope = 'owner',
-		string $target = 'owner',
-		string $authority_id = ''
-	): array {
+	public static function profile( string $secret = self::WEBHOOK_SECRET, string $scope = 'owner', string $target = 'owner', string $authority_id = '' ): array {
 		return array(
 			'scope'        => $scope,
 			'target'       => $target,
@@ -1543,12 +1491,7 @@ final class WebhookProcessorTest extends TestCase {
 	 *     created_secret_revision: int|null
 	 * }
 	 */
-	private static function verified_record(
-		?string $last_verified_at = null,
-		?string $last_verified_secret_id = null,
-		?string $created_secret_id = null,
-		?int $created_secret_revision = null
-	): array {
+	private static function verified_record( ?string $last_verified_at = null, ?string $last_verified_secret_id = null, ?string $created_secret_id = null, ?int $created_secret_revision = null ): array {
 		return array(
 			'schema_version'          => WebhookStateStore::SCHEMA_VERSION,
 			'last_verified_at'        => $last_verified_at,
@@ -1590,12 +1533,7 @@ final class WebhookProcessorTest extends TestCase {
 			}
 
 			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
-				return new ProviderDiagnosticResult(
-					ProviderDiagnosticResult::WARNING,
-					'test.webhook.delivery_unverified',
-					'Test webhook delivery is not verified.',
-					'Use a provider test delivery.'
-				);
+				return new ProviderDiagnosticResult( ProviderDiagnosticResult::WARNING, 'test.webhook.delivery_unverified', 'Test webhook delivery is not verified.', 'Use a provider test delivery.' );
 			}
 		};
 
@@ -1615,11 +1553,7 @@ final class WebhookProcessorTest extends TestCase {
 	 *     rejected: list<array{string, string}>
 	 * }
 	 */
-	private static function coordinator(
-		?array $result = null,
-		?Throwable $failure = null,
-		bool $committed_before_failure = false
-	): DeploymentCoordinator {
+	private static function coordinator( ?array $result = null, ?Throwable $failure = null, bool $committed_before_failure = false ): DeploymentCoordinator {
 		return new class( $result, $failure, $committed_before_failure ) extends DeploymentCoordinator {
 			public int $calls = 0;
 			/** @var list<PushEvent> */
@@ -1630,11 +1564,7 @@ final class WebhookProcessorTest extends TestCase {
 			private bool $committed = false;
 
 			/** @param array{status: string, correlation_id: string, accepted_targets: int, runner_status: string}|null $result */
-			public function __construct(
-				private ?array $result,
-				private ?Throwable $failure,
-				private bool $committed_before_failure
-			) {
+			public function __construct( private ?array $result, private ?Throwable $failure, private bool $committed_before_failure ) {
 			}
 
 			public function accept_webhook( array $events, string $authenticated_body_digest ): array {
@@ -1678,7 +1608,6 @@ final class WebhookProcessorTest extends TestCase {
 				$this->materials = $materials ?? array( 'test-profile' => WebhookProcessorTest::profile() );
 			}
 
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of webhook_materials retains the production method contract; these inputs do not affect this controlled result.
 			public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
 				unset( $provider, $intake );
 				++$this->calls;
@@ -1698,21 +1627,8 @@ final class WebhookProcessorTest extends TestCase {
 		);
 	}
 
-	private static function push_event(
-		string $repository = 'owner/example',
-		string $repository_id = '4001',
-		string $branch = 'main',
-		string $commit = '',
-		string $delivery_id = 'delivery-one'
-	): PushEvent {
-		return new PushEvent(
-			ProviderCode::parse( 'gh' ),
-			$repository,
-			$repository_id,
-			$branch,
-			'' !== $commit ? $commit : str_repeat( 'a', 40 ),
-			$delivery_id
-		);
+	private static function push_event( string $repository = 'owner/example', string $repository_id = '4001', string $branch = 'main', string $commit = '', string $delivery_id = 'delivery-one' ): PushEvent {
+		return new PushEvent( ProviderCode::parse( 'gh' ), $repository, $repository_id, $branch, '' !== $commit ? $commit : str_repeat( 'a', 40 ), $delivery_id );
 	}
 
 	private static function assert_response( WebhookResponse $response, int $status, string $message, string $label = '' ): void {
@@ -1734,46 +1650,24 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	/** @param array{store: WebhookStateStore, get: Closure(): array<string, array<string, mixed>>, writes: Closure(): int} $store */
-	private static function assert_verified_write(
-		WebhookResponse $response,
-		array $store,
-		string $repository_id,
-		?string $expected_secret_id,
-		string $label = '',
-		int $expected_status = 200
-	): void {
+	private static function assert_verified_write( WebhookResponse $response, array $store, string $repository_id, ?string $expected_secret_id, string $label = '', int $expected_status = 200 ): void {
 		self::assertSame( $expected_status, $response->get_status(), $label );
 		self::assertSame( 1, ( $store['writes'] )(), $label );
 		self::assertSame( $expected_secret_id, $store['store']->find( 'gh', $repository_id )['last_verified_secret_id'] ?? null, $label );
 	}
 
 	/** @param array<string, mixed>|null $row */
-	private static function assert_verified_row(
-		?array $row,
-		?string $expected_secret_id,
-		?string $expected_created_id,
-		?int $expected_created_revision,
-		string $label = ''
-	): void {
+	private static function assert_verified_row( ?array $row, ?string $expected_secret_id, ?string $expected_created_id, ?int $expected_created_revision, string $label = '' ): void {
 		self::assertIsArray( $row, $label );
 		self::assertIsString( $row['last_verified_at'] ?? null, $label );
-		self::assertSame(
-			self::verified_record( $row['last_verified_at'], $expected_secret_id, $expected_created_id, $expected_created_revision ),
-			$row,
-			$label
-		);
+		self::assertSame( self::verified_record( $row['last_verified_at'], $expected_secret_id, $expected_created_id, $expected_created_revision ), $row, $label );
 	}
 
 	/**
 	 * @param array{store: WebhookStateStore, get: Closure(): array<string, array<string, mixed>>, writes: Closure(): int} $store
 	 * @param array<string, array<string, mixed>>                                                                          $expected_all
 	 */
-	private static function assert_scope_mismatch_rejection(
-		WebhookResponse $response,
-		array $store,
-		array $expected_all = array(),
-		string $label = ''
-	): void {
+	private static function assert_scope_mismatch_rejection( WebhookResponse $response, array $store, array $expected_all = array(), string $label = '' ): void {
 		self::assert_response( $response, 401, 'Webhook authentication failed.', $label );
 		self::assertSame( $expected_all, $store['store']->all(), $label );
 		self::assertSame( 'scope_mismatch', $store['store']->find_rejection( 'gh' )['reason'] ?? null, $label );
@@ -1796,38 +1690,40 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	/** @param callable(TemporaryDebugCapture, Closure(): void, ?string): void $callback */
-	private function with_debug_capture( string $prefix, callable $callback, bool $isolate_error_log = false ): void {
-		$directory = sys_get_temp_dir() . '/' . $prefix . '-' . bin2hex( random_bytes( 8 ) );
-		self::make_directory( $directory );
-		$now           = time();
-		$advance_clock = static function () use ( &$now ): void {
-			$now += 5;
-		};
-		$capture       = new TemporaryDebugCapture(
-			$directory . '/secrets.json',
-			static function () use ( &$now ): int {
-				// Every clock read advances enough that duplicate emissions cannot hide behind sampling.
-				$now += 5;
-
-				return $now;
-			}
-		);
-		$capture->start();
+	private function with_debug_capture( string $prefix, callable $callback, bool $isolate_error_log = false, bool $restore_process_state = true ): void {
+		$directory    = sys_get_temp_dir() . '/' . $prefix . '-' . bin2hex( random_bytes( 8 ) );
 		$previous_ini = array();
 		$php_log      = null;
-		if ( $isolate_error_log ) {
-			$php_log      = $directory . '/php.log';
-			$previous_ini = self::set_ini_values( array( 'error_log' => $php_log ) );
-		}
-		BoosterLogger::configure_capture( $capture );
+		self::make_directory( $directory );
 		try {
+			$now           = time();
+			$advance_clock = static function () use ( &$now ): void {
+				$now += 5;
+			};
+			$capture       = new TemporaryDebugCapture(
+				$directory . '/secrets.json',
+				static function () use ( &$now ): int {
+					// Every clock read advances enough that duplicate emissions cannot hide behind sampling.
+					$now += 5;
+
+					return $now;
+				}
+			);
+			$capture->start();
+			if ( $isolate_error_log ) {
+				$php_log      = $directory . '/php.log';
+				$previous_ini = self::set_ini_values( array( 'error_log' => $php_log ) );
+			}
+			BoosterLogger::configure_capture( $capture );
 			$callback( $capture, $advance_clock, $php_log );
 		} finally {
-			BoosterLogger::configure_capture( null );
-			if ( array() !== $previous_ini ) {
-				self::set_ini_values( $previous_ini );
+			if ( $restore_process_state ) {
+				BoosterLogger::configure_capture( null );
+				if ( array() !== $previous_ini ) {
+					self::set_ini_values( $previous_ini );
+				}
 			}
-			self::remove_directory_tree( $directory, array( '/ran-booster-debug.php', '/ran-booster-debug.php.lock', '/php.log' ) );
+			self::remove_directory_tree( $directory );
 		}
 	}
 
@@ -1852,9 +1748,7 @@ final class WebhookProcessorTest extends TestCase {
 				$package  = $this->createStub( Package::class );
 				$package->method( 'get_provider_code' )->willReturn( $provider );
 				$package->method( 'get_provider_repository_id' )->willReturn( $entry['repository_id'] );
-				$package->method( 'get_repository' )->willReturn(
-					new ManagedRepository( $provider, $entry['repository'], $entry['repository_id'], 'main', false, null )
-				);
+				$package->method( 'get_repository' )->willReturn( new ManagedRepository( $provider, $entry['repository'], $entry['repository_id'], 'main', false, null ) );
 				if ( 'theme' === ( $entry['type'] ?? 'plugin' ) ) {
 					$theme_packages[ 'theme-' . $index ] = $package;
 				} else {
@@ -1865,36 +1759,23 @@ final class WebhookProcessorTest extends TestCase {
 			$themes  ??= $this->theme_repo_stub( $theme_packages );
 		}
 
-		return new WebhookProcessor(
-			$registry,
-			$coordinator ?? self::coordinator(),
-			new SignedWebhookVerifier( self::secrets_file( $materials ) ),
-			$state,
-			$plugins,
-			$themes
-		);
+		return new WebhookProcessor( $registry, $coordinator ?? self::coordinator(), new SignedWebhookVerifier( self::secrets_file( $materials ) ), $state, $plugins, $themes );
 	}
 
 	/** @param array<string, Package>|Throwable $result */
 	private function plugin_repo_stub( array|Throwable $result ): PluginRepository {
-		$stub = $this->createStub( PluginRepository::class );
-		if ( $result instanceof Throwable ) {
-			$stub->method( 'all_deployment_plugins' )->willThrowException( $result );
-		} else {
-			$stub->method( 'all_deployment_plugins' )->willReturn( $result );
-		}
+		$stub   = $this->createStub( PluginRepository::class );
+		$method = $stub->method( 'all_deployment_plugins' );
+		$result instanceof Throwable ? $method->willThrowException( $result ) : $method->willReturn( $result );
 
 		return $stub;
 	}
 
 	/** @param array<string, Package>|Throwable $result */
 	private function theme_repo_stub( array|Throwable $result ): ThemeRepository {
-		$stub = $this->createStub( ThemeRepository::class );
-		if ( $result instanceof Throwable ) {
-			$stub->method( 'all_deployment_themes' )->willThrowException( $result );
-		} else {
-			$stub->method( 'all_deployment_themes' )->willReturn( $result );
-		}
+		$stub   = $this->createStub( ThemeRepository::class );
+		$method = $stub->method( 'all_deployment_themes' );
+		$result instanceof Throwable ? $method->willThrowException( $result ) : $method->willReturn( $result );
 
 		return $stub;
 	}
@@ -1964,13 +1845,7 @@ final class WebhookProcessorTest extends TestCase {
 
 	/** @param list<array{provider?: string, repository_id: string, repository: string}> $managed */
 	private function event_processor( ?DeploymentCoordinator $coordinator = null, ?WebhookStateStore $state = null, array $managed = array() ): WebhookProcessor {
-		return $this->processor(
-			self::envelope_registry( WebhookEnvelope::events( self::push_event() ) ),
-			$coordinator,
-			null,
-			$state,
-			$managed
-		);
+		return $this->processor( self::envelope_registry( WebhookEnvelope::events( self::push_event() ) ), $coordinator, null, $state, $managed );
 	}
 
 	/**
@@ -2051,11 +1926,7 @@ final class WebhookProcessorTest extends TestCase {
 	}
 
 	private static function standard_scheme_policy( string $scheme ): ProviderWebhookPolicy&WebhookVerificationSchemePolicy {
-		return self::webhook_policy(
-			$scheme,
-			'webhook-signature',
-			array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' )
-		);
+		return self::webhook_policy( $scheme, 'webhook-signature', array( 'webhook-id', 'webhook-timestamp', 'webhook-signature' ) );
 	}
 
 	/**
@@ -2184,9 +2055,9 @@ final class WebhookProcessorTest extends TestCase {
 		return $previous;
 	}
 
-	private static function set_error_reporting_level( int $level ): int {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Control and restore native warning disclosure in the isolated subprocess.
-		return error_reporting( $level );
+	private static function set_error_reporting_level( int $level ): void {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Enable native warning disclosure in the isolated subprocess.
+		error_reporting( $level );
 	}
 
 	private static function install_error_handler( callable $handler ): mixed {
@@ -2194,22 +2065,23 @@ final class WebhookProcessorTest extends TestCase {
 		return set_error_handler( $handler, E_WARNING | E_NOTICE );
 	}
 
-	/**
-	 * @param list<string> $files
-	 * @param list<string> $subdirs
-	 */
-	private static function remove_directory_tree( string $directory, array $files, array $subdirs = array() ): void {
-		foreach ( $files as $file ) {
-			if ( is_file( $directory . $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated test fixture file.
-				unlink( $directory . $file );
-			}
+	private static function remove_directory_tree( string $path ): void {
+		if ( '' === $path || ! ( is_link( $path ) || file_exists( $path ) ) ) {
+			return;
 		}
-		foreach ( array_merge( $subdirs, array( '' ) ) as $subdir ) {
-			if ( is_dir( $directory . $subdir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove empty isolated test fixture directory.
-				rmdir( $directory . $subdir );
-			}
+		if ( is_link( $path ) || ! is_dir( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated test fixture file.
+			self::assertTrue( unlink( $path ) );
+
+			return;
 		}
+		self::chmod_path( $path, 0700 );
+		$entries = scandir( $path );
+		self::assertIsArray( $entries );
+		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
+			self::remove_directory_tree( $path . '/' . $entry );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove empty isolated test fixture directory.
+		self::assertTrue( rmdir( $path ) );
 	}
 }

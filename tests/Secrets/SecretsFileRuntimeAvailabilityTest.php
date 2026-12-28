@@ -53,91 +53,72 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		$this->temp_dirs = array();
 	}
 
-	public function test_self_destruct_credential_is_withheld_and_physically_purged_after_deadline(): void {
-		[, $secrets] = $this->factory_store( 'self-destruct', 'secrets.php' );
-		self::save_classic_credential(
-			$secrets,
-			'expired_profile',
-			'self-destruct-secret-canary',
-			array(
-				'self_destruct' => true,
-				'destroy_on'    => '2020-01-01',
-			)
+	/** @return array<string, array{string, string, string, ?string}> */
+	public static function expired_self_destruct_provider(): array {
+		return array(
+			'manual deadline'                    => array( 'expired_profile', 'self-destruct-secret-canary', '2020-01-01', null ),
+			'provider expiry shortens retention' => array( 'provider_expiry', 'self-destruct-provider-secret-canary', '2030-01-01', '2020-01-01' ),
 		);
+	}
 
-		self::assertArrayNotHasKey( 'expired_profile', $secrets->credential_profiles( 'gh' ) );
-		self::assertNull( $secrets->credential_material( 'gh', 'expired_profile' ) );
-		self::assertSame( array( 'gh' => array( 'expired_profile' ) ), $secrets->purge_expired_credentials() );
+	#[DataProvider( 'expired_self_destruct_provider' )]
+	public function test_self_destruct_credential_is_withheld_and_physically_purged_after_deadline(
+		string $id,
+		string $secret,
+		string $destroy_on,
+		?string $provider_expiry
+	): void {
+		[, $secrets] = $this->factory_store( 'self-destruct', 'secrets.php' );
+		self::save_self_destruct_credential( $secrets, $id, $secret, $destroy_on, $provider_expiry );
+
+		self::assertArrayNotHasKey( $id, $secrets->credential_profiles( 'gh' ) );
+		self::assertNull( $secrets->credential_material( 'gh', $id ) );
+		self::assertSame( array( 'gh' => array( $id ) ), $secrets->purge_expired_credentials() );
 		self::assertSame( array(), $secrets->credential_profiles( 'gh' ) );
 	}
 
 	public function test_destroyed_credential_refuses_secret_retention_but_allows_fresh_replacement(): void {
 		[, $secrets] = $this->factory_store( 'resurrection', 'ran-booster-store.json' );
-		self::save_classic_credential(
-			$secrets,
-			'expired_manual',
-			'retired-manual-secret-canary',
-			array(
-				'self_destruct' => true,
-				'destroy_on'    => '2020-01-01',
-			)
-		);
-		self::save_classic_credential(
-			$secrets,
-			'expired_provider',
-			'retired-provider-secret-canary',
-			array(
-				'self_destruct' => true,
-				'destroy_on'    => '2099-01-01',
-			)
-		);
-		self::assertTrue(
-			$secrets->record_credential_provider_expiry(
-				'gh',
-				'expired_provider',
-				'2020-01-01',
-				$secrets->credential_material_tag( 'gh', 'expired_provider' ) ?? ''
-			)
-		);
+		self::save_self_destruct_credential( $secrets, 'expired_manual', 'retired-manual-secret-canary', '2020-01-01' );
+		self::save_self_destruct_credential( $secrets, 'expired_provider', 'retired-provider-secret-canary', '2099-01-01', '2020-01-01' );
 		$original_tag = $secrets->credential_material_tag( 'gh', 'expired_manual' );
 
 		foreach ( array( 'expired_manual', 'expired_provider' ) as $expired_id ) {
-			foreach ( array( null, '' ) as $blank_secret ) {
-				$failure = self::assert_throws(
+			foreach (
+				array(
+					'null'  => null,
+					'empty' => '',
+				) as $secret_case => $blank_secret
+			) {
+				$case_label = sprintf( '%s (%s secret)', $expired_id, $secret_case );
+				self::assert_throws(
 					\RuntimeException::class,
-					static function () use ( $secrets, $expired_id, $blank_secret ): void {
-						$secrets->save_credential(
-							'gh',
-							$expired_id,
-							array(
-								'label'         => 'Attempted resurrection',
-								'kind'          => 'classic',
-								'configuration' => array(),
-								'self_destruct' => false,
-							),
-							$blank_secret
-						);
-					},
-					'Retaining a destroyed credential secret must be refused.'
+					static fn (): string => self::save_classic_credential(
+						$secrets,
+						$expired_id,
+						$blank_secret,
+						array(
+							'label'         => 'Attempted resurrection',
+							'self_destruct' => false,
+						)
+					),
+					'Retaining a destroyed credential secret must be refused: ' . $case_label,
+					'A destroyed repository credential secret cannot be retained.'
 				);
-				self::assertSame( 'A destroyed repository credential secret cannot be retained.', $failure->getMessage() );
-				self::assertNull( $secrets->credential_material( 'gh', $expired_id ) );
-				self::assertArrayNotHasKey( $expired_id, $secrets->credential_profiles( 'gh' ) );
+				self::assertNull( $secrets->credential_material( 'gh', $expired_id ), $case_label );
+				self::assertArrayNotHasKey( $expired_id, $secrets->credential_profiles( 'gh' ), $case_label );
 			}
 		}
 
 		// Supplying a fresh replacement secret preserves the profile ID and never returns the retired secret.
-		$replaced_id = $secrets->save_credential(
-			'gh',
+		$replaced_id = self::save_classic_credential(
+			$secrets,
 			'expired_manual',
+			'fresh-replacement-secret-canary',
 			array(
 				'label'         => 'Replaced credential',
-				'kind'          => 'classic',
-				'configuration' => array(),
 				'self_destruct' => false,
 			),
-			'fresh-replacement-secret-canary',
-			false,
 			true
 		);
 		self::assertSame( 'expired_manual', $replaced_id );
@@ -148,48 +129,50 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	}
 
 	public function test_lock_protected_writes_maintenance_and_uninstall_sweep_only_verified_temporary_files(): void {
-		$root             = $this->temp_dir( 'temp-sweep' );
-		$directory        = $root . '/custom-secrets';
-		$outside          = $root . '/outside-target.txt';
-		$hardlink_source  = $root . '/hardlink-source.txt';
-		$path             = $directory . '/ran-booster-store.json';
-		$stale_time       = time() - 600;
-		$stale_write      = $directory . '/.ran-booster-0123456789abcdef01234567';
-		$stale_pre_chmod  = $directory . '/.ran-booster-0123456789abcdef76543210';
-		$stale_maint      = $directory . '/.ran-booster-111111111111111111111111';
-		$fresh_temp       = $directory . '/.ran-booster-fedcba9876543210fedcba98';
-		$symlink_temp     = $directory . '/.ran-booster-aaaaaaaaaaaaaaaaaaaaaaaa';
-		$hardlink_temp    = $directory . '/.ran-booster-bbbbbbbbbbbbbbbbbbbbbbbb';
-		$preserved_modes  = array(
-			$directory . '/.ran-booster-0123456789abcdef' => 0600,
-			$directory . '/.ran-booster-0123456789abcdef0123456789abcdef' => 0600,
-			$directory . '/.ran-booster-ABCDEF0123456789ABCDEF01' => 0600,
-			$directory . '/.ran-booster-222222222222222222222222' => 0664,
-			$directory . '/.ran-booster-333333333333333333333333' => 0700,
-			$directory . '/.ran-booster-444444444444444444444444' => 0400,
-			$directory . '/.ran-booster-555555555555555555555555' => 0604,
-			$directory . '/operator-note.txt'             => 0600,
-			$directory . '/.ran-booster-notes.txt'        => 0600,
+		$root            = $this->temp_dir( 'temp-sweep' );
+		$directory       = $root . '/custom-secrets';
+		$outside         = $root . '/outside-target.txt';
+		$hardlink_source = $root . '/hardlink-source.txt';
+		$path            = $directory . '/ran-booster-store.json';
+		$stale_time      = time() - 600;
+		$stale_write     = $directory . '/.ran-booster-0123456789abcdef01234567';
+		$stale_pre_chmod = $directory . '/.ran-booster-0123456789abcdef76543210';
+		$stale_maint     = $directory . '/.ran-booster-111111111111111111111111';
+		$fresh_temp      = $directory . '/.ran-booster-fedcba9876543210fedcba98';
+		$symlink_temp    = $directory . '/.ran-booster-aaaaaaaaaaaaaaaaaaaaaaaa';
+		$hardlink_temp   = $directory . '/.ran-booster-bbbbbbbbbbbbbbbbbbbbbbbb';
+		$preserved_modes = array(
+			'.ran-booster-0123456789abcdef'         => 0600,
+			'.ran-booster-0123456789abcdef0123456789abcdef' => 0600,
+			'.ran-booster-ABCDEF0123456789ABCDEF01' => 0600,
+			'.ran-booster-222222222222222222222222' => 0664,
+			'.ran-booster-333333333333333333333333' => 0700,
+			'.ran-booster-444444444444444444444444' => 0400,
+			'.ran-booster-555555555555555555555555' => 0604,
+			'operator-note.txt'                     => 0600,
+			'.ran-booster-notes.txt'                => 0600,
 		);
-		$always_preserved = array_merge( array_keys( $preserved_modes ), array( $outside, $hardlink_temp ) );
 
 		self::make_dir( $directory );
 		self::write_fixture( $outside, 'keep-outside' );
 		self::write_fixture( $stale_write, 'fixture', 0600, $stale_time );
 		self::write_fixture( $stale_pre_chmod, 'fixture', 0644, $stale_time );
 		self::write_fixture( $fresh_temp, 'fixture', 0600 );
-		foreach ( $preserved_modes as $fixture_path => $mode ) {
+		$always_preserved = array( $outside, $hardlink_temp );
+		foreach ( $preserved_modes as $basename => $mode ) {
+			$fixture_path = $directory . '/' . $basename;
 			self::write_fixture( $fixture_path, 'fixture', $mode, $stale_time );
+			$always_preserved[] = $fixture_path;
 		}
 		self::assertTrue( symlink( $outside, $symlink_temp ) );
 		self::write_fixture( $hardlink_source, 'hard-linked' );
 		self::assertTrue( link( $hardlink_source, $hardlink_temp ) );
 
-		$assert_preserved = static function () use ( $always_preserved, $symlink_temp ): void {
+		$assert_preserved = static function ( string $phase ) use ( $always_preserved, $symlink_temp ): void {
 			foreach ( $always_preserved as $preserved ) {
-				self::assertFileExists( $preserved );
+				self::assertFileExists( $preserved, sprintf( '%s must preserve %s', $phase, basename( $preserved ) ) );
 			}
-			self::assertTrue( is_link( $symlink_temp ) );
+			self::assertTrue( is_link( $symlink_temp ), $phase . ' must preserve symlink target' );
 		};
 
 		$this->reset_keys[] = $path;
@@ -200,7 +183,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertFileDoesNotExist( $stale_write );
 		self::assertFileDoesNotExist( $stale_pre_chmod );
 		self::assertFileExists( $fresh_temp );
-		$assert_preserved();
+		$assert_preserved( 'save_credential' );
 
 		// verify_and_secure() also sweeps stale verified 24-hex temp files under LOCK_EX.
 		self::write_fixture( $stale_maint, 'stale-maint', 0600, $stale_time );
@@ -210,10 +193,9 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 		// Uninstall sweeps even fresh verified 24-hex temp files while preserving custom directory, wrong-length/wrong-mode files, symlinks, hardlinks and unrelated files.
 		$secrets->delete_managed_storage( false );
-		self::assertFileDoesNotExist( $path );
-		self::assertFileDoesNotExist( $path . '.lock' );
+		self::assert_store_pair( $path, false );
 		self::assertFileDoesNotExist( $fresh_temp );
-		$assert_preserved();
+		$assert_preserved( 'delete_managed_storage' );
 		self::assertDirectoryExists( $directory );
 	}
 
@@ -234,28 +216,24 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		$active_key_store = $this->key_store( $active );
 		$cloned_key_store = $this->key_store( $cloned_sibling );
 		$other_key_store  = $this->key_store( $other );
+		$active_secrets   = $this->real_secrets( $active, $active_key_store );
+		$other_secrets    = $this->real_secrets( $other, $other_key_store );
 
 		// Seed active store, then clone its exact ciphertext, lock and DB key to a sibling leaf (staging/production clone model).
-		$active_secrets = $this->real_secrets( $active, $active_key_store );
-		$other_secrets  = $this->real_secrets( $other, $other_key_store );
-
 		self::save_classic_credential( $active_secrets, 'active_cred', 'active-secret' );
 		$shared_key = $active_key_store->load( false );
 		self::assertIsString( $shared_key );
 		self::copy_store_pair( $active, $cloned_sibling );
 		$cloned_key_store->seed( $shared_key );
 		$cloned_secrets = $this->real_secrets( $cloned_sibling, $cloned_key_store );
-
 		self::save_classic_credential( $other_secrets, 'other_cred', 'other-site-secret' );
 
 		// Uninstalling this site removes ONLY its active leaf; the same-key cloned sibling and other site remain completely untouched.
 		$active_secrets->delete_managed_storage( true );
 		self::assertDirectoryDoesNotExist( dirname( $active ) );
-		self::assertFileExists( $cloned_sibling );
-		self::assertFileExists( $cloned_sibling . '.lock' );
+		self::assert_store_pair( $cloned_sibling, true );
 		self::assertSame( 'active-secret', $cloned_secrets->credential_material( 'gh', 'active_cred' )['secret'] ?? null );
-		self::assertFileExists( $other );
-		self::assertFileExists( $other . '.lock' );
+		self::assert_store_pair( $other, true );
 		self::assertFileExists( $htaccess );
 		self::assertFileExists( $index_php );
 		self::assertDirectoryExists( $base );
@@ -272,17 +250,14 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertDirectoryDoesNotExist( $base );
 	}
 
-	public function test_empty_leaf_uninstall_acquires_target_lock_and_failed_ciphertext_unlink_preserves_lock_and_key(): void {
-		$base      = $this->temp_dir( 'uninstall-lock' ) . '/.ran-booster';
+	public function test_empty_leaf_uninstall_acquires_target_lock_before_sweeping_temporaries(): void {
+		$base      = $this->temp_dir( 'uninstall-empty-leaf' ) . '/.ran-booster';
 		$empty_set = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
-		$live_set  = $base . '/fedcba9876543210fedcba9876543210/ran-booster-store.json';
 		$temp_file = dirname( $empty_set ) . '/.ran-booster-abcdef0123456789abcdef01';
-		$htaccess  = $base . '/.htaccess';
 
 		self::make_dir( dirname( $empty_set ) );
-		self::make_dir( dirname( $live_set ) );
+		self::make_dir( $base . '/fedcba9876543210fedcba9876543210' );
 		self::write_fixture( $temp_file, 'crashed-temp', 0600 );
-		self::write_fixture( $htaccess, "Require all denied\n" );
 
 		// Prove the no-lock uninstall branch acquires LOCK_EX on the active leaf before sweeping temporary files.
 		$observed_lock_held = false;
@@ -301,35 +276,66 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertTrue( $observed_lock_held );
 		self::assertDirectoryDoesNotExist( dirname( $empty_set ) );
 		self::assertDirectoryExists( $base );
+	}
 
-		// Prove failed ciphertext removal preserves ciphertext, lock, DB key and automatic directory tree.
-		$live_key     = $this->key_store( $live_set );
-		$live_secrets = $this->hooked_secrets(
-			$live_set,
-			$live_key,
-			on_remove_file: static fn ( string $target ): ?bool => $target === $live_set ? false : null
+	/** @return array<string, array{bool, string, string}> */
+	public static function failed_uninstall_unlink_provider(): array {
+		return array(
+			'ciphertext unlink fails'     => array( false, 'Failed ciphertext removal must abort delete_managed_storage().', 'Could not remove the encrypted Booster secrets file safely.' ),
+			'temporary file unlink fails' => array( true, 'Failed temporary-file unlink must abort uninstall before deleting ciphertext, key or lock.', 'temporary encrypted Booster secrets files safely' ),
 		);
-		self::save_classic_credential( $live_secrets, 'live_cred', 'live-secret-canary' );
+	}
+
+	#[DataProvider( 'failed_uninstall_unlink_provider' )]
+	public function test_failed_unlink_during_uninstall_preserves_store_lock_and_key_for_retry(
+		bool $block_temp_file,
+		string $failure_message,
+		string $expected_fragment
+	): void {
+		$base      = $this->temp_dir( 'uninstall-unlink-fail' ) . '/.ran-booster';
+		$active    = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+		$temp_file = dirname( $active ) . '/.ran-booster-0123456789abcdef01234567';
+		$htaccess  = $base . '/.htaccess';
+		$blocked   = $block_temp_file ? $temp_file : $active;
+
+		self::make_dir( dirname( $active ) );
+		self::write_fixture( $htaccess, "Require all denied\n" );
+
+		$key_store = $this->key_store( $active );
+		$secrets   = $this->hooked_secrets(
+			$active,
+			$key_store,
+			on_remove_file: static fn ( string $target ): ?bool => $target === $blocked ? false : null
+		);
+
+		self::save_classic_credential( $secrets, 'live_cred', 'live-secret-canary' );
+		if ( $block_temp_file ) {
+			self::write_fixture( $temp_file, 'crashed-temp', 0600 );
+		}
 
 		self::assert_storage_unavailable(
-			static fn () => $live_secrets->delete_managed_storage( true ),
-			'Failed ciphertext removal must abort delete_managed_storage().',
-			'Could not remove the encrypted Booster secrets file safely.'
+			static fn () => $secrets->delete_managed_storage( true ),
+			$failure_message,
+			$expected_fragment
 		);
 
-		self::assertFileExists( $live_set );
-		self::assertFileExists( $live_set . '.lock' );
-		self::assertNotNull( $live_key->load( false ) );
-		self::assertSame( 'live-secret-canary', $live_secrets->credential_material( 'gh', 'live_cred' )['secret'] ?? null );
+		if ( $block_temp_file ) {
+			self::assertFileExists( $temp_file );
+		}
+		self::assert_store_pair( $active, true );
+		self::assertNotNull( $key_store->load( false ) );
+		self::assertSame( 'live-secret-canary', $secrets->credential_material( 'gh', 'live_cred' )['secret'] ?? null );
 		self::assertFileExists( $htaccess );
 		self::assertDirectoryExists( $base );
 
-		// Once ciphertext removal succeeds, retry cleans up active leaf, deny stub and empty root.
-		$this->real_secrets( $live_set, $live_key )->delete_managed_storage( true );
-		self::assertFileDoesNotExist( $live_set );
-		self::assertFileDoesNotExist( $live_set . '.lock' );
-		self::assertNull( $live_key->load( false ) );
-		self::assertDirectoryDoesNotExist( dirname( $live_set ) );
+		// Retry succeeds once the blocked file can be unlinked.
+		$this->real_secrets( $active, $key_store )->delete_managed_storage( true );
+		if ( $block_temp_file ) {
+			self::assertFileDoesNotExist( $temp_file );
+		}
+		self::assert_store_pair( $active, false );
+		self::assertNull( $key_store->load( false ) );
+		self::assertDirectoryDoesNotExist( dirname( $active ) );
 		self::assertFileDoesNotExist( $htaccess );
 		self::assertDirectoryDoesNotExist( $base );
 	}
@@ -354,25 +360,25 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 					return;
 				}
 				// Simulate a concurrent request opening the newly created 0600 lock immediately after fopen('x+b').
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Probe the newly created lock before fstat/flock to verify it is immediately usable at 0600.
-				$peer = fopen( $lock_path, 'r+b' );
+				$peer = self::open_handle( $lock_path, 'r+b' );
 				if ( false === $peer ) {
 					return;
 				}
-				$stat = fstat( $peer );
-				if ( false !== $stat ) {
-					$observed_init_mode = $stat['mode'] & 07777;
-					$observed_inode     = array(
-						'dev' => $stat['dev'],
-						'ino' => $stat['ino'],
-					);
+				try {
+					$stat = fstat( $peer );
+					if ( false !== $stat ) {
+						$observed_init_mode = $stat['mode'] & 07777;
+						$observed_inode     = array(
+							'dev' => $stat['dev'],
+							'ino' => $stat['ino'],
+						);
+					}
+					if ( flock( $peer, LOCK_EX | LOCK_NB ) ) {
+						$concurrent_locked = true;
+					}
+				} finally {
+					self::close_handle( $peer, $concurrent_locked );
 				}
-				if ( flock( $peer, LOCK_EX | LOCK_NB ) ) {
-					$concurrent_locked = true;
-					flock( $peer, LOCK_UN );
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close concurrent probe handle after observing 0600 mode and lockability.
-				fclose( $peer );
 			},
 			on_change_permissions: static function ( string $target ) use ( $lock_path, &$lock_chmod_calls ): ?bool {
 				if ( $target !== $lock_path ) {
@@ -412,145 +418,105 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		}
 	}
 
-	public function test_non_0600_created_lock_cleanup_requires_lock_ex_and_absent_ciphertext(): void {
-		$directory = $this->temp_dir( 'lock-init-cleanup' ) . '/private';
+	/** @return array<string, array{string}> */
+	public static function non_0600_created_lock_provider(): array {
+		return array(
+			'uncontended failed chmod cleans up under LOCK_EX' => array( 'uncontended' ),
+			'contended failed chmod preserves lock inode' => array( 'contended' ),
+			'existing ciphertext preserves lock on failed chmod' => array( 'ciphertext_exists' ),
+			'successful chmod repairs lock to 0600'       => array( 'repaired' ),
+		);
+	}
+
+	#[DataProvider( 'non_0600_created_lock_provider' )]
+	public function test_non_0600_created_lock_cleanup_requires_lock_ex_and_absent_ciphertext( string $scenario ): void {
+		$directory = $this->temp_dir( 'lock-init-' . $scenario ) . '/private';
 		$path      = $directory . '/ran-booster-store.json';
 		$lock_path = $path . '.lock';
 		self::make_dir( $directory );
 
+		$widen_created_lock      = true;
 		$lock_chmod_calls        = 0;
 		$lock_unlink_calls       = 0;
 		$unlink_observed_lock_ex = false;
-		$make_secrets            = function (
-			bool $fail_lock_chmod,
-			?\Closure $on_lock_chmod = null
-		) use (
+		$contender               = false;
+		$contender_stat          = null;
+
+		$secrets = $this->hooked_secrets(
 			$path,
-			$lock_path,
-			&$lock_chmod_calls,
-			&$lock_unlink_calls,
-			&$unlink_observed_lock_ex
-		): SecretsFile {
-			$widen_created_lock      = true;
-			$lock_chmod_calls        = 0;
-			$lock_unlink_calls       = 0;
-			$unlink_observed_lock_ex = false;
-
-			return $this->hooked_secrets(
-				$path,
-				$this->key_store( $path ),
-				on_effective_user_id: static function () use ( $lock_path, &$widen_created_lock ): void {
-					if ( $widen_created_lock && is_file( $lock_path ) ) {
-						$widen_created_lock = false;
-						// Simulate a POSIX default-ACL/host quirk where fopen('x+b') under umask 0077 did not produce 0600.
-						self::set_mode( $lock_path, 0644 );
-						clearstatcache( true, $lock_path );
-					}
-				},
-				on_change_permissions: static function ( string $target ) use ( $lock_path, $fail_lock_chmod, $on_lock_chmod, &$lock_chmod_calls ): ?bool {
-					if ( $target !== $lock_path ) {
-						return null;
-					}
-					++$lock_chmod_calls;
-					if ( null !== $on_lock_chmod ) {
-						$on_lock_chmod( $target );
-					}
-
-					return $fail_lock_chmod ? false : null;
-				},
-				on_remove_file: static function ( string $target ) use ( $lock_path, &$lock_unlink_calls, &$unlink_observed_lock_ex ): ?bool {
-					if ( $target === $lock_path ) {
-						++$lock_unlink_calls;
-						$unlink_observed_lock_ex = self::is_exclusively_locked( $target );
-					}
-
+			$this->key_store( $path ),
+			on_effective_user_id: static function () use ( $lock_path, &$widen_created_lock ): void {
+				if ( $widen_created_lock && is_file( $lock_path ) ) {
+					$widen_created_lock = false;
+					// Simulate a POSIX default-ACL/host quirk where fopen('x+b') under umask 0077 did not produce 0600.
+					self::set_mode( $lock_path, 0644 );
+					clearstatcache( true, $lock_path );
+				}
+			},
+			on_change_permissions: static function ( string $target ) use ( $lock_path, $path, $scenario, &$lock_chmod_calls, &$contender, &$contender_stat ): ?bool {
+				if ( $target !== $lock_path ) {
 					return null;
 				}
-			);
-		};
-		$save_attempt            = static fn ( SecretsFile $target ) => self::save_classic_credential( $target, 'init_cleanup_cred', 'init-cleanup-secret-canary' );
-
-		$contender = false;
-		try {
-			// 1. Uncontended non-0600 lock with failed chmod acquires LOCK_EX before unlinking cleanly.
-			$uncontended = $make_secrets( true );
-			self::assert_storage_unavailable(
-				static fn () => $save_attempt( $uncontended ),
-				'Failed chmod on a non-0600 created lock must abort.',
-				expected_reason: SecretsStorageUnavailable::REASON_LOCK_UNUSABLE
-			);
-			self::assertSame( 1, $lock_chmod_calls );
-			self::assertSame( 1, $lock_unlink_calls );
-			self::assertTrue( $unlink_observed_lock_ex );
-			self::assertFileDoesNotExist( $lock_path );
-			self::assertFileDoesNotExist( $path );
-
-			// 2. When another request holds LOCK_EX on the non-0600 lock, failed chmod cleanup must NOT unlink it.
-			$contender_stat = null;
-			$contended      = $make_secrets(
-				true,
-				static function ( string $locked ) use ( &$contender, &$contender_stat ): void {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Simulate a concurrent request holding LOCK_EX on the lock inode.
-					$contender = fopen( $locked, 'r+b' );
+				++$lock_chmod_calls;
+				if ( 'contended' === $scenario ) {
+					$contender = self::open_handle( $target, 'r+b' );
 					self::assertNotFalse( $contender );
 					self::assertTrue( flock( $contender, LOCK_EX | LOCK_NB ) );
 					$stat = fstat( $contender );
 					self::assertIsArray( $stat );
 					$contender_stat = $stat;
-				}
-			);
-			self::assert_storage_unavailable(
-				static fn () => $save_attempt( $contended ),
-				'Failed chmod while contended must still abort.',
-				expected_reason: SecretsStorageUnavailable::REASON_LOCK_UNUSABLE
-			);
-			self::assertSame( 0, $lock_unlink_calls );
-			self::assertFileExists( $lock_path );
-			$remaining_stat = self::lstat_fixture( $lock_path );
-			self::assertIsArray( $contender_stat );
-			self::assertSame( $contender_stat['dev'], $remaining_stat['dev'] );
-			self::assertSame( $contender_stat['ino'], $remaining_stat['ino'] );
-
-			if ( is_resource( $contender ) ) {
-				flock( $contender, LOCK_UN );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release simulated concurrent lock handle before next scenario.
-				fclose( $contender );
-				$contender = false;
-			}
-			self::unlink_fixture( $lock_path );
-
-			// 3. When ciphertext already exists, failed chmod cleanup must NOT unlink the lock.
-			$with_ciphertext = $make_secrets(
-				true,
-				static function () use ( $path ): void {
+				} elseif ( 'ciphertext_exists' === $scenario ) {
 					self::write_fixture( $path, 'concurrent-ciphertext', 0600 );
 				}
-			);
+
+				return 'repaired' === $scenario ? null : false;
+			},
+			on_remove_file: static function ( string $target ) use ( $lock_path, &$lock_unlink_calls, &$unlink_observed_lock_ex ): ?bool {
+				if ( $target === $lock_path ) {
+					++$lock_unlink_calls;
+					$unlink_observed_lock_ex = self::is_exclusively_locked( $target );
+				}
+
+				return null;
+			}
+		);
+
+		try {
+			if ( 'repaired' === $scenario ) {
+				self::save_classic_credential( $secrets, 'init_cleanup_cred', 'init-cleanup-secret-canary' );
+				self::assertSame( 1, $lock_chmod_calls );
+				self::assertSame( 0, $lock_unlink_calls );
+				self::assertFileExists( $lock_path );
+				self::assert_file_mode( $lock_path, 0600 );
+				self::assertSame( 'init-cleanup-secret-canary', $secrets->credential_material( 'gh', 'init_cleanup_cred' )['secret'] ?? null );
+
+				return;
+			}
+
 			self::assert_storage_unavailable(
-				static fn () => $save_attempt( $with_ciphertext ),
-				'Failed chmod when ciphertext exists must still abort.',
+				static fn (): string => self::save_classic_credential( $secrets, 'init_cleanup_cred', 'init-cleanup-secret-canary' ),
+				'Failed chmod on a non-0600 created lock must abort: ' . $scenario,
 				expected_reason: SecretsStorageUnavailable::REASON_LOCK_UNUSABLE
 			);
-			self::assertSame( 0, $lock_unlink_calls );
-			self::assertFileExists( $lock_path );
-			self::assertFileExists( $path );
-			self::unlink_fixture( $path );
-			self::unlink_fixture( $lock_path );
-
-			// 4. When chmod succeeds on a non-0600 created lock, repair to 0600 completes and retry succeeds.
-			$repaired = $make_secrets( false );
-			$save_attempt( $repaired );
 			self::assertSame( 1, $lock_chmod_calls );
-			self::assertFileExists( $lock_path );
-			$repaired_stat = self::lstat_fixture( $lock_path );
-			self::assertSame( 0600, $repaired_stat['mode'] & 07777 );
-			self::assertSame( 'init-cleanup-secret-canary', $repaired->credential_material( 'gh', 'init_cleanup_cred' )['secret'] ?? null );
-		} finally {
-			if ( is_resource( $contender ) ) {
-				flock( $contender, LOCK_UN );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Ensure simulated concurrent lock handle is always closed on failure.
-				fclose( $contender );
+
+			if ( 'uncontended' === $scenario ) {
+				self::assertSame( 1, $lock_unlink_calls );
+				self::assertTrue( $unlink_observed_lock_ex );
+				self::assert_store_pair( $path, false );
+			} elseif ( 'contended' === $scenario ) {
+				self::assertSame( 0, $lock_unlink_calls );
+				self::assertFileExists( $lock_path );
+				$remaining_stat = self::lstat_fixture( $lock_path );
+				self::assertIsArray( $contender_stat );
+				self::assertSame( $contender_stat['dev'], $remaining_stat['dev'] );
+				self::assertSame( $contender_stat['ino'], $remaining_stat['ino'] );
+			} else {
+				self::assertSame( 0, $lock_unlink_calls );
+				self::assert_store_pair( $path, true );
 			}
+		} finally {
+			self::close_handle( $contender, true );
 		}
 	}
 
@@ -583,10 +549,10 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 					&& 'delete_managed_storage' === ( $frames[3]['function'] ?? null )
 				) {
 					$swap_applied = true;
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Simulate an overlapping directory swap between pre-lock stat and LOCK_EX acquisition.
-					rename( $active_dir, $parked_dir );
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Place a distinct directory inode at the active leaf path before LOCK_EX opens its lock.
-					rename( $staged_dir, $active_dir );
+					foreach ( array( array( $active_dir, $parked_dir ), array( $staged_dir, $active_dir ) ) as [$from, $to] ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Simulate an overlapping directory swap between pre-lock stat and LOCK_EX acquisition.
+						self::assertTrue( rename( $from, $to ) );
+					}
 				}
 			}
 		);
@@ -599,78 +565,8 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 		self::assertTrue( $swap_applied );
 		self::assertDirectoryExists( $active_dir );
-		self::assertFileExists( $active_path );
-		self::assertFileExists( $active_path . '.lock' );
+		self::assert_store_pair( $active_path, true );
 		self::assertNotNull( $key_store->load( false ) );
-	}
-
-	public function test_failed_temporary_file_unlink_during_uninstall_preserves_store_lock_and_key_for_retry(): void {
-		$base      = $this->temp_dir( 'uninstall-temp-fail' ) . '/.ran-booster';
-		$active    = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
-		$temp_file = dirname( $active ) . '/.ran-booster-0123456789abcdef01234567';
-		$htaccess  = $base . '/.htaccess';
-
-		self::make_dir( dirname( $active ) );
-		self::write_fixture( $htaccess, "Require all denied\n" );
-
-		$key_store = $this->key_store( $active );
-		$secrets   = $this->hooked_secrets(
-			$active,
-			$key_store,
-			on_remove_file: static fn ( string $target ): ?bool => $target === $temp_file ? false : null
-		);
-
-		self::save_classic_credential( $secrets, 'temp_fail_cred', 'temp-fail-secret-canary' );
-		self::write_fixture( $temp_file, 'crashed-temp', 0600 );
-
-		self::assert_storage_unavailable(
-			static fn () => $secrets->delete_managed_storage( true ),
-			'Failed temporary-file unlink must abort uninstall before deleting ciphertext, key or lock.',
-			'temporary encrypted Booster secrets files safely'
-		);
-
-		self::assertFileExists( $temp_file );
-		self::assertFileExists( $active );
-		self::assertFileExists( $active . '.lock' );
-		self::assertNotNull( $key_store->load( false ) );
-		self::assertSame( 'temp-fail-secret-canary', $secrets->credential_material( 'gh', 'temp_fail_cred' )['secret'] ?? null );
-		self::assertFileExists( $htaccess );
-		self::assertDirectoryExists( $base );
-
-		// Retry succeeds once the temporary file can be unlinked.
-		$this->real_secrets( $active, $key_store )->delete_managed_storage( true );
-
-		self::assertFileDoesNotExist( $temp_file );
-		self::assertFileDoesNotExist( $active );
-		self::assertFileDoesNotExist( $active . '.lock' );
-		self::assertNull( $key_store->load( false ) );
-		self::assertDirectoryDoesNotExist( dirname( $active ) );
-		self::assertFileDoesNotExist( $htaccess );
-		self::assertDirectoryDoesNotExist( $base );
-	}
-
-	public function test_provider_expiry_can_only_shorten_self_destruct_retention(): void {
-		[, $secrets] = $this->factory_store( 'self-destruct-provider', 'secrets.php' );
-		self::save_classic_credential(
-			$secrets,
-			'provider_expiry',
-			'self-destruct-provider-secret-canary',
-			array(
-				'self_destruct' => true,
-				'destroy_on'    => '2030-01-01',
-			)
-		);
-		self::assertTrue(
-			$secrets->record_credential_provider_expiry(
-				'gh',
-				'provider_expiry',
-				'2020-01-01',
-				$secrets->credential_material_tag( 'gh', 'provider_expiry' ) ?? ''
-			)
-		);
-
-		self::assertNull( $secrets->credential_material( 'gh', 'provider_expiry' ) );
-		self::assertSame( array( 'gh' => array( 'provider_expiry' ) ), $secrets->purge_expired_credentials() );
 	}
 
 	public function test_purge_expired_credentials_avoids_creating_lock_file_when_empty_or_unexpired(): void {
@@ -678,36 +574,20 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 		// Empty storage returns without creating a sidecar or lock file.
 		self::assertSame( array(), $secrets->purge_expired_credentials() );
-		self::assertFileDoesNotExist( $path );
-		self::assertFileDoesNotExist( $path . '.lock' );
+		self::assert_store_pair( $path, false );
 
 		// Non-expired credential reads under shared lock without acquiring an exclusive lock or rewriting the sidecar.
-		self::save_classic_credential(
-			$secrets,
-			'active_profile',
-			'active-secret-canary',
-			array(
-				'self_destruct' => true,
-				'destroy_on'    => '2099-01-01',
-			)
-		);
-		$stat_before = stat( $path );
-		self::assertIsArray( $stat_before );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold a real shared lock so an accidental LOCK_EX escalation would block.
-		$shared_lock = fopen( $path . '.lock', 'rb' );
+		self::save_self_destruct_credential( $secrets, 'active_profile', 'active-secret-canary', '2099-01-01' );
+		$stat_before = self::lstat_fixture( $path );
+		$shared_lock = self::open_handle( $path . '.lock', 'rb' );
 		self::assertIsResource( $shared_lock );
 		self::assertTrue( flock( $shared_lock, LOCK_SH | LOCK_NB ) );
 		try {
 			self::assertSame( array(), $secrets->purge_expired_credentials() );
 		} finally {
-			flock( $shared_lock, LOCK_UN );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close fixture shared-lock descriptor.
-			fclose( $shared_lock );
+			self::close_handle( $shared_lock, true );
 		}
-		clearstatcache( true, $path );
-		$stat_after = stat( $path );
-		self::assertIsArray( $stat_after );
-		self::assertSame( $stat_before['ino'], $stat_after['ino'] );
+		self::assertSame( $stat_before['ino'], self::lstat_fixture( $path )['ino'] );
 	}
 
 	/** @return list<array{bool, bool}> */
@@ -728,57 +608,38 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertSame( array(), $secrets->import_credentials_if_absent( new PackageBlueprint( array() ) ) );
 	}
 
-	/** @return list<array{string}> */
+	/** @return array<string, array{\Closure(SecretsFile): mixed}> */
 	public static function managed_operation_provider(): array {
 		return array(
-			array( 'has_available_credential' ),
-			array( 'has_available_credential_invalid_provider' ),
-			array( 'credential_material' ),
-			array( 'credential_write' ),
-			array( 'credential_delete' ),
-			array( 'webhook_material' ),
-			array( 'webhook_write' ),
-			array( 'webhook_delete' ),
-			array( 'temporary_credential' ),
-			array( 'storage_ready' ),
-			array( 'credential_material_invalid_provider' ),
-			array( 'credential_write_invalid_provider' ),
-			array( 'credential_delete_invalid_id' ),
-			array( 'webhook_write_invalid_provider' ),
-			array( 'webhook_delete_invalid_id' ),
+			'has_available_credential'                  => array( static fn ( SecretsFile $s ): bool => $s->has_available_credential( 'gh', 'managed-id' ) ),
+			'has_available_credential_invalid_provider' => array( static fn ( SecretsFile $s ): bool => $s->has_available_credential( 'invalid-provider' ) ),
+			'credential_material'                       => array( static fn ( SecretsFile $s ): ?array => $s->credential_material( 'gh', 'managed-id' ) ),
+			'credential_write'                          => array( static fn ( SecretsFile $s ): string => $s->save_credential( 'gh', null, array(), 'secret-canary' ) ),
+			'credential_delete'                         => array( static fn ( SecretsFile $s ): bool => $s->delete_credential( 'gh', 'managed-id' ) ),
+			'webhook_material'                          => array( static fn ( SecretsFile $s ): array => $s->webhook_materials( 'gh' ) ),
+			'webhook_write'                             => array( static fn ( SecretsFile $s ): string => $s->save_webhook( 'gh', null, array(), 'secret-canary' ) ),
+			'webhook_delete'                            => array( static fn ( SecretsFile $s ): bool => $s->delete_webhook( 'gh', 'managed-id' ) ),
+			'temporary_credential'                      => array( static fn ( SecretsFile $s ): mixed => $s->with_temporary_credential( 'gh', array(), 'secret-canary', static fn (): null => null ) ),
+			'storage_ready'                             => array(
+				static function ( SecretsFile $s ): void {
+					$s->assert_managed_storage_ready();
+				},
+			),
+			'credential_material_invalid_provider'      => array( static fn ( SecretsFile $s ): ?array => $s->credential_material( 'invalid-provider' ) ),
+			'credential_write_invalid_provider'         => array( static fn ( SecretsFile $s ): string => $s->save_credential( 'invalid-provider', null, array(), 'secret-canary' ) ),
+			'credential_delete_invalid_id'              => array( static fn ( SecretsFile $s ): bool => $s->delete_credential( 'gh', '' ) ),
+			'webhook_write_invalid_provider'            => array( static fn ( SecretsFile $s ): string => $s->save_webhook( 'invalid-provider', null, array(), 'secret-canary' ) ),
+			'webhook_delete_invalid_id'                 => array( static fn ( SecretsFile $s ): bool => $s->delete_webhook( 'gh', '' ) ),
 		);
 	}
 
+	/** @param \Closure(SecretsFile): mixed $operation */
 	#[DataProvider( 'managed_operation_provider' )]
-	public function test_unavailable_runtime_blocks_managed_credential_and_webhook_use_with_safe_errors( string $operation ): void {
+	public function test_unavailable_runtime_blocks_managed_credential_and_webhook_use_with_safe_errors( \Closure $operation ): void {
 		$secrets = $this->secrets( false, false );
 
 		$failure = self::assert_storage_unavailable(
-			static function () use ( $secrets, $operation ): void {
-				match ( $operation ) {
-					'has_available_credential' => $secrets->has_available_credential( 'gh', 'managed-id' ),
-					'has_available_credential_invalid_provider' => $secrets->has_available_credential( 'invalid-provider' ),
-					'credential_material' => $secrets->credential_material( 'gh', 'managed-id' ),
-					'credential_write'    => $secrets->save_credential( 'gh', null, array(), 'secret-canary' ),
-					'credential_delete'   => $secrets->delete_credential( 'gh', 'managed-id' ),
-					'webhook_material'    => $secrets->webhook_materials( 'gh' ),
-					'webhook_write'       => $secrets->save_webhook( 'gh', null, array(), 'secret-canary' ),
-					'webhook_delete'      => $secrets->delete_webhook( 'gh', 'managed-id' ),
-					'credential_material_invalid_provider' => $secrets->credential_material( 'invalid-provider' ),
-					'credential_write_invalid_provider' => $secrets->save_credential( 'invalid-provider', null, array(), 'secret-canary' ),
-					'credential_delete_invalid_id' => $secrets->delete_credential( 'gh', '' ),
-					'webhook_write_invalid_provider' => $secrets->save_webhook( 'invalid-provider', null, array(), 'secret-canary' ),
-					'webhook_delete_invalid_id' => $secrets->delete_webhook( 'gh', '' ),
-					'temporary_credential' => $secrets->with_temporary_credential(
-						'gh',
-						array(),
-						'secret-canary',
-						static fn (): null => null
-					),
-					'storage_ready'       => $secrets->assert_managed_storage_ready(),
-					default               => throw new \UnhandledMatchError( 'Unknown managed-operation fixture.' ),
-				};
-			},
+			static fn (): mixed => $operation( $secrets ),
 			'Managed secret use must fail closed when the runtime is unsupported.',
 			'Sodium extension is missing',
 			SecretsStorageUnavailable::REASON_GENERIC
@@ -786,8 +647,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 		self::assertStringNotContainsString( 'secret-canary', $failure->getMessage() );
 		self::assertStringNotContainsString( '/srv/', $failure->getMessage() );
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect exception trace bytes to prove secret redaction; no production logging occurs.
-		self::assertStringNotContainsString( 'secret-canary', var_export( $failure->getTrace(), true ) );
+		self::assert_trace_redacts( $failure, 'secret-canary' );
 	}
 
 	public function test_unavailable_runtime_redacts_imported_credential_arguments_from_the_whole_trace(): void {
@@ -801,11 +661,10 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
 
 		$failure = self::assert_storage_unavailable(
-			fn () => $this->secrets( false, false )->import_credentials_if_absent( $blueprint, $credential ),
+			fn (): array => $this->secrets( false, false )->import_credentials_if_absent( $blueprint, $credential ),
 			'Credential import must fail closed when the runtime is unavailable.'
 		);
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect exception trace bytes to prove secret redaction; no production logging occurs.
-		self::assertStringNotContainsString( $canary, var_export( $failure->getTrace(), true ) );
+		self::assert_trace_redacts( $failure, $canary );
 	}
 
 	public function test_explicit_constant_credential_bypasses_unavailable_runtime(): void {
@@ -824,94 +683,59 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_confirmed_uninstall_gets_adeletion_only_single_site_availability_context(): void {
+	public function test_confirmed_uninstall_validates_identity_deletes_complete_store_and_preserves_incomplete_store(): void {
+		// 1. Missing WP_UNINSTALL_PLUGIN constant is rejected before defining the constant.
+		$missing = self::assert_throws(
+			\LogicException::class,
+			static fn (): SecretsRuntimeAvailability => SecretsRuntimeAvailability::for_confirmed_uninstall( '/srv/wp-content/plugins/ran-booster/ran-booster.php' ),
+			'Missing WP_UNINSTALL_PLUGIN must fail.'
+		);
+		self::assertStringContainsString( 'cleanup context is unavailable', $missing->getMessage() );
+
+		// 2. Define WordPress uninstall identity, verify unrelated same-basename rejection and valid context.
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 		define( 'WP_UNINSTALL_PLUGIN', 'renamed-booster/ran-booster.php' );
 
-		$availability = SecretsRuntimeAvailability::for_confirmed_uninstall(
-			plugin_file: '/srv/wp-content/plugins/renamed-booster/ran-booster.php'
+		$mismatched = self::assert_throws(
+			\LogicException::class,
+			static fn (): SecretsRuntimeAvailability => SecretsRuntimeAvailability::for_confirmed_uninstall( '/srv/wp-content/plugins/other-plugin/ran-booster.php' ),
+			'Unrelated same-basename plugin must fail.'
 		);
+		self::assertStringContainsString( 'cleanup context is unavailable', $mismatched->getMessage() );
 
+		$availability = SecretsRuntimeAvailability::for_confirmed_uninstall( plugin_file: '/srv/wp-content/plugins/renamed-booster/ran-booster.php' );
 		self::assertSame( 'available', $availability->code() );
 		self::assertTrue( $availability->is_available() );
-	}
 
-	/** @return array<string, array{?string}> */
-	public static function invalid_uninstall_identity_provider(): array {
-		return array(
-			'unrelated same basename' => array( 'other-plugin/ran-booster.php' ),
-			'missing constant'        => array( null ),
-		);
-	}
-
-	#[DataProvider( 'invalid_uninstall_identity_provider' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_confirmed_uninstall_rejects_invalid_word_press_identity( ?string $uninstall_constant ): void {
-		if ( null !== $uninstall_constant ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
-			define( 'WP_UNINSTALL_PLUGIN', $uninstall_constant );
-		}
-
-		$this->expectException( \LogicException::class );
-		$this->expectExceptionMessage( 'cleanup context is unavailable' );
-		SecretsRuntimeAvailability::for_confirmed_uninstall(
-			'/srv/wp-content/plugins/ran-booster/ran-booster.php'
-		);
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_confirmed_converted_uninstall_authenticates_and_deletes_areal_sidecar_and_key(): void {
-		[$path, $secrets, $key_store] = $this->sidecar_store( 'converted-uninstall' );
+		// 3. Confirmed uninstall authenticates and deletes a complete sidecar and key.
+		[$path, $secrets, $key_store] = $this->sidecar_store( 'converted-uninstall-delete' );
 		self::save_classic_credential( $secrets, 'pre_conversion', 'pre-conversion-secret-canary' );
-		self::assertFileExists( $path );
-		self::assertFileExists( $path . '.lock' );
+		self::assert_store_pair( $path, true );
 		self::assertNotNull( $key_store->load( false ) );
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
-		define( 'WP_UNINSTALL_PLUGIN', 'renamed-booster/ran-booster.php' );
-		$confirmed = $this->real_secrets(
-			$path,
-			$key_store,
-			SecretsRuntimeAvailability::for_confirmed_uninstall( '/srv/wp-content/plugins/renamed-booster/ran-booster.php' )
-		);
+		$confirmed = $this->real_secrets( $path, $key_store, $availability );
 		$confirmed->assert_managed_storage_deletable();
-		self::assertFileExists( $path );
-		self::assertFileExists( $path . '.lock' );
+		self::assert_store_pair( $path, true );
 		self::assertNotNull( $key_store->load( false ) );
 
 		$confirmed->delete_managed_storage();
-		self::assertFileDoesNotExist( $path );
-		self::assertFileDoesNotExist( $path . '.lock' );
+		self::assert_store_pair( $path, false );
 		self::assertNull( $key_store->load( false ) );
-	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_confirmed_converted_uninstall_preserves_incomplete_sidecar_material(): void {
-		[$path, $secrets, $key_store] = $this->sidecar_store( 'converted-uninstall' );
-		self::save_classic_credential( $secrets, 'pre_conversion', 'pre-conversion-secret-canary' );
-		$key = $key_store->load( false );
-		self::assertNotNull( $key );
-		self::assertTrue( $key_store->delete_exact( $key ) );
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
-		define( 'WP_UNINSTALL_PLUGIN', 'ran-booster/ran-booster.php' );
+		// 4. Confirmed uninstall preserves incomplete sidecar material when its DB key is missing.
+		[$incomplete_path, $incomplete_secrets, $incomplete_key_store] = $this->sidecar_store( 'converted-uninstall-incomplete' );
+		self::save_classic_credential( $incomplete_secrets, 'pre_conversion', 'pre-conversion-secret-canary' );
+		self::drop_stored_key( $incomplete_key_store );
 
-		$confirmed = $this->real_secrets(
-			$path,
-			$key_store,
-			SecretsRuntimeAvailability::for_confirmed_uninstall( '/srv/wp-content/plugins/ran-booster/ran-booster.php' )
-		);
-		$failure   = self::assert_storage_unavailable(
-			static fn () => $confirmed->assert_managed_storage_deletable(),
+		$confirmed_incomplete = $this->real_secrets( $incomplete_path, $incomplete_key_store, $availability );
+		$failure              = self::assert_storage_unavailable(
+			static fn () => $confirmed_incomplete->assert_managed_storage_deletable(),
 			'Incomplete converted-install material must stop uninstall.',
 			'incomplete',
 			'storage_key_missing'
 		);
-		self::assertStringNotContainsString( $path, $failure->getMessage() );
-		self::assertFileExists( $path );
-		self::assertFileExists( $path . '.lock' );
+		self::assertStringNotContainsString( $incomplete_path, $failure->getMessage() );
+		self::assert_store_pair( $incomplete_path, true );
 	}
 
 	public function test_deletion_preflight_rejects_recoverable_partial_stores_but_deletes_safe_lock_only_residue(): void {
@@ -924,7 +748,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			'storage_lock_missing'
 		);
 		self::assertSame( $key, $key_store->load( false ) );
-		self::assertTrue( $key_store->delete_exact( $key ) );
 
 		[$lock_path, $lock_only] = $this->sidecar_store( 'preflight-lock-only' );
 		self::write_fixture( $lock_path . '.lock', '', 0600 );
@@ -943,36 +766,44 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			'storage_lock_missing'
 		);
 		self::assertFileExists( $missing_path );
-		$missing_key = $missing_key_store->load( false );
-		self::assertNotNull( $missing_key );
-		self::assertTrue( $missing_key_store->delete_exact( $missing_key ) );
+		self::assertNotNull( $missing_key_store->load( false ) );
 	}
 
-	/** @return array<string, array{bool}> */
-	public static function orphaned_key_lock_provider(): array {
+	/** @return array<string, array{string, bool}> */
+	public static function orphaned_reset_provider(): array {
 		return array(
-			'without existing lock' => array( false ),
-			'with existing lock'    => array( true ),
+			'orphaned key without existing lock' => array( 'key', false ),
+			'orphaned key with existing lock'    => array( 'key', true ),
+			'orphaned ciphertext'                => array( 'ciphertext', false ),
 		);
 	}
 
-	#[DataProvider( 'orphaned_key_lock_provider' )]
-	public function test_explicit_orphaned_key_reset_rechecks_state_and_leaves_the_managed_lock_for_fresh_initialization( bool $existing_lock ): void {
-		[$path, $secrets, $key_store] = $this->sidecar_store( 'orphaned-key-reset' );
-		$old_key                      = $key_store->load_or_create()['key'];
-		if ( $existing_lock ) {
-			self::write_fixture( $path . '.lock', '', 0600 );
+	#[DataProvider( 'orphaned_reset_provider' )]
+	public function test_explicit_orphaned_reset_rechecks_state_and_leaves_managed_lock_for_fresh_initialization(
+		string $kind,
+		bool $existing_lock
+	): void {
+		[$path, $secrets, $key_store] = $this->sidecar_store( 'orphaned-' . $kind . '-reset' );
+		if ( 'key' === $kind ) {
+			$old_key = $key_store->load_or_create()['key'];
+			if ( $existing_lock ) {
+				self::write_fixture( $path . '.lock', '', 0600 );
+			}
+			self::assertTrue( $secrets->can_reset_orphaned_key_at( $path ) );
+			$secrets->reset_orphaned_key_at( $path );
+			self::assertFalse( $secrets->can_reset_orphaned_key_at( $path ) );
+		} else {
+			self::save_classic_credential( $secrets, 'orphaned-ciphertext', 'orphaned-ciphertext-secret-canary' );
+			$old_key = self::drop_stored_key( $key_store );
+			self::assertTrue( $secrets->can_reset_orphaned_ciphertext_at( $path ) );
+			$secrets->reset_orphaned_ciphertext_at( $path );
+			self::assertFalse( $secrets->can_reset_orphaned_ciphertext_at( $path ) );
 		}
-
-		self::assertTrue( $secrets->can_reset_orphaned_key_at( $path ) );
-		$secrets->reset_orphaned_key_at( $path );
 
 		self::assertNull( $key_store->load( false ) );
 		self::assertFileDoesNotExist( $path );
 		self::assertFileExists( $path . '.lock' );
-		clearstatcache( true, $path . '.lock' );
-		self::assertSame( 0600, fileperms( $path . '.lock' ) & 0777 );
-		self::assertFalse( $secrets->can_reset_orphaned_key_at( $path ) );
+		self::assert_file_mode( $path . '.lock', 0600 );
 
 		self::save_classic_credential( $secrets, 'fresh-profile', 'fresh-secret-canary' );
 		self::assertFileExists( $path );
@@ -981,33 +812,10 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertTrue( $secrets->has_healthy_managed_storage() );
 	}
 
-	public function test_explicit_orphaned_ciphertext_reset_rechecks_state_and_leaves_the_managed_lock_for_fresh_initialization(): void {
-		[$path, $secrets, $key_store] = $this->sidecar_store( 'orphaned-ciphertext-reset' );
-		self::save_classic_credential( $secrets, 'orphaned-ciphertext', 'orphaned-ciphertext-secret-canary' );
-		$old_key = $key_store->load( false );
-		self::assertNotNull( $old_key );
-		self::assertTrue( $key_store->delete_exact( $old_key ) );
-
-		self::assertTrue( $secrets->can_reset_orphaned_ciphertext_at( $path ) );
-		$secrets->reset_orphaned_ciphertext_at( $path );
-
-		self::assertFileDoesNotExist( $path );
-		self::assertFileExists( $path . '.lock' );
-		self::assertNull( $key_store->load( false ) );
-		self::assertFalse( $secrets->can_reset_orphaned_ciphertext_at( $path ) );
-
-		self::save_classic_credential( $secrets, 'fresh-after-ciphertext-reset', 'fresh-after-ciphertext-reset-secret-canary' );
-		self::assertFileExists( $path );
-		self::assertNotNull( $key_store->load( false ) );
-		self::assertTrue( $secrets->has_healthy_managed_storage() );
-	}
-
-	public function test_orphaned_ciphertext_reset_refuses_areappeared_database_key_or_untrusted_file(): void {
+	public function test_orphaned_ciphertext_reset_refuses_reappeared_database_key_or_untrusted_file(): void {
 		[$path, $secrets, $key_store] = $this->sidecar_store( 'orphaned-ciphertext-refuse' );
 		self::save_classic_credential( $secrets, 'restored-key', 'restored-key-secret-canary' );
-		$key = $key_store->load( false );
-		self::assertNotNull( $key );
-		self::assertTrue( $key_store->delete_exact( $key ) );
+		self::drop_stored_key( $key_store );
 		self::assertTrue( $secrets->can_reset_orphaned_ciphertext_at( $path ) );
 
 		$key_store->load_or_create();
@@ -1019,9 +827,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		);
 		self::assertFileExists( $path );
 
-		$restored = $key_store->load( false );
-		self::assertNotNull( $restored );
-		self::assertTrue( $key_store->delete_exact( $restored ) );
+		self::drop_stored_key( $key_store );
 		self::set_mode( $path, 0660 );
 		self::assert_storage_unavailable(
 			static fn () => $secrets->reset_orphaned_ciphertext_at( $path ),
@@ -1031,7 +837,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertFileExists( $path );
 	}
 
-	public function test_orphaned_key_reset_refuses_achanged_path_or_restored_ciphertext(): void {
+	public function test_orphaned_key_reset_refuses_changed_path_restored_ciphertext_or_untrusted_lock(): void {
 		[$path, $secrets, $key_store] = $this->sidecar_store( 'orphaned-key-refuse' );
 		$key                          = $key_store->load_or_create()['key'];
 
@@ -1044,33 +850,33 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			'changed'
 		);
 		self::assertSame( $key, $key_store->load( false ) );
-	}
 
-	public function test_orphaned_key_reset_does_not_repair_an_untrusted_existing_lock(): void {
-		[$path, $secrets, $key_store] = $this->sidecar_store( 'orphaned-key-untrusted-lock' );
-		$key                          = $key_store->load_or_create()['key'];
-		self::write_fixture( $path . '.lock', '', 0660 );
+		[$untrusted_path, $untrusted_secrets, $untrusted_key_store] = $this->sidecar_store( 'orphaned-key-untrusted-lock' );
+		$untrusted_key = $untrusted_key_store->load_or_create()['key'];
+		self::write_fixture( $untrusted_path . '.lock', '', 0660 );
 
 		self::assert_storage_unavailable(
-			static fn () => $secrets->reset_orphaned_key_at( $path ),
+			static fn () => $untrusted_secrets->reset_orphaned_key_at( $untrusted_path ),
 			'An insecure existing lock must block reset.',
 			'secure'
 		);
-		self::assertSame( 0660, fileperms( $path . '.lock' ) & 0777 );
-		self::assertSame( $key, $key_store->load( false ) );
+		self::assert_file_mode( $untrusted_path . '.lock', 0660 );
+		self::assertSame( $untrusted_key, $untrusted_key_store->load( false ) );
 	}
 
-	public function test_orphaned_key_reset_preserves_akey_that_changes_before_exact_deletion(): void {
+	public function test_orphaned_key_reset_preserves_a_key_that_changes_before_exact_deletion(): void {
 		$path      = $this->temp_dir( 'orphaned-key-rotated' ) . '/ran-booster-store.json';
 		$key_store = new class() extends SiteKeyStore {
 			public string $key;
+			public bool $repaired_autoload = false;
 
 			public function __construct() {
 				$this->key = random_bytes( 32 );
 			}
 
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of load retains the production method contract; these inputs do not affect this controlled result.
 			public function load( bool $repair_autoload = true ): string {
+				$this->repaired_autoload = $this->repaired_autoload || $repair_autoload;
+
 				return $this->key;
 			}
 
@@ -1081,9 +887,10 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 				);
 			}
 
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of delete_exact retains the production method contract; these inputs do not affect this controlled result.
 			public function delete_exact( #[\SensitiveParameter] string $key ): bool {
-				$this->key = random_bytes( 32 );
+				if ( hash_equals( $this->key, $key ) ) {
+					$this->key = random_bytes( 32 );
+				}
 
 				return false;
 			}
@@ -1096,6 +903,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			'A replaced database key must not be treated as the exact orphaned key.',
 			'could not be removed safely'
 		);
+		self::assertFalse( $key_store->repaired_autoload );
 		self::assertNotSame( $old_key, $key_store->key );
 		self::assertFileDoesNotExist( $path );
 		self::assertFileExists( $path . '.lock' );
@@ -1157,8 +965,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 		unset( $_SERVER['DOCUMENT_ROOT'] );
 		$secrets->delete_managed_storage();
-		self::assertFileDoesNotExist( $store_path );
-		self::assertFileDoesNotExist( $store_path . '.lock' );
+		self::assert_store_pair( $store_path, false );
 	}
 
 	private function temp_dir( string $prefix ): string {
@@ -1175,11 +982,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		return new InMemorySiteKeyStore( $path );
 	}
 
-	/**
-	 * Create a factory-built SecretsFile fixture (preserving default runtime availability).
-	 *
-	 * @return array{string, SecretsFile}
-	 */
+	/** @return array{string, SecretsFile} */
 	private function factory_store( string $prefix, string $filename ): array {
 		$path               = $this->temp_dir( $prefix ) . '/' . $filename;
 		$this->reset_keys[] = $path;
@@ -1187,11 +990,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		return array( $path, SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() ) );
 	}
 
-	/**
-	 * Create an explicit single-site SecretsFile fixture with a resettable in-memory key store.
-	 *
-	 * @return array{string, SecretsFile, InMemorySiteKeyStore}
-	 */
+	/** @return array{string, SecretsFile, InMemorySiteKeyStore} */
 	private function sidecar_store( string $prefix ): array {
 		$path      = $this->temp_dir( $prefix ) . '/ran-booster-store.json';
 		$key_store = $this->key_store( $path );
@@ -1240,34 +1039,20 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			}
 
 			protected function change_permissions( string $path, int $mode ): bool {
-				if ( null !== $this->on_change_permissions ) {
-					$result = ( $this->on_change_permissions )( $path );
-					if ( is_bool( $result ) ) {
-						return $result;
-					}
-				}
+				$result = null !== $this->on_change_permissions ? ( $this->on_change_permissions )( $path ) : null;
 
-				return parent::change_permissions( $path, $mode );
+				return is_bool( $result ) ? $result : parent::change_permissions( $path, $mode );
 			}
 
 			protected function remove_file( string $path ): bool {
-				if ( null !== $this->on_remove_file ) {
-					$result = ( $this->on_remove_file )( $path );
-					if ( is_bool( $result ) ) {
-						return $result;
-					}
-				}
+				$result = null !== $this->on_remove_file ? ( $this->on_remove_file )( $path ) : null;
 
-				return parent::remove_file( $path );
+				return is_bool( $result ) ? $result : parent::remove_file( $path );
 			}
 		};
 	}
 
-	/**
-	 * Assert that an action throws SecretsStorageUnavailable with optional message and reason checks.
-	 *
-	 * @param callable(): mixed $action
-	 */
+	/** @param callable(): mixed $action */
 	private static function assert_storage_unavailable(
 		callable $action,
 		string $failure_message,
@@ -1285,21 +1070,46 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		return $failure;
 	}
 
-	/**
-	 * Save a classic GitHub credential fixture with optional profile overrides.
-	 *
-	 * @param array<string, mixed> $extra
-	 */
+	private static function assert_trace_redacts( \Throwable $failure, string $secret ): void {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Inspect exception trace bytes to prove secret redaction; no production logging occurs.
+		self::assertStringNotContainsString( $secret, var_export( $failure->getTrace(), true ) );
+	}
+
+	private static function assert_store_pair( string $path, bool $exists ): void {
+		if ( $exists ) {
+			self::assertFileExists( $path );
+			self::assertFileExists( $path . '.lock' );
+
+			return;
+		}
+		self::assertFileDoesNotExist( $path );
+		self::assertFileDoesNotExist( $path . '.lock' );
+	}
+
+	private static function assert_file_mode( string $path, int $expected_mode ): void {
+		self::assertSame( $expected_mode, self::lstat_fixture( $path )['mode'] & 07777 );
+	}
+
+	private static function drop_stored_key( InMemorySiteKeyStore $key_store ): string {
+		$key = $key_store->load( false );
+		self::assertNotNull( $key );
+		self::assertTrue( $key_store->delete_exact( $key ) );
+
+		return $key;
+	}
+
+	/** @param array<string, mixed> $extra */
 	private static function save_classic_credential(
 		SecretsFile $secrets,
 		string $id,
-		string $secret,
-		array $extra = array()
-	): void {
-		$secrets->save_credential(
+		?string $secret,
+		array $extra = array(),
+		bool $require_existing = false
+	): string {
+		return $secrets->save_credential(
 			'gh',
 			$id,
-			array_merge(
+			array_replace(
 				array(
 					'label'         => 'Credential ' . $id,
 					'kind'          => 'classic',
@@ -1307,8 +1117,38 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 				),
 				$extra
 			),
-			$secret
+			$secret,
+			false,
+			$require_existing
 		);
+	}
+
+	private static function save_self_destruct_credential(
+		SecretsFile $secrets,
+		string $id,
+		string $secret,
+		string $destroy_on,
+		?string $provider_expiry = null
+	): void {
+		self::save_classic_credential(
+			$secrets,
+			$id,
+			$secret,
+			array(
+				'self_destruct' => true,
+				'destroy_on'    => $destroy_on,
+			)
+		);
+		if ( null !== $provider_expiry ) {
+			self::assertTrue(
+				$secrets->record_credential_provider_expiry(
+					'gh',
+					$id,
+					$provider_expiry,
+					$secrets->credential_material_tag( 'gh', $id ) ?? ''
+				)
+			);
+		}
 	}
 
 	private static function make_dir( string $directory ): void {
@@ -1328,14 +1168,20 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		}
 	}
 
-	private static function set_mode( string $path, int $mode ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
-		self::assertTrue( chmod( $path, $mode ) );
+	private static function set_mode( string $path, int $mode, bool $assert = true ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by private-path assertions and cleanup.
+		$changed = chmod( $path, $mode );
+		if ( $assert ) {
+			self::assertTrue( $changed );
+		}
 	}
 
-	private static function unlink_fixture( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable native fixture entry between scenario assertions.
-		self::assertTrue( unlink( $path ) );
+	private static function unlink_fixture( string $path, bool $assert = true ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable native filesystem entries owned by this fixture.
+		$removed = unlink( $path );
+		if ( $assert ) {
+			self::assertTrue( $removed );
+		}
 	}
 
 	private static function copy_store_pair( string $source_store, string $target_store ): void {
@@ -1354,33 +1200,41 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		return $stat;
 	}
 
+	/** @return resource|false */
+	private static function open_handle( string $path, string $mode ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open disposable native lock fixture handle for flock/fstat verification.
+		return fopen( $path, $mode );
+	}
+
+	private static function close_handle( mixed $handle, bool $unlock = false ): void {
+		if ( ! is_resource( $handle ) ) {
+			return;
+		}
+		if ( $unlock ) {
+			flock( $handle, LOCK_UN );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable native lock fixture handle.
+		fclose( $handle );
+	}
+
 	private static function is_exclusively_locked( string $path ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Probe non-blocking flock to prove LOCK_EX is held during cleanup.
-		$probe = is_file( $path ) ? fopen( $path, 'r+b' ) : false;
+		$probe = is_file( $path ) ? self::open_handle( $path, 'r+b' ) : false;
 		if ( false === $probe ) {
 			return false;
 		}
 		$locked = ! flock( $probe, LOCK_EX | LOCK_NB );
-		if ( ! $locked ) {
-			flock( $probe, LOCK_UN );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close non-blocking flock probe handle.
-		fclose( $probe );
+		self::close_handle( $probe, ! $locked );
 
 		return $locked;
 	}
 
-	/**
-	 * Recursively remove a disposable test directory tree.
-	 */
 	private function remove_tree( string $path ): void {
 		if ( is_link( $path ) || is_file( $path ) ) {
 			if ( ! is_link( $path ) && 0 === ( (int) fileperms( $path ) & 0200 ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode so cleanup can remove read-only fixture files.
-				chmod( $path, 0600 );
+				self::set_mode( $path, 0600, false );
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-			unlink( $path );
+			self::unlink_fixture( $path, false );
+
 			return;
 		}
 		if ( ! is_dir( $path ) ) {

@@ -13,10 +13,11 @@ use ArrayObject;
 use Closure;
 use LogicException;
 use mysqli;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Admin\OnboardingPresenter;
 use RAN\AdoptionIdentity;
@@ -35,6 +36,7 @@ use wpdb;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
+/** Verifies database capability preflight, drop-in admission, schema installation, and migration guards. */
 #[CoversClass( Database::class )]
 #[CoversClass( DatabaseLifecycleFailure::class )]
 final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
@@ -42,27 +44,29 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
 
-	private const PACKAGES_TABLE      = 'wp_ran_booster_packages';
-	private const ATTEMPTS_TABLE      = 'wp_ran_booster_deployment_attempts';
-	private const ACTIVITY_TABLE      = 'wp_ran_booster_activity';
-	private const PROBE_SELECT        = 'SELECT @@version AS version, @@version_comment AS comment, @ran_booster_probe AS probe_connection_id, CONNECTION_ID() AS read_connection_id';
-	private const PROBE_QUERIES       = array(
+	private const PACKAGES_TABLE         = 'wp_ran_booster_packages';
+	private const ATTEMPTS_TABLE         = 'wp_ran_booster_deployment_attempts';
+	private const ACTIVITY_TABLE         = 'wp_ran_booster_activity';
+	private const MYSQL_COMMENT          = 'MySQL Community Server - GPL';
+	private const DEFAULT_DROP_IN_MARKER = "<?php\n// Database drop-in fixture.\n";
+	private const PROBE_SELECT           = 'SELECT @@version AS version, @@version_comment AS comment, @ran_booster_probe AS probe_connection_id, CONNECTION_ID() AS read_connection_id';
+	private const PROBE_QUERIES          = array(
 		'SET @ran_booster_probe := CONNECTION_ID()',
 		'SET @ran_booster_probe := NULL',
 	);
-	private const EMPTY_TABLE_FIXTURE = array(
+	private const EMPTY_TABLE_FIXTURE    = array(
 		'engine'         => 'InnoDB',
 		'columns'        => array(),
 		'columnMetadata' => array(),
 		'indexes'        => array(),
 	);
-	private const PRESERVED_ROW       = array(
+	private const PRESERVED_ROW          = array(
 		'id'      => 1,
 		'package' => 'preserved/plugin.php',
 	);
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		global $ran_booster_storage_test_option_apply_write, $ran_booster_storage_test_option_write_result, $ran_booster_storage_test_options;
 
 		$ran_booster_storage_test_options                 = array();
@@ -72,8 +76,8 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		self::bind_global_wpdb( StorageTestWpdb::create() );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		unset( $GLOBALS['ran_booster_storage_test_schema_unset'], $GLOBALS['ran_booster_test_add_option_failure'] );
 	}
 
@@ -385,7 +389,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		( new Database() )->install();
 		self::assert_option( OnboardingPresenter::PRESENTATION_OPTION, null );
 
-		$this->setUp();
+		$this->set_up();
 		$GLOBALS['ran_booster_test_add_option_failure'] = true;
 		( new Database() )->install();
 		self::assert_option( Database::VERSION_OPTION, Database::$booster_db_version );
@@ -408,11 +412,16 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	#[PreserveGlobalState( false )]
 	#[DataProvider( 'install_constant_provider' )]
 	public function test_configuration_constants_control_fresh_install_presentation( string $scenario ): void {
+		self::assertFalse( defined( 'RAN_BOOSTER_UNRELATED_SETTING' ) );
+		self::assertFalse( defined( 'RAN_BOOSTER_GH_TOKEN' ) );
+		self::assertFalse( defined( 'RAN_BOOSTER_BB_TOKEN' ) );
+		self::assertFalse( defined( 'RAN_BOOSTER_SELF_HOSTED_TOKEN' ) );
+
 		if ( 'github' === $scenario ) {
 			define( 'RAN_BOOSTER_UNRELATED_SETTING', 'configured' );
 			( new Database() )->install();
 			self::assert_option( OnboardingPresenter::PRESENTATION_OPTION, 'automatic', 'unrelated constant must keep automatic onboarding' );
-			$this->setUp();
+			$this->set_up();
 			define( 'RAN_BOOSTER_GH_TOKEN', 'configured' );
 		} elseif ( 'bitbucket' === $scenario ) {
 			define( 'RAN_BOOSTER_BB_TOKEN', 'configured' );
@@ -456,111 +465,6 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 			$database->require_supported();
 		}
 		self::assertSame( $supported ? 1 : 0, $wpdb->capability_reads );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_compatible_and_lazy_db_drop_ins_verify_live_capabilities(): void {
-		$this->with_drop_in(
-			static function ( Closure $convert_to_symlink ): void {
-				$compatible_cases = array(
-					'Single-connection MySQL 8.4 drop-in' => array( '8.4.6', '8.4.6', 'MySQL Community Server - GPL', false ),
-					'MariaDB 10.11 drop-in with wire prefix' => array( '5.5.5-10.11.13-MariaDB-0ubuntu0.24.04.1', '10.11.13-MariaDB-0ubuntu0.24.04.1', 'mariadb.org binary distribution', false ),
-					'Percona Server 8.0 drop-in'          => array( '8.0.36-28', '8.0.36-28', 'Percona Server (GPL), Release 28', false ),
-					'Percona Server 8.4 drop-in'          => array( '8.4.4-4', '8.4.4-4', 'Percona Server (GPL), Release 4', false ),
-					'Symlinked single-connection drop-in' => array( '8.4.6', '8.4.6', 'MySQL Community Server - GPL', true ),
-				);
-				foreach ( $compatible_cases as $label => [$server_info, $live_version, $live_comment, $symlink] ) {
-					if ( $symlink ) {
-						$convert_to_symlink();
-					}
-					$connection                     = self::drop_in_connection( $server_info, $live_version, $live_comment, $symlink ? new class() extends wpdb {} : null );
-					$connection->read_connection_id = '41';
-					$connection->last_error         = 'previous error';
-
-					$database = new Database( $connection );
-					$database->require_supported();
-					self::assertTrue( $database->is_supported(), $label );
-					self::assertContains( self::PROBE_SELECT, $connection->read_queries, $label );
-					self::assertSame( self::PROBE_QUERIES, $connection->queries, $label );
-					self::assertSame( 'previous error', $connection->last_error, $label );
-				}
-
-				$lazy_cases = array(
-					'Lazy empty db_server_info on MySQL 8.4 passes'        => array( false, '8.4.6', '' ),
-					'Lazy throwing db_server_info on MySQL 8.4 passes'     => array( true, '8.4.6', '' ),
-					'Lazy empty db_server_info on MySQL 5.7 fails version' => array( false, '5.7.44', 'unsupported_version' ),
-				);
-				foreach ( $lazy_cases as $label => [$throws_before_query, $server_info, $expected_failure] ) {
-					$connection                          = self::drop_in_connection( $server_info, $server_info );
-					$connection->lazy_server_info        = ! $throws_before_query;
-					$connection->lazy_server_info_throws = $throws_before_query;
-
-					$database = new Database( $connection );
-					if ( '' === $expected_failure ) {
-						$database->require_supported();
-						self::assertSame( 1, $connection->capability_reads, $label );
-					} else {
-						self::assert_drop_in_failure( $database, $expected_failure, $label );
-					}
-				}
-			}
-		);
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_incompatible_db_drop_ins_and_probe_anomalies_fail_closed(): void {
-		$this->with_drop_in(
-			static function (): void {
-				$mysql          = 'MySQL Community Server - GPL';
-				$valid_row      = (object) array(
-					'version'             => '8.4.6',
-					'comment'             => $mysql,
-					'probe_connection_id' => '41',
-					'read_connection_id'  => '41',
-				);
-				$non_string_row = (object) array(
-					'version' => 846,
-					'comment' => $mysql,
-				);
-				self::assert_incompatible_drop_in( 'Spoofed server_info hiding old MySQL', 'unsupported_version', live_version: '5.7.44' );
-				self::assert_incompatible_drop_in( 'Spoofed server_info hiding SQLite', 'database_drop_in', live_version: '3.49.1 SQLite', live_comment: 'SQLite' );
-				self::assert_incompatible_drop_in( 'Spoofed server_info hiding MariaDB', 'database_drop_in', live_version: '10.11.13-MariaDB', live_comment: 'mariadb.org binary distribution' );
-				self::assert_incompatible_drop_in( 'Percona Server 5.7 below floor drop-in', 'unsupported_version', live_version: '5.7.44-48', live_comment: 'Percona Server (GPL), Release 48' );
-				self::assert_incompatible_drop_in( 'TiDB server comment behind drop-in', 'database_drop_in', live_version: '8.0.11', live_comment: 'TiDB Server (Apache License 2.0)' );
-				self::assert_incompatible_drop_in( 'PostgreSQL comment behind drop-in', 'database_drop_in', live_comment: 'PostgreSQL translation layer' );
-				self::assert_incompatible_drop_in( 'Null @@version_comment behind drop-in', 'database_drop_in', live_comment: null );
-				self::assert_incompatible_drop_in( 'Empty @@version_comment behind drop-in', 'database_drop_in', live_comment: '   ' );
-				self::assert_incompatible_drop_in( 'Reverse spoof MariaDB hiding MySQL', 'database_drop_in', server_info: '10.11.13-MariaDB' );
-				self::assert_incompatible_drop_in( 'Missing Transactions flag behind drop-in', 'database_drop_in', innodb_transactions: null );
-				self::assert_incompatible_drop_in( 'Non-transactional InnoDB behind drop-in', 'innodb_unavailable', innodb_transactions: 'NO' );
-				self::assert_incompatible_drop_in( 'Zero @@version rows behind drop-in', 'database_drop_in', live_version_rows: array() );
-				self::assert_incompatible_drop_in( 'Two @@version rows behind drop-in', 'database_drop_in', live_version_rows: array( $valid_row, $valid_row ) );
-				self::assert_incompatible_drop_in( 'Non-string @@version behind drop-in', 'database_drop_in', live_version_rows: array( $non_string_row ) );
-				self::assert_incompatible_drop_in( 'SQLite translator failing @@version', 'database_drop_in', fail_live_version_probe: true );
-				self::assert_incompatible_drop_in( 'SHOW ENGINES error behind drop-in', 'database_drop_in', fail_engines_probe: true );
-
-				$connection                    = self::drop_in_connection();
-				$connection->swap_probe_handle = true;
-				self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'swapped probe handle' );
-				self::assertSame( 'SET @ran_booster_probe := NULL', end( $connection->queries ), 'swapped probe handle cleanup' );
-
-				$connection->query_failure_contains = 'SET @ran_booster_probe := CONNECTION_ID()';
-				$connection->last_error             = 'previous error';
-				$reads                              = $connection->read_queries;
-				self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'failed session write' );
-				self::assertSame( $reads, $connection->read_queries, 'failed session write must not read' );
-				self::assertSame( 'SET @ran_booster_probe := NULL', end( $connection->queries ), 'failed session write cleanup' );
-				self::assertSame( 'previous error', $connection->last_error, 'failed session write restores last_error' );
-
-				$connection->query_failure_contains = null;
-				$connection->probe_write_error      = 'database details must not escape';
-				self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'probe write error' );
-				self::assertSame( $reads, $connection->read_queries, 'probe write error must not read' );
-				self::assertSame( 'previous error', $connection->last_error, 'probe write error restores last_error' );
-			}
-		);
 	}
 
 	public function test_mixed_case_table_prefix_respects_lower_case_table_names_mode(): void {
@@ -666,21 +570,34 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_replacement_wpdb_override_is_rejected_without_a_db_drop_in_file(): void {
-		require_once __DIR__ . '/DatabaseDropInWpdb.php';
+	public function test_db_drop_in_admission_capability_and_recovery_contracts(): void {
+		$this->with_temp_wp_content_dir(
+			function ( string $drop_in, string $real_target ): void {
+				// Phase 1: A replacement wpdb override must be rejected even before db.php exists.
+				self::assertFileDoesNotExist( $drop_in );
+				$override = self::drop_in_connection(
+					connection: new class() extends wpdb {
+						public function db_connect( $allow_bail = true ): bool {
+							unset( $allow_bail );
+							return false;
+						}
+					}
+				);
+				self::assert_drop_in_failure( new Database( $override ), 'database_drop_in', 'wpdb override without db.php' );
+				self::assert_no_drop_in_queries( $override, 'wpdb override without db.php' );
 
-		define( 'WP_CONTENT_DIR', dirname( __DIR__ ) . '/fixtures/wordpress' );
-		self::assertFileDoesNotExist( WP_CONTENT_DIR . '/db.php' );
-		$connection = self::drop_in_connection(
-			connection: new class() extends wpdb {
-				public function db_connect( $allow_bail = true ): bool {
-					unset( $allow_bail );
-					return false;
+				// Phase 2+: Install a disposable db.php marker for all drop-in admission, probe, and recovery checks.
+				self::write_fixture_file( $drop_in, self::DEFAULT_DROP_IN_MARKER );
+				self::assert_drop_in_compatible_and_lazy_capabilities( $drop_in, $real_target );
+				self::assert_drop_in_incompatible_and_probe_anomalies();
+				self::assert_drop_in_handle_and_routing_rejections();
+				if ( version_compare( PHP_VERSION, '8.4.0', '>=' ) ) {
+					self::assert_drop_in_property_hook_isolation( $drop_in );
 				}
+				$this->assert_drop_in_method_overrides_block_recovery();
+				$this->assert_drop_in_split_sessions_block_recovery();
 			}
 		);
-		self::assert_drop_in_failure( new Database( $connection ) );
-		self::assert_no_drop_in_queries( $connection );
 	}
 
 	/** @return array<string, array{bool}> */
@@ -703,10 +620,11 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 			self::assertSame( 1, $replacements );
 		}
 
-		$this->with_drop_in(
-			static function () use ( $reviewed ): void {
+		$this->with_temp_wp_content_dir(
+			static function ( string $drop_in ) use ( $reviewed ): void {
+				self::assertFalse( class_exists( 'QM_DB', false ) );
 				require_once __DIR__ . '/PackageStorageFailureWordPressFunctions.php';
-				require WP_CONTENT_DIR . '/db.php';
+				require $drop_in;
 
 				$class = 'QM_DB';
 				self::assertTrue( class_exists( $class, false ) );
@@ -723,230 +641,6 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 				}
 			},
 			"<?php declare(strict_types = 1);\n" . $source
-		);
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_db_drop_in_handle_and_routing_admission_rejections_block_before_probe(): void {
-		$this->with_drop_in(
-			static function (): void {
-				$connection = new wpdb();
-				self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'null handle' );
-				$invalid_handles = array(
-					'int handle'      => 1,
-					'stdClass handle' => new stdClass(),
-				);
-				foreach ( $invalid_handles as $label => $handle ) {
-					$connection->dbh = $handle;
-					self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', $label );
-				}
-				unset( $connection->dbh );
-				self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'unset handle' );
-				self::assertSame( array(), $connection->queries );
-
-				$non_native = new class() {
-					public function db_server_info(): string {
-						return '8.4.6';
-					}
-					public function query(): int {
-						throw new LogicException( 'Unexpected query on a connection with no handle.' );
-					}
-					/** @return list<object> */
-					public function get_results(): array {
-						throw new LogicException( 'Unexpected read on a connection with no handle.' );
-					}
-				};
-				self::assert_drop_in_failure( new Database( $non_native ), 'database_drop_in', 'non-native connection' );
-
-				$handle      = self::mysqli_handle();
-				$connections = array(
-					'dbhs property'         => new class() extends wpdb {
-						/** @var list<mysqli> */
-						public array $dbhs = array();
-					},
-					'ludicrous_servers'     => new class() extends wpdb {
-						/** @var list<string> */
-						public array $ludicrous_servers = array();
-					},
-					'determine_dataset'     => new class() extends wpdb {
-						public function determine_dataset(): string {
-							return 'default';
-						}
-					},
-					'instance pool'         => new class( array( $handle ) ) extends wpdb {
-						/** @param list<mysqli> $pool */
-						public function __construct( public array $pool ) {}
-					},
-					'static pool'           => new class( $handle ) extends wpdb {
-						/** @var list<mysqli> */
-						public static array $pool = array();
-						public function __construct( mysqli $handle ) {
-							self::$pool = array( $handle );
-						}
-					},
-					'redeclared dbh'        => new class() extends wpdb {
-						public mixed $dbh = null;
-					},
-					'overridden db_connect' => new class() extends wpdb {
-						public function db_connect( $allow_bail = true ): bool {
-							unset( $allow_bail );
-							return false;
-						}
-					},
-				);
-				foreach ( $connections as $label => $candidate ) {
-					$candidate->dbh = $handle;
-					self::assert_drop_in_failure( new Database( $candidate ), 'database_drop_in', $label );
-					self::assert_no_drop_in_queries( $candidate, $label );
-				}
-			}
-		);
-	}
-
-	#[RequiresPhp( '>=8.4' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_drop_in_admission_does_not_invoke_property_hooks(): void {
-		// Keep PHP 8.4 syntax inside the version-gated fixture.
-		$template = <<<'PHP'
-			class %s extends wpdb {
-				public int $getter_calls = 0;
-				public string $canary = '' {
-					get {
-						++$this->getter_calls;
-						if ( $this->throw_on_get ) {
-							throw new RuntimeException( 'Unexpected property getter.' );
-						}
-						return $this->canary;
-					}
-				}
-				public array $%s;
-
-				public function __construct( private bool $throw_on_get, mysqli $handle ) {
-					$this->prefix = '';
-					$this->dbh    = $handle;
-					$this->%s     = array( $handle );
-				}
-			}
-			PHP;
-		$source   = "<?php\n"
-			. sprintf( $template, 'RAN_Booster_Hooked_Routing_Wpdb', 'read_dbh', 'read_dbh' ) . "\n"
-			. sprintf( $template, 'RAN_Booster_Hooked_Pool_Wpdb', 'pool', 'pool' ) . "\n"
-			. "return array( 'routing' => RAN_Booster_Hooked_Routing_Wpdb::class, 'pool' => RAN_Booster_Hooked_Pool_Wpdb::class );\n";
-
-		$this->with_drop_in(
-			static function (): void {
-				$classes = require WP_CONTENT_DIR . '/db.php';
-				self::assertIsArray( $classes );
-				$cases = array(
-					'routing marker'                => array( 'routing', false ),
-					'routing marker, throwing hook' => array( 'routing', true ),
-					'pool, throwing hook'           => array( 'pool', true ),
-				);
-				foreach ( $cases as $label => [$key, $throw_on_get] ) {
-					$class = $classes[ $key ] ?? null;
-					self::assertIsString( $class, $label );
-					self::assertTrue( class_exists( $class, false ), $label );
-					$connection = new $class( $throw_on_get, self::mysqli_handle() );
-					self::assertInstanceOf( wpdb::class, $connection, $label );
-					self::assert_compatibility_failure( static fn () => ( new Database( $connection ) )->require_recovery_ready(), 'database_drop_in', null, $label );
-					self::assertSame( 0, get_mangled_object_vars( $connection )['getter_calls'], $label );
-					self::assert_no_drop_in_queries( $connection, $label );
-				}
-			},
-			$source
-		);
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_db_drop_in_overrides_and_split_sessions_block_recovery(): void {
-		$this->with_drop_in(
-			function (): void {
-				$admitted = self::drop_in_connection();
-				self::bind_global_wpdb( $admitted );
-				$database = new Database();
-				$injected = new Database( $admitted );
-				$database->install();
-				$lifecycles = array(
-					'default lifecycle'  => $database,
-					'injected lifecycle' => $injected,
-				);
-				foreach ( $lifecycles as $label => $lifecycle ) {
-					self::assert_lifecycle_failure( static fn () => $lifecycle->require_recovery_ready(), 'schema_read_failed', null, $label );
-				}
-				$admitted_reads = $admitted->read_queries;
-				$overrides      = array(
-					'get_results override' => new class() extends wpdb {
-						public int $override_calls = 0;
-
-						/** @return list<object>|null */
-						public function get_results( $query = null, $output = 'OBJECT' ): ?array {
-							++$this->override_calls;
-							return parent::get_results( $query, $output );
-						}
-					},
-					'update override'      => new class() extends wpdb {
-						public int $override_calls = 0;
-
-						public function update( $table, $data, $where, $format = null, $where_format = null ): int|false {
-							++$this->override_calls;
-							return parent::update( $table, $data, $where, $format, $where_format );
-						}
-					},
-				);
-				foreach ( $overrides as $label => $connection ) {
-					$connection->dbh = self::mysqli_handle();
-					self::bind_global_wpdb( $connection );
-					foreach ( array( $database, $injected ) as $lifecycle ) {
-						self::assert_recovery_unlink_unsupported( $lifecycle, 'fixture/fixture.php', 'fixture-token', 'fixture-digest', $label );
-					}
-					self::assert_drop_in_failure( $database, 'database_drop_in', $label );
-					self::assertSame( 0, $connection->override_calls, $label );
-					self::assert_no_drop_in_queries( $connection, $label );
-					self::assertSame( array(), $connection->updates, $label );
-					self::assertSame( $admitted_reads, $admitted->read_queries, $label );
-				}
-
-				$this->setUp();
-				$native = self::drop_in_connection();
-				self::bind_global_wpdb( $native );
-				$native_db = new Database( $native );
-				$native_db->install();
-				self::assertSame( self::PROBE_QUERIES, $native->queries );
-
-				$identifier   = 'example/example.php';
-				$row          = array(
-					'id'                     => 1,
-					'package'                => $identifier,
-					'package_type'           => 1,
-					'provider'               => 'gh',
-					'provider_repository_id' => 'repo',
-					'adoption_token'         => 'gh:repo:12345678-1234-4234-8234-123456789abc',
-					'source'                 => 'branch',
-					'source_revision'        => 1,
-				);
-				$native->rows = array( $row );
-				self::assert_lifecycle_failure( static fn () => $native_db->require_recovery_ready(), 'schema_read_failed' );
-
-				// Model a split-session drop-in (ID 42) and a same-session unconnected native handle (ID 41).
-				$recovery_cases = array(
-					'split session'             => array( 42, true ),
-					'unconnected native handle' => array( 41, false ),
-				);
-				foreach ( $recovery_cases as $label => [$read_connection_id, $expect_drop_in_failure] ) {
-					$native->read_connection_id = $read_connection_id;
-					$native->queries            = array();
-					$candidate                  = new Database( $native );
-					if ( $expect_drop_in_failure ) {
-						self::assert_drop_in_failure( $candidate, 'database_drop_in', $label );
-					}
-					self::assert_recovery_unlink_unsupported( $candidate, $identifier, $row['adoption_token'], 'fixture-digest', $label );
-					self::assertSame( self::PROBE_QUERIES, $native->queries, $label );
-					self::assertSame( array( $row ), $native->rows, $label );
-				}
-			}
 		);
 	}
 
@@ -1480,7 +1174,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 	private static function drop_in_connection(
 		string $server_info = '8.4.6',
 		?string $live_version = null,
-		?string $live_comment = 'MySQL Community Server - GPL',
+		?string $live_comment = self::MYSQL_COMMENT,
 		?wpdb $connection = null
 	): wpdb {
 		$connection                     ??= new wpdb();
@@ -1533,7 +1227,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		string $label,
 		string $expected_reason,
 		string $live_version = '8.4.6',
-		?string $live_comment = 'MySQL Community Server - GPL',
+		?string $live_comment = self::MYSQL_COMMENT,
 		string $server_info = '8.4.6',
 		?string $innodb_transactions = 'YES',
 		?array $live_version_rows = null,
@@ -1616,8 +1310,319 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		return new mysqli();
 	}
 
-	/** @param callable(Closure(): void): void $test */
-	private function with_drop_in( callable $test, string $source = "<?php\n// Database drop-in fixture.\n" ): void {
+	private static function assert_drop_in_compatible_and_lazy_capabilities( string $drop_in, string $real_target ): void {
+		$compatible_cases = array(
+			'Single-connection MySQL 8.4 drop-in'    => array( '8.4.6', '8.4.6', self::MYSQL_COMMENT, false ),
+			'MariaDB 10.11 drop-in with wire prefix' => array( '5.5.5-10.11.13-MariaDB-0ubuntu0.24.04.1', '10.11.13-MariaDB-0ubuntu0.24.04.1', 'mariadb.org binary distribution', false ),
+			'Percona Server 8.0 drop-in'             => array( '8.0.36-28', '8.0.36-28', 'Percona Server (GPL), Release 28', false ),
+			'Percona Server 8.4 drop-in'             => array( '8.4.4-4', '8.4.4-4', 'Percona Server (GPL), Release 4', false ),
+			'Symlinked single-connection drop-in'    => array( '8.4.6', '8.4.6', self::MYSQL_COMMENT, true ),
+		);
+		foreach ( $compatible_cases as $label => [$server_info, $live_version, $live_comment, $symlink] ) {
+			if ( $symlink ) {
+				self::write_fixture_file( $real_target, self::DEFAULT_DROP_IN_MARKER );
+				self::remove_fixture_file( $drop_in );
+				self::assertTrue( symlink( $real_target, $drop_in ) );
+				clearstatcache( true, $drop_in );
+			}
+			$connection                     = self::drop_in_connection( $server_info, $live_version, $live_comment, $symlink ? new class() extends wpdb {} : null );
+			$connection->read_connection_id = '41';
+			$connection->last_error         = 'previous error';
+
+			$database = new Database( $connection );
+			$database->require_supported();
+			self::assertTrue( $database->is_supported(), $label );
+			self::assertContains( self::PROBE_SELECT, $connection->read_queries, $label );
+			self::assertSame( self::PROBE_QUERIES, $connection->queries, $label );
+			self::assertSame( 'previous error', $connection->last_error, $label );
+		}
+
+		self::remove_fixture_file( $drop_in );
+		self::remove_fixture_file( $real_target );
+		self::write_fixture_file( $drop_in, self::DEFAULT_DROP_IN_MARKER );
+
+		$lazy_cases = array(
+			'Lazy empty db_server_info on MySQL 8.4 passes' => array( false, '8.4.6', '' ),
+			'Lazy throwing db_server_info on MySQL 8.4 passes' => array( true, '8.4.6', '' ),
+			'Lazy empty db_server_info on MySQL 5.7 fails version' => array( false, '5.7.44', 'unsupported_version' ),
+		);
+		foreach ( $lazy_cases as $label => [$throws_before_query, $server_info, $expected_failure] ) {
+			$connection                          = self::drop_in_connection( $server_info, $server_info );
+			$connection->lazy_server_info        = ! $throws_before_query;
+			$connection->lazy_server_info_throws = $throws_before_query;
+
+			$database = new Database( $connection );
+			if ( '' === $expected_failure ) {
+				$database->require_supported();
+				self::assertSame( 1, $connection->capability_reads, $label );
+			} else {
+				self::assert_drop_in_failure( $database, $expected_failure, $label );
+			}
+		}
+	}
+
+	private static function assert_drop_in_incompatible_and_probe_anomalies(): void {
+		$valid_row      = (object) array(
+			'version'             => '8.4.6',
+			'comment'             => self::MYSQL_COMMENT,
+			'probe_connection_id' => '41',
+			'read_connection_id'  => '41',
+		);
+		$non_string_row = (object) array(
+			'version' => 846,
+			'comment' => self::MYSQL_COMMENT,
+		);
+		self::assert_incompatible_drop_in( 'Spoofed server_info hiding old MySQL', 'unsupported_version', live_version: '5.7.44' );
+		self::assert_incompatible_drop_in( 'Spoofed server_info hiding SQLite', 'database_drop_in', live_version: '3.49.1 SQLite', live_comment: 'SQLite' );
+		self::assert_incompatible_drop_in( 'Spoofed server_info hiding MariaDB', 'database_drop_in', live_version: '10.11.13-MariaDB', live_comment: 'mariadb.org binary distribution' );
+		self::assert_incompatible_drop_in( 'Percona Server 5.7 below floor drop-in', 'unsupported_version', live_version: '5.7.44-48', live_comment: 'Percona Server (GPL), Release 48' );
+		self::assert_incompatible_drop_in( 'TiDB server comment behind drop-in', 'database_drop_in', live_version: '8.0.11', live_comment: 'TiDB Server (Apache License 2.0)' );
+		self::assert_incompatible_drop_in( 'PostgreSQL comment behind drop-in', 'database_drop_in', live_comment: 'PostgreSQL translation layer' );
+		self::assert_incompatible_drop_in( 'Null @@version_comment behind drop-in', 'database_drop_in', live_comment: null );
+		self::assert_incompatible_drop_in( 'Empty @@version_comment behind drop-in', 'database_drop_in', live_comment: '   ' );
+		self::assert_incompatible_drop_in( 'Reverse spoof MariaDB hiding MySQL', 'database_drop_in', server_info: '10.11.13-MariaDB' );
+		self::assert_incompatible_drop_in( 'Missing Transactions flag behind drop-in', 'database_drop_in', innodb_transactions: null );
+		self::assert_incompatible_drop_in( 'Non-transactional InnoDB behind drop-in', 'innodb_unavailable', innodb_transactions: 'NO' );
+		self::assert_incompatible_drop_in( 'Zero @@version rows behind drop-in', 'database_drop_in', live_version_rows: array() );
+		self::assert_incompatible_drop_in( 'Two @@version rows behind drop-in', 'database_drop_in', live_version_rows: array( $valid_row, $valid_row ) );
+		self::assert_incompatible_drop_in( 'Non-string @@version behind drop-in', 'database_drop_in', live_version_rows: array( $non_string_row ) );
+		self::assert_incompatible_drop_in( 'SQLite translator failing @@version', 'database_drop_in', fail_live_version_probe: true );
+		self::assert_incompatible_drop_in( 'SHOW ENGINES error behind drop-in', 'database_drop_in', fail_engines_probe: true );
+
+		$connection                    = self::drop_in_connection();
+		$connection->swap_probe_handle = true;
+		self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'swapped probe handle' );
+		self::assertSame( 'SET @ran_booster_probe := NULL', end( $connection->queries ), 'swapped probe handle cleanup' );
+
+		$connection->query_failure_contains = 'SET @ran_booster_probe := CONNECTION_ID()';
+		$connection->last_error             = 'previous error';
+		$reads                              = $connection->read_queries;
+		self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'failed session write' );
+		self::assertSame( $reads, $connection->read_queries, 'failed session write must not read' );
+		self::assertSame( 'SET @ran_booster_probe := NULL', end( $connection->queries ), 'failed session write cleanup' );
+		self::assertSame( 'previous error', $connection->last_error, 'failed session write restores last_error' );
+
+		$connection->query_failure_contains = null;
+		$connection->probe_write_error      = 'database details must not escape';
+		self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'probe write error' );
+		self::assertSame( $reads, $connection->read_queries, 'probe write error must not read' );
+		self::assertSame( 'previous error', $connection->last_error, 'probe write error restores last_error' );
+	}
+
+	private static function assert_drop_in_handle_and_routing_rejections(): void {
+		$connection = new wpdb();
+		self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'null handle' );
+		$invalid_handles = array(
+			'int handle'      => 1,
+			'stdClass handle' => new stdClass(),
+		);
+		foreach ( $invalid_handles as $label => $handle ) {
+			$connection->dbh = $handle;
+			self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', $label );
+		}
+		unset( $connection->dbh );
+		self::assert_drop_in_failure( new Database( $connection ), 'database_drop_in', 'unset handle' );
+		self::assertSame( array(), $connection->queries );
+
+		$non_native = new class() {
+			public function db_server_info(): string {
+				return '8.4.6';
+			}
+			public function query(): int {
+				throw new LogicException( 'Unexpected query on a connection with no handle.' );
+			}
+			/** @return list<object> */
+			public function get_results(): array {
+				throw new LogicException( 'Unexpected read on a connection with no handle.' );
+			}
+		};
+		self::assert_drop_in_failure( new Database( $non_native ), 'database_drop_in', 'non-native connection' );
+
+		$handle      = self::mysqli_handle();
+		$connections = array(
+			'dbhs property'         => new class() extends wpdb {
+				/** @var list<mysqli> */
+				public array $dbhs = array();
+			},
+			'ludicrous_servers'     => new class() extends wpdb {
+				/** @var list<string> */
+				public array $ludicrous_servers = array();
+			},
+			'determine_dataset'     => new class() extends wpdb {
+				public function determine_dataset(): string {
+					return 'default';
+				}
+			},
+			'instance pool'         => new class( array( $handle ) ) extends wpdb {
+				/** @param list<mysqli> $pool */
+				public function __construct( public array $pool ) {}
+			},
+			'static pool'           => new class( $handle ) extends wpdb {
+				/** @var list<mysqli> */
+				public static array $pool = array();
+				public function __construct( mysqli $handle ) {
+					self::$pool = array( $handle );
+				}
+			},
+			'redeclared dbh'        => new class() extends wpdb {
+				public mixed $dbh = null;
+			},
+			'overridden db_connect' => new class() extends wpdb {
+				public function db_connect( $allow_bail = true ): bool {
+					unset( $allow_bail );
+					return false;
+				}
+			},
+		);
+		foreach ( $connections as $label => $candidate ) {
+			$candidate->dbh = $handle;
+			self::assert_drop_in_failure( new Database( $candidate ), 'database_drop_in', $label );
+			self::assert_no_drop_in_queries( $candidate, $label );
+		}
+	}
+
+	private static function assert_drop_in_property_hook_isolation( string $drop_in ): void {
+		// Keep PHP 8.4 syntax inside the version-gated fixture.
+		self::assertFalse( class_exists( 'RAN_Booster_Hooked_Routing_Wpdb', false ) );
+		self::assertFalse( class_exists( 'RAN_Booster_Hooked_Pool_Wpdb', false ) );
+		$template = <<<'PHP'
+			class %s extends wpdb {
+				public int $getter_calls = 0;
+				public string $canary = '' {
+					get {
+						++$this->getter_calls;
+						if ( $this->throw_on_get ) {
+							throw new RuntimeException( 'Unexpected property getter.' );
+						}
+						return $this->canary;
+					}
+				}
+				public array $%s;
+
+				public function __construct( private bool $throw_on_get, mysqli $handle ) {
+					$this->prefix = '';
+					$this->dbh    = $handle;
+					$this->%s     = array( $handle );
+				}
+			}
+			PHP;
+		$source   = "<?php\n"
+			. sprintf( $template, 'RAN_Booster_Hooked_Routing_Wpdb', 'read_dbh', 'read_dbh' ) . "\n"
+			. sprintf( $template, 'RAN_Booster_Hooked_Pool_Wpdb', 'pool', 'pool' ) . "\n"
+			. "return array( 'routing' => RAN_Booster_Hooked_Routing_Wpdb::class, 'pool' => RAN_Booster_Hooked_Pool_Wpdb::class );\n";
+
+		self::write_fixture_file( $drop_in, $source );
+		$classes = require $drop_in;
+		self::assertIsArray( $classes );
+		$cases = array(
+			'routing marker'                => array( 'routing', false ),
+			'routing marker, throwing hook' => array( 'routing', true ),
+			'pool, throwing hook'           => array( 'pool', true ),
+		);
+		foreach ( $cases as $label => [$key, $throw_on_get] ) {
+			$class = $classes[ $key ] ?? null;
+			self::assertIsString( $class, $label );
+			self::assertTrue( class_exists( $class, false ), $label );
+			$connection = new $class( $throw_on_get, self::mysqli_handle() );
+			self::assertInstanceOf( wpdb::class, $connection, $label );
+			self::assert_compatibility_failure( static fn () => ( new Database( $connection ) )->require_recovery_ready(), 'database_drop_in', null, $label );
+			self::assertSame( 0, get_mangled_object_vars( $connection )['getter_calls'], $label );
+			self::assert_no_drop_in_queries( $connection, $label );
+		}
+		self::write_fixture_file( $drop_in, self::DEFAULT_DROP_IN_MARKER );
+	}
+
+	private function assert_drop_in_method_overrides_block_recovery(): void {
+		$this->set_up();
+		$admitted = self::drop_in_connection();
+		self::bind_global_wpdb( $admitted );
+		$database = new Database();
+		$injected = new Database( $admitted );
+		$database->install();
+		$lifecycles = array(
+			'default lifecycle'  => $database,
+			'injected lifecycle' => $injected,
+		);
+		foreach ( $lifecycles as $label => $lifecycle ) {
+			self::assert_lifecycle_failure( static fn () => $lifecycle->require_recovery_ready(), 'schema_read_failed', null, $label );
+		}
+		$admitted_reads = $admitted->read_queries;
+		$overrides      = array(
+			'get_results override' => new class() extends wpdb {
+				public int $override_calls = 0;
+
+				/** @return list<object>|null */
+				public function get_results( $query = null, $output = 'OBJECT' ): ?array {
+					++$this->override_calls;
+					return parent::get_results( $query, $output );
+				}
+			},
+			'update override'      => new class() extends wpdb {
+				public int $override_calls = 0;
+
+				public function update( $table, $data, $where, $format = null, $where_format = null ): int|false {
+					++$this->override_calls;
+					return parent::update( $table, $data, $where, $format, $where_format );
+				}
+			},
+		);
+		foreach ( $overrides as $label => $connection ) {
+			$connection->dbh = self::mysqli_handle();
+			self::bind_global_wpdb( $connection );
+			foreach ( array( $database, $injected ) as $lifecycle ) {
+				self::assert_recovery_unlink_unsupported( $lifecycle, 'fixture/fixture.php', 'fixture-token', 'fixture-digest', $label );
+			}
+			self::assert_drop_in_failure( $database, 'database_drop_in', $label );
+			self::assertSame( 0, $connection->override_calls, $label );
+			self::assert_no_drop_in_queries( $connection, $label );
+			self::assertSame( array(), $connection->updates, $label );
+			self::assertSame( $admitted_reads, $admitted->read_queries, $label );
+		}
+	}
+
+	private function assert_drop_in_split_sessions_block_recovery(): void {
+		$this->set_up();
+		$native = self::drop_in_connection();
+		self::bind_global_wpdb( $native );
+		$native_db = new Database( $native );
+		$native_db->install();
+		self::assertSame( self::PROBE_QUERIES, $native->queries );
+
+		$identifier   = 'example/example.php';
+		$row          = array(
+			'id'                     => 1,
+			'package'                => $identifier,
+			'package_type'           => 1,
+			'provider'               => 'gh',
+			'provider_repository_id' => 'repo',
+			'adoption_token'         => 'gh:repo:12345678-1234-4234-8234-123456789abc',
+			'source'                 => 'branch',
+			'source_revision'        => 1,
+		);
+		$native->rows = array( $row );
+		self::assert_lifecycle_failure( static fn () => $native_db->require_recovery_ready(), 'schema_read_failed' );
+
+		// Model a split-session drop-in (ID 42) and a same-session unconnected native handle (ID 41).
+		$recovery_cases = array(
+			'split session'             => array( 42, true ),
+			'unconnected native handle' => array( 41, false ),
+		);
+		foreach ( $recovery_cases as $label => [$read_connection_id, $expect_drop_in_failure] ) {
+			$native->read_connection_id = $read_connection_id;
+			$native->queries            = array();
+			$candidate                  = new Database( $native );
+			if ( $expect_drop_in_failure ) {
+				self::assert_drop_in_failure( $candidate, 'database_drop_in', $label );
+			}
+			self::assert_recovery_unlink_unsupported( $candidate, $identifier, $row['adoption_token'], 'fixture-digest', $label );
+			self::assertSame( self::PROBE_QUERIES, $native->queries, $label );
+			self::assertSame( array( $row ), $native->rows, $label );
+		}
+	}
+
+	/** @param callable(string, string): void $test */
+	private function with_temp_wp_content_dir( callable $test, ?string $initial_drop_in_source = null ): void {
+		self::assertFalse( defined( 'WP_CONTENT_DIR' ) );
 		require_once __DIR__ . '/DatabaseDropInWpdb.php';
 
 		$content_dir = sys_get_temp_dir() . '/ran-booster-db-dropin-' . bin2hex( random_bytes( 6 ) );
@@ -1626,34 +1631,31 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		$drop_in     = $content_dir . '/db.php';
 		$real_target = $content_dir . '/real-db.php';
 		try {
-			self::write_fixture_file( $drop_in, $source );
+			if ( null !== $initial_drop_in_source ) {
+				self::write_fixture_file( $drop_in, $initial_drop_in_source );
+			}
 			define( 'WP_CONTENT_DIR', $content_dir );
-			$test(
-				static function () use ( $drop_in, $real_target, $source ): void {
-					self::write_fixture_file( $real_target, $source );
-					self::remove_fixture_file( $drop_in );
-					self::assertTrue( symlink( $real_target, $drop_in ) );
-					clearstatcache( true, $drop_in );
-				}
-			);
+			$test( $drop_in, $real_target );
 		} finally {
 			foreach ( array( $drop_in, $real_target ) as $path ) {
 				self::remove_fixture_file( $path );
 			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable WP_CONTENT_DIR.
-			rmdir( $content_dir );
+			self::assertTrue( rmdir( $content_dir ) );
 		}
 	}
 
 	private static function write_fixture_file( string $path, string $contents ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable db.php marker for capability verification.
 		self::assertSame( strlen( $contents ), file_put_contents( $path, $contents ) );
+		clearstatcache( true, $path );
 	}
 
 	private static function remove_fixture_file( string $path ): void {
 		if ( is_link( $path ) || is_file( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable drop-in fixture path.
-			unlink( $path );
+			self::assertTrue( unlink( $path ) );
+			clearstatcache( true, $path );
 		}
 	}
 

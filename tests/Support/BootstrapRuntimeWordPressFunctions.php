@@ -1,4 +1,9 @@
 <?php
+/**
+ * Isolated WordPress bootstrap function spies for Multisite and lifecycle tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -13,6 +18,7 @@ $GLOBALS['ran_booster_cleared_cron_hooks']     = array();
 $GLOBALS['ran_booster_fired_actions']          = array();
 $GLOBALS['ran_booster_rest_routes']            = array();
 $GLOBALS['ran_booster_loaded_textdomains']     = array();
+$GLOBALS['ran_booster_test_capability_checks'] = array();
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated bootstrap spy retains this WordPress-owned function name.
 function is_multisite(): bool {
@@ -154,6 +160,11 @@ function esc_url( string $url ): string {
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The isolated bootstrap spy retains this WordPress-owned function name.
 function current_user_can( string $capability ): bool {
+	if ( ! is_array( $GLOBALS['ran_booster_test_capability_checks'] ?? null ) ) {
+		$GLOBALS['ran_booster_test_capability_checks'] = array();
+	}
+	$GLOBALS['ran_booster_test_capability_checks'][] = $capability;
+
 	return 'manage_network_plugins' === $capability
 		&& (bool) ( $GLOBALS['ran_booster_bootstrap_manage_network_plugins'] ?? true );
 }

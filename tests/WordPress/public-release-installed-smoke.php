@@ -57,15 +57,18 @@ $ran_booster_measurements   = array();
 $ran_booster_selected_theme = get_stylesheet();
 $ran_booster_redirect_token = 'ghp_' . str_repeat( 'a', 36 );
 $ran_booster_redirect       = new class() {
-	public string $mode         = 'normal';
-	public int $hop1_auth       = 0;
-	public int $hop2_clean      = 0;
-	public int $chain_hops      = 0;
-	public int $unexpected_host = 0;
+	public string $mode     = 'normal';
+	public int $hop1_assets = 0;
+	public int $hop1_auth   = 0;
+	public int $hop2_clean  = 0;
+	public int $chain_hops  = 0;
+	/** @var list<string> */
+	public array $blocked_streams = array();
 
 	public function start( string $mode ): void {
-		$this->mode       = $mode;
-		$this->chain_hops = 0;
+		$this->mode        = $mode;
+		$this->hop1_assets = 0;
+		$this->chain_hops  = 0;
 	}
 };
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.
@@ -98,12 +101,14 @@ foreach ( array( 'plugin', 'theme' ) as $type ) {
 // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Preserve the WordPress callback argument positions; the fixture uses only the arguments needed for its controlled result.
 $ran_booster_http = static function ( mixed $pre, array $args, string $url ) use ( &$ran_booster_counts, &$ran_booster_streams, $ran_booster_redirect, $ran_booster_fixtures, $ran_booster_redirect_token, $ran_booster_assert ): mixed {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Controlled HTTP fixture parses exact native URL components; retain native return and failure semantics.
+	$scheme = strtolower( (string) parse_url( $url, PHP_URL_SCHEME ) );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Controlled HTTP fixture parses exact native URL components; retain native return and failure semantics.
 	$path = parse_url( $url, PHP_URL_PATH );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Controlled HTTP fixture parses exact native URL components; retain native return and failure semantics.
 	$host          = parse_url( $url, PHP_URL_HOST );
 	$raw_headers   = is_array( $args['headers'] ?? null ) ? $args['headers'] : array();
 	$headers_lower = array_change_key_case( $raw_headers, CASE_LOWER );
-	if ( 'release-assets.githubusercontent.com' === $host ) {
+	if ( 'https' === $scheme && 'release-assets.githubusercontent.com' === $host ) {
 		if ( true !== ( $args['stream'] ?? false ) || ! is_string( $args['filename'] ?? null ) || 0 !== ( $args['redirection'] ?? null ) ) {
 			return new WP_Error( 'c4_redirect_stream_invalid' );
 		}
@@ -149,8 +154,10 @@ $ran_booster_http = static function ( mixed $pre, array $args, string $url ) use
 		}
 		return new WP_Error( 'c4_redirect_route_invalid' );
 	}
-	if ( 'api.github.com' !== $host ) {
-		++$ran_booster_redirect->unexpected_host;
+	if ( 'https' !== $scheme || 'api.github.com' !== $host ) {
+		if ( true === ( $args['stream'] ?? false ) ) {
+			$ran_booster_redirect->blocked_streams[] = $scheme . '://' . ( is_string( $host ) ? $host : '' );
+		}
 		return new WP_Error( 'c4_external_http_denied' );
 	}
 	foreach ( $ran_booster_fixtures as $type => $ran_booster_fixture ) {
@@ -181,6 +188,7 @@ $ran_booster_http = static function ( mixed $pre, array $args, string $url ) use
 		if ( true === ( $args['stream'] ?? false ) ) {
 			if ( $path !== $base . '/releases/assets/43' || ! is_string( $args['filename'] ?? null ) || 0 !== ( $args['redirection'] ?? null ) ) {
 				return new WP_Error( 'c4_stream_invalid' ); }
+			++$ran_booster_redirect->hop1_assets;
 			$ran_booster_assert(
 				'application/octet-stream' === ( $headers_lower['accept'] ?? null ),
 				'Hop 1 release asset request lost Accept: application/octet-stream.'
@@ -280,8 +288,7 @@ try {
 	);
 	// Negative controls on the exact same installed pipeline: http:// downgrade, loopback IP, and >5 redirect hops all fail closed.
 	foreach ( array( 'http_downgrade', 'loopback_ip', 'too_many_hops' ) as $ran_booster_negative_mode ) {
-		$ran_booster_zip_before        = $ran_booster_counts['zip'];
-		$ran_booster_unexpected_before = $ran_booster_redirect->unexpected_host;
+		$ran_booster_zip_before = $ran_booster_counts['zip'];
 		$ran_booster_redirect->start( $ran_booster_negative_mode );
 		$ran_booster_negative_request = array(
 			'provider'      => 'gh',
@@ -291,7 +298,8 @@ try {
 		);
 		$ran_booster_negative_result  = $ran_booster_facade->inspect( 'plugin', $ran_booster_negative_request, '42', 'v2.0.0', 'stable' );
 		$ran_booster_assert( ! $ran_booster_negative_result->successful(), 'Blocked redirect mode ' . $ran_booster_negative_mode . ' unexpectedly succeeded.' );
-		$ran_booster_assert( $ran_booster_counts['zip'] === $ran_booster_zip_before && $ran_booster_redirect->unexpected_host === $ran_booster_unexpected_before, 'Blocked redirect mode ' . $ran_booster_negative_mode . ' contacted an external target or downloaded a ZIP.' );
+		$ran_booster_assert( 1 === $ran_booster_redirect->hop1_assets, 'Blocked redirect mode ' . $ran_booster_negative_mode . ' did not reach Hop 1 asset download.' );
+		$ran_booster_assert( $ran_booster_counts['zip'] === $ran_booster_zip_before && array() === $ran_booster_redirect->blocked_streams, 'Blocked redirect mode ' . $ran_booster_negative_mode . ' downloaded a ZIP or streamed to blocked hosts: ' . implode( ', ', $ran_booster_redirect->blocked_streams ) );
 		if ( 'too_many_hops' === $ran_booster_negative_mode ) {
 			$ran_booster_assert( 5 === $ran_booster_redirect->chain_hops, 'Redirect hop cap did not stop cleanly after 5 redirects.' );
 		}
@@ -344,7 +352,10 @@ try {
 			$ran_booster_assert( $ran_booster_counts['zip'] === $ran_booster_before['zip'] + 3, 'Picker listings or missing-digest inspection acquired a ZIP.' );
 			$ran_booster_measurements[ $type ] = array_map( static fn ( string $key ): int => $ran_booster_counts[ $key ] - $ran_booster_before[ $key ], array_keys( $ran_booster_counts ) );
 	}
-	$ran_booster_assert( 7 === $ran_booster_redirect->hop2_clean && 0 === $ran_booster_redirect->unexpected_host, 'Installed release proof did not complete all 7 cross-host 302 downloads cleanly.' );
+	$ran_booster_assert(
+		7 === $ran_booster_redirect->hop2_clean && array() === $ran_booster_redirect->blocked_streams,
+		'Installed release proof completed ' . $ran_booster_redirect->hop2_clean . ' of 7 cross-host 302 downloads; blocked streams: ' . implode( ', ', $ran_booster_redirect->blocked_streams )
+	);
 } finally {
 	remove_filter( 'pre_http_request', $ran_booster_http, PHP_INT_MIN );
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated fixture deliberately controls this WordPress global to exercise the real runtime boundary.

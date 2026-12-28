@@ -57,6 +57,7 @@ final class BootstrapApiMarkerTest extends TestCase {
 			self::fail( 'Conflicting API version marker must stop bootstrap.' );
 		} catch ( LogicException $exception ) {
 			self::assertSame( $expected_message, $exception->getMessage() );
+			self::assertSame( self::plugin_header_version(), constant( 'RAN_BOOSTER_VERSION' ) );
 		}
 	}
 

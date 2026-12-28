@@ -123,7 +123,7 @@ final class ExtensionsPageTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_install_and_activate_forms_require_capabilities_and_target_bound_nonces(): void {
-		$this->define_apis( 15, 17, 5, 3 );
+		$this->define_apis( 15, 17, 6, 3 );
 
 		$output = $this->render();
 		self::assert_contains_all(
@@ -160,7 +160,7 @@ final class ExtensionsPageTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_result_notices_require_verified_wp_state_and_reject_untrusted_query_values(): void {
-		$this->define_apis( 15, 17, 5, 3 );
+		$this->define_apis( 15, 17, 6, 3 );
 		$plugin = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
 
 		// Install success requires matching inactive version.
@@ -222,27 +222,27 @@ final class ExtensionsPageTest extends TestCase {
 			'provider api 12 rejects api 15 bitbucket' => array(
 				12,
 				17,
-				5,
+				6,
 				3,
 				array( $bitbucket => array( 'Name' => 'Bitbucket' ) ),
 				array( $bitbucket ),
 				array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>', 'Active in WordPress. The listed release 0.1.0-beta.21 is incompatible with this version of Booster.' ),
 				array( '>Active<', 'name="action" value="ran_booster_extension_activate"' ),
 			),
-			'portability api 3 rejects api 5 migrator' => array(
+			'portability api 3 rejects api 6 migrator' => array(
 				15,
 				17,
 				3,
 				3,
 				array( $migrator => array( 'Name' => 'Migrator' ) ),
 				array( $migrator ),
-				array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>', 'Active in WordPress. The listed release 0.1.0-beta.13 is incompatible with this version of Booster.' ),
+				array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>', 'Active in WordPress. The listed release 0.1.0-beta.15 is incompatible with this version of Booster.' ),
 				array( '>Active<' ),
 			),
-			'portability api 6 hides install for api 5 migrator' => array(
+			'portability api 5 hides install for api 6 migrator' => array(
 				15,
 				17,
-				6,
+				5,
 				3,
 				array(),
 				array(),
@@ -252,7 +252,7 @@ final class ExtensionsPageTest extends TestCase {
 			'older installed migrator is not presented as selected' => array(
 				15,
 				17,
-				5,
+				6,
 				3,
 				array(
 					$migrator => array(
@@ -267,12 +267,12 @@ final class ExtensionsPageTest extends TestCase {
 			'newer or unverified versions never offer downgrade' => array(
 				15,
 				17,
-				5,
+				6,
 				3,
 				array(
 					$migrator  => array(
 						'Name'    => 'WP Pusher Migrator',
-						'Version' => '0.1.0-beta.13-dev',
+						'Version' => '0.1.0-beta.15-dev',
 					),
 					$bitbucket => array(
 						'Name'    => 'Bitbucket',
@@ -281,7 +281,7 @@ final class ExtensionsPageTest extends TestCase {
 				),
 				array(),
 				array(
-					'Your installed version 0.1.0-beta.13-dev is newer and has not been qualified for this catalogue. Review it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.',
+					'Your installed version 0.1.0-beta.15-dev is newer and has not been qualified for this catalogue. Review it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.',
 					'The installed extension version could not be verified; review it in <a href="https://example.test/wp-admin/plugins.php?s=Bitbucket">Plugins<span class="screen-reader-text">: RAN Booster for Bitbucket Cloud</span></a> before updating.',
 				),
 				array( 'update it in', 'Manage plugin' ),

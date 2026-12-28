@@ -580,7 +580,7 @@ class Booster {
 				'features'             => self::texts(
 					$translated,
 					static fn (): array => array(
-						__( 'Migrator removes each WP Pusher entry only after Booster verifies the connected package with deployments disabled.', 'ran-booster' ),
+						__( 'Migrator reads retained WP Pusher entries without modifying or deleting them, so switching back remains safe until you uninstall WP Pusher through WordPress.', 'ran-booster' ),
 					)
 				),
 				'requirements'         => self::texts(
@@ -595,13 +595,13 @@ class Booster {
 				'image'                => 'wp-pusher-migrator.svg',
 				'availability'         => self::text( $translated, static fn (): string => __( 'Free', 'ran-booster' ) ),
 				'required_apis'        => array(
-					'RAN_BOOSTER_PORTABILITY_API_VERSION' => 5,
+					'RAN_BOOSTER_PORTABILITY_API_VERSION' => 6,
 					'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION' => 3,
 				),
-				'release_version'      => '0.1.0-beta.13',
-				'manual_install_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.13',
-				'asset_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.13/ran-booster-wp-pusher-migrator-0.1.0-beta.13.zip',
-				'asset_sha256'         => '85bd03de78d7c7588315302052a0d531f7582ded850350f5378c801fab5cb103',
+				'release_version'      => '0.1.0-beta.15',
+				'manual_install_url'   => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.15',
+				'asset_url'            => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/download/v0.1.0-beta.15/ran-booster-wp-pusher-migrator-0.1.0-beta.15.zip',
+				'asset_sha256'         => '7b409c634b33edc7fd9cada320cdb1aaf7142607fcb987c33511fbbfc0664dc1',
 				'repository'           => 'RocketsAreNostalgic/ran-booster-wp-pusher-migrator',
 				'repository_id'        => '1316639618',
 				'canonical_update_uri' => 'https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator',

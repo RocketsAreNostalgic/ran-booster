@@ -59,7 +59,7 @@ row without a page refresh. Core derives the target from bounded presentation
 identity based on the installed candidate, never from a source row ID, source
 key or source revision. This presentation transport does not change
 Portability API 6 authorization, review, Apply, target verification or
-source-cleanup ownership. See
+read-only source ownership. See
 [Enhanced administration interaction API](enhanced-admin-interactions.md).
 
 ## Candidate contract
@@ -101,8 +101,9 @@ The bridge owns its source state and uses the facade in this order:
    `nonce_action( 'apply', $candidate, $review->fingerprint )`, create that
    WordPress nonce, and call
    `apply( $candidate, $review->fingerprint, $nonce )`.
-7. Remove source authority only when Apply returns `target_verified = true` and
-   a final exact source comparison succeeds.
+7. Leave source plugin records untouched: all Booster migrators are strictly
+   read-only against source plugin tables and use `is_package_managed()` to
+   detect packages already managed by Booster.
 
 The review fingerprint binds the complete candidate, the provider-resolved
 repository identity and privacy, and the review action and reason. The Apply
@@ -220,8 +221,11 @@ add_filter(
 ## Source bridge and operator ownership
 
 Core is source-agnostic. A bridge must own source-version and schema checks,
-source reads, source fingerprints, UI, and exact conditional source cleanup.
-Core never loads source-plugin code or receives source storage identifiers.
+read-only source reads, source fingerprints, and bounded UI. Core never loads
+source-plugin code or receives source storage identifiers. All Booster
+migrators are strictly read-only against source plugin records: they never
+modify or delete source rows, so switching back remains safe until the
+administrator chooses to uninstall the legacy plugin through WordPress.
 
 The supported WP Pusher migration is implemented by the separate, removable
 [RAN Booster WP Pusher Migrator](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator#readme)
@@ -232,22 +236,24 @@ those hooks do not expand this adoption-only API.
 
 The safe operator sequence is:
 
-1. Confirm exact WP Pusher 3.0.13, then deactivate it everywhere. It must not be
-   site-active or network-active during assessment or cutover.
+1. Confirm a supported WP Pusher schema, then deactivate WP Pusher everywhere.
+   It must not be site-active or network-active during assessment or cutover.
 2. Install and activate the migrator. Review each retained row and configure a
    new Booster credential profile where a private repository requires one.
    Legacy credential values are never read or transferred.
 3. Apply one row at a time. The package remains installed, becomes
-   Booster-managed with Disabled policy, and its exact unchanged WP Pusher row
-   is then removed.
-4. Resolve any cleanup-pending row while WP Pusher remains inactive. Progress is
-   reconstructed from the live source row and exact Booster target; there is no
-   migration session or rollback that re-enables either deployment authority.
-5. Only after no source rows remain, review WP Pusher's uninstall effects and,
-   if desired, delete it through the normal WordPress Installed Plugins screen.
-   WP Pusher's own uninstaller removes its settings and package table and
-   attempts to revoke this site's license activation. This is a separate
-   operator action; the bridge does not perform it.
+   Booster-managed with Disabled policy, and its retained WP Pusher row stays
+   untouched; the migrator marks adopted packages **Already managed by Booster**
+   locally via `is_package_managed()`.
+4. Keep WP Pusher inactive while using Booster (if you decide to switch back
+   before uninstalling WP Pusher, deactivate Booster first before re-activating
+   WP Pusher).
+5. Once every needed package is managed in Booster (including any manually
+   migrated unsupported rows such as GitLab), review WP Pusher's uninstall
+   effects and, if desired, delete it through the normal WordPress Installed
+   Plugins screen. WP Pusher's own uninstaller removes its settings and package
+   table and attempts to revoke this site's license activation. This is a
+   separate operator action; the bridge does not perform it.
 6. Confirm the site's activation is gone in the WP Pusher dashboard. Revoke the
    site manually there if it remains.
 7. Review and remove any WP Pusher Push-to-Deploy webhooks at their provider
@@ -255,20 +261,19 @@ The safe operator sequence is:
 8. Verify the migrated packages, then deactivate and delete the migrator.
    Migrated packages remain managed by Core.
 
-Review, cancellation, bridge deactivation, and bridge deletion remove no source
-data. Beyond exact verified source-row deletion, the bridge leaves WP Pusher's
-settings (including its license key and unknown options), package table, and
-plugin files untouched. It does not run WP Pusher's uninstall routine or contact
-its license service.
+Review, Apply, cancellation, bridge deactivation, and bridge deletion remove no
+source data. The bridge leaves WP Pusher's settings (including its license key
+and unknown options), package table, rows, and plugin files completely
+untouched. It does not run WP Pusher's uninstall routine or contact its license
+service.
 
 ## Recovery from live truth
 
-| Current source and target state                       | Safe interpretation and action                           |
-| ----------------------------------------------------- | -------------------------------------------------------- |
-| Source row exists; Booster target is absent           | Review and adopt                                         |
-| Source row exists; exact Disabled target exists       | Retry exact conditional source-row cleanup               |
-| Source row absent; exact Disabled target exists       | Package migration is complete                            |
-| Source changed, duplicates exist, or target conflicts | Block; correct the live state and perform a fresh review |
+| Current source and target state                                 | Safe interpretation and action                                                                                                                                               |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source row exists; Booster target is absent                     | Review and adopt                                                                                                                                                             |
+| Source row exists; Booster already manages that target          | Shows **Already managed by Booster** via `is_package_managed()` (confirms Booster manages that installed package identifier, not that it matches the source repository; review Booster settings if it should point elsewhere) |
+| Source changed, duplicates exist, or target conflicts on review | Block; correct the live state and perform a fresh review                                                                                                                     |
 
 The bridge must not persist a migration saga, session, ZIP, expiry worker,
 credential bytes, or duplicate target-state record. Lost responses and retries

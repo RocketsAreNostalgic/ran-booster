@@ -228,53 +228,51 @@ the blueprint again.**, a timeout, or a lost response:
 
 ## Migrate retained WP Pusher packages
 
-**Separate release prerequisite (1 November 2026):** Published
-[Migrator v0.1.0-beta.11](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.11)
-requires Portability API 4 and Admin Interaction API 3. Its
-[certification metadata](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/blob/933d336454f87f4eccc675fc30c5e691418c65a9/composer.json)
-records automated certification against immutable Core beta.37. Publication and
-that certification do not establish a fresh installed migration or manual
-acceptance. Consult the maintained
+Published
+[Migrator v0.1.0-beta.15](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/releases/tag/v0.1.0-beta.15)
+requires Portability API 6 and Admin Interaction API 3, and is strictly
+read-only against WP Pusher's database tables. Consult the maintained
 [Migrator instructions](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/blob/main/README.md)
-for the compatible pair, installation and remaining prerequisites.
-
-At the 22 October 2026 checkpoint, published beta.10 used API 3 and was
-incompatible with Core beta.37; the beta.11 release proposal was still open.
+for installation checksums, host certification details, and remaining
+prerequisites.
 
 With a compatible pair:
 
 1. Back up the site and deactivate WP Pusher, keeping its retained records.
    Use supported single-site WordPress/PHP and the required Core API markers;
    install/activate the compatible Bitbucket Cloud add-on for Bitbucket rows.
-   Follow the maintained Migrator installation/checksum steps to install and
-   activate the compatible bridge beside Core; otherwise its mode is absent.
+   Install and activate the compatible bridge beside Core (from Booster's
+   **Extensions** page or the published release ZIP); otherwise its mode is
+   absent.
 2. Configure replacement repository credentials in Booster for private
    repositories. The bridge does not import WP Pusher credentials. Public
-   repositories can use supported public access. Complete GitHub replacement
-   consent separately if relevant.
+   repositories can use supported public access.
 3. Open **Transporter** → **Migrate from WP Pusher**. For private repositories,
-   enter the existing Booster profile ID in **Booster credential**; this is a text
-   field, not a credential import or picker. Choose **Check** for one retained
-   package at a time. Choose **Adopt** only when the installed package and stable
-   repository identity match the fresh review. A changed Git provider choice requires
-   review again. Adoption keeps existing files and starts deployment **Disabled**;
-   it does not download replacement package files.
-4. Inspect the adopted Booster target and source-row result. Successful adoption
-   normally removes its exact unchanged WP Pusher row in the same request, only
-   after Core verifies the target. If a source row remains, inspect current source
-   and target, then **Check** again. A verified already-managed row shows
-   **Adoption incomplete** and offers **Finish** for the guarded cleanup path;
-   this is not an extra step required after every successful Adopt. Cleanup is
-   never bulk table deletion. Do not bypass a refusal with manual SQL.
-5. **Cannot adopt** rows, including GitLab, remain for manual migration. Resolve
-   or deliberately retain those packages before deleting WP Pusher. Do not take
-   a partial migration as permission to discard remaining records.
-6. When finished, delete WP Pusher through WordPress yourself, check its dashboard
-   activation, and review/remove deployment webhooks on the Git provider
-   separately.
-   Its own uninstaller owns its local cleanup and attempts license deactivation.
-   Verify packages, then remove the temporary Migrator. Neither Core adoption nor
-   the bridge performs those uninstall/webhook steps for you.
+   enter the existing Booster credential ID (the `cred_...` ID shown on
+   Booster's **Credentials** screen) in **Booster credential ID**; this is a
+   text field, not a credential import or picker. Choose **Check** for one
+   retained package at a time. Choose **Adopt** only when the installed package
+   and stable repository identity match the fresh review. A changed Git provider
+   choice requires review again. Adoption keeps existing files and starts
+   deployment **Disabled**; it does not download replacement package files.
+4. Inspect the adopted Booster target. All Booster migrators are strictly
+   read-only against source plugin records: adoption leaves the WP Pusher table
+   and rows untouched so switching back stays safe (deactivate Booster before
+   re-activating WP Pusher) until you choose to uninstall WP Pusher. Packages
+   already managed in Booster — whether adopted via the migrator or connected
+   manually — appear as **Already managed by Booster** via Portability API 6
+   `is_package_managed()`. There is no source-row deletion or manual cleanup
+   step inside the migrator.
+5. **Cannot adopt** rows, including GitLab, remain for manual migration. Once
+   migrated manually into Booster, they also reflect **Already managed by
+   Booster**; resolve or deliberately retain any remaining unmanaged packages
+   before deleting WP Pusher.
+6. When finished, delete WP Pusher through WordPress yourself, check its
+   dashboard activation, and review/remove deployment webhooks on the Git
+   provider separately. Its own uninstaller owns its local cleanup and attempts
+   license deactivation. Verify packages, then remove the temporary Migrator.
+   Neither Core adoption nor the bridge performs those uninstall/webhook steps
+   for you.
 
 Eligibility follows the validated retained ten-column schema and row semantics,
 not an exact WP Pusher version string. Database version `1.0` alone proves
@@ -282,4 +280,4 @@ nothing. The pinned official 3.0.18 fixture was inspected; that is distinct from
 schema eligibility, testing against candidate Core source, and certification
 against an immutable released Core host. None certifies future WP Pusher releases.
 Use the maintained Migrator guide for installation checksums and current
-compatibility details; no candidate tag or future release link is implied here.
+compatibility details.

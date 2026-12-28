@@ -208,11 +208,11 @@ export function removeInactiveBitbucketExtension(runtime) {
  * disk so Extensions renders the compatible `Installed, inactive` state.
  *
  * @param {Object} runtime                   Pinned runtime descriptor.
- * @param {string} [version='0.1.0-beta.13'] Installed plugin version header.
+ * @param {string} [version='0.1.0-beta.15'] Installed plugin version header.
  */
 export function seedInactiveMigratorExtension(
 	runtime,
-	version = '0.1.0-beta.13'
+	version = '0.1.0-beta.15'
 ) {
 	seedInactiveExtension(runtime, {
 		slug: 'ran-booster-wp-pusher-migrator',

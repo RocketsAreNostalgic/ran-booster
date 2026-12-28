@@ -1415,17 +1415,24 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		);
 		await navigateToBoosterSection(page, 'Extensions');
 
-		// Built-in catalog entries currently target older pre-release API versions than Core on main,
-		// so views/extensions.php renders the incompatibility state before permission checks.
-		// Assert strictly that zero Install/Activate actions appear and that the exact pre-release
-		// incompatibility notice renders (do NOT silently mask regressions with an A|B fallback).
-		// Once catalog entries match Core's current API versions, tighten this scenario to assert the
-		// exact install/activate permission notices tracked in Category 9 `remaining` in catalog.mjs.
+		// WP Pusher Migrator matches Core's current API versions, so views/extensions.php
+		// renders exact install/activate permission notices for a manage_options-only role.
+		// Bitbucket still targets an older pre-release API version and retains the
+		// incompatibility notice on its card until its catalog pin catches up.
+		const migratorCard = page.locator(
+			'[data-extension="ran-booster-wp-pusher-migrator"]'
+		);
+		const bitbucketCard = page.locator(
+			'[data-extension="ran-booster-bitbucket"]'
+		);
 		await expect(
 			page.getByRole('button', { name: /^Install\b/ })
 		).toHaveCount(0);
+		await expect(migratorCard).toContainText(
+			'You do not have permission to install plugins.'
+		);
 		await expect(
-			page.getByText(/requires a different version of Booster/i).first()
+			bitbucketCard.getByText(/requires a different version of Booster/i)
 		).toBeVisible();
 		const uninstallAxe = await scanBoosterAccessibility(page, {
 			journey: 'DEGRADED',
@@ -1434,19 +1441,24 @@ test.describe('Degraded Screens Suite — Categories 2, 4, and 9', () => {
 		});
 		expect(uninstallAxe.violationCount).toBe(0);
 
-		// Seed WP Pusher Migrator inactive on disk -> still zero Activate action and disabled Incompatible button.
+		// Seed WP Pusher Migrator inactive on disk -> still zero Activate action,
+		// disabled Inactive button, and explicit activation-permission notice.
 		seedInactiveMigratorExtension(runtime);
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expect(
 			page.getByRole('button', { name: /^Activate\b/ })
 		).toHaveCount(0);
 		await expect(
-			page
-				.locator('[data-extension="ran-booster-wp-pusher-migrator"]')
-				.getByRole('button', { name: 'Incompatible', exact: true })
+			migratorCard.getByRole('button', {
+				name: 'Inactive',
+				exact: true,
+			})
 		).toBeDisabled();
+		await expect(migratorCard).toContainText(
+			'You do not have permission to activate this plugin.'
+		);
 		await expect(
-			page.getByText(/requires a different version of Booster/i).first()
+			bitbucketCard.getByText(/requires a different version of Booster/i)
 		).toBeVisible();
 
 		await captureDegradedScenario(page, {

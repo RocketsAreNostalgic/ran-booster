@@ -97,7 +97,7 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 			'Wrong-password and corrupt Blueprint archive errors, management_conflict / malformed_management / repository_source_conflict / self_update_blocked review rows, opt-in unticked Adopt rows with local Name & Update URI mismatch warnings, partial apply failure, WP Pusher coexistence conflict rows, and preview time-budget exhaustion notice (#1875).',
 		remaining: Object.freeze([
 			'Unreviewed / non-branch commit warning (#1914 — open, not yet shipped in Core)',
-			'WP Pusher Migrator API-mismatch notice & incomplete-adoption finish row (external ran-booster-wp-pusher-migrator add-on)',
+			'WP Pusher Migrator API-mismatch notice (external ran-booster-wp-pusher-migrator add-on)',
 		]),
 	}),
 	Object.freeze({
@@ -105,12 +105,10 @@ export const DEGRADED_SCREEN_CATEGORIES = Object.freeze([
 		slug: 'custom-role-restricted-capabilities',
 		title: 'Custom-role & restricted-capability states',
 		phase: 3,
-		status: 'partial',
+		status: 'covered',
 		summary:
-			'Custom roles with partial capabilities: gated Allow branch sources toggle, Transporter adopt refusal vs. fresh install allowed, Install Plugin/Theme Connect withholding and Transporter apply refusal without install_plugins / install_themes capabilities, Branch & Releases connect gated without update capabilities, Danger Zone delete gated without delete capabilities, and Extensions read-only rendering without install or activate capabilities.',
-		remaining: Object.freeze([
-			'Extensions permission notices (disabled Inactive button + "You do not have permission to activate this plugin." and uninstalled "You do not have permission to install plugins." — gated while built-in catalog entries target older pre-release API versions)',
-		]),
+			'Custom roles with partial capabilities: gated Allow branch sources toggle, Transporter adopt refusal vs. fresh install allowed, Install Plugin/Theme Connect withholding and Transporter apply refusal without install_plugins / install_themes capabilities, Branch & Releases connect gated without update capabilities, Danger Zone delete gated without delete capabilities, and Extensions install/activate permission notices with disabled Inactive state without install or activate capabilities.',
+		remaining: Object.freeze([]),
 	}),
 ]);
 
@@ -799,13 +797,15 @@ export const DEGRADED_SCREEN_SCENARIOS = Object.freeze([
 	Object.freeze({
 		id: 'cat9-restricted-role-extensions-without-install-caps',
 		categoryId: 9,
-		title: 'Restricted role: Extensions read-only posture without install or activate capabilities',
+		title: 'Restricted role: Extensions permission notices without install or activate capabilities',
 		screen: 'Extensions (custom role with manage_options only)',
 		description:
-			'Logs in as a custom role holding manage_options only (without install_plugins or activate_plugins) with uninstalled and inactive catalog extensions. Verifies zero Install and zero Activate actions render while built-in catalog entries currently hit the pre-release API incompatibility notice (exact permission notices remain tracked in Category 9 remaining until catalog API versions match Core).',
+			'Logs in as a custom role holding manage_options only (without install_plugins or activate_plugins) with compatible uninstalled and inactive WP Pusher Migrator states alongside Bitbucket. Verifies zero Install and zero Activate actions render, uninstalled Migrator shows the install-permission notice, inactive Migrator shows the disabled Inactive button and activation-permission notice, and Bitbucket retains the version incompatibility copy.',
 		expectedSignals: Object.freeze([
 			'Zero Install and zero Activate buttons render for manage_options-only role on Extensions',
-			'Inactive catalog card renders disabled Incompatible button and version incompatibility copy under current pre-release catalog API versions',
+			'Uninstalled WP Pusher Migrator card renders "You do not have permission to install plugins."',
+			'Inactive WP Pusher Migrator card renders disabled Inactive button and "You do not have permission to activate this plugin."',
+			'Bitbucket card retains version incompatibility copy until its catalog API pin catches up',
 		]),
 	}),
 	Object.freeze({

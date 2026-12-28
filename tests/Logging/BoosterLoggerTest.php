@@ -9,8 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Logging;
 
-// Direct local filesystem operations inspect the bounded capture under test.
-
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -21,23 +21,23 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
+use RAN\RepositoryProvider\WebhookRejected;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 use RuntimeException;
 
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-
-
+/** Verifies BoosterLogger screening, redaction, carrier logging, HTTP error classification, and capture isolation. */
 #[CoversClass( BoosterLogger::class )]
 final class BoosterLoggerTest extends TestCase {
 
-	private string $directory;
+	private string $directory = '';
 	private TemporaryDebugCapture $capture;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$this->directory = sys_get_temp_dir() . '/ran-booster-logger-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
 		self::assertTrue( mkdir( $this->directory, 0700 ) );
@@ -50,26 +50,10 @@ final class BoosterLoggerTest extends TestCase {
 		BoosterLogger::configure_capture( $this->capture );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		BoosterLogger::configure_capture( null );
-
-		foreach (
-			array(
-				$this->directory . '/ran-booster-debug.php',
-				$this->directory . '/ran-booster-debug.php.lock',
-				$this->directory . '/wordpress-debug.log',
-			) as $path
-		) {
-			if ( is_file( $path ) || is_link( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-				unlink( $path );
-			}
-		}
-		if ( is_dir( $this->directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-			rmdir( $this->directory );
-		}
+		$this->remove_tree( $this->directory );
 	}
 
 	public function test_capture_works_without_word_press_debug_logging_and_uses_only_safe_one_line_context(): void {
@@ -123,51 +107,23 @@ final class BoosterLoggerTest extends TestCase {
 	}
 
 	public function test_database_failures_emit_their_closed_reason_and_drop_unlisted_values(): void {
-		$compatibility_reasons = array(
-			'capability_probe_failed',
-			'database_drop_in',
-			'database_unavailable',
-			'innodb_unavailable',
-			'unknown_server',
-			'unsupported_version',
+		$cases = array(
+			DatabaseCompatibilityFailure::class => array( 'capability_probe_failed', 'database_drop_in', 'database_unavailable', 'innodb_unavailable', 'unknown_server', 'unsupported_version' ),
+			DatabaseLifecycleFailure::class     => array( 'incompatible_schema', 'malformed_schema_version', 'newer_schema', 'schema_identity_failed', 'schema_operation_failed', 'schema_read_failed', 'schema_verification_failed', 'unknown_schema_version', 'unsupported_old_schema', 'version_verification_failed', 'version_write_failed', 'wrong_storage_engine' ),
 		);
-		$lifecycle_reasons     = array(
-			'incompatible_schema',
-			'malformed_schema_version',
-			'newer_schema',
-			'schema_identity_failed',
-			'schema_operation_failed',
-			'schema_read_failed',
-			'schema_verification_failed',
-			'unknown_schema_version',
-			'unsupported_old_schema',
-			'version_verification_failed',
-			'version_write_failed',
-			'wrong_storage_engine',
-		);
-
-		foreach ( $compatibility_reasons as $reason ) {
-			BoosterLogger::log_exception(
-				'plugin activation database unsupported',
-				new DatabaseCompatibilityFailure( $reason ),
-				array( 'step' => 'plugin_activation' )
-			);
-			self::assertSame(
-				'[ran-booster] plugin activation database unsupported {"step":"plugin_activation","exception_class":"RAN\\\\Storage\\\\DatabaseCompatibilityFailure","exception_code":"0","reason":"' . $reason . '"}',
-				$this->last_line()
-			);
-		}
-
-		foreach ( $lifecycle_reasons as $reason ) {
-			BoosterLogger::log_exception(
-				'plugin activation database unsupported',
-				new DatabaseLifecycleFailure( $reason ),
-				array( 'step' => 'plugin_activation' )
-			);
-			self::assertSame(
-				'[ran-booster] plugin activation database unsupported {"step":"plugin_activation","exception_class":"RAN\\\\Storage\\\\DatabaseLifecycleFailure","exception_code":"0","reason":"' . $reason . '"}',
-				$this->last_line()
-			);
+		foreach ( $cases as $class => $reasons ) {
+			$json_class = str_replace( '\\', '\\\\', $class );
+			foreach ( $reasons as $reason ) {
+				BoosterLogger::log_exception(
+					'plugin activation database unsupported',
+					new $class( $reason ),
+					array( 'step' => 'plugin_activation' )
+				);
+				self::assertSame(
+					'[ran-booster] plugin activation database unsupported {"step":"plugin_activation","exception_class":"' . $json_class . '","exception_code":"0","reason":"' . $reason . '"}',
+					$this->last_line()
+				);
+			}
 		}
 
 		// Explicit caller-provided reasons are preserved.
@@ -254,7 +210,8 @@ final class BoosterLoggerTest extends TestCase {
 		);
 		$line = $this->last_line();
 		self::assertStringContainsString( 'wp_http.http_request_failed', $line );
-		foreach ( array( 'abuse_detected', 'acme_private_client_slug', 'wp_http.acme_private_client_slug', 'secret_orchid' ) as $unlisted ) {
+		$unlisted_codes = array( 'abuse_detected', 'acme_private_client_slug', 'wp_http.acme_private_client_slug', 'secret_orchid' );
+		foreach ( $unlisted_codes as $unlisted ) {
 			self::assertTrue( $this->capture->append( '[ran-booster] attempt finished {"attempt_id":12,"source_code":"' . $unlisted . '"}' ) );
 		}
 
@@ -264,7 +221,7 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertSame( '12', $entries[0]['attempt'] ?? null );
 		self::assertSame( 'wp_http.http_request_failed', $entries[0]['source_code'] ?? null );
 
-		foreach ( array( 'abuse_detected', 'acme_private_client_slug', 'wp_http.acme_private_client_slug', 'secret_orchid' ) as $index => $unlisted ) {
+		foreach ( $unlisted_codes as $index => $unlisted ) {
 			$unlisted_entry = $entries[ $index + 1 ];
 			self::assertArrayNotHasKey( 'source_code', $unlisted_entry );
 			self::assertStringNotContainsString( $unlisted, $report );
@@ -398,8 +355,7 @@ final class BoosterLoggerTest extends TestCase {
 		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( dirname( __DIR__, 2 ) . '/RAN', \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
 			if ( $file instanceof \SplFileInfo && 'php' === $file->getExtension() ) {
 				// A trailing underscore marks a prefix that a longer id is built from, not an id.
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a test.
-				preg_match_all( "/'(ran_booster_[a-z0-9_]{20,}[a-z0-9])'/", (string) file_get_contents( $file->getPathname() ), $found );
+				preg_match_all( "/'(ran_booster_[a-z0-9_]{20,}[a-z0-9])'/", $this->read_file( $file->getPathname() ), $found );
 				$ids = array_merge( $ids, $found[1] );
 			}
 		}
@@ -665,27 +621,20 @@ final class BoosterLoggerTest extends TestCase {
 		BoosterLogger::log_exception( 'string code', new \PDOException( 'x' ) );
 		self::assertStringContainsString( '"exception_class":"PDOException","exception_code":"0"', $this->last_line() );
 
-		$exception = new class( 'x' ) extends RuntimeException {
-			// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Test double reports a string code, as some database exceptions do.
-			public function __construct( string $message ) {
-				parent::__construct( $message );
-				$this->code = 'HY000';
-			}
-		};
-		BoosterLogger::log_exception( 'string state', $exception, array( 'step' => 'ok' ) );
-		$digits = new class( 'x' ) extends RuntimeException {
-			// phpcs:ignore Squiz.Commenting.FunctionComment.Missing -- Test double reports a digit-only string code, as SQLSTATE values can be.
-			public function __construct( string $message ) {
-				parent::__construct( $message );
-				$this->code = '23000';
-			}
-		};
-		BoosterLogger::log_exception( 'digit state', $digits, array( 'step' => 'ok' ) );
-		self::assertStringNotContainsString( 'exception_code', $this->last_line(), 'Only an integer code is recorded, even when a string code is all digits.' );
-		$line = $this->last_line();
-		self::assertStringNotContainsString( 'exception_code', $line );
-		self::assertStringNotContainsString( 'exception_class', $line, 'An anonymous class name carries a path and is dropped.' );
-		self::assertStringNotContainsString( 'HY000', $line );
+		foreach ( array( array( 'string state', 'HY000' ), array( 'digit state', '23000' ) ) as [$label, $string_code] ) {
+			$exception = new class( 'x', $string_code ) extends RuntimeException {
+				/** Reports a string code, as SQLSTATE database exceptions do. */
+				public function __construct( string $message, string $code ) {
+					parent::__construct( $message );
+					$this->code = $code;
+				}
+			};
+			BoosterLogger::log_exception( $label, $exception, array( 'step' => 'ok' ) );
+			$line = $this->last_line();
+			self::assertStringNotContainsString( 'exception_code', $line, 'Only an integer code is recorded, even when a string code is all digits.' );
+			self::assertStringNotContainsString( 'exception_class', $line, 'An anonymous class name carries a path and is dropped.' );
+			self::assertStringNotContainsString( $string_code, $line );
+		}
 
 		// A class name is declared code, not remote text: only its closed spelling is checked.
 		BoosterLogger::log(
@@ -798,7 +747,7 @@ final class BoosterLoggerTest extends TestCase {
 		yield 'non-string' => array( 404, null );
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'branch_detail_cases' )]
+	#[DataProvider( 'branch_detail_cases' )]
 	public function test_branch_detail_validates_screened_codes_and_drops_unsafe_values( mixed $input, ?string $expected ): void {
 		self::assertSame( $expected, BoosterLogger::screened_branch_detail( $input ) );
 		BoosterLogger::log( 'attempt finished', array( 'branch_detail' => $input ) );
@@ -816,25 +765,7 @@ final class BoosterLoggerTest extends TestCase {
 		BoosterLogger::log( 'attempt finished', array( 'branch_reason' => 'core_wordpress_failed' ) );
 		self::assertSame( '[ran-booster] attempt finished {"branch_reason":"core_wordpress_failed"}', $this->last_line() );
 
-		foreach (
-			array(
-				false,
-				true,
-				1,
-				0,
-				1.5,
-				null,
-				'',
-				'   ',
-				' working_copy ',
-				' core_wordpress_failed ',
-				"core_wordpress_failed\n",
-				'not_a_reason',
-				'secret_canary',
-				'https://example.test/a?token=1',
-				'<b>bad</b>',
-			) as $unsafe
-		) {
+		foreach ( array( false, true, 1, 0, 1.5, null, '', '   ', ' working_copy ', ' core_wordpress_failed ', "core_wordpress_failed\n", 'not_a_reason', 'secret_canary', 'https://example.test/a?token=1', '<b>bad</b>' ) as $unsafe ) {
 			BoosterLogger::log( 'attempt finished', array( 'branch_reason' => $unsafe ) );
 			self::assertStringNotContainsString( 'branch_reason', $this->last_line() );
 			if ( is_string( $unsafe ) && '' !== trim( $unsafe ) ) {
@@ -892,13 +823,9 @@ final class BoosterLoggerTest extends TestCase {
 			} else {
 				self::assertStringNotContainsString( 'source_code', $line, $label );
 			}
-			self::assertStringNotContainsString( 'secret-url-canary', $line, $label );
-			self::assertStringNotContainsString( 'cdn.example.test', $line, $label );
-			self::assertStringNotContainsString( 'timeout.example.test', $line, $label );
-			self::assertStringNotContainsString( 'ssl.example.test', $line, $label );
-			self::assertStringNotContainsString( 'internal.example.test', $line, $label );
-			self::assertStringNotContainsString( 'acme_client_portal', $line, $label );
-			self::assertStringNotContainsString( 'opaque_proxy_fault', $line, $label );
+			foreach ( array( 'secret-url-canary', 'cdn.example.test', 'timeout.example.test', 'ssl.example.test', 'internal.example.test', 'acme_client_portal', 'opaque_proxy_fault' ) as $canary ) {
+				self::assertStringNotContainsString( $canary, $line, $label );
+			}
 		}
 	}
 
@@ -908,32 +835,49 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertSame( array(), $this->capture->snapshot()['entries'] );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write malformed capture bytes to exercise fail-open logging.
-		file_put_contents( $this->directory . '/ran-booster-debug.php', 'corrupt' );
+		self::assertNotFalse( file_put_contents( $this->directory . '/ran-booster-debug.php', 'corrupt' ) );
 		self::assertFalse( BoosterLogger::log( 'unsafe file', array( 'step' => 'ignored' ) ) );
 		self::assertSame( 'malformed', $this->capture->snapshot()['state'] );
 	}
 
-	/** @return iterable<string, array{bool}> */
-	public static function webhook_logging_modes(): iterable {
-		yield 'WordPress log enabled' => array( true );
-		yield 'WordPress log disabled' => array( false );
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_webhook_capture_never_reaches_direct_php_logging_when_wp_debug_log_disabled(): void {
+		self::assertFalse( defined( 'WP_DEBUG_LOG' ) );
+		define( 'WP_DEBUG_LOG', false );
+
+		$this->assert_webhook_capture_never_reaches_direct_php_logging( $this->directory . '/wordpress-debug.log' );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	#[DataProvider( 'webhook_logging_modes' )]
-	public function test_webhook_capture_never_reaches_direct_php_logging( bool $enabled ): void {
-		define( 'WP_DEBUG_LOG', $enabled );
-		$path = $this->directory . '/wordpress-debug.log';
-		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated subprocess owns this direct PHP log destination.
-		self::assertNotFalse( ini_set( 'error_log', $path ) );
+	public function test_wp_debug_log_enabled_isolates_webhook_capture_and_keeps_direct_logging_active(): void {
+		self::assertFalse( defined( 'WP_DEBUG_LOG' ) );
+		define( 'WP_DEBUG_LOG', true );
+
+		// Phase 1: prove every webhook capture path leaves the direct PHP error log untouched before normal logging writes.
+		$this->assert_webhook_capture_never_reaches_direct_php_logging( $this->directory . '/webhook-direct.log' );
+
+		// Phase 2: prove normal BoosterLogger::log() still reaches both WordPress debug logging and capture.
+		$this->capture->start();
+		BoosterLogger::configure_capture( $this->capture );
+		$wordpress_log = $this->directory . '/wordpress-debug.log';
+		$this->redirect_error_log( $wordpress_log );
+
+		self::assertTrue( BoosterLogger::log( 'dual destination', array( 'step' => 'logging' ) ) );
+
+		$expected = '[ran-booster] dual destination {"step":"logging"}';
+		self::assertStringContainsString( $expected, $this->read_file( $wordpress_log ) );
+		self::assertSame( $expected, $this->capture->snapshot()['entries'][0]['line'] );
+	}
+
+	private function assert_webhook_capture_never_reaches_direct_php_logging( string $log_path ): void {
+		$this->redirect_error_log( $log_path );
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Positive control proves the real direct log is reachable.
 		error_log( 'direct log control' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read only the isolated direct log fixture.
-		$baseline = file_get_contents( $path );
-		self::assertIsString( $baseline );
+		$baseline = $this->read_file( $log_path );
 		self::assertStringContainsString( 'direct log control', $baseline );
-		foreach ( \RAN\RepositoryProvider\WebhookRejected::REASONS as $reason ) {
+		foreach ( WebhookRejected::REASONS as $reason ) {
 			$this->capture->start();
 			self::assertTrue( BoosterLogger::capture_webhook( $reason ) );
 			self::assertSame( array( '[ran-booster] Webhook intake {"step":"webhook","event":"intake","reason":"' . $reason . '"}' ), array_column( $this->capture->snapshot()['entries'], 'line' ) );
@@ -952,23 +896,37 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertFalse( BoosterLogger::capture_webhook( 'signature_missing' ) );
 		BoosterLogger::configure_capture( null );
 		self::assertFalse( BoosterLogger::capture_webhook( 'signature_missing' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Exact bytes prove every webhook path left the direct log untouched.
-		self::assertSame( $baseline, file_get_contents( $path ) );
+		self::assertSame( $baseline, $this->read_file( $log_path ) );
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_word_press_debug_logging_remains_enabled_alongside_capture(): void {
-		$wordpress_log = $this->directory . '/wordpress-debug.log';
-		define( 'WP_DEBUG_LOG', true );
-		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Separate-process test redirects PHP's normal error-log destination to a disposable fixture.
-		self::assertNotFalse( ini_set( 'error_log', $wordpress_log ) );
+	private function redirect_error_log( string $path ): void {
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated subprocess owns this direct PHP log destination.
+		self::assertNotFalse( ini_set( 'error_log', $path ) );
+	}
 
-		self::assertTrue( BoosterLogger::log( 'dual destination', array( 'step' => 'logging' ) ) );
+	private function read_file( string $path ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local test fixture or repository source bytes without WordPress filesystem indirection.
+		$contents = file_get_contents( $path );
+		self::assertIsString( $contents );
 
-		$expected = '[ran-booster] dual destination {"step":"logging"}';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		self::assertStringContainsString( $expected, (string) file_get_contents( $wordpress_log ) );
-		self::assertSame( $expected, $this->capture->snapshot()['entries'][0]['line'] );
+		return $contents;
+	}
+
+	private function remove_tree( string $path ): void {
+		if ( '' === $path || ! ( is_link( $path ) || file_exists( $path ) ) ) {
+			return;
+		}
+		if ( is_link( $path ) || ! is_dir( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
+			self::assertTrue( unlink( $path ) );
+			return;
+		}
+		$entries = scandir( $path );
+		self::assertIsArray( $entries );
+		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
+			$this->remove_tree( $path . '/' . $entry );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
+		self::assertTrue( rmdir( $path ) );
 	}
 }

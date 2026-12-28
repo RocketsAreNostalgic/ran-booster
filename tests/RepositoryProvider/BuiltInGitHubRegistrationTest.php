@@ -1730,6 +1730,198 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		return array( $provider, $registrar, $facade, $connection );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_real_github_provider_release_descriptor_follows_cross_host_302_and_strips_auth_through_bundled_updater(): void {
+		if ( ! defined( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST' ) ) {
+			define( 'RAN_BOOSTER_GITHUB_REAL_BROKER_TEST', true );
+		}
+		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
+		require_once __DIR__ . '/GitHubExternalExtensionWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated broker activation requires WordPress globals.
+		$GLOBALS['wp_version'] = '6.8.0';
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated release-updater custody requires the direct filesystem double.
+		$GLOBALS['wp_filesystem'] = new \WP_Filesystem_Direct();
+		$updater                  = require dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/bootstrap.php';
+		self::assertIsObject( $updater );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Exercise the WordPress core hook that activates the release-updater broker.
+		do_action( 'after_setup_theme' );
+
+		$token       = 'ghp_' . str_repeat( 't', 36 );
+		$credentials = new class( $token ) implements ProviderCredentialStore {
+			public function __construct( private string $token ) {}
+
+			public function credential_profiles(): array {
+				return array();
+			}
+
+			public function credential_material( ?string $id = null ): array {
+				return array(
+					'id'            => $id ?? 'cred_private',
+					'kind'          => 'classic',
+					'configuration' => array(),
+					'secret'        => $this->token,
+				);
+			}
+		};
+		$provider    = GitHubProvider::create(
+			$credentials,
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
+		);
+		self::assertInstanceOf( GitHubProvider::class, $provider );
+
+		$bridge = new ManagedReleaseSourceBridge(
+			new ManagedReleaseUpdaterRegistrar( $updater ),
+			static fn (): int => 52_428_800,
+			static fn (): bool => true
+		);
+		$ref    = new RepositoryReference( 'acme/plugin', '12345', true, 'cred_private' );
+
+		$zip_bytes  = $this->zip_bytes(
+			'plugin/plugin.php',
+			"<?php\n/*\nPlugin Name: Acme Plugin\nVersion: 1.2.3\nRequires at least: 6.5\nRequires PHP: 8.2\nUpdate URI: https://github.com/acme/plugin\n*/\n"
+		);
+		$zip_sha256 = hash( 'sha256', $zip_bytes );
+
+		$metadata_responses = static fn (): array => array(
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => (string) wp_json_encode(
+					array(
+						'id'             => 12345,
+						'full_name'      => 'acme/plugin',
+						'private'        => true,
+						'default_branch' => 'main',
+					)
+				),
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => (string) wp_json_encode(
+					array(
+						'id'         => 42,
+						'tag_name'   => 'v1.2.3',
+						'draft'      => false,
+						'prerelease' => false,
+						'immutable'  => true,
+						'html_url'   => 'https://github.com/acme/plugin/releases/tag/v1.2.3',
+						'assets'     => array(
+							array(
+								'id'     => 99,
+								'name'   => 'plugin.zip',
+								'state'  => 'uploaded',
+								'size'   => strlen( $zip_bytes ),
+								'digest' => 'sha256:' . $zip_sha256,
+							),
+						),
+					)
+				),
+			),
+			array(
+				'response' => array( 'code' => 200 ),
+				'headers'  => array(),
+				'body'     => str_repeat( 'a', 40 ),
+			),
+		);
+
+		// Confirm the real GitHubProvider descriptor omits redirect_origins (the exact beta.60 failure trigger).
+		$GLOBALS['ran_booster_test_safe_http_requests']  = array();
+		$GLOBALS['ran_booster_test_safe_http_responses'] = $metadata_responses();
+		$resolved                                        = $provider->resolve_release( $ref, '42', 'v1.2.3' );
+		self::assertSame( array( 'https://api.github.com' ), $resolved['download']['allowed_origins'] );
+		self::assertArrayNotHasKey( 'redirect_origins', $resolved['download'] );
+
+		// 1. Happy path: real GitHubProvider -> ManagedReleaseSourceBridge -> bundled updater follows 302 to release-assets.githubusercontent.com and strips auth/provider headers.
+		$redirect_url                                    = 'https://release-assets.githubusercontent.com/github-production-release-asset/plugin.zip?sig=fixture';
+		$GLOBALS['ran_booster_test_temp_files']          = array();
+		$GLOBALS['ran_booster_test_safe_http_requests']  = array();
+		$GLOBALS['ran_booster_test_safe_http_responses'] = array_merge(
+			$metadata_responses(),
+			array(
+				array(
+					'response' => array( 'code' => 302 ),
+					'headers'  => array( 'Location' => $redirect_url ),
+					'body'     => '',
+				),
+				array(
+					'response'     => array( 'code' => 200 ),
+					'headers'      => array(),
+					'body'         => '',
+					'stream_bytes' => $zip_bytes,
+				),
+			)
+		);
+
+		$inspection = $bridge->inspect_release( 'gh', $provider, 'plugin', $ref, '42', 'v1.2.3', 'stable' );
+		self::assertSame( '1.2.3', $inspection->version );
+		self::assertSame( $zip_sha256, $inspection->artifact_sha256 );
+		self::assertTrue( $inspection->publication_immutable );
+
+		$requests = $GLOBALS['ran_booster_test_safe_http_requests'];
+		self::assertCount( 5, $requests );
+		self::assertSame( 'https://api.github.com/repos/acme/plugin/releases/assets/99', $requests[3]['url'] );
+		self::assertSame( 0, $requests[3]['args']['redirection'] ?? null );
+		self::assertSame( 'Bearer ' . $token, $requests[3]['args']['headers']['Authorization'] ?? null );
+		self::assertSame( 'application/octet-stream', $requests[3]['args']['headers']['Accept'] ?? null );
+
+		self::assertSame( $redirect_url, $requests[4]['url'] );
+		self::assertSame( 0, $requests[4]['args']['redirection'] ?? null );
+		$hop2_header_names = array_keys( array_change_key_case( $requests[4]['args']['headers'] ?? array(), CASE_LOWER ) );
+		self::assertSame(
+			array(),
+			array_values( array_intersect( $hop2_header_names, array( 'authorization', 'private-token', 'accept', 'x-github-api-version' ) ) )
+		);
+		foreach ( $GLOBALS['ran_booster_test_temp_files'] as $temp_file ) {
+			self::assertFileDoesNotExist( $temp_file );
+		}
+
+		// 2. Negative controls: http:// downgrade, loopback IP, and >5 hops all fail closed with redirect_blocked.
+		$redirect_response = static fn ( string $location ): array => array(
+			'response' => array( 'code' => 302 ),
+			'headers'  => array( 'Location' => $location ),
+			'body'     => '',
+		);
+		$negative_cases    = array(
+			'http_downgrade' => array(
+				'responses'         => array( $redirect_response( 'http://release-assets.githubusercontent.com/plugin.zip' ) ),
+				'expected_requests' => 4,
+			),
+			'loopback_ip'    => array(
+				'responses'         => array( $redirect_response( 'https://127.0.0.1/plugin.zip' ) ),
+				'expected_requests' => 4,
+			),
+			'too_many_hops'  => array(
+				'responses'         => array_map(
+					static fn ( int $hop ): array => $redirect_response( 'https://release-assets.githubusercontent.com/hop/' . $hop ),
+					range( 1, 6 )
+				),
+				'expected_requests' => 9,
+			),
+		);
+
+		foreach ( $negative_cases as $label => $case ) {
+			$GLOBALS['ran_booster_test_temp_files']          = array();
+			$GLOBALS['ran_booster_test_safe_http_requests']  = array();
+			$GLOBALS['ran_booster_test_safe_http_responses'] = array_merge( $metadata_responses(), $case['responses'] );
+			try {
+				$bridge->inspect_release( 'gh', $provider, 'plugin', $ref, '42', 'v1.2.3', 'stable' );
+				self::fail( 'Expected redirect_blocked for ' . $label );
+			} catch ( ProviderRequestFailed $failed ) {
+				self::assertSame( 'redirect_blocked', $failed->failure->reason, $label );
+			}
+			self::assertCount( $case['expected_requests'], $GLOBALS['ran_booster_test_safe_http_requests'], $label );
+			foreach ( $GLOBALS['ran_booster_test_temp_files'] as $temp_file ) {
+				self::assertFileDoesNotExist( $temp_file, $label );
+			}
+		}
+	}
+
 	private function remove_temp_tree( string $directory ): void {
 		if ( ! is_dir( $directory ) ) {
 			return;

@@ -45,7 +45,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			false
 		);
 		self::assertSame( 'credential_unavailable', $credential_missing['code'] );
-		self::assertSame( 'credential_resolver_failed', $credential_missing['fault']['reason'] ?? null );
+		self::assertSame( 'credential_missing', $credential_missing['fault']['reason'] ?? null );
 
 		$plan_unavailable = ManagedReleaseSourceBridge::translate_exception_to_envelope(
 			new ProviderRequestFailed( new ProviderFailure( 'plan_feature_unavailable', 402 ) ),
@@ -127,7 +127,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 	 */
 	public static function provider_failure_fault_reason_cases(): array {
 		return array(
-			'credential_missing'                => array( 'credential_missing', null, 'credential_unavailable', 'credential_resolver_failed' ),
+			'credential_missing'                => array( 'credential_missing', null, 'credential_unavailable', 'credential_missing' ),
 			'credential_store_unavailable'      => array( 'credential_store_unavailable', null, 'credential_unavailable', 'credential_resolver_failed' ),
 			'credential_format_invalid'         => array( 'credential_format_invalid', null, 'credential_unavailable', 'credential_format_invalid' ),
 			'credential_rejected'               => array( 'credential_rejected', 401, 'repository_access_unavailable', 'http_401' ),
@@ -137,7 +137,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			'repository_not_found'              => array( 'repository_not_found', 404, 'repository_access_unavailable', 'http_404' ),
 			'owner_not_found'                   => array( 'owner_not_found', 404, 'repository_access_unavailable', 'http_404' ),
 			'ref_not_found'                     => array( 'ref_not_found', 404, 'release_unavailable', 'http_404' ),
-			'blocked_by_site'                   => array( 'blocked_by_site', null, 'operation_failed', 'transport_other' ),
+			'blocked_by_site'                   => array( 'blocked_by_site', null, 'operation_failed', 'blocked_by_site' ),
 			'http_4xx_other_422'                => array( 'http_4xx_other', 422, 'operation_failed', 'http_422' ),
 			'http_4xx_other_400'                => array( 'http_4xx_other', 400, 'operation_failed', 'operation_failed' ),
 			'repository_no_default_branch_422'  => array( 'repository_no_default_branch', 422, 'operation_failed', 'http_422' ),
@@ -784,6 +784,46 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			),
 			$captured_raw['assurance_facts'] ?? null
 		);
+	}
+
+	public function test_inspect_release_surfaces_dns_failed_and_blocked_by_site_fault_reasons(): void {
+		$provider = $this->release_provider( 'https://github.com/acme/plugin' );
+		$ref      = new RepositoryReference( 'acme/plugin', '12345', false, null );
+
+		foreach ( array( 'dns_failed', 'blocked_by_site' ) as $fault_reason ) {
+			$bridge      = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
+				inspect_override: static fn (): array => array(
+					'ok'             => false,
+					'code'           => 'operation_failed',
+					'value'          => null,
+					'retry_after'    => null,
+					'cleanup_status' => 'not_applicable',
+					'rejections'     => null,
+					'fault'          => array(
+						'reason'             => $fault_reason,
+						'detail'             => null,
+						'http_status'        => null,
+						'retry_after'        => null,
+						'reset_at'           => null,
+						'remaining'          => null,
+						'credential_present' => false,
+					),
+				)
+			) )->bridge();
+			$previous_fs = $this->install_direct_filesystem();
+			try {
+				try {
+					$bridge->inspect_release( 'gh', $provider, 'plugin', $ref, '42', 'v1.0.0', 'stable' );
+					self::fail( 'Expected ProviderRequestFailed for ' . $fault_reason );
+				} catch ( ProviderRequestFailed $failed ) {
+					self::assertSame( $fault_reason, $failed->failure->reason );
+					self::assertSame( 'release_updater.operation_failed', $failed->failure->source_code );
+				}
+			} finally {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
+				$GLOBALS['wp_filesystem'] = $previous_fs;
+			}
+		}
 	}
 
 	private function release_provider(

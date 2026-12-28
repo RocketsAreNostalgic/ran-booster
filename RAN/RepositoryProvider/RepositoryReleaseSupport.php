@@ -17,6 +17,20 @@ use RAN\Provider\ProviderCapability;
  * Booster Core and `rocketsarenostalgic/wp-release-updater` own 100% of download custody, redirect scrubbing,
  * SHA-256 verification, ZIP validation, fingerprinting, and WordPress update hooks.
  *
+ * Download descriptor redirect contract (`ReleaseDownloadDescriptor`):
+ * - `allowed_origins`: 1–8 exact canonical HTTPS origins (`https://host`, port 443 only) pinning Hop 1.
+ * - `redirect_origins` (optional): omit to allow redirects to any canonical public port-443 HTTPS host
+ *   (appropriate when storage/CDN hosts vary or self-hosted servers use external object storage), or supply
+ *   1–8 exact canonical HTTPS origins to fail closed with `redirect_blocked` on any other host. Passing an
+ *   explicit `null` or empty list is refused as `package_incompatible`.
+ * - `max_redirects` (optional): integer `0`–`5` (defaults to `5`).
+ * - `headers` (optional): `Accept` and `X-GitHub-Api-Version` only.
+ * - Every hop requires a full `https://` `Location` (relative redirects refused), port 443 only, no IP
+ *   literals, single-label or punycode (`xn--`) hosts, or userinfo, and no host resolving to private,
+ *   reserved, CGNAT (`100.64.0.0/10`), multicast, documentation, or disallowed embedded-IPv4 DNS records
+ *   (even when `http_request_host_is_external` allows it). Leaving the Hop-1 origin permanently drops
+ *   `Authorization`, `Private-Token`, `Accept`, and `X-GitHub-Api-Version` across all subsequent hops.
+ *
  * @phpstan-type ReleaseConditionalHeaders array{etag?: ?string, last_modified?: ?string}
  * @phpstan-type ReleaseRateLimit array{limited: bool, remaining: ?int, reset_at: ?int, retry_after: ?int}
  * @phpstan-type ReleaseListCandidate array{
@@ -48,6 +62,8 @@ use RAN\Provider\ProviderCapability;
  * @phpstan-type ReleaseDownloadDescriptor array{
  *     url: string,
  *     allowed_origins: non-empty-list<string>,
+ *     redirect_origins?: non-empty-list<string>,
+ *     max_redirects?: int,
  *     headers?: array<string, string>,
  *     authorize?: ?callable(string): ?array<string, string>
  * }

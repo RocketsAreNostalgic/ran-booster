@@ -546,7 +546,6 @@ final class ManagedReleaseSourceBridge {
 	/** Maps closed ProviderFailure reasons onto the updater's closed ReleaseFailure::FAULT_REASONS vocabulary. */
 	private static function map_fault_reason( ProviderFailure $failure ): string {
 		return match ( $failure->reason ) {
-			'credential_missing',
 			'credential_store_unavailable' => 'credential_resolver_failed',
 			'credential_rejected',
 			'credential_expired' => 'http_401',
@@ -555,12 +554,12 @@ final class ManagedReleaseSourceBridge {
 			'repository_not_found',
 			'owner_not_found',
 			'ref_not_found' => 'http_404',
-			'blocked_by_site' => 'transport_other',
 			'http_4xx_other',
 			'repository_no_default_branch' => 422 === $failure->http_status ? 'http_422' : 'operation_failed',
 			'http_timeout',
 			'dns_failed',
 			'tls_failed',
+			'blocked_by_site',
 			'transport_other',
 			'redirect_blocked',
 			'http_5xx',
@@ -570,6 +569,7 @@ final class ManagedReleaseSourceBridge {
 			'repository_identity_changed',
 			'response_invalid',
 			'response_too_large',
+			'credential_missing',
 			'credential_format_invalid' => $failure->reason,
 			default => 'operation_failed',
 		};

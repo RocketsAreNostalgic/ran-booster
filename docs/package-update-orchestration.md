@@ -487,8 +487,8 @@ In that fixture, public and private targets had the same network-request count. 
 target resolves its lazy credential once for each outgoing logical request; a
 validated release-asset redirect may add a transport hop without resolving the
 credential again. Redirect locations, credentials, signed URLs, and raw
-provider responses are not retained by the counters. Each ZIP may add one
-allowlisted redirect. An incompatible native candidate adds four logical
+provider responses are not retained by the counters. In those fixtures, each ZIP
+added at most one redirect. An incompatible native candidate adds four logical
 requests before the selector can safely try the next release.
 
 The earlier Phase 2A optimization removed the immediately repeated exact
@@ -586,6 +586,21 @@ the mutation fence. Managed multi-target native Update and direct
 `WP_Automatic_Updater::update()` outside the supported automatic-update action
 fail closed. Native Update does not create a Booster deployment attempt.
 
+**Where a release download may go.** A release ZIP can redirect to another host,
+such as the object-storage or CDN host behind a Git forge. By default, any
+canonical public port-443 HTTPS host is allowed after Hop 1. A provider can name
+the exact hosts it permits (`redirect_origins`) and lower the limit of five
+redirects (`max_redirects`). Every redirect hop is checked: it must be a full
+`https://` URL on port 443, and it cannot target an IP literal, single-label or
+punycode host, userinfo, or any host resolving to private, reserved, CGNAT
+(`100.64.0.0/10`), multicast, documentation, or disallowed embedded-IPv4
+addresses. Leaving the first host permanently drops `Authorization`,
+`Private-Token`, `Accept`, and `X-GitHub-Api-Version` for every subsequent hop
+of that download. See the
+[provider extension contract](provider-extension-contract.md#optional-capabilities)
+for the full rules. Tracked-branch archives are separate and follow at most one
+HTTPS redirect without credentials.
+
 ### 5. Prospective first installation
 
 1. An administrator selects and inspects an exact release. Core resolves the
@@ -593,7 +608,9 @@ fail closed. Native Update does not create a Booster deployment attempt.
    binds that identity to the release fingerprint.
 2. Install repeats capability, nonce, channel, repository, release ID, tag, and
    fingerprint checks, then freshly acquires and verifies the exact release
-   archive.
+   archive. Prospective inspection and installation apply the same release
+   download redirect rules described under
+   [Native Update to a newer release](#4-native-update-to-a-newer-release).
 3. Core acquires `auto_updater.lock` and rechecks that the derived plugin or
    theme identity is not installed, active, or already managed. It also refuses
    Booster's own folder, an occupied install folder, any unresolved Branch

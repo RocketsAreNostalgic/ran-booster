@@ -24,7 +24,7 @@ if ( function_exists( 'gethostbyname' ) ) {
 	 */
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Replaces the disabled PHP function of the same name.
 	function gethostbyname( string $hostname ): string {
-		$faked = array( 'api.github.com', 'github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'api.bitbucket.org', 'bitbucket.org', 'example.com' );
+		$faked = array( 'api.github.com', 'github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'api.bitbucket.org', 'bitbucket.org', 'example.com' );
 
 		return in_array( strtolower( $hostname ), $faked, true ) ? '140.82.112.6' : $hostname;
 	}

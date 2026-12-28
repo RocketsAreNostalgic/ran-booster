@@ -7,7 +7,10 @@
  *   followed by live release list, inspection, and prospective install via `ProspectiveReleaseCandidateReader`
  *   and `NativeProspectiveReleaseFacade` / `ran-wp-release-updater`.
  * - Request 2 (`native-update`): fresh WordPress lifecycle proving live native release discovery
- *   (`wp_update_plugins()`) and real `Plugin_Upgrader::upgrade()` across cross-host HTTPS redirects.
+ *   (`wp_update_plugins()`) and real `Plugin_Upgrader::upgrade()` across cross-host HTTPS redirects,
+ *   leaving the upgraded target intact for shutdown verification.
+ * - Request 3 (`verify-cleanup`): fresh request asserting Request 2's shutdown verification recorded
+ *   Activity `status = 'succeeded'` and `reason = 'release_updated'`, then tearing down the fixture.
  * - `cleanup`: idempotent teardown for the shell runner trap.
  *
  * @package RAN\Booster\Tests
@@ -15,6 +18,7 @@
 
 declare(strict_types=1);
 
+use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
 use RAN\AdoptionIdentity;
@@ -66,8 +70,8 @@ $ran_booster_expect_branch_redirect  = '0' !== (string) getenv( 'RAN_BOOSTER_LIV
 $ran_booster_expect_release_redirect = '0' !== (string) getenv( 'RAN_BOOSTER_LIVE_EXPECT_RELEASE_REDIRECT' );
 
 $ran_booster_assert(
-	in_array( $ran_booster_phase, array( 'install', 'native-update', 'cleanup' ), true ),
-	'Live provider smoke phase must be install, native-update, or cleanup.'
+	in_array( $ran_booster_phase, array( 'install', 'native-update', 'verify-cleanup', 'cleanup' ), true ),
+	'Live provider smoke phase must be install, native-update, verify-cleanup, or cleanup.'
 );
 $ran_booster_assert(
 	'' !== $ran_booster_provider && '' !== $ran_booster_repository && '' !== $ran_booster_branch
@@ -410,72 +414,127 @@ try {
 		return;
 	}
 
-	// Request 2 (`native-update`): verify fresh after_setup_theme registration, live native discovery, and real Plugin_Upgrader upgrade.
-	$ran_booster_expected_version = (string) get_option( $ran_booster_opt, '' );
-	$ran_booster_assert( '' !== $ran_booster_expected_version && '0.0.1' === $ran_booster_read_version(), 'Native update phase requires the seeded 0.0.1 release fixture from Request 1.' );
-	$ran_booster_assert( 1 <= did_action( 'after_setup_theme' ), 'Native update phase did not cross after_setup_theme.' );
+	if ( 'native-update' === $ran_booster_phase ) {
+		// Request 2 (`native-update`): verify fresh after_setup_theme registration, live native discovery, and real Plugin_Upgrader upgrade.
+		// Leave the upgraded plugin intact on disk so the updater's real shutdown verification confirms the outcome before Request 3 cleans up.
+		$ran_booster_expected_version = (string) get_option( $ran_booster_opt, '' );
+		$ran_booster_assert( '' !== $ran_booster_expected_version && '0.0.1' === $ran_booster_read_version(), 'Native update phase requires the seeded 0.0.1 release fixture from Request 1.' );
+		$ran_booster_assert( 1 <= did_action( 'after_setup_theme' ), 'Native update phase did not cross after_setup_theme.' );
 
-	$ran_booster_registrar = $ran_booster_container->make( ManagedReleaseTargetRegistrar::class );
-	$ran_booster_target    = $ran_booster_registrar->target( 'plugin', $ran_booster_expected_plugin );
-	$ran_booster_assert( null !== $ran_booster_target && $ran_booster_target->status()->active, 'Live managed release target did not register as active in Request 2.' );
+		$ran_booster_registrar = $ran_booster_container->make( ManagedReleaseTargetRegistrar::class );
+		$ran_booster_target    = $ran_booster_registrar->target( 'plugin', $ran_booster_expected_plugin );
+		$ran_booster_assert( null !== $ran_booster_target && $ran_booster_target->status()->active, 'Live managed release target did not register as active in Request 2.' );
 
-	$ran_booster_http_trace->reset();
-	delete_site_transient( 'update_plugins' );
-	wp_update_plugins();
-	$ran_booster_updates = get_site_transient( 'update_plugins' );
-	$ran_booster_offer   = is_object( $ran_booster_updates ) && isset( $ran_booster_updates->response[ $ran_booster_expected_plugin ] )
-		? $ran_booster_updates->response[ $ran_booster_expected_plugin ]
-		: null;
-	if ( is_array( $ran_booster_offer ) ) {
-		$ran_booster_offer = (object) $ran_booster_offer;
-	}
-	$ran_booster_assert(
-		is_object( $ran_booster_offer ) && is_string( $ran_booster_offer->new_version ?? null ) && hash_equals( $ran_booster_expected_version, $ran_booster_offer->new_version ),
-		'Live native WordPress update check did not offer expected release ' . $ran_booster_expected_version
-	);
-	$ran_booster_discovery_trace = $ran_booster_http_trace->summary();
-
-	$ran_booster_http_trace->reset();
-	// Use WP_Upgrader_Skin (not Automatic_Upgrader_Skin) so ManagedReleaseTargetRegistrar authorizes a manual native upgrade outside wp_maybe_auto_update.
-	$ran_booster_skin     = new WP_Upgrader_Skin();
-	$ran_booster_upgraded = ( new Plugin_Upgrader( $ran_booster_skin ) )->upgrade( $ran_booster_expected_plugin, array( 'clear_update_cache' => false ) );
-	if ( true !== $ran_booster_upgraded ) {
-		$ran_booster_skin_result = $ran_booster_skin->result;
+		$ran_booster_http_trace->reset();
+		delete_site_transient( 'update_plugins' );
+		wp_update_plugins();
+		$ran_booster_updates = get_site_transient( 'update_plugins' );
+		$ran_booster_offer   = is_object( $ran_booster_updates ) && isset( $ran_booster_updates->response[ $ran_booster_expected_plugin ] )
+			? $ran_booster_updates->response[ $ran_booster_expected_plugin ]
+			: null;
+		if ( is_array( $ran_booster_offer ) ) {
+			$ran_booster_offer = (object) $ran_booster_offer;
+		}
 		$ran_booster_assert(
-			false,
-			'Live native Plugin_Upgrader release upgrade failed: ' . (string) wp_json_encode(
+			is_object( $ran_booster_offer ) && is_string( $ran_booster_offer->new_version ?? null ) && hash_equals( $ran_booster_expected_version, $ran_booster_offer->new_version ),
+			'Live native WordPress update check did not offer expected release ' . $ran_booster_expected_version
+		);
+		$ran_booster_discovery_trace = $ran_booster_http_trace->summary();
+
+		$ran_booster_http_trace->reset();
+		// Use WP_Upgrader_Skin (not Automatic_Upgrader_Skin) so ManagedReleaseTargetRegistrar authorizes a manual native upgrade outside wp_maybe_auto_update.
+		$ran_booster_skin     = new WP_Upgrader_Skin();
+		$ran_booster_upgraded = ( new Plugin_Upgrader( $ran_booster_skin ) )->upgrade( $ran_booster_expected_plugin, array( 'clear_update_cache' => false ) );
+		if ( true !== $ran_booster_upgraded ) {
+			$ran_booster_skin_result = $ran_booster_skin->result;
+			$ran_booster_assert(
+				false,
+				'Live native Plugin_Upgrader release upgrade failed: ' . (string) wp_json_encode(
+					array(
+						'return'      => is_wp_error( $ran_booster_upgraded ) ? $ran_booster_upgraded->get_error_code() : gettype( $ran_booster_upgraded ),
+						'skin_result' => is_wp_error( $ran_booster_skin_result ) ? $ran_booster_skin_result->get_error_code() : gettype( $ran_booster_skin_result ),
+					)
+				)
+			);
+		}
+		wp_clean_plugins_cache( false );
+		$ran_booster_upgraded_pkg = $plugins->booster_plugin_from_file( $ran_booster_expected_plugin );
+		$ran_booster_assert(
+			$ran_booster_expected_version === $ran_booster_read_version()
+				&& PackageSource::RELEASE_ASSET === $ran_booster_upgraded_pkg->get_source()
+				&& ! is_plugin_active( $ran_booster_expected_plugin ),
+			'Live native release update did not upgrade the plugin cleanly to ' . $ran_booster_expected_version
+		);
+		$ran_booster_upgrade_trace = $ran_booster_http_trace->summary();
+		$ran_booster_assert_transfer( $ran_booster_upgrade_trace, 'native release update', $ran_booster_expect_release_redirect );
+
+		WP_CLI::success( // @phpstan-ignore class.notFound (External WP-CLI contract supplied by eval-file.)
+			(string) wp_json_encode(
 				array(
-					'return'      => is_wp_error( $ran_booster_upgraded ) ? $ran_booster_upgraded->get_error_code() : gettype( $ran_booster_upgraded ),
-					'skin_result' => is_wp_error( $ran_booster_skin_result ) ? $ran_booster_skin_result->get_error_code() : gettype( $ran_booster_skin_result ),
+					'phase'            => 'native-update',
+					'provider'         => $ran_booster_provider,
+					'repository'       => $ran_booster_repository,
+					'upgraded_version' => $ran_booster_expected_version,
+					'cleanup'          => 'deferred',
+					'traces'           => array(
+						'native_discovery' => $ran_booster_discovery_trace,
+						'native_upgrade'   => $ran_booster_upgrade_trace,
+					),
 				)
 			)
 		);
+		return;
 	}
-	wp_clean_plugins_cache( false );
-	$ran_booster_upgraded_pkg = $plugins->booster_plugin_from_file( $ran_booster_expected_plugin );
+
+	// Request 3 (`verify-cleanup`): verify Request 2's real shutdown verification recorded release_updated in Activity before cleaning up.
+	$ran_booster_expected_version = (string) get_option( $ran_booster_opt, '' );
+	$ran_booster_assert( '' !== $ran_booster_expected_version, 'Verify-cleanup phase requires the expected version recorded by Request 1.' );
+	$ran_booster_verified_pkg = $plugins->booster_plugin_from_file( $ran_booster_expected_plugin );
 	$ran_booster_assert(
 		$ran_booster_expected_version === $ran_booster_read_version()
-			&& PackageSource::RELEASE_ASSET === $ran_booster_upgraded_pkg->get_source()
+			&& PackageSource::RELEASE_ASSET === $ran_booster_verified_pkg->get_source()
 			&& ! is_plugin_active( $ran_booster_expected_plugin ),
-		'Live native release update did not upgrade the plugin cleanly to ' . $ran_booster_expected_version
+		'Upgraded fixture state changed after Request 2 shutdown.'
 	);
-	$ran_booster_upgrade_trace = $ran_booster_http_trace->summary();
-	$ran_booster_assert_transfer( $ran_booster_upgrade_trace, 'native release update', $ran_booster_expect_release_redirect );
+
+	$ran_booster_activity = $ran_booster_container->make( ActivityStore::class );
+	$ran_booster_assert( $ran_booster_activity->available(), 'Activity storage is unavailable during verify-cleanup.' );
+	$ran_booster_history = $ran_booster_activity->activity_history(
+		array(
+			'operation'        => 'package.update',
+			'subject_type'     => 'plugin',
+			'subject_identity' => $ran_booster_expected_plugin,
+			'provider'         => $ran_booster_provider,
+		),
+		null,
+		5
+	);
+	$ran_booster_latest  = $ran_booster_history['available'] ? ( $ran_booster_history['records'][0] ?? null ) : null;
+	$ran_booster_status  = is_array( $ran_booster_latest ) && is_string( $ran_booster_latest['status'] ?? null ) ? $ran_booster_latest['status'] : '';
+	$ran_booster_reason  = is_array( $ran_booster_latest ) && is_string( $ran_booster_latest['reason'] ?? null ) ? $ran_booster_latest['reason'] : '';
+	$ran_booster_assert(
+		'succeeded' === $ran_booster_status && 'release_updated' === $ran_booster_reason,
+		'Native release update shutdown did not confirm release_updated in Activity: ' . (string) wp_json_encode(
+			array(
+				'available' => $ran_booster_history['available'],
+				'status'    => $ran_booster_status,
+				'reason'    => $ran_booster_reason,
+			)
+		)
+	);
 
 	$ran_booster_cleanup_target();
 
 	WP_CLI::success( // @phpstan-ignore class.notFound (External WP-CLI contract supplied by eval-file.)
 		(string) wp_json_encode(
 			array(
-				'phase'            => 'native-update',
+				'phase'            => 'verify-cleanup',
 				'provider'         => $ran_booster_provider,
 				'repository'       => $ran_booster_repository,
 				'upgraded_version' => $ran_booster_expected_version,
+				'activity_status'  => $ran_booster_status,
+				'activity_reason'  => $ran_booster_reason,
 				'cleanup'          => 'complete',
-				'traces'           => array(
-					'native_discovery' => $ran_booster_discovery_trace,
-					'native_upgrade'   => $ran_booster_upgrade_trace,
-				),
 			)
 		)
 	);

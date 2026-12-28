@@ -9,13 +9,16 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Portability;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
-use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageOperation;
@@ -71,18 +74,28 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 	// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture token split so secret scanners do not treat it as a live PAT.
 	private const CLASSIC_TOKEN = 'ghp_' . 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
+	/** @var array<int, array{action: BlueprintCredentialAction, target_id: ?string}> */
+	private const IMPORT_DECISIONS = array(
+		0 => array(
+			'action'    => BlueprintCredentialAction::IMPORT,
+			'target_id' => null,
+		),
+	);
+
 	private string $root;
 	private string $candidate_path;
-	private mixed $previous_file_mods;
-	private mixed $previous_env_type;
-	private mixed $previous_home_url;
+	private mixed $previous_file_mods = null;
+	private mixed $previous_env_type  = null;
+	private mixed $previous_home_url  = null;
+	/** @var list<string> */
+	private array $reset_key_store_paths = array();
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		$this->root           = sys_get_temp_dir() . '/ran-booster-bp-autoprovision-' . bin2hex( random_bytes( 8 ) );
-		$this->candidate_path = $this->root . '/auto-leaf/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable fixture root.
-		self::assertTrue( mkdir( $this->root, 0700, true ) );
+	#[Before]
+	protected function set_up(): void {
+		$this->root                  = sys_get_temp_dir() . '/ran-booster-bp-autoprovision-' . bin2hex( random_bytes( 8 ) );
+		$this->candidate_path        = $this->root . '/auto-leaf/secrets.json';
+		$this->reset_key_store_paths = array( $this->candidate_path );
+		$this->make_dir( $this->root );
 		InMemorySiteKeyStore::reset( $this->candidate_path );
 
 		$this->previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
@@ -93,8 +106,8 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		if ( null === $this->previous_file_mods ) {
 			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
 		} else {
@@ -112,7 +125,9 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		}
 		unset( $GLOBALS['ran_booster_activity_options'] );
 
-		InMemorySiteKeyStore::reset( $this->candidate_path );
+		foreach ( $this->reset_key_store_paths as $path ) {
+			InMemorySiteKeyStore::reset( $path );
+		}
 		$this->remove_tree( $this->root );
 	}
 
@@ -126,24 +141,10 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 			->willReturn( SecretsStorageProvisioningResult::setup_available( $this->candidate_path ) );
 		$provisioner->expects( self::never() )->method( 'provision' );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
+		list( $plugins, $themes ) = $this->uninstalled_repositories();
+		$service                  = $this->service( $plugins, $themes, $this->credential_provider( $secrets ), $secrets, $provisioner );
 
-		$provider  = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', self::CLASSIC_TOKEN );
-		$service   = $this->service( $plugins, $themes, $provider, $secrets, $provisioner );
-		$blueprint = $this->two_package_blueprint();
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
-		);
-
-		$plan = $service->review( $blueprint, $decisions );
+		$plan = $service->review( $this->two_package_blueprint(), self::IMPORT_DECISIONS );
 
 		self::assertCount( 2, $plan );
 		self::assertSame( TargetPackageAction::INSTALL, $plan[0]->action );
@@ -176,25 +177,11 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		}
 		$provisioner->expects( self::never() )->method( 'provision' );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
+		list( $plugins, $themes ) = $this->uninstalled_repositories();
+		$provider                 = $this->credential_provider( $secrets );
+		$service                  = $this->service( $plugins, $themes, $provider, $secrets, $provisioner );
 
-		$provider = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', self::CLASSIC_TOKEN );
-		$service  = $this->service( $plugins, $themes, $provider, $secrets, $provisioner );
-
-		$plan = $service->review(
-			$this->package_blueprint(),
-			array(
-				0 => array(
-					'action'    => BlueprintCredentialAction::IMPORT,
-					'target_id' => null,
-				),
-			)
-		);
+		$plan = $service->review( $this->package_blueprint(), self::IMPORT_DECISIONS );
 
 		self::assertCount( 1, $plan );
 		self::assertSame( TargetPackageAction::BLOCKED, $plan[0]->action );
@@ -214,21 +201,10 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 	}
 
 	public function test_fresh_site_install_apply_provisions_once_and_persists_credential(): void {
-		$key_store = new InMemorySiteKeyStore( $this->candidate_path );
-		$secrets   = $this->secrets_file( null, $key_store );
-		$candidate = $this->candidate_path;
-
-		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
-		$provisioner->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $candidate ) );
-		$provisioner->expects( self::once() )
-			->method( 'provision' )
-			->willReturnCallback(
-				static function () use ( $candidate ): SecretsStorageProvisioningResult {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Provisioner fixture creates the automatic leaf directory.
-					mkdir( dirname( $candidate ), 0700, true );
-					return SecretsStorageProvisioningResult::pending_verification( $candidate );
-				}
-			);
+		$key_store   = new InMemorySiteKeyStore( $this->candidate_path );
+		$secrets     = $this->secrets_file( null, $key_store );
+		$candidate   = $this->candidate_path;
+		$provisioner = $this->auto_provisioning_mock( $candidate );
 
 		$captured_credential_id = null;
 		$installed_plugin       = null;
@@ -255,36 +231,16 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 				}
 			);
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$plugins->method( 'from_slug' )->willReturnCallback(
-			static function () use ( &$installed_plugin ): Plugin {
-				self::assertInstanceOf( Plugin::class, $installed_plugin );
-				return $installed_plugin;
-			}
-		);
-		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
-			static function () use ( &$installed_plugin ): Plugin {
-				self::assertInstanceOf( Plugin::class, $installed_plugin );
-				return $installed_plugin;
-			}
-		);
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
+		list( $plugins, $themes ) = $this->uninstalled_repositories();
+		$resolve_installed        = static function () use ( &$installed_plugin ): Plugin {
+			self::assertInstanceOf( Plugin::class, $installed_plugin );
+			return $installed_plugin;
+		};
+		$plugins->method( 'from_slug' )->willReturnCallback( $resolve_installed );
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( $resolve_installed );
 
-		$provider  = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', self::CLASSIC_TOKEN );
-		$service   = $this->service( $plugins, $themes, $provider, $secrets, $provisioner, deployments: $deployments );
-		$blueprint = $this->package_blueprint();
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
-		);
-
-		$result = $service->apply( $blueprint, 0, 'install', $decisions, null, false, true, null );
+		$service = $this->service( $plugins, $themes, $this->credential_provider( $secrets ), $secrets, $provisioner, deployments: $deployments );
+		$result  = $service->apply( $this->package_blueprint(), 0, 'install', self::IMPORT_DECISIONS, null, false, true, null );
 
 		self::assertSame( 'installed', $result['status'] );
 		self::assertSame( 'transferred_available', $result['credential_state'] );
@@ -303,8 +259,7 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 
 		$candidate = $this->candidate_path;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the provisioned leaf directory so post-bind readiness fails on orphaned key without filesystem stat warnings.
-		self::assertTrue( mkdir( dirname( $candidate ), 0700, true ) );
+		$this->make_dir( dirname( $candidate ) );
 		$key_store = new InMemorySiteKeyStore( $candidate );
 		$secrets   = $this->secrets_file( null, $key_store );
 
@@ -323,33 +278,14 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		$deployments = $this->createMock( DeploymentCoordinator::class );
 		$deployments->expects( self::never() )->method( 'execute_manual' );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
+		list( $plugins, $themes ) = $this->uninstalled_repositories();
+		$service                  = $this->service( $plugins, $themes, $this->credential_provider( $secrets ), $secrets, $provisioner, activity: $activity, deployments: $deployments );
 
-		$provider  = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', self::CLASSIC_TOKEN );
-		$service   = $this->service( $plugins, $themes, $provider, $secrets, $provisioner, activity: $activity, deployments: $deployments );
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
+		$this->assert_local_secret_store_unavailable(
+			fn () => $service->apply( $this->package_blueprint(), 0, 'install', self::IMPORT_DECISIONS, null, false, true, null )
 		);
-
-		$package_threw = false;
-		try {
-			$service->apply( $this->package_blueprint(), 0, 'install', $decisions, null, false, true, null );
-		} catch ( LocalSecretStoreUnavailable ) {
-			$package_threw = true;
-		}
-		self::assertTrue( $package_threw );
 		self::assertSame( $candidate, $secrets->path() );
-		$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
-		self::assertCount( 1, $completions );
-		self::assertSame( array( 'failed', 'credential_store_unavailable' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
+		$this->assert_failed_credential_store_activity( $connection );
 
 		$lookup_secrets     = $this->secrets_file( null, $key_store );
 		$lookup_provisioner = $this->createMock( SecretsStorageProvisioner::class );
@@ -369,64 +305,34 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 			evidence: $this->recording_evidence( $lookups, $bumps )
 		);
 
-		$lookup_threw = false;
-		try {
-			$lookup_service->apply_public_lookup( $this->lookup_blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' );
-		} catch ( LocalSecretStoreUnavailable ) {
-			$lookup_threw = true;
-		}
-		self::assertTrue( $lookup_threw );
+		$this->assert_local_secret_store_unavailable(
+			fn () => $lookup_service->apply_public_lookup( $this->lookup_blueprint(), 0, BlueprintCredentialAction::IMPORT, null, '' )
+		);
 		self::assertSame( $candidate, $lookup_secrets->path() );
 		self::assertSame( array(), $lookups->profiles );
 		self::assertSame( array(), $bumps );
 	}
 
 	public function test_fresh_site_package_and_lookup_apply_provision_once_and_persist_credentials(): void {
-		$key_store = new InMemorySiteKeyStore( $this->candidate_path );
-		$secrets   = $this->secrets_file( null, $key_store );
-		$candidate = $this->candidate_path;
+		$key_store   = new InMemorySiteKeyStore( $this->candidate_path );
+		$secrets     = $this->secrets_file( null, $key_store );
+		$candidate   = $this->candidate_path;
+		$provisioner = $this->auto_provisioning_mock( $candidate );
 
-		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
-		$provisioner->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $candidate ) );
-		$provisioner->expects( self::once() )
-			->method( 'provision' )
-			->willReturnCallback(
-				static function () use ( $candidate ): SecretsStorageProvisioningResult {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Provisioner fixture creates the automatic leaf directory.
-					mkdir( dirname( $candidate ), 0700, true );
-					return SecretsStorageProvisioningResult::pending_verification( $candidate );
-				}
-			);
-
-		$managed_package = $this->managed_package_stub();
-		$plugins         = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_package );
-		$themes = $this->createStub( ThemeRepository::class );
-
-		$lookups  = new InMemoryPublicRepositoryLookupProfileStore();
-		$bumps    = array();
-		$evidence = $this->recording_evidence( $lookups, $bumps );
-		$provider = $this->browser_provider( $secrets );
-		$service  = $this->service( $plugins, $themes, $provider, $secrets, $provisioner, lookups: $lookups, evidence: $evidence );
-
-		$blueprint = $this->dual_use_blueprint();
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
-		);
+		list( $plugins, $themes ) = $this->managed_repositories();
+		$lookups                  = new InMemoryPublicRepositoryLookupProfileStore();
+		$bumps                    = array();
+		$service                  = $this->service( $plugins, $themes, $this->browser_provider( $secrets ), $secrets, $provisioner, lookups: $lookups, evidence: $this->recording_evidence( $lookups, $bumps ) );
+		$blueprint                = $this->dual_use_blueprint();
 
 		// 1. Preview remains strictly read-only.
-		$review = $service->review( $blueprint, $decisions );
+		$review = $service->review( $blueprint, self::IMPORT_DECISIONS );
 		self::assertSame( TargetPackageAction::MANAGED, $review[0]->action );
 		self::assertNull( $secrets->path() );
 		self::assertFileDoesNotExist( $candidate );
 
 		// 2. First import write (package credential-only) auto-provisions and persists the encrypted credential.
-		$package_result = $service->apply( $blueprint, 0, 'managed', $decisions, null, false, false, null );
+		$package_result = $service->apply( $blueprint, 0, 'managed', self::IMPORT_DECISIONS, null, false, false, null );
 		self::assertSame( 'credential_available', $package_result['status'] );
 		self::assertSame( 'transferred_available', $package_result['credential_state'] );
 		self::assertSame( $candidate, $secrets->path() );
@@ -445,34 +351,23 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 	}
 
 	public function test_fresh_site_public_lookup_apply_provisions_on_first_import_and_skips_when_stale_or_non_import(): void {
-		$key_store = new InMemorySiteKeyStore( $this->candidate_path );
-		$secrets   = $this->secrets_file(
-			null,
-			$key_store,
-			array( 'RAN_BOOSTER_GH_TOKEN' => self::CLASSIC_TOKEN )
+		$key_store   = new InMemorySiteKeyStore( $this->candidate_path );
+		$secrets     = $this->secrets_file( null, $key_store, array( 'RAN_BOOSTER_GH_TOKEN' => self::CLASSIC_TOKEN ) );
+		$candidate   = $this->candidate_path;
+		$provisioner = $this->auto_provisioning_mock( $candidate );
+
+		$lookups = new InMemoryPublicRepositoryLookupProfileStore();
+		$bumps   = array();
+		$service = $this->service(
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( ThemeRepository::class ),
+			$this->browser_provider( $secrets ),
+			$secrets,
+			$provisioner,
+			lookups: $lookups,
+			evidence: $this->recording_evidence( $lookups, $bumps )
 		);
-		$candidate = $this->candidate_path;
-
-		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
-		$provisioner->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $candidate ) );
-		$provisioner->expects( self::once() )
-			->method( 'provision' )
-			->willReturnCallback(
-				static function () use ( $candidate ): SecretsStorageProvisioningResult {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Provisioner fixture creates the automatic leaf directory.
-					mkdir( dirname( $candidate ), 0700, true );
-					return SecretsStorageProvisioningResult::pending_verification( $candidate );
-				}
-			);
-
-		$plugins  = $this->createStub( PluginRepository::class );
-		$themes   = $this->createStub( ThemeRepository::class );
-		$lookups  = new InMemoryPublicRepositoryLookupProfileStore();
-		$bumps    = array();
-		$evidence = $this->recording_evidence( $lookups, $bumps );
-		$provider = $this->browser_provider( $secrets );
-		$service  = $this->service( $plugins, $themes, $provider, $secrets, $provisioner, lookups: $lookups, evidence: $evidence );
-		$bp       = $this->lookup_blueprint();
+		$bp      = $this->lookup_blueprint();
 
 		// Stale expected_current_id refuses before provisioning.
 		self::assertSame( 'changed', $service->apply_public_lookup( $bp, 0, BlueprintCredentialAction::IMPORT, null, 'stale-id' )['status'] );
@@ -499,33 +394,19 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		$provisioner->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $this->candidate_path ) );
 		$provisioner->expects( self::never() )->method( 'provision' );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
-
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
-		);
+		list( $plugins, $themes ) = $this->uninstalled_repositories();
 
 		// 1. Verification fails because provider rejects token -> skipped without provisioning.
-		$failing_provider = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', 'ghp_' . str_repeat( 'z', 36 ) );
-		$failing_service  = $this->service( $plugins, $themes, $failing_provider, $secrets, $provisioner );
-		$skipped          = $failing_service->apply( $this->package_blueprint(), 0, 'install', $decisions, null, false, true, null );
+		$failing_service = $this->service( $plugins, $themes, $this->credential_provider( $secrets, 'ghp_' . str_repeat( 'z', 36 ) ), $secrets, $provisioner );
+		$skipped         = $failing_service->apply( $this->package_blueprint(), 0, 'install', self::IMPORT_DECISIONS, null, false, true, null );
 		self::assertSame( 'skipped', $skipped['status'] );
 		self::assertNull( $secrets->path() );
 
 		// 2. Branch source paused on a non-development site -> skipped without provisioning.
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.org';
-		$ok_provider                                  = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', self::CLASSIC_TOKEN );
-		$paused_service                               = $this->service( $plugins, $themes, $ok_provider, $secrets, $provisioner );
-		$paused                                       = $paused_service->apply( $this->package_blueprint(), 0, 'install', $decisions, null, false, true, null );
+		$paused_service                               = $this->service( $plugins, $themes, $this->credential_provider( $secrets ), $secrets, $provisioner );
+		$paused                                       = $paused_service->apply( $this->package_blueprint(), 0, 'install', self::IMPORT_DECISIONS, null, false, true, null );
 		self::assertSame( 'skipped', $paused['status'] );
 		self::assertStringContainsString( 'paused', $paused['message'] );
 		self::assertNull( $secrets->path() );
@@ -556,45 +437,21 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 			$provisioner->expects( self::exactly( 2 ) )->method( 'provision' )->willReturn( $provision_result );
 		}
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package_stub() );
-		$themes = $this->createStub( ThemeRepository::class );
+		list( $plugins, $themes ) = $this->managed_repositories();
+		$lookups                  = new InMemoryPublicRepositoryLookupProfileStore();
+		$bumps                    = array();
+		$service                  = $this->service( $plugins, $themes, $this->browser_provider( $secrets ), $secrets, $provisioner, lookups: $lookups, evidence: $this->recording_evidence( $lookups, $bumps ), activity: $activity );
+		$blueprint                = $this->dual_use_blueprint();
 
-		$lookups  = new InMemoryPublicRepositoryLookupProfileStore();
-		$bumps    = array();
-		$evidence = $this->recording_evidence( $lookups, $bumps );
-		$provider = $this->browser_provider( $secrets );
-		$service  = $this->service( $plugins, $themes, $provider, $secrets, $provisioner, lookups: $lookups, evidence: $evidence, activity: $activity );
-
-		$blueprint = $this->dual_use_blueprint();
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
+		$this->assert_local_secret_store_unavailable(
+			static fn () => $service->apply( $blueprint, 0, 'managed', self::IMPORT_DECISIONS, null, false, false, null )
 		);
-
-		$package_threw = false;
-		try {
-			$service->apply( $blueprint, 0, 'managed', $decisions, null, false, false, null );
-		} catch ( LocalSecretStoreUnavailable ) {
-			$package_threw = true;
-		}
-		self::assertTrue( $package_threw );
 		self::assertNull( $secrets->path() );
-		$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
-		self::assertCount( 1, $completions );
-		self::assertSame( array( 'failed', 'credential_store_unavailable' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
+		$this->assert_failed_credential_store_activity( $connection );
 
-		$lookup_threw = false;
-		try {
-			$service->apply_public_lookup( $blueprint, 0, BlueprintCredentialAction::IMPORT, null, '' );
-		} catch ( LocalSecretStoreUnavailable ) {
-			$lookup_threw = true;
-		}
-		self::assertTrue( $lookup_threw );
+		$this->assert_local_secret_store_unavailable(
+			static fn () => $service->apply_public_lookup( $blueprint, 0, BlueprintCredentialAction::IMPORT, null, '' )
+		);
 		self::assertSame( array(), $lookups->profiles );
 		self::assertSame( array(), $bumps );
 		self::assertNull( $secrets->path() );
@@ -633,9 +490,9 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 	}
 
 	public function test_existing_broken_storage_never_auto_provisions_or_overwrites_orphaned_key(): void {
-		$configured = $this->root . '/configured/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create configured storage fixture directory.
-		self::assertTrue( mkdir( dirname( $configured ), 0700, true ) );
+		$configured                    = $this->root . '/configured/secrets.json';
+		$this->reset_key_store_paths[] = $configured;
+		$this->make_dir( dirname( $configured ) );
 		InMemorySiteKeyStore::reset( $configured );
 		$key_store = new InMemorySiteKeyStore( $configured );
 		// Simulate STORAGE_NEEDS_ATTENTION: database key exists while ciphertext file is missing.
@@ -646,84 +503,48 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		$provisioner->expects( self::never() )->method( 'status' );
 		$provisioner->expects( self::never() )->method( 'provision' );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package_stub() );
-		$themes = $this->createStub( ThemeRepository::class );
+		list( $plugins, $themes ) = $this->managed_repositories();
+		$lookups                  = new InMemoryPublicRepositoryLookupProfileStore();
+		$bumps                    = array();
+		$service                  = $this->service( $plugins, $themes, $this->browser_provider( $secrets ), $secrets, $provisioner, lookups: $lookups, evidence: $this->recording_evidence( $lookups, $bumps ) );
+		$blueprint                = $this->dual_use_blueprint();
 
-		$lookups   = new InMemoryPublicRepositoryLookupProfileStore();
-		$bumps     = array();
-		$provider  = $this->browser_provider( $secrets );
-		$service   = $this->service( $plugins, $themes, $provider, $secrets, $provisioner, lookups: $lookups, evidence: $this->recording_evidence( $lookups, $bumps ) );
-		$blueprint = $this->dual_use_blueprint();
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
-		);
-
-		$review = $service->review( $blueprint, $decisions );
+		$review = $service->review( $blueprint, self::IMPORT_DECISIONS );
 		self::assertSame( TargetPackageAction::BLOCKED, $review[0]->action );
 		self::assertSame( TargetPackageReason::LOCAL_SECRET_STORE_UNAVAILABLE, $review[0]->reason );
 
-		$package_threw = false;
-		try {
-			$service->apply( $blueprint, 0, 'managed', $decisions, null, false, false, null );
-		} catch ( LocalSecretStoreUnavailable ) {
-			$package_threw = true;
-		}
-		self::assertTrue( $package_threw );
-
-		$lookup_threw = false;
-		try {
-			$service->apply_public_lookup( $blueprint, 0, BlueprintCredentialAction::IMPORT, null, '' );
-		} catch ( LocalSecretStoreUnavailable ) {
-			$lookup_threw = true;
-		}
-		self::assertTrue( $lookup_threw );
+		$this->assert_local_secret_store_unavailable(
+			static fn () => $service->apply( $blueprint, 0, 'managed', self::IMPORT_DECISIONS, null, false, false, null )
+		);
+		$this->assert_local_secret_store_unavailable(
+			static fn () => $service->apply_public_lookup( $blueprint, 0, BlueprintCredentialAction::IMPORT, null, '' )
+		);
 		self::assertSame( $orphaned_key, $key_store->load( false ) );
 		self::assertFileDoesNotExist( $configured );
-		InMemorySiteKeyStore::reset( $configured );
 	}
 
 	public function test_already_configured_healthy_storage_never_consults_provisioner(): void {
-		$configured = $this->root . '/healthy/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create healthy storage fixture directory.
-		self::assertTrue( mkdir( dirname( $configured ), 0700, true ) );
+		$configured                    = $this->root . '/healthy/secrets.json';
+		$this->reset_key_store_paths[] = $configured;
+		$this->make_dir( dirname( $configured ) );
 		InMemorySiteKeyStore::reset( $configured );
-		$key_store = new InMemorySiteKeyStore( $configured );
-		$secrets   = $this->secrets_file( $configured, $key_store );
+		$secrets = $this->secrets_file( $configured, new InMemorySiteKeyStore( $configured ) );
 
 		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
 		$provisioner->expects( self::never() )->method( 'status' );
 		$provisioner->expects( self::never() )->method( 'provision' );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package_stub() );
-		$themes = $this->createStub( ThemeRepository::class );
+		list( $plugins, $themes ) = $this->managed_repositories();
+		$lookups                  = new InMemoryPublicRepositoryLookupProfileStore();
+		$bumps                    = array();
+		$service                  = $this->service( $plugins, $themes, $this->browser_provider( $secrets ), $secrets, $provisioner, lookups: $lookups, evidence: $this->recording_evidence( $lookups, $bumps ) );
+		$blueprint                = $this->dual_use_blueprint();
 
-		$lookups   = new InMemoryPublicRepositoryLookupProfileStore();
-		$bumps     = array();
-		$provider  = $this->browser_provider( $secrets );
-		$service   = $this->service( $plugins, $themes, $provider, $secrets, $provisioner, lookups: $lookups, evidence: $this->recording_evidence( $lookups, $bumps ) );
-		$blueprint = $this->dual_use_blueprint();
-		$decisions = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
-		);
-
-		$review = $service->review( $blueprint, $decisions );
+		$review = $service->review( $blueprint, self::IMPORT_DECISIONS );
 		self::assertSame( TargetPackageAction::MANAGED, $review[0]->action );
-		self::assertSame( 'credential_available', $service->apply( $blueprint, 0, 'managed', $decisions, null, false, false, null )['status'] );
+		self::assertSame( 'credential_available', $service->apply( $blueprint, 0, 'managed', self::IMPORT_DECISIONS, null, false, false, null )['status'] );
 		self::assertSame( 'lookup_set', $service->apply_public_lookup( $blueprint, 0, BlueprintCredentialAction::IMPORT, null, '' )['status'] );
 		self::assertFileExists( $configured );
-		InMemorySiteKeyStore::reset( $configured );
 	}
 
 	/** @param array<string, string> $constants */
@@ -735,6 +556,64 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 			$key_store ?? new InMemorySiteKeyStore( $path ?? $this->candidate_path ),
 			new EncryptedSecretsEnvelopeCodec()
 		);
+	}
+
+	private function auto_provisioning_mock( string $candidate ): SecretsStorageProvisioner {
+		$provisioner = $this->createMock( SecretsStorageProvisioner::class );
+		$provisioner->method( 'status' )->willReturn( SecretsStorageProvisioningResult::setup_available( $candidate ) );
+		$provisioner->expects( self::once() )
+			->method( 'provision' )
+			->willReturnCallback(
+				function () use ( $candidate ): SecretsStorageProvisioningResult {
+					$this->make_dir( dirname( $candidate ) );
+					return SecretsStorageProvisioningResult::pending_verification( $candidate );
+				}
+			);
+
+		return $provisioner;
+	}
+
+	/** @return array{PluginRepository&Stub, ThemeRepository&Stub} */
+	private function uninstalled_repositories(): array {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( false );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'is_installed' )->willReturn( false );
+		$themes->method( 'has_management_record' )->willReturn( false );
+
+		return array( $plugins, $themes );
+	}
+
+	/** @return array{PluginRepository&Stub, ThemeRepository&Stub} */
+	private function managed_repositories(): array {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( true );
+		$plugins->method( 'has_management_record' )->willReturn( true );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package_stub() );
+
+		return array( $plugins, $this->createStub( ThemeRepository::class ) );
+	}
+
+	private function credential_provider( SecretsFile $secrets, string $token = self::CLASSIC_TOKEN ): TemporaryCredentialProvider {
+		return new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', $token );
+	}
+
+	private function assert_local_secret_store_unavailable( \Closure $callback ): void {
+		try {
+			$callback();
+		} catch ( LocalSecretStoreUnavailable ) {
+			$this->addToAssertionCount( 1 );
+			return;
+		}
+
+		self::fail( 'Expected LocalSecretStoreUnavailable to be thrown.' );
+	}
+
+	private function assert_failed_credential_store_activity( ActivityConnection $connection ): void {
+		$completions = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET status = %s' ) ) );
+		self::assertCount( 1, $completions );
+		self::assertSame( array( 'failed', 'credential_store_unavailable' ), array( $completions[0]['args'][0], $completions[0]['args'][1] ) );
 	}
 
 	private function service(
@@ -789,7 +668,7 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 	}
 
 	private function browser_provider( SecretsFile $secrets ): RepositoryProvider {
-		$delegate = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id', true, 'gh', 'GitHub', self::CLASSIC_TOKEN );
+		$delegate = $this->credential_provider( $secrets );
 
 		return new class( $delegate ) implements RepositoryProvider, RepositoryBrowser {
 			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
@@ -813,25 +692,29 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 				return new PublicRepositoryBrowseMetadata( true );
 			}
 
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Test fixture preserves the RepositoryBrowser interface contract.
 			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+				unset( $request );
 				return new RepositoryBrowseResult( array() );
 			}
 		};
 	}
 
-	private function installed_plugin_stub( string $credential_id ): Plugin {
-		$plugin = $this->createStub( Plugin::class );
-		$plugin->method( 'get_source' )->willReturn( PackageSource::BRANCH );
-		$plugin->method( 'get_identifier' )->willReturn( 'example/example.php' );
-		$plugin->method( 'get_display_name' )->willReturn( 'Example' );
-		$plugin->method( 'get_provider_code' )->willReturn( 'gh' );
-		$plugin->method( 'get_provider_repository_id' )->willReturn( 'repository-id' );
-		$plugin->method( 'get_repository' )->willReturn(
+	private function configure_package_stub( Package&Stub $package, string $credential_id ): void {
+		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
+		$package->method( 'get_identifier' )->willReturn( 'example/example.php' );
+		$package->method( 'get_display_name' )->willReturn( 'Example' );
+		$package->method( 'get_provider_code' )->willReturn( 'gh' );
+		$package->method( 'get_provider_repository_id' )->willReturn( 'repository-id' );
+		$package->method( 'get_repository' )->willReturn(
 			new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', true, $credential_id )
 		);
-		$plugin->method( 'get_branch' )->willReturn( 'main' );
-		$plugin->method( 'get_subdirectory' )->willReturn( null );
+		$package->method( 'get_branch' )->willReturn( 'main' );
+		$package->method( 'get_subdirectory' )->willReturn( null );
+	}
+
+	private function installed_plugin_stub( string $credential_id ): Plugin {
+		$plugin = $this->createStub( Plugin::class );
+		$this->configure_package_stub( $plugin, $credential_id );
 		$plugin->method( 'get_credential_id' )->willReturn( $credential_id );
 		$plugin->method( 'is_private' )->willReturn( true );
 		$plugin->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::DISABLED );
@@ -841,36 +724,28 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 
 	private function managed_package_stub(): Package {
 		$package = $this->createStub( Package::class );
-		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
-		$package->method( 'get_identifier' )->willReturn( 'example/example.php' );
-		$package->method( 'get_display_name' )->willReturn( 'Example' );
-		$package->method( 'get_provider_code' )->willReturn( 'gh' );
-		$package->method( 'get_provider_repository_id' )->willReturn( 'repository-id' );
-		$package->method( 'get_repository' )->willReturn(
-			new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', true, 'missing-source-profile' )
-		);
-		$package->method( 'get_branch' )->willReturn( 'main' );
-		$package->method( 'get_subdirectory' )->willReturn( null );
+		$this->configure_package_stub( $package, 'missing-source-profile' );
 
 		return $package;
 	}
 
-	private function package_blueprint(): PackageBlueprint {
-		return new PackageBlueprint(
+	/** @param list<array{type: string, identifier: string}> $package_bindings */
+	private function single_package_blueprint( string $label, array $package_bindings, bool $public_lookup = false, bool $round_trip = false ): PackageBlueprint {
+		$blueprint = new PackageBlueprint(
 			array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ),
+			array( new BlueprintCredential( 'gh', $label, 'classic', array(), self::CLASSIC_TOKEN, $package_bindings, $public_lookup ) )
+		);
+
+		return $round_trip ? PackageBlueprint::from_json( $blueprint->canonical_json() ) : $blueprint;
+	}
+
+	private function package_blueprint(): PackageBlueprint {
+		return $this->single_package_blueprint(
+			'Portable token',
 			array(
-				new BlueprintCredential(
-					'gh',
-					'Portable token',
-					'classic',
-					array(),
-					self::CLASSIC_TOKEN,
-					array(
-						array(
-							'type'       => 'plugin',
-							'identifier' => 'example/example.php',
-						),
-					)
+				array(
+					'type'       => 'plugin',
+					'identifier' => 'example/example.php',
 				),
 			)
 		);
@@ -905,56 +780,60 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 	}
 
 	private function dual_use_blueprint(): PackageBlueprint {
-		return PackageBlueprint::from_json(
-			( new PackageBlueprint(
-				array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ),
+		return $this->single_package_blueprint(
+			'Dual-use token',
+			array(
 				array(
-					new BlueprintCredential(
-						'gh',
-						'Dual-use token',
-						'classic',
-						array(),
-						self::CLASSIC_TOKEN,
-						array(
-							array(
-								'type'       => 'plugin',
-								'identifier' => 'example/example.php',
-							),
-						),
-						true
-					),
-				)
-			) )->canonical_json()
+					'type'       => 'plugin',
+					'identifier' => 'example/example.php',
+				),
+			),
+			true,
+			true
 		);
 	}
 
 	private function lookup_blueprint(): PackageBlueprint {
-		return PackageBlueprint::from_json(
-			( new PackageBlueprint(
-				array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null ) ),
-				array( new BlueprintCredential( 'gh', 'Lookup token', 'classic', array(), self::CLASSIC_TOKEN, array(), true ) )
-			) )->canonical_json()
-		);
+		return $this->single_package_blueprint( 'Lookup token', array(), true, true );
+	}
+
+	private function make_dir( string $directory ): void {
+		if ( is_dir( $directory ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable test fixture directory.
+		if ( ! mkdir( $directory, 0700, true ) && ! is_dir( $directory ) ) {
+			throw new RuntimeException( 'Unable to create test fixture directory: ' . $directory );
+		}
 	}
 
 	private function remove_tree( string $directory ): void {
-		if ( ! is_dir( $directory ) ) {
-			return;
-		}
-		$entries = new \RecursiveIteratorIterator(
-			new \RecursiveDirectoryIterator( $directory, \FilesystemIterator::SKIP_DOTS ),
-			\RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $entries as $entry ) {
-			if ( $entry->isDir() && ! $entry->isLink() ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test cleanup removes only its disposable directory.
-				rmdir( $entry->getPathname() );
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its disposable files.
-				unlink( $entry->getPathname() );
+		$files = array();
+		$dirs  = array();
+		if ( is_link( $directory ) ) {
+			$files[] = $directory;
+		} elseif ( is_dir( $directory ) ) {
+			$entries = new \RecursiveIteratorIterator(
+				new \RecursiveDirectoryIterator( $directory, \FilesystemIterator::SKIP_DOTS ),
+				\RecursiveIteratorIterator::CHILD_FIRST
+			);
+			foreach ( $entries as $entry ) {
+				if ( $entry->isLink() || ! $entry->isDir() ) {
+					$files[] = $entry->getPathname();
+				} else {
+					$dirs[] = $entry->getPathname();
+				}
 			}
+			$dirs[] = $directory;
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test cleanup removes only its disposable directory.
-		rmdir( $directory );
+
+		foreach ( $files as $file ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its disposable files and symlinks.
+			unlink( $file );
+		}
+		foreach ( $dirs as $dir ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test cleanup removes only its disposable directories.
+			rmdir( $dir );
+		}
 	}
 }

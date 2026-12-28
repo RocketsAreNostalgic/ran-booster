@@ -9,40 +9,280 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Settings;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
+use RAN\Admin\GeneralSettingsAdminService;
+use RAN\Admin\GitHubVisibility;
+use RAN\Admin\PackageStatusProjection;
+use RAN\Deployment\DeploymentPolicy;
 use RAN\PackageArtifactLimit;
+use RAN\PackageSource;
 use RAN\Settings\GeneralPreferenceStore;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
-require_once __DIR__ . '/GeneralPreferenceStoreWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
-
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+/**
+ * Verifies GeneralPreferenceStore persistence, validation, scoped tokens, revisions, and constant overrides.
+ *
+ * Every test runs in a clean-slate subprocess and loads GeneralPreferenceStoreWordPressFunctions inside #[Before]
+ * so namespace-local RAN\Settings doubles never leak into the parent PHPUnit process.
+ */
 final class GeneralPreferenceStoreTest extends TestCase {
-	use \RAN\Tests\Support\CapturesBoosterLog;
+	use CapturesBoosterLog;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
+	private const PREFERENCE_CONSTANTS = array(
+		'RAN_BOOSTER_HIDE_GITHUB_UI',
+		'RAN_BOOSTER_SELF_UPDATE_MODE',
+		'RAN_BOOSTER_HISTORY_ROWS',
+		'RAN_BOOSTER_HISTORY_DAYS',
+		'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
+		'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
+		'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS',
+		'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES',
+		'RAN_BOOSTER_ADVISORIES',
+	);
+
+	private GeneralPreferenceDatabase $database;
+	private GeneralPreferenceStore $store;
+
+	#[Before]
+	protected function reset_case(): void {
+		require_once __DIR__ . '/GeneralPreferenceStoreWordPressFunctions.php';
+
 		$GLOBALS['ran_booster_general_preference_raw']   = null;
 		$GLOBALS['ran_booster_general_preference_cache'] = array();
 		$GLOBALS['ran_booster_general_preference_reads'] = 0;
 		unset(
 			$GLOBALS['ran_booster_general_preference_swap_after_first_read'],
 			$GLOBALS['ran_booster_general_preference_cached_option'],
-			$GLOBALS['ran_booster_test_home_url']
+			$GLOBALS['ran_booster_general_preference_gadget_woken'],
+			$GLOBALS['ran_booster_test_home_url'],
+			$GLOBALS['ran_booster_test_capabilities'],
+			$GLOBALS['ran_booster_uninstall_deleted_transients'],
+			$GLOBALS['ran_booster_uninstall_transients']
 		);
+		$this->database = new GeneralPreferenceDatabase();
+		$this->store    = new GeneralPreferenceStore();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary.
-		$GLOBALS['wpdb'] = new GeneralPreferenceDatabase();
-		// The stubs' default home is localhost; the source overrides are only editable off a development site.
+		$GLOBALS['wpdb'] = $this->database;
+		// The stubs' default home is localhost; source overrides are only editable off a development site.
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 	}
 
-	public function test_saved_github_hide_fallback_applies_without_a_code_override_and_rejects_malformed_saved_values(): void {
+	#[After]
+	protected function clean_up_case(): void {
+		$this->stop_log_capture();
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_persistence_projection_validation_tokens_revisions_and_scopes(): void {
+		self::assert_constants_undefined( ...self::PREFERENCE_CONSTANTS );
+
+		$this->assert_projection_fallbacks_malformed_documents_and_fresh_reads();
+		$this->assert_save_validation_mib_rounding_and_eligibility_contracts();
+		$this->assert_scoped_tokens_revisions_and_rollback_contracts();
+		$this->assert_later_scopes_address_binding_and_serialized_object_safety();
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_general_settings_admin_service_clears_update_transients_when_mutable_release_auto_updates_changes(): void {
+		self::assert_constants_undefined( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES' );
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		require_once dirname( __DIR__ ) . '/Uninstall/UninstallWordPressFunctions.php';
+
+		$GLOBALS['ran_booster_uninstall_deleted_transients'] = array();
+		$GLOBALS['ran_booster_uninstall_transients']         = array();
+		$GLOBALS['ran_booster_test_home_url']                = 'https://example.test';
+		$GLOBALS['ran_booster_test_capabilities']            = array(
+			'manage_options' => true,
+			'update_plugins' => true,
+			'update_themes'  => true,
+		);
+		$this->seed( array() );
+
+		$service = new GeneralSettingsAdminService(
+			$this->createStub( PluginRepository::class ),
+			$this->createStub( ThemeRepository::class ),
+			$this->store,
+			new GitHubVisibility( $this->store, null, $this->database )
+		);
+		$outcome = $service->save(
+			array(
+				'scope'       => 'mutable_release_auto_updates',
+				'token'       => $this->tokens()['mutable_release_auto_updates'],
+				'preferences' => array( 'mutable_release_auto_updates' => '1' ),
+			),
+			dirname( __DIR__, 2 ) . '/ran-booster.php',
+			'1.0.0'
+		);
+
+		self::assertTrue( $outcome['saved'], (string) ( $outcome['feedback'] ?? '' ) );
+		self::assertSame( array( 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_code_locks_and_mutable_release_constant_overrides(): void {
+		self::assert_constants_undefined(
+			'RAN_BOOSTER_SELF_UPDATE_MODE',
+			'RAN_BOOSTER_HISTORY_ROWS',
+			'RAN_BOOSTER_HISTORY_DAYS',
+			'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
+			'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES'
+		);
+
+		// Locked toggle scope is rejected when governed by a constant.
+		define( 'RAN_BOOSTER_SELF_UPDATE_MODE', 'disabled' );
+		self::assertSame( 'invalid', $this->save_preferences( array( 'self_update_discovery' => '1' ), scope: 'self_update_discovery' ) );
+		$this->reset_case();
+
+		// Code locks preserve dormant saved values and surface invalid code constants.
+		define( 'RAN_BOOSTER_HISTORY_ROWS', null );
+		define( 'RAN_BOOSTER_HISTORY_DAYS', 1 );
+		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', false );
+		$this->seed(
+			array(
+				'self_update_discovery' => true,
+				'history_rows'          => 300,
+				'history_days'          => 7,
+				'max_download_bytes'    => 1048576,
+			)
+		);
+		$projection = $this->store->projection();
+		self::assertTrue( $projection['self_update_discovery']['locked'] );
+		self::assertFalse( $projection['self_update_discovery']['value'] );
+		self::assertSame( 'invalid_code', $projection['history_rows']['error'] );
+		self::assertSame( 'invalid_code', $projection['max_download_bytes']['error'] );
+		self::assertSame( 'saved', $this->save_preferences( array( 'hide_github' => '1' ) ) );
+		$stored = $this->stored_document();
+		self::assertTrue( $stored['self_update_discovery'] );
+		self::assertSame( 300, $stored['history_rows'] );
+		$this->reset_case();
+
+		// Mutable release auto-updates constant locks the preference to true where no other constant is true.
+		define( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES', true );
+		self::assertSame( self::expected_field( true, 'code', true ), $this->store->projection()['mutable_release_auto_updates'] );
+		self::assertTrue( $this->store->allows_mutable_release_auto_updates() );
+		self::assertNull( PackageStatusProjection::release_not_immutable_warning( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, false, false, '1.2.3', 'bb' ) );
+	}
+
+	/** @return array<string,array{mixed,bool,string,bool,?string,bool}> */
+	public static function constant_override_cases(): array {
+		return array(
+			'boolean false'        => array( false, true, '1', false, null, true ),
+			'boolean true'         => array( true, false, '0', true, null, false ),
+			'invalid string yes'   => array( 'yes', false, '0', true, 'invalid_code', true ),
+			'invalid null'         => array( null, false, '0', true, 'invalid_code', false ),
+			'invalid string false' => array( 'false', false, '0', true, 'invalid_code', false ),
+			'invalid empty string' => array( '', false, '0', true, 'invalid_code', false ),
+			'invalid integer zero' => array( 0, false, '0', true, 'invalid_code', false ),
+			'invalid integer one'  => array( 1, false, '0', true, 'invalid_code', false ),
+		);
+	}
+
+	#[DataProvider( 'constant_override_cases' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_boolean_and_invalid_constant_overrides(
+		mixed $constant_value,
+		bool $saved_value,
+		string $submitted_value,
+		bool $expected_value,
+		?string $expected_error,
+		bool $check_malformed_option
+	): void {
+		self::assert_constants_undefined(
+			'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS',
+			'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
+			'RAN_BOOSTER_HIDE_GITHUB_UI',
+			'RAN_BOOSTER_ADVISORIES'
+		);
+
+		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
+		$this->seed( array( 'deployment_failure_emails' => $saved_value ) );
+		$before = $GLOBALS['ran_booster_general_preference_raw'];
+		self::assertSame( self::expected_field( $expected_value, 'code', true, $expected_error ), $this->store->projection()['deployment_failure_emails'] );
+		self::assertSame( $expected_value, $this->store->deployment_failure_emails() );
+		self::assertSame( $expected_value, $this->store->deployment_failure_emails( true ) );
+		self::assertSame( 'invalid', $this->save_preferences( array( 'deployment_failure_emails' => $submitted_value ), scope: 'deployment_failure_emails' ) );
+		self::assertSame( $before, $GLOBALS['ran_booster_general_preference_raw'] );
+		self::assertSame( $saved_value, $this->stored_document()['deployment_failure_emails'] );
+		$this->reset_case();
+
+		if ( $check_malformed_option ) {
+			// Verify malformed option reporting while RAN_BOOSTER_HIDE_GITHUB_UI is still undefined.
+			$GLOBALS['ran_booster_general_preference_raw'] = 'not-an-array';
+			$snapshot                                      = $this->store->view_snapshot();
+			self::assertTrue( $snapshot['malformed'] );
+			self::assertSame( 'invalid_saved', $snapshot['fields']['hide_github']['error'] );
+			self::assertFalse( $snapshot['fields']['branch_sources']['locked'] );
+			self::assertSame( self::expected_field( $expected_value, 'code', true, $expected_error ), $snapshot['fields']['deployment_failure_emails'] );
+			$this->reset_case();
+		}
+
+		if ( false === $constant_value ) {
+			define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );
+			$GLOBALS['ran_booster_test_environment_type'] = 'development';
+			$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
+			$this->seed(
+				array(
+					'branch_sources'         => true,
+					'branch_sources_address' => 'old.example.com',
+				)
+			);
+			$saved = $GLOBALS['ran_booster_general_preference_raw'];
+			self::assertSame( self::expected_field( true, 'default', true ), $this->store->projection()['branch_sources'], 'A development site wins over the saved value and over a false constant, as PackageSourceGate does.' );
+			self::assertSame( 'invalid', $this->save_preferences( array( 'branch_sources' => '0' ), scope: 'branch_sources' ) );
+			self::assertSame( $saved, $GLOBALS['ran_booster_general_preference_raw'], 'A posted save leaves the stored value untouched.' );
+			$GLOBALS['ran_booster_test_environment_type'] = 'production';
+			self::assertSame( array( false, 'code' ), array( $this->store->projection()['branch_sources']['value'], $this->store->projection()['branch_sources']['source'] ), 'The constant applies once it is no longer a development site.' );
+			$this->reset_case();
+
+			define( 'RAN_BOOSTER_HIDE_GITHUB_UI', false );
+			$this->seed( array( 'hide_github' => true ) );
+			self::assertSame( 'saved', $this->save_preferences( $this->submission( array( 'history_rows' => '300' ), array( 'hide_github' ) ) ) );
+			self::assertTrue( $this->stored_document()['hide_github'] );
+			$GLOBALS['ran_booster_general_preference_cache'] = array();
+			self::assertTrue( $this->store->clear_confirmed_github_hide_request() );
+			self::assertFalse( $this->stored_document()['hide_github'] );
+			self::assertSame( array(), $GLOBALS['ran_booster_general_preference_cache'], 'The outer management transaction owns cache invalidation after COMMIT.' );
+		} elseif ( true === $constant_value ) {
+			define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
+			$GLOBALS['ran_booster_test_home_url'] = 'https://example.com';
+			$this->seed( array( 'branch_sources' => false ) );
+			self::assertSame( self::expected_field( true, 'code', true ), $this->store->projection()['branch_sources'] );
+			self::assertSame( 'invalid', $this->save_preferences( array( 'branch_sources' => '0' ), scope: 'branch_sources' ) );
+			$this->reset_case();
+
+			$this->assert_github_hide_constant_projection( true, false, true, null );
+
+			// Invalid security-advisories constant fails closed where every other constant in this process is true.
+			define( 'RAN_BOOSTER_ADVISORIES', 'off' );
+			self::assertFalse( $this->store->security_advisories( true ) );
+			self::assertSame( self::expected_field( false, 'code', true, 'invalid_code' ), $this->store->view_snapshot()['fields']['security_advisories'] );
+		} elseif ( 'yes' === $constant_value ) {
+			define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'yes' );
+			$projection = $this->store->projection();
+			self::assertSame( array( false, 'invalid_code' ), array( $projection['branch_sources']['value'], $projection['branch_sources']['error'] ) );
+			$this->reset_case();
+
+			$this->assert_github_hide_constant_projection( 'yes', true, false, 'invalid_code' );
+		} elseif ( null === $constant_value ) {
+			$this->assert_github_hide_constant_projection( null, true, false, 'invalid_code' );
+		}
+	}
+
+	private function assert_projection_fallbacks_malformed_documents_and_fresh_reads(): void {
+		// Saved GitHub hide fallback applies without a code override and rejects malformed saved values.
 		$this->seed(
 			array(
 				'hide_github'  => false,
@@ -50,64 +290,80 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				'unknown'      => 'retained',
 			)
 		);
-		$projection = ( new GeneralPreferenceStore() )->projection();
-
+		$projection = $this->store->projection();
 		self::assertSame( 'saved', $projection['hide_github']['source'] );
 		self::assertFalse( $projection['hide_github']['value'] );
 		self::assertSame( 2000, $projection['history_rows']['value'] );
 		self::assertSame( 'invalid_saved', $projection['history_rows']['error'] );
-	}
+		$this->reset_case();
 
-	public function test_old_archive_preference_is_inert_after_the_beta_rename(): void {
+		// Old archive preference key is inert after the beta rename.
 		$this->seed( array( 'max_archive_bytes' => 1048576 ) );
-		$projection = ( new GeneralPreferenceStore() )->projection();
-
+		$projection = $this->store->projection();
 		self::assertSame( 52428800, $projection['max_download_bytes']['value'] );
 		self::assertSame( 'default', $projection['max_download_bytes']['source'] );
 		self::assertSame( 52428800, PackageArtifactLimit::resolve() );
-	}
+		$this->reset_case();
 
-	public function test_malformed_option_document_is_visible_and_cannot_be_saved(): void {
+		// Malformed option document is visible and cannot be saved.
 		$GLOBALS['ran_booster_general_preference_raw'] = 'not-an-option-document';
-		$store = new GeneralPreferenceStore();
+		self::assertTrue( $this->store->snapshot()['malformed'] );
+		self::assertSame( 'invalid_saved', $this->store->projection()['hide_github']['error'] );
+		self::assertSame( 'failed', $this->save_preferences( array() ) );
+		$this->reset_case();
 
-		self::assertTrue( $store->snapshot()['malformed'] );
-		self::assertSame( 'invalid_saved', $store->projection()['hide_github']['error'] );
-		self::assertSame( 'failed', $this->save_preferences( $store, array() ) );
-	}
-
-	public function test_view_snapshot_never_pairs_fields_with_a_token_from_a_later_read(): void {
+		// View snapshot never pairs fields with a token from a later read.
 		$this->seed( array( 'history_rows' => 300 ) );
 		$GLOBALS['ran_booster_general_preference_cached_option'] = array( 'history_rows' => 400 );
-
-		$view = ( new GeneralPreferenceStore() )->view_snapshot();
-
-		self::assertSame( 1, $GLOBALS['wpdb']->fresh_reads );
+		$view = $this->store->view_snapshot();
+		self::assertSame( 1, $this->database->fresh_reads );
 		self::assertSame( 300, $view['fields']['history_rows']['value'] );
 		self::assertSame( hash( 'sha256', \RAN\Settings\maybe_serialize( array( 'history_rows' => 300 ) ) ), $view['token'] );
-	}
+		$this->reset_case();
 
-	public function test_self_update_policy_refreshes_preferences_only_for_explicit_admission(): void {
+		// Self-update policy refreshes preferences only for explicit admission.
 		$this->seed( array( 'self_update_discovery' => true ) );
 		$first = CoreSelfUpdatePolicy::detect( '/missing/ran-booster.php', '1.2.3' );
 		self::assertSame( 'auto', $first->diagnostics()['requested_mode'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_general_preference_cache'], 'Ordinary bootstrap policy reads preserve the option cache.' );
-		self::assertSame( 0, $GLOBALS['wpdb']->fresh_reads, 'Ordinary bootstrap policy reads preserve the cached option path.' );
+		self::assertSame( 0, $this->database->fresh_reads, 'Ordinary bootstrap policy reads preserve the cached option path.' );
 
 		$this->seed( array( 'self_update_discovery' => false ) );
-		self::assertTrue( ( new GeneralPreferenceStore() )->projection()['self_update_discovery']['value'] );
+		self::assertTrue( $this->store->projection()['self_update_discovery']['value'] );
 
 		$second = CoreSelfUpdatePolicy::detect( '/missing/ran-booster.php', '1.2.3', true );
 		self::assertSame( 'disabled', $second->diagnostics()['requested_mode'] );
-		self::assertSame( 1, $GLOBALS['wpdb']->fresh_reads, 'Explicit admission reads the persisted option directly.' );
+		self::assertSame( 1, $this->database->fresh_reads, 'Explicit admission reads the persisted option directly.' );
 		self::assertSame( array(), $GLOBALS['ran_booster_general_preference_cache'], 'Fresh admission does not evict alloptions.' );
+		$this->reset_case();
+
+		// Actual policy consumers read valid saved fallbacks.
+		$this->seed(
+			array(
+				'history_rows'          => 300,
+				'history_days'          => 7,
+				'max_download_bytes'    => 1048576,
+				'self_update_discovery' => false,
+			)
+		);
+		self::assertSame(
+			array(
+				'valid'        => true,
+				'maximum_rows' => 300,
+				'maximum_days' => 7,
+				'source'       => 'configured',
+			),
+			ActivityStore::retention_policy()
+		);
+		self::assertSame( 1048576, PackageArtifactLimit::resolve() );
+		self::assertSame( 'disabled', CoreSelfUpdatePolicy::detect( '/missing/ran-booster.php', '1.2.3' )->diagnostics()['requested_mode'] );
+		$this->reset_case();
 	}
 
-	public function test_save_uses_the_posted_snapshot_preserves_unknown_values_and_rejects_stale_hide(): void {
+	private function assert_save_validation_mib_rounding_and_eligibility_contracts(): void {
+		// Save uses the posted snapshot, preserves unknown values, and rejects stale/invalid submissions.
 		$this->seed( array( 'unknown' => 'retained' ) );
-		$store  = new GeneralPreferenceStore();
 		$result = $this->save_preferences(
-			$store,
 			array(
 				'history_days'          => '7',
 				'hide_github'           => '1',
@@ -116,7 +372,6 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				'self_update_discovery' => '0',
 			)
 		);
-
 		self::assertSame( 'saved', $result );
 		self::assertSame(
 			array(
@@ -130,27 +385,24 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			),
 			$this->stored_document()
 		);
-		self::assertSame( 'stale', $this->save_preferences( $store, array(), 'not-the-token' ) );
-		self::assertSame( 'invalid', $this->save_preferences( $store, array( 'hide_github' => '1.0' ) ) );
-	}
+		self::assertSame( 'stale', $this->save_preferences( array(), 'not-the-token' ) );
+		self::assertSame( 'invalid', $this->save_preferences( array( 'hide_github' => '1.0' ) ) );
+		$this->reset_case();
 
-	public function test_confirmed_management_clears_true_but_never_seeds_an_absent_value(): void {
-		$store = new GeneralPreferenceStore();
-		self::assertTrue( $store->clear_confirmed_github_hide_request() );
+		// Confirmed management clears true but never seeds an absent value.
+		self::assertTrue( $this->store->clear_confirmed_github_hide_request() );
 		self::assertNull( $GLOBALS['ran_booster_general_preference_raw'] );
-
 		$this->seed(
 			array(
 				'hide_github'  => true,
 				'history_rows' => 300,
 			)
 		);
-		self::assertTrue( $store->clear_confirmed_github_hide_request() );
+		self::assertTrue( $this->store->clear_confirmed_github_hide_request() );
 		self::assertFalse( $this->stored_document()['hide_github'] );
-	}
+		$this->reset_case();
 
-	public function test_parser_rejects_unknown_arrays_exponents_overflow_and_out_of_range_values(): void {
-		$store    = new GeneralPreferenceStore();
+		// Parser rejects unknown keys, arrays, exponents, overflow, and out-of-range values while accepting bounds.
 		$editable = array_keys( $this->submission() );
 		foreach (
 			array(
@@ -162,9 +414,8 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				array( 'max_download_bytes' => '536870912' ),
 			) as $change
 		) {
-			self::assertNull( $store->parse_submission( $this->submission( $change ), $editable ) );
+			self::assertNull( $this->store->parse_submission( $this->submission( $change ), $editable ) );
 		}
-
 		$boundary = $this->submission(
 			array(
 				'history_rows'       => '200',
@@ -180,15 +431,13 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				'history_days'          => 365,
 				'max_download_bytes'    => 536870911,
 			),
-			$store->parse_submission( $boundary, $editable )
+			$this->store->parse_submission( $boundary, $editable )
 		);
-	}
+		$this->reset_case();
 
-	public function test_archive_mib_submission_rounds_new_values_and_preserves_existing_exact_bytes(): void {
-		$store    = new GeneralPreferenceStore();
+		// MiB submission rounds new values, preserves exact existing bytes, and rejects invalid MiB inputs.
 		$editable = array_keys( $this->submission() );
 		$values   = $this->submission( array(), array( 'max_download_bytes' ) );
-
 		foreach (
 			array(
 				array( '50.5', 52953088, '' ),
@@ -197,137 +446,49 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			) as [$mib, $expected_bytes, $message]
 		) {
 			$values['max_download_mib'] = $mib;
-			$parsed                     = $store->parse_submission( $values, $editable );
+			$parsed                     = $this->store->parse_submission( $values, $editable );
 			self::assertIsArray( $parsed );
 			self::assertSame( $expected_bytes, $parsed['max_download_bytes'], $message );
 		}
-
 		$this->seed( array( 'max_download_bytes' => 52428801 ) );
-		self::assertSame( 'saved', $this->save_preferences( $store, $values ) );
+		self::assertSame( 'saved', $this->save_preferences( $values ) );
 		self::assertSame( 52428801, $this->stored_document()['max_download_bytes'] );
-
 		foreach ( array( '0', '-1', '512', '5e1', '999999999999999999999999' ) as $mib ) {
 			$values['max_download_mib'] = $mib;
-			self::assertNull( $store->parse_submission( $values, $editable ), $mib );
+			self::assertNull( $this->store->parse_submission( $values, $editable ), $mib );
 		}
-	}
+		$this->reset_case();
 
-	public function test_unchanged_and_failed_writes_are_reported_honestly(): void {
-		$store = new GeneralPreferenceStore();
-		self::assertSame( 'saved', $this->save_preferences( $store, $this->submission() ) );
-		$GLOBALS['wpdb']->fail_writes = true;
-		self::assertSame( 'failed', $this->save_preferences( $store, $this->submission( array( 'history_rows' => '300' ) ) ) );
-	}
+		// Unchanged and failed writes are reported honestly.
+		self::assertSame( 'saved', $this->save_preferences( $this->submission() ) );
+		$this->database->fail_writes = true;
+		self::assertSame( 'failed', $this->save_preferences( $this->submission( array( 'history_rows' => '300' ) ) ) );
+		$this->reset_case();
 
-	public function test_ineligible_save_preserves_dormant_hide_and_rejects_a_stale_hide_field(): void {
+		// Ineligible save preserves dormant hide and rejects a stale hide field.
 		$this->seed( array( 'hide_github' => true ) );
-		$store        = new GeneralPreferenceStore();
 		$without_hide = $this->submission( array( 'history_rows' => '300' ), array( 'hide_github' ) );
-
-		self::assertSame( 'saved', $this->save_preferences( $store, $without_hide, hide_eligible: false ) );
+		self::assertSame( 'saved', $this->save_preferences( $without_hide, hide_eligible: false ) );
 		self::assertTrue( $this->stored_document()['hide_github'] );
-		self::assertSame( 'stale', $this->save_preferences( $store, $this->submission(), hide_eligible: false ) );
+		self::assertSame( 'stale', $this->save_preferences( $this->submission(), hide_eligible: false ) );
+		$this->reset_case();
 	}
 
-	/** @return array<string,array{mixed,bool,bool,?string}> */
-	public static function github_hide_override_cases(): array {
-		return array(
-			'true constant locks code value'      => array( true, false, true, null ),
-			'null constant is locked and invalid' => array( null, true, false, 'invalid_code' ),
-			'non-boolean constant is invalid'     => array( 'yes', true, false, 'invalid_code' ),
-		);
-	}
-
-	#[DataProvider( 'github_hide_override_cases' )]
-	public function test_github_hide_constant_override_locks_and_validates( mixed $constant_value, bool $saved_value, bool $expected_value, ?string $expected_error ): void {
-		define( 'RAN_BOOSTER_HIDE_GITHUB_UI', $constant_value );
-		$this->seed( array( 'hide_github' => $saved_value ) );
-
-		self::assertSame(
-			self::expected_field( $expected_value, 'code', true, $expected_error ),
-			( new GeneralPreferenceStore() )->projection()['hide_github']
-		);
-	}
-
-	public function test_false_github_hide_override_preserves_the_dormant_saved_value_on_save(): void {
-		define( 'RAN_BOOSTER_HIDE_GITHUB_UI', false );
-		$this->seed( array( 'hide_github' => true ) );
-		$store = new GeneralPreferenceStore();
-
-		self::assertSame( 'saved', $this->save_preferences( $store, $this->submission( array( 'history_rows' => '300' ), array( 'hide_github' ) ) ) );
-		self::assertTrue( $this->stored_document()['hide_github'] );
-		$GLOBALS['ran_booster_general_preference_cache'] = array();
-		self::assertTrue( $store->clear_confirmed_github_hide_request() );
-		self::assertFalse( $this->stored_document()['hide_github'] );
-		self::assertSame( array(), $GLOBALS['ran_booster_general_preference_cache'], 'The outer management transaction owns cache invalidation after COMMIT.' );
-	}
-
-	public function test_code_locks_preserve_dormant_saved_values_and_invalid_code_is_visible(): void {
-		define( 'RAN_BOOSTER_SELF_UPDATE_MODE', 'disabled' );
-		define( 'RAN_BOOSTER_HISTORY_ROWS', null );
-		define( 'RAN_BOOSTER_HISTORY_DAYS', 1 );
-		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', false );
-		$this->seed(
-			array(
-				'self_update_discovery' => true,
-				'history_rows'          => 300,
-				'history_days'          => 7,
-				'max_download_bytes'    => 1048576,
-			)
-		);
-		$store      = new GeneralPreferenceStore();
-		$projection = $store->projection();
-
-		self::assertTrue( $projection['self_update_discovery']['locked'] );
-		self::assertFalse( $projection['self_update_discovery']['value'] );
-		self::assertSame( 'invalid_code', $projection['history_rows']['error'] );
-		self::assertSame( 'invalid_code', $projection['max_download_bytes']['error'] );
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'hide_github' => '1' ) ) );
-		$stored = $this->stored_document();
-		self::assertTrue( $stored['self_update_discovery'] );
-		self::assertSame( 300, $stored['history_rows'] );
-	}
-
-	public function test_actual_policy_consumers_use_valid_saved_fallbacks(): void {
-		$this->seed(
-			array(
-				'history_rows'          => 300,
-				'history_days'          => 7,
-				'max_download_bytes'    => 1048576,
-				'self_update_discovery' => false,
-			)
-		);
-
-		self::assertSame(
-			array(
-				'valid'        => true,
-				'maximum_rows' => 300,
-				'maximum_days' => 7,
-				'source'       => 'configured',
-			),
-			ActivityStore::retention_policy()
-		);
-		self::assertSame( 1048576, PackageArtifactLimit::resolve() );
-		self::assertSame( 'disabled', CoreSelfUpdatePolicy::detect( '/missing/ran-booster.php', '1.2.3' )->diagnostics()['requested_mode'] );
-	}
-
-	public function test_scoped_tokens_isolate_changes_and_reject_unchanged_retries_and_aba(): void {
-		$store   = new GeneralPreferenceStore();
-		$initial = $store->view_snapshot()['tokens'];
-
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'hide_github' => '1' ), $initial['hide_github'], 'hide_github' ) );
-		$after = $store->view_snapshot()['tokens'];
+	private function assert_scoped_tokens_revisions_and_rollback_contracts(): void {
+		// Scoped tokens isolate changes and reject unchanged retries and ABA replays.
+		$initial = $this->tokens();
+		self::assertSame( 'saved', $this->save_preferences( array( 'hide_github' => '1' ), $initial['hide_github'], 'hide_github' ) );
+		$after = $this->tokens();
 		self::assertSame( $initial['numeric'], $after['numeric'] );
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'hide_github' => '0' ), $after['hide_github'], 'hide_github' ) );
-		self::assertSame( 'stale', $this->save_preferences( $store, array( 'hide_github' => '1' ), $initial['hide_github'], 'hide_github' ) );
+		self::assertSame( 'saved', $this->save_preferences( array( 'hide_github' => '0' ), $after['hide_github'], 'hide_github' ) );
+		self::assertSame( 'stale', $this->save_preferences( array( 'hide_github' => '1' ), $initial['hide_github'], 'hide_github' ) );
 
-		$token = $store->view_snapshot()['tokens']['hide_github'];
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'hide_github' => '0' ), $token, 'hide_github' ) );
-		self::assertSame( 'stale', $this->save_preferences( $store, array( 'hide_github' => '0' ), $token, 'hide_github' ) );
+		$token = $this->tokens()['hide_github'];
+		self::assertSame( 'saved', $this->save_preferences( array( 'hide_github' => '0' ), $token, 'hide_github' ) );
+		self::assertSame( 'stale', $this->save_preferences( array( 'hide_github' => '0' ), $token, 'hide_github' ) );
 		self::assertSame(
 			'invalid',
 			$this->save_preferences(
-				$store,
 				array(
 					'hide_github'  => '1',
 					'history_rows' => '300',
@@ -335,35 +496,24 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				scope: 'hide_github'
 			)
 		);
-		self::assertSame( 'stale', $this->save_preferences( $store, array( 'hide_github' => '1' ), scope: 'hide_github', hide_eligible: false ) );
-	}
+		self::assertSame( 'stale', $this->save_preferences( array( 'hide_github' => '1' ), scope: 'hide_github', hide_eligible: false ) );
+		$this->reset_case();
 
-	public function test_numeric_scope_saves_only_numeric_values_and_keeps_toggle_token(): void {
-		$store  = new GeneralPreferenceStore();
-		$before = $store->view_snapshot()['tokens'];
+		// Numeric scope saves only numeric values and keeps toggle tokens intact.
+		$before = $this->tokens();
 		$values = array(
 			'history_rows'     => '300',
 			'history_days'     => '7',
 			'max_download_mib' => '50',
 		);
-
-		self::assertSame( 'saved', $this->save_preferences( $store, $values, $before['numeric'], 'numeric' ) );
-		$after = $store->view_snapshot()['tokens'];
+		self::assertSame( 'saved', $this->save_preferences( $values, $before['numeric'], 'numeric' ) );
+		$after = $this->tokens();
 		self::assertSame( $before['hide_github'], $after['hide_github'] );
 		self::assertSame( $before['self_update_discovery'], $after['self_update_discovery'] );
-		self::assertSame( 300, $store->projection()['history_rows']['value'] );
-	}
+		self::assertSame( 300, $this->store->projection()['history_rows']['value'] );
+		$this->reset_case();
 
-	public function test_locked_toggle_scope_is_rejected(): void {
-		define( 'RAN_BOOSTER_SELF_UPDATE_MODE', 'disabled' );
-		self::assertSame(
-			'invalid',
-			$this->save_preferences( new GeneralPreferenceStore(), array( 'self_update_discovery' => '1' ), scope: 'self_update_discovery' )
-		);
-	}
-
-	public function test_corrupt_revisions_fail_closed_and_management_clear_advances_hide(): void {
-		$store = new GeneralPreferenceStore();
+		// Corrupt revisions fail closed and management clear advances only hide_github.
 		foreach (
 			array(
 				null,
@@ -377,228 +527,163 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				self::revisions_map( 0, 0, '0' ),
 			) as $bad
 		) {
-			$this->seed(
-				array(
-					'hide_github' => true,
-					'_revisions'  => $bad,
-				)
-			);
-			self::assertSame( 'failed', $this->save_preferences( $store, $this->submission() ) );
-			self::assertFalse( $store->clear_confirmed_github_hide_request() );
+			$this->seed_hide_with_revisions( $bad );
+			self::assertSame( 'failed', $this->save_preferences( $this->submission() ) );
+			self::assertFalse( $this->store->clear_confirmed_github_hide_request() );
 		}
-
 		$this->seed( array( '_revisions' => self::revisions_map( 0, 0, PHP_INT_MAX ) ) );
-		self::assertSame(
-			'failed',
-			$this->save_preferences( $store, $this->submission( array(), array( 'hide_github', 'self_update_discovery' ) ), scope: 'numeric' )
-		);
-
+		self::assertSame( 'failed', $this->save_preferences( $this->submission( array(), array( 'hide_github', 'self_update_discovery' ) ), scope: 'numeric' ) );
 		$this->seed( array( 'hide_github' => true ) );
-		$before = $store->view_snapshot()['tokens'];
-		self::assertTrue( $store->clear_confirmed_github_hide_request() );
-		$after = $store->view_snapshot()['tokens'];
+		$before = $this->tokens();
+		self::assertTrue( $this->store->clear_confirmed_github_hide_request() );
+		$after = $this->tokens();
 		self::assertNotSame( $before['hide_github'], $after['hide_github'] );
 		self::assertSame( $before['numeric'], $after['numeric'] );
 		self::assertSame( self::revisions_map( 1 ), $this->stored_document()['_revisions'] );
-	}
+		$this->reset_case();
 
-	public function test_unknown_revision_scopes_pass_through_and_round_trip_opaquely(): void {
-		$store   = new GeneralPreferenceStore();
+		// Unknown revision scopes pass through and round-trip opaquely.
 		$unknown = array( 'notify_releases' => 7 ) + self::revisions_map( 3, 1, 2, array( 'zz_future' => PHP_INT_MAX ) );
+		$this->seed_hide_with_revisions( $unknown );
+		self::assertFalse( $this->store->snapshot()['malformed'] );
+		$tokens = $this->tokens();
 
-		$this->seed(
-			array(
-				'hide_github' => true,
-				'_revisions'  => $unknown,
-			)
-		);
-		self::assertFalse( $store->snapshot()['malformed'] );
-		$tokens = $store->view_snapshot()['tokens'];
+		$this->seed_hide_with_revisions( self::revisions_map( 3, 1, 2 ) );
+		self::assertSame( $tokens, $this->tokens(), 'Known-scope tokens must not depend on unknown counters.' );
 
-		$this->seed(
-			array(
-				'hide_github' => true,
-				'_revisions'  => self::revisions_map( 3, 1, 2 ),
-			)
-		);
-		self::assertSame( $tokens, $store->view_snapshot()['tokens'], 'Known-scope tokens must not depend on unknown counters.' );
-
-		$this->seed(
-			array(
-				'hide_github' => true,
-				'_revisions'  => $unknown,
-			)
-		);
-		self::assertSame(
-			'saved',
-			$this->save_preferences( $store, $this->submission( array( 'history_rows' => '300' ), array( 'hide_github', 'self_update_discovery' ) ), scope: 'numeric' )
-		);
+		$this->seed_hide_with_revisions( $unknown );
+		self::assertSame( 'saved', $this->save_preferences( $this->submission( array( 'history_rows' => '300' ), array( 'hide_github', 'self_update_discovery' ) ), scope: 'numeric' ) );
 		self::assertSame( array_merge( $unknown, array( 'numeric' => 3 ) ), $this->stored_document()['_revisions'] );
-
-		self::assertSame( 'saved', $this->save_preferences( $store, $this->submission( array( 'history_rows' => '400' ) ) ) );
+		self::assertSame( 'saved', $this->save_preferences( $this->submission( array( 'history_rows' => '400' ) ) ) );
 		self::assertSame( array_merge( $unknown, self::revisions_map( 4, 2, 4 ) ), $this->stored_document()['_revisions'] );
 
-		$this->seed(
-			array(
-				'hide_github' => true,
-				'_revisions'  => self::revisions_map( extra: array( 'notify_releases' => 7 ) ),
-			)
-		);
-		self::assertTrue( $store->clear_confirmed_github_hide_request() );
+		$this->seed_hide_with_revisions( self::revisions_map( extra: array( 'notify_releases' => 7 ) ) );
+		self::assertTrue( $this->store->clear_confirmed_github_hide_request() );
 		$revisions = $this->stored_document()['_revisions'];
 		self::assertSame( 1, $revisions['hide_github'] );
 		self::assertSame( 7, $revisions['notify_releases'] );
-	}
+		$this->reset_case();
 
-	public function test_tokens_are_bound_to_the_fixed_scope_even_with_matching_absent_values(): void {
-		$tokens = ( new GeneralPreferenceStore() )->view_snapshot()['tokens'];
+		// Tokens are bound to the fixed scope even with matching absent values.
+		$tokens = $this->tokens();
 		self::assertNotSame( $tokens['hide_github'], $tokens['self_update_discovery'] );
-	}
+		$this->reset_case();
 
-	public function test_full_noop_initializes_and_advances_all_revisions(): void {
-		$store = new GeneralPreferenceStore();
+		// Full no-op initializes and advances all revisions without mutating on read.
 		self::assertNull( $GLOBALS['ran_booster_general_preference_raw'] );
-		$store->view_snapshot();
+		$this->store->view_snapshot();
 		self::assertNull( $GLOBALS['ran_booster_general_preference_raw'] );
 		foreach ( array( 1, 2 ) as $revision ) {
-			self::assertSame( 'saved', $this->save_preferences( $store, $this->submission() ) );
+			self::assertSame( 'saved', $this->save_preferences( $this->submission() ) );
 			self::assertSame( self::revisions_map( $revision, $revision, $revision ), $this->stored_document()['_revisions'] );
 		}
-	}
+		$this->reset_case();
 
-	public function test_scope_token_tracks_raw_presence_and_type_but_not_document_order(): void {
-		$store = new GeneralPreferenceStore();
+		// Scope tokens track raw presence and type but not document key order.
 		$this->seed(
 			array(
 				'history_rows' => 300,
 				'history_days' => 7,
 			)
 		);
-		$first = $store->view_snapshot()['tokens'];
+		$first = $this->tokens();
 		$this->seed(
 			array(
 				'history_days' => 7,
 				'history_rows' => 300,
 			)
 		);
-		self::assertSame( $first, $store->view_snapshot()['tokens'] );
-
+		self::assertSame( $first, $this->tokens() );
 		$this->seed( array() );
-		$absent = $store->view_snapshot()['tokens']['hide_github'];
+		$absent = $this->tokens()['hide_github'];
 		$this->seed( array( 'hide_github' => false ) );
-		$explicit = $store->view_snapshot()['tokens']['hide_github'];
+		$explicit = $this->tokens()['hide_github'];
 		self::assertNotSame( $absent, $explicit );
 		$this->seed( array( 'hide_github' => 0 ) );
-		self::assertNotSame( $explicit, $store->view_snapshot()['tokens']['hide_github'] );
-	}
+		self::assertNotSame( $explicit, $this->tokens()['hide_github'] );
+		$this->reset_case();
 
-	public function test_management_clear_fences_late_scoped_hide_and_old_writer_boundary(): void {
-		$store = new GeneralPreferenceStore();
+		// Management clear fences late scoped hide and documents the older-writer ABA boundary.
 		$this->seed( array( 'hide_github' => true ) );
-		$before = $store->view_snapshot()['tokens']['hide_github'];
-		self::assertTrue( $store->clear_confirmed_github_hide_request() );
-		self::assertSame( 'stale', $this->save_preferences( $store, array( 'hide_github' => '1' ), $before, 'hide_github' ) );
+		$before = $this->tokens()['hide_github'];
+		self::assertTrue( $this->store->clear_confirmed_github_hide_request() );
+		self::assertSame( 'stale', $this->save_preferences( array( 'hide_github' => '1' ), $before, 'hide_github' ) );
 
-		$after = $store->view_snapshot()['tokens']['hide_github'];
+		$after = $this->tokens()['hide_github'];
 		// An old writer can preserve the unknown revision map while changing and restoring the value.
 		$document                = $this->stored_document();
 		$document['hide_github'] = true;
 		$this->seed( $document );
 		$document['hide_github'] = false;
 		$this->seed( $document );
-		self::assertSame( $after, $store->view_snapshot()['tokens']['hide_github'], 'Older writers do not advance the counter; ABA protection does not extend across them.' );
-	}
+		self::assertSame( $after, $this->tokens()['hide_github'], 'Older writers do not advance the counter; ABA protection does not extend across them.' );
+		$this->reset_case();
 
-	public function test_a_throwing_save_logs_only_its_class_and_code(): void {
-		$store = new GeneralPreferenceStore();
-		$this->start_log_capture();
-		try {
-			$result = $store->save(
-				$store->snapshot()['token'],
-				$this->submission(),
-				static function (): never {
-					throw new \RuntimeException( 'marker-private-text', 7 );
-				},
-				static fn (): bool => true,
-				'numeric'
-			);
-			$lines  = $this->captured_log_lines();
-		} finally {
-			$this->stop_log_capture();
-		}
-		self::assertSame( 'failed', $result );
-		self::assertSame( array( '[ran-booster] General Settings could not be saved. {"operation":"save_numeric","step":"settings_save","exception_class":"RuntimeException","exception_code":"7"}' ), $lines );
-	}
-
-	public function test_failed_write_or_commit_does_not_advance_metadata_in_rollback_fixture(): void {
-		$store = new GeneralPreferenceStore();
+		// Failed write or commit does not advance metadata in rollback fixture.
 		$this->seed( array( 'history_rows' => 300 ) );
-		$original = $GLOBALS['ran_booster_general_preference_raw'];
-
-		$GLOBALS['wpdb']->fail_writes = true;
-		self::assertSame( 'failed', $this->save_preferences( $store, $this->submission() ) );
+		$original                    = $GLOBALS['ran_booster_general_preference_raw'];
+		$this->database->fail_writes = true;
+		self::assertSame( 'failed', $this->save_preferences( $this->submission() ) );
 		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
-
-		$GLOBALS['wpdb']->fail_writes = false;
-		$GLOBALS['wpdb']->fail_commit = true;
-		self::assertSame( 'failed', $this->save_preferences( $store, $this->submission() ) );
+		$this->database->fail_writes = false;
+		$this->database->fail_commit = true;
+		self::assertSame( 'failed', $this->save_preferences( $this->submission() ) );
 		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
-	}
+		$this->reset_case();
 
-	public function test_failed_commit_issues_rollback_and_allows_the_next_save_on_the_connection(): void {
-		$store = new GeneralPreferenceStore();
+		// Failed commit issues ROLLBACK and leaves the connection ready for the next save.
 		$this->seed( array( 'history_rows' => 300 ) );
-		$original = $GLOBALS['ran_booster_general_preference_raw'];
-
-		$GLOBALS['wpdb']->queries     = array();
-		$GLOBALS['wpdb']->fail_commit = true;
-		self::assertSame( 'failed', $this->save_preferences( $store, $this->submission() ) );
+		$original                    = $GLOBALS['ran_booster_general_preference_raw'];
+		$this->database->queries     = array();
+		$this->database->fail_commit = true;
+		self::assertSame( 'failed', $this->save_preferences( $this->submission() ) );
 		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
-		self::assertFalse( $GLOBALS['wpdb']->in_transaction );
+		self::assertFalse( $this->database->in_transaction );
 
-		$commit_index   = array_search( 'COMMIT', $GLOBALS['wpdb']->queries, true );
-		$rollback_index = array_search( 'ROLLBACK', $GLOBALS['wpdb']->queries, true );
+		$commit_index   = array_search( 'COMMIT', $this->database->queries, true );
+		$rollback_index = array_search( 'ROLLBACK', $this->database->queries, true );
 		self::assertIsInt( $commit_index );
 		self::assertIsInt( $rollback_index );
 		self::assertGreaterThan( $commit_index, $rollback_index );
 
-		$GLOBALS['wpdb']->fail_commit = false;
-		self::assertSame( 'saved', $this->save_preferences( $store, $this->submission( array( 'history_days' => '14' ) ) ) );
-		self::assertFalse( $GLOBALS['wpdb']->in_transaction );
-		self::assertSame( 14, $store->history_days() );
+		$this->database->fail_commit = false;
+		self::assertSame( 'saved', $this->save_preferences( $this->submission( array( 'history_days' => '14' ) ) ) );
+		self::assertFalse( $this->database->in_transaction );
+		self::assertSame( 14, $this->store->history_days() );
+		$this->reset_case();
 	}
 
-	public function test_branch_source_override_saves_alone_binds_its_address_normalizes_www_and_lapses_when_changed(): void {
-		$store                                = new GeneralPreferenceStore();
+	private function assert_later_scopes_address_binding_and_serialized_object_safety(): void {
+		// Branch source override saves alone, binds its address, normalizes www., and lapses when changed.
 		$GLOBALS['ran_booster_test_home_url'] = 'http://WWW.Example.com/site/';
-		self::assertFalse( $store->projection()['branch_sources']['value'], 'Off by default.' );
+		self::assertFalse( $this->store->projection()['branch_sources']['value'], 'Off by default.' );
 		self::assertSame( 'example.com/site', GeneralPreferenceStore::site_address() );
-		self::assertSame( 'invalid', $this->save_preferences( $store, $this->submission( array( 'branch_sources' => '1' ) ) ), 'An all-fields save never carries it.' );
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'branch_sources' => '1' ), scope: 'branch_sources' ) );
+		self::assertSame( 'invalid', $this->save_preferences( $this->submission( array( 'branch_sources' => '1' ) ) ), 'An all-fields save never carries it.' );
+		self::assertSame( 'saved', $this->save_preferences( array( 'branch_sources' => '1' ), scope: 'branch_sources' ) );
 		$stored = $this->stored_document();
 		self::assertSame( array( true, 'example.com/site' ), array( $stored['branch_sources'], $stored['branch_sources_address'] ) );
 		self::assertSame( self::revisions_map( extra: array( 'branch_sources' => 1 ) ), $stored['_revisions'] );
 
 		$GLOBALS['ran_booster_test_home_url'] = 'https://example.com/site';
-		self::assertTrue( $store->projection()['branch_sources']['value'], 'A move to HTTPS without www. keeps it.' );
+		self::assertTrue( $this->store->projection()['branch_sources']['value'], 'A move to HTTPS without www. keeps it.' );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://www.example.com/site/';
-		self::assertTrue( $store->projection()['branch_sources']['value'], 'A move back to www. keeps it.' );
+		self::assertTrue( $this->store->projection()['branch_sources']['value'], 'A move back to www. keeps it.' );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://www.com';
 		self::assertSame( 'www.com', GeneralPreferenceStore::site_address(), 'Two-label www.com must not be stripped to a bare TLD.' );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://www.localhost:8080/app';
 		self::assertSame( 'www.localhost:8080/app', GeneralPreferenceStore::site_address(), 'Two-label www.localhost must not be stripped.' );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://copy.example.com/site';
-		self::assertSame( self::expected_field( false, 'saved', false, 'address_changed' ), $store->projection()['branch_sources'] );
+		self::assertSame( self::expected_field( false, 'saved', false, 'address_changed' ), $this->store->projection()['branch_sources'] );
 
-		self::assertSame( 'saved', $this->save_preferences( $store, $this->submission() ) );
+		self::assertSame( 'saved', $this->save_preferences( $this->submission() ) );
 		self::assertSame( 1, $this->stored_document()['_revisions']['branch_sources'], 'An all-fields save leaves it alone.' );
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'branch_sources' => '0' ), scope: 'branch_sources' ) );
+		self::assertSame( 'saved', $this->save_preferences( array( 'branch_sources' => '0' ), scope: 'branch_sources' ) );
 		$cleared = $this->stored_document();
 		self::assertArrayNotHasKey( 'branch_sources', $cleared );
 		self::assertArrayNotHasKey( 'branch_sources_address', $cleared );
-	}
+		$this->reset_case();
 
-	public function test_saved_branch_address_with_leading_www_still_matches_normalized_site_address(): void {
+		// Saved branch address with leading www. matches the normalized site address.
 		$this->seed(
 			array(
 				'branch_sources'         => true,
@@ -607,11 +692,10 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			)
 		);
 		$GLOBALS['ran_booster_test_home_url'] = 'https://example.com/site/';
-		self::assertSame( self::expected_field( true, 'saved', false ), ( new GeneralPreferenceStore() )->projection()['branch_sources'] );
-	}
+		self::assertSame( self::expected_field( true, 'saved', false ), $this->store->projection()['branch_sources'] );
+		$this->reset_case();
 
-	public function test_retired_source_override_keys_in_saved_option_remain_inert_and_valid(): void {
-		$store             = new GeneralPreferenceStore();
+		// Retired source-override keys in a saved option remain inert and valid.
 		$retired_revisions = array(
 			'package_sources'    => 3,
 			'prerelease_sources' => 2,
@@ -629,8 +713,8 @@ final class GeneralPreferenceStoreTest extends TestCase {
 				'_revisions'                 => self::revisions_map( 2, 1, 4, $retired_revisions ),
 			)
 		);
-		self::assertFalse( $store->snapshot()['malformed'] );
-		$projection = $store->projection();
+		self::assertFalse( $this->store->snapshot()['malformed'] );
+		$projection = $this->store->projection();
 		foreach ( array_keys( $retired_revisions ) as $retired_key ) {
 			self::assertArrayNotHasKey( $retired_key, $projection );
 		}
@@ -639,265 +723,135 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		}
 		self::assertFalse( $projection['branch_sources']['value'] );
 
-		$token = $store->snapshot()['token'];
-		self::assertSame( 'invalid', $this->save_preferences( $store, array( 'prerelease_sources' => '1' ), $token, 'prerelease_sources' ) );
-		self::assertSame( 'invalid', $this->save_preferences( $store, array( 'downgrades' => '1' ), $token, 'downgrades' ) );
-		self::assertSame( 'saved', $this->save_preferences( $store, $this->submission( array(), array( 'hide_github', 'self_update_discovery' ) ), scope: 'numeric' ) );
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'branch_sources' => '1' ), scope: 'branch_sources' ) );
-		self::assertSame(
-			self::revisions_map( 2, 1, 5, $retired_revisions + array( 'branch_sources' => 1 ) ),
-			$this->stored_document()['_revisions']
-		);
-	}
+		$token = $this->store->snapshot()['token'];
+		self::assertSame( 'invalid', $this->save_preferences( array( 'prerelease_sources' => '1' ), $token, 'prerelease_sources' ) );
+		self::assertSame( 'invalid', $this->save_preferences( array( 'downgrades' => '1' ), $token, 'downgrades' ) );
+		self::assertSame( 'saved', $this->save_preferences( $this->submission( array(), array( 'hide_github', 'self_update_discovery' ) ), scope: 'numeric' ) );
+		self::assertSame( 'saved', $this->save_preferences( array( 'branch_sources' => '1' ), scope: 'branch_sources' ) );
+		self::assertSame( self::revisions_map( 2, 1, 5, $retired_revisions + array( 'branch_sources' => 1 ) ), $this->stored_document()['_revisions'] );
+		$this->reset_case();
 
-	public function test_a_development_site_forces_branch_sources_on_locked_and_keeps_the_saved_value_for_later(): void {
-		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', false );
-		$GLOBALS['ran_booster_test_environment_type'] = 'development';
-		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
-		$this->seed(
-			array(
-				'branch_sources'         => true,
-				'branch_sources_address' => 'old.example.com',
-			)
-		);
-		$saved = $GLOBALS['ran_booster_general_preference_raw'];
-		$store = new GeneralPreferenceStore();
-
-		self::assertSame( self::expected_field( true, 'default', true ), $store->projection()['branch_sources'], 'A development site wins over the saved value and over a false constant, as PackageSourceGate does.' );
-		self::assertSame( 'invalid', $this->save_preferences( $store, array( 'branch_sources' => '0' ), scope: 'branch_sources' ) );
-		self::assertSame( $saved, $GLOBALS['ran_booster_general_preference_raw'], 'A posted save leaves the stored value untouched.' );
-
-		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		self::assertSame( array( false, 'code' ), array( $store->projection()['branch_sources']['value'], $store->projection()['branch_sources']['source'] ), 'The constant applies once it is no longer a development site.' );
-	}
-
-	public function test_branch_source_constant_wins_and_locks_branch_sources(): void {
-		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
-		$GLOBALS['ran_booster_test_home_url'] = 'https://example.com';
-		$this->seed( array( 'branch_sources' => false ) );
-		$store = new GeneralPreferenceStore();
-
-		self::assertSame( self::expected_field( true, 'code', true ), $store->projection()['branch_sources'] );
-		self::assertSame( 'invalid', $this->save_preferences( $store, array( 'branch_sources' => '0' ), scope: 'branch_sources' ) );
-	}
-
-	public function test_an_invalid_branch_source_constant_counts_as_off(): void {
-		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'yes' );
-		$projection = ( new GeneralPreferenceStore() )->projection();
-		self::assertSame( array( false, 'invalid_code' ), array( $projection['branch_sources']['value'], $projection['branch_sources']['error'] ) );
-	}
-
-	public function test_serialized_php_objects_are_rejected_without_instantiation(): void {
+		// Serialized PHP objects are rejected without instantiation, and truncated payloads emit no warnings.
 		self::assertSame( 'plain', GeneralPreferenceStore::safe_unserialize( 'plain' ) );
 		self::assertNull( GeneralPreferenceStore::safe_unserialize( 'N;' ) );
 		self::assertSame( array( 'events' => array() ), GeneralPreferenceStore::safe_unserialize( 'a:1:{s:6:"events";a:0:{}}' ) );
 		self::assertSame( 42, GeneralPreferenceStore::safe_unserialize( 42 ) );
 
 		$GLOBALS['ran_booster_general_preference_gadget_woken'] = 0;
-		try {
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled security test payload proving allowed_classes=false prevents object wakeup.
-			$GLOBALS['ran_booster_general_preference_raw'] = serialize( new GeneralPreferenceObjectGadget() );
-			$store = new GeneralPreferenceStore();
+		$GLOBALS['ran_booster_general_preference_raw']          = \RAN\Settings\maybe_serialize( new GeneralPreferenceObjectGadget() );
+		self::assertTrue( $this->store->snapshot()['malformed'] );
+		self::assertSame( 0, self::gadget_wake_count() );
 
-			self::assertTrue( $store->snapshot()['malformed'] );
-			self::assertSame( 0, self::gadget_wake_count() );
+		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array( 'nested' => new GeneralPreferenceObjectGadget() ) );
+		$this->store->view_snapshot();
+		self::assertSame( 0, self::gadget_wake_count() );
 
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled security test payload proving nested objects in an array do not wake up.
-			$GLOBALS['ran_booster_general_preference_raw'] = serialize( array( 'nested' => new GeneralPreferenceObjectGadget() ) );
-			$store->view_snapshot();
-
-			self::assertSame( 0, self::gadget_wake_count() );
-
-			$warnings = array();
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert truncated serialized bytes fail closed without leaking E_NOTICE/E_WARNING.
-			set_error_handler(
-				static function ( int $severity, string $message ) use ( &$warnings ): bool {
-					$warnings[] = array( $severity, $message );
-					return true;
-				}
-			);
-			try {
-				$GLOBALS['ran_booster_general_preference_raw'] = 'a:2:{s:4:"hide";b:1;';
-				self::assertTrue( $store->snapshot()['malformed'] );
-			} finally {
-				restore_error_handler();
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert truncated serialized bytes fail closed without leaking E_NOTICE/E_WARNING.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = array( $severity, $message );
+				return true;
 			}
-			self::assertSame( array(), $warnings );
+		);
+		try {
+			$GLOBALS['ran_booster_general_preference_raw'] = 'a:2:{s:4:"hide";b:1;';
+			self::assertTrue( $this->store->snapshot()['malformed'] );
 		} finally {
-			unset( $GLOBALS['ran_booster_general_preference_gadget_woken'] );
+			restore_error_handler();
 		}
-	}
+		self::assertSame( array(), $warnings );
+		$this->reset_case();
 
-	public function test_deployment_failure_emails_defaults_on_and_saves_without_site_address_binding(): void {
-		$store = new GeneralPreferenceStore();
-
-		self::assertSame( self::expected_field( true, 'default', false ), $store->projection()['deployment_failure_emails'] );
+		// Deployment failure emails default On and save without site-address binding.
+		self::assertSame( self::expected_field( true, 'default', false ), $this->store->projection()['deployment_failure_emails'] );
 		unset( $GLOBALS['ran_booster_general_preference_cached_option'] );
-		self::assertTrue( $store->deployment_failure_emails() );
-
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'deployment_failure_emails' => '0' ), scope: 'deployment_failure_emails' ) );
+		self::assertTrue( $this->store->deployment_failure_emails() );
+		self::assertSame( 'saved', $this->save_preferences( array( 'deployment_failure_emails' => '0' ), scope: 'deployment_failure_emails' ) );
 		self::assertFalse( ( new GeneralPreferenceStore() )->deployment_failure_emails() );
 		self::assertFalse( ( new GeneralPreferenceStore() )->projection()['deployment_failure_emails']['value'] );
 		$stored = $this->stored_document();
 		self::assertFalse( $stored['deployment_failure_emails'] ?? null );
 		self::assertArrayNotHasKey( 'deployment_failure_emails_address', $stored );
-
-		// Turning it back On removes the non-default key cleanly.
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'deployment_failure_emails' => '1' ), scope: 'deployment_failure_emails' ) );
-		self::assertTrue( $store->deployment_failure_emails() );
+		self::assertSame( 'saved', $this->save_preferences( array( 'deployment_failure_emails' => '1' ), scope: 'deployment_failure_emails' ) );
+		self::assertTrue( $this->store->deployment_failure_emails() );
 		self::assertArrayNotHasKey( 'deployment_failure_emails', $this->stored_document() );
-	}
+		$this->reset_case();
 
-	/** @return array<string,array{mixed,bool,string,bool,?string}> */
-	public static function deployment_failure_emails_constant_cases(): array {
-		return array(
-			'false constant overrides saved true' => array( false, true, '1', false, null ),
-			'true constant overrides saved false' => array( true, false, '0', true, null ),
-			'string yes'                          => array( 'yes', false, '0', true, 'invalid_code' ),
-			'string false'                        => array( 'false', false, '0', true, 'invalid_code' ),
-			'empty string'                        => array( '', false, '0', true, 'invalid_code' ),
-			'integer zero'                        => array( 0, false, '0', true, 'invalid_code' ),
-			'integer one'                         => array( 1, false, '0', true, 'invalid_code' ),
-			'null'                                => array( null, false, '0', true, 'invalid_code' ),
-		);
-	}
-
-	#[DataProvider( 'deployment_failure_emails_constant_cases' )]
-	public function test_deployment_failure_emails_constant_overrides_and_locks_save(
-		mixed $constant_value,
-		bool $saved_value,
-		string $submitted_value,
-		bool $expected_value,
-		?string $expected_error
-	): void {
-		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
-		$this->seed( array( 'deployment_failure_emails' => $saved_value ) );
-		$before = $GLOBALS['ran_booster_general_preference_raw'];
-		$store  = new GeneralPreferenceStore();
-
-		self::assertSame(
-			self::expected_field( $expected_value, 'code', true, $expected_error ),
-			$store->projection()['deployment_failure_emails']
-		);
-		self::assertSame( $expected_value, $store->deployment_failure_emails() );
-		self::assertSame( $expected_value, $store->deployment_failure_emails( true ) );
-		self::assertSame(
-			'invalid',
-			$this->save_preferences( $store, array( 'deployment_failure_emails' => $submitted_value ), scope: 'deployment_failure_emails' )
-		);
-		self::assertSame( $before, $GLOBALS['ran_booster_general_preference_raw'] );
-		self::assertSame( $saved_value, $this->stored_document()['deployment_failure_emails'] );
-	}
-
-	/** @return array<string,array{mixed,bool,?string}> */
-	public static function malformed_option_code_constant_cases(): array {
-		return array(
-			'valid false constant'    => array( false, false, null ),
-			'invalid string constant' => array( 'yes', true, 'invalid_code' ),
-		);
-	}
-
-	#[DataProvider( 'malformed_option_code_constant_cases' )]
-	public function test_malformed_saved_option_preserves_code_constant_projection( mixed $constant_value, bool $expected_value, ?string $expected_error ): void {
-		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
-		$GLOBALS['ran_booster_general_preference_raw'] = 'not-an-array';
-		$snapshot                                      = ( new GeneralPreferenceStore() )->view_snapshot();
-
-		self::assertTrue( $snapshot['malformed'] );
-		self::assertSame( 'invalid_saved', $snapshot['fields']['hide_github']['error'] );
-		self::assertSame(
-			self::expected_field( $expected_value, 'code', true, $expected_error ),
-			$snapshot['fields']['deployment_failure_emails']
-		);
-	}
-
-	public function test_mutable_release_auto_updates_defaults_off_even_on_development_and_is_address_bound(): void {
+		// Mutable release auto-updates default Off even on development and are address-bound.
 		$GLOBALS['ran_booster_test_environment_type'] = 'development';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://dev.example.test';
-		$store                                        = new GeneralPreferenceStore();
-
-		self::assertSame( self::expected_field( false, 'default', false ), $store->projection()['mutable_release_auto_updates'] );
-		self::assertFalse( $store->allows_mutable_release_auto_updates() );
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'mutable_release_auto_updates' => '1' ), scope: 'mutable_release_auto_updates' ) );
-		self::assertTrue( $store->allows_mutable_release_auto_updates( true ) );
+		self::assertSame( self::expected_field( false, 'default', false ), $this->store->projection()['mutable_release_auto_updates'] );
+		self::assertFalse( $this->store->allows_mutable_release_auto_updates() );
+		self::assertSame( 'saved', $this->save_preferences( array( 'mutable_release_auto_updates' => '1' ), scope: 'mutable_release_auto_updates' ) );
+		self::assertTrue( $this->store->allows_mutable_release_auto_updates( true ) );
 
 		$GLOBALS['ran_booster_test_home_url'] = 'https://prod.example.test';
-		$moved                                = $store->projection( true )['mutable_release_auto_updates'];
+		$moved                                = $this->store->projection( true )['mutable_release_auto_updates'];
 		self::assertFalse( $moved['value'] );
 		self::assertSame( 'address_changed', $moved['error'] );
-		self::assertFalse( $store->allows_mutable_release_auto_updates( true ) );
+		self::assertFalse( $this->store->allows_mutable_release_auto_updates( true ) );
+		$this->reset_case();
+
+		// Security advisories default On and save in their own scope.
+		self::assertTrue( $this->store->security_advisories() );
+		self::assertSame( self::expected_field( true, 'default', false ), $this->store->view_snapshot()['fields']['security_advisories'] );
+		self::assertSame( 'saved', $this->save_preferences( array( 'security_advisories' => '0' ), scope: 'security_advisories' ) );
+		self::assertFalse( $this->store->security_advisories( true ) );
+		self::assertSame( self::expected_field( false, 'saved', false ), $this->store->view_snapshot()['fields']['security_advisories'] );
+		$this->reset_case();
+
+		// Run last because start_log_capture() loads WordPressTestStubs.php into this subprocess.
+		$this->start_log_capture();
+		try {
+			$result = $this->store->save(
+				$this->store->snapshot()['token'],
+				$this->submission(),
+				static function (): never {
+					throw new \RuntimeException( 'marker-private-text', 7 );
+				},
+				static fn (): bool => true,
+				'numeric'
+			);
+			$lines  = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+		self::assertSame( 'failed', $result );
+		self::assertSame( array( '[ran-booster] General Settings could not be saved. {"operation":"save_numeric","step":"settings_save","exception_class":"RuntimeException","exception_code":"7"}' ), $lines );
+		$this->reset_case();
 	}
 
-	public function test_mutable_release_auto_updates_constant_locks_preference(): void {
-		define( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES', true );
-		$store = new GeneralPreferenceStore();
-		self::assertSame( self::expected_field( true, 'code', true ), $store->projection()['mutable_release_auto_updates'] );
-		self::assertTrue( $store->allows_mutable_release_auto_updates() );
-		self::assertNull(
-			\RAN\Admin\PackageStatusProjection::release_not_immutable_warning(
-				\RAN\PackageSource::RELEASE_ASSET,
-				\RAN\Deployment\DeploymentPolicy::AUTOMATIC,
-				false,
-				false,
-				'1.2.3',
-				'bb'
-			)
-		);
+	private function assert_github_hide_constant_projection( mixed $constant_value, bool $saved_value, bool $expected_value, ?string $expected_error ): void {
+		define( 'RAN_BOOSTER_HIDE_GITHUB_UI', $constant_value );
+		$this->seed( array( 'hide_github' => $saved_value ) );
+		self::assertSame( self::expected_field( $expected_value, 'code', true, $expected_error ), $this->store->projection()['hide_github'] );
+		$this->reset_case();
 	}
 
-	public function test_general_settings_admin_service_clears_update_transients_when_mutable_release_auto_updates_changes(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		require_once dirname( __DIR__ ) . '/Uninstall/UninstallWordPressFunctions.php';
-		$GLOBALS['ran_booster_uninstall_deleted_transients'] = array();
-		$GLOBALS['ran_booster_uninstall_transients']         = array();
-		$GLOBALS['ran_booster_test_home_url']                = 'https://example.test';
-		$GLOBALS['ran_booster_test_capabilities']            = array(
-			'manage_options' => true,
-			'update_plugins' => true,
-			'update_themes'  => true,
-		);
-		$this->seed( array() );
-
-		$store   = new GeneralPreferenceStore();
-		$service = new \RAN\Admin\GeneralSettingsAdminService(
-			$this->createStub( \RAN\Storage\PluginRepository::class ),
-			$this->createStub( \RAN\Storage\ThemeRepository::class ),
-			$store,
-			new \RAN\Admin\GitHubVisibility( $store, null, $GLOBALS['wpdb'] )
-		);
-		$outcome = $service->save(
-			array(
-				'scope'       => 'mutable_release_auto_updates',
-				'token'       => $store->view_snapshot()['tokens']['mutable_release_auto_updates'],
-				'preferences' => array( 'mutable_release_auto_updates' => '1' ),
-			),
-			dirname( __DIR__, 2 ) . '/ran-booster.php',
-			'1.0.0'
-		);
-
-		self::assertTrue( $outcome['saved'], (string) ( $outcome['feedback'] ?? '' ) );
-		self::assertSame( array( 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+	private static function assert_constants_undefined( string ...$constants ): void {
+		foreach ( $constants as $constant ) {
+			self::assertFalse( defined( $constant ), $constant . ' must start undefined in its isolated subprocess.' );
+		}
 	}
 
-	public function test_security_advisories_defaults_on_saves_in_own_scope_and_invalid_constant_fails_closed(): void {
-		$store = new GeneralPreferenceStore();
-
-		self::assertTrue( $store->security_advisories() );
-		self::assertSame( self::expected_field( true, 'default', false ), $store->view_snapshot()['fields']['security_advisories'] );
-
-		self::assertSame( 'saved', $this->save_preferences( $store, array( 'security_advisories' => '0' ), scope: 'security_advisories' ) );
-		self::assertFalse( $store->security_advisories( true ) );
-		self::assertSame( self::expected_field( false, 'saved', false ), $store->view_snapshot()['fields']['security_advisories'] );
-
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise invalid constant fail-closed behavior.
-		define( 'RAN_BOOSTER_ADVISORIES', 'off' );
-		self::assertFalse( $store->security_advisories( true ) );
-		self::assertSame( self::expected_field( false, 'code', true, 'invalid_code' ), $store->view_snapshot()['fields']['security_advisories'] );
+	/** @return array<string,string> */
+	private function tokens(): array {
+		return $this->store->view_snapshot()['tokens'];
 	}
 
 	/** @param array<string,mixed> $value */
 	private function seed( array $value ): void {
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( $value );
+	}
+
+	private function seed_hide_with_revisions( mixed $revisions ): void {
+		$this->seed(
+			array(
+				'hide_github' => true,
+				'_revisions'  => $revisions,
+			)
+		);
 	}
 
 	/** @return array<string,mixed> */
@@ -911,15 +865,9 @@ final class GeneralPreferenceStoreTest extends TestCase {
 	 * @param array<string,mixed> $submitted
 	 * @return 'saved'|'unchanged'|'stale'|'invalid'|'failed'
 	 */
-	private function save_preferences(
-		GeneralPreferenceStore $store,
-		array $submitted,
-		?string $token = null,
-		string $scope = 'all',
-		bool $hide_eligible = true
-	): string {
-		$resolved_token = $token ?? ( 'all' === $scope ? $store->snapshot()['token'] : $store->view_snapshot()['tokens'][ $scope ] );
-		return $store->save(
+	private function save_preferences( array $submitted, ?string $token = null, string $scope = 'all', bool $hide_eligible = true ): string {
+		$resolved_token = $token ?? ( 'all' === $scope ? $this->store->snapshot()['token'] : $this->tokens()[ $scope ] );
+		return $this->store->save(
 			$resolved_token,
 			$submitted,
 			static fn ( callable $operation ): string => $operation(),
@@ -982,6 +930,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 	}
 }
 
+/** Narrow transactional database double modeling wp_options compare-and-set and rollback semantics. */
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Narrow database double kept with its sole consumer.
 final class GeneralPreferenceDatabase {
 	public string $options      = 'wp_options';
@@ -993,9 +942,13 @@ final class GeneralPreferenceDatabase {
 	public array $queries                 = array();
 	private ?string $transaction_original = null;
 	public int $fresh_reads               = 0;
+	/** @var array<string, list<mixed>> */
+	private array $prepared = array();
 
 	public function prepare( string $query, mixed ...$arguments ): string {
-		return $query . "\n" . serialize( $arguments ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled test transport.
+		$token                    = $query . "\n#" . count( $this->prepared );
+		$this->prepared[ $token ] = array_values( $arguments );
+		return $token;
 	}
 
 	public function get_var( string $query ): ?string {
@@ -1011,34 +964,28 @@ final class GeneralPreferenceDatabase {
 	}
 
 	public function query( string $query ): int|false {
-		[$sql, $arguments] = explode( "\n", $query, 2 ) + array( 1 => serialize( array() ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled test transport.
-		$arguments         = unserialize( $arguments ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Controlled test transport.
-		$this->queries[]   = $sql;
+		$sql             = explode( "\n", $query, 2 )[0];
+		$arguments       = $this->prepared[ $query ] ?? array();
+		$this->queries[] = $sql;
 		if ( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' === $sql && $this->in_transaction ) {
 			return false;
 		}
 		if ( 'START TRANSACTION' === $sql ) {
 			$this->in_transaction       = true;
 			$this->transaction_original = $GLOBALS['ran_booster_general_preference_raw'];
-		}
-		if ( 'COMMIT' === $sql ) {
+		} elseif ( 'COMMIT' === $sql ) {
 			if ( $this->fail_commit ) {
 				return false;
 			}
 			$this->in_transaction = false;
-			return 1;
-		}
-		if ( 'ROLLBACK' === $sql ) {
+		} elseif ( 'ROLLBACK' === $sql ) {
 			if ( $this->in_transaction ) {
 				$GLOBALS['ran_booster_general_preference_raw'] = $this->transaction_original;
 			}
 			$this->in_transaction = false;
-			return 1;
-		}
-		if ( $this->fail_writes && ( str_contains( $sql, 'INSERT INTO' ) || str_contains( $sql, 'UPDATE' ) ) ) {
+		} elseif ( $this->fail_writes && ( str_contains( $sql, 'INSERT INTO' ) || str_contains( $sql, 'UPDATE' ) ) ) {
 			return false;
-		}
-		if ( str_contains( $sql, 'INSERT INTO' ) ) {
+		} elseif ( str_contains( $sql, 'INSERT INTO' ) ) {
 			$GLOBALS['ran_booster_general_preference_raw'] = $arguments[2];
 		} elseif ( str_contains( $sql, 'UPDATE' ) && ( $GLOBALS['ran_booster_general_preference_raw'] ?? null ) === $arguments[3] ) {
 			$GLOBALS['ran_booster_general_preference_raw'] = $arguments[1];
@@ -1047,6 +994,7 @@ final class GeneralPreferenceDatabase {
 	}
 }
 
+/** Serialization probe asserting GeneralPreferenceStore::safe_unserialize() never wakes stored classes. */
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Gadget fixture verifies GeneralPreferenceStore never instantiates serialized classes.
 final class GeneralPreferenceObjectGadget {
 	public function __wakeup(): void {

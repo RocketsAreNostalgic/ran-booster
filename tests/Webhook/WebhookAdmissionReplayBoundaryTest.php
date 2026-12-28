@@ -198,8 +198,20 @@ final class WebhookAdmissionReplayBoundaryTest extends TestCase {
 
 		foreach ( $pre_commit_cases as $label => $case ) {
 			$this->reset_databases();
-			( $case['fail'] )();
-			$failed_stack = $this->build_stack( use_real_database_lifecycle: $case['real_db'] );
+			if ( $case['real_db'] ) {
+				( $case['fail'] )();
+				$failed_stack = $this->build_stack( use_real_database_lifecycle: true );
+			} else {
+				$failed_stack = $this->build_stack();
+				// Prime both commit flags to true on the same stack so sticky-flag regressions fail on the next pre-commit failure.
+				$seed = $failed_stack['processor']->handle( 'gh', $this->request_callback( $body, $this->signed_headers( $case['id'] . '_seed', $body ) ) );
+				self::assertSame( 202, $seed->get_status(), $label . ': seed delivery must succeed.' );
+				self::assertTrue( $failed_stack['attempts']->last_webhook_admission_commit_attempted(), $label . ': seed must set attempt commit flag.' );
+				self::assertTrue( $failed_stack['coordinator']->last_webhook_admission_committed(), $label . ': seed must set coordinator commit flag.' );
+				$this->attempt_database->rows = array();
+				$this->replay_database->rows  = array();
+				( $case['fail'] )();
+			}
 			$case_headers = $this->signed_headers( $case['id'], $body );
 			$failed       = $failed_stack['processor']->handle( 'gh', $this->request_callback( $body, $case_headers ) );
 

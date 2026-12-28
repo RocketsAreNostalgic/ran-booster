@@ -18,6 +18,8 @@ use PHPUnit\Framework\TestCase;
 use RAN\Booster;
 use RAN\Deployment\DeploymentCoordinator;
 use RAN\Internal\CoreContainer;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderMetadata;
@@ -31,7 +33,6 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookController;
 use RAN\Webhook\WebhookStateStore;
@@ -41,8 +42,9 @@ use RAN\Webhook\WebhookStateStore;
  * do not cross database, option, sidecar, provider, remote, or logging boundaries.
  */
 final class WebhookV1ExecutionBoundaryTest extends TestCase {
-	use CapturesBoosterLog;
 
+	private string $directory;
+	private TemporaryDebugCapture $capture;
 	/** @var list<string> */
 	private array $operations = array();
 
@@ -53,13 +55,37 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 		$GLOBALS['ran_booster_webhook_v1_routes']     = array();
 		$GLOBALS['ran_booster_webhook_v1_operations'] = array();
 		$this->operations                             = &$GLOBALS['ran_booster_webhook_v1_operations'];
-		$this->start_log_capture();
+		$this->directory                              = sys_get_temp_dir() . '/ran-booster-webhook-v1-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without loading WordPressTestStubs.php.
+		self::assertTrue( mkdir( $this->directory, 0700 ) );
+		$this->capture = new TemporaryDebugCapture(
+			$this->directory . '/secrets.php',
+			static fn (): int => strtotime( '2026-08-03T12:00:00Z' )
+		);
+		$this->capture->start();
+		BoosterLogger::configure_capture( $this->capture );
 	}
 
 	#[After]
 	protected function clean_fixture(): void {
-		$this->stop_log_capture();
+		BoosterLogger::configure_capture( null );
 		unset( $GLOBALS['ran_booster_webhook_v1_operations'], $GLOBALS['ran_booster_webhook_v1_routes'] );
+
+		foreach (
+			array(
+				$this->directory . '/ran-booster-debug.php',
+				$this->directory . '/ran-booster-debug.php.lock',
+			) as $path
+		) {
+			if ( is_file( $path ) || is_link( $path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O removes only this isolated fixture's capture files.
+				unlink( $path );
+			}
+		}
+		if ( is_dir( $this->directory ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O removes only this isolated fixture's directory.
+			rmdir( $this->directory );
+		}
 	}
 
 	#[RunInSeparateProcess]
@@ -201,6 +227,6 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 
 	private function assert_no_operations(): void {
 		self::assertSame( array(), $this->operations );
-		self::assertSame( array(), $this->captured_log_lines() );
+		self::assertSame( array(), $this->capture->snapshot()['entries'] );
 	}
 }

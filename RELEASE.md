@@ -34,9 +34,11 @@ Before a release proposal is merged:
    bash scripts/build-release.sh HEAD "$version"
    bash scripts/verify-release.sh "build/ran-booster-${version}.zip" "$version" HEAD
    ```
-4. before tagging a release candidate, minor, or major release, confirm that `tests/e2e/degraded-screens/catalog.mjs` covers any newly added degraded, locked, or conflict admin surfaces, run `pnpm e2e:degraded-screens`, and review the generated git-ignored desktop and mobile contact sheet at `build/degraded-screens/index.html` (move aside `build/` before running repository gates);
-5. preserve the committed runtime dependency/packaging policy and the existing WordPress/database/install evidence; and
-6. do not manually create, publish, replace, or clobber a release asset.
+4. dispatch `.github/workflows/live-provider-smoke.yml` on the Release Please candidate branch (`gh workflow run live-provider-smoke.yml --ref <branch>`, running at `$0` on standard GitHub-hosted `ubuntu-latest`) and confirm a passing unmocked live public-provider run at the exact candidate head SHA before merging any `chore(main): release ...` pull request (if a shared runner IP triggers an anonymous `/rate_limit` abort, rerun rather than treating it as a pass or provider regression; `live-provider-smoke.yml` stays non-blocking on ordinary PRs);
+5. perform a manual private-repository release check on the separate release-only test site using the exact candidate release ZIP built in step 3 (never checking out source there and never adding standing CI secrets): verify authenticated private-repository release discovery, inspection, and installation/update against a real private repository with a saved Booster credential;
+6. before tagging a release candidate, minor, or major release, confirm that `tests/e2e/degraded-screens/catalog.mjs` covers any newly added degraded, locked, or conflict admin surfaces, run `pnpm e2e:degraded-screens`, and review the generated git-ignored desktop and mobile contact sheet at `build/degraded-screens/index.html` (move aside `build/` before running repository gates);
+7. preserve the committed runtime dependency/packaging policy and the existing WordPress/database/install evidence; and
+8. do not manually create, publish, replace, or clobber a release asset.
 
 ## Merge method for Booster release proposals
 

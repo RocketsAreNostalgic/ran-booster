@@ -252,7 +252,8 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 						$coordinator = $this->coordinator( $executor );
 						if ( 'manual' === $route ) {
 							$result = $coordinator->execute_manual( $this->update_command( $type, $package ) );
-							self::assertSame( 'succeeded', $result['status'], $label . ': ' . $result['outcome_code'] );
+							self::assertSame( 'succeeded', $result['status'], $label );
+							self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $label );
 						} else {
 							if ( 'bulk' === $route ) {
 								self::assertSame( 1, $this->queue_bulk_update( $coordinator, $type, $package )->queued, $label );
@@ -297,7 +298,8 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 				}
 			);
 			$result = $this->coordinator( $executor )->execute_manual( $command );
-			self::assertSame( 'succeeded', $result['status'], $type . ': ' . $result['outcome_code'] );
+			self::assertSame( 'succeeded', $result['status'], $type );
+			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $type );
 		}
 	}
 

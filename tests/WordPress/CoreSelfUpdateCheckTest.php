@@ -36,16 +36,18 @@ final class CoreSelfUpdateCheckTest extends TestCase {
 		$GLOBALS['wpdb'] = new class() {
 			public string $options    = 'wp_options';
 			public string $last_error = '';
-			/** @var list<array{0: string, 1: array<int|string, mixed>}> */
+			/** @var array<string, array{0: string, 1: array<int|string, mixed>}> */
 			private array $prepared = array();
 
 			public function prepare( string $query, mixed ...$arguments ): string {
-				$this->prepared[] = array( $query, $arguments );
-				return (string) ( count( $this->prepared ) - 1 );
+				$key                    = 'prepared:' . count( $this->prepared );
+				$this->prepared[ $key ] = array( $query, $arguments );
+				return $key;
 			}
 
 			public function query( string $prepared ): int {
-				[ $query, $arguments ] = $this->prepared[ (int) $prepared ];
+				TestCase::assertArrayHasKey( $prepared, $this->prepared, 'Unprepared query.' );
+				[ $query, $arguments ] = $this->prepared[ $prepared ];
 				if ( $GLOBALS['ran_booster_core_check_write_fails'] ) {
 					return 0;
 				}

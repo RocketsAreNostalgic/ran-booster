@@ -791,11 +791,9 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			$header = file_get_contents( $file->getPathname() );
 			self::assertIsString( $header );
 			// Only actual data and declared shell fixtures retain embedded PHP examples.
-			$json_data   = 'json' === $extension && null !== json_decode( $header );
-			$shell       = 'sh' === $extension && 1 === preg_match( '~\A#!(?:/usr/bin/env[ \t]+bash|/bin/bash)(?:[ \t][^\r\n]*)?\r?\n~', $header );
-			$relative    = substr( $file->getPathname(), strlen( $root ) + 1 );
-			$binary_data = isset( StandardsCoverageTest::INERT_BINARY_FILES[ $relative ] ) && hash_equals( StandardsCoverageTest::INERT_BINARY_FILES[ $relative ], hash( 'sha256', $header ) );
-			$template    = 'md' !== $extension && ! $json_data && ! $shell && ! $binary_data;
+			$json_data = 'json' === $extension && null !== json_decode( $header );
+			$shell     = 'sh' === $extension && 1 === preg_match( '~\A#!(?:/usr/bin/env[ \t]+bash|/bin/bash)(?:[ \t][^\r\n]*)?\r?\n~', $header );
+			$template  = 'md' !== $extension && ! $json_data && ! $shell;
 			// Strip only a genuine leading XML declaration; later processing instructions remain visible.
 			$xml_declaration = '~\A(?:\xEF\xBB\xBF)?<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:"1\.[01]"|\'1\.[01]\')(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"[A-Za-z][A-Za-z0-9._-]*"|\'[A-Za-z][A-Za-z0-9._-]*\'))?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(?:"(?:yes|no)"|\'(?:yes|no)\'))?[ \t\r\n]*\?>~';
 			$header          = preg_replace( $xml_declaration, '', $header ) ?? $header;
@@ -890,11 +888,9 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 				$header    = file_get_contents( $file->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read inert PHP/template bytes, including HTML preambles; never execute fixtures.
 				self::assertIsString( $header );
 				// Only actual data and declared shell fixtures retain embedded PHP examples.
-				$json_data   = 'json' === $extension && null !== json_decode( $header );
-				$shell       = 'sh' === $extension && 1 === preg_match( '~\A#!(?:/usr/bin/env[ \t]+bash|/bin/bash)(?:[ \t][^\r\n]*)?\r?\n~', $header );
-				$relative    = substr( $file->getPathname(), strlen( $root ) + 1 );
-				$binary_data = isset( StandardsCoverageTest::INERT_BINARY_FILES[ $relative ] ) && hash_equals( StandardsCoverageTest::INERT_BINARY_FILES[ $relative ], hash( 'sha256', $header ) );
-				$template    = 'md' !== $extension && ! $json_data && ! $shell && ! $binary_data;
+				$json_data = 'json' === $extension && null !== json_decode( $header );
+				$shell     = 'sh' === $extension && 1 === preg_match( '~\A#!(?:/usr/bin/env[ \t]+bash|/bin/bash)(?:[ \t][^\r\n]*)?\r?\n~', $header );
+				$template  = 'md' !== $extension && ! $json_data && ! $shell;
 				// Strip only a genuine leading XML declaration; later processing instructions remain visible.
 				$xml_declaration = '~\A(?:\xEF\xBB\xBF)?<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:"1\.[01]"|\'1\.[01]\')(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"[A-Za-z][A-Za-z0-9._-]*"|\'[A-Za-z][A-Za-z0-9._-]*\'))?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(?:"(?:yes|no)"|\'(?:yes|no)\'))?[ \t\r\n]*\?>~';
 				$header          = preg_replace( $xml_declaration, '', $header ) ?? $header;

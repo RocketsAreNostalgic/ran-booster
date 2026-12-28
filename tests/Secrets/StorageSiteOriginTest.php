@@ -9,9 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Secrets;
 
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\GeneralSettingsAdminService;
 use RAN\Admin\SecretsStorageSetupPresenter;
@@ -26,15 +27,17 @@ use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+/** Verifies storage site-origin normalization, read-only checks, confirmation, codec rules, and non-leakage. */
 final class StorageSiteOriginTest extends TestCase {
+	use AssertsExceptions;
+
 	private const ORIGIN_CANARY = 'secret-live-origin-canary.example.test';
 
 	private string $directory;
@@ -43,124 +46,93 @@ final class StorageSiteOriginTest extends TestCase {
 	private EncryptedSecretsEnvelopeCodec $codec;
 	private SecretsFile $secrets;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
-		parent::setUp();
+	#[Before]
+	protected function set_up_storage_origin_fixture(): void {
 		$this->directory = sys_get_temp_dir() . '/ran-booster-site-origin-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated test storage directory.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-		$this->path                           = $this->directory . '/ran-booster-store.json';
-		$this->key_store                      = new InMemorySiteKeyStore( $this->path );
-		$this->codec                          = new EncryptedSecretsEnvelopeCodec();
-		$this->secrets                        = new SecretsFile( $this->path, array(), new ProviderSecretPolicyCatalog(), $this->key_store, $this->codec );
-		$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/';
+		$this->make_dir( $this->directory );
+		$this->path = $this->directory . '/ran-booster-store.json';
+		$this->reset_storage();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down_storage_origin_fixture(): void {
 		unset( $GLOBALS['ran_booster_test_home_url'], $GLOBALS['ran_booster_test_capabilities'] );
-		foreach ( array( $this->path, $this->path . '.lock' ) as $file ) {
-			if ( file_exists( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test file.
-				unlink( $file );
-			}
-		}
-		if ( is_dir( $this->directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
-			rmdir( $this->directory );
-		}
-		parent::tearDown();
+		InMemorySiteKeyStore::reset();
+		$this->remove_store_dir( $this->directory, $this->path );
 	}
 
-	/** @return iterable<string, array{string, bool}> */
-	public static function site_address_equivalence_cases(): iterable {
-		yield 'same address' => array( 'https://live.example.test/', false );
-		yield 'http vs https' => array( 'http://live.example.test', false );
-		yield 'leading www added' => array( 'https://www.live.example.test/', false );
-		yield 'uppercase and www' => array( 'http://WWW.LIVE.EXAMPLE.TEST', false );
-		yield 'different host' => array( 'https://staging.example.test', true );
-		yield 'different subpath' => array( 'https://live.example.test/staging', true );
-		yield 'different port' => array( 'https://live.example.test:8443', true );
-	}
-
-	#[DataProvider( 'site_address_equivalence_cases' )]
-	public function test_site_origin_comparison_normalizes_and_checks_read_only( string $current_home, bool $expect_mismatch ): void {
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_site_origin_recording_comparison_copy_confirmation_and_validation(): void {
+		// Site address normalization and read-only comparison never mutate storage.
 		$this->save_credential( 'cred_live', 'Live token' );
-		$before                               = hash_file( 'sha256', $this->path );
-		$GLOBALS['ran_booster_test_home_url'] = $current_home;
+		$before            = hash_file( 'sha256', $this->path );
+		$equivalence_cases = array(
+			'same address'      => array( 'https://live.example.test/', false ),
+			'http vs https'     => array( 'http://live.example.test', false ),
+			'leading www added' => array( 'https://www.live.example.test/', false ),
+			'uppercase and www' => array( 'http://WWW.LIVE.EXAMPLE.TEST', false ),
+			'different host'    => array( 'https://staging.example.test', true ),
+			'different subpath' => array( 'https://live.example.test/staging', true ),
+			'different port'    => array( 'https://live.example.test:8443', true ),
+		);
+		foreach ( $equivalence_cases as $label => list( $current_home, $expect_mismatch ) ) {
+			$GLOBALS['ran_booster_test_home_url'] = $current_home;
+			$provisioner                          = $this->make_provisioner();
+			$status                               = $provisioner->status();
+			self::assertSame( SecretsStorageProvisioningResult::STORAGE_HEALTHY, $status->status(), $label );
+			self::assertSame( $expect_mismatch, $status->site_origin_mismatch(), $label );
+			self::assertSame( $expect_mismatch, $provisioner->has_site_origin_mismatch(), $label );
+			self::assertSame( $before, hash_file( 'sha256', $this->path ), $label . ': read-only checks must never modify storage.' );
+		}
 
-		$provisioner = $this->make_provisioner();
-		$status      = $provisioner->status();
-		self::assertSame( SecretsStorageProvisioningResult::STORAGE_HEALTHY, $status->status() );
-		self::assertSame( $expect_mismatch, $status->site_origin_mismatch() );
-		self::assertSame( $expect_mismatch, $provisioner->has_site_origin_mismatch() );
-		self::assertSame( $before, hash_file( 'sha256', $this->path ), 'Read-only status checks must never modify the credentials file.' );
-	}
-
-	public function test_legacy_unrecorded_file_opens_quietly_and_passive_housekeeping_never_stamps_origin(): void {
+		// Legacy unrecorded file opens quietly; passive housekeeping never stamps origin; explicit write stamps it.
+		$this->reset_storage();
 		$key = random_bytes( SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_KEYBYTES );
 		$this->key_store->seed( $key );
+		$legacy_entry    = static fn ( string $label, string $secret, string $destroy_on, string $tag_char ): array => array(
+			'label'         => $label,
+			'kind'          => 'token',
+			'configuration' => array(),
+			'secret'        => $secret,
+			'self_destruct' => true,
+			'destroy_on'    => $destroy_on,
+			'material_tag'  => str_repeat( $tag_char, 32 ),
+		);
 		$legacy_document = array(
 			'schema_version'         => SecretsFile::SCHEMA_VERSION,
 			SecretsFile::CREDENTIALS => array(
 				'gh' => array(
-					'cred_active'  => array(
-						'label'         => 'Active legacy token',
-						'kind'          => 'token',
-						'configuration' => array(),
-						'secret'        => 'synthetic-legacy-active-secret',
-						'self_destruct' => true,
-						'destroy_on'    => '2099-12-31',
-						'material_tag'  => str_repeat( 'b', 32 ),
-					),
-					'cred_expired' => array(
-						'label'         => 'Expired legacy token',
-						'kind'          => 'token',
-						'configuration' => array(),
-						'secret'        => 'synthetic-legacy-secret',
-						'self_destruct' => true,
-						'destroy_on'    => '2020-01-01',
-						'material_tag'  => str_repeat( 'a', 32 ),
-					),
+					'cred_active'  => $legacy_entry( 'Active legacy token', 'synthetic-legacy-active-secret', '2099-12-31', 'b' ),
+					'cred_expired' => $legacy_entry( 'Expired legacy token', 'synthetic-legacy-secret', '2020-01-01', 'a' ),
 				),
 			),
 			SecretsFile::WEBHOOKS    => array(),
 		);
-		$codec           = new SecretsDocumentCodec( array(), new ProviderSecretPolicyCatalog() );
-		$this->write_store_files( $this->codec->encrypt( $codec->encode_canonical( $legacy_document ), $key ) );
+		$document_codec  = new SecretsDocumentCodec( array(), new ProviderSecretPolicyCatalog() );
+		$this->write_store_files( $this->codec->encrypt( $document_codec->encode_canonical( $legacy_document ), $key ) );
 		$before = hash_file( 'sha256', $this->path );
 
 		$GLOBALS['ran_booster_test_home_url'] = 'https://staging.example.test/';
 		self::assertFalse( $this->make_provisioner()->has_site_origin_mismatch() );
 		self::assertSame( $before, hash_file( 'sha256', $this->path ) );
 
-		// Passive admin_init expiry purge and provider-expiry observations must not stamp site_origin on a legacy file.
 		self::assertSame( array( 'gh' => array( 'cred_expired' ) ), $this->secrets->purge_expired_credentials() );
 		self::assertTrue( $this->secrets->record_credential_provider_expiry( 'gh', 'cred_active', '2099-06-01', str_repeat( 'b', 32 ) ) );
 		self::assertArrayNotHasKey( SecretsFile::SITE_ORIGIN, $this->decoded_document() );
 
-		// Explicit authenticated write stamps current site_origin when previously unrecorded.
 		$this->save_credential( 'cred_fresh', 'Fresh token' );
 		self::assertSame( 'staging.example.test', $this->decoded_document()[ SecretsFile::SITE_ORIGIN ] ?? null );
-	}
 
-	public function test_copied_file_in_separate_folder_warns_until_confirmed_without_mutating_source(): void {
+		// Copied file in a separate folder warns until confirmed without mutating the source file.
+		$this->reset_storage();
 		$this->save_credential( 'cred_live', 'Live token' );
 		$source_hash = hash_file( 'sha256', $this->path );
 		$copy_dir    = $this->directory . '/copied-site';
 		$copy_path   = $copy_dir . '/ran-booster-store.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated copy folder fixture.
-		self::assertTrue( mkdir( $copy_dir, 0700 ) );
+		$this->make_dir( $copy_dir );
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Copy ciphertext into separate folder.
-			self::assertNotFalse( file_put_contents( $copy_path, (string) file_get_contents( $this->path ) ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Enforce 0600 on copied ciphertext.
-			self::assertTrue( chmod( $copy_path, 0600 ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Create copied lock file.
-			self::assertNotFalse( file_put_contents( $copy_path . '.lock', '' ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Enforce 0600 on copied lock file.
-			self::assertTrue( chmod( $copy_path . '.lock', 0600 ) );
-
+			$this->write_store_files( $this->read_file_contents( $this->path ), $copy_path );
 			$copy_key_store = new InMemorySiteKeyStore( $copy_path );
 			$copy_key_store->seed( (string) $this->key_store->load( false ) );
 			$copy_secrets     = new SecretsFile( $copy_path, array(), new ProviderSecretPolicyCatalog(), $copy_key_store, $this->codec );
@@ -168,16 +140,7 @@ final class StorageSiteOriginTest extends TestCase {
 
 			$GLOBALS['ran_booster_test_home_url'] = 'https://staging.example.test/';
 			self::assertTrue( $copy_provisioner->has_site_origin_mismatch() );
-			$copy_secrets->save_credential(
-				'gh',
-				'cred_copy',
-				array(
-					'label'         => 'Copy',
-					'kind'          => 'token',
-					'configuration' => array(),
-				),
-				'synthetic-copy-token'
-			);
+			$this->save_credential( 'cred_copy', 'Copy', $copy_secrets );
 			self::assertTrue( $copy_provisioner->has_site_origin_mismatch() );
 			self::assertSame( 'site_origin_confirmed', $copy_provisioner->confirm_site_origin()->code() );
 			self::assertFalse( $copy_provisioner->has_site_origin_mismatch() );
@@ -185,31 +148,20 @@ final class StorageSiteOriginTest extends TestCase {
 			$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/';
 			self::assertFalse( $this->make_provisioner()->has_site_origin_mismatch() );
 		} finally {
-			foreach ( array( $copy_path, $copy_path . '.lock' ) as $file ) {
-				if ( file_exists( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up copied fixture file.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $copy_dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up copied fixture directory.
-				rmdir( $copy_dir );
-			}
+			$this->remove_store_dir( $copy_dir, $copy_path );
 		}
-	}
 
-	public function test_ordinary_writes_stay_warn_only_and_never_overwrite_mismatched_origin_until_confirmed(): void {
+		// Ordinary writes stay warn-only and never overwrite mismatched origin until explicitly confirmed.
+		$this->reset_storage();
 		$this->save_credential( 'cred_live', 'Live token' );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://staging.example.test/';
 
-		// Warn-only: saving, updating, and deleting credentials still succeed, and site_origin stays live.example.test.
 		$this->save_credential( 'cred_extra', 'Extra token' );
 		self::assertTrue( $this->secrets->delete_credential( 'gh', 'cred_extra' ) );
 		self::assertSame( 'live.example.test', $this->decoded_document()[ SecretsFile::SITE_ORIGIN ] ?? null );
 		$provisioner = $this->make_provisioner();
 		self::assertTrue( $provisioner->has_site_origin_mismatch() );
 
-		// Explicit confirmation updates site_origin, clears mismatch here, and flips mismatch onto live.
 		$confirmed = $provisioner->confirm_site_origin();
 		self::assertSame( SecretsStorageProvisioningResult::STORAGE_HEALTHY, $confirmed->status() );
 		self::assertSame( 'site_origin_confirmed', $confirmed->code() );
@@ -219,48 +171,40 @@ final class StorageSiteOriginTest extends TestCase {
 
 		$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/';
 		self::assertTrue( $provisioner->has_site_origin_mismatch() );
-	}
 
-	public function test_confirm_site_origin_refuses_to_create_empty_storage(): void {
-		$provisioner = $this->make_provisioner();
-		$result      = $provisioner->confirm_site_origin();
-		self::assertSame( SecretsStorageProvisioningResult::MANUAL_REQUIRED, $result->status() );
-		self::assertSame( 'site_origin_confirm_unavailable', $result->code() );
+		// confirm_site_origin refuses to create empty storage.
+		$this->reset_storage();
+		$empty_result = $this->make_provisioner()->confirm_site_origin();
+		self::assertSame( SecretsStorageProvisioningResult::MANUAL_REQUIRED, $empty_result->status() );
+		self::assertSame( 'site_origin_confirm_unavailable', $empty_result->code() );
 		self::assertFalse( file_exists( $this->path ) );
 		self::assertNull( $this->key_store->load( false ) );
-	}
 
-	/** @return iterable<string, array{array<string, mixed>}> */
-	public static function invalid_site_origin_documents(): iterable {
-		$base = array(
+		// Codec rejects malformed or non-canonical site_origin documents.
+		$base              = array(
 			'schema_version'         => SecretsFile::SCHEMA_VERSION,
 			SecretsFile::CREDENTIALS => array(),
 			SecretsFile::WEBHOOKS    => array(),
 		);
-		yield 'empty string' => array( $base + array( SecretsFile::SITE_ORIGIN => '' ) );
-		yield 'whitespace padded' => array( $base + array( SecretsFile::SITE_ORIGIN => ' live.example.test ' ) );
-		yield 'overlong (> 2048 bytes)' => array( $base + array( SecretsFile::SITE_ORIGIN => 'live.example.test/' . str_repeat( 'a', 2031 ) ) );
-		yield 'control char' => array( $base + array( SecretsFile::SITE_ORIGIN => "live.example.test\n" ) );
-		yield 'non-string' => array( $base + array( SecretsFile::SITE_ORIGIN => 123 ) );
-		yield 'non-canonical key order' => array(
-			array(
+		$invalid_documents = array(
+			'empty string'            => $base + array( SecretsFile::SITE_ORIGIN => '' ),
+			'whitespace padded'       => $base + array( SecretsFile::SITE_ORIGIN => ' live.example.test ' ),
+			'overlong (> 2048 bytes)' => $base + array( SecretsFile::SITE_ORIGIN => 'live.example.test/' . str_repeat( 'a', 2031 ) ),
+			'control char'            => $base + array( SecretsFile::SITE_ORIGIN => "live.example.test\n" ),
+			'non-string'              => $base + array( SecretsFile::SITE_ORIGIN => 123 ),
+			'non-canonical key order' => array(
 				SecretsFile::SITE_ORIGIN => 'live.example.test',
 				'schema_version'         => SecretsFile::SCHEMA_VERSION,
 				SecretsFile::CREDENTIALS => array(),
 				SecretsFile::WEBHOOKS    => array(),
 			),
 		);
-	}
+		foreach ( $invalid_documents as $label => $raw ) {
+			self::assert_throws( \RuntimeException::class, static fn () => $document_codec->validate_document( $raw ), $label );
+		}
 
-	/** @param array<string, mixed> $raw */
-	#[DataProvider( 'invalid_site_origin_documents' )]
-	public function test_codec_rejects_malformed_or_non_canonical_site_origin( array $raw ): void {
-		$codec = new SecretsDocumentCodec( array(), new ProviderSecretPolicyCatalog() );
-		$this->expectException( \RuntimeException::class );
-		$codec->validate_document( $raw );
-	}
-
-	public function test_optional_site_origin_recording_skips_invalid_home_url_without_blocking_credential_writes(): void {
+		// Optional site_origin recording skips invalid home_url without blocking credential writes.
+		$this->reset_storage();
 		self::assertTrue( SecretsDocumentCodec::is_valid_site_origin( 'live.example.test/' . str_repeat( 'a', 2030 ) ) );
 		self::assertFalse( SecretsDocumentCodec::is_valid_site_origin( 'live.example.test/' . str_repeat( 'a', 2031 ) ) );
 		self::assertFalse( SecretsDocumentCodec::is_valid_site_origin( "live.example.test/sub\x1Fpath" ) );
@@ -278,6 +222,8 @@ final class StorageSiteOriginTest extends TestCase {
 		self::assertSame( array( 'cred_overlong', 'cred_padded' ), array_keys( $decoded[ SecretsFile::CREDENTIALS ]['gh'] ?? array() ) );
 	}
 
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_foreign_site_origin_never_leaks_and_site_health_registers_only_on_mismatch(): void {
 		$GLOBALS['ran_booster_test_home_url'] = 'https://' . self::ORIGIN_CANARY . '/';
 		$this->save_credential( 'cred_live', 'Live token' );
@@ -326,13 +272,45 @@ final class StorageSiteOriginTest extends TestCase {
 		$setup   = ( new SecretsStorageSetupPresenter() )->build( $status, '/admin', $this->directory, true );
 		$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry(), secrets_storage: $provisioner ) ) )->generate( array() );
 
-		foreach ( array( $status->message(), (string) wp_json_encode( $summary ), (string) wp_json_encode( $setup ), $report['text'] ) as $surface ) {
-			self::assertStringNotContainsString( self::ORIGIN_CANARY, $surface );
+		foreach ( array(
+			'status message'  => $status->message(),
+			'storage summary' => (string) wp_json_encode( $summary ),
+			'setup presenter' => (string) wp_json_encode( $setup ),
+			'support report'  => $report['text'],
+		) as $label => $surface ) {
+			self::assertStringNotContainsString( self::ORIGIN_CANARY, $surface, $label );
 		}
 	}
 
-	private function save_credential( string $id, string $label ): void {
-		$this->secrets->save_credential(
+	private function reset_storage(): void {
+		$this->remove_store_dir( $this->directory, $this->path, false );
+		InMemorySiteKeyStore::reset();
+		$this->key_store                      = new InMemorySiteKeyStore( $this->path );
+		$this->codec                          = new EncryptedSecretsEnvelopeCodec();
+		$this->secrets                        = new SecretsFile( $this->path, array(), new ProviderSecretPolicyCatalog(), $this->key_store, $this->codec );
+		$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/';
+	}
+
+	private function make_dir( string $path ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated test storage directory.
+		self::assertTrue( mkdir( $path, 0700 ) );
+	}
+
+	private function remove_store_dir( string $directory, string $path, bool $remove_dir = true ): void {
+		foreach ( array( $path, $path . '.lock' ) as $file ) {
+			if ( file_exists( $file ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test file.
+				unlink( $file );
+			}
+		}
+		if ( $remove_dir && is_dir( $directory ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
+			rmdir( $directory );
+		}
+	}
+
+	private function save_credential( string $id, string $label, ?SecretsFile $secrets = null ): void {
+		( $secrets ?? $this->secrets )->save_credential(
 			'gh',
 			$id,
 			array(
@@ -344,24 +322,29 @@ final class StorageSiteOriginTest extends TestCase {
 		);
 	}
 
-	private function write_store_files( string $envelope ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Seed disposable encrypted fixture.
-		self::assertNotFalse( file_put_contents( $this->path, $envelope ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Enforce 0600 on disposable fixture.
-		self::assertTrue( chmod( $this->path, 0600 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable lock fixture.
-		self::assertNotFalse( file_put_contents( $this->path . '.lock', '' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Enforce 0600 on disposable lock fixture.
-		self::assertTrue( chmod( $this->path . '.lock', 0600 ) );
+	private function write_store_files( string $envelope, ?string $path = null ): void {
+		$target = $path ?? $this->path;
+		foreach ( array(
+			$target           => $envelope,
+			$target . '.lock' => '',
+		) as $file => $contents ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable isolated storage fixture.
+			self::assertNotFalse( file_put_contents( $file, $contents ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Enforce 0600 on disposable isolated storage fixture.
+			self::assertTrue( chmod( $file, 0600 ) );
+		}
+	}
+
+	private function read_file_contents( string $path ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read disposable isolated fixture file.
+		return (string) file_get_contents( $path );
 	}
 
 	/** @return array<string, mixed> */
 	private function decoded_document(): array {
 		$key = $this->key_store->load( false );
 		self::assertIsString( $key );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect disposable fixture plaintext.
-		$raw       = (string) file_get_contents( $this->path );
-		$plaintext = $this->codec->decrypt( $raw, $key );
+		$plaintext = $this->codec->decrypt( $this->read_file_contents( $this->path ), $key );
 		$decoded   = json_decode( $plaintext, true, 16, JSON_THROW_ON_ERROR );
 		self::assertIsArray( $decoded );
 

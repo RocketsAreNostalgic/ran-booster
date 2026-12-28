@@ -1,20 +1,28 @@
 <?php
+/**
+ * Activation-boundary fencing and descriptor-admission proofs for Core self-updates.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use RAN\WordPress\CoreSelfUpdateNativeTarget;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WordPress\ReleaseUpdaterBootstrap;
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+/** Exercises the real public release-updater lifecycle and extracted ran-booster.php admission guards. */
 final class CoreSelfUpdateAdmissionTest extends TestCase {
+
+	private const string CORE_IDENTIFIER = 'ran-booster/ran-booster.php';
+	private const string CORE_REPO_ID    = '1319710173';
 
 	private static string $source_root;
 	private ?string $installed_file = null;
@@ -37,62 +45,51 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		require_once self::$source_root . '/tests/Support/WPError.php';
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Each separately spawned PHPUnit process must load its own isolated WordPress fixture after discovery.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up_admission_fixture(): void {
 		self::load_shims();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle hook.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down_admission_fixture(): void {
 		if ( is_string( $this->installed_file ) && is_file( $this->installed_file ) ) {
 			unlink( $this->installed_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test owns this exact temporary copied source file.
-			rmdir( dirname( $this->installed_file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test owns the exact otherwise-empty temporary plugin directory.
-			rmdir( WP_PLUGIN_DIR ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test owns the exact otherwise-empty temporary plugin root.
+			foreach ( array( dirname( $this->installed_file ), WP_PLUGIN_DIR ) as $directory ) {
+				rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test owns these exact otherwise-empty temporary plugin directories.
+			}
 		}
 	}
 
 	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_queued_target_that_fails_at_the_real_activation_boundary_is_fenced(): void {
 		$target = $this->queued_target();
 		$this->install_actual_fallback( $target );
-		$this->assert_fenced( $this->core_identifier() );
+		$this->assert_fenced( self::CORE_IDENTIFIER );
 
-		global $wp_version;
-		$wp_version = 'not-a-wordpress-version'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Real selected runtime must reject this controlled lifecycle environment.
+		$this->set_wp_version( 'not-a-wordpress-version' );
 		$this->invoke_lifecycle();
 
 		self::assertFalse( $target->status()->active );
 		self::assertSame( 'github_updater_runtime_environment_invalid', $target->status()->failure_code );
-		$this->assert_fenced( $this->core_identifier() );
+		$this->assert_fenced( self::CORE_IDENTIFIER );
 	}
 
 	#[RunInSeparateProcess]
-	public function test_active_target_preserves_foreign_values_then_fences_after_live_broker_loss(): void {
+	#[PreserveGlobalState( false )]
+	public function test_active_target_admits_valid_descriptors_preserves_foreign_values_and_fences_after_broker_loss(): void {
 		$target = $this->queued_target();
 		$this->install_actual_fallback( $target );
 
-		global $wp_version;
-		$wp_version = '7.0.0'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Real selected runtime activation fixture meets the copied Core header requirement.
+		$this->set_wp_version( '7.0.0' );
 		$this->invoke_lifecycle();
 		self::assertTrue( $target->status()->active );
-		$this->assert_passes_through( $this->core_identifier() );
+		$this->assert_passes_through( self::CORE_IDENTIFIER );
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound,WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate the public runtime losing its request-local broker ownership after activation.
-		$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
-		self::assertFalse( $target->status()->active );
-		$this->assert_fenced( $this->core_identifier() );
-	}
-
-	#[RunInSeparateProcess]
-	public function test_core_descriptor_admission_requires_policy_repository_id_and_sha256_digest(): void {
-		$admitted = $this->extract_descriptor_admission_callback( true );
-		$denied   = $this->extract_descriptor_admission_callback( false );
-		$sha256   = str_repeat( 'a', 64 );
-
-		global $wp_version;
-		$wp_version = '7.0.0'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Real selected runtime activation fixture meets the copied Core header requirement.
-		ReleaseUpdaterBootstrap::register();
-		$this->invoke_lifecycle();
+		// Descriptor admission requires discovery policy, exact repository identity, and lowercase 64-hex SHA-256 digest.
+		$admitted         = $this->extract_descriptor_admission_callback( true );
+		$denied           = $this->extract_descriptor_admission_callback( false );
+		$sha256           = str_repeat( 'a', 64 );
 		$valid_descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
 			array(
 				'artifact_filename'          => 'ran-booster-1.0.0-beta.51.zip',
@@ -148,101 +145,61 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 			};
 		};
 
-		self::assertTrue(
-			$admitted(
-				$descriptor_from_array(
-					array(
-						'repository_identity' => '1319710173',
-						'artifact_sha256'     => $sha256,
-					)
-				)
+		$descriptor_with = static fn ( string $repo, string $digest ): object => $descriptor_from_array(
+			array(
+				'repository_identity' => $repo,
+				'artifact_sha256'     => $digest,
 			)
 		);
-		self::assertFalse( $admitted( null ) );
-		self::assertFalse( $admitted( 'not-an-object' ) );
-		self::assertFalse( $admitted( new \stdClass() ) );
-		self::assertFalse(
-			$admitted(
-				new class() {
-					public function to_array(): never {
-						throw new \RuntimeException( 'broken descriptor' );
-					}
+
+		self::assertTrue( $admitted( $descriptor_with( self::CORE_REPO_ID, $sha256 ) ) );
+
+		$invalid_candidates = array(
+			'null descriptor'              => null,
+			'non-object descriptor'        => 'not-an-object',
+			'missing to_array method'      => new \stdClass(),
+			'throwing to_array method'     => new class() {
+				public function to_array(): never {
+					throw new \RuntimeException( 'broken descriptor' );
 				}
-			)
-		);
-		self::assertFalse(
-			$admitted(
-				new class() {
-					public function to_array(): string {
-						return 'not-an-array';
-					}
+			},
+			'non-array to_array result'    => new class() {
+				public function to_array(): string {
+					return 'not-an-array';
 				}
-			)
+			},
+			'missing repository_identity'  => $descriptor_from_array( array( 'artifact_sha256' => $sha256 ) ),
+			'padded repository_identity'   => $descriptor_with( self::CORE_REPO_ID . ' ', $sha256 ),
+			'empty artifact_sha256'        => $descriptor_with( self::CORE_REPO_ID, '' ),
+			'uppercase artifact_sha256'    => $descriptor_with( self::CORE_REPO_ID, str_repeat( 'A', 64 ) ),
+			'prefixed artifact_sha256'     => $descriptor_with( self::CORE_REPO_ID, 'sha256:' . $sha256 ),
+			'short 63-hex artifact_sha256' => $descriptor_with( self::CORE_REPO_ID, str_repeat( 'a', 63 ) ),
 		);
-		self::assertFalse(
-			$admitted(
-				$descriptor_from_array(
-					array(
-						'artifact_sha256' => $sha256,
-					)
-				)
-			)
-		);
-		self::assertFalse(
-			$admitted(
-				$descriptor_from_array(
-					array(
-						'repository_identity' => '1319710173 ',
-						'artifact_sha256'     => $sha256,
-					)
-				)
-			)
-		);
-		self::assertFalse(
-			$admitted(
-				$descriptor_from_array(
-					array(
-						'repository_identity' => '1319710173',
-						'artifact_sha256'     => '',
-					)
-				)
-			)
-		);
-		self::assertFalse(
-			$admitted(
-				$descriptor_from_array(
-					array(
-						'repository_identity' => '1319710173',
-						'artifact_sha256'     => str_repeat( 'A', 64 ),
-					)
-				)
-			)
-		);
-		self::assertFalse(
-			$admitted(
-				$descriptor_from_array(
-					array(
-						'repository_identity' => '1319710173',
-						'artifact_sha256'     => 'sha256:' . $sha256,
-					)
-				)
-			)
-		);
-		self::assertFalse(
-			$admitted(
-				$descriptor_from_array(
-					array(
-						'repository_identity' => '1319710173',
-						'artifact_sha256'     => str_repeat( 'a', 63 ),
-					)
-				)
-			)
-		);
+		foreach ( $invalid_candidates as $label => $candidate ) {
+			self::assertFalse( $admitted( $candidate ), $label );
+		}
+
+		// Simulate the public runtime losing its request-local broker ownership after activation.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound,WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate the public runtime losing its request-local broker ownership after activation.
+		$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
+		self::assertFalse( $target->status()->active );
+		$this->assert_fenced( self::CORE_IDENTIFIER );
+	}
+
+	private function set_wp_version( string $version ): void {
+		global $wp_version;
+		$wp_version = $version; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled WordPress version fixture for the isolated lifecycle check.
+	}
+
+	private function source_contents(): string {
+		$source = file_get_contents( $this->source_file() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Extract bounded production admission/fallback blocks from ran-booster.php.
+		self::assertIsString( $source );
+
+		return $source;
 	}
 
 	private function extract_descriptor_admission_callback( bool $allows_discovery ): \Closure {
-		$source = file_get_contents( $this->source_file() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Extract the exact production Core descriptor admission callback from ran-booster.php.
-		self::assertIsString( $source );
+		$source = $this->source_contents();
 		$offset = strpos( $source, '->with_descriptor_admission(' );
 		self::assertIsInt( $offset, 'ran-booster.php must configure with_descriptor_admission().' );
 		$callback_start = strpos( $source, 'static function', $offset );
@@ -265,10 +222,9 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 	}
 
 	private function queued_target(): CoreSelfUpdateNativeTarget {
-		global $wp_version;
-		$wp_version = '7.0.0'; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The public registrar samples WordPress at its later lifecycle callback.
-		$registrar  = ReleaseUpdaterBootstrap::register();
-		$updater    = ( new ManagedReleaseUpdaterRegistrar( $registrar ) )->plugin(
+		$this->set_wp_version( '7.0.0' );
+		$registrar = ReleaseUpdaterBootstrap::register();
+		$updater   = ( new ManagedReleaseUpdaterRegistrar( $registrar ) )->plugin(
 			$this->installed_core_file(),
 			'RocketsAreNostalgic/ran-booster',
 			'1319710173',
@@ -276,7 +232,7 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 			'prerelease',
 			'manual'
 		);
-		$target     = new CoreSelfUpdateNativeTarget( $updater );
+		$target    = new CoreSelfUpdateNativeTarget( $updater );
 
 		self::assertTrue( $target->register() );
 		self::assertFalse( $target->status()->active );
@@ -291,8 +247,7 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 	}
 
 	private function install_actual_fallback( CoreSelfUpdateNativeTarget $target ): void {
-		$source = file_get_contents( $this->source_file() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Extract exactly the production fallback block from the bounded source input.
-		self::assertIsString( $source );
+		$source = $this->source_contents();
 		$offset = strpos( $source, "if ( function_exists( 'add_filter' ) ) {" );
 		self::assertIsInt( $offset, 'The candidate must provide unconditional Core admission filters.' );
 		$block = $this->balanced_block( $source, $offset );
@@ -314,7 +269,10 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		self::assertArrayHasKey( 'unrelated/unrelated.php', $filtered->response );
 
 		$sentinel = new \stdClass();
-		foreach ( array( array( 'plugin' => $identifier ), array( 'plugins' => array( $identifier, 'unrelated/unrelated.php' ) ) ) as $target ) {
+		foreach ( array(
+			'single plugin target' => array( 'plugin' => $identifier ),
+			'bulk plugin targets'  => array( 'plugins' => array( $identifier, 'unrelated/unrelated.php' ) ),
+		) as $label => $target ) {
 			$extra    = array_merge(
 				array(
 					'action' => 'update',
@@ -324,30 +282,30 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 			);
 			$download = $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $extra );
 			$install  = $this->fallback_filter( 'upgrader_pre_install', $sentinel, $extra );
-			self::assertInstanceOf( \WP_Error::class, $download );
-			self::assertInstanceOf( \WP_Error::class, $install );
-			self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $download->get_error_code() );
-			self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $install->get_error_code() );
+			self::assertInstanceOf( \WP_Error::class, $download, $label );
+			self::assertInstanceOf( \WP_Error::class, $install, $label );
+			self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $download->get_error_code(), $label );
+			self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $install->get_error_code(), $label );
 		}
 		foreach ( array(
-			array(
+			'unrelated plugin update' => array(
 				'action' => 'update',
 				'type'   => 'plugin',
 				'plugin' => 'unrelated/unrelated.php',
 			),
-			array(
+			'unrelated theme update'  => array(
 				'action' => 'update',
 				'type'   => 'theme',
 				'theme'  => 'unrelated-theme',
 			),
-			array(
+			'install-plugin action'   => array(
 				'action' => 'install-plugin',
 				'type'   => 'plugin',
 				'plugin' => $identifier,
 			),
-		) as $extra ) {
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/unrelated.zip', new \stdClass(), $extra ) );
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $extra ) );
+		) as $label => $extra ) {
+			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/unrelated.zip', new \stdClass(), $extra ), $label );
+			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $extra ), $label );
 		}
 	}
 
@@ -388,10 +346,6 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		$this->installed_file = $file;
 
 		return $file;
-	}
-
-	private function core_identifier(): string {
-		return 'ran-booster/ran-booster.php';
 	}
 
 	private function fallback_filter( string $hook, mixed $value, mixed ...$arguments ): mixed {

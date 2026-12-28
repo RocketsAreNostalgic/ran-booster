@@ -1,7 +1,8 @@
 /*
  * Release Management pane, managed release browser, and switch-confirmation dialog styles.
- * Loaded after ran-booster admin tokens inside .ran-booster-admin and .ran-booster-ui-dialog-portal
- * so WordPress Core admin chrome stays untouched.
+ * Loaded after ran-booster-styles (00-foundations.css..80-responsive.css) inside
+ * .ran-booster-admin and .ran-booster-ui-dialog-portal so WordPress Core admin chrome
+ * stays untouched.
  */
 
 .ran-booster-admin .ran-booster-release-pane {
@@ -577,7 +578,7 @@
 
 .ran-booster-transition-card.is-tone-mist
 	.ran-booster-transition-card__icon--target {
-	background-color: #10364e;
+	background-color: var(--ran-booster-brand-surface);
 }
 
 .ran-booster-transition-card.is-tone-sage
@@ -600,7 +601,7 @@
 .ran-booster-transition-card.is-tone-mist
 	.ran-booster-transition-card__side--after
 	.ran-booster-transition-card__label {
-	color: #10364e;
+	color: var(--ran-booster-brand-surface);
 }
 
 .ran-booster-transition-card.is-tone-sage
@@ -679,7 +680,7 @@
 
 .ran-booster-transition-card.is-tone-mist
 	.ran-booster-transition-card__choice:has(input:checked) {
-	border-color: #10364e;
+	border-color: var(--ran-booster-brand-surface);
 	background-color: #f3f7fc;
 }
 

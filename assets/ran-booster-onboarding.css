@@ -1655,7 +1655,7 @@
 	margin-inline: 0;
 }
 
-/* Named static addition (issue 770): dark branded welcome band reusing Admin Shell gradient and cream nozzle asset. */
+/* Named static addition (issue 770): dark branded welcome band reusing flat brand surface and cream nozzle asset. */
 .ran-booster-admin .ran-booster-onboarding__welcome {
 	container-type: inline-size;
 	position: relative;
@@ -1665,14 +1665,10 @@
 	margin-block: 0 var(--ran-booster-card-gap);
 	padding-block: var(--ran-booster-space-24);
 	padding-inline: var(--ran-booster-space-24);
-	border: 1px solid var(--ran-booster-shell-gradient-start);
+	border: 1px solid var(--ran-booster-brand-surface);
 	border-radius: var(--ran-booster-radius-card);
-	background: linear-gradient(
-		135deg,
-		var(--ran-booster-shell-gradient-start) 0%,
-		var(--ran-booster-shell-gradient-end) 100%
-	);
-	color: var(--ran-booster-welcome-cream);
+	background: var(--ran-booster-brand-surface);
+	color: var(--ran-booster-brand-ink);
 }
 
 .ran-booster-admin .ran-booster-onboarding__welcome-rings {
@@ -1705,9 +1701,9 @@
 	justify-content: center;
 	text-align: center;
 	border-width: 1.5px;
-	border-color: var(--ran-booster-welcome-cream);
+	border-color: var(--ran-booster-brand-ink);
 	background-color: transparent;
-	color: var(--ran-booster-welcome-cream);
+	color: var(--ran-booster-brand-ink);
 	font-weight: var(--ran-booster-font-weight-semibold);
 }
 
@@ -1718,9 +1714,9 @@
 		[data-ran-booster-ui-button-fallback],
 		[data-ran-booster-ui-button-mount] button
 	):not(:disabled):is(:hover, :active, :focus) {
-	border-color: var(--ran-booster-welcome-cream);
-	background-color: var(--ran-booster-welcome-hover);
-	color: var(--ran-booster-welcome-cream);
+	border-color: var(--ran-booster-brand-ink);
+	background-color: var(--ran-booster-brand-hover);
+	color: var(--ran-booster-brand-ink);
 }
 
 .ran-booster-admin
@@ -1730,7 +1726,7 @@
 		[data-ran-booster-ui-button-fallback],
 		[data-ran-booster-ui-button-mount] button
 	):focus-visible {
-	outline: 2px solid var(--ran-booster-welcome-cream);
+	outline: 2px solid var(--ran-booster-brand-ink);
 	outline-offset: 2px;
 }
 
@@ -1741,7 +1737,7 @@
 .ran-booster-admin .ran-booster-onboarding__welcome-title {
 	margin-block: 0 var(--ran-booster-space-8);
 	margin-inline: 0;
-	color: var(--ran-booster-welcome-cream);
+	color: var(--ran-booster-brand-ink);
 	font-size: var(--ran-booster-font-size-xl);
 	font-weight: var(--ran-booster-font-weight-heading);
 	line-height: 1.25;
@@ -1750,7 +1746,7 @@
 .ran-booster-admin .ran-booster-onboarding__welcome-body {
 	max-inline-size: 62ch;
 	margin: 0;
-	color: var(--ran-booster-welcome-body);
+	color: var(--ran-booster-brand-body);
 	font-size: var(--ran-booster-font-size-lg);
 	line-height: 1.55;
 }
@@ -1972,13 +1968,13 @@
 	border: 1px solid
 		color-mix(
 			in srgb,
-			var(--ran-booster-welcome-cream) 45%,
+			var(--ran-booster-brand-ink) 45%,
 			var(--ran-booster-border)
 		);
 	border-radius: var(--ran-booster-radius-card);
 	background: color-mix(
 		in srgb,
-		var(--ran-booster-welcome-cream) 55%,
+		var(--ran-booster-brand-ink) 55%,
 		var(--ran-booster-surface)
 	);
 }
@@ -1995,7 +1991,7 @@
 	grid-row: 1 / -1;
 	align-self: start;
 	margin-inline-end: var(--ran-booster-space-8);
-	color: var(--ran-booster-shell-gradient-start);
+	color: var(--ran-booster-brand-surface);
 }
 
 .ran-booster-admin

@@ -60,8 +60,7 @@ function createHarness({
 		? { getBoundingClientRect: () => ({ bottom: bar.bottom }) }
 		: null;
 	const document = {
-		querySelector: (sel) =>
-			sel === 'header.ran-admin-shell' ? liveShell : null,
+		querySelector: (sel) => (sel === '.ran-admin-shell' ? liveShell : null),
 		getElementById: (id) => (id === 'wpadminbar' ? barEl : null),
 		addEventListener: (type, fn) =>
 			docListeners.set(type, [...(docListeners.get(type) || []), fn]),

@@ -845,7 +845,7 @@
 			}
 			visit(navigationOwner, (item) => {
 				const header = item.previousElementSibling;
-				if (header?.matches('header.ran-admin-shell')) {
+				if (header?.matches('.ran-admin-shell')) {
 					mountNavigation(
 						header.querySelector(
 							':scope > nav.ran-admin-shell__navigation:not(.ran-admin-shell__navigation--breadcrumbs)'

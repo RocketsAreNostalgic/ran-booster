@@ -1,6 +1,7 @@
 assets/dist/
 assets/lib/
 assets/ran-admin-shell.css
+assets/ran-admin-shell-transitions.css
 node_modules/
 vendor/
 CHANGELOG.md

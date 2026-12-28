@@ -51,6 +51,24 @@ $ran_admin_shell_breadcrumbs_label  = isset( $ran_admin_shell['breadcrumbs_label
 $ran_admin_shell_navigation_label   = isset( $ran_admin_shell['navigation_label'] ) && is_scalar( $ran_admin_shell['navigation_label'] ) ? trim( (string) $ran_admin_shell['navigation_label'] ) : '';
 $ran_admin_shell_navigation_variant = isset( $ran_admin_shell['navigation_variant'] ) && in_array( $ran_admin_shell['navigation_variant'], array( 'thick', 'thin' ), true ) ? $ran_admin_shell['navigation_variant'] : '';
 
+$ran_admin_shell_sanitize_classes = static function ( $value ): string {
+	if ( ! is_scalar( $value ) ) {
+		return '';
+	}
+	$tokens = preg_split( '/\s+/', trim( (string) $value ) );
+	if ( ! is_array( $tokens ) ) {
+		return '';
+	}
+	$classes = array();
+	foreach ( $tokens as $token ) {
+		if ( 1 === preg_match( '/\A[A-Za-z0-9_-]+\z/', $token ) && ! in_array( $token, $classes, true ) ) {
+			$classes[] = $token;
+		}
+	}
+	return implode( ' ', $classes );
+};
+$ran_admin_shell_action_class     = $ran_admin_shell_sanitize_classes( $ran_admin_shell['action_class'] ?? '' );
+
 $ran_admin_shell_valid_image = static function ( $image ) {
 	return is_array( $image )
 		&& isset( $image['url'], $image['width'], $image['height'] )
@@ -90,15 +108,9 @@ $ran_admin_shell_actions        = array_values(
 		}
 	)
 );
-// Cross-document transitions are a document opt-in, not a stylesheet side effect.
-if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation && ! $ran_admin_shell_breadcrumbs ) {
-	echo '<style>@media(prefers-reduced-motion:no-preference){'
-		. '@view-transition{navigation:auto}'
-		. '::view-transition-old(root),::view-transition-new(root){animation:none}'
-		. '}</style>';
-}
+// Not a <header>: inside WordPress's main landmark, axe reports one as a misplaced banner.
 ?>
-<header class="ran-admin-shell<?php echo '' === $ran_admin_shell_strapline ? ' ran-admin-shell--name-only' : ''; ?><?php echo isset( $ran_admin_shell['color_scheme'] ) && 'inverse' === $ran_admin_shell['color_scheme'] ? ' ran-admin-shell--inverse' : ''; ?>">
+<div class="ran-admin-shell<?php echo '' === $ran_admin_shell_strapline ? ' ran-admin-shell--name-only' : ''; ?><?php echo isset( $ran_admin_shell['color_scheme'] ) && 'inverse' === $ran_admin_shell['color_scheme'] ? ' ran-admin-shell--inverse' : ''; ?>">
 	<?php if ( $ran_admin_shell_has_background ) : ?>
 		<img class="ran-admin-shell__background" src="<?php echo esc_url( trim( (string) $ran_admin_shell_background['url'] ) ); ?>" width="<?php echo esc_attr( (string) (int) $ran_admin_shell_background['width'] ); ?>" height="<?php echo esc_attr( (string) (int) $ran_admin_shell_background['height'] ); ?>" alt="" aria-hidden="true" />
 	<?php endif; ?>
@@ -135,11 +147,18 @@ if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation &
 		<?php if ( $ran_admin_shell_actions ) : ?>
 			<div class="ran-admin-shell__actions">
 				<?php foreach ( $ran_admin_shell_actions as $ran_admin_shell_action ) : ?>
-					<a class="button" href="<?php echo esc_url( trim( (string) $ran_admin_shell_action['url'] ) ); ?>"><?php echo esc_html( trim( (string) $ran_admin_shell_action['label'] ) ); ?></a>
+					<?php
+					$ran_admin_shell_item_class = $ran_admin_shell_sanitize_classes( $ran_admin_shell_action['class'] ?? '' );
+					if ( '' === $ran_admin_shell_item_class ) {
+						$ran_admin_shell_item_class = '' !== $ran_admin_shell_action_class ? $ran_admin_shell_action_class : 'button';
+					}
+					?>
+					<a class="<?php echo esc_attr( $ran_admin_shell_item_class ); ?>" href="<?php echo esc_url( trim( (string) $ran_admin_shell_action['url'] ) ); ?>"><?php echo esc_html( trim( (string) $ran_admin_shell_action['label'] ) ); ?></a>
 				<?php endforeach; ?>
 			</div>
 		<?php endif; ?>
 	</div>
+	<?php // Synced templates have no plugin text domain; consumers supply translated aria-label keys and English fallbacks keep the landmark labeled. ?>
 	<?php if ( $ran_admin_shell_breadcrumbs ) : ?>
 		<nav class="ran-admin-shell__navigation ran-admin-shell__navigation--breadcrumbs" aria-label="<?php echo esc_attr( '' !== $ran_admin_shell_breadcrumbs_label ? $ran_admin_shell_breadcrumbs_label : 'Breadcrumbs' ); ?>">
 			<ol class="ran-admin-shell__breadcrumbs">
@@ -167,4 +186,4 @@ if ( '' !== $ran_admin_shell_navigation_variant && $ran_admin_shell_navigation &
 			<?php endforeach; ?>
 		</nav>
 	<?php endif; ?>
-</header>
+</div>

@@ -16,28 +16,19 @@ if ( ! defined( 'WPINC' ) ) {
 	die;
 }
 
-$footer_plugin_headers     = isset( $plugin_headers ) && is_array( $plugin_headers )
+$footer_plugin_headers = isset( $plugin_headers ) && is_array( $plugin_headers )
 	? $plugin_headers
 	: get_file_data(
 		dirname( __DIR__ ) . '/ran-booster.php',
 		array(
-			'author'     => 'Author',
-			'author_uri' => 'Author URI',
-			'version'    => 'Version',
+			'version' => 'Version',
 		),
 		'plugin'
 	);
-$footer_plugin_author      = is_string( $footer_plugin_headers['author'] ?? null )
-	? trim( $footer_plugin_headers['author'] )
-	: '';
-$footer_plugin_author_url  = is_string( $footer_plugin_headers['author_uri'] ?? null )
-	? trim( $footer_plugin_headers['author_uri'] )
-	: '';
-$footer_plugin_version     = is_string( $footer_plugin_headers['version'] ?? null )
+$footer_plugin_version = is_string( $footer_plugin_headers['version'] ?? null )
 	? trim( $footer_plugin_headers['version'] )
 	: '';
-$footer_plugin_author_link = esc_url( $footer_plugin_author_url );
-$admin_page_modifier       = match ( $view ) {
+$admin_page_modifier   = match ( $view ) {
 	'extensions'      => ' ran-booster-admin--extensions ran-booster-admin--wide-collection',
 	'packages/index'  => ' ran-booster-admin--packages ran-booster-admin--wide-collection',
 	'packages/create',
@@ -213,25 +204,13 @@ require __DIR__ . '/generated/ran-admin-shell.php';
 	</div>
 	<?php } ?>
 
-	<hr>
-
-	<div class="ran-booster-footer">
-		<p>
-			<?php
-			/* translators: %s: current year. */
-			echo esc_html( sprintf( __( 'Copyright © %s', 'ran-booster' ), wp_date( 'Y' ) ) );
-			?>
-			<?php if ( '' !== $footer_plugin_author && '' !== $footer_plugin_author_link ) { ?>
-				<a href="<?php echo esc_url( $footer_plugin_author_link ); ?>"><?php echo esc_html( $footer_plugin_author ); ?></a>
-			<?php } else { ?>
-				<?php echo esc_html( $footer_plugin_author ); ?>
-			<?php } ?>
-			<?php if ( '' !== $footer_plugin_version ) { ?>
-				| <?php /* translators: %s: installed Booster version. */ ?>
-				<?php echo esc_html( sprintf( __( 'Booster %s', 'ran-booster' ), $footer_plugin_version ) ); ?>
-			<?php } ?>
-		</p>
-	</div>
+	<?php
+	$ran_admin_shell_footer = array(
+		'name'    => __( 'Booster', 'ran-booster' ),
+		'version' => $footer_plugin_version,
+	);
+	require __DIR__ . '/generated/ran-admin-shell-footer.php';
+	?>
 </div>
 <?php
 // The feedback host, intent-changing notices, and JS-toggled chrome icons share these templates.

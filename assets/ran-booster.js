@@ -48,7 +48,7 @@
 				: 0;
 		};
 		function syncShell() {
-			const candidate = document.querySelector('header.ran-admin-shell');
+			const candidate = document.querySelector('.ran-admin-shell');
 			const nextShell =
 				candidate && candidate.isConnected !== false ? candidate : null;
 			if (nextShell === shell) {

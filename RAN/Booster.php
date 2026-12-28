@@ -1429,6 +1429,9 @@ class Booster {
 		}
 
 		$this->register_style( 'ran-booster-admin-shell', 'assets/ran-admin-shell.css', enqueue: true );
+		if ( ! $this->is_shell_breadcrumb_screen( $page_slug, $requested_tab ) ) {
+			$this->register_style( 'ran-booster-admin-shell-transitions', 'assets/ran-admin-shell-transitions.css', array( 'ran-booster-admin-shell' ), enqueue: true );
+		}
 		$this->register_style( 'ran-booster-wp-ui-static', 'assets/lib/ran-booster-wp-ui-static.css', array( $this->design_tokens_handle() ) );
 		wp_enqueue_style( 'wp-components' );
 		$style_dependencies = array( 'ran-booster-admin-shell', 'ran-booster-wp-ui-static', 'wp-components' );
@@ -1779,6 +1782,42 @@ class Booster {
 		if ( $translated ) {
 			wp_set_script_translations( $handle, 'ran-booster', $this->asset_path( 'languages' ) );
 		}
+	}
+
+	/**
+	 * Report whether the current Booster admin screen renders breadcrumbs instead of section navigation.
+	 */
+	private function is_shell_breadcrumb_screen( string $page_slug, ?string $requested_tab ): bool {
+		if ( in_array( $page_slug, array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ) {
+			return true;
+		}
+
+		if ( in_array( $page_slug, self::PACKAGE_INDEX_PAGE_SLUGS, true ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection selects conditional shell transitions stylesheet.
+			if ( '1' === ( $_GET['recovery'] ?? null ) ) {
+				return true;
+			}
+
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection selects conditional shell transitions stylesheet.
+			return isset( $_GET['package'] ) && is_string( $_GET['package'] ) && '' !== trim( wp_unslash( $_GET['package'] ) );
+		}
+
+		if ( 'ran-booster' !== $page_slug || ! $this->is_provider_admin_tab( $requested_tab ) ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection selects conditional shell transitions stylesheet.
+		$provider_view = isset( $_GET['view'] ) && is_string( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : 'overview';
+		if ( in_array( $provider_view, \RAN\Admin\AdminRoutes::PROVIDER_MANAGEMENT_VIEWS, true ) ) {
+			return true;
+		}
+
+		if ( 'overview' !== $provider_view ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route inspection selects conditional shell transitions stylesheet.
+		return isset( $_GET['repository'] ) && is_string( $_GET['repository'] ) && '' !== \RAN\Admin\AdminRoutes::repository_id( wp_unslash( $_GET['repository'] ) );
 	}
 
 	/**

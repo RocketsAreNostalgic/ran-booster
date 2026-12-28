@@ -151,7 +151,9 @@ final class BoosterAssetsTest extends TestCase {
 		$styles = $GLOBALS['ran_booster_asset_test_registered_styles'];
 		self::assertSame( array(), $styles['ran-booster-menu']['dependencies'] );
 		self::assertSame( array( 'wp-theme' ), $styles['ran-booster-wp-ui-static']['dependencies'] );
-		unset( $styles['ran-booster-menu'], $styles['ran-booster-wp-ui-static'] );
+		self::assertSame( array( 'ran-booster-admin-shell' ), $styles['ran-booster-admin-shell-transitions']['dependencies'] );
+		self::assertSame( (string) filemtime( dirname( __DIR__, 2 ) . '/assets/ran-admin-shell-transitions.css' ), $styles['ran-booster-admin-shell-transitions']['version'] );
+		unset( $styles['ran-booster-menu'], $styles['ran-booster-wp-ui-static'], $styles['ran-booster-admin-shell-transitions'] );
 
 		$expected = array(
 			'ran-booster-admin-shell'                     => 'ran-admin-shell.css',
@@ -227,6 +229,8 @@ final class BoosterAssetsTest extends TestCase {
 		self::assertSame( $htmx, in_array( 'ran-booster-htmx', $scripts, true ) );
 		self::assertSame( $popover, in_array( 'ran-booster-popover', $scripts, true ) );
 		self::assertContains( 'wp-components', $styles );
+		$expects_transitions = ! in_array( $hook, array( 'booster_page_ran-booster-plugins-create', 'booster_page_ran-booster-themes-create' ), true );
+		self::assertSame( $expects_transitions, in_array( 'ran-booster-admin-shell-transitions', $styles, true ) );
 
 		// Translations always target a registered script, registered before wp_set_script_translations().
 		foreach ( array_column( $GLOBALS['ran_booster_asset_test_script_translations'], 'handle' ) as $handle ) {
@@ -261,6 +265,51 @@ final class BoosterAssetsTest extends TestCase {
 			self::assertSame( PackageUpdateProgressController::AJAX_ACTION, $prog['action'] );
 			self::assertSame( 'nonce-for-' . hash( 'sha256', PackageUpdateProgressController::NONCE_ACTION ), $prog['nonce'] );
 		}
+	}
+
+	public function test_shell_transitions_stylesheet_skips_breadcrumb_sub_pages(): void {
+		$breadcrumb_cases = array(
+			array( 'booster_page_ran-booster-plugins', array( 'recovery' => '1' ) ),
+			array( 'booster_page_ran-booster-themes', array( 'package' => 'twentytwentyfive' ) ),
+			array(
+				'toplevel_page_ran-booster',
+				array(
+					'tab'  => 'gh',
+					'view' => 'credentials',
+				),
+			),
+			array(
+				'toplevel_page_ran-booster',
+				array(
+					'tab'  => 'gh',
+					'view' => 'signing-secrets',
+				),
+			),
+			array(
+				'toplevel_page_ran-booster',
+				array(
+					'tab'        => 'gh',
+					'repository' => 'owner/repo',
+				),
+			),
+		);
+
+		foreach ( $breadcrumb_cases as [ $hook, $query ] ) {
+			$this->setUp();
+			$_GET = $query;
+			$this->booster()->load_scripts( $hook );
+			self::assertNotContains( 'ran-booster-admin-shell-transitions', $GLOBALS['ran_booster_asset_test_enqueued_styles'], $hook );
+			self::assertArrayNotHasKey( 'ran-booster-admin-shell-transitions', $GLOBALS['ran_booster_asset_test_registered_styles'], $hook );
+		}
+
+		$this->setUp();
+		$_GET = array(
+			'tab'        => 'gh',
+			'view'       => 'overview',
+			'repository' => '   ',
+		);
+		$this->booster()->load_scripts( 'toplevel_page_ran-booster' );
+		self::assertContains( 'ran-booster-admin-shell-transitions', $GLOBALS['ran_booster_asset_test_enqueued_styles'] );
 	}
 
 	#[RunInSeparateProcess]

@@ -11,7 +11,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Troubleshooting;
 
 use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -25,53 +24,26 @@ use RAN\Troubleshooting\SupportReport;
 
 /** Privacy-canary and runtime-signal contract tests in clean-slate subprocesses. */
 final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
-	private ?string $previous_error_log = null;
-
-	/** @var array<mixed>|null */
-	private ?array $previous_server = null;
-
 	/** @var list<string> */
 	private array $created_temp_dirs = array();
 
-	#[Before]
-	protected function load_isolated_runtime_stubs(): void {
-		$this->previous_server = $_SERVER;
-		require_once __DIR__ . '/RuntimeSignalsWordPressFunctions.php';
-	}
-
 	#[After]
-	protected function restore_isolated_runtime_state(): void {
-		$removed_all = true;
-		try {
-			foreach ( array_reverse( $this->created_temp_dirs ) as $path ) {
-				if ( is_dir( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated temporary fixture directory.
-					$removed_all = rmdir( $path ) && $removed_all;
-				}
-			}
-			$this->created_temp_dirs = array();
-		} finally {
-			clearstatcache();
-			if ( null !== $this->previous_server ) {
-				$_SERVER               = $this->previous_server;
-				$this->previous_server = null;
-			}
-			unset( $GLOBALS['wp_version'], $GLOBALS['wpdb'] );
-			foreach ( array( 'ran_booster_test_temp_dir', 'ran_booster_test_plugins', 'ran_booster_test_active_plugins', 'ran_booster_test_mu_plugins', 'ran_booster_test_themes', 'ran_booster_test_is_block_theme', 'ran_booster_test_is_child_theme', 'ran_booster_test_active_stylesheet', 'ran_booster_support_version', 'ran_booster_activity_options' ) as $key ) {
-				unset( $GLOBALS[ $key ] );
-			}
-			if ( null !== $this->previous_error_log ) {
-				$this->set_error_log( $this->previous_error_log );
-				$this->previous_error_log = null;
+	protected function remove_created_temp_dirs(): void {
+		foreach ( array_reverse( $this->created_temp_dirs ) as $path ) {
+			if ( is_dir( $path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated temporary fixture directory.
+				self::assertTrue( rmdir( $path ) );
 			}
 		}
-		self::assertTrue( $removed_all );
+		$this->created_temp_dirs = array();
+		clearstatcache();
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_environment_defaults_then_emits_zero_leak_runtime_signals_and_withholds_all_canaries(): void {
 		self::assertFalse( defined( 'WP_ACCESSIBLE_HOSTS' ) || defined( 'PANTHEON_ENVIRONMENT' ) || defined( 'WPINC' ) );
+		require_once __DIR__ . '/RuntimeSignalsWordPressFunctions.php';
 
 		$suffix           = bin2hex( random_bytes( 6 ) );
 		$error_log_canary = sys_get_temp_dir() . '/private-error-log-canary-' . $suffix . '.log';
@@ -79,7 +51,7 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		$temp_canary      = sys_get_temp_dir() . '/private-temp-dir-canary-' . $suffix;
 
 		// Phase 1: nonexistent disk paths, default error_log, proxy headers, and undefined platform constants.
-		$this->set_error_log( '' );
+		self::set_error_log( '' );
 		define( 'WP_CONTENT_DIR', $content_canary );
 		$GLOBALS['ran_booster_test_temp_dir']       = $temp_canary;
 		$GLOBALS['ran_booster_test_is_block_theme'] = false;
@@ -103,7 +75,7 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		// Phase 2: materialize both directories and define platform/host constants monotonically.
 		$this->create_temp_dir( $content_canary );
 		$this->create_temp_dir( $temp_canary );
-		$this->set_error_log( $error_log_canary );
+		self::set_error_log( $error_log_canary );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated fixture simulating WordPress constant.
 		define( 'WP_ACCESSIBLE_HOSTS', 'secret-host-canary.internal,*.private-corp.example' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated fixture simulating hosting platform constant.
@@ -151,6 +123,7 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 	public function test_support_report_package_flags_plain_text_summary_view_and_privacy_canaries(): void {
 		self::assertFalse( defined( 'WP_CONTENT_DIR' ) || defined( 'WP_ACCESSIBLE_HOSTS' ) || defined( 'PANTHEON_ENVIRONMENT' ) || defined( 'WPINC' ) );
 
+		require_once __DIR__ . '/RuntimeSignalsWordPressFunctions.php';
 		require_once __DIR__ . '/SupportReportWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 
@@ -163,7 +136,7 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 			}
 		};
 		$GLOBALS['ran_booster_support_version'] = '1.0.0-beta.60';
-		$this->set_error_log( '/var/private/secret-php-error-canary.log' );
+		self::set_error_log( '/var/private/secret-php-error-canary.log' );
 		$GLOBALS['ran_booster_test_active_plugins']    = array( 'secret-plugin/secret-plugin.php' );
 		$GLOBALS['ran_booster_test_active_stylesheet'] = 'secret-child-theme';
 		$GLOBALS['ran_booster_test_themes']            = array(
@@ -283,13 +256,9 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		clearstatcache();
 	}
 
-	private function set_error_log( string $path ): void {
+	private static function set_error_log( string $path ): void {
 		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated process fixture testing PHP INI error_log posture and withholding.
-		$previous = ini_set( 'error_log', $path );
-		self::assertIsString( $previous );
-		if ( null === $this->previous_error_log ) {
-			$this->previous_error_log = $previous;
-		}
+		self::assertIsString( ini_set( 'error_log', $path ) );
 	}
 
 	/** @return array<string, string> */

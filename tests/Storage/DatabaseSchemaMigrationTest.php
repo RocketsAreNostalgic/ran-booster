@@ -78,7 +78,15 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 
 	#[After]
 	protected function tear_down(): void {
-		unset( $GLOBALS['ran_booster_storage_test_schema_unset'], $GLOBALS['ran_booster_test_add_option_failure'] );
+		unset(
+			$GLOBALS['wpdb'],
+			$GLOBALS['ran_booster_storage_test_options'],
+			$GLOBALS['ran_booster_storage_test_option_apply_write'],
+			$GLOBALS['ran_booster_storage_test_option_write_result'],
+			$GLOBALS['ran_booster_storage_test_option_read'],
+			$GLOBALS['ran_booster_storage_test_schema_unset'],
+			$GLOBALS['ran_booster_test_add_option_failure']
+		);
 	}
 
 	public function test_partial_capability_connection_keeps_current_schema_readiness_but_cannot_install(): void {

@@ -12,6 +12,7 @@ namespace RAN\Tests\Storage;
 use ArrayObject;
 use Closure;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AbstractPackage;
@@ -58,6 +59,15 @@ final class PackageProviderIdentityTest extends RANBoosterTestCase {
 		$ran_booster_storage_test_options = array();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
 		$wpdb = StorageTestWpdb::create();
+	}
+
+	#[After]
+	protected function tear_down(): void {
+		unset(
+			$GLOBALS['wpdb'],
+			$GLOBALS['ran_booster_storage_test_options'],
+			$GLOBALS['ran_booster_attempt_cache_deletes']
+		);
 	}
 
 	public function test_provider_identity_round_trips_through_insert_and_hydration(): void {

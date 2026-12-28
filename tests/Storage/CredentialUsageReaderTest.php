@@ -1,9 +1,16 @@
 <?php
+/**
+ * Unit tests for fail-closed credential usage reads and atomic credential reassignment.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -15,8 +22,20 @@ use RuntimeException;
 
 require_once __DIR__ . '/StorageTestWpdb.php';
 
+/** Verifies fail-closed credential usage queries, admission checks, and atomic reassignments. */
 final class CredentialUsageReaderTest extends TestCase {
 	use AssertsNoPhpWarnings;
+
+	#[Before]
+	#[After]
+	protected function reset_storage_option_globals(): void {
+		unset(
+			$GLOBALS['ran_booster_storage_test_options'],
+			$GLOBALS['ran_booster_storage_test_schema_unset'],
+			$GLOBALS['ran_booster_storage_test_option_read'],
+			$GLOBALS['ran_booster_prospective_options']
+		);
+	}
 
 	public function test_native_admission_follows_lifecycle_and_identity_validation_without_querying(): void {
 		$database = new class() {

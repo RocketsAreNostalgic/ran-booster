@@ -401,7 +401,9 @@ final class SignedWebhookVerifierTest extends TestCase {
 			'future_301s'  => self::STANDARD_NOW + 301,
 			'php_int_max'  => PHP_INT_MAX,
 		) as $id => $ts ) {
-			$this->assert_rejected_with_secret_reads( $this->signed_standard_request( $id, '{}', $ts ), $policy, 'timestamp_expired', 0, self::standard_materials() );
+			self::assert_no_php_warnings(
+				fn () => $this->assert_rejected_with_secret_reads( $this->signed_standard_request( $id, '{}', $ts ), $policy, 'timestamp_expired', 0, self::standard_materials() )
+			);
 		}
 	}
 
@@ -409,7 +411,26 @@ final class SignedWebhookVerifierTest extends TestCase {
 	#[DataProvider( 'invalid_standard_webhooks_headers_provider' )]
 	public function test_standard_webhooks_rejects_missing_and_malformed_headers_before_secret_reads( array $headers, string $expected_reason ): void {
 		$policy = $this->standard_policy();
-		$this->assert_rejected_with_secret_reads( $this->policy_request( $policy, '{}', $headers ), $policy, $expected_reason, 0, self::standard_materials() );
+		self::assert_no_php_warnings(
+			fn () => $this->assert_rejected_with_secret_reads( $this->policy_request( $policy, '{}', $headers ), $policy, $expected_reason, 0, self::standard_materials() )
+		);
+	}
+
+	private static function assert_no_php_warnings( callable $callback ): void {
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing timestamp headers emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$callback();
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
 	}
 
 	/** @return iterable<string, array{array<string, string|list<string>>, string}> */

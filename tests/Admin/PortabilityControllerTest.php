@@ -1895,14 +1895,18 @@ final class PortabilityControllerTest extends TestCase {
 				self::assertTrue( $accepted['success'] ?? false );
 				self::assertStringContainsString( 'value="saved-profile" selected', (string) ( $accepted['data']['html'] ?? '' ) );
 
-				foreach ( array( 'not-an-array', array( '00' => 'profile' ), array( '01' => 'profile' ), array( ' 0 ' => 'profile' ), array( '+0' => 'profile' ), array( '-0' => 'profile' ), array( -1 => 'profile' ), array_fill_keys( array( '9223372036854775808' ), 'profile' ), array_fill_keys( array( '9999999999999999999' ), 'profile' ), array( 128 => 'profile' ), array( 0 => array( 'profile' ) ), array( 0 => '<profile>' ), array( 0 => SecretsFile::CONSTANT_PROFILE ), array( 0 => str_repeat( 'x', 65 ) ) ) as $invalid ) {
-					$_POST['target_credentials'] = $invalid;
-					$rejected                    = $controller->handle_preview();
-					self::assertIsArray( $rejected );
-					self::assertFalse( $rejected['success'] ?? true, 'Malformed explicit credentials must not silently become anonymous access.' );
-					self::assertSame( 400, $rejected['status'] ?? null );
-					self::assertSame( 'The repository credential decisions are invalid. Review the Blueprint again.', $rejected['data']['message'] ?? null );
-				}
+				self::without_php_warnings(
+					static function () use ( $controller ): void {
+						foreach ( array( 'not-an-array', array( '00' => 'profile' ), array( '01' => 'profile' ), array( ' 0 ' => 'profile' ), array( '+0' => 'profile' ), array( '-0' => 'profile' ), array( -1 => 'profile' ), array_fill_keys( array( '9223372036854775808' ), 'profile' ), array_fill_keys( array( '9999999999999999999' ), 'profile' ), array( 128 => 'profile' ), array( 0 => array( 'profile' ) ), array( 0 => '<profile>' ), array( 0 => SecretsFile::CONSTANT_PROFILE ), array( 0 => str_repeat( 'x', 65 ) ) ) as $invalid ) {
+							$_POST['target_credentials'] = $invalid;
+							$rejected                    = $controller->handle_preview();
+							self::assertIsArray( $rejected );
+							self::assertFalse( $rejected['success'] ?? true, 'Malformed explicit credentials must not silently become anonymous access.' );
+							self::assertSame( 400, $rejected['status'] ?? null );
+							self::assertSame( 'The repository credential decisions are invalid. Review the Blueprint again.', $rejected['data']['message'] ?? null );
+						}
+					}
+				);
 			}
 		);
 	}
@@ -1933,22 +1937,43 @@ final class PortabilityControllerTest extends TestCase {
 	#[DataProvider( 'invalid_credential_decisions' )]
 	public function test_credential_decision_parser_rejects_ambiguous_or_malformed_input( mixed $input ): void {
 		$password = 'correct-horse-battery-staple';
-		$result   = $this->with_uploaded_blueprint(
-			$this->credential_blueprint(),
-			function () use ( $input, $password ): mixed {
-				$_POST = array(
-					'password'             => $password,
-					'credential_decisions' => $input,
-				);
-				return $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_preview();
-			},
-			$password
+		$result   = self::without_php_warnings(
+			fn (): mixed => $this->with_uploaded_blueprint(
+				$this->credential_blueprint(),
+				function () use ( $input, $password ): mixed {
+					$_POST = array(
+						'password'             => $password,
+						'credential_decisions' => $input,
+					);
+					return $this->preview_controller( new PortabilityReadinessSpySecretsFile( true ) )->handle_preview();
+				},
+				$password
+			)
 		);
 
 		self::assertIsArray( $result );
 		self::assertFalse( $result['success'] ?? true );
 		self::assertSame( 400, $result['status'] ?? null );
 		self::assertSame( 'The repository credential decisions are invalid. Review the Blueprint again.', $result['data']['message'] ?? null );
+	}
+
+	private static function without_php_warnings( callable $callback ): mixed {
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing credential ordinals emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$result = $callback();
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
+
+		return $result;
 	}
 
 	/** @return iterable<string, array{mixed}> */

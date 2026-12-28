@@ -114,12 +114,17 @@ final class PosixLockedFileTest extends TestCase {
 	}
 
 	public function test_resolve_loaded_wp_config_path_accepts_canonical_in_root_and_rejects_symlinks(): void {
-		$wp_root = self::make_dir( $this->root . '/wp' );
-		$config  = self::write_bytes( $wp_root . '/wp-config.php', "<?php\n" );
-		$link    = self::make_symlink( $config, $this->root . '/wp-config-link.php' );
+		$wp_root         = self::make_dir( $this->root . '/wp' );
+		$config          = self::write_bytes( $wp_root . '/wp-config.php', "<?php\n" );
+		$above_root_link = self::make_symlink( $config, $this->root . '/wp-config.php' );
+		$linked_wp_root  = self::make_dir( $this->root . '/wp-linked' );
+		$in_root_link    = self::make_symlink( $config, $linked_wp_root . '/wp-config.php' );
+		$wp_root_alias   = self::make_symlink( $wp_root, $this->root . '/wp-alias' );
 
 		self::assertSame( $config, PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $config ) ) );
-		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $link ) ) );
+		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $above_root_link ) ) );
+		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $linked_wp_root, array( $in_root_link ) ) );
+		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $wp_root_alias . '/wp-config.php' ) ) );
 		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array() ) );
 	}
 

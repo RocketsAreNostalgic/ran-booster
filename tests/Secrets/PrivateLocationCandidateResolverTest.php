@@ -233,11 +233,14 @@ final class PrivateLocationCandidateResolverTest extends TestCase {
 	}
 
 	public function test_rejects_unrelated_or_symlinked_boundaries(): void {
+		self::assertIsString( $this->resolve_default() );
+
 		$this->make_dir( $this->root . '/other' );
-		self::assertNull( $this->resolver->resolve( $this->wordpress, $this->root . '/other', $this->plugin ) );
+		self::assertNull( $this->resolver->resolve( $this->wordpress, $this->root . '/other', $this->plugin, $this->wordpress ) );
 
 		$this->make_symlink( $this->wordpress, $this->root . '/public-link' );
-		self::assertNull( $this->resolver->resolve( $this->root . '/public-link', $this->content, $this->plugin ) );
+		self::assertNull( $this->resolver->resolve( $this->root . '/public-link', $this->content, $this->plugin, $this->wordpress ) );
+		self::assertNull( $this->resolver->resolve( $this->wordpress, $this->content, $this->plugin, $this->root . '/public-link' ) );
 	}
 
 	public function test_configured_path_must_remain_outside_unsafe_roots_and_have_no_symlinked_components(): void {

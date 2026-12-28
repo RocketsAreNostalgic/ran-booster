@@ -68,6 +68,30 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Check GitHub's free /rate_limit endpoint up front so shared runner IP exhaustion is never misread as provider drift.
+if [[ "$RAN_BOOSTER_LIVE_PROVIDER" == 'gh' ]] && command -v curl >/dev/null 2>&1; then
+	if rate_json="$(curl -fsS --max-time 15 --proto '=https' --tlsv1.2 -H 'Accept: application/vnd.github+json' -H 'User-Agent: ran-booster-live-smoke' 'https://api.github.com/rate_limit' 2>/dev/null)"; then
+		# $argv is evaluated by PHP, not bash.
+		# shellcheck disable=SC2016
+		"$php_bin" -r '
+			$data = json_decode( $argv[1], true );
+			$core = is_array( $data["resources"]["core"] ?? null ) ? $data["resources"]["core"] : null;
+			if ( null === $core ) {
+				exit( 0 );
+			}
+			$remaining = (int) ( $core["remaining"] ?? -1 );
+			$limit     = (int) ( $core["limit"] ?? 0 );
+			$reset     = (int) ( $core["reset"] ?? 0 );
+			$reset_utc = $reset > 0 ? gmdate( "Y-m-d H:i:s\Z", $reset ) : "unknown";
+			fwrite( STDOUT, sprintf( "GitHub anonymous core quota: %d/%d (resets %s)\n", $remaining, $limit, $reset_utc ) );
+			if ( $remaining >= 0 && $remaining < 45 ) {
+				fwrite( STDERR, sprintf( "Live provider smoke aborted: GitHub anonymous rate limit exhausted (%d/%d remaining, need >=45; resets %s) — runner IP rate limit, not a provider regression.\n", $remaining, $limit, $reset_utc ) );
+				exit( 1 );
+			}
+		' "$rate_json"
+	fi
+fi
+
 # Live network black-box proof: NO pinned DNS and NO HTTP mocking.
 # Request 1 proves live branch install + branch update, then live release list + inspect + prospective install.
 RAN_BOOSTER_LIVE_PHASE=install "$php_bin" "$wp_cli" eval-file "$proof" --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"

@@ -16,6 +16,7 @@
 declare(strict_types=1);
 
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
+use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
 use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
@@ -23,6 +24,7 @@ use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\Storage\PluginRepository;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 
@@ -195,6 +197,20 @@ $ran_booster_assert_operation = static function ( array $outcome, string $label 
 	);
 };
 
+$ran_booster_assert_release_result = static function ( ProspectiveReleaseResult $result, string $expected_code, string $label ) use ( $ran_booster_assert ): void {
+	if ( $result->successful() && $expected_code === $result->code() ) {
+		return;
+	}
+	$data    = $result->data();
+	$summary = array( 'code' => $result->code() );
+	foreach ( array( 'provider_failure', 'rejection_reason', 'rejection_reasons', 'rate_limited_provider' ) as $key ) {
+		if ( isset( $data[ $key ] ) ) {
+			$summary[ $key ] = $data[ $key ];
+		}
+	}
+	$ran_booster_assert( false, 'Live ' . $label . ' failed: ' . (string) wp_json_encode( $summary ) );
+};
+
 $ran_booster_assert_transfer = static function ( array $summary, string $stage, bool $expect_cross_host_redirect ) use ( $ran_booster_assert ): void {
 	$ran_booster_assert(
 		array() !== $summary['download_hosts'],
@@ -222,16 +238,20 @@ try {
 
 		// Phase A: Live public branch install and update (for example api.github.com -> 302 -> codeload.github.com).
 		$ran_booster_http_trace->reset();
-		$ran_booster_resolved = $ran_booster_resolver->resolve_branch(
-			array(
-				'provider'          => $ran_booster_provider,
-				'repository'        => $ran_booster_repository,
-				'branch'            => $ran_booster_branch,
-				'credential_id'     => '',
-				'deployment_policy' => DeploymentPolicy::MANUAL->value,
-			)
-		);
-		$ran_booster_install  = $ran_booster_operations->execute(
+		try {
+			$ran_booster_resolved = $ran_booster_resolver->resolve_branch(
+				array(
+					'provider'          => $ran_booster_provider,
+					'repository'        => $ran_booster_repository,
+					'branch'            => $ran_booster_branch,
+					'credential_id'     => '',
+					'deployment_policy' => DeploymentPolicy::MANUAL->value,
+				)
+			);
+		} catch ( ProviderRequestFailed $ran_booster_failure ) {
+			throw new RuntimeException( 'Live branch resolution failed: ' . $ran_booster_failure->failure->reason, 0, $ran_booster_failure );
+		}
+		$ran_booster_install = $ran_booster_operations->execute(
 			PackageOperation::for_package_install(
 				'plugin',
 				(string) $ran_booster_resolved['provider'],
@@ -317,10 +337,7 @@ try {
 		);
 		$ran_booster_http_trace->reset();
 		$ran_booster_candidates = $ran_booster_reader->read( 'plugin', $ran_booster_release_request, $ran_booster_release_channel );
-		$ran_booster_assert(
-			$ran_booster_candidates->successful() && 'release_candidates_available' === $ran_booster_candidates->code(),
-			'Live release listing failed: ' . $ran_booster_candidates->code()
-		);
+		$ran_booster_assert_release_result( $ran_booster_candidates, 'release_candidates_available', 'release listing' );
 		$ran_booster_top = $ran_booster_candidates->data()['candidates'][0] ?? null;
 		$ran_booster_assert(
 			is_array( $ran_booster_top )
@@ -341,10 +358,7 @@ try {
 			$ran_booster_release_tag,
 			$ran_booster_release_channel
 		);
-		$ran_booster_assert(
-			$ran_booster_inspection->successful() && 'release_ready' === $ran_booster_inspection->code(),
-			'Live release inspection failed: ' . $ran_booster_inspection->code()
-		);
+		$ran_booster_assert_release_result( $ran_booster_inspection, 'release_ready', 'release inspection' );
 		$ran_booster_fingerprint = (string) ( $ran_booster_inspection->data()['fingerprint'] ?? '' );
 		$ran_booster_assert( 1 === preg_match( '/\Av2:[a-f0-9]{64}\z/D', $ran_booster_fingerprint ), 'Live release inspection returned an invalid fingerprint.' );
 		$ran_booster_release_inspect_trace = $ran_booster_http_trace->summary();
@@ -359,10 +373,7 @@ try {
 			$ran_booster_fingerprint,
 			$ran_booster_release_channel
 		);
-		$ran_booster_assert(
-			$ran_booster_prospective->successful() && 'installed' === $ran_booster_prospective->code(),
-			'Live prospective release install failed: ' . $ran_booster_prospective->code()
-		);
+		$ran_booster_assert_release_result( $ran_booster_prospective, 'installed', 'prospective release install' );
 		$ran_booster_assert( ! is_plugin_active( $ran_booster_expected_plugin ), 'Live prospective release install must leave new plugin inactive.' );
 		$ran_booster_release_pkg = $plugins->booster_plugin_from_file( $ran_booster_expected_plugin );
 		$ran_booster_assert(
@@ -425,8 +436,21 @@ try {
 	$ran_booster_discovery_trace = $ran_booster_http_trace->summary();
 
 	$ran_booster_http_trace->reset();
-	$ran_booster_upgraded = ( new Plugin_Upgrader( new Automatic_Upgrader_Skin() ) )->upgrade( $ran_booster_expected_plugin, array( 'clear_update_cache' => false ) );
-	$ran_booster_assert( true === $ran_booster_upgraded, 'Live native Plugin_Upgrader release upgrade failed.' );
+	// Use WP_Upgrader_Skin (not Automatic_Upgrader_Skin) so ManagedReleaseTargetRegistrar authorizes a manual native upgrade outside wp_maybe_auto_update.
+	$ran_booster_skin     = new WP_Upgrader_Skin();
+	$ran_booster_upgraded = ( new Plugin_Upgrader( $ran_booster_skin ) )->upgrade( $ran_booster_expected_plugin, array( 'clear_update_cache' => false ) );
+	if ( true !== $ran_booster_upgraded ) {
+		$ran_booster_skin_result = $ran_booster_skin->result;
+		$ran_booster_assert(
+			false,
+			'Live native Plugin_Upgrader release upgrade failed: ' . (string) wp_json_encode(
+				array(
+					'return'      => is_wp_error( $ran_booster_upgraded ) ? $ran_booster_upgraded->get_error_code() : gettype( $ran_booster_upgraded ),
+					'skin_result' => is_wp_error( $ran_booster_skin_result ) ? $ran_booster_skin_result->get_error_code() : gettype( $ran_booster_skin_result ),
+				)
+			)
+		);
+	}
 	wp_clean_plugins_cache( false );
 	$ran_booster_upgraded_pkg = $plugins->booster_plugin_from_file( $ran_booster_expected_plugin );
 	$ran_booster_assert(

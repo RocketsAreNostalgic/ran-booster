@@ -2,15 +2,6 @@ name: Live provider smoke
 
 on:
   workflow_dispatch:
-    inputs:
-      provider:
-        description: Provider fixture to test against live upstream endpoints
-        required: false
-        default: all
-        type: choice
-        options:
-          - all
-          - gh
   schedule:
     # Twice-weekly off-peak UTC run; non-blocking and $0 on standard ubuntu-latest.
     - cron: '17 4 * * 1,4'
@@ -53,7 +44,6 @@ jobs:
           #   expect_release_redirect: '1'
           #   addon_zip_url: https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/download/v.../ran-booster-bitbucket-....zip
           #   addon_sha256: <64-hex-sha256>
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.provider == 'all' || inputs.provider == matrix.provider }}
     services:
       mysql:
         image: mysql:8.4
@@ -96,28 +86,30 @@ jobs:
           printf 'archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"
 
       - name: Provision disposable WordPress 7.2 site
+        id: wordpress
+        uses: ./.github/actions/provision-wordpress
+        with:
+          wordpress-version: '7.2'
+          php-version: '8.4'
+          wordpress-path: ${{ runner.temp }}/wordpress
+          site-title: RAN Booster Live Smoke
+          plugin-zip: ${{ steps.build.outputs.archive }}
+          mark-disposable: 'true'
+
+      - name: Enable development environment for live branch proofs
         shell: bash
         env:
-          RAN_ARCHIVE: ${{ steps.build.outputs.archive }}
+          RAN_WP_PATH: ${{ steps.wordpress.outputs.wordpress-path }}
         run: |
           set -euo pipefail
-          wordpress="$RUNNER_TEMP/wordpress"
-          rm -rf -- "$wordpress"
-          mkdir -p -- "$wordpress"
-          wp core download --path="$wordpress" --version=7.2
-          test "$(wp core version --path="$wordpress")" = '7.2'
-          wp config create --path="$wordpress" --dbname=wordpress_test --dbuser=root --dbpass=root --dbhost=127.0.0.1:3306
           # Development environment allows live branch install/update alongside releases.
-          wp config set WP_ENVIRONMENT_TYPE development --path="$wordpress"
-          wp core install --path="$wordpress" --url=http://localhost --title='RAN Booster Live Smoke' --admin_user=admin --admin_password=admin --admin_email=admin@example.com --skip-email
-          printf 'RAN Booster disposable test site\n' > "$wordpress/.ran-booster-disposable-test-site"
-          wp plugin install "$RAN_ARCHIVE" --path="$wordpress" --activate
-          wp plugin is-active ran-booster --path="$wordpress"
+          wp config set WP_ENVIRONMENT_TYPE development --path="$RAN_WP_PATH"
 
       - name: Install external provider add-on (when configured)
         if: ${{ matrix.addon_zip_url != '' }}
         shell: bash
         env:
+          RAN_WP_PATH: ${{ steps.wordpress.outputs.wordpress-path }}
           RAN_ADDON_URL: ${{ matrix.addon_zip_url }}
           RAN_ADDON_SHA256: ${{ matrix.addon_sha256 }}
         run: |
@@ -127,14 +119,14 @@ jobs:
           addon_zip="$RUNNER_TEMP/provider-addon.zip"
           curl -fsSL --proto '=https' --tlsv1.2 --output "$addon_zip" "$RAN_ADDON_URL"
           printf '%s  %s\n' "$RAN_ADDON_SHA256" "$addon_zip" | sha256sum --check --strict
-          wp plugin install "$addon_zip" --path="$RUNNER_TEMP/wordpress" --activate
+          wp plugin install "$addon_zip" --path="$RAN_WP_PATH" --activate
           rm -f -- "$addon_zip"
 
       - name: Run live black-box provider smoke
         shell: bash
         env:
           RAN_BOOSTER_LIVE_PROVIDER_SMOKE_DISPOSABLE: '1'
-          RAN_BOOSTER_WORDPRESS_PATH: ${{ runner.temp }}/wordpress
+          RAN_BOOSTER_WORDPRESS_PATH: ${{ steps.wordpress.outputs.wordpress-path }}
           RAN_BOOSTER_LIVE_PROVIDER_TEST_URL: http://localhost
           RAN_BOOSTER_LIVE_PROVIDER: ${{ matrix.provider }}
           RAN_BOOSTER_LIVE_REPOSITORY: ${{ matrix.repository }}

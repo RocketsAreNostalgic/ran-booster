@@ -1,10 +1,11 @@
 <?php
+/**
+ * Exercise uninstall custody and native storage boundaries in isolated WordPress environments.
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Uninstall;
-
-// Native fixture operations prove filesystem, ownership, and WP-CLI config-path boundaries.
 
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -43,9 +44,6 @@ use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 
-require_once __DIR__ . '/../Support/WPError.php';
-require_once __DIR__ . '/UninstallWordPressFunctions.php';
-
 /**
  * Verifies LocalDataRemover custody preflight, state cleanup, updater pruning, and config/storage boundaries.
  *
@@ -65,16 +63,22 @@ final class LocalDataRemoverTest extends TestCase {
 
 	private UninstallDatabase $database;
 
+	/** Load lifecycle doubles only inside the child, never during suite discovery. */
 	#[Before]
-	protected function reset_case(): void {
+	protected function load_uninstall_stubs(): void {
+		require_once __DIR__ . '/../Support/WPError.php';
+		require_once __DIR__ . '/UninstallWordPressFunctions.php';
+		self::assertFalse( defined( 'ABSPATH' ) );
+		self::assertFalse( defined( 'WP_CLI' ) );
+		self::assertFalse( function_exists( 'RAN\Secrets\lstat' ) );
+	}
+
+	private function reset_case(): void {
 		$this->database = new UninstallDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused database double.
 		$GLOBALS['wpdb'] = $this->database;
 
-		unset(
-			$GLOBALS['ran_booster_shared_host_stat'],
-			$GLOBALS['ran_booster_shared_host_identity']
-		);
+		unset( $GLOBALS['ran_booster_shared_host_stat'] );
 
 		foreach ( array( 'cron_calls', 'sitemeta', 'ext_cache_local', 'ext_cache_backend', 'cache_gets', 'cache_deletes', 'deleted_transients', 'deleted_site_options', 'written_transients', 'filtered_transient_calls', 'deleted_options', 'deleted_metadata', 'negative_cache' ) as $empty_list ) {
 			$GLOBALS[ 'ran_booster_uninstall_' . $empty_list ] = array();
@@ -151,9 +155,10 @@ final class LocalDataRemoverTest extends TestCase {
 		);
 	}
 
+	/** Run native cases with fresh state before enabling WP-CLI discovery. */
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_core_inventory_custody_preflight_and_table_casing_guards(): void {
+	public function test_uninstall_preflight_cleanup_and_wp_cli_config_discovery(): void {
 		$this->assert_core_inventory_deleted_and_repeatable();
 		$this->assert_unfinished_attempts_refuse_before_destructive_step();
 		$this->assert_terminal_and_resolved_attempts_allow_cleanup();
@@ -164,11 +169,7 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->assert_rejected_journal_casing_and_missing_mode_refuse_before_cleanup();
 		$this->assert_partial_cleanup_refuses_unverified_casing_before_journal_check();
 		$this->assert_mode_two_accepts_preserved_mixed_case_journal_table();
-	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_options_user_metadata_tables_scope_and_secret_config_preflight_guards(): void {
 		$this->assert_late_option_delete_negative_cache_and_read_error_guards();
 		$this->assert_undeletable_option_aborts_after_earlier_cleanup_and_allows_retry();
 		$this->assert_invalid_converted_site_scopes_stop_before_secrets_or_database();
@@ -178,11 +179,7 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->assert_user_metadata_deletion_cache_eviction_and_failure_retry();
 		$this->assert_option_lookups_pair_sargable_and_binary_predicates_case_sensitively();
 		$this->assert_ephemeral_cas_lease_options_cleaned_byte_exact_with_cache_eviction();
-	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_updater_state_and_shared_update_transient_pruning_contracts(): void {
 		$this->assert_clear_updater_state_deletes_only_booster_owned_options();
 		$this->assert_package_inventory_query_aborts_preserve_tables_and_allow_retry();
 		$this->assert_prunes_only_current_booster_owned_update_transient_entries();
@@ -194,21 +191,20 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->assert_authoritative_transient_read_anomalies_abort_before_dropping_tables();
 		$this->assert_external_object_cache_leaves_shared_update_transients_untouched();
 		$this->assert_concurrent_standalone_offer_cas_retry_and_persistent_contention();
-	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_native_filesystem_managed_storage_and_owned_config_boundaries(): void {
 		$this->assert_private_directories_preserved_and_only_owned_config_retired();
 		$this->assert_automatic_storage_sets_cleaned_and_custom_operator_dirs_preserved();
 		$this->assert_failed_managed_file_removal_preserves_state_for_retry();
 		$this->assert_unverifiable_managed_storage_keeps_owned_config_for_retry();
+
+		// WordPress constants cannot be undone. Only the final case may see them.
+		$this->assert_wp_cli_discovers_the_only_supported_config();
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_deploy_owned_shared_host_config_boundaries(): void {
-		// Load namespace-level stat/writability overrides before any RAN\Secrets class runs.
+		// Install overrides in a fresh process before PHP caches native filesystem calls.
 		require_once dirname( __DIR__ ) . '/Secrets/fixtures/shared-host-functions.php';
 
 		$this->assert_deploy_owned_manual_config_preserved_with_mock_secrets();
@@ -216,9 +212,11 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->assert_deploy_owned_automatic_or_inconclusive_config_aborts_before_cleanup();
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_wp_cli_uses_the_only_canonical_supported_config_when_includes_are_hidden(): void {
+	/** Hidden includes permit only the single canonical WordPress configuration. */
+	private function assert_wp_cli_discovers_the_only_supported_config(): void {
+		$this->reset_case();
+		self::assertFalse( defined( 'ABSPATH' ) );
+		self::assertFalse( defined( 'WP_CLI' ) );
 		$root   = $this->make_temp_root( 'config' );
 		$config = $root . '/wp-config.php';
 		$this->write_fixture_file( $config, "<?php\n" );
@@ -233,15 +231,6 @@ final class LocalDataRemoverTest extends TestCase {
 			$this->createStub( WpConfigSecretsPathWriter::class ),
 			$this->database
 		) extends LocalDataRemover {
-			public function __construct(
-				SecretsFile $secrets,
-				TemporaryDebugCapture $capture,
-				WpConfigSecretsPathWriter $writer,
-				object $database
-			) {
-				parent::__construct( $secrets, $capture, $writer, database: $database );
-			}
-
 			public function discovered_config_path(): string {
 				return $this->loaded_wp_config_path();
 			}
@@ -250,8 +239,9 @@ final class LocalDataRemoverTest extends TestCase {
 		try {
 			self::assertSame( $config, $remover->discovered_config_path() );
 		} finally {
-			$this->cleanup_temp_tree( $root );
+			$cleaned = $this->cleanup_temp_tree( $root );
 		}
+		self::assertTrue( $cleaned );
 	}
 
 	private function assert_core_inventory_deleted_and_repeatable(): void {
@@ -1327,8 +1317,9 @@ final class LocalDataRemoverTest extends TestCase {
 					self::assertFileDoesNotExist( $lock );
 				}
 			} finally {
-				$this->cleanup_temp_tree( $root );
+				$cleaned = $this->cleanup_temp_tree( $root );
 			}
+			self::assertTrue( $cleaned );
 		}
 	}
 
@@ -1418,8 +1409,9 @@ final class LocalDataRemoverTest extends TestCase {
 			InMemorySiteKeyStore::reset( $active );
 			InMemorySiteKeyStore::reset( $cloned );
 			InMemorySiteKeyStore::reset( $c_sidecar );
-			$this->cleanup_temp_tree( $root );
+			$cleaned = $this->cleanup_temp_tree( $root );
 		}
+		self::assertTrue( $cleaned );
 	}
 
 	private function assert_failed_managed_file_removal_preserves_state_for_retry(): void {
@@ -1504,8 +1496,9 @@ final class LocalDataRemoverTest extends TestCase {
 				self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
 			} finally {
 				InMemorySiteKeyStore::reset( $active );
-				$this->cleanup_temp_tree( $root );
+				$cleaned = $this->cleanup_temp_tree( $root );
 			}
+			self::assertTrue( $cleaned );
 		}
 	}
 
@@ -1561,8 +1554,9 @@ final class LocalDataRemoverTest extends TestCase {
 				}
 				self::assertDirectoryExists( $restricted );
 			} finally {
-				$this->cleanup_temp_tree( $root );
+				$cleaned = $this->cleanup_temp_tree( $root );
 			}
+			self::assertTrue( $cleaned );
 		}
 	}
 
@@ -1583,9 +1577,9 @@ final class LocalDataRemoverTest extends TestCase {
 			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
 			self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
 		} finally {
-			unset( $GLOBALS['ran_booster_shared_host_stat'] );
-			$this->cleanup_temp_tree( $fixture['root'] );
+			$cleaned = $this->cleanup_temp_tree( $fixture['root'] );
 		}
+		self::assertTrue( $cleaned );
 	}
 
 	private function assert_deploy_owned_manual_config_preserved_with_real_secrets_store(): void {
@@ -1613,9 +1607,9 @@ final class LocalDataRemoverTest extends TestCase {
 			self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
 		} finally {
 			InMemorySiteKeyStore::reset( $fixture['root'] );
-			unset( $GLOBALS['ran_booster_shared_host_stat'] );
-			$this->cleanup_temp_tree( $fixture['root'] );
+			$cleaned = $this->cleanup_temp_tree( $fixture['root'] );
 		}
+		self::assertTrue( $cleaned );
 	}
 
 	private function assert_deploy_owned_automatic_or_inconclusive_config_aborts_before_cleanup(): void {
@@ -1642,9 +1636,9 @@ final class LocalDataRemoverTest extends TestCase {
 				self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
 				self::assertSame( $fixture['contents'], $this->read_fixture_file( $fixture['config'] ) );
 			} finally {
-				unset( $GLOBALS['ran_booster_shared_host_stat'] );
-				$this->cleanup_temp_tree( $fixture['root'] );
+				$cleaned = $this->cleanup_temp_tree( $fixture['root'] );
 			}
+			self::assertTrue( $cleaned );
 		}
 	}
 
@@ -1927,41 +1921,38 @@ final class LocalDataRemoverTest extends TestCase {
 		return $contents;
 	}
 
-	private function chmod_fixture_path( string $path, int $mode, bool $assert = true ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set exact POSIX permissions on disposable native fixtures and restore traversal during cleanup.
-		$ok = chmod( $path, $mode );
-		if ( $assert ) {
-			self::assertTrue( $ok );
-		}
+	private function chmod_fixture_path( string $path, int $mode ): void {
+		self::assertTrue( $this->set_fixture_mode( $path, $mode ) );
 	}
 
-	private function cleanup_temp_tree( string $root ): void {
+	private function set_fixture_mode( string $path, int $mode ): bool {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set permissions only on disposable native fixtures.
+		return ! is_link( $path ) && chmod( $path, $mode );
+	}
+
+	/** Assert the result after finally so cleanup cannot replace the original assertion failure. */
+	private function cleanup_temp_tree( string $root ): bool {
 		$temp_prefix = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-uninstall-';
-		if ( ! str_starts_with( $root, $temp_prefix ) || ! is_dir( $root ) ) {
-			return;
+		if ( ! str_starts_with( $root, $temp_prefix ) || is_link( $root ) || ! is_dir( $root ) || ! $this->set_fixture_mode( $root, 0700 ) ) {
+			return false;
 		}
-		$this->remove_directory_tree( $root );
-	}
-
-	private function remove_directory_tree( string $directory ): void {
-		$this->chmod_fixture_path( $directory, 0700, assert: false );
-		$entries = scandir( $directory );
-		if ( is_array( $entries ) ) {
-			foreach ( $entries as $entry ) {
-				if ( '.' === $entry || '..' === $entry ) {
-					continue;
-				}
-				$path = $directory . '/' . $entry;
-				if ( is_link( $path ) || ! is_dir( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files owned by this test.
-					unlink( $path );
-				} else {
-					$this->remove_directory_tree( $path );
-				}
+		$entries = scandir( $root );
+		if ( false === $entries ) {
+			return false;
+		}
+		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
+			$path = $root . '/' . $entry;
+			if ( is_link( $path ) ) {
+				return false;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only non-link files in this disposable tree.
+			$removed = is_dir( $path ) ? $this->cleanup_temp_tree( $path ) : unlink( $path );
+			if ( ! $removed ) {
+				return false;
 			}
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable fixture directories owned by this test.
-		rmdir( $directory );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable fixture directories.
+		return ! is_link( $root ) && rmdir( $root );
 	}
 
 	/** @return SecretsFile&\PHPUnit\Framework\MockObject\Stub */

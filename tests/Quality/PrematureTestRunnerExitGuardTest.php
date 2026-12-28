@@ -11,6 +11,7 @@ namespace RAN\Tests\Quality;
 
 use Closure;
 use PHPUnit\Framework\TestCase;
+use Throwable;
 
 /**
  * Verifies that PHPUnit fails non-zero when collection or execution stops prematurely,
@@ -163,8 +164,9 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 						self::assert_clean_stderr( $results['misnamed_dir'], 1, 'Class SyntheticMisnamedTest cannot be found', 'misnamed_dir' );
 
 						// Single-file CLI collection exits directly inside PHPUnit's TestSuiteBuilder before TestSuite\Loaded or Application\Finished.
-						self::assert_guard_failure( $results['misnamed_file'], 'test collection', '(during test file loading)', 'misnamed_file' );
+						self::assertSame( 1, $results['misnamed_file']['exit'], self::format_output( $results['misnamed_file'], 'misnamed_file' ) );
 						self::assertStringContainsString( 'Class SyntheticMisnamedTest cannot be found', $results['misnamed_file']['stdout'] );
+						self::assertStringContainsString( self::GUARD_MARKER . ' test collection (during test file loading)', $results['misnamed_file']['stderr'] );
 						self::assertStringContainsString( 'did not complete normally', $results['misnamed_file']['stderr'] );
 					}
 				);
@@ -288,6 +290,7 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 			$running = array();
 			/** @var list<string> $cleanup_files */
 			$cleanup_files = array();
+			$failure       = null;
 
 			try {
 				foreach ( $batch as $label => $invocation ) {
@@ -334,12 +337,18 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 						'stderr' => $this->read_file( $entry['stderr_file'] ),
 					);
 				}
+			} catch ( Throwable $caught ) {
+				$failure = $caught;
+				throw $caught;
 			} finally {
 				foreach ( $running as $entry ) {
 					proc_close( $entry['process'] );
 				}
 				foreach ( $cleanup_files as $path ) {
-					$this->unlink_file( $path );
+					$unlinked = $this->unlink_file( $path );
+					if ( null === $failure ) {
+						self::assertTrue( $unlinked );
+					}
 				}
 			}
 		}
@@ -355,11 +364,13 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 		return $contents;
 	}
 
-	private function unlink_file( string $path ): void {
+	private function unlink_file( string $path ): bool {
 		if ( ! is_link( $path ) && is_file( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove a disposable file created by this test.
-			self::assertTrue( unlink( $path ) );
+			return unlink( $path );
 		}
+
+		return true;
 	}
 
 	/**
@@ -369,19 +380,31 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 		$directory = rtrim( sys_get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-exit-guard-' . bin2hex( random_bytes( 8 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated temporary directory for synthetic PHPUnit fixtures.
 		self::assertTrue( mkdir( $directory, 0700, true ) );
+		$failure = null;
 		try {
 			$callback( $directory );
+		} catch ( Throwable $caught ) {
+			$failure = $caught;
+			throw $caught;
 		} finally {
 			if ( is_dir( $directory ) && ! is_link( $directory ) ) {
 				$entries = scandir( $directory );
-				self::assertIsArray( $entries );
-				foreach ( $entries as $entry ) {
-					if ( '.' !== $entry && '..' !== $entry ) {
-						$this->unlink_file( $directory . DIRECTORY_SEPARATOR . $entry );
+				if ( is_array( $entries ) ) {
+					foreach ( $entries as $entry ) {
+						if ( '.' !== $entry && '..' !== $entry ) {
+							$unlinked = $this->unlink_file( $directory . DIRECTORY_SEPARATOR . $entry );
+							if ( null === $failure ) {
+								self::assertTrue( $unlinked );
+							}
+						}
 					}
 				}
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the now-empty isolated fixture directory.
-				self::assertTrue( rmdir( $directory ) );
+				$removed = rmdir( $directory );
+				if ( null === $failure ) {
+					self::assertIsArray( $entries );
+					self::assertTrue( $removed );
+				}
 			}
 		}
 	}

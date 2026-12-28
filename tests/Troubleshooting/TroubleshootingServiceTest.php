@@ -90,10 +90,11 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_installation_context_is_one_passive_snapshot_shared_with_the_report(): void {
-		$provider                 = new SupportReportProvider( 'gh', 'GitHub fixture' );
+		$reject_metadata          = false;
+		$provider                 = $this->provider( runs: $provider_runs, reject_metadata: $reject_metadata );
 		$service                  = $this->service( array( $provider ) );
 		$form                     = $service->form_payload();
-		$provider->registered     = true;
+		$reject_metadata          = true;
 		$form['core_self_update'] = array(
 			'requested_mode' => 'auto',
 			'effective_mode' => 'disabled',
@@ -103,6 +104,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		);
 
 		$payload = $service->with_installation_context( $form );
+		self::assertSame( 0, $provider_runs );
 		self::assertFalse( $payload['ran'] );
 		self::assertSame( $form['core_self_update'], $payload['core_self_update'] );
 		self::assertArrayNotHasKey( 'GitHub provider', $payload['installation_details'] );
@@ -126,6 +128,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertStringContainsString( 'Partial: yes', $ran['report'] );
 		self::assertStringContainsString( '[pass] local.snapshot | The check completed safely.', $ran['report'] );
 		self::assertSame( $payload['installation_details'], $ran['installation_details'] );
+		self::assertSame( 0, $provider_runs );
 
 		$empty_service = $this->service( array(), $this->local_fixture( array() ) );
 		$missing       = $empty_service->with_installation_context( $empty_service->form_payload() );
@@ -231,8 +234,11 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_operator_check_context_projects_only_safe_recorded_values(): void {
-		$service                  = $this->service( array( new SupportReportProvider( 'gh', 'GitHub fixture' ) ) );
+		$reject_metadata          = false;
+		$provider                 = $this->provider( runs: $provider_runs, reject_metadata: $reject_metadata );
+		$service                  = $this->service( array( $provider ) );
 		$form                     = $service->form_payload();
+		$reject_metadata          = true;
 		$form['core_self_update'] = array(
 			'last_successful_check' => 1699999000,
 			'last_check_outcome'    => 'failed',
@@ -263,6 +269,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		$payload                  = $service->with_installation_context( $form );
 		$this->assert_rows_same( $payload['installation_details']['Core updates'], array_fill_keys( array_keys( $expected ), 'Unavailable' ) );
 		self::assertStringNotContainsString( '/private/path', $payload['report'] );
+		self::assertSame( 0, $provider_runs );
 	}
 
 	public function test_activity_captures_actor_before_provider_work(): void {
@@ -784,12 +791,13 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_standing_installation_facts_never_enumerate_credentials_or_execute_operations(): void {
-		$provider             = new SupportReportProvider( 'gh', 'GitHub fixture' );
-		$registry             = new ProviderRegistry( array( $provider ) );
-		$provider->registered = true;
-		$local                = $this->local_fixture( runs: $local_runs );
-		$secrets              = $this->secrets_fixture( array(), profile_reads: $profile_reads );
-		$service              = new TroubleshootingService( $local, $registry, secrets: $secrets );
+		$reject_metadata = false;
+		$provider        = $this->provider( runs: $provider_runs, reject_metadata: $reject_metadata );
+		$registry        = new ProviderRegistry( array( $provider ) );
+		$reject_metadata = true;
+		$local           = $this->local_fixture( runs: $local_runs );
+		$secrets         = $this->secrets_fixture( array(), profile_reads: $profile_reads, maintenance_reads: $maintenance_reads );
+		$service         = new TroubleshootingService( $local, $registry, secrets: $secrets );
 
 		[ $facts, $options_read ] = $this->record_option_reads(
 			static fn (): array => $service->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) )
@@ -804,9 +812,14 @@ final class TroubleshootingServiceTest extends TestCase {
 		}
 		self::assertNotContains( GeneralPreferenceStore::OPTION_NAME, $options_read );
 		self::assertFalse( $facts['ran'] );
-		self::assertSame( array( 0, 0 ), array( $local_runs, $profile_reads ) );
+		self::assertSame( 0, $local_runs );
+		self::assertSame( 0, $provider_runs );
+		self::assertSame( 0, $profile_reads );
+		self::assertSame( 0, $maintenance_reads );
 		self::assertNull( $facts['github_supplier'] );
 		self::assertSame( 'GitHub is provided by Alpha.', $service->installation_payload( array( 'message' => 'GitHub is provided by Alpha.' ), array() )['github_supplier'] );
+		self::assertSame( 0, $provider_runs );
+		self::assertSame( 0, $maintenance_reads );
 	}
 
 	/** @return array<string, array{mixed, string}> */
@@ -1132,27 +1145,34 @@ final class TroubleshootingServiceTest extends TestCase {
 	/**
 	 * @param array<string, array{id:string,provider:string,label:string,kind:string,configuration:array<array-key,mixed>,source:'file',immutable:false,configured:true,self_destruct:false,destroy_on:null,secret:string}> $profiles
 	 * @param-out int                                                                                                                                                                                                    $profile_reads
+	 * @param-out int                                                                                                                                                                                                    $maintenance_reads
 	 */
-	private function secrets_fixture( array $profiles, ?int &$profile_reads = null ): SecretsFile {
-		$profile_reads = 0;
+	private function secrets_fixture( array $profiles, ?int &$profile_reads = null, ?int &$maintenance_reads = null ): SecretsFile {
+		$profile_reads     = 0;
+		$maintenance_reads = 0;
 
 		return new class(
 			$profiles,
 			static function () use ( &$profile_reads ): void {
 				++$profile_reads;
+			},
+			static function () use ( &$maintenance_reads ): void {
+				++$maintenance_reads;
 			}
 		) extends SecretsFile {
 			/** @param array<string, array{id:string,provider:string,label:string,kind:string,configuration:array<array-key,mixed>,source:'file',immutable:false,configured:true,self_destruct:false,destroy_on:null,secret:string}> $profiles */
-			public function __construct( private readonly array $profiles, private readonly Closure $on_profile ) {
+			public function __construct( private readonly array $profiles, private readonly Closure $on_profile, private readonly Closure $on_maintenance ) {
 				parent::__construct( '/unused/ran-booster-troubleshooting-secrets.php', array() );
 			}
 
 			public function verify_and_secure(): bool {
+				( $this->on_maintenance )();
 				throw new RuntimeException( 'Standing facts must not authenticate or secure storage.' );
 			}
 
 			public function recovery_credentials_fit_at( string $path ): bool {
 				unset( $path );
+				( $this->on_maintenance )();
 				throw new RuntimeException( 'Standing facts must not inspect recovery storage.' );
 			}
 

@@ -218,6 +218,28 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertSame( array(), $fixture->events );
 	}
 
+	public function test_mismatched_adoption_token_refuses_before_removal_or_deletion(): void {
+		$actions = array( 'unlink-delete-plugin', 'unlink-delete-theme', 'unlink-plugin', 'unlink-theme' );
+		$tokens  = array( 'gh:R_example:22222222-2222-4222-8222-222222222222', '' );
+		foreach ( $actions as $action ) {
+			$type = str_ends_with( $action, '-theme' ) ? 'theme' : 'plugin';
+			foreach ( $tokens as $token ) {
+				$fixture = $this->fixture();
+				$fixture->remove_files_on_delete( $type );
+				$result = $fixture->execute( $action, array( 'expected_adoption_token' => $token ) );
+
+				self::assertSame( 'failed', $result->status );
+				self::assertSame( 'stale', $result->outcome_code );
+				self::assertEquals( PackageRemovalResult::failed( outcome_code: 'stale' ), $result );
+				$this->assert_package_unchanged( $fixture, $type );
+				self::assertTrue( $fixture->installed[ $type ] );
+				self::assertSame( array(), $fixture->events );
+				self::assertSame( array(), $fixture->invalidated );
+				self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
+			}
+		}
+	}
+
 	public function test_confirmed_unlink_leaves_package_files_installed_and_uses_shared_lock(): void {
 		$fixture = $this->fixture();
 		$result  = $fixture->execute( 'unlink-plugin' );
@@ -280,6 +302,69 @@ final class PackageRemovalServiceTest extends TestCase {
 
 			self::assertSame( 'operation_in_progress', $fixture->execute( 'unlink-plugin' )->outcome_code );
 			self::assertFalse( $fixture->unlinked['plugin'] );
+		}
+	}
+
+	public function test_lost_or_replaced_updater_lock_refuses_before_deletion(): void {
+		$cases = array(
+			'plugin' => array( 'plugin_path', 'plugin_shared', 'plugin_dependents' ),
+			'theme'  => array( 'theme_path', 'theme_blocker' ),
+		);
+		foreach ( $cases as $type => $expected_preflight_events ) {
+			foreach ( array( 'replaced', 'lost' ) as $loss_mode ) {
+				$fixture = $this->fixture();
+				if ( 'plugin' === $type ) {
+					$fixture->plugin_active = true;
+				}
+				$fixture->remove_files_on_delete( $type );
+				$fixture->on_deletion_postcondition = static function () use ( $fixture, $loss_mode ): void {
+					if ( 'replaced' === $loss_mode ) {
+						$fixture->lock_current = 'replacement-lock';
+					} else {
+						$fixture->lock_available = false;
+					}
+				};
+
+				$result = $fixture->execute( 'unlink-delete-' . $type );
+
+				self::assertSame( 'failed', $result->status );
+				self::assertSame( 'operation_in_progress', $result->outcome_code );
+				self::assertEquals( PackageRemovalResult::failed( outcome_code: 'operation_in_progress' ), $result );
+				$this->assert_package_unchanged( $fixture, $type );
+				self::assertTrue( $fixture->installed[ $type ] );
+				self::assertSame( $expected_preflight_events, $fixture->events );
+				self::assertSame( array(), $fixture->invalidated );
+				self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
+			}
+		}
+	}
+
+	public function test_unlink_rejects_source_revision_change_during_locked_recovery(): void {
+		foreach ( array( 'plugin', 'theme' ) as $type ) {
+			$fixture                           = $this->fixture();
+			$package                           = $fixture->package( $type );
+			$fingerprint_reads                 = 0;
+			$fixture->on_installed_fingerprint = static function () use ( $package, &$fingerprint_reads ): void {
+				++$fingerprint_reads;
+				if ( 2 === $fingerprint_reads ) {
+					$package->set_source( PackageSource::BRANCH, 8 );
+				}
+			};
+
+			self::assert_throws(
+				RuntimeException::class,
+				static fn (): PackageRemovalResult => $fixture->execute( 'unlink-' . $type ),
+				'A source revision change during locked unlink recovery must be rejected.',
+				'The managed source changed after confirmation.'
+			);
+			self::assertSame( 2, $fingerprint_reads );
+			self::assertFalse( $fixture->unlinked[ $type ] );
+			self::assertTrue( $fixture->installed[ $type ] );
+			self::assertSame( DeploymentPolicy::MANUAL, $package->get_deployment_policy() );
+			self::assertSame( 8, $package->get_source_revision() );
+			self::assertSame( array(), $fixture->events );
+			self::assertSame( array(), $fixture->invalidated );
+			self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
 		}
 	}
 
@@ -1044,9 +1129,10 @@ final class RemovalFixture implements PackageRemovalGateway {
 		'theme'  => null,
 	);
 
-	public string $fingerprint                = 'installed';
-	public bool $cleanup_fails                = false;
-	public ?Closure $on_installed_fingerprint = null;
+	public string $fingerprint                 = 'installed';
+	public bool $cleanup_fails                 = false;
+	public ?Closure $on_installed_fingerprint  = null;
+	public ?Closure $on_deletion_postcondition = null;
 	/** @var Closure(string): bool|null */
 	public ?Closure $physical_presence     = null;
 	public bool $capture_fails             = false;
@@ -1280,6 +1366,7 @@ final class RemovalFixture implements PackageRemovalGateway {
 	/** @return Closure(): bool */
 	public function deletion_postcondition( string $type, string $identifier, bool $allow_absent = false ): Closure {
 		unset( $allow_absent, $identifier );
+		$this->on_deletion_postcondition?->__invoke();
 		if ( $this->capture_fails ) {
 			throw new RuntimeException( 'Physical capture unavailable.' );
 		}

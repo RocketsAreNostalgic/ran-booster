@@ -25,52 +25,29 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 	use CapturesBoosterLog;
 
 	private const int BASE_NOW   = 1797638400; // 2026-12-19T00:00:00Z.
-	private const string VERSION = '1.0.0-beta.60';
+	private const string VERSION = AdvisoryTestHelper::PLUGIN_VERSION;
 
-	private bool $had_wpdb       = false;
-	private mixed $previous_wpdb = null;
+	/** @var array{had_wpdb: bool, previous_wpdb: mixed}|null */
+	private ?array $wpdb_snapshot = null;
 
 	/** @var list<string> */
 	private array $temp_dirs = array();
 
 	#[Before]
 	protected function set_up_advisory_state(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		require_once __DIR__ . '/AdvisoryWordPressFunctions.php';
-
-		$this->had_wpdb                                 = array_key_exists( 'wpdb', $GLOBALS );
-		$this->previous_wpdb                            = $GLOBALS['wpdb'] ?? null;
-		$GLOBALS['ran_booster_storage_test_options']    = array();
+		$this->wpdb_snapshot                            = AdvisoryTestHelper::set_up_state();
 		$GLOBALS['ran_booster_test_capabilities']       = array( 'manage_options' => true );
 		$GLOBALS['ran_booster_test_home_url']           = 'https://private-site.example.test';
 		$GLOBALS['ran_booster_test_site_url']           = 'https://private-site.example.test/wp';
 		$GLOBALS['ran_booster_admin_test_translations'] = array();
-		$GLOBALS['ran_booster_advisories_test_filters'] = array();
-		self::clear_general_preference_globals();
-		self::set_wpdb( new \wpdb() );
 		$_GET = array();
 	}
 
 	#[After]
 	protected function tear_down_advisory_state(): void {
 		$this->stop_log_capture();
-		AdvisoryTestHelper::cleanup_temp_dirs( $this->temp_dirs );
-		unset(
-			$GLOBALS['ran_booster_storage_test_options'],
-			$GLOBALS['ran_booster_test_capabilities'],
-			$GLOBALS['ran_booster_test_capability_checks'],
-			$GLOBALS['ran_booster_test_home_url'],
-			$GLOBALS['ran_booster_test_site_url'],
-			$GLOBALS['ran_booster_admin_test_translations'],
-			$GLOBALS['ran_booster_advisories_test_filters'],
-			$GLOBALS['ran_booster_attempt_cache_deletes']
-		);
-		self::clear_general_preference_globals();
-		if ( $this->had_wpdb ) {
-			self::set_wpdb( $this->previous_wpdb );
-		} else {
-			unset( $GLOBALS['wpdb'] );
-		}
+		AdvisoryTestHelper::tear_down_state( $this->wpdb_snapshot, $this->temp_dirs );
+		unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_home_url'], $GLOBALS['ran_booster_test_site_url'], $GLOBALS['ran_booster_admin_test_translations'] );
 		$_GET = array();
 	}
 
@@ -95,7 +72,7 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 		$captured_hops = array();
 		$redirect_url  = 'https://objects.githubusercontent.com/github-production-release-asset-2e65be/advisories.json?X-Amz-Signature=deadbeef';
 		$service       = new AdvisoryService(
-			$this->plugin_fixture(),
+			AdvisoryTestHelper::plugin_fixture( $this->temp_dirs ),
 			self::VERSION,
 			verifier: new AdvisoryVerifier( $keys ),
 			transport: static function ( string $url, array $args ) use ( &$captured_hops, $redirect_url, $signed_json ): array {
@@ -189,7 +166,7 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 
 	public function test_untrusted_and_empty_port_redirects_are_blocked_silently(): void {
 		$this->start_log_capture();
-		$plugin_file = $this->plugin_fixture();
+		$plugin_file = AdvisoryTestHelper::plugin_fixture( $this->temp_dirs );
 		foreach ( array( 'https://attacker.example/advisories.json', 'https://objects.githubusercontent.com:/advisories.json' ) as $bad_location ) {
 			$hops    = array();
 			$service = new AdvisoryService(
@@ -261,7 +238,7 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 			),
 		);
 
-		$service   = new AdvisoryService( $this->plugin_fixture(), self::VERSION, clock: static fn (): int => self::BASE_NOW, php_version: '8.3.0', wp_version: '7.0' );
+		$service   = new AdvisoryService( AdvisoryTestHelper::plugin_fixture( $this->temp_dirs ), self::VERSION, clock: static fn (): int => self::BASE_NOW, php_version: '8.3.0', wp_version: '7.0' );
 		$container = new CoreContainer();
 		$container->bind( AdvisoryService::class, $service );
 		$booster               = new Booster( $container );
@@ -341,23 +318,5 @@ final class AdvisoryTransportAndSurfaceTest extends TestCase {
 		self::assertStringContainsString( 'What this check sends', $html );
 		self::assertStringNotContainsString( 'id="ran-booster-security-advisories-disclosure"', $html );
 		self::assertStringNotContainsString( 'id="ran-booster-security-advisories-transparency"', $html );
-	}
-
-	private static function clear_general_preference_globals(): void {
-		unset(
-			$GLOBALS['ran_booster_general_preference_raw'],
-			$GLOBALS['ran_booster_general_preference_cached_option'],
-			$GLOBALS['ran_booster_general_preference_reads'],
-			$GLOBALS['ran_booster_general_preference_swap_after_first_read']
-		);
-	}
-
-	private static function set_wpdb( mixed $wpdb ): void {
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Replace and restore the wpdb double so fresh preference reads succeed in-process.
-		$GLOBALS['wpdb'] = $wpdb;
-	}
-
-	private function plugin_fixture(): string {
-		return AdvisoryTestHelper::create_plugin_fixture( self::VERSION, true, false, $this->temp_dirs ) . '/ran-booster.php';
 	}
 }

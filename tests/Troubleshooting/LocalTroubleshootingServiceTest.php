@@ -476,6 +476,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			$db_status = $this->installation_service( $supported, $is_ready, $upgrades )->database_installation_status( $recorded_schema );
 			self::assertSame( 0, $upgrades, $label );
 			self::assertIsArray( $db_status, $label );
+			self::assertIsArray( $db_status['steps'] ?? null, $label );
 			self::assertSame( array( $state, $schema_version, $expect_steps ), array( $db_status['state'], $db_status['schema_version'], array() !== $db_status['steps'] ), $label );
 			if ( null !== $first_step ) {
 				self::assertStringContainsString( $first_step, $db_status['steps'][0], $label );
@@ -525,6 +526,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			$wpdb_stub->plugin_rows = $rows;
 			$status                 = $ready->package_inventory_status();
 			self::assertIsArray( $status );
+			self::assertIsArray( $status['steps'] ?? null );
 			self::assertSame( array( $state, $expect_steps, 0 ), array( $status['state'], array() !== $status['steps'], $ready_upgrades ) );
 			if ( $check_counts ) {
 				self::assertSame( array( $plugins, 0 ), array( $status['plugins'], $status['themes'] ) );

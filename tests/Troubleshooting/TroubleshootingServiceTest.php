@@ -55,7 +55,6 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once __DIR__ . '/DiagnosticRunMemory.php';
 require_once __DIR__ . '/DiagnosticRunFixture.php';
-require_once __DIR__ . '/SupportReportProvider.php';
 
 /** Contracts for TroubleshootingService sweeps, passive context, retention, activity, and failure redaction. */
 final class TroubleshootingServiceTest extends TestCase {

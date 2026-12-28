@@ -1,4 +1,9 @@
 <?php
+/**
+ * Read-only AJAX progress polling controller for managed package updates.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -61,8 +66,9 @@ final readonly class PackageUpdateProgressController {
 
 		$references = array();
 		foreach ( $input as $attempt_id => $reference ) {
-			$id = is_int( $attempt_id ) ? $attempt_id : ( ctype_digit( (string) $attempt_id ) ? (int) $attempt_id : 0 );
-			if ( $id < 1 || (string) $id !== (string) $attempt_id || ! is_string( $reference ) ) {
+			$canonical = is_int( $attempt_id ) ? (string) $attempt_id : $attempt_id;
+			$id        = ctype_digit( $canonical ) ? filter_var( $canonical, FILTER_VALIDATE_INT ) : false;
+			if ( false === $id || $id < 1 || ! is_string( $reference ) ) {
 				return $this->error( __( 'The progress request is invalid.', 'ran-booster' ), 400 );
 			}
 			$reference = wp_unslash( $reference );

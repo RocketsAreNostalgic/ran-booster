@@ -1582,12 +1582,13 @@ final readonly class PortabilityController {
 
 	private function requested_index( string $key, int $limit ): ?int {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Called only after preview or apply validates its purpose-specific nonce.
-		$value = $_POST[ $key ] ?? null;
-		if ( ! is_string( $value ) || ! ctype_digit( $value ) || (int) $value >= $limit ) {
+		$value  = $_POST[ $key ] ?? null;
+		$parsed = is_string( $value ) && ctype_digit( $value ) ? filter_var( $value, FILTER_VALIDATE_INT ) : false;
+		if ( false === $parsed || $parsed >= $limit ) {
 			return null;
 		}
 
-		return (int) $value;
+		return $parsed;
 	}
 
 	/** @return list<array{type:string,identifier:string}> */

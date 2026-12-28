@@ -12,8 +12,10 @@ namespace RAN\Tests\WordPress;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingMutationService;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingReadService;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
 use RAN\Admin\CredentialProfileService;
 use RAN\Admin\PackageStatusProjection;
+use RAN\Admin\ReleaseManagement\ReleaseSwitchWorkflowController;
 use RAN\Admin\ReleaseManagement\ReleaseTrackingOperations;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
@@ -605,5 +607,108 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 			$mutation();
 			$assert_cleared();
 		}
+	}
+
+	public function test_requested_revision_accepts_canonical_positive_values_and_rejects_malformed_or_overflowing_inputs_without_php_warnings(): void {
+		self::assert_no_php_warnings(
+			static function (): void {
+				foreach ( array(
+					'int one'            => array( 1, 1 ),
+					'string one'         => array( '1', 1 ),
+					'int forty-two'      => array( 42, 42 ),
+					'string forty-two'   => array( '42', 42 ),
+					'int PHP_INT_MAX'    => array( PHP_INT_MAX, PHP_INT_MAX ),
+					'string PHP_INT_MAX' => array( (string) PHP_INT_MAX, PHP_INT_MAX ),
+					'missing'            => array( null, 0 ),
+					'empty string'       => array( '', 0 ),
+					'int zero'           => array( 0, 0 ),
+					'string zero'        => array( '0', 0 ),
+					'int negative'       => array( -1, 0 ),
+					'string negative'    => array( '-1', 0 ),
+					'negative zero'      => array( '-0', 0 ),
+					'plus-signed'        => array( '+5', 0 ),
+					'spaced int'         => array( ' 5 ', 0 ),
+					'leading zero 00'    => array( '00', 0 ),
+					'leading zero 01'    => array( '01', 0 ),
+					'leading zero 007'   => array( '007', 0 ),
+					'bool true'          => array( true, 0 ),
+					'bool false'         => array( false, 0 ),
+					'float whole'        => array( 1.0, 0 ),
+					'float fractional'   => array( 1.5, 0 ),
+					'float string'       => array( '1.0', 0 ),
+					'scientific string'  => array( '1e2', 0 ),
+					'non-numeric'        => array( 'abc', 0 ),
+					'array value'        => array( array( '1' ), 0 ),
+					'PHP_INT_MAX + 1'    => array( '9223372036854775808', 0 ),
+					'19 nines overflow'  => array( '9999999999999999999', 0 ),
+				) as $label => [ $raw, $expected ] ) {
+					$request = null === $raw ? array() : array( 'expected_source_revision' => $raw );
+					self::assertSame( $expected, ReleaseSwitchWorkflowController::requested_revision( $request ), $label );
+				}
+			}
+		);
+	}
+
+	public function test_settled_reconciles_canonical_revisions_and_rejects_malformed_or_overflowing_revisions_without_php_warnings(): void {
+		$eligible        = new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE );
+		$release_rev_4   = new ReleaseTrackingStatus( 'plugin', self::NATIVE_PLUGIN, PackageSource::RELEASE_ASSET->value, 4, '123456789', DeploymentPolicy::MANUAL->value, $eligible );
+		$branch_rev_3    = new ReleaseTrackingStatus( 'plugin', self::NATIVE_PLUGIN, PackageSource::BRANCH->value, 3, '123456789', DeploymentPolicy::MANUAL->value, $eligible );
+		$release_rev_max = new ReleaseTrackingStatus( 'plugin', self::NATIVE_PLUGIN, PackageSource::RELEASE_ASSET->value, PHP_INT_MAX, '123456789', DeploymentPolicy::MANUAL->value, $eligible );
+		$branch_rev_max  = new ReleaseTrackingStatus( 'plugin', self::NATIVE_PLUGIN, PackageSource::BRANCH->value, PHP_INT_MAX, '123456789', DeploymentPolicy::MANUAL->value, $eligible );
+
+		self::assert_no_php_warnings(
+			static function () use ( $release_rev_4, $branch_rev_3, $release_rev_max, $branch_rev_max ): void {
+				self::assertSame( array( 'release_enabled', true ), ReleaseTrackingOperations::settled( 'release_enabled', true, $release_rev_4, '3' ) );
+				self::assertSame( array( 'switch_failed_unchanged', false ), ReleaseTrackingOperations::settled( 'switch_refused', false, $branch_rev_3, '3' ) );
+				self::assertSame( array( 'release_enabled', true ), ReleaseTrackingOperations::settled( 'release_enabled', true, $release_rev_max, (string) ( PHP_INT_MAX - 1 ) ) );
+				self::assertSame( array( 'switch_failed_unchanged', false ), ReleaseTrackingOperations::settled( 'switch_refused', false, $branch_rev_max, (string) PHP_INT_MAX ) );
+				self::assertSame( array( 'switch_not_confirmed', false ), ReleaseTrackingOperations::settled( 'release_enabled', true, $release_rev_max, (string) PHP_INT_MAX ) );
+
+				foreach ( array(
+					'empty'             => '',
+					'zero'              => '0',
+					'leading zero 00'   => '00',
+					'leading zero 01'   => '01',
+					'leading zero 007'  => '007',
+					'spaced int'        => ' 3 ',
+					'plus-signed'       => '+3',
+					'negative zero'     => '-0',
+					'negative int'      => '-1',
+					'float string'      => '3.0',
+					'scientific string' => '1e2',
+					'non-numeric'       => 'abc',
+					'PHP_INT_MAX + 1'   => '9223372036854775808',
+					'19 nines overflow' => '9999999999999999999',
+				) as $label => $attempt_revision ) {
+					self::assertSame(
+						array( 'switch_not_confirmed', false ),
+						ReleaseTrackingOperations::settled( 'release_enabled', true, $release_rev_4, $attempt_revision ),
+						'release_enabled:' . $label
+					);
+					self::assertSame(
+						array( 'switch_not_confirmed', false ),
+						ReleaseTrackingOperations::settled( 'switch_refused', false, $branch_rev_3, $attempt_revision ),
+						'switch_refused:' . $label
+					);
+				}
+			}
+		);
+	}
+
+	private static function assert_no_php_warnings( callable $callback ): void {
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing revision strings emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$callback();
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
 	}
 }

@@ -1,7 +1,7 @@
 <?php
 /**
- * Unit and privacy-canary tests for zero-leak environment facts, package runtime flags,
- * and the plain-text support summary.
+ * Isolated unit and privacy-canary tests for zero-leak environment facts,
+ * managed-package runtime flags, and the plain-text support summary.
  *
  * @package RAN\Booster\Tests
  */
@@ -10,6 +10,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Troubleshooting;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -21,33 +23,94 @@ use RAN\Tests\Activity\ActivityConnection;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 
-require_once __DIR__ . '/SupportReportWordPressFunctions.php';
-require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
-require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
-
-/** Privacy and contract tests for #2102 runtime signals and plain-text summary. */
+/** Privacy-canary and runtime-signal contract tests in clean-slate subprocesses. */
 final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
+	private ?string $previous_error_log = null;
+
+	/** @var array<mixed>|null */
+	private ?array $previous_server = null;
+
+	/** @var list<string> */
+	private array $created_temp_dirs = array();
+
+	#[Before]
+	protected function load_isolated_runtime_stubs(): void {
+		$this->previous_server = $_SERVER;
+		require_once __DIR__ . '/RuntimeSignalsWordPressFunctions.php';
+	}
+
+	#[After]
+	protected function restore_isolated_runtime_state(): void {
+		$removed_all = true;
+		try {
+			foreach ( array_reverse( $this->created_temp_dirs ) as $path ) {
+				if ( is_dir( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated temporary fixture directory.
+					$removed_all = rmdir( $path ) && $removed_all;
+				}
+			}
+			$this->created_temp_dirs = array();
+		} finally {
+			clearstatcache();
+			if ( null !== $this->previous_server ) {
+				$_SERVER               = $this->previous_server;
+				$this->previous_server = null;
+			}
+			unset( $GLOBALS['wp_version'], $GLOBALS['wpdb'] );
+			foreach ( array( 'ran_booster_test_temp_dir', 'ran_booster_test_plugins', 'ran_booster_test_active_plugins', 'ran_booster_test_mu_plugins', 'ran_booster_test_themes', 'ran_booster_test_is_block_theme', 'ran_booster_test_is_child_theme', 'ran_booster_test_active_stylesheet', 'ran_booster_support_version', 'ran_booster_activity_options' ) as $key ) {
+				unset( $GLOBALS[ $key ] );
+			}
+			if ( null !== $this->previous_error_log ) {
+				$this->set_error_log( $this->previous_error_log );
+				$this->previous_error_log = null;
+			}
+		}
+		self::assertTrue( $removed_all );
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_environment_emits_zero_leak_runtime_signals_and_withholds_all_canaries(): void {
-		$suffix           = bin2hex( random_bytes( 4 ) );
+	public function test_environment_defaults_then_emits_zero_leak_runtime_signals_and_withholds_all_canaries(): void {
+		self::assertFalse( defined( 'WP_ACCESSIBLE_HOSTS' ) || defined( 'PANTHEON_ENVIRONMENT' ) || defined( 'WPINC' ) );
+
+		$suffix           = bin2hex( random_bytes( 6 ) );
 		$error_log_canary = sys_get_temp_dir() . '/private-error-log-canary-' . $suffix . '.log';
 		$content_canary   = sys_get_temp_dir() . '/private-content-dir-canary-' . $suffix;
 		$temp_canary      = sys_get_temp_dir() . '/private-temp-dir-canary-' . $suffix;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary fixture directory.
-		mkdir( $content_canary, 0777, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary fixture directory.
-		mkdir( $temp_canary, 0777, true );
-		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated process fixture testing PHP INI error_log presence withholding.
-		ini_set( 'error_log', $error_log_canary );
+
+		// Phase 1: nonexistent disk paths, default error_log, proxy headers, and undefined platform constants.
+		$this->set_error_log( '' );
 		define( 'WP_CONTENT_DIR', $content_canary );
+		$GLOBALS['ran_booster_test_temp_dir']       = $temp_canary;
+		$GLOBALS['ran_booster_test_is_block_theme'] = false;
+		$GLOBALS['ran_booster_test_is_child_theme'] = false;
+		$_SERVER['HTTP_X_FORWARDED_PROTO']          = 'https';
+		unset( $_SERVER['HTTP_CF_RAY'], $_SERVER['KUBERNETES_SERVICE_HOST'] );
+
+		$defaults        = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
+		$joined_defaults = implode( "\n", $defaults );
+		self::assertSame( 'Default', $defaults['PHP INI error_log'] );
+		self::assertSame( 'Unknown', $defaults['Content free space'] );
+		self::assertSame( 'Unknown', $defaults['Temp free space'] );
+		self::assertSame( 'Undefined', $defaults['WP_ACCESSIBLE_HOSTS'] );
+		self::assertSame( 'Self-hosted / unrecognized', $defaults['Hosting platform'] );
+		self::assertSame( 'Proxy headers detected', $defaults['Reverse proxy / CDN'] );
+		self::assertSame( 'Classic', $defaults['Active theme type'] );
+		self::assertSame( 'Standalone', $defaults['Active theme hierarchy'] );
+		self::assertStringNotContainsString( 'private-content-dir-canary', $joined_defaults );
+		self::assertStringNotContainsString( 'private-temp-dir-canary', $joined_defaults );
+
+		// Phase 2: materialize both directories and define platform/host constants monotonically.
+		$this->create_temp_dir( $content_canary );
+		$this->create_temp_dir( $temp_canary );
+		$this->set_error_log( $error_log_canary );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated fixture simulating WordPress constant.
 		define( 'WP_ACCESSIBLE_HOSTS', 'secret-host-canary.internal,*.private-corp.example' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated fixture simulating hosting platform constant.
 		define( 'PANTHEON_ENVIRONMENT', 'live-account-canary-42' );
+		unset( $_SERVER['HTTP_X_FORWARDED_PROTO'] );
 		$_SERVER['KUBERNETES_SERVICE_HOST']         = '10.96.0.1';
 		$_SERVER['HTTP_CF_RAY']                     = '89abcdef01234567-SJC';
-		$GLOBALS['ran_booster_test_temp_dir']       = $temp_canary;
 		$GLOBALS['ran_booster_test_plugins']        = array(
 			'alpha-secret-plugin/alpha.php' => array( 'Name' => 'Secret Alpha Plugin' ),
 			'beta-secret-plugin/beta.php'   => array( 'Name' => 'Secret Beta Plugin' ),
@@ -61,64 +124,36 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		);
 		$GLOBALS['ran_booster_test_is_block_theme'] = true;
 		$GLOBALS['ran_booster_test_is_child_theme'] = true;
-		require_once __DIR__ . '/RuntimeSignalsWordPressFunctions.php';
 
-		try {
-			$rows = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
-			self::assertSame( 'Configured; value withheld', $rows['PHP INI error_log'] );
-			self::assertMatchesRegularExpression( '/\A[0-9]+ MB\z/', $rows['PHP peak memory'] );
-			self::assertMatchesRegularExpression( '/\A[0-9]+ MB\z/', $rows['Content free space'] );
-			self::assertMatchesRegularExpression( '/\A[0-9]+ MB\z/', $rows['Temp free space'] );
-			self::assertSame( 'Managed (Pantheon)', $rows['Hosting platform'] );
-			self::assertSame( 'Yes', $rows['Containerized'] );
-			self::assertSame( 'Cloudflare', $rows['Reverse proxy / CDN'] );
-			self::assertSame( 'Configured; value withheld', $rows['WP_ACCESSIBLE_HOSTS'] );
-			self::assertSame( '2 active / 3 total', $rows['Installed plugins'] );
-			self::assertSame( '1', $rows['Must-use plugins'] );
-			self::assertSame( '2', $rows['Installed themes'] );
-			self::assertSame( 'Block', $rows['Active theme type'] );
-			self::assertSame( 'Child', $rows['Active theme hierarchy'] );
-			$joined = implode( "\n", $rows );
-			foreach ( array( $error_log_canary, $content_canary, $temp_canary, 'secret-host-canary', 'private-corp.example', 'live-account-canary', '10.96.0.1', '89abcdef01234567', 'alpha-secret-plugin', 'Secret Alpha Plugin', 'mu-secret-loader', 'secret-parent-theme', 'secret-child-theme' ) as $canary ) {
-				self::assertStringNotContainsString( $canary, $joined );
-			}
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated fixture directory.
-			rmdir( $content_canary );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated fixture directory.
-			rmdir( $temp_canary );
+		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
+		self::assertSame( 'Configured; value withheld', $rows['PHP INI error_log'] );
+		self::assertMatchesRegularExpression( '/\A[0-9]+ MB\z/', $rows['PHP peak memory'] );
+		self::assertMatchesRegularExpression( '/\A[0-9]+ MB\z/', $rows['Content free space'] );
+		self::assertMatchesRegularExpression( '/\A[0-9]+ MB\z/', $rows['Temp free space'] );
+		self::assertSame( 'Managed (Pantheon)', $rows['Hosting platform'] );
+		self::assertSame( 'Yes', $rows['Containerized'] );
+		self::assertSame( 'Cloudflare', $rows['Reverse proxy / CDN'] );
+		self::assertSame( 'Configured; value withheld', $rows['WP_ACCESSIBLE_HOSTS'] );
+		self::assertSame( '2 active / 3 total', $rows['Installed plugins'] );
+		self::assertSame( '1', $rows['Must-use plugins'] );
+		self::assertSame( '2', $rows['Installed themes'] );
+		self::assertSame( 'Block', $rows['Active theme type'] );
+		self::assertSame( 'Child', $rows['Active theme hierarchy'] );
+
+		$joined = implode( "\n", $rows );
+		foreach ( array( $error_log_canary, $content_canary, $temp_canary, 'secret-host-canary', 'private-corp.example', 'live-account-canary', '10.96.0.1', '89abcdef01234567', 'alpha-secret-plugin', 'Secret Alpha Plugin', 'mu-secret-loader', 'secret-parent-theme', 'secret-child-theme' ) as $canary ) {
+			self::assertStringNotContainsString( $canary, $joined );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_environment_defaults_proxy_and_unavailable_disk_space_cleanly(): void {
-		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated process fixture testing default error_log posture.
-		ini_set( 'error_log', '' );
-		define( 'WP_CONTENT_DIR', sys_get_temp_dir() . '/nonexistent-canary-dir-' . bin2hex( random_bytes( 6 ) ) );
-		$GLOBALS['ran_booster_test_temp_dir']       = sys_get_temp_dir() . '/nonexistent-temp-canary-' . bin2hex( random_bytes( 6 ) );
-		$GLOBALS['ran_booster_test_is_block_theme'] = false;
-		$GLOBALS['ran_booster_test_is_child_theme'] = false;
-		$_SERVER['HTTP_X_FORWARDED_PROTO']          = 'https';
-		unset( $_SERVER['HTTP_CF_RAY'], $_SERVER['KUBERNETES_SERVICE_HOST'] );
-		require_once __DIR__ . '/RuntimeSignalsWordPressFunctions.php';
-
-		$rows = ( new InstallationFacts( new ProviderRegistry() ) )->environment();
-		self::assertSame( 'Default', $rows['PHP INI error_log'] );
-		self::assertSame( 'Unknown', $rows['Content free space'] );
-		self::assertSame( 'Unknown', $rows['Temp free space'] );
-		self::assertSame( 'Undefined', $rows['WP_ACCESSIBLE_HOSTS'] );
-		self::assertSame( 'Self-hosted / unrecognized', $rows['Hosting platform'] );
-		self::assertSame( 'Proxy headers detected', $rows['Reverse proxy / CDN'] );
-		self::assertSame( 'Classic', $rows['Active theme type'] );
-		self::assertSame( 'Standalone', $rows['Active theme hierarchy'] );
-		self::assertStringNotContainsString( 'nonexistent-canary-dir', implode( "\n", $rows ) );
-		self::assertStringNotContainsString( 'nonexistent-temp-canary', implode( "\n", $rows ) );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_support_report_package_flags_plain_text_summary_view_and_privacy_canaries(): void {
+		self::assertFalse( defined( 'WP_CONTENT_DIR' ) || defined( 'WP_ACCESSIBLE_HOSTS' ) || defined( 'PANTHEON_ENVIRONMENT' ) || defined( 'WPINC' ) );
+
+		require_once __DIR__ . '/SupportReportWordPressFunctions.php';
+		require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated runtime version fixture.
 		$GLOBALS['wp_version'] = '7.0.2';
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database version fixture.
@@ -128,8 +163,7 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 			}
 		};
 		$GLOBALS['ran_booster_support_version'] = '1.0.0-beta.60';
-		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated process fixture testing error_log withholding in summary.
-		ini_set( 'error_log', '/var/private/secret-php-error-canary.log' );
+		$this->set_error_log( '/var/private/secret-php-error-canary.log' );
 		$GLOBALS['ran_booster_test_active_plugins']    = array( 'secret-plugin/secret-plugin.php' );
 		$GLOBALS['ran_booster_test_active_stylesheet'] = 'secret-child-theme';
 		$GLOBALS['ran_booster_test_themes']            = array(
@@ -137,7 +171,6 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 			'secret-child-theme'      => self::theme_stub( 'secret-child-theme', 'secret-parent-theme', true, true ),
 			'secret-standalone-theme' => self::theme_stub( 'secret-standalone-theme', 'secret-standalone-theme', true ),
 		);
-		require_once __DIR__ . '/RuntimeSignalsWordPressFunctions.php';
 
 		$plugins       = self::plugin_repo_stub(
 			array(
@@ -221,10 +254,6 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		}
 		self::assertSame( '', SupportReport::plain_text_summary( 'not json' ) );
 
-		if ( ! defined( 'WPINC' ) ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated view-render fixture simulating WordPress bootstrap constant.
-			define( 'WPINC', 'wp-includes' );
-		}
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
 		$troubleshooting      = array( 'report_generated' => false );
@@ -245,6 +274,22 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 		self::assertStringContainsString( 'Copy plain-text summary', $generated_html );
 		self::assertStringContainsString( 'RAN Booster Support Summary', $generated_html );
 		self::assertStringNotContainsString( 'whsec_signingKeyCanary', $generated_html );
+	}
+
+	private function create_temp_dir( string $path ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary fixture directory.
+		self::assertTrue( mkdir( $path, 0777, true ) );
+		$this->created_temp_dirs[] = $path;
+		clearstatcache();
+	}
+
+	private function set_error_log( string $path ): void {
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated process fixture testing PHP INI error_log posture and withholding.
+		$previous = ini_set( 'error_log', $path );
+		self::assertIsString( $previous );
+		if ( null === $this->previous_error_log ) {
+			$this->previous_error_log = $previous;
+		}
 	}
 
 	/** @return array<string, string> */

@@ -1,9 +1,16 @@
 <?php
+/**
+ * Unit tests for local POSIX path, inode-identity, and bounded I/O custody helpers.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Secrets;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -13,27 +20,29 @@ use RAN\Secrets\PosixLockedFile;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
+use RAN\Tests\Support\AssertsExceptions;
 
 #[CoversClass( PosixLockedFile::class )]
 #[CoversClass( SecretsStorageUnavailable::class )]
 final class PosixLockedFileTest extends TestCase {
 
+	use AssertsExceptions;
+
 	private string $root;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		$this->root = sys_get_temp_dir() . '/ran-booster-posix-locked-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable native directory for POSIX helper tests.
-		self::assertTrue( mkdir( $this->root, 0700 ) );
+		self::make_dir( $this->root );
 		$real = realpath( $this->root );
 		self::assertIsString( $real );
 		$this->root = $real;
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		InMemorySiteKeyStore::reset( $this->root );
-		$this->remove_tree( $this->root );
+		self::remove_tree( $this->root );
 	}
 
 	/** @return array<string, array{string}> */
@@ -60,12 +69,8 @@ final class PosixLockedFileTest extends TestCase {
 		self::assertFalse( ( new PosixFilesystemProbe() )->probe( $path ) );
 
 		$secrets = new SecretsFile( $path, array(), null, new InMemorySiteKeyStore( $this->root ) );
-		try {
-			$secrets->assert_managed_storage_ready();
-			self::fail( 'SecretsFile must reject every non-canonical path.' );
-		} catch ( SecretsStorageUnavailable $failure ) {
-			self::assertNotSame( '', $failure->reason() );
-		}
+		$failure = self::assert_throws( SecretsStorageUnavailable::class, static fn () => $secrets->assert_managed_storage_ready(), 'SecretsFile must reject every non-canonical path.' );
+		self::assertNotSame( '', $failure->reason() );
 	}
 
 	public function test_unified_path_validator_accepts_hidden_managed_directory_paths(): void {
@@ -89,57 +94,29 @@ final class PosixLockedFileTest extends TestCase {
 			),
 			'synthetic-token-value'
 		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Overwrite disposable fixture ciphertext to exercise typed authentication reason.
-		self::assertNotFalse( file_put_contents( $path, 'corrupted-ciphertext' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Keep required 0600 mode so authentication fails rather than permission checks.
-		self::assertTrue( chmod( $path, 0600 ) );
-		try {
-			$secrets->has_healthy_managed_storage();
-			self::fail( 'Corrupted ciphertext must fail authentication.' );
-		} catch ( SecretsStorageUnavailable $failure ) {
-			self::assertSame( SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED, $failure->reason() );
-		}
+		self::write_bytes( $path, 'corrupted-ciphertext', 0600 );
+		self::assert_unhealthy_reason( $secrets, SecretsStorageUnavailable::REASON_AUTHENTICATION_FAILED, 'Corrupted ciphertext must fail authentication.' );
 
 		// Validly encrypt non-canonical JSON to trigger typed document invalid reason.
 		$key = $key_store->load( false );
 		self::assertIsString( $key );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write validly encrypted non-canonical JSON to exercise typed document reason.
-		self::assertNotFalse( file_put_contents( $path, $codec->encrypt( '{"schema_version":2,"credentials":{},"webhooks":{}}', $key ) ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Keep required 0600 mode.
-		self::assertTrue( chmod( $path, 0600 ) );
-		try {
-			$secrets->has_healthy_managed_storage();
-			self::fail( 'Non-canonical payload must fail with typed document reason.' );
-		} catch ( SecretsStorageUnavailable $failure ) {
-			self::assertSame( SecretsStorageUnavailable::REASON_DOCUMENT_INVALID, $failure->reason() );
-		}
+		self::write_bytes( $path, $codec->encrypt( '{"schema_version":2,"credentials":{},"webhooks":{}}', $key ), 0600 );
+		self::assert_unhealthy_reason( $secrets, SecretsStorageUnavailable::REASON_DOCUMENT_INVALID, 'Non-canonical payload must fail with typed document reason.' );
 
 		// Throwing key store must emit typed key unavailable reason.
-		$failing_keys       = new class() extends SiteKeyStore {
+		$failing_keys = new class() extends SiteKeyStore {
 			public function load( bool $repair_autoload = true ): ?string {
 				unset( $repair_autoload );
 				throw new \RuntimeException( 'Key option corrupted.' );
 			}
 		};
-		$broken_key_secrets = new SecretsFile( $path, array(), null, $failing_keys, $codec );
-		try {
-			$broken_key_secrets->has_healthy_managed_storage();
-			self::fail( 'Failing key store must emit typed key unavailable reason.' );
-		} catch ( SecretsStorageUnavailable $failure ) {
-			self::assertSame( SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE, $failure->reason() );
-		}
+		self::assert_unhealthy_reason( new SecretsFile( $path, array(), null, $failing_keys, $codec ), SecretsStorageUnavailable::REASON_KEY_UNAVAILABLE, 'Failing key store must emit typed key unavailable reason.' );
 	}
 
 	public function test_resolve_loaded_wp_config_path_accepts_canonical_in_root_and_rejects_symlinks(): void {
-		$wp_root = $this->root . '/wp';
-		$config  = $wp_root . '/wp-config.php';
-		$link    = $this->root . '/wp-config-link.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable WordPress root fixture.
-		self::assertTrue( mkdir( $wp_root, 0700 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create disposable wp-config fixture.
-		self::assertNotFalse( file_put_contents( $config, "<?php\n" ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.symlink_symlink -- Verify symlinked wp-config.php entries are refused.
-		self::assertTrue( symlink( $config, $link ) );
+		$wp_root = self::make_dir( $this->root . '/wp' );
+		$config  = self::write_bytes( $wp_root . '/wp-config.php', "<?php\n" );
+		$link    = self::make_symlink( $config, $this->root . '/wp-config-link.php' );
 
 		self::assertSame( $config, PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $config ) ) );
 		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $link ) ) );
@@ -147,75 +124,47 @@ final class PosixLockedFileTest extends TestCase {
 	}
 
 	public function test_resolve_loaded_wp_config_path_handles_parent_directory_and_multiple_loaded_configs(): void {
-		$parent_root  = $this->root . '/site';
-		$wp_root      = $parent_root . '/wordpress';
-		$in_root      = $wp_root . '/wp-config.php';
-		$above_root   = $parent_root . '/wp-config.php';
-		$parent_check = $parent_root . '/wp-settings.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable parent/child WordPress topology.
-		self::assertTrue( mkdir( $wp_root, 0700, true ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create disposable parent wp-config.php.
-		self::assertNotFalse( file_put_contents( $above_root, "<?php\n" ) );
+		$parent_root = $this->root . '/site';
+		$wp_root     = self::make_dir( $parent_root . '/wordpress', 0700, true );
+		$above_root  = self::write_bytes( $parent_root . '/wp-config.php', "<?php\n" );
 
 		self::assertSame( $above_root, PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $above_root ) ) );
 
 		// Multiple loaded wp-config.php files must be refused as ambiguous.
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create disposable in-root wp-config.php.
-		self::assertNotFalse( file_put_contents( $in_root, "<?php\n" ) );
+		$in_root = self::write_bytes( $wp_root . '/wp-config.php', "<?php\n" );
 		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $in_root, $above_root ) ) );
 
 		// A parent directory containing wp-settings.php is not a supported above-root config location.
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create wp-settings.php marker in parent directory.
-		self::assertNotFalse( file_put_contents( $parent_check, "<?php\n" ) );
+		self::write_bytes( $parent_root . '/wp-settings.php', "<?php\n" );
 		self::assertNull( PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $above_root ) ) );
 		self::assertSame( $in_root, PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $in_root ) ) );
 	}
 
 	public function test_write_all_handles_partial_writes_and_rejects_short_zero_overlength_and_false_writes(): void {
-		$path = $this->root . '/write-all.txt';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open disposable file handle for write_all unit assertions.
-		$handle = fopen( $path, 'w+b' );
-		self::assertIsResource( $handle );
+		$path   = $this->root . '/write-all.txt';
+		$handle = self::open_handle( $path, 'w+b' );
 		try {
-			$calls = 0;
-			self::assertTrue(
-				PosixLockedFile::write_all(
-					$handle,
-					'abcdef',
-					static function ( mixed $stream, string $remaining ) use ( &$calls ): int|false {
-						++$calls;
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write bounded 2-byte chunks to exercise short-write looping.
-						return fwrite( $stream, substr( $remaining, 0, 2 ) );
-					}
-				)
-			);
+			$calls  = 0;
+			$writer = static function ( mixed $stream, string $remaining ) use ( &$calls ): int|false {
+				++$calls;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write bounded 2-byte chunks to exercise short-write looping.
+				return fwrite( $stream, substr( $remaining, 0, 2 ) );
+			};
+			self::assertTrue( PosixLockedFile::write_all( $handle, 'abcdef', $writer ) );
 			self::assertSame( 3, $calls );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify all chunks were written intact.
-			self::assertSame( 'abcdef', file_get_contents( $path ) );
+			self::assertStringEqualsFile( $path, 'abcdef' );
 
 			self::assertFalse( PosixLockedFile::write_all( $handle, 'payload', static fn (): int => 0 ) );
 			self::assertFalse( PosixLockedFile::write_all( $handle, 'payload', static fn (): false => false ) );
 			self::assertFalse( PosixLockedFile::write_all( $handle, 'abc', static fn (): int => 4 ) );
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable unit-test handle.
-			fclose( $handle );
+			self::close_handle( $handle );
 		}
 	}
 
 	public function test_read_bounded_handle_accepts_exact_max_and_rejects_over_max_or_size_mismatch(): void {
-		$exact = $this->root . '/exact.txt';
-		$over  = $this->root . '/over.txt';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create exact-boundary fixture bytes.
-		self::assertNotFalse( file_put_contents( $exact, '12345' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create max+1 fixture bytes.
-		self::assertNotFalse( file_put_contents( $over, '123456' ) );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open exact fixture handle.
-		$exact_handle = fopen( $exact, 'rb' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open over-limit fixture handle.
-		$over_handle = fopen( $over, 'rb' );
-		self::assertIsResource( $exact_handle );
-		self::assertIsResource( $over_handle );
+		$exact_handle = self::open_handle( self::write_bytes( $this->root . '/exact.txt', '12345' ), 'rb' );
+		$over_handle  = self::open_handle( self::write_bytes( $this->root . '/over.txt', '123456' ), 'rb' );
 		try {
 			self::assertSame( '12345', PosixLockedFile::read_bounded_handle( $exact_handle, 5, 5 ) );
 			rewind( $exact_handle );
@@ -224,21 +173,14 @@ final class PosixLockedFileTest extends TestCase {
 			rewind( $over_handle );
 			self::assertNull( PosixLockedFile::read_bounded_handle( $over_handle, 5, 6 ) );
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable fixture handles.
-			fclose( $exact_handle );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable fixture handles.
-			fclose( $over_handle );
+			self::close_handle( $exact_handle );
+			self::close_handle( $over_handle );
 		}
 	}
 
 	public function test_unlink_exact_refuses_nonzero_inode_mismatch_and_deletes_exact_match(): void {
-		$target = $this->root . '/target.txt';
-		$other  = $this->root . '/other.txt';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create two distinct inodes for mismatch testing.
-		self::assertNotFalse( file_put_contents( $target, 'keep-me' ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create second distinct inode.
-		self::assertNotFalse( file_put_contents( $other, 'other' ) );
-
+		$target      = self::write_bytes( $this->root . '/target.txt', 'keep-me' );
+		$other       = self::write_bytes( $this->root . '/other.txt', 'other' );
 		$target_stat = lstat( $target );
 		$other_stat  = lstat( $other );
 		self::assertIsArray( $target_stat );
@@ -253,23 +195,16 @@ final class PosixLockedFileTest extends TestCase {
 	}
 
 	public function test_create_exclusive_temporary_refuses_symlinked_and_unwritable_directories(): void {
-		$real_dir = $this->root . '/real-dir';
-		$link_dir = $this->root . '/link-dir';
-		$ro_dir   = $this->root . '/readonly-dir';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real target directory for symlink check.
-		self::assertTrue( mkdir( $real_dir, 0700 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.symlink_symlink -- Create symlinked directory to verify refusal.
-		self::assertTrue( symlink( $real_dir, $link_dir ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create unwritable directory to verify refusal.
-		self::assertTrue( mkdir( $ro_dir, 0500 ) );
+		$real_dir = self::make_dir( $this->root . '/real-dir' );
+		$link_dir = self::make_symlink( $real_dir, $this->root . '/link-dir' );
+		$ro_dir   = self::make_dir( $this->root . '/readonly-dir', 0500 );
 
 		try {
 			self::assertNull( PosixLockedFile::create_exclusive_temporary( $link_dir, '.tmp-' ) );
 			self::assertNull( PosixLockedFile::create_exclusive_temporary( $ro_dir, '.tmp-' ) );
 			self::assertSame( array( '.', '..' ), scandir( $real_dir ) );
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions so tearDown can clean up.
-			chmod( $ro_dir, 0700 );
+			self::set_mode( $ro_dir, 0700 );
 		}
 	}
 
@@ -290,7 +225,53 @@ final class PosixLockedFileTest extends TestCase {
 		);
 	}
 
-	private function remove_tree( string $path ): void {
+	private static function assert_unhealthy_reason( SecretsFile $secrets, string $expected_reason, string $message ): void {
+		$failure = self::assert_throws( SecretsStorageUnavailable::class, static fn () => $secrets->has_healthy_managed_storage(), $message );
+		self::assertSame( $expected_reason, $failure->reason() );
+	}
+
+	private static function make_dir( string $path, int $mode = 0700, bool $recursive = false ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable native fixture directory.
+		self::assertTrue( mkdir( $path, $mode, $recursive ) );
+		return $path;
+	}
+
+	private static function write_bytes( string $path, string $bytes, ?int $mode = null ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable native fixture bytes.
+		self::assertNotFalse( file_put_contents( $path, $bytes ) );
+		if ( null !== $mode ) {
+			self::set_mode( $path, $mode );
+		}
+		return $path;
+	}
+
+	private static function set_mode( string $path, int $mode ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permissions on disposable fixture path.
+		self::assertTrue( chmod( $path, $mode ) );
+	}
+
+	private static function make_symlink( string $target, string $link ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.symlink_symlink -- Create disposable symlink fixture to exercise symlink refusal.
+		self::assertTrue( symlink( $target, $link ) );
+		return $link;
+	}
+
+	/** @return resource */
+	private static function open_handle( string $path, string $mode ): mixed {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open disposable native fixture handle.
+		$handle = fopen( $path, $mode );
+		self::assertIsResource( $handle );
+
+		return $handle;
+	}
+
+	/** @param resource $handle */
+	private static function close_handle( mixed $handle ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable native fixture handle.
+		self::assertTrue( fclose( $handle ) );
+	}
+
+	private static function remove_tree( string $path ): void {
 		if ( is_link( $path ) || is_file( $path ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native entries owned by this test.
 			unlink( $path );
@@ -302,7 +283,7 @@ final class PosixLockedFileTest extends TestCase {
 		$entries = scandir( $path );
 		foreach ( false === $entries ? array() : $entries as $entry ) {
 			if ( '.' !== $entry && '..' !== $entry ) {
-				$this->remove_tree( $path . '/' . $entry );
+				self::remove_tree( $path . '/' . $entry );
 			}
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native directories owned by this test.

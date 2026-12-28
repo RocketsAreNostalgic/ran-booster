@@ -1,0 +1,138 @@
+name: Live provider smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Twice-weekly off-peak UTC run; non-blocking and $0 on standard ubuntu-latest.
+    - cron: '17 4 * * 1,4'
+
+concurrency:
+  group: live-provider-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  live-provider-smoke:
+    name: Live ${{ matrix.label }}
+    # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: gh
+            label: GitHub (built-in)
+            repository: RocketsAreNostalgic/ran-wp-release-updater-example
+            branch: main
+            expected_plugin: ran-wp-release-updater-example/ran-wp-release-updater-example.php
+            release_channel: stable
+            expect_branch_redirect: '1'
+            expect_release_redirect: '1'
+            addon_zip_url: ''
+            addon_sha256: ''
+          # Phase 2: add Bitbucket Cloud (or future provider add-ons) here once published on Provider API 17:
+          # - provider: bb
+          #   label: Bitbucket Cloud (add-on)
+          #   repository: <public-workspace>/<public-example-plugin>
+          #   branch: main
+          #   expected_plugin: <slug>/<slug>.php
+          #   release_channel: stable
+          #   expect_branch_redirect: '0'
+          #   expect_release_redirect: '1'
+          #   addon_zip_url: https://github.com/RocketsAreNostalgic/ran-booster-bitbucket/releases/download/v.../ran-booster-bitbucket-....zip
+          #   addon_sha256: <64-hex-sha256>
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: wordpress_test
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=root"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up PHP 8.4 and WP-CLI
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          coverage: none
+          extensions: mysqli, sodium, zip, curl
+          tools: composer:v2, wp-cli:2.12.0
+
+      - name: Build exact Booster release archive
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_commit="$(git rev-parse HEAD)"
+          version="$(sed -nE 's/^[[:space:]]*\*[[:space:]]*Version:[[:space:]]*([^[:space:]]+).*/\1/p' ran-booster.php)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          bash scripts/build-release.sh "$source_commit" "$version"
+          archive="$GITHUB_WORKSPACE/build/ran-booster-${version}.zip"
+          unzip -tqq "$archive"
+          printf 'archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Provision disposable WordPress 7.2 site
+        id: wordpress
+        uses: ./.github/actions/provision-wordpress
+        with:
+          wordpress-version: '7.2'
+          php-version: '8.4'
+          wordpress-path: ${{ runner.temp }}/wordpress
+          site-title: RAN Booster Live Smoke
+          plugin-zip: ${{ steps.build.outputs.archive }}
+          mark-disposable: 'true'
+
+      - name: Enable development environment for live branch proofs
+        shell: bash
+        env:
+          RAN_WP_PATH: ${{ steps.wordpress.outputs.wordpress-path }}
+        run: |
+          set -euo pipefail
+          # Development environment allows live branch install/update alongside releases.
+          wp config set WP_ENVIRONMENT_TYPE development --path="$RAN_WP_PATH"
+
+      - name: Install external provider add-on (when configured)
+        if: ${{ matrix.addon_zip_url != '' }}
+        shell: bash
+        env:
+          RAN_WP_PATH: ${{ steps.wordpress.outputs.wordpress-path }}
+          RAN_ADDON_URL: ${{ matrix.addon_zip_url }}
+          RAN_ADDON_SHA256: ${{ matrix.addon_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RAN_ADDON_URL" == https://* ]]
+          [[ "$RAN_ADDON_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          addon_zip="$RUNNER_TEMP/provider-addon.zip"
+          curl -fsSL --proto '=https' --tlsv1.2 --output "$addon_zip" "$RAN_ADDON_URL"
+          printf '%s  %s\n' "$RAN_ADDON_SHA256" "$addon_zip" | sha256sum --check --strict
+          wp plugin install "$addon_zip" --path="$RAN_WP_PATH" --activate
+          rm -f -- "$addon_zip"
+
+      - name: Run live black-box provider smoke
+        shell: bash
+        env:
+          RAN_BOOSTER_LIVE_PROVIDER_SMOKE_DISPOSABLE: '1'
+          RAN_BOOSTER_WORDPRESS_PATH: ${{ steps.wordpress.outputs.wordpress-path }}
+          RAN_BOOSTER_LIVE_PROVIDER_TEST_URL: http://localhost
+          RAN_BOOSTER_LIVE_PROVIDER: ${{ matrix.provider }}
+          RAN_BOOSTER_LIVE_REPOSITORY: ${{ matrix.repository }}
+          RAN_BOOSTER_LIVE_BRANCH: ${{ matrix.branch }}
+          RAN_BOOSTER_LIVE_EXPECTED_PLUGIN: ${{ matrix.expected_plugin }}
+          RAN_BOOSTER_LIVE_RELEASE_CHANNEL: ${{ matrix.release_channel }}
+          RAN_BOOSTER_LIVE_EXPECT_BRANCH_REDIRECT: ${{ matrix.expect_branch_redirect }}
+          RAN_BOOSTER_LIVE_EXPECT_RELEASE_REDIRECT: ${{ matrix.expect_release_redirect }}
+        run: bash tests/WordPress/live-provider-smoke.sh

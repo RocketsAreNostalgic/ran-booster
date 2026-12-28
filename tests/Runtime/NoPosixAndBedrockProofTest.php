@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Runtime;
 
+use PHPUnit\Framework\Attributes\{After, Before};
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\SecretsStorageSetupPresenter;
 use RAN\Secrets\{PosixFilesystemProbe, PrivateLocationCandidateResolver, SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult, WpConfigSecretsPathWriter};
@@ -31,8 +32,8 @@ final class NoPosixAndBedrockProofTest extends TestCase {
 	private string $wp_plugin_dir;
 	private string $wp_config_path;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		if ( 'Windows' === PHP_OS_FAMILY ) {
 			self::markTestSkipped( 'No-posix and Bedrock proofs run on POSIX hosts.' );
 		}
@@ -41,8 +42,7 @@ final class NoPosixAndBedrockProofTest extends TestCase {
 		$base                     = rtrim( sys_get_temp_dir(), '/' );
 		$this->root               = $base . '/ran-booster-bedrock-proof-' . $suffix;
 		$this->temporary_boundary = $base . '/ran-booster-bedrock-tmp-' . $suffix;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated POSIX fixture directories with strict 0700 mode.
-		self::assertTrue( mkdir( $this->root, 0700 ) && mkdir( $this->temporary_boundary, 0700 ) );
+		self::make_dir( $this->root, $this->temporary_boundary );
 
 		$canonical_root = realpath( $this->root );
 		self::assertIsString( $canonical_root );
@@ -54,23 +54,16 @@ final class NoPosixAndBedrockProofTest extends TestCase {
 		$this->wp_plugin_dir  = $this->wp_content_dir . '/plugins';
 		$this->wp_config_path = $this->document_root . '/wp-config.php';
 
-		$dirs = array( $this->site_root, $this->site_root . '/config', $this->document_root, $this->document_root . '/wp', $this->wp_content_dir, $this->wp_plugin_dir, $this->wp_plugin_dir . '/ran-booster' );
-		foreach ( $dirs as $directory ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real Bedrock layout directories with 0700 mode.
-			self::assertTrue( mkdir( $directory, 0700 ) );
-		}
+		self::make_dir( $this->site_root, $this->site_root . '/config', $this->document_root, $this->document_root . '/wp', $this->wp_content_dir, $this->wp_plugin_dir, $this->wp_plugin_dir . '/ran-booster' );
 
 		$shim = "<?php\nrequire_once dirname( __DIR__ ) . '/vendor/autoload.php';\nrequire_once dirname( __DIR__ ) . '/config/application.php';\nrequire_once ABSPATH . 'wp-settings.php';\n";
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write Bedrock application.php and minimal wp-config.php shim without stock marker.
-		self::assertNotFalse( file_put_contents( $this->site_root . '/config/application.php', "<?php\n// Bedrock application configuration.\n" ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write Bedrock minimal wp-config.php shim without stock stop-editing marker.
-		self::assertNotFalse( file_put_contents( $this->wp_config_path, $shim ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restrict wp-config.php fixture to owner-only 0600 permissions.
-		self::assertTrue( chmod( $this->wp_config_path, 0600 ) );
+		self::write_file( $this->site_root . '/config/application.php', "<?php\n// Bedrock application configuration.\n" );
+		self::write_file( $this->wp_config_path, $shim );
+		self::assertTrue( self::chmod_path( $this->wp_config_path, 0600 ) );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		InMemorySiteKeyStore::reset();
 		foreach ( array( $this->root ?? '', $this->temporary_boundary ?? '' ) as $path ) {
 			if ( '' !== $path ) {
@@ -81,8 +74,7 @@ final class NoPosixAndBedrockProofTest extends TestCase {
 
 	public function test_disabled_posix_functions_fail_closed_with_accurate_diagnostics_and_zero_warnings(): void {
 		$storage_dir = $this->site_root . '/.ran-booster/0123456789abcdef';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private 0700 directories for no-posix subprocess proof.
-		self::assertTrue( mkdir( $this->site_root . '/.ran-booster', 0700 ) && mkdir( $storage_dir, 0700 ) );
+		self::make_dir( $this->site_root . '/.ran-booster', $storage_dir );
 
 		$probe_script = $this->temporary_boundary . '/no-posix-probe.php';
 		$payload      = array(
@@ -93,10 +85,9 @@ final class NoPosixAndBedrockProofTest extends TestCase {
 			'tmp_boundary' => $this->temporary_boundary,
 			'functions'    => self::DISABLED_POSIX,
 		);
-		$script       = '<?php declare(strict_types=1);' . "\n"
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode controlled fixture paths as PHP literals for the isolated no-posix child script.
-			. '$config = ' . var_export( $payload, true ) . ";\n"
-			. <<<'PHP'
+		$script       = <<<'PHP'
+<?php declare(strict_types=1);
+$config = json_decode( $argv[1], true, 512, JSON_THROW_ON_ERROR );
 error_reporting( E_ALL );
 set_error_handler( static function ( int $severity, string $message, string $file, int $line ): bool {
 	if ( 0 === ( error_reporting() & $severity ) ) {
@@ -148,10 +139,11 @@ echo json_encode(
 	JSON_THROW_ON_ERROR
 );
 PHP;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated child probe script for disabled posix_* verification.
-		self::assertNotFalse( file_put_contents( $probe_script, $script ) );
+		self::write_file( $probe_script, $script );
 
-		$command     = array( PHP_BINARY, '-d', 'error_reporting=E_ALL', '-d', 'display_errors=1', '-d', 'display_startup_errors=1', '-d', 'disable_functions=' . implode( ',', self::DISABLED_POSIX ), $probe_script );
+		$encoded_payload = wp_json_encode( $payload, JSON_THROW_ON_ERROR );
+		self::assertIsString( $encoded_payload );
+		$command     = array( PHP_BINARY, '-d', 'error_reporting=E_ALL', '-d', 'display_errors=1', '-d', 'display_startup_errors=1', '-d', 'disable_functions=' . implode( ',', self::DISABLED_POSIX ), $probe_script, $encoded_payload );
 		$descriptors = array(
 			1 => array( 'pipe', 'w' ),
 			2 => array( 'pipe', 'w' ),
@@ -161,10 +153,8 @@ PHP;
 		self::assertIsResource( $process );
 		$stdout = (string) stream_get_contents( $pipes[1] );
 		$stderr = (string) stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close isolated subprocess stdout and stderr pipes.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close isolated subprocess stderr pipe.
-		fclose( $pipes[2] );
+		self::close_pipe( $pipes[1] );
+		self::close_pipe( $pipes[2] );
 		self::assertSame( 0, proc_close( $process ), 'Subprocess failed: ' . $stderr . "\n" . $stdout );
 		self::assertSame( '', trim( $stderr ), 'Expected zero PHP warnings/notices on stderr.' );
 
@@ -180,8 +170,7 @@ PHP;
 	}
 
 	public function test_bedrock_automatic_wp_config_write_fails_closed_with_manual_guidance(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Snapshot Bedrock wp-config.php bytes before provisioning.
-		$original_config = (string) file_get_contents( $this->wp_config_path );
+		$original_config = self::read_file( $this->wp_config_path );
 		$provisioner     = $this->bedrock_provisioner( null, null );
 
 		$status = $provisioner->status();
@@ -194,8 +183,7 @@ PHP;
 		self::assertSame( 'marker_invalid', $result->code() );
 		self::assertIsString( $result->candidate_path() );
 		self::assertDirectoryDoesNotExist( dirname( $result->candidate_path() ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify zero byte mutation to Bedrock wp-config.php.
-		self::assertSame( $original_config, file_get_contents( $this->wp_config_path ) );
+		self::assertSame( $original_config, self::read_file( $this->wp_config_path ) );
 		self::assertFileDoesNotExist( $this->wp_config_path . '.ran-booster.lock' );
 		self::assertSame( array(), glob( $this->document_root . '/.ran-booster-wp-config-*' ) );
 
@@ -215,8 +203,7 @@ PHP;
 	public function test_bedrock_operator_storage_above_document_root_encrypts_locks_and_passes_diagnostics(): void {
 		$storage_dir  = $this->site_root . '/.ran-booster/bedrock-operator';
 		$storage_file = $storage_dir . '/ran-booster-store.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create operator-provisioned storage directories above Bedrock DOCUMENT_ROOT.
-		self::assertTrue( mkdir( $this->site_root . '/.ran-booster', 0700 ) && mkdir( $storage_dir, 0700 ) );
+		self::make_dir( $this->site_root . '/.ran-booster', $storage_dir );
 
 		$policies    = ShippedSecretPolicyCatalog::create();
 		$secrets     = SecretsFileTestFactory::create( $storage_file, array(), $policies );
@@ -242,8 +229,7 @@ PHP;
 		self::assertFileExists( $storage_file . '.lock' );
 		self::assertSame( 0600, fileperms( $storage_file ) & 0777 );
 		self::assertSame( 0600, fileperms( $storage_file . '.lock' ) & 0777 );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify ciphertext on disk does not contain plaintext token.
-		self::assertStringNotContainsString( $token, (string) file_get_contents( $storage_file ) );
+		self::assertStringNotContainsString( $token, self::read_file( $storage_file ) );
 
 		$material = $secrets->credential_material( 'gh', 'bedrock-pat' );
 		self::assertIsArray( $material );
@@ -265,8 +251,7 @@ PHP;
 		);
 
 		foreach ( $unsafe_roots as $label => $directory ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real unsafe boundary candidate directory for rejection proof.
-			self::assertTrue( mkdir( $directory, 0700 ) );
+			self::make_dir( $directory );
 			$candidate = $directory . '/ran-booster-store.json';
 			foreach ( array( true, false ) as $operator_configured ) {
 				self::assertFalse( $resolver->validate_configured( $candidate, $this->abspath, $this->wp_content_dir, $this->wp_plugin_dir . '/ran-booster', $this->document_root, $operator_configured, false, array( $this->wp_plugin_dir ) ), 'Boundary must reject ' . $label );
@@ -292,10 +277,10 @@ PHP;
 			'wp_config'   => $this->wp_config_path,
 		);
 
-		return new class( new PrivateLocationCandidateResolver( $this->temporary_boundary ), new PosixFilesystemProbe(), new WpConfigSecretsPathWriter(), $secrets, $layout, $configured_path ) extends SecretsStorageProvisioner {
+		return new class( $this->temporary_boundary, $secrets, $layout, $configured_path ) extends SecretsStorageProvisioner {
 			/** @param array{abspath: string, content_dir: string, plugins_dir: string, doc_root: string, wp_config: string} $layout */
-			public function __construct( PrivateLocationCandidateResolver $resolver, PosixFilesystemProbe $probe, WpConfigSecretsPathWriter $writer, ?SecretsFile $secrets, private readonly array $layout, private readonly ?string $configured_file ) {
-				parent::__construct( $resolver, $probe, $writer, $secrets );
+			public function __construct( string $temporary_boundary, ?SecretsFile $secrets, private readonly array $layout, private readonly ?string $configured_file ) {
+				parent::__construct( new PrivateLocationCandidateResolver( $temporary_boundary ), new PosixFilesystemProbe(), new WpConfigSecretsPathWriter(), $secrets );
 			}
 
 			protected function wordpress_root(): string {
@@ -322,26 +307,59 @@ PHP;
 		};
 	}
 
+	private static function make_dir( string ...$paths ): void {
+		foreach ( $paths as $path ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private 0700 POSIX fixture directories.
+			self::assertTrue( mkdir( $path, 0700 ) );
+		}
+	}
+
+	private static function write_file( string $path, string $contents ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated PHP fixtures for the runtime proofs.
+		self::assertNotFalse( file_put_contents( $path, $contents ) );
+	}
+
+	private static function read_file( string $path ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect exact fixture bytes on disk.
+		$contents = file_get_contents( $path );
+		self::assertIsString( $contents );
+		return $contents;
+	}
+
+	private static function chmod_path( string $path, int $mode ): bool {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set POSIX permissions on non-symlink isolated fixtures only.
+		return ! is_link( $path ) && file_exists( $path ) && chmod( $path, $mode );
+	}
+
+	/** @param resource $pipe */
+	private static function close_pipe( $pipe ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release child output pipes before waiting for exit.
+		fclose( $pipe );
+	}
+
+	/** Unlink symlinks themselves and avoid assertions during teardown. */
 	private function remove_tree( string $path ): void {
-		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
+		$link = is_link( $path );
+		if ( $link || ! is_dir( $path ) ) {
+			if ( $link || file_exists( $path ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove a fixture file or link without following it.
+				unlink( $path );
+			}
 			return;
 		}
-		if ( is_link( $path ) || ! is_dir( $path ) ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Ensure fixture file is writable before cleanup.
-			@chmod( $path, 0600 );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated Bedrock fixture file.
-			unlink( $path );
+		if ( ! self::chmod_path( $path, 0700 ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Ensure fixture directory is traversable before cleanup.
-		@chmod( $path, 0700 );
 		$entries = scandir( $path );
-		foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
+		if ( false === $entries ) {
+			return;
+		}
+		foreach ( $entries as $entry ) {
 			if ( '.' !== $entry && '..' !== $entry ) {
 				$this->remove_tree( $path . '/' . $entry );
 			}
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated Bedrock fixture directory.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
 		rmdir( $path );
 	}
 }

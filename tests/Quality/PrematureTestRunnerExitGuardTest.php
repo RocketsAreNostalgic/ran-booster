@@ -1,6 +1,6 @@
 <?php
 /**
- * Regression tests for the PHPUnit premature in-process exit guard (#2390).
+ * Regression tests for the PHPUnit premature exit guard.
  *
  * @package RAN\Booster\Tests
  */
@@ -13,12 +13,12 @@ use Closure;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Verifies that PHPUnit fails non-zero when an in-process exit or die truncates execution,
- * while normal runs, separate-process tests, and CLI metadata flags stay unaffected.
+ * Verifies that PHPUnit fails non-zero when collection or execution stops prematurely,
+ * while normal runs, separate-process tests, CLI metadata flags, and CLI/path errors stay unaffected.
  */
 final class PrematureTestRunnerExitGuardTest extends TestCase {
 
-	private const GUARD_MARKER = 'PHPUnit terminated prematurely during test execution';
+	private const GUARD_MARKER = 'PHPUnit stopped before finishing';
 
 	public function test_in_process_exit_and_die_fail_phpunit_with_stderr_diagnostic(): void {
 		$cases = array(
@@ -52,7 +52,40 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 					$result = $this->run_phpunit( array( '--do-not-cache-result', $file ) );
 
 					self::assertSame( 1, $result['exit'], $label . ': ' . $result['stdout'] . "\n" . $result['stderr'] );
-					self::assertStringContainsString( self::GUARD_MARKER, $result['stderr'], $label );
+					self::assertStringContainsString( self::GUARD_MARKER . ' test execution', $result['stderr'], $label );
+					self::assertStringContainsString( $case['expected'], $result['stderr'], $label );
+				}
+			}
+		);
+	}
+
+	public function test_collection_phase_exits_in_data_provider_and_file_load_fail_phpunit(): void {
+		$provider_import = "use PHPUnit\\Framework\\Attributes\\DataProvider;\n";
+		$cases           = array(
+			'data_provider_exit_zero' => array(
+				'filename' => 'SyntheticDataProviderExitZeroTest.php',
+				'source'   => self::synthetic_test_source(
+					'SyntheticDataProviderExitZeroTest',
+					"public static function exit_provider(): array { exit( 0 ); }\n\t#[DataProvider( 'exit_provider' )] public function test_never_runs( bool \$flag ): void { self::assertTrue( \$flag ); }",
+					$provider_import
+				),
+				'expected' => '(active data provider: SyntheticDataProviderExitZeroTest::exit_provider)',
+			),
+			'file_load_exit_zero'     => array(
+				'filename' => 'SyntheticFileLoadExitZeroTest.php',
+				'source'   => "<?php\ndeclare(strict_types=1);\nexit( 0 );\n",
+				'expected' => '(during test file loading)',
+			),
+		);
+
+		$this->with_temp_directory(
+			function ( string $directory ) use ( $cases ): void {
+				foreach ( $cases as $label => $case ) {
+					$file   = $this->write_temp_test( $directory, $case['filename'], $case['source'] );
+					$result = $this->run_phpunit( array( '--do-not-cache-result', $file ) );
+
+					self::assertSame( 1, $result['exit'], $label . ': ' . $result['stdout'] . "\n" . $result['stderr'] );
+					self::assertStringContainsString( self::GUARD_MARKER . ' test collection', $result['stderr'], $label );
 					self::assertStringContainsString( $case['expected'], $result['stderr'], $label );
 				}
 			}
@@ -77,17 +110,58 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 		);
 	}
 
-	public function test_cli_metadata_invocations_exit_zero_without_guard_diagnostic(): void {
-		$version = $this->run_phpunit( array( '--version' ) );
-		self::assertSame( 0, $version['exit'], $version['stdout'] . "\n" . $version['stderr'] );
-		self::assertStringContainsString( 'PHPUnit', $version['stdout'] );
-		self::assertStringNotContainsString( self::GUARD_MARKER, $version['stderr'] );
-
+	public function test_cli_metadata_and_error_invocations_preserve_exit_codes_and_clean_stderr(): void {
 		$target = dirname( __DIR__ ) . DIRECTORY_SEPARATOR . 'Quality' . DIRECTORY_SEPARATOR . 'TestTemporaryDirectoryIsolationTest.php';
-		$listed = $this->run_phpunit( array( '--list-tests', $target ) );
-		self::assertSame( 0, $listed['exit'], $listed['stdout'] . "\n" . $listed['stderr'] );
-		self::assertStringContainsString( 'TestTemporaryDirectoryIsolationTest::test_this_process_uses_its_own_temporary_directory', $listed['stdout'] );
-		self::assertStringNotContainsString( self::GUARD_MARKER, $listed['stderr'] );
+
+		$cases = array(
+			'version'         => array(
+				'args'     => array( '--version' ),
+				'exit'     => 0,
+				'expected' => 'PHPUnit',
+			),
+			'help'            => array(
+				'args'     => array( '--help' ),
+				'exit'     => 0,
+				'expected' => 'Usage:',
+			),
+			'list_suites'     => array(
+				'args'     => array( '--list-suites' ),
+				'exit'     => 0,
+				'expected' => 'Unit Tests',
+			),
+			'list_groups'     => array(
+				'args'     => array( '--list-groups', $target ),
+				'exit'     => 0,
+				'expected' => 'Available test group',
+			),
+			'list_tests'      => array(
+				'args'     => array( '--list-tests', $target ),
+				'exit'     => 0,
+				'expected' => 'TestTemporaryDirectoryIsolationTest::test_this_process_uses_its_own_temporary_directory',
+			),
+			'no_match_filter' => array(
+				'args'     => array( '--do-not-cache-result', '--filter', 'does_not_exist_xyz', $target ),
+				'exit'     => 0,
+				'expected' => 'No tests executed!',
+			),
+			'invalid_flag'    => array(
+				'args'     => array( '--not-a-real-flag' ),
+				'exit'     => 2,
+				'expected' => 'Unknown option',
+			),
+			'missing_path'    => array(
+				'args'     => array( 'tests/DoesNotExistTest.php' ),
+				'exit'     => 2,
+				'expected' => 'not found',
+			),
+		);
+
+		foreach ( $cases as $label => $case ) {
+			$result = $this->run_phpunit( $case['args'] );
+			self::assertSame( $case['exit'], $result['exit'], $label . ': ' . $result['stdout'] . "\n" . $result['stderr'] );
+			self::assertStringContainsString( $case['expected'], $result['stdout'], $label );
+			self::assertStringNotContainsString( self::GUARD_MARKER, $result['stderr'], $label );
+		}
 	}
 
 	public function test_separate_process_tests_pass_and_fail_cleanly(): void {

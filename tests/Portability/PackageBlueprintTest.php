@@ -84,7 +84,7 @@ final class PackageBlueprintTest extends TestCase {
 			),
 			secret: 'secret-canary-value'
 		);
-		$json       = self::blueprint_json( array( self::package() ), array( $credential ) );
+		$json       = self::blueprint_json( credentials: array( $credential ) );
 
 		self::assertSame( $json, PackageBlueprint::from_json( $json )->canonical_json() );
 		self::assertStringContainsString( '"configuration":{"owner":"team","scope":"repo"}', $json );
@@ -128,14 +128,13 @@ final class PackageBlueprintTest extends TestCase {
 		);
 
 		$empty = self::credential( label: 'Empty', kind: 'custom', secret: $secret );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Assert the portable empty-configuration JSON object shape.
-		self::assertSame( '{}', json_encode( $empty->to_array()['configuration'], JSON_THROW_ON_ERROR ) );
+		self::assertSame( '{}', self::encode_json( $empty->to_array()['configuration'], canonical: false ) );
 	}
 
 	public function test_nested_credential_secret_is_absent_from_default_object_inspection(): void {
 		$marker     = 'private-storage-secret-marker';
 		$credential = self::credential( secret: $marker );
-		$blueprint  = new PackageBlueprint( array( self::package() ), array( $credential ) );
+		$blueprint  = self::blueprint( credentials: array( $credential ) );
 
 		foreach ( array( $credential, $blueprint ) as $value ) {
 			foreach ( self::inspection_outputs( $value ) as $output ) {
@@ -154,7 +153,7 @@ final class PackageBlueprintTest extends TestCase {
 	public function test_unannotated_forwarding_trace_and_exception_rendering_redact_credential_objects(): void {
 		$marker     = 'unannotated-forwarding-secret-marker';
 		$credential = self::credential( secret: $marker );
-		$blueprint  = new PackageBlueprint( array( self::package() ), array( $credential ) );
+		$blueprint  = self::blueprint( credentials: array( $credential ) );
 
 		self::with_exception_trace_args(
 			static function () use ( $credential, $blueprint, $marker ): void {
@@ -166,7 +165,7 @@ final class PackageBlueprintTest extends TestCase {
 
 				self::assertSame( $credential, $trace[0]['args'][0] ?? null );
 				self::assertSame( $blueprint, $trace[0]['args'][1] ?? null );
-				self::assertStringNotContainsString( $marker, self::export_trace( $exception ) );
+				self::assertStringNotContainsString( $marker, self::export_value( $trace ) );
 				self::assertStringNotContainsString( $marker, (string) $exception );
 			}
 		);
@@ -174,7 +173,7 @@ final class PackageBlueprintTest extends TestCase {
 
 	public function test_credential_bearing_blueprint_refuses_php_serialization_without_secret_leakage(): void {
 		$marker    = 'private-storage-secret-marker';
-		$blueprint = new PackageBlueprint( array( self::package() ), array( self::credential( secret: $marker ) ) );
+		$blueprint = self::blueprint( credentials: array( self::credential( secret: $marker ) ) );
 
 		self::with_exception_trace_args(
 			static function () use ( $blueprint, $marker ): void {
@@ -186,7 +185,7 @@ final class PackageBlueprintTest extends TestCase {
 
 				self::assertStringContainsString( 'Serialization', $exception->getMessage() );
 				self::assertStringNotContainsString( $marker, $exception->getMessage() );
-				self::assertStringNotContainsString( $marker, self::export_trace( $exception ) );
+				self::assertStringNotContainsString( $marker, self::export_value( $exception->getTrace() ) );
 			}
 		);
 	}
@@ -204,7 +203,7 @@ final class PackageBlueprintTest extends TestCase {
 	public function test_credential_secret_is_redacted_from_constructor_and_parser_traces( string $source ): void {
 		$canary      = 'constructor' === $source ? 'trace-secret-canary' : 'parser-trace-secret-canary';
 		$parser_json = 'parser' === $source
-			? str_replace( '"kind":"classic"', '"kind":""', self::blueprint_json( array( self::package() ), array( self::credential( secret: $canary ) ) ) )
+			? str_replace( '"kind":"classic"', '"kind":""', self::blueprint_json( credentials: array( self::credential( secret: $canary ) ) ) )
 			: '';
 
 		self::with_exception_trace_args(
@@ -216,7 +215,7 @@ final class PackageBlueprintTest extends TestCase {
 						: PackageBlueprint::from_json( $parser_json )
 				);
 
-				self::assertStringNotContainsString( $canary, self::export_trace( $exception ) );
+				self::assertStringNotContainsString( $canary, self::export_value( $exception->getTrace() ) );
 			}
 		);
 	}
@@ -240,7 +239,7 @@ final class PackageBlueprintTest extends TestCase {
 	/** @param array<string, mixed> $configuration */
 	#[DataProvider( 'provide_credential_configuration_cases' )]
 	public function test_empty_and_structured_credential_configuration_round_trips( array $configuration, ?string $expected_fragment ): void {
-		$json = self::blueprint_json( array( self::package() ), array( self::credential( kind: 'custom', configuration: $configuration ) ) );
+		$json = self::blueprint_json( credentials: array( self::credential( kind: 'custom', configuration: $configuration ) ) );
 
 		self::assertSame( $json, PackageBlueprint::from_json( $json )->canonical_json() );
 		if ( null !== $expected_fragment ) {
@@ -299,7 +298,7 @@ final class PackageBlueprintTest extends TestCase {
 	public function test_public_lookup_role_travels_only_when_held_and_only_in_v3(): void {
 		$lookup = self::credential( label: 'Lookup token', secret: 'lookup-secret', packages: array(), public_lookup: true );
 		$plain  = self::credential( label: 'Package token', secret: 'package-secret' );
-		$json   = self::blueprint_json( array( self::package() ), array( $lookup, $plain ) );
+		$json   = self::blueprint_json( credentials: array( $lookup, $plain ) );
 		$read   = PackageBlueprint::from_json( $json );
 
 		self::assertStringContainsString( '"version":3', $json );
@@ -322,13 +321,13 @@ final class PackageBlueprintTest extends TestCase {
 
 	public function test_v2_documents_keep_their_bytes_and_secret_free_artifact_identity(): void {
 		$credential = self::credential();
-		$v2         = self::blueprint_json( array( self::package() ), array( $credential ), 2 );
+		$v2         = self::blueprint_json( credentials: array( $credential ), version: 2 );
 		$read       = PackageBlueprint::from_json( $v2 );
 		$read_other = PackageBlueprint::from_json( str_replace( '"secret":"secret"', '"secret":"rotated-secret"', $v2 ) );
 
 		self::assertSame( hash( 'sha256', str_replace( ',"secret":"secret"', '', $v2 ) ), $read->artifact_identity() );
 		self::assertSame( $read->artifact_identity(), $read_other->artifact_identity() );
-		self::assertNotSame( $read->artifact_identity(), ( new PackageBlueprint( array( self::package() ), array( $credential ) ) )->artifact_identity() );
+		self::assertNotSame( $read->artifact_identity(), self::blueprint( credentials: array( $credential ) )->artifact_identity() );
 		self::assertFalse( $read->credentials[0]->public_lookup );
 		self::assertStringContainsString( '"version":3', $read->canonical_json() );
 	}
@@ -336,20 +335,17 @@ final class PackageBlueprintTest extends TestCase {
 	public function test_dual_use_credential_is_one_record_and_one_lookup_per_provider(): void {
 		$dual = self::credential( public_lookup: true );
 
-		self::assertSame( array( self::identity() ), PackageBlueprint::from_json( self::blueprint_json( array( self::package() ), array( $dual ) ) )->credentials[0]->packages );
+		self::assertSame( array( self::identity() ), PackageBlueprint::from_json( self::blueprint_json( credentials: array( $dual ) ) )->credentials[0]->packages );
 		self::assertCount(
 			2,
-			( new PackageBlueprint(
-				array( self::package() ),
-				array( $dual, self::credential( provider: 'bb', label: 'Other', kind: 'app-password', secret: 'other', packages: array(), public_lookup: true ) )
-			) )->credentials
+			self::blueprint( credentials: array( $dual, self::credential( provider: 'bb', label: 'Other', kind: 'app-password', secret: 'other', packages: array(), public_lookup: true ) ) )->credentials
 		);
 
 		foreach ( array(
 			self::credential( packages: array(), public_lookup: true ),
 			self::credential( label: 'Second', secret: 'second-secret', packages: array(), public_lookup: true ),
 		) as $second ) {
-			self::assert_throws( InvalidArgumentException::class, static fn (): PackageBlueprint => new PackageBlueprint( array( self::package() ), array( $dual, $second ) ) );
+			self::assert_throws( InvalidArgumentException::class, static fn (): PackageBlueprint => self::blueprint( credentials: array( $dual, $second ) ) );
 		}
 	}
 
@@ -371,8 +367,8 @@ final class PackageBlueprintTest extends TestCase {
 	public function test_secret_changes_keep_artifact_identity_while_remaining_distinct_for_canonical_json_and_membership(): void {
 		$known     = self::credential( secret: 'first-secret-marker' );
 		$different = self::credential( secret: 'second-secret-marker' );
-		$blueprint = new PackageBlueprint( array( self::package() ), array( $known ) );
-		$changed   = new PackageBlueprint( array( self::package() ), array( $different ) );
+		$blueprint = self::blueprint( credentials: array( $known ) );
+		$changed   = self::blueprint( credentials: array( $different ) );
 
 		self::assertNotSame( $blueprint->canonical_json(), $changed->canonical_json() );
 		self::assertSame( $blueprint->artifact_identity(), $changed->artifact_identity() );
@@ -403,10 +399,7 @@ final class PackageBlueprintTest extends TestCase {
 		);
 
 		// A lookup-only credential with the same non-secret profile as a package credential also round-trips cleanly.
-		$lookup_json = self::blueprint_json(
-			array( self::package() ),
-			array( self::credential( secret: 'package-secret' ), self::credential( secret: 'lookup-secret', packages: array(), public_lookup: true ) )
-		);
+		$lookup_json = self::blueprint_json( credentials: array( self::credential( secret: 'package-secret' ), self::credential( secret: 'lookup-secret', packages: array(), public_lookup: true ) ) );
 		self::assertCount( 2, PackageBlueprint::from_json( $lookup_json )->credentials );
 	}
 
@@ -424,17 +417,15 @@ final class PackageBlueprintTest extends TestCase {
 		);
 
 		foreach ( array( 2, 3 ) as $version ) {
-			$context         = 'v' . $version;
-			$read_original   = $build( 'secret-mmm', 'secret-zzz', $version );
-			$read_rotated_01 = $build( 'secret-mmm', 'secret-aaa', $version );
-			$read_rotated_1  = $build( 'secret-zzz-2', 'secret-zzz', $version );
+			$context       = 'v' . $version;
+			$read_original = $build( 'secret-mmm', 'secret-zzz', $version );
 
 			self::assertSame( array( '01', '1' ), array_column( $read_original->packages, 'identifier' ), $context );
 			self::assertSame( array( '01', '1' ), array_column( $read_original->credentials, 'label' ), $context );
-			self::assertSame( array( '01', '1' ), array_column( $read_rotated_01->credentials, 'label' ), $context );
-			self::assertSame( array( '01', '1' ), array_column( $read_rotated_1->credentials, 'label' ), $context );
-			self::assertSame( $read_original->artifact_identity(), $read_rotated_01->artifact_identity(), $context );
-			self::assertSame( $read_original->artifact_identity(), $read_rotated_1->artifact_identity(), $context );
+			foreach ( array( $build( 'secret-mmm', 'secret-aaa', $version ), $build( 'secret-zzz-2', 'secret-zzz', $version ) ) as $rotated ) {
+				self::assertSame( array( '01', '1' ), array_column( $rotated->credentials, 'label' ), $context );
+				self::assertSame( $read_original->artifact_identity(), $rotated->artifact_identity(), $context );
+			}
 		}
 	}
 
@@ -456,8 +447,7 @@ final class PackageBlueprintTest extends TestCase {
 
 		// 2. Legacy V3: old `<=>` ordered the 6-key package record before the 7-key lookup record (`[false, true]`).
 		$v3_new_json = self::blueprint_json(
-			array( self::package() ),
-			array(
+			credentials: array(
 				self::credential( label: 'Lookup token', configuration: array( 'owner' => '' ), secret: 'lookup-secret-one', packages: array(), public_lookup: true ),
 				self::credential( label: 'Package token', configuration: array( 'owner' => '' ), secret: 'package-secret-one' ),
 			)
@@ -502,7 +492,7 @@ final class PackageBlueprintTest extends TestCase {
 
 	/** @return array<string, array{string}> */
 	public static function provide_invalid_blueprint_json_cases(): array {
-		$canonical = self::blueprint_json( array( self::package() ) );
+		$canonical = self::blueprint_json();
 
 		return array(
 			'removed v1 created_at'   => array( str_replace( '"version":3', '"version":3,"created_at":"2026-07-20T00:00:00Z"', $canonical ) ),
@@ -731,31 +721,28 @@ final class PackageBlueprintTest extends TestCase {
 	private static function with_exception_trace_args( Closure $callback ): void {
 		$previous = ini_get( 'zend.exception_ignore_args' );
 		self::assertIsString( $previous );
-		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Test-only setting forces exception trace arguments on for redaction assertions.
-		self::assertNotFalse( ini_set( 'zend.exception_ignore_args', '0' ) );
+		self::assertNotFalse( self::set_exception_ignore_args( '0' ) );
 
 		try {
 			$callback();
 		} finally {
-			// phpcs:ignore WordPress.PHP.IniSet.Risky -- Restore the test process setting after trace redaction assertions.
-			ini_set( 'zend.exception_ignore_args', $previous );
+			self::set_exception_ignore_args( $previous );
 		}
 
 		self::assertSame( $previous, ini_get( 'zend.exception_ignore_args' ) );
 	}
 
-	private static function export_trace( Throwable $exception ): string {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Test-only inspection proves sensitive values stay redacted in traces.
-		return var_export( $exception->getTrace(), true );
+	private static function set_exception_ignore_args( string $value ): string|false {
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Test-only toggle forces and restores exception trace arguments for redaction assertions.
+		return ini_set( 'zend.exception_ignore_args', $value );
 	}
 
-	private static function assert_legacy_order_identity(
-		string $new_json,
-		string $legacy_json,
-		string $secret,
-		string $rotated_secret,
-		string $context = ''
-	): PackageBlueprint {
+	private static function export_value( mixed $value ): string {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Test-only inspection proves sensitive values stay redacted.
+		return var_export( $value, true );
+	}
+
+	private static function assert_legacy_order_identity( string $new_json, string $legacy_json, string $secret, string $rotated_secret, string $context = '' ): PackageBlueprint {
 		self::assertNotSame( $new_json, $legacy_json, $context );
 		$read_new     = PackageBlueprint::from_json( $new_json );
 		$read_legacy  = PackageBlueprint::from_json( $legacy_json );
@@ -768,20 +755,26 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	/**
-	 * @param list<BlueprintPackage>         $packages
-	 * @param list<BlueprintCredential>|null $credentials
+	 * @param list<BlueprintPackage>|null $packages
+	 * @param list<BlueprintCredential>   $credentials
 	 */
-	private static function blueprint_json( array $packages, ?array $credentials = null, int $version = PackageBlueprint::VERSION ): string {
-		$blueprint = null === $credentials ? new PackageBlueprint( $packages ) : new PackageBlueprint( $packages, $credentials );
-		$json      = $blueprint->canonical_json();
+	private static function blueprint( ?array $packages = null, array $credentials = array() ): PackageBlueprint {
+		return new PackageBlueprint( $packages ?? array( self::package() ), $credentials );
+	}
+
+	/**
+	 * @param list<BlueprintPackage>|null $packages
+	 * @param list<BlueprintCredential>   $credentials
+	 */
+	private static function blueprint_json( ?array $packages = null, array $credentials = array(), int $version = PackageBlueprint::VERSION ): string {
+		$json = self::blueprint( $packages, $credentials )->canonical_json();
 
 		return 2 === $version ? str_replace( '"version":3', '"version":2', $json ) : $json;
 	}
 
-	/** @param array<string, mixed> $document */
-	private static function encode_json( array $document ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract fixture outside WordPress.
-		return json_encode( $document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+	private static function encode_json( mixed $value, bool $canonical = true ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract and object-inspection JSON fixture outside WordPress.
+		return json_encode( $value, $canonical ? ( JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) : JSON_THROW_ON_ERROR );
 	}
 
 	/**
@@ -795,13 +788,9 @@ final class PackageBlueprintTest extends TestCase {
 		array $configuration = array(),
 		string $secret = 'secret',
 		?array $packages = null,
-		?bool $public_lookup = null
+		bool $public_lookup = false
 	): BlueprintCredential {
-		$resolved_packages = $packages ?? array( self::identity() );
-
-		return null === $public_lookup
-			? new BlueprintCredential( $provider, $label, $kind, $configuration, $secret, $resolved_packages )
-			: new BlueprintCredential( $provider, $label, $kind, $configuration, $secret, $resolved_packages, $public_lookup );
+		return new BlueprintCredential( $provider, $label, $kind, $configuration, $secret, $packages ?? array( self::identity() ), $public_lookup );
 	}
 
 	/**
@@ -879,14 +868,10 @@ final class PackageBlueprintTest extends TestCase {
 			'var_dump'        => $dump,
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- Test-only inspection of default object printing behavior.
 			'print_r'         => print_r( $value, true ),
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Test-only inspection of default object export behavior.
-			'var_export'      => var_export( $value, true ),
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test-only inspection of default JSON object projection.
-			'json'            => json_encode( $value, JSON_THROW_ON_ERROR ),
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Test-only inspection of array casting behavior.
-			'array_cast'      => var_export( (array) $value, true ),
-			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Test-only inspection of public-object-variable behavior.
-			'get_object_vars' => var_export( get_object_vars( is_object( $value ) ? $value : (object) $value ), true ),
+			'var_export'      => self::export_value( $value ),
+			'json'            => self::encode_json( $value, canonical: false ),
+			'array_cast'      => self::export_value( (array) $value ),
+			'get_object_vars' => self::export_value( get_object_vars( is_object( $value ) ? $value : (object) $value ) ),
 		);
 	}
 }

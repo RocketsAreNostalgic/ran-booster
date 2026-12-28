@@ -1,24 +1,41 @@
 name: Playwright smoke
 
-# Runs deterministic Playwright browser smoke journeys (chromium-smoke and
-# chromium-nojs-smoke) against a disposable WordPress 7.2 + MySQL 8.4 + PHP 8.3
-# environment with loopback provider stubbing (zero live GitHub/Bitbucket calls).
+# Runs deterministic Playwright browser journeys against a disposable WordPress
+# 7.2 + MySQL 8.4 + PHP 8.3 environment with loopback provider stubbing (zero
+# live GitHub/Bitbucket calls) on standard GitHub-hosted $0 ubuntu-latest runners.
 #
 # Trigger cadence:
-# - pull_request: path-filtered to admin UI, core admin dispatch/views, E2E
-#   harness/journeys, Playwright config, and this workflow file.
-# - schedule: weekly on main (Mondays 06:17 UTC) to catch browser/WordPress drift.
-# - workflow_dispatch: manual on-demand runs.
+# - pull_request: runs chromium-smoke and chromium-nojs-smoke when admin UI,
+#   core admin/runtime/WordPress/Deployment/Webhook PHP, Composer locks, E2E
+#   harness/journeys, Playwright config, or this workflow file change.
+# - schedule: nightly on main (05:17 UTC) running chromium-full and chromium-nojs
+#   (non-blocking on PRs).
+# - workflow_dispatch: manual on-demand run (defaults to full + no-JS for
+#   pre-release verification; optional suite=smoke override).
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Playwright project tier to run
+        required: false
+        default: full
+        type: choice
+        options:
+          - full
+          - smoke
   schedule:
-    - cron: '17 6 * * 1'
+    - cron: '17 5 * * *'
   pull_request:
     paths:
+      - 'composer.json'
+      - 'composer.lock'
       - 'views/**'
       - 'assets/**'
       - 'RAN/Admin/**'
+      - 'RAN/Deployment/**'
+      - 'RAN/Webhook/**'
+      - 'RAN/WordPress/**'
       - 'RAN/Booster.php'
       - 'RAN/Dashboard.php'
       - 'RAN/Dispatcher.php'
@@ -35,9 +52,10 @@ permissions:
 
 jobs:
   playwright-smoke:
-    name: Playwright smoke (WordPress 7.2 / MySQL 8.4 / PHP 8.3)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    name: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'smoke')) && 'Playwright smoke (WordPress 7.2 / MySQL 8.4 / PHP 8.3)' || 'Playwright full + no-JS (WordPress 7.2 / MySQL 8.4 / PHP 8.3)' }}
+    # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     services:
@@ -160,7 +178,8 @@ jobs:
       - name: Run Playwright E2E helper unit checks
         run: node --test 'tests/e2e/**/*.test.mjs'
 
-      - name: Run Playwright smoke journeys
+      - name: Run Playwright journeys
+        shell: bash
         env:
           CI: 'true'
           # Keep Axe in structured report mode until pre-existing Settings disclosure target-size findings are remediated separately.
@@ -172,9 +191,16 @@ jobs:
           RAN_E2E_DB_USER: root
           RAN_E2E_PLUGIN_ZIP: ${{ steps.archive.outputs.zip-path }}
           RAN_E2E_WP_VERSION: '7.2'
-        run: pnpm test:e2e:smoke
+          RAN_E2E_SUITE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'smoke')) && 'smoke' || 'full' }}
+        run: |
+          set -euo pipefail
+          if [[ "$RAN_E2E_SUITE" == 'smoke' ]]; then
+            pnpm test:e2e:smoke
+          else
+            pnpm exec playwright test --project=chromium-full --project=chromium-nojs
+          fi
 
-      - name: Verify smoke report has zero skipped tests
+      - name: Verify JUnit report has zero skipped tests
         shell: bash
         run: |
           set -euo pipefail
@@ -194,7 +220,7 @@ jobs:
             const skipped = readAttr("skipped");
             const failures = readAttr("failures");
             const errors = readAttr("errors");
-            console.log(`Playwright smoke JUnit summary: tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}`);
+            console.log(`Playwright JUnit summary: tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}`);
             if (tests < 1 || skipped !== 0 || failures !== 0 || errors !== 0) {
               process.exit(1);
             }
@@ -204,7 +230,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-smoke-failure-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          name: playwright-failure-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results
           if-no-files-found: ignore
           retention-days: 7

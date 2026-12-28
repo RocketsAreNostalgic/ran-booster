@@ -849,7 +849,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		$this->service( array( $this->provider() ), retained_runs: $runs )->diagnose( 'gh', null, null );
 
 		$attribution = $runs->available()['runs'][0]['implementation'];
-		$current     = new InstallationFacts( new ProviderRegistry( array( new SupportReportProvider( 'gh', 'GitHub replacement' ) ) ) );
+		$current     = new InstallationFacts( new ProviderRegistry( array( $this->webhook_provider( array( 'gh.connectivity' ) ) ) ) );
 		self::assertNotSame( $attribution, $current->implementation( 'gh' ) );
 
 		$report = ( new SupportReport( $current, $runs ) )->generate( array() );

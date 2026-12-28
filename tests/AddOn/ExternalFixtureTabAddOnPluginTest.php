@@ -1,25 +1,33 @@
 <?php
+/**
+ * Integration tests for the external Add-on API 18 tab fixture plugin.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\AddOn;
 
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
 
+/** Verifies external Add-on API 18 tab fixture load orders, rendering, and unavailable-Core soft failure. */
 final class ExternalFixtureTabAddOnPluginTest extends TestCase {
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override requires this method name.
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+
+	#[Before]
+	protected function set_up(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_plugin_loaded_before_core_registers_and_renders_one_tab(): void {
+	public function test_plugin_registers_and_renders_one_tab_across_load_orders(): void {
+		// Phase 1: Loaded before Core defines RAN_BOOSTER_ADDON_API_VERSION.
 		$GLOBALS['ran_booster_external_fixture_addon_translations'] = array(
 			'ran-booster-fixture-tab-addon' => array( 'Fixture Tab' => 'Onglet témoin' ),
 		);
@@ -35,31 +43,29 @@ final class ExternalFixtureTabAddOnPluginTest extends TestCase {
 		self::assertSame( 'fixture-tab', $tab->key() );
 		self::assertSame( 'Onglet témoin', $tab->label() );
 		self::assertSame( array( $tab ), $registry->all() );
+
+		ob_start();
+		$tab->render( $registry->context_for( $tab, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture-tab', 'site' ) );
 		self::assertSame(
 			'<div id="ran-booster-fixture-tab" data-scope="site" data-url="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=fixture-tab">Onglet témoin</div>',
-			$this->render( $registry, $tab )
+			(string) ob_get_clean()
 		);
-	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_plugin_loaded_after_core_uses_the_same_tab_contract(): void {
-		define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );
+		// Phase 2: Loaded after Core defines RAN_BOOSTER_ADDON_API_VERSION.
+		unset( $GLOBALS['ran_booster_external_fixture_addon_translations'] );
 		$this->load_fixture_plugin();
 
-		$registry = $this->register();
-
-		self::assertInstanceOf( AdminAddOnTab::class, $registry->get( 'fixture-tab' ) );
+		self::assertInstanceOf( AdminAddOnTab::class, $this->register()->get( 'fixture-tab' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_plugin_is_harmless_when_core_or_its_api_version_is_unavailable(): void {
+		self::assertFalse( defined( 'RAN_BOOSTER_ADDON_API_VERSION' ) );
 		$this->load_fixture_plugin();
 		$this->run_hook( 'plugins_loaded' );
 		self::assertArrayNotHasKey( 'ran_booster_register_admin_tabs', $GLOBALS['ran_booster_external_fixture_addon_actions'] );
 
-		$GLOBALS['ran_booster_external_fixture_addon_actions'] = array();
 		define( 'RAN_BOOSTER_ADDON_API_VERSION', 15 );
 		$this->load_fixture_plugin();
 		$this->run_hook( 'plugins_loaded' );
@@ -85,18 +91,5 @@ final class ExternalFixtureTabAddOnPluginTest extends TestCase {
 		$callbacks = $GLOBALS['ran_booster_external_fixture_addon_actions'][ $hook ] ?? array();
 		self::assertCount( 1, $callbacks, sprintf( 'The %s callback must be registered once.', $hook ) );
 		$callbacks[0]( ...$arguments );
-	}
-
-	private function render( AdminAddOnRegistry $registry, AdminAddOnTab $tab ): string {
-		ob_start();
-		$tab->render(
-			$registry->context_for(
-				$tab,
-				'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture-tab',
-				'site'
-			)
-		);
-
-		return (string) ob_get_clean();
 	}
 }

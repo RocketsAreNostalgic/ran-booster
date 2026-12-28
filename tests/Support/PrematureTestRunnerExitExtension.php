@@ -9,8 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Support;
 
-use PHPUnit\Event\Application\Finished as ApplicationFinished;
-use PHPUnit\Event\Application\FinishedSubscriber as ApplicationFinishedSubscriber;
 use PHPUnit\Event\Test\DataProviderMethodCalled;
 use PHPUnit\Event\Test\DataProviderMethodCalledSubscriber;
 use PHPUnit\Event\Test\DataProviderMethodFinished;
@@ -31,9 +29,14 @@ use PHPUnit\Runner\Extension\ParameterCollection;
 use PHPUnit\TextUI\Configuration\Configuration;
 
 /**
- * Guards PHPUnit collection and execution against silent zero-exit truncation while passing through
- * native PHP fatal errors via error_get_last() and disarming on TestSuite\Loaded, ExecutionFinished,
- * and Application\Finished.
+ * Guards PHPUnit collection and execution against silent zero-exit truncation while disarming on
+ * TestSuite\Loaded and ExecutionFinished.
+ *
+ * Native PHP fatal/compile/OOM errors exit immediately with code 255 without emitting the guard
+ * diagnostic (preventing later shutdown handlers from masking them with exit 0). PHP 8 ParseError
+ * and uncaught exceptions thrown during file loading are caught by PHPUnit before shutdown (so
+ * PHPUnit exits via exitWithCrashMessage() with error_get_last() === null, causing the guard to
+ * exit 1 with its collection diagnostic rather than 255).
  */
 final class PrematureTestRunnerExitExtension implements Extension {
 
@@ -121,14 +124,6 @@ final class PrematureTestRunnerExitExtension implements Extension {
 				public function notify( ExecutionFinished $event ): void {
 					$this->guard->disarm();
 				}
-			},
-			new class( $this ) implements ApplicationFinishedSubscriber {
-				public function __construct( private readonly PrematureTestRunnerExitExtension $guard ) {}
-
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- PHPUnit subscriber interface requires the event parameter.
-				public function notify( ApplicationFinished $event ): void {
-					$this->guard->disarm();
-				}
 			}
 		);
 	}
@@ -175,7 +170,7 @@ final class PrematureTestRunnerExitExtension implements Extension {
 	}
 
 	/**
-	 * Disarms the guard once the active PHPUnit collection, execution, or application lifecycle finishes normally.
+	 * Disarms the guard once the active PHPUnit collection or execution phase finishes normally.
 	 */
 	public function disarm(): void {
 		$this->armed = false;
@@ -199,10 +194,10 @@ final class PrematureTestRunnerExitExtension implements Extension {
 			return;
 		}
 
-		// Preserve PHP's native exit code (255) and STDERR when a fatal error is already terminating the process.
+		// Exit immediately with 255 on fatal errors so later shutdown handlers cannot mask the crash with exit 0.
 		$last_error = error_get_last();
 		if ( null !== $last_error && in_array( $last_error['type'], self::FATAL_ERROR_TYPES, true ) ) {
-			return;
+			exit( 255 );
 		}
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Emit a CLI diagnostic directly to STDERR outside WordPress runtime.
@@ -230,10 +225,6 @@ final class PrematureTestRunnerExitExtension implements Extension {
 	}
 
 	private static function has_resolvable_test_targets( Configuration $configuration ): bool {
-		if ( ! $configuration->hasCliArguments() ) {
-			return true;
-		}
-
 		foreach ( $configuration->cliArguments() as $cli_argument ) {
 			if ( false === realpath( $cli_argument ) ) {
 				return false;

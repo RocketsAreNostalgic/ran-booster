@@ -153,6 +153,20 @@ final class PrematureTestRunnerExitGuardTest extends TestCase {
 				self::assertStringContainsString( 'Cannot redeclare SyntheticCompileFatalTest::test_duplicate()', $fatal_result['stdout'] . "\n" . $fatal_result['stderr'] );
 				self::assertStringNotContainsString( self::GUARD_MARKER, $fatal_result['stderr'] );
 
+				// A later shutdown handler calling exit(0) must not mask a fatal error into silent exit 0.
+				$masked_fatal_file   = $this->write_temp_test(
+					$directory,
+					'SyntheticFatalWithExitZeroShutdownTest.php',
+					self::synthetic_test_source(
+						'SyntheticFatalWithExitZeroShutdownTest',
+						'public function test_fatal_after_shutdown_handler(): void { register_shutdown_function( static function (): void { exit( 0 ); } ); require __DIR__ . "/SyntheticCompileFatalTest.php"; }'
+					)
+				);
+				$masked_fatal_result = $this->run_phpunit( array( '--do-not-cache-result', $masked_fatal_file ) );
+				self::assertSame( 255, $masked_fatal_result['exit'], $masked_fatal_result['stdout'] . "\n" . $masked_fatal_result['stderr'] );
+				self::assertStringContainsString( 'Cannot redeclare SyntheticCompileFatalTest::test_duplicate()', $masked_fatal_result['stdout'] . "\n" . $masked_fatal_result['stderr'] );
+				self::assertStringNotContainsString( self::GUARD_MARKER, $masked_fatal_result['stderr'] );
+
 				// Empty test class emits PHPUnit's native runner warning and exits 1 with no guard diagnostic.
 				$empty_file   = $this->write_temp_test(
 					$directory,

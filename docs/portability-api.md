@@ -269,11 +269,11 @@ service.
 
 ## Recovery from live truth
 
-| Current source and target state                       | Safe interpretation and action                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------- |
-| Source row exists; Booster target is absent           | Review and adopt                                                    |
-| Source row exists; Booster target exists              | Package migration is complete (**Already managed by Booster**)      |
-| Source changed, duplicates exist, or target conflicts | Block; correct the live state and perform a fresh review            |
+| Current source and target state                                 | Safe interpretation and action                                                                                                                                               |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source row exists; Booster target is absent                     | Review and adopt                                                                                                                                                             |
+| Source row exists; Booster already manages that target          | Shows **Already managed by Booster** via `is_package_managed()` (confirms Booster manages that installed package identifier, not that it matches the source repository; review Booster settings if it should point elsewhere) |
+| Source changed, duplicates exist, or target conflicts on review | Block; correct the live state and perform a fresh review                                                                                                                     |
 
 The bridge must not persist a migration saga, session, ZIP, expiry worker,
 credential bytes, or duplicate target-state record. Lost responses and retries

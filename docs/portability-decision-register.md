@@ -68,10 +68,10 @@ Exact-source inspection also closed the two final Phase 0 feasibility questions:
 
 ## PT-013 supersession — read-only migrators invariant
 
-PT-013's automatic whole-source teardown rejection, rationale, and
-reconsideration trigger remain unchanged, as does PT-007's prohibition on the
-bridge loading WP Pusher runtime or calling its cleanup. Earlier checkpoints
-first retired bridge option/empty-table cleanup
+PT-013's automatic whole-source teardown rejection still stands, and its row
+above now also covers source-row deletion; PT-007's prohibition on the bridge
+loading WP Pusher runtime or calling its cleanup remains unchanged. Earlier
+checkpoints first retired bridge option/empty-table cleanup
 ([`c4917ce4d88daa65c68b3ba92f919a2ed5738f16`](https://github.com/RocketsAreNostalgic/ran-booster-wp-pusher-migrator/commit/c4917ce4d88daa65c68b3ba92f919a2ed5738f16))
 and later retired per-row conditional source deletion as well under the product
 invariant for all Booster migrators:

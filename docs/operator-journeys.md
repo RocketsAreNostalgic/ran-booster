@@ -248,7 +248,8 @@ With a compatible pair:
    repositories. The bridge does not import WP Pusher credentials. Public
    repositories can use supported public access.
 3. Open **Transporter** → **Migrate from WP Pusher**. For private repositories,
-   enter the existing Booster profile ID in **Booster credential**; this is a
+   enter the existing Booster credential ID (the `cred_...` ID shown on
+   Booster's **Credentials** screen) in **Booster credential ID**; this is a
    text field, not a credential import or picker. Choose **Check** for one
    retained package at a time. Choose **Adopt** only when the installed package
    and stable repository identity match the fresh review. A changed Git provider
@@ -279,4 +280,4 @@ nothing. The pinned official 3.0.18 fixture was inspected; that is distinct from
 schema eligibility, testing against candidate Core source, and certification
 against an immutable released Core host. None certifies future WP Pusher releases.
 Use the maintained Migrator guide for installation checksums and current
-compatibility details; no candidate tag or future release link is implied here.
+compatibility details.

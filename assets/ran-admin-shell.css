@@ -597,3 +597,97 @@ body.admin-bar .ran-admin-shell {
 		color: HighlightText;
 	}
 }
+
+/* Optional footer, which a consumer renders inside its own page wrapper.
+ * It stays quiet, and its brand link overrides core's blue link and focus ring. */
+.ran-admin-shell-footer {
+	align-items: center;
+	border-block-start: 1px solid #dcdcde;
+	clear: both;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px 20px;
+	justify-content: space-between;
+	margin-block-start: 24px;
+	padding-block: 16px;
+}
+
+.ran-admin-shell-footer__brand {
+	align-items: center;
+	border-radius: 3px;
+	color: #50575e;
+	display: inline-flex;
+	gap: 7px;
+	margin: -3px -5px;
+	padding: 3px 5px;
+	text-decoration: none;
+}
+
+.ran-admin-shell-footer__brand:hover,
+.ran-admin-shell-footer__brand:active,
+.ran-admin-shell-footer__brand:focus {
+	color: #10364e;
+}
+
+.ran-admin-shell-footer__brand:hover {
+	background: rgba(16, 54, 78, 0.05);
+}
+
+.ran-admin-shell-footer__brand:focus {
+	border-radius: 3px;
+	box-shadow: none;
+}
+
+.ran-admin-shell-footer__brand:focus-visible {
+	outline: 2px solid #2271b1;
+	outline-offset: 2px;
+}
+
+.ran-admin-shell-footer__wordmark {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	white-space: nowrap;
+}
+
+.ran-admin-shell-footer__rocket {
+	flex: none;
+	opacity: 0.82;
+}
+
+.ran-admin-shell-footer__plugin {
+	color: #5c636a;
+	font-size: 12px;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+	.ran-admin-shell-footer {
+		flex-direction: column;
+		text-align: center;
+	}
+}
+
+@media (forced-colors: active) {
+	.ran-admin-shell-footer__brand,
+	.ran-admin-shell-footer__brand:hover,
+	.ran-admin-shell-footer__brand:active,
+	.ran-admin-shell-footer__brand:focus {
+		background: transparent;
+		color: LinkText;
+	}
+
+	.ran-admin-shell-footer__brand:focus-visible {
+		outline-color: Highlight;
+	}
+
+	.ran-admin-shell-footer__rocket {
+		opacity: 1;
+	}
+
+	.ran-admin-shell-footer__plugin {
+		color: CanvasText;
+	}
+}

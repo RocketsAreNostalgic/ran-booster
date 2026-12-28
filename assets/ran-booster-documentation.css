@@ -348,7 +348,6 @@
 	.wp-header-end,
 	.ran-admin-shell__actions,
 	.ran-admin-shell__navigation,
-	.ran-booster-admin > hr,
 	.ran-booster-documentation__search-hint,
 	body.wp-admin .notice,
 	body.wp-admin .update-nag,
@@ -364,21 +363,30 @@
 		margin: 0;
 	}
 
-	.ran-booster-admin .ran-booster-footer {
-		display: block;
+	.ran-booster-admin .ran-admin-shell-footer {
+		display: flex;
 		margin: 18pt 0 0;
 		padding: 8pt 0 0;
 		border-block-start: 1pt solid CanvasText;
 		background: Canvas;
 		color: CanvasText;
-		text-align: start;
 	}
 
-	.ran-booster-admin .ran-booster-footer p {
-		margin: 0;
+	.ran-booster-admin .ran-admin-shell-footer__brand,
+	.ran-booster-admin .ran-admin-shell-footer__wordmark,
+	.ran-booster-admin .ran-admin-shell-footer__plugin {
+		color: CanvasText;
 	}
 
-	.ran-booster-admin .ran-booster-footer a,
+	.ran-booster-admin .ran-admin-shell-footer__brand {
+		background: transparent;
+		text-decoration: underline;
+	}
+
+	.ran-booster-admin .ran-admin-shell-footer__rocket {
+		opacity: 1;
+	}
+
 	.ran-booster-documentation__content a {
 		color: CanvasText;
 		text-decoration: underline;

@@ -420,7 +420,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/base.php';
 			$html = (string) ob_get_clean();
 
-			self::assertStringContainsString( 'Bootstrap Author', $html );
+			self::assertStringContainsString( 'class="ran-admin-shell-footer"', $html );
+			self::assertStringContainsString( 'Rockets Are Nostalgic', $html );
 			self::assertStringContainsString( 'Booster 1.0.0-beta.51', $html );
 			self::assertStringNotContainsString( 'Disk Fallback Author', $html );
 			self::assertStringNotContainsString( '9.9.9-disk', $html );

@@ -190,7 +190,11 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 	 * Every text size must come from the shared type scale rather than raw lengths.
 	 */
 	public function test_headings_take_their_size_from_the_shared_type_scale(): void {
-		$allowed   = array( 'ran-booster-overview-package-count' => 'Stat numeral, not a heading.' );
+		$allowed   = array(
+			'ran-booster-overview-package-count' => 'Stat numeral, not a heading.',
+			'ran-admin-shell-footer__wordmark'   => 'Vendored admin shell footer, generated from its own package; change it upstream.',
+			'ran-admin-shell-footer__plugin'     => 'Vendored admin shell footer, generated from its own package; change it upstream.',
+		);
 		$offenders = array();
 
 		foreach ( $this->asset_stylesheets() as $file ) {
@@ -543,17 +547,19 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		self::assertIsInt( $base_complete );
 		self::assertIsInt( $forced_colors_complete );
 		self::assertGreaterThan( $base_complete, $forced_colors_complete, 'Forced-colors onboarding progress rules must appear after the base border: 0 rule.' );
-		self::assert_contains_all( $base, array( 'class="ran-booster-footer"', "__( 'Copyright © %s', 'ran-booster' )" ) );
-		self::assertStringNotContainsString( 'style="text-align: center;', $base );
+		self::assert_contains_all( $base, array( "require __DIR__ . '/generated/ran-admin-shell-footer.php';", '$ran_admin_shell_footer = array(', "'name'    => __( 'Booster', 'ran-booster' )," ) );
+		self::assert_omits_all( $base, array( 'ran-booster-footer', 'Copyright ©', 'style="text-align: center;' ) );
 	}
 
 	public function test_booster_footer_stays_in_normal_flow_beside_the_wordpress_footer(): void {
 		$cards = $this->asset( 'ran-booster/30-provider-cards.css' );
-		if ( 1 !== preg_match( '/\.ran-booster-admin \.ran-booster-footer \{([^}]*)\}/', $cards, $rule ) ) {
-			self::fail( 'The Booster footer rule is missing.' );
+		$shell = $this->asset( 'ran-admin-shell.css' );
+		self::assertStringNotContainsString( '.ran-booster-footer', $cards );
+		if ( 1 !== preg_match( '/\.ran-admin-shell-footer \{([^}]*)\}/', $shell, $rule ) ) {
+			self::fail( 'The synced Admin Shell footer rule is missing.' );
 		}
 		// The footer is an in-flow block of the page wrapper: no offsets or removal from flow.
-		self::assert_contains_all( $rule[1], array( 'position: relative;', 'margin-inline: 0;' ) );
+		self::assert_contains_all( $rule[1], array( 'clear: both;', 'display: flex;' ) );
 		self::assertSame( 0, preg_match( '/position:\s*(?:absolute|fixed|sticky)|(?:inset|top|bottom|left|right|transform|display:\s*none)/', $rule[1] ) );
 		// Nothing outside print styles repositions or hides WordPress's own footer.
 		$sources = glob( dirname( __DIR__, 2 ) . '/assets/ran-booster/*.css' );
@@ -561,8 +567,11 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		foreach ( $sources as $file ) {
 			self::assertDoesNotMatchRegularExpression( '/#wpfooter\s*[,{]/', $this->raw_asset( 'ran-booster/' . basename( $file ) ), basename( $file ) );
 		}
-		// The footer is the last block inside the page wrapper, so a view that leaves a container open or closed cannot detach it.
-		self::assertSame( 1, preg_match( '/<div class="ran-booster-footer">.*<\/p>\s*<\/div>\s*<\/div>\s*<\?php/s', $this->view( 'base.php' ) ) );
+		self::assertDoesNotMatchRegularExpression( '/#wpfooter\s*[,{]/', $shell, 'ran-admin-shell.css' );
+		// The shared footer partial is the last block inside the page wrapper, so a view that leaves a container open or closed cannot detach it.
+		self::assertSame( 1, preg_match( '/require __DIR__ \. \'\/generated\/ran-admin-shell-footer\.php\';\s*\?>\s*<\/div>\s*<\?php/s', $this->view( 'base.php' ) ) );
+		self::assertStringNotContainsString( '<footer', $this->view( 'generated/ran-admin-shell-footer.php' ) );
+		self::assertStringNotContainsString( 'contentinfo', $this->view( 'generated/ran-admin-shell-footer.php' ) );
 	}
 
 	public function test_de_emphasised_text_uses_a_colour_token_not_element_opacity(): void {
@@ -605,13 +614,17 @@ final class AdminAssetContractTest extends AdminAssetContractTestCase {
 		$offenders = array();
 
 		foreach ( $files as $relative ) {
+			if ( 'views/generated/ran-admin-shell-footer.php' === $relative ) {
+				continue;
+			}
 			if ( 1 === preg_match( '/<svg\b/i', $this->source( $relative ) ) ) {
 				$offenders[] = $relative;
 			}
 		}
 
 		self::assertGreaterThan( 20, count( $files ) );
-		self::assertSame( array(), $offenders, 'All inline SVGs in views/ must render through AdminIcon or NoticeIcon.' );
+		self::assertStringContainsString( '<svg class="ran-admin-shell-footer__rocket"', $this->source( 'views/generated/ran-admin-shell-footer.php' ), 'Generated Admin Shell footer exemption must stay tied to its vendored SVG.' );
+		self::assertSame( array(), $offenders, 'All inline SVGs in handwritten views/ must render through AdminIcon or NoticeIcon.' );
 	}
 
 	/** @return list<string> */

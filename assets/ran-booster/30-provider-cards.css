@@ -5,13 +5,6 @@
  * chrome stays untouched.
  */
 
-.ran-booster-admin .ran-booster-footer {
-	margin-block: var(--ran-booster-space-20);
-	margin-inline: 0;
-	position: relative;
-	text-align: center;
-}
-
 .ran-booster-admin .ran-booster-provider,
 .ran-booster-admin .ran-booster-provider * {
 	box-sizing: border-box;

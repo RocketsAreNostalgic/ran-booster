@@ -183,16 +183,25 @@ final class StandardsCoverageTest extends TestCase {
 
 	public function test_rule_exclusions_only_cover_the_immutable_generated_binding(): void {
 		$exclusions = $this->query_elements( $this->read_file( $this->repo_path( '.phpcs.xml' ) ), '//rule/exclude-pattern | //rule/exclude' );
-		self::assertCount( 1, $exclusions );
-		$entry = $exclusions[0];
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes the native parentNode property.
-		$parent = $entry->parentNode;
-		self::assertInstanceOf( DOMElement::class, $parent );
-		self::assertSame( self::PREFIX_ALL_GLOBALS . '.NonPrefixedVariableFound', $parent->getAttribute( 'ref' ) );
-		self::assertSame( '/views/generated/ran-admin-shell\\.php$', $this->node_text( $entry ) );
+		self::assertCount( 2, $exclusions );
+		$patterns = array();
+		foreach ( $exclusions as $entry ) {
+			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM exposes the native parentNode property.
+			$parent = $entry->parentNode;
+			self::assertInstanceOf( DOMElement::class, $parent );
+			self::assertSame( self::PREFIX_ALL_GLOBALS . '.NonPrefixedVariableFound', $parent->getAttribute( 'ref' ) );
+			$patterns[] = $this->node_text( $entry );
+		}
+		self::assertSame(
+			array(
+				'/views/generated/ran-admin-shell\\.php$',
+				'/views/generated/ran-admin-shell-footer\\.php$',
+			),
+			$patterns
+		);
 		$root = $this->repo_path();
 		foreach ( $this->tracked_php_files( $root ) as $path ) {
-			self::assertFalse( $this->has_generated_binding_collision( substr( $path, strlen( $root ) + 1 ) ), 'Only the exact parity-checked root binding may receive the generated-variable exception: ' . $path );
+			self::assertFalse( $this->has_generated_binding_collision( substr( $path, strlen( $root ) + 1 ) ), 'Only the exact parity-checked root bindings may receive the generated-variable exception: ' . $path );
 		}
 	}
 
@@ -339,13 +348,29 @@ final class StandardsCoverageTest extends TestCase {
 	}
 
 	public function test_generated_binding_suffix_collision_requires_explicit_review(): void {
-		$diagnostic = self::PREFIX_ALL_GLOBALS . '.NonPrefixedVariableFound';
-		foreach ( array( 'views/generated/ran-admin-shell.php', 'new-root/views/generated/ran-admin-shell.php', 'views/generated/RAN-ADMIN-SHELL.php', 'RAN/views/generated/ran-admin-shell.php' ) as $path ) {
+		$diagnostic     = self::PREFIX_ALL_GLOBALS . '.NonPrefixedVariableFound';
+		$allowed_roots  = array(
+			'views/generated/ran-admin-shell.php',
+			'views/generated/ran-admin-shell-footer.php',
+		);
+		$candidate_list = array(
+			'views/generated/ran-admin-shell.php',
+			'new-root/views/generated/ran-admin-shell.php',
+			'views/generated/RAN-ADMIN-SHELL.php',
+			'RAN/views/generated/ran-admin-shell.php',
+			'views/generated/ran-admin-shell-footer.php',
+			'new-root/views/generated/ran-admin-shell-footer.php',
+			'views/generated/RAN-ADMIN-SHELL-FOOTER.php',
+			'RAN/views/generated/ran-admin-shell-footer.php',
+		);
+		foreach ( $candidate_list as $path ) {
 			self::assertNotContains( $diagnostic, $this->inspect( '<?php $unrelated = 1;', $path, '' )['sources'], 'Locked PHPCS rule patterns match absolute suffixes and ignore relative mode.' );
-			self::assertSame( 'views/generated/ran-admin-shell.php' !== $path, $this->has_generated_binding_collision( $path ) );
+			self::assertSame( ! in_array( $path, $allowed_roots, true ), $this->has_generated_binding_collision( $path ) );
 		}
 		self::assertContains( $diagnostic, $this->inspect( '<?php $unrelated = 1;', 'views/generated/ran-admin-shell.php-extra.php', '' )['sources'] );
+		self::assertContains( $diagnostic, $this->inspect( '<?php $unrelated = 1;', 'views/generated/ran-admin-shell-footer.php-extra.php', '' )['sources'] );
 		self::assertSame( array(), $this->inspect( '<?php $binding = true;', 'RAN/views/generated/ran-admin-shell.php', self::PREFIX_ALL_GLOBALS )['sources'], 'The collision guard must detect this real rule-pattern exemption.' );
+		self::assertSame( array(), $this->inspect( '<?php $binding = true;', 'RAN/views/generated/ran-admin-shell-footer.php', self::PREFIX_ALL_GLOBALS )['sources'], 'The collision guard must detect this real rule-pattern exemption.' );
 	}
 
 	public function test_below_threshold_severity_hides_real_diagnostics_but_fails_the_guard(): void {
@@ -539,7 +564,10 @@ final class StandardsCoverageTest extends TestCase {
 	}
 
 	private function has_generated_binding_collision( string $path ): bool {
-		return 'views/generated/ran-admin-shell.php' !== $path && 1 === preg_match( '~(?:^|/)views/generated/ran-admin-shell\\.php$~i', $path );
+		if ( in_array( $path, array( 'views/generated/ran-admin-shell.php', 'views/generated/ran-admin-shell-footer.php' ), true ) ) {
+			return false;
+		}
+		return 1 === preg_match( '~(?:^|/)views/generated/ran-admin-shell(?:-footer)?\\.php$~i', $path );
 	}
 
 	private function has_unreviewed_arguments( string $xml ): bool {

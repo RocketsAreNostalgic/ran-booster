@@ -211,10 +211,19 @@ final class AdminAssetSurfacesContractTest extends AdminAssetContractTestCase {
 		self::assertStringContainsString( '#wpadminbar,', $documentation );
 		self::assertStringContainsString( 'body.wp-admin .notice,', $documentation );
 		self::assertStringContainsString( '.ran-admin-shell__navigation,', $documentation );
-		self::assertStringNotContainsString( "\t.ran-booster-footer,\n", $documentation );
+		self::assertStringNotContainsString( "\t.ran-admin-shell-footer,\n", $documentation );
+		self::assertStringNotContainsString( '.ran-booster-footer', $documentation );
 		self::assertStringNotContainsString( '[data-ran-booster-feedback-toast]', $documentation );
 		self::assertMatchesRegularExpression(
-			'/@media print \{[\s\S]+\.ran-booster-admin \.ran-booster-footer \{\s+display: block;\s+margin: 18pt 0 0;\s+padding: 8pt 0 0;\s+border-block-start: 1pt solid CanvasText;/',
+			'/@media print \{[\s\S]+\.ran-booster-admin \.ran-admin-shell-footer \{\s+display: flex;\s+margin: 18pt 0 0;\s+padding: 8pt 0 0;\s+border-block-start: 1pt solid CanvasText;\s+background: Canvas;\s+color: CanvasText;/',
+			$documentation
+		);
+		self::assertMatchesRegularExpression(
+			'/@media print \{[\s\S]+\.ran-booster-admin \.ran-admin-shell-footer__brand,\s+\.ran-booster-admin \.ran-admin-shell-footer__wordmark,\s+\.ran-booster-admin \.ran-admin-shell-footer__plugin \{\s+color: CanvasText;/',
+			$documentation
+		);
+		self::assertMatchesRegularExpression(
+			'/@media print \{[\s\S]+\.ran-booster-admin \.ran-admin-shell-footer__rocket \{\s+opacity: 1;/',
 			$documentation
 		);
 		self::assertMatchesRegularExpression(

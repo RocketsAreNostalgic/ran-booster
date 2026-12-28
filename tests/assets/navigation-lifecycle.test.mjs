@@ -10,13 +10,14 @@ const source = fs
 	)
 	.replace(
 		'function initialize(scope, restoredDisclosure = null) {',
-		'window.navigationTest = { mountNavigation, setNavigationCurrent, cleanup, restoreAll, roots }; function initialize(scope, restoredDisclosure = null) {'
+		'window.navigationTest = { initialize, mountNavigation, setNavigationCurrent, cleanup, restoreAll, roots }; function initialize(scope, restoredDisclosure = null) {'
 	);
 
 function fixture({ fail = false } = {}) {
 	const listeners = new Map();
 	const created = [];
 	const updates = [];
+	const microtasks = [];
 	let destroyed = 0;
 
 	class Node {
@@ -45,10 +46,20 @@ function fixture({ fail = false } = {}) {
 				},
 			};
 		}
+		get previousElementSibling() {
+			if (!this.parentElement) {
+				return null;
+			}
+			const index = this.parentElement.children.indexOf(this);
+			return index > 0 ? this.parentElement.children[index - 1] : null;
+		}
 		matches(selector) {
-			return (this.getAttribute('class') || '')
-				.split(' ')
-				.includes(selector.slice(1));
+			if (selector.startsWith('.')) {
+				return (this.getAttribute('class') || '')
+					.split(' ')
+					.includes(selector.slice(1));
+			}
+			return false;
 		}
 		getAttribute(name) {
 			return this.map.has(name) ? this.map.get(name) : null;
@@ -83,7 +94,35 @@ function fixture({ fail = false } = {}) {
 				? this
 				: this.parentElement?.closest(selector) || null;
 		}
+		querySelector(selector) {
+			if (
+				selector ===
+				':scope > nav.ran-admin-shell__navigation:not(.ran-admin-shell__navigation--breadcrumbs)'
+			) {
+				return (
+					this.children.find(
+						(child) =>
+							child.tagName === 'NAV' &&
+							child.matches('.ran-admin-shell__navigation') &&
+							!child.matches(
+								'.ran-admin-shell__navigation--breadcrumbs'
+							)
+					) || null
+				);
+			}
+			return null;
+		}
 		querySelectorAll(selector) {
+			if (
+				selector ===
+				'.ran-booster-admin[data-ran-booster-shell-navigation]'
+			) {
+				return this.children.filter(
+					(child) =>
+						child.matches('.ran-booster-admin') &&
+						child.map.has('data-ran-booster-shell-navigation')
+				);
+			}
 			if (selector === ':scope > a') {
 				return this.children.filter((child) => child.tagName === 'A');
 			}
@@ -152,7 +191,9 @@ function fixture({ fail = false } = {}) {
 	vm.runInNewContext(source, {
 		window,
 		document: doc,
-		queueMicrotask() {},
+		queueMicrotask(fn) {
+			microtasks.push(fn);
+		},
 		setTimeout() {},
 	});
 	return {
@@ -167,6 +208,11 @@ function fixture({ fail = false } = {}) {
 		updates,
 		get destroyed() {
 			return destroyed;
+		},
+		flushMicrotasks() {
+			while (microtasks.length > 0) {
+				microtasks.shift()();
+			}
 		},
 		fire(type, event = {}) {
 			(listeners.get(type) || []).forEach((fn) =>
@@ -257,4 +303,30 @@ test('mounting is not deferred by pointer, key or busy state because no node is 
 	f.api.mountNavigation(f.host, true);
 	assert.equal(f.api.roots.has(f.host), true);
 	assert.equal(f.doc.activeElement, firstLink);
+});
+
+test('initialize mounts Admin Shell section navigation when the outer shell is a div', () => {
+	const f = fixture();
+	const shell = f.doc.body.appendChild(
+		new f.doc.body.constructor('div', { class: 'ran-admin-shell' })
+	);
+	const nav = shell.appendChild(
+		new f.doc.body.constructor('nav', {
+			class: 'ran-admin-shell__navigation',
+		})
+	);
+	nav.appendChild(
+		new f.doc.body.constructor('a', { 'aria-current': 'page' })
+	);
+	f.doc.body.appendChild(
+		new f.doc.body.constructor('div', {
+			class: 'wrap ran-booster-admin',
+			'data-ran-booster-shell-navigation': '',
+		})
+	);
+
+	f.api.initialize(f.doc.body);
+	f.flushMicrotasks();
+	assert.equal(f.api.roots.has(nav), true);
+	assert.deepEqual(f.created, [nav]);
 });

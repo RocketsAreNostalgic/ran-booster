@@ -33,7 +33,8 @@ licenses are retained beside the bundled runtimes under:
 - `vendor/rocketsarenostalgic/updater-support/LICENSE`
 
 RAN Booster also ships synced `ran/admin-shell` runtime files
-(`views/generated/ran-admin-shell.php`, `assets/ran-admin-shell.css`, and
+(`views/generated/ran-admin-shell.php`,
+`views/generated/ran-admin-shell-footer.php`, `assets/ran-admin-shell.css`, and
 `assets/ran-section-navigation.js`) distributed under GPL-2.0-or-later.
 
 RAN Booster bundles HTMX 2.0.10, copyright Big Sky Software, under the

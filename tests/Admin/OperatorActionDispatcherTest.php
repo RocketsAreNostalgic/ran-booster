@@ -40,6 +40,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\HtmxResponseCapture;
 use RAN\Troubleshooting\LocalTroubleshootingService;
@@ -53,6 +54,7 @@ use RAN\WordPress\WordPressUpdaterLock;
 #[PreserveGlobalState( false )]
 final class OperatorActionDispatcherTest extends TestCase {
 	use AssertsMarkupStrings;
+	use AssertsNoPhpWarnings;
 	use CapturesBoosterLog;
 
 	private const SUPPORT_REPORT_ROUTE    = array(
@@ -647,59 +649,51 @@ final class OperatorActionDispatcherTest extends TestCase {
 		$reference          = str_repeat( 'b', 32 );
 		list( , $attempts ) = $this->attempt_store( array(), '2026-07-26 09:05:00 UTC' );
 		$coordinator        = $this->deployment_coordinator( $attempts );
-		$warnings           = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing attempt IDs emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			foreach ( array(
-				'overflow PHP_INT_MAX + 1' => array( '9223372036854775808', null ),
-				'overflow 19 nines'        => array( '9999999999999999999', null ),
-				'zero'                     => array( '0', null ),
-				'leading zero'             => array( '01', null ),
-				'double zero'              => array( '00', null ),
-				'whitespace padded'        => array( ' 5 ', null ),
-				'plus signed'              => array( '+5', null ),
-				'negative zero'            => array( '-0', null ),
-				'boolean true'             => array( true, null ),
-				'PHP_INT_MAX boundary'     => array( (string) PHP_INT_MAX, PHP_INT_MAX ),
-			) as $label => list( $raw_attempt_id, $expected_error_id ) ) {
-				foreach ( array(
-					array( 'reconcile-deployment-worker', 'deployment_reconcile_failed', 'confirm_stopped' ),
-					array( 'resolve-needs-attention', 'deployment_retry_failed', 'confirm_reviewed' ),
-				) as list( $action, $feedback, $confirm_key ) ) {
-					$dashboard = $this->createMock( Dashboard::class );
-					$dashboard->expects( self::never() )->method( 'add_message' );
-					$dashboard->expects( self::once() )
-						->method( 'add_failure_message' )
-						->with(
-							self::callback(
-								static fn ( mixed $error ): bool => $error instanceof \WP_Error
-									&& array(
-										'feedback'   => $feedback,
-										'action'     => $action,
-										'attempt_id' => $expected_error_id,
-									) === $error->get_error_data()
-							)
-						);
-					$_POST['ran_booster'] = array(
-						'action'         => $action,
-						'attempt_id'     => $raw_attempt_id,
-						'correlation_id' => $reference,
-						$confirm_key     => '1',
-					);
 
-					$this->dispatcher( $dashboard, attempts: $attempts, coordinator: $coordinator )->dispatch_post_requests();
+		self::assert_no_php_warnings(
+			function () use ( $reference, $attempts, $coordinator ): void {
+				foreach ( array(
+					'overflow PHP_INT_MAX + 1' => array( '9223372036854775808', null ),
+					'overflow 19 nines'        => array( '9999999999999999999', null ),
+					'zero'                     => array( '0', null ),
+					'leading zero'             => array( '01', null ),
+					'double zero'              => array( '00', null ),
+					'whitespace padded'        => array( ' 5 ', null ),
+					'plus signed'              => array( '+5', null ),
+					'negative zero'            => array( '-0', null ),
+					'boolean true'             => array( true, null ),
+					'PHP_INT_MAX boundary'     => array( (string) PHP_INT_MAX, PHP_INT_MAX ),
+				) as $label => list( $raw_attempt_id, $expected_error_id ) ) {
+					foreach ( array(
+						array( 'reconcile-deployment-worker', 'deployment_reconcile_failed', 'confirm_stopped' ),
+						array( 'resolve-needs-attention', 'deployment_retry_failed', 'confirm_reviewed' ),
+					) as list( $action, $feedback, $confirm_key ) ) {
+						$dashboard = $this->createMock( Dashboard::class );
+						$dashboard->expects( self::never() )->method( 'add_message' );
+						$dashboard->expects( self::once() )
+							->method( 'add_failure_message' )
+							->with(
+								self::callback(
+									static fn ( mixed $error ): bool => $error instanceof \WP_Error
+										&& array(
+											'feedback'   => $feedback,
+											'action'     => $action,
+											'attempt_id' => $expected_error_id,
+										) === $error->get_error_data()
+								)
+							);
+						$_POST['ran_booster'] = array(
+							'action'         => $action,
+							'attempt_id'     => $raw_attempt_id,
+							'correlation_id' => $reference,
+							$confirm_key     => '1',
+						);
+
+						$this->dispatcher( $dashboard, attempts: $attempts, coordinator: $coordinator )->dispatch_post_requests();
+					}
 				}
 			}
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
+		);
 	}
 
 	public function test_dispatcher_releases_only_the_confirmed_recorded_updater_lock(): void {

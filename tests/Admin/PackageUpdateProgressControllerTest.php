@@ -20,7 +20,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, Database, PluginNotFound, PluginRepository, ThemeRepository};
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\Support\{CredentialUsageDatabase, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\Support\{AssertsNoPhpWarnings, CredentialUsageDatabase, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
 use RuntimeException;
 use Throwable;
 
@@ -29,6 +29,8 @@ require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 
 /** Verifies AJAX progress polling authorization, validation, disclosure boundaries, and settled eligibility. */
 final class PackageUpdateProgressControllerTest extends TestCase {
+	use AssertsNoPhpWarnings;
+
 	private const string PLUGIN_FILE    = 'example/example.php';
 	private const string ADOPTION_TOKEN = 'gh:R_example:11111111-1111-4111-8111-111111111111';
 	private const string RELOAD_REASON  = 'This package changed. Reload the page before reinstalling.';
@@ -255,23 +257,6 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 				self::assertSame( array(), $result['data']['items'] );
 			}
 		);
-	}
-
-	private static function assert_no_php_warnings( callable $callback ): void {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing attempt IDs emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			$callback();
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 	}
 
 	public function test_storage_failure_returns_one_safe_error(): void {

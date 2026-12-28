@@ -30,6 +30,7 @@ use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\AtomicStorage;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\OptionsLeaseDatabase;
 use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
@@ -39,6 +40,7 @@ use Throwable;
 final class SignedWebhookVerifierTest extends TestCase {
 
 	use AssertsExceptions;
+	use AssertsNoPhpWarnings;
 
 	private const string SECRET          = 'signed-webhook-verifier-secret-0001';
 	private const string CONSTANT_SECRET = 'signed-webhook-verifier-secret-constant';
@@ -414,23 +416,6 @@ final class SignedWebhookVerifierTest extends TestCase {
 		self::assert_no_php_warnings(
 			fn () => $this->assert_rejected_with_secret_reads( $this->policy_request( $policy, '{}', $headers ), $policy, $expected_reason, 0, self::standard_materials() )
 		);
-	}
-
-	private static function assert_no_php_warnings( callable $callback ): void {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing timestamp headers emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			$callback();
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 	}
 
 	/** @return iterable<string, array{array<string, string|list<string>>, string}> */

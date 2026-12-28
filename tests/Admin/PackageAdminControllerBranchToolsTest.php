@@ -26,13 +26,14 @@ use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\{CredentialUsageReader, Database, PluginNotFound, PluginRepository, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, InertWebhookPolicy, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, BuildsStubDashboard};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, BuildsStubDashboard};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RuntimeException;
 
 final class PackageAdminControllerBranchToolsTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
+	use AssertsNoPhpWarnings;
 	use BuildsStubDashboard;
 
 	private const DEFAULT_COMMIT      = 'abcdef1234567890abcdef1234567890abcdef12';
@@ -523,23 +524,6 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 				}
 			}
 		);
-	}
-
-	private static function assert_no_php_warnings( callable $callback ): void {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing revision values emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			$callback();
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 	}
 
 	public function test_list_package_branches_binds_stored_repository_identity_and_revision(): void {

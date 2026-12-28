@@ -9,12 +9,14 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Storage\CredentialUsageReader;
-use RuntimeException;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CredentialUsageDatabase;
+use RuntimeException;
 
 require_once __DIR__ . '/StorageTestWpdb.php';
 
 final class CredentialUsageReaderTest extends TestCase {
+	use AssertsNoPhpWarnings;
 
 	public function test_native_admission_follows_lifecycle_and_identity_validation_without_querying(): void {
 		$database = new class() {
@@ -357,23 +359,6 @@ final class CredentialUsageReaderTest extends TestCase {
 				}
 			}
 		);
-	}
-
-	private static function assert_no_php_warnings( callable $callback ): void {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing usage counts emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			$callback();
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 	}
 
 	public function test_database_failure_fails_closed_without_leaking_the_database_error(): void {

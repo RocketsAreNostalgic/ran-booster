@@ -72,6 +72,7 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 final class PortabilityControllerTest extends TestCase {
 	use \RAN\Tests\Support\AssertsExceptions;
 	use \RAN\Tests\Support\AssertsMarkupStrings;
+	use \RAN\Tests\Support\AssertsNoPhpWarnings;
 	use \RAN\Tests\Support\CapturesBoosterLog;
 
 	/** @var array<string, string> Immutable Blueprint ZIP fixtures keyed by canonical JSON + password. */
@@ -1895,7 +1896,7 @@ final class PortabilityControllerTest extends TestCase {
 				self::assertTrue( $accepted['success'] ?? false );
 				self::assertStringContainsString( 'value="saved-profile" selected', (string) ( $accepted['data']['html'] ?? '' ) );
 
-				self::without_php_warnings(
+				self::assert_no_php_warnings(
 					static function () use ( $controller ): void {
 						foreach ( array( 'not-an-array', array( '00' => 'profile' ), array( '01' => 'profile' ), array( ' 0 ' => 'profile' ), array( '+0' => 'profile' ), array( '-0' => 'profile' ), array( -1 => 'profile' ), array_fill_keys( array( '9223372036854775808' ), 'profile' ), array_fill_keys( array( '9999999999999999999' ), 'profile' ), array( 128 => 'profile' ), array( 0 => array( 'profile' ) ), array( 0 => '<profile>' ), array( 0 => SecretsFile::CONSTANT_PROFILE ), array( 0 => str_repeat( 'x', 65 ) ) ) as $invalid ) {
 							$_POST['target_credentials'] = $invalid;
@@ -1937,7 +1938,7 @@ final class PortabilityControllerTest extends TestCase {
 	#[DataProvider( 'invalid_credential_decisions' )]
 	public function test_credential_decision_parser_rejects_ambiguous_or_malformed_input( mixed $input ): void {
 		$password = 'correct-horse-battery-staple';
-		$result   = self::without_php_warnings(
+		$result   = self::assert_no_php_warnings(
 			fn (): mixed => $this->with_uploaded_blueprint(
 				$this->credential_blueprint(),
 				function () use ( $input, $password ): mixed {
@@ -1961,7 +1962,7 @@ final class PortabilityControllerTest extends TestCase {
 		$this->set_uploaded_blueprint( '/not-readable' );
 		$controller = $this->controller();
 
-		self::without_php_warnings(
+		self::assert_no_php_warnings(
 			static function () use ( $controller ): void {
 				$invalid = array(
 					'empty'             => '',
@@ -2017,25 +2018,6 @@ final class PortabilityControllerTest extends TestCase {
 				}
 			}
 		);
-	}
-
-	private static function without_php_warnings( callable $callback ): mixed {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing numeric inputs emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			$result = $callback();
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
-
-		return $result;
 	}
 
 	/** @return iterable<string, array{mixed}> */
@@ -3197,7 +3179,7 @@ PHP;
 		self::assertTrue( chmod( $shared, 0777 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a shared root without the sticky bit.
 		$roots[] = $shared;
 		$this->start_log_capture();
-		$notices = $this->capture_warnings(
+		self::assert_no_php_warnings(
 			function () use ( $roots ): void {
 				foreach ( $roots as $root ) {
 					$GLOBALS['ran_booster_repository_admin_temp_dir'] = $root;
@@ -3208,7 +3190,6 @@ PHP;
 		);
 
 		self::assertSame( array_fill( 0, count( $roots ), '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"temp_dir","http_status":"500"}' ), $this->captured_log_lines() );
-		self::assertSame( array(), $notices );
 	}
 
 	public function test_export_stages_under_canonical_target_for_symlinked_temp_root(): void {
@@ -3515,17 +3496,13 @@ PHP;
 				: false;
 		};
 		$this->start_log_capture();
-		$result   = null;
-		$warnings = $this->capture_warnings(
-			function () use ( &$result ): void {
-				$result = $this->export_controller()->handle_export();
-			}
+		$result = self::assert_no_php_warnings(
+			fn (): mixed => $this->export_controller()->handle_export()
 		);
 
 		self::assertIsArray( $result );
 		self::assertSame( 500, $result['status'] );
 		self::assertSame( 'Booster could not create the Blueprint ZIP. Try again.', $result['data']['message'] );
-		self::assertSame( array(), $warnings );
 		self::assertNotSame( '', $staged_dir );
 		self::assertDirectoryExists( $staged_dir );
 		self::assertSame( array( '[ran-booster] Blueprint export failed. {"operation":"portability_export","step":"archive_cleanup","http_status":"500","exception_class":"InvalidArgumentException","exception_code":"0"}' ), $this->captured_log_lines() );
@@ -3535,7 +3512,7 @@ PHP;
 		$probe    = $this->make_temp_dir( sys_get_temp_dir() . '/ran-booster-identity-probe-' . bin2hex( random_bytes( 4 ) ) );
 		$expected = lstat( $probe );
 		self::assertIsArray( $expected );
-		$warnings = $this->capture_warnings(
+		self::assert_no_php_warnings(
 			function () use ( $probe, $expected ): void {
 				self::assertSame( 'private', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Models a directory whose mode widened after creation.
@@ -3546,7 +3523,6 @@ PHP;
 				self::assertSame( 'mismatch', $this->invoke_private( PortabilityController::class, 'directory_identity_state', $probe, $expected ) );
 			}
 		);
-		self::assertSame( array(), $warnings );
 
 		$_POST['packages']                                 = array( 'plugin' => array( 'example/example.php' ) );
 		$_POST['response_format']                          = 'json';
@@ -5298,30 +5274,6 @@ PHP,
 		self::assertNotSame( '', $value, $pattern );
 
 		return $value;
-	}
-
-	/**
-	 * Run a callback while capturing PHP warnings and notices so tests prove none escape.
-	 *
-	 * @return list<string>
-	 */
-	private function capture_warnings( callable $callback ): array {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verifies staging and filesystem checks emit no escaping PHP warnings.
-		set_error_handler(
-			static function ( int $level, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $level . ':' . $message;
-				return true;
-			},
-			E_NOTICE | E_WARNING
-		);
-		try {
-			$callback();
-		} finally {
-			restore_error_handler();
-		}
-
-		return $warnings;
 	}
 
 	/** Create a temporary fixture directory and register it for automatic tearDown() cleanup. */

@@ -45,6 +45,7 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\WordPress\ManagedReleaseConfiguration;
@@ -54,6 +55,7 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
  * Verifies stateless read outcomes, nonce-free mutations, capability defense-in-depth, and return-to-branch boundaries.
  */
 final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTestCase {
+	use AssertsNoPhpWarnings;
 
 	public function test_read_service_returns_self_contained_outcomes_without_leaking_state_across_successive_lookups(): void {
 		$package = $this->package( 'plugin', 'example/example.php', 'example', DeploymentPolicy::MANUAL, source: PackageSource::RELEASE_ASSET, source_revision: 4 );
@@ -693,22 +695,5 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 				}
 			}
 		);
-	}
-
-	private static function assert_no_php_warnings( callable $callback ): void {
-		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing revision strings emit zero PHP runtime warnings even without --fail-on-warning.
-		set_error_handler(
-			static function ( int $severity, string $message ) use ( &$warnings ): bool {
-				$warnings[] = $severity . ':' . $message;
-				return true;
-			}
-		);
-		try {
-			$callback();
-		} finally {
-			restore_error_handler();
-		}
-		self::assertSame( array(), $warnings );
 	}
 }

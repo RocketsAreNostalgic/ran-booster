@@ -1,4 +1,7 @@
 <?php
+/**
+ * Tests when the extension catalogue may translate display text.
+ */
 
 declare(strict_types=1);
 
@@ -14,14 +17,16 @@ use RAN\Internal\CoreContainer;
 /**
  * The extension catalogue is read while the plugin file loads (to register native updates for installed
  * extensions), before the textdomain is available. That path must not translate anything.
- * Each test runs in its own process because it defines the global WordPress functions.
+ * One isolated process keeps the global WordPress functions out of the rest of the suite.
  */
 final class BoosterExtensionCatalogueEarlyTranslationTest extends TestCase {
 
+	/** Update registration must stay untranslated until display text is available after init. */
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_the_declarations_build_without_translating_before_init(): void {
-		$this->define_wordpress_functions( false );
+	public function test_the_catalogue_only_translates_for_display_after_init(): void {
+		$GLOBALS['ran_booster_test_init_has_run'] = false;
+		require_once __DIR__ . '/BoosterExtensionCatalogueEarlyTranslationFunctions.php';
 
 		$declarations = Booster::extension_declarations( false );
 
@@ -34,12 +39,6 @@ final class BoosterExtensionCatalogueEarlyTranslationTest extends TestCase {
 			self::assertIsString( $extension['plugin'] );
 			self::assertNotSame( '', $extension['plugin'] );
 		}
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_the_update_registration_cards_carry_every_fact_without_translating_before_init(): void {
-		$this->define_wordpress_functions( false );
 
 		$cards = $this->cards( false );
 
@@ -53,12 +52,8 @@ final class BoosterExtensionCatalogueEarlyTranslationTest extends TestCase {
 			self::assertIsBool( $card['compatible'] );
 			self::assertSame( '', $card['compatibility_label'] );
 		}
-	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_the_catalogue_is_translated_for_display_after_init(): void {
-		$this->define_wordpress_functions( true );
+		$GLOBALS['ran_booster_test_init_has_run'] = true;
 
 		foreach ( Booster::extension_declarations() as $extension ) {
 			self::assertStringStartsWith( '[translated] ', $extension['description'] );
@@ -73,10 +68,5 @@ final class BoosterExtensionCatalogueEarlyTranslationTest extends TestCase {
 	/** @return list<array<string, mixed>> */
 	private function cards( bool $translated ): array {
 		return ( new ExtensionsController( new CoreContainer() ) )->cards( array(), $translated );
-	}
-
-	private function define_wordpress_functions( bool $init_has_run ): void {
-		$GLOBALS['ran_booster_test_init_has_run'] = $init_has_run;
-		require_once __DIR__ . '/BoosterExtensionCatalogueEarlyTranslationFunctions.php';
 	}
 }

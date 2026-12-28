@@ -1,11 +1,19 @@
 <?php
+/**
+ * Boundary tests ensuring webhook v1 route registration and unrelated REST dispatches stay side-effect-free.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Deployment;
 
+use Closure;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Booster;
 use RAN\Deployment\DeploymentCoordinator;
@@ -13,6 +21,7 @@ use RAN\Internal\CoreContainer;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
@@ -22,39 +31,45 @@ use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
-use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Webhook\SignedWebhookVerifier;
+use RAN\Webhook\WebhookController;
+use RAN\Webhook\WebhookStateStore;
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+/**
+ * Verifies Booster::register_webhook_routes() and unrelated REST route dispatches
+ * do not cross database, option, sidecar, provider, remote, or logging boundaries.
+ */
 final class WebhookV1ExecutionBoundaryTest extends TestCase {
 
 	private string $directory;
 	private TemporaryDebugCapture $capture;
 	/** @var list<string> */
-	private array $operations;
+	private array $operations = array();
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function prepare_fixture(): void {
 		require_once __DIR__ . '/WebhookV1BoundaryWordPressFunctions.php';
 
+		$GLOBALS['ran_booster_webhook_v1_routes']     = array();
 		$GLOBALS['ran_booster_webhook_v1_operations'] = array();
 		$this->operations                             = &$GLOBALS['ran_booster_webhook_v1_operations'];
 		$this->directory                              = sys_get_temp_dir() . '/ran-booster-webhook-v1-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without loading WordPressTestStubs.php.
 		self::assertTrue( mkdir( $this->directory, 0700 ) );
 		$this->capture = new TemporaryDebugCapture(
 			$this->directory . '/secrets.php',
-			static fn(): int => strtotime( '2026-08-03T12:00:00Z' )
+			static fn (): int => strtotime( '2026-08-03T12:00:00Z' )
 		);
 		$this->capture->start();
 		BoosterLogger::configure_capture( $this->capture );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function clean_fixture(): void {
 		BoosterLogger::configure_capture( null );
-		unset( $GLOBALS['ran_booster_webhook_v1_operations'] );
+		unset( $GLOBALS['ran_booster_webhook_v1_operations'], $GLOBALS['ran_booster_webhook_v1_routes'] );
 
 		foreach (
 			array(
@@ -63,17 +78,20 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 			) as $path
 		) {
 			if ( is_file( $path ) || is_link( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O removes only this isolated fixture's capture files.
 				unlink( $path );
 			}
 		}
 		if ( is_dir( $this->directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O removes only this isolated fixture's directory.
 			rmdir( $this->directory );
 		}
 	}
 
-	public function test_route_registration_resolves_the_real_graph_without_crossing_operation_boundaries(): void {
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_route_registration_and_unrelated_rest_dispatch_never_cross_webhook_boundaries(): void {
+		// 1. Route registration resolves the real graph without crossing operation boundaries.
 		$runtime          = $this->runtime();
 		$this->operations = array();
 
@@ -84,11 +102,11 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 		self::assertSame( 'ran-booster/v1', $route['namespace'] );
 		self::assertSame( '/webhooks/(?P<provider>[a-z0-9-]+)', $route['route'] );
 		self::assertSame( 'POST', $route['arguments']['methods'] );
-		self::assertInstanceOf( \RAN\Webhook\WebhookController::class, $route['arguments']['callback'][0] );
+		self::assertInstanceOf( WebhookController::class, $route['arguments']['callback'][0] );
 		$this->assert_no_operations();
-	}
 
-	public function test_unrelated_rest_dispatch_never_enters_the_webhook_processor(): void {
+		// 2. Unrelated REST dispatch never enters the webhook processor.
+		$GLOBALS['ran_booster_webhook_v1_routes'] = array();
 		$this->runtime()->register_webhook_routes();
 		$unrelated_calls = 0;
 		register_rest_route(
@@ -110,18 +128,99 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 	}
 
 	private function runtime(): Booster {
-		$provider  = new WebhookV1BoundaryProvider( $this->operations );
-		$registry  = new ProviderRegistry( array( $provider ) );
+		$record = function ( string $operation ): void {
+			$this->operations[] = $operation;
+		};
+
+		$provider = new class( $record ) implements RepositoryProvider, WebhookNormalizer {
+			use SuppliesProviderDiagnostics;
+
+			/** @param Closure(string): void $record */
+			public function __construct( private Closure $record ) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+			}
+
+			public function get_webhook_policy(): ProviderWebhookPolicy {
+				( $this->record )( 'provider' );
+
+				return new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) );
+			}
+
+			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
+				unset( $request );
+				( $this->record )( 'provider' );
+
+				return WebhookEnvelope::ignored();
+			}
+
+			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
+				( $this->record )( 'remote' );
+
+				return new ProviderDiagnosticResult(
+					ProviderDiagnosticResult::WARNING,
+					'test.webhook.delivery_unverified',
+					'Test webhook delivery is not verified.',
+					'Use a provider test delivery.'
+				);
+			}
+		};
+
+		$database = new class( $record ) extends Database {
+			/** @param Closure(string): void $record */
+			public function __construct( private Closure $record ) {
+			}
+
+			public function maybe_upgrade(): void {
+				( $this->record )( 'database' );
+			}
+
+			public function require_ready(): void {
+				( $this->record )( 'database' );
+			}
+		};
+
+		$secrets = new class( $record ) extends SecretsFile {
+			/** @param Closure(string): void $record */
+			public function __construct( private Closure $record ) {
+				parent::__construct( '/unused/webhook-v1-boundary-secrets.php', array() );
+			}
+
+			public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
+				unset( $provider, $intake );
+				( $this->record )( 'sidecar' );
+
+				return array();
+			}
+		};
+
+		$coordinator = new class( $record ) extends DeploymentCoordinator {
+			/** @param Closure(string): void $record */
+			public function __construct( private Closure $record ) {
+			}
+
+			public function accept_webhook( array $events, string $authenticated_body_digest ): array {
+				unset( $events, $authenticated_body_digest );
+				( $this->record )( 'storage' );
+
+				return array(
+					'status'           => 'accepted',
+					'correlation_id'   => str_repeat( 'a', 32 ),
+					'accepted_targets' => 1,
+					'runner_status'    => 'scheduled',
+				);
+			}
+		};
+
 		$container = new CoreContainer();
-		$container->bind( Database::class, new WebhookV1BoundaryDatabase( $this->operations ) );
-		$container->bind( ProviderRegistry::class, $registry );
-		$container->bind( DeploymentCoordinator::class, new WebhookV1BoundaryCoordinator( $this->operations ) );
-		$container->bind(
-			SignedWebhookVerifier::class,
-			new SignedWebhookVerifier( new WebhookV1BoundarySecretsFile( $this->operations ) )
-		);
+		$container->bind( Database::class, $database );
+		$container->bind( ProviderRegistry::class, new ProviderRegistry( array( $provider ) ) );
+		$container->bind( DeploymentCoordinator::class, $coordinator );
+		$container->bind( SignedWebhookVerifier::class, new SignedWebhookVerifier( $secrets ) );
 		// Constructing the store reads nothing; the receiver writes only after a verified delivery.
-		$container->bind( \RAN\Webhook\WebhookStateStore::class, new \RAN\Webhook\WebhookStateStore() );
+		$container->bind( WebhookStateStore::class, new WebhookStateStore() );
 
 		return new Booster( $container );
 	}
@@ -129,95 +228,5 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 	private function assert_no_operations(): void {
 		self::assertSame( array(), $this->operations );
 		self::assertSame( array(), $this->capture->snapshot()['entries'] );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class WebhookV1BoundaryDatabase extends Database {
-	/** @param list<string> $operations */
-	// @phpstan-ignore property.onlyWritten (The caller reads this by-reference event buffer to verify exact execution ordering.)
-	public function __construct( private array &$operations ) {
-	}
-
-	public function maybe_upgrade(): void {
-		$this->operations[] = 'database';
-	}
-
-	public function require_ready(): void {
-		$this->operations[] = 'database';
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class WebhookV1BoundarySecretsFile extends SecretsFile {
-	/** @param list<string> $operations */
-	// @phpstan-ignore property.onlyWritten (The caller reads this by-reference event buffer to verify exact execution ordering.)
-	public function __construct( private array &$operations ) {
-		parent::__construct( '/unused/webhook-v1-boundary-secrets.php', array() );
-	}
-
-	public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
-		unset( $provider, $intake );
-		$this->operations[] = 'sidecar';
-
-		return array();
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class WebhookV1BoundaryProvider implements RepositoryProvider, WebhookNormalizer {
-	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-	/** @param list<string> $operations */
-	// @phpstan-ignore property.onlyWritten (The caller reads this by-reference event buffer to verify exact execution ordering.)
-	public function __construct( private array &$operations ) {
-	}
-
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-	}
-
-	public function get_webhook_policy(): ProviderWebhookPolicy {
-		$this->operations[] = 'provider';
-
-		return new InertWebhookPolicy( ProviderCode::parse( 'gh' ), array( 'x-fixture-signature' ) );
-	}
-
-	public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
-		unset( $request );
-		$this->operations[] = 'provider';
-
-		return WebhookEnvelope::ignored();
-	}
-
-	public function diagnose_webhook_readiness(): \RAN\RepositoryProvider\ProviderDiagnosticResult {
-		$this->operations[] = 'remote';
-
-		return new \RAN\RepositoryProvider\ProviderDiagnosticResult(
-			\RAN\RepositoryProvider\ProviderDiagnosticResult::WARNING,
-			'test.webhook.delivery_unverified',
-			'Test webhook delivery is not verified.',
-			'Use a provider test delivery.'
-		);
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the only tests that exercise it.
-final class WebhookV1BoundaryCoordinator extends DeploymentCoordinator {
-	/** @param list<string> $operations */
-	// @phpstan-ignore property.onlyWritten (The caller reads this by-reference event buffer to verify exact execution ordering.)
-	public function __construct( private array &$operations ) {
-	}
-
-	public function accept_webhook( array $events, string $authenticated_body_digest ): array {
-		unset( $events, $authenticated_body_digest );
-		$this->operations[] = 'storage';
-
-		return array(
-			'status'           => 'accepted',
-			'correlation_id'   => str_repeat( 'a', 32 ),
-			'accepted_targets' => 1,
-			'runner_status'    => 'scheduled',
-		);
 	}
 }

@@ -2,7 +2,7 @@
 /**
  * Composition tests projecting CoreSelfUpdateCheck records into InstallationFacts and SupportReport.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -13,11 +13,11 @@ use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\BeforeClass;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
-use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Troubleshooting\CoreSelfUpdateStatus;
 use RAN\Troubleshooting\InstallationFacts;
@@ -27,11 +27,11 @@ use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WordPress\CoreSelfUpdateCheck;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
-#[RunTestsInSeparateProcesses]
-#[PreserveGlobalState( false )]
+/**
+ * Verifies CoreSelfUpdateCheck state projections through CoreSelfUpdateStatus,
+ * InstallationFacts, and SupportReport under the enabled Core self-update policy.
+ */
 final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
-
-	private mixed $previous_database;
 
 	#[BeforeClass]
 	public static function load_shims(): void {
@@ -41,47 +41,74 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 
 	#[Before]
 	protected function prepare(): void {
-		$GLOBALS['ran_booster_core_check_options'] = array();
-		$GLOBALS['ran_booster_core_check_actions'] = array();
-		$this->previous_database                   = $GLOBALS['wpdb'] ?? null;
+		$this->reset_state();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- This isolated composition fixture supplies the Core-check CAS database boundary.
-		$GLOBALS['wpdb'] = new CoreSelfUpdateProjectionDatabase();
+		$GLOBALS['wpdb'] = new class() {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			/** @var array<string, array{0: string, 1: array<int|string, mixed>}> */
+			private array $prepared = array();
+
+			public function prepare( string $query, mixed ...$arguments ): string {
+				$key                    = 'prepared:' . count( $this->prepared );
+				$this->prepared[ $key ] = array( $query, $arguments );
+
+				return $key;
+			}
+
+			public function query( string $prepared ): int {
+				TestCase::assertArrayHasKey( $prepared, $this->prepared, 'Unprepared query.' );
+				[ $query, $arguments ] = $this->prepared[ $prepared ];
+				if ( str_starts_with( $query, 'INSERT' ) ) {
+					[ $table, $name, $new ] = $arguments;
+					if ( $this->options !== $table || isset( $GLOBALS['ran_booster_core_check_options'][ $name ] ) ) {
+						return 0;
+					}
+					$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;
+
+					return 1;
+				}
+				[ $table, $new, $name, $old ] = $arguments;
+				if ( $this->options !== $table || ( $GLOBALS['ran_booster_core_check_options'][ $name ] ?? null ) !== $old ) {
+					return 0;
+				}
+				$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;
+
+				return 1;
+			}
+		};
 	}
 
 	#[After]
 	protected function restore(): void {
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the inherited test-process database binding.
-		$GLOBALS['wpdb'] = $this->previous_database;
+		unset( $GLOBALS['wpdb'] );
 	}
 
-	public function test_observed_success_then_missing_observation_preserves_success_through_public_projections(): void {
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_core_self_update_outcomes_and_validation_codes_project_through_public_reports(): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- The exact Core configuration constant is required to exercise its enabled policy projection.
 		define( CoreSelfUpdatePolicy::CONFIGURATION, 'enabled' );
-		$target  = $this->target( 1700000000 );
-		$success = new CoreSelfUpdateCheck(
+
+		// 1. Observed success then missing observation preserves last_successful_check through public projections.
+		$target                               = $this->target( 1700000000 );
+		[ $success_payload, $success_update ] = $this->run_check_and_project(
 			$target,
-			static fn (): bool => true,
-			'ran-booster/ran-booster.php',
-			'stable',
+			true,
 			static function (): void {
 				self::fire_observation( 'succeeded', 'no_candidates' );
 			},
-			static fn (): int => 1000
+			1000,
+			'success',
+			'no_candidates',
+			'observed success'
 		);
-		self::assertSame(
-			array(
-				'outcome' => 'success',
-				'code'    => 'no_candidates',
-			),
-			$success->check()
-		);
-		[$success_payload, $success_report] = $this->projections( new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $success ) );
 		self::assertSame( 1000, $success_payload['core_self_update']['last_successful_check'] );
 		self::assertSame( 'success', $success_payload['core_self_update']['last_check_outcome'] );
-		self::assertSame( gmdate( 'c', 1000 ), json_decode( $success_report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_successful_check'] );
-		self::assertSame( 'success', json_decode( $success_report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check_outcome'] );
+		self::assertSame( gmdate( 'c', 1000 ), $success_update['last_successful_check'] );
+		self::assertSame( 'success', $success_update['last_check_outcome'] );
 
-		$failure = new CoreSelfUpdateCheck( $target, static fn (): bool => true, 'ran-booster/ran-booster.php', 'stable', static function (): void {}, static fn (): int => 1400 );
+		$failure = $this->make_check( $target, true, static function (): void {}, 1400 );
 		self::assertSame(
 			array(
 				'outcome' => 'unknown',
@@ -90,7 +117,7 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 			$failure->check()
 		);
 
-		$status  = new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $failure );
+		$status  = $this->make_status( $target, $failure );
 		$details = $status->diagnostics();
 		self::assertSame( 1000, $details['last_successful_check'] );
 		self::assertSame( 'unknown', $details['last_check_outcome'] );
@@ -98,127 +125,137 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		self::assertSame( 1700000000, $details['last_check'] );
 		self::assertArrayNotHasKey( 'next_check', $details );
 
-		[$payload, $report] = $this->projections( $status );
+		[ $payload, $update ] = $this->projections( $status );
 		self::assertSame( '1.0.0-beta.41', $payload['core_self_update']['installed_version'] );
 		foreach ( $details as $key => $value ) {
-			self::assertSame( $value, $payload['core_self_update'][ $key ] );
+			self::assertSame( $value, $payload['core_self_update'][ $key ], 'core_self_update.' . $key );
 		}
 		self::assertSame( gmdate( 'c', 1000 ), $payload['installation_details']['Core updates']['Last successful operator check (UTC)'] );
 		self::assertSame( 'unknown', $payload['installation_details']['Core updates']['Last operator check outcome'] );
-		self::assertSame( gmdate( 'c', 1700000000 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check'] );
-		self::assertArrayNotHasKey( 'next_check', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'] );
-		self::assertSame( gmdate( 'c', 1000 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_successful_check'] );
-		self::assertSame( 'check_not_observed', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check_code'] );
-	}
+		self::assertSame( gmdate( 'c', 1700000000 ), $update['last_check'] );
+		self::assertArrayNotHasKey( 'next_check', $update );
+		self::assertSame( gmdate( 'c', 1000 ), $update['last_successful_check'] );
+		self::assertSame( 'check_not_observed', $update['last_check_code'] );
 
-	public function test_skipped_active_claim_and_past_cooldown_keep_operator_and_target_state_distinct(): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- The exact Core configuration constant is required to exercise its enabled policy projection.
-		define( CoreSelfUpdatePolicy::CONFIGURATION, 'enabled' );
-		$target  = $this->target( 1700000100 );
-		$skipped = new CoreSelfUpdateCheck( $target, static fn (): bool => false, 'ran-booster/ran-booster.php', 'stable', static function (): void {}, static fn (): int => 1000 );
-		self::assertSame(
-			array(
-				'outcome' => 'skipped',
-				'code'    => 'native_discovery_disabled',
-			),
-			$skipped->check()
-		);
-		[$disabled_payload, $disabled_report] = $this->projections( new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $skipped ) );
-		$this->assert_missing_operator_observation( $disabled_payload, $disabled_report, 1700000100 );
+		// 2. Skipped, active claim, and past cooldown keep operator and target state distinct.
+		$this->reset_state();
+		$target                                 = $this->target( 1700000100 );
+		[ $disabled_payload, $disabled_update ] = $this->run_check_and_project( $target, false, static function (): void {}, 1000, 'skipped', 'native_discovery_disabled', 'native_discovery_disabled' );
+		$this->assert_missing_operator_observation( $disabled_payload, $disabled_update, 1700000100, 'native_discovery_disabled' );
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Seed the Core-check shim with its exact serialized option representation.
-		$GLOBALS['ran_booster_core_check_options'][ CoreSelfUpdateCheck::OPTION_NAME ] = serialize(
+		$this->seed_option(
 			array(
 				'claim'      => str_repeat( 'a', 32 ),
 				'claimed_at' => 1100,
 			)
 		);
-		$active = new CoreSelfUpdateCheck( $target, static fn (): bool => true, 'ran-booster/ran-booster.php', 'stable', static function (): void {}, static fn (): int => 1150 );
-		self::assertSame(
-			array(
-				'outcome' => 'skipped',
-				'code'    => 'cooldown_active',
-			),
-			$active->check()
-		);
-		[$active_payload, $active_report] = $this->projections( new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $active ) );
-		$this->assert_missing_operator_observation( $active_payload, $active_report, 1700000100 );
+		[ $active_payload, $active_update ] = $this->run_check_and_project( $target, true, static function (): void {}, 1150, 'skipped', 'cooldown_active', 'cooldown_active' );
+		$this->assert_missing_operator_observation( $active_payload, $active_update, 1700000100, 'cooldown_active' );
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Seed the expired cooldown through the Core-check shim's persisted option representation.
-		$GLOBALS['ran_booster_core_check_options'][ CoreSelfUpdateCheck::OPTION_NAME ] = serialize(
-			array( 'cooldown_until' => 1000 )
-		);
-		$past = new CoreSelfUpdateCheck(
+		$this->seed_option( array( 'cooldown_until' => 1000 ) );
+		[ $past_payload, $past_update ] = $this->run_check_and_project(
 			$target,
-			static fn (): bool => true,
-			'ran-booster/ran-booster.php',
-			'stable',
+			true,
 			static function (): void {
 				self::fire_observation( 'failed', 'bounded_unreviewed_code' );
 			},
-			static fn (): int => 1001
+			1001,
+			'failed',
+			'bounded_unreviewed_code',
+			'past cooldown'
 		);
-		self::assertSame(
-			array(
-				'outcome' => 'failed',
-				'code'    => 'bounded_unreviewed_code',
-			),
-			$past->check()
-		);
+		self::assertSame( 'failed', $past_payload['core_self_update']['last_check_outcome'] );
+		self::assertSame( 'bounded_unreviewed_code', $past_payload['core_self_update']['last_check_code'] );
+		self::assertSame( gmdate( 'c', 1700000100 ), $past_payload['installation_details']['Core updates']['Last check (UTC)'] );
+		self::assertArrayNotHasKey( 'Next check (UTC)', $past_payload['installation_details']['Core updates'] );
+		self::assertSame( 'bounded_unreviewed_code', $past_payload['installation_details']['Core updates']['Last operator check code'] );
+		self::assertSame( gmdate( 'c', 1700000100 ), $past_update['last_check'] );
+		self::assertArrayNotHasKey( 'next_check', $past_update );
+		self::assertSame( 'Unknown', $past_update['last_check_code'] );
 
-		$status             = new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $past );
-		[$payload, $report] = $this->projections( $status );
-		self::assertSame( 'failed', $payload['core_self_update']['last_check_outcome'] );
-		self::assertSame( 'bounded_unreviewed_code', $payload['core_self_update']['last_check_code'] );
-		self::assertSame( gmdate( 'c', 1700000100 ), $payload['installation_details']['Core updates']['Last check (UTC)'] );
-		self::assertArrayNotHasKey( 'Next check (UTC)', $payload['installation_details']['Core updates'] );
-		self::assertSame( 'bounded_unreviewed_code', $payload['installation_details']['Core updates']['Last operator check code'] );
-		self::assertSame( gmdate( 'c', 1700000100 ), json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check'] );
-		self::assertArrayNotHasKey( 'next_check', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'] );
-		self::assertSame( 'Unknown', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update']['last_check_code'] );
-	}
-
-	public function test_producer_shaped_candidate_validation_codes_project_through_core_update_lines(): void {
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- The exact Core configuration constant is required to exercise its enabled policy projection.
-		define( CoreSelfUpdatePolicy::CONFIGURATION, 'enabled' );
+		// 3. Producer-shaped candidate validation codes project through Core update lines.
 		$cases = array(
-			array( 'rejected', 'candidate_rejected', 'candidate_admission_rejected', 'rejected', 'candidate_admission_rejected', false ),
-			array( 'failed', 'candidate_invalid', 'candidate_list_invalid', 'failed', 'candidate_list_invalid', false ),
-			array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer', 'success', 'candidate_not_newer', true ),
+			'candidate_admission_rejected' => array( 'rejected', 'candidate_rejected', 'candidate_admission_rejected', 'rejected', 'candidate_admission_rejected', false ),
+			'candidate_list_invalid'       => array( 'failed', 'candidate_invalid', 'candidate_list_invalid', 'failed', 'candidate_list_invalid', false ),
+			'candidate_not_newer'          => array( 'succeeded', 'no_newer_candidate', 'candidate_not_newer', 'success', 'candidate_not_newer', true ),
 		);
 		$now   = 1000;
-		foreach ( $cases as list( $status, $reason, $validation_code, $expected_outcome, $expected_code, $records_success ) ) {
-			$GLOBALS['ran_booster_core_check_options'] = array();
-			$now                                      += 400;
-			$target                                    = $this->target( 1700000100 );
-			$check                                     = new CoreSelfUpdateCheck(
-				$target,
-				static fn (): bool => true,
-				'ran-booster/ran-booster.php',
-				'stable',
-				static function () use ( $status, $reason, $validation_code ): void {
-					self::fire_observation( $status, $reason, $validation_code );
+		foreach ( $cases as $label => [ $obs_status, $reason, $validation_code, $expected_outcome, $expected_code, $records_success ] ) {
+			$this->reset_state();
+			$now                           += 400;
+			[ $case_payload, $case_update ] = $this->run_check_and_project(
+				$this->target( 1700000100 ),
+				true,
+				static function () use ( $obs_status, $reason, $validation_code ): void {
+					self::fire_observation( $obs_status, $reason, $validation_code );
 				},
-				static fn (): int => $now
+				$now,
+				$expected_outcome,
+				$expected_code,
+				$label
 			);
-			self::assertSame(
-				array(
-					'outcome' => $expected_outcome,
-					'code'    => $expected_code,
-				),
-				$check->check()
-			);
-			[$payload, $report] = $this->projections( new CoreSelfUpdateStatus( fn (): CoreSelfUpdatePolicy => $this->enabled_policy(), $target, $check ) );
-			self::assertSame( $expected_outcome, $payload['core_self_update']['last_check_outcome'] );
-			self::assertSame( $expected_code, $payload['core_self_update']['last_check_code'] );
-			$update = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'];
-			self::assertSame( $expected_outcome, $update['last_check_outcome'] );
-			self::assertSame( $expected_code, $update['last_check_code'] );
-			self::assertSame( $records_success ? gmdate( 'c', $now ) : 'Unknown', $update['last_successful_check'] );
+			self::assertSame( $expected_outcome, $case_payload['core_self_update']['last_check_outcome'], $label );
+			self::assertSame( $expected_code, $case_payload['core_self_update']['last_check_code'], $label );
+			self::assertSame( $expected_outcome, $case_update['last_check_outcome'], $label );
+			self::assertSame( $expected_code, $case_update['last_check_code'], $label );
+			self::assertSame( $records_success ? gmdate( 'c', $now ) : 'Unknown', $case_update['last_successful_check'], $label );
 		}
 	}
 
-	/** @return array{0:array<string,mixed>,1:string} */
+	/** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
+	private function run_check_and_project(
+		RepositoryReleaseNativeTarget $target,
+		bool $native_enabled,
+		callable $trigger,
+		int $now,
+		string $expected_outcome,
+		string $expected_code,
+		string $label
+	): array {
+		$check = $this->make_check( $target, $native_enabled, $trigger, $now );
+		self::assertSame(
+			array(
+				'outcome' => $expected_outcome,
+				'code'    => $expected_code,
+			),
+			$check->check(),
+			$label
+		);
+
+		return $this->projections( $this->make_status( $target, $check ) );
+	}
+
+	private function reset_state(): void {
+		$GLOBALS['ran_booster_core_check_options'] = array();
+		$GLOBALS['ran_booster_core_check_actions'] = array();
+	}
+
+	/** @param array<string, mixed> $state */
+	private function seed_option( array $state ): void {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Seed the Core-check shim with its exact serialized option representation.
+		$GLOBALS['ran_booster_core_check_options'][ CoreSelfUpdateCheck::OPTION_NAME ] = serialize( $state );
+	}
+
+	private function make_check( RepositoryReleaseNativeTarget $target, bool $native_enabled, callable $trigger, int $now ): CoreSelfUpdateCheck {
+		return new CoreSelfUpdateCheck(
+			$target,
+			static fn (): bool => $native_enabled,
+			'ran-booster/ran-booster.php',
+			'stable',
+			$trigger,
+			static fn (): int => $now
+		);
+	}
+
+	private function make_status( RepositoryReleaseNativeTarget $target, CoreSelfUpdateCheck $check ): CoreSelfUpdateStatus {
+		return new CoreSelfUpdateStatus(
+			static fn (): CoreSelfUpdatePolicy => CoreSelfUpdatePolicy::detect( '/unused/ran-booster.php', '1.0.0-beta.41' ),
+			$target,
+			$check
+		);
+	}
+
+	/** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
 	private function projections( CoreSelfUpdateStatus $status ): array {
 		$facts   = new InstallationFacts( new ProviderRegistry(), $status );
 		$report  = new SupportReport( $facts );
@@ -229,14 +266,15 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 			support_report: $report,
 			installation_facts: $facts
 		);
+		$decoded = json_decode( $service->generate_support_report( array( 'state' => 'unknown' ) )['text'], true, 512, JSON_THROW_ON_ERROR );
 
 		return array(
 			$service->installation_payload( array( 'message' => null ), array( 'state' => 'unknown' ) ),
-			$service->generate_support_report( array( 'state' => 'unknown' ) )['text'],
+			$decoded['sections']['installation']['data']['update'],
 		);
 	}
 
-	/** @return RepositoryReleaseNativeTarget&object{refreshes:int} */
+	/** @return RepositoryReleaseNativeTarget&object{refreshes: int} */
 	private function target( int $last_check ): RepositoryReleaseNativeTarget {
 		return new class( $last_check ) implements RepositoryReleaseNativeTarget {
 
@@ -267,19 +305,18 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 		};
 	}
 
-	private function enabled_policy(): CoreSelfUpdatePolicy {
-		return CoreSelfUpdatePolicy::detect( '/unused/ran-booster.php', '1.0.0-beta.41' );
-	}
-
-	/** @param array<string,mixed> $payload */
-	private function assert_missing_operator_observation( array $payload, string $report, int $target_last_check ): void {
+	/**
+	 * @param array<string, mixed> $payload
+	 * @param array<string, mixed> $update_section
+	 */
+	private function assert_missing_operator_observation( array $payload, array $update_section, int $target_last_check, string $label ): void {
 		foreach ( array( 'last_successful_check', 'last_check_outcome', 'last_check_code', 'check_cooldown_until' ) as $key ) {
-			self::assertNull( $payload['core_self_update'][ $key ] );
+			self::assertNull( $payload['core_self_update'][ $key ], $label . ': payload.' . $key );
 		}
-		self::assertSame( gmdate( 'c', $target_last_check ), $payload['installation_details']['Core updates']['Last check (UTC)'] );
-		self::assertArrayNotHasKey( 'Next check (UTC)', $payload['installation_details']['Core updates'] );
+		self::assertSame( gmdate( 'c', $target_last_check ), $payload['installation_details']['Core updates']['Last check (UTC)'], $label );
+		self::assertArrayNotHasKey( 'Next check (UTC)', $payload['installation_details']['Core updates'], $label );
 		foreach ( array( 'last_successful_check', 'last_check_outcome', 'last_check_code', 'check_cooldown_until' ) as $key ) {
-			self::assertSame( 'Unknown', json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['installation']['data']['update'][ $key ] );
+			self::assertSame( 'Unknown', $update_section[ $key ], $label . ': report.' . $key );
 		}
 	}
 
@@ -310,36 +347,5 @@ final class CoreSelfUpdateProjectionCompositionTest extends TestCase {
 				)
 			);
 		}
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- The isolated Core-check CAS double is local to this composition test.
-final class CoreSelfUpdateProjectionDatabase {
-
-	public string $options    = 'wp_options';
-	public string $last_error = '';
-
-	public function prepare( string $query, mixed ...$arguments ): string {
-		return serialize( array( $query, $arguments ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Preserve the exact prepared CAS tuple in the test-only database double.
-	}
-
-	public function query( string $prepared ): int {
-		[ $query, $arguments ] = unserialize( $prepared ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- Decode only the database double's own prepared tuple.
-		if ( str_starts_with( $query, 'INSERT' ) ) {
-			[ $table, $name, $new ] = $arguments;
-			if ( $this->options !== $table || isset( $GLOBALS['ran_booster_core_check_options'][ $name ] ) ) {
-				return 0;
-			}
-			$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;
-
-			return 1;
-		}
-		[ $table, $new, $name, $old ] = $arguments;
-		if ( $this->options !== $table || ( $GLOBALS['ran_booster_core_check_options'][ $name ] ?? null ) !== $old ) {
-			return 0;
-		}
-		$GLOBALS['ran_booster_core_check_options'][ $name ] = $new;
-
-		return 1;
 	}
 }

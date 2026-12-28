@@ -367,15 +367,19 @@ final class SecretsStorageProvisionerTest extends TestCase {
 				if ( 'wp_options' !== ( $args[0] ?? null ) || SiteKeyStore::OPTION_NAME !== ( $args[1] ?? null ) ) {
 					return 0;
 				}
-				if ( str_starts_with( $query, 'SELECT ' ) && null !== $this->row ) {
-					$column            = str_contains( $query, 'autoload' ) ? 'autoload' : 'option_value';
+				if ( ( 'SELECT option_value FROM %i WHERE option_name = %s' === $query || 'SELECT autoload FROM %i WHERE option_name = %s' === $query )
+					&& 2 === count( $args ) && null !== $this->row
+				) {
+					$column            = 'SELECT autoload FROM %i WHERE option_name = %s' === $query ? 'autoload' : 'option_value';
 					$this->last_result = array( (object) array( $column => $this->row[ $column ] ) );
 					return 1;
 				}
-				if ( str_starts_with( $query, 'INSERT IGNORE INTO ' ) && null === $this->row ) {
+				if ( 'INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, %s)' === $query
+					&& 4 === count( $args ) && null === $this->row
+				) {
 					$this->row = array(
-						'option_value' => (string) ( $args[2] ?? '' ),
-						'autoload'     => (string) ( $args[3] ?? '' ),
+						'option_value' => (string) $args[2],
+						'autoload'     => (string) $args[3],
 					);
 					return 1;
 				}

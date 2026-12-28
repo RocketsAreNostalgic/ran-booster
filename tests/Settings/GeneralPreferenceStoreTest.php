@@ -131,13 +131,13 @@ final class GeneralPreferenceStoreTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_code_locks_and_advisory_constant_overrides(): void {
+	public function test_code_locks_and_mutable_release_constant_overrides(): void {
 		self::assert_constants_undefined(
 			'RAN_BOOSTER_SELF_UPDATE_MODE',
 			'RAN_BOOSTER_HISTORY_ROWS',
 			'RAN_BOOSTER_HISTORY_DAYS',
 			'RAN_BOOSTER_MAX_DOWNLOAD_BYTES',
-			'RAN_BOOSTER_ADVISORIES'
+			'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES'
 		);
 
 		// Locked toggle scope is rejected when governed by a constant.
@@ -168,10 +168,11 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertSame( 300, $stored['history_rows'] );
 		$this->reset_case();
 
-		// Invalid security-advisories constant fails closed and locks the preference.
-		define( 'RAN_BOOSTER_ADVISORIES', 'off' );
-		self::assertFalse( $this->store->security_advisories( true ) );
-		self::assertSame( self::expected_field( false, 'code', true, 'invalid_code' ), $this->store->view_snapshot()['fields']['security_advisories'] );
+		// Mutable release auto-updates constant locks the preference to true where no other constant is true.
+		define( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES', true );
+		self::assertSame( self::expected_field( true, 'code', true ), $this->store->projection()['mutable_release_auto_updates'] );
+		self::assertTrue( $this->store->allows_mutable_release_auto_updates() );
+		self::assertNull( PackageStatusProjection::release_not_immutable_warning( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, false, false, '1.2.3', 'bb' ) );
 	}
 
 	/** @return array<string,array{mixed,bool,string,bool,?string,bool}> */
@@ -203,7 +204,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS',
 			'RAN_BOOSTER_ALLOW_BRANCH_SOURCES',
 			'RAN_BOOSTER_HIDE_GITHUB_UI',
-			'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES'
+			'RAN_BOOSTER_ADVISORIES'
 		);
 
 		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
@@ -263,10 +264,10 @@ final class GeneralPreferenceStoreTest extends TestCase {
 
 			$this->assert_github_hide_constant_projection( true, false, true, null );
 
-			define( 'RAN_BOOSTER_ALLOW_MUTABLE_RELEASE_AUTO_UPDATES', true );
-			self::assertSame( self::expected_field( true, 'code', true ), $this->store->projection()['mutable_release_auto_updates'] );
-			self::assertTrue( $this->store->allows_mutable_release_auto_updates() );
-			self::assertNull( PackageStatusProjection::release_not_immutable_warning( PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, false, false, '1.2.3', 'bb' ) );
+			// Invalid security-advisories constant fails closed where every other constant in this process is true.
+			define( 'RAN_BOOSTER_ADVISORIES', 'off' );
+			self::assertFalse( $this->store->security_advisories( true ) );
+			self::assertSame( self::expected_field( false, 'code', true, 'invalid_code' ), $this->store->view_snapshot()['fields']['security_advisories'] );
 		} elseif ( 'yes' === $constant_value ) {
 			define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', 'yes' );
 			$projection = $this->store->projection();
@@ -617,26 +618,6 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertSame( $after, $this->tokens()['hide_github'], 'Older writers do not advance the counter; ABA protection does not extend across them.' );
 		$this->reset_case();
 
-		// A throwing save logs only its exception class and code.
-		$this->start_log_capture();
-		try {
-			$result = $this->store->save(
-				$this->store->snapshot()['token'],
-				$this->submission(),
-				static function (): never {
-					throw new \RuntimeException( 'marker-private-text', 7 );
-				},
-				static fn (): bool => true,
-				'numeric'
-			);
-			$lines  = $this->captured_log_lines();
-		} finally {
-			$this->stop_log_capture();
-		}
-		self::assertSame( 'failed', $result );
-		self::assertSame( array( '[ran-booster] General Settings could not be saved. {"operation":"save_numeric","step":"settings_save","exception_class":"RuntimeException","exception_code":"7"}' ), $lines );
-		$this->reset_case();
-
 		// Failed write or commit does not advance metadata in rollback fixture.
 		$this->seed( array( 'history_rows' => 300 ) );
 		$original                    = $GLOBALS['ran_booster_general_preference_raw'];
@@ -817,6 +798,26 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertSame( 'saved', $this->save_preferences( array( 'security_advisories' => '0' ), scope: 'security_advisories' ) );
 		self::assertFalse( $this->store->security_advisories( true ) );
 		self::assertSame( self::expected_field( false, 'saved', false ), $this->store->view_snapshot()['fields']['security_advisories'] );
+		$this->reset_case();
+
+		// Run last because start_log_capture() loads WordPressTestStubs.php into this subprocess.
+		$this->start_log_capture();
+		try {
+			$result = $this->store->save(
+				$this->store->snapshot()['token'],
+				$this->submission(),
+				static function (): never {
+					throw new \RuntimeException( 'marker-private-text', 7 );
+				},
+				static fn (): bool => true,
+				'numeric'
+			);
+			$lines  = $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+		self::assertSame( 'failed', $result );
+		self::assertSame( array( '[ran-booster] General Settings could not be saved. {"operation":"save_numeric","step":"settings_save","exception_class":"RuntimeException","exception_code":"7"}' ), $lines );
 		$this->reset_case();
 	}
 

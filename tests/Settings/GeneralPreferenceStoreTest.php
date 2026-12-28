@@ -224,6 +224,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			$snapshot                                      = $this->store->view_snapshot();
 			self::assertTrue( $snapshot['malformed'] );
 			self::assertSame( 'invalid_saved', $snapshot['fields']['hide_github']['error'] );
+			self::assertFalse( $snapshot['fields']['branch_sources']['locked'] );
 			self::assertSame( self::expected_field( $expected_value, 'code', true, $expected_error ), $snapshot['fields']['deployment_failure_emails'] );
 			$this->reset_case();
 		}

@@ -1,13 +1,19 @@
 name: Live provider smoke
+run-name: Live provider smoke (${{ github.event_name == 'workflow_run' && format('release-pr@{0}', github.event.workflow_run.head_sha) || github.ref_name }})
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: [Quality]
+    types: [completed]
+    branches:
+      - release-please--branches--main--components--ran-booster
   schedule:
     # Twice-weekly off-peak UTC run; non-blocking and $0 on standard ubuntu-latest.
     - cron: '17 4 * * 1,4'
 
 concurrency:
-  group: live-provider-smoke-${{ github.ref }}
+  group: live-provider-smoke-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -15,6 +21,11 @@ permissions:
 
 jobs:
   live-provider-smoke:
+    if: >-
+      ${{ github.event_name != 'workflow_run' ||
+          (github.event.workflow_run.conclusion == 'success' &&
+           github.event.workflow_run.head_branch == 'release-please--branches--main--components--ran-booster' &&
+           github.event.workflow_run.head_repository.full_name == github.repository) }}
     name: Live ${{ matrix.label }}
     # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
     runs-on: ubuntu-latest
@@ -61,6 +72,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -74,12 +86,21 @@ jobs:
 
       - name: Build exact Booster release archive
         id: build
+        env:
+          EXPECTED_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         shell: bash
         run: |
           set -euo pipefail
           source_commit="$(git rev-parse HEAD)"
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_run' ]]; then
+            if [[ ! "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ || "$source_commit" != "$EXPECTED_HEAD_SHA" ]]; then
+              echo "::error::Expected the exact Release Please candidate head SHA (${EXPECTED_HEAD_SHA}), got ${source_commit}."
+              exit 1
+            fi
+          fi
           version="$(sed -nE 's/^[[:space:]]*\*[[:space:]]*Version:[[:space:]]*([^[:space:]]+).*/\1/p' ran-booster.php)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          echo "Building candidate commit ${source_commit} (version ${version})"
           bash scripts/build-release.sh "$source_commit" "$version"
           archive="$GITHUB_WORKSPACE/build/ran-booster-${version}.zip"
           unzip -tqq "$archive"

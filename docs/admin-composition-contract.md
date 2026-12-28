@@ -565,12 +565,24 @@ The owner approved one exception to the `@wordpress/ui` rule (#755):
 
 ## Admin Shell continuity and page navigation
 
-Booster adopts build-time `ran/admin-shell` **2.2.2**, source
-`0e56b06b66b7ad3b5eeafe54d4c9a91b7c9df6d4`. Change its exact Composer pin and
+Booster adopts build-time `ran/admin-shell` **2.5.2**, source
+`a92e169862434ad1db17db6c68059569e98a03ad`. Change its exact Composer pin and
 lock together, run `composer admin-shell:sync`, then
-`composer admin-shell:check`. The PHP/CSS copies and provenance are generated;
-product styling belongs in `assets/ran-booster/00-foundations.css` after the
-shell stylesheet. The development dependency is not a plugin runtime package.
+`composer admin-shell:check`. The header and footer PHP partials, shell and
+optional transitions CSS copies, section-navigation script, and provenance are
+generated; product styling belongs in `assets/ran-booster/00-foundations.css`
+after the shell stylesheet. The development dependency is not a plugin runtime
+package.
+
+The shared compact colophon footer (`views/generated/ran-admin-shell-footer.php`)
+renders in normal flow at the end of `.wrap` with the Rockets Are Nostalgic
+wordmark and rocket lockup (`dir="ltr"`), followed by the plugin name and
+version. The optional transitions stylesheet
+(`assets/ran-admin-shell-transitions.css`) is enqueued after
+`assets/ran-admin-shell.css` only on Booster section-navigation screens without
+breadcrumbs so cross-document tab-indicator transitions and root-animation
+suppression for enhanced updates stay active while unrelated admin screens and
+breadcrumb sub-pages remain unaffected.
 
 The inverse identity renders Booster with Rockets Are Nostalgic below it and
 the decorative cream nozzle asset. The consumer supplies the flat

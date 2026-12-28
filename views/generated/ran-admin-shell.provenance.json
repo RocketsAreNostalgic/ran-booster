@@ -4,6 +4,7 @@
     "version": "v2.5.2",
     "reference": "a92e169862434ad1db17db6c68059569e98a03ad",
     "files": {
+        "assets/ran-admin-shell-transitions.css": "sha256:a24b58fafcf88a4c0e8085780900422d712f6d82725d52cf162f7339c75931b1",
         "assets/ran-admin-shell.css": "sha256:f23e57cee63a88d0ec01fcf36db2e4508f48bf057e3c83b84ba2b3e2bca07455",
         "assets/ran-section-navigation.js": "sha256:55d7ef658565644dc7773eaa509a5659806c8737d69e4700e77c29ce8b447468",
         "views/generated/ran-admin-shell-footer.php": "sha256:1feef28defd8b46c396ce412f4aa5fae1e2374eb027748e3ec34d746fd4d4603",

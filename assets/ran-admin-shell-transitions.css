@@ -1,0 +1,19 @@
+/**
+ * Optional cross-document view-transition opt-in for screens using section
+ * navigation (`navigation_variant` = `thick` or `thin`) without breadcrumbs.
+ *
+ * Enqueue conditionally on those admin screens after `admin-shell.css` so the
+ * passive `view-transition-name: ran-section-header-indicator` declaration
+ * animates across page navigations.
+ */
+
+@media (prefers-reduced-motion: no-preference) {
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation: none;
+	}
+
+	@view-transition {
+		navigation: auto;
+	}
+}

@@ -189,7 +189,7 @@ $render_storage_site_origin_warning    = static function () use ( $overview_stor
 			<?php } ?>
 			<div class="ran-booster-onboarding__welcome-content">
 				<h2 id="ran-booster-onboarding-heading" class="ran-booster-onboarding__welcome-title"><?php esc_html_e( 'Install plugins and themes straight from Git', 'ran-booster' ); ?></h2>
-				<p class="ran-booster-onboarding__welcome-body"><?php esc_html_e( 'Booster installs and updates your plugins and themes from GitHub, and from more Git providers through extensions. Free and open source, with no middleman between your site and repos.', 'ran-booster' ); ?></p>
+				<p class="ran-booster-onboarding__welcome-body"><?php esc_html_e( 'Booster installs and updates plugins and themes directly from your Git provider. Booster is free and open source, there\'s never a middleman between your site and repo.', 'ran-booster' ); ?></p>
 			</div>
 		</section>
 		<?php $render_security_advisories(); ?>

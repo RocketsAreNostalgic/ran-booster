@@ -1,9 +1,16 @@
 <?php
+/**
+ * Storage contract tests for package deployment policy persistence and bulk updates.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use RAN\AbstractPackage;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
@@ -14,20 +21,36 @@ use RAN\Storage\Database;
 use RAN\Storage\PackageModel;
 use RAN\Storage\PackageMutationResult;
 use RAN\Storage\PackageStorageFailure;
-use RuntimeException;
 use RAN\Tests\RANBoosterTestCase;
+use RuntimeException;
 use Throwable;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
+/** Contracts for deployment-policy persistence, package-model validation, and transactional bulk policy updates. */
 final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		global $wpdb;
 
+		unset(
+			$GLOBALS['ran_booster_storage_test_options'],
+			$GLOBALS['ran_booster_attempt_cache_deletes'],
+			$GLOBALS['ran_booster_storage_test_persistent_cache']
+		);
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused WordPress database test double.
 		$wpdb = StorageTestWpdb::create();
+	}
+
+	#[After]
+	protected function tear_down(): void {
+		unset(
+			$GLOBALS['wpdb'],
+			$GLOBALS['ran_booster_storage_test_options'],
+			$GLOBALS['ran_booster_attempt_cache_deletes'],
+			$GLOBALS['ran_booster_storage_test_persistent_cache']
+		);
 	}
 
 	public function test_packages_default_to_manual_and_use_the_shared_policy_enum(): void {

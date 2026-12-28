@@ -1,22 +1,41 @@
 <?php
+/**
+ * Unit tests for passive repository support-snapshot reads.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RANBoosterTestCase;
+use wpdb;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
+/** Verifies passive support-snapshot query bounds, column allowlisting, and fail-closed read handling. */
 final class SupportSnapshotTest extends RANBoosterTestCase {
+
+	#[Before]
+	#[After]
+	protected function reset_storage_globals(): void {
+		unset(
+			$GLOBALS['wpdb'],
+			$GLOBALS['ran_booster_storage_test_options'],
+			$GLOBALS['ran_booster_attempt_cache_deletes'],
+			$GLOBALS['ran_booster_storage_test_persistent_cache']
+		);
+	}
+
 	public function test_passive_window_excludes_sensitive_columns_without_hydration(): void {
-		$database   = $this->ready_database();
-		$connection = StorageTestWpdb::create();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused passive-reader database fixture.
-		$GLOBALS['wpdb']            = $connection;
+		$database                   = $this->ready_database();
+		$connection                 = $this->bind_wpdb();
 		$connection->forced_results = array_fill(
 			0,
 			101,
@@ -58,9 +77,7 @@ final class SupportSnapshotTest extends RANBoosterTestCase {
 	}
 
 	public function test_shared_detail_budget_includes_zero_and_honest_empty_state(): void {
-		$connection = StorageTestWpdb::create();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused passive-reader database fixture.
-		$GLOBALS['wpdb']            = $connection;
+		$connection                 = $this->bind_wpdb();
 		$database                   = $this->ready_database();
 		$connection->forced_results = array(
 			(object) array(
@@ -86,10 +103,8 @@ final class SupportSnapshotTest extends RANBoosterTestCase {
 	}
 
 	public function test_unknown_schema_and_invalid_limits_never_query_or_prepare_schema(): void {
-		$connection = StorageTestWpdb::create();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused passive-reader database fixture.
-		$GLOBALS['wpdb'] = $connection;
-		$database        = new class() extends Database {
+		$connection = $this->bind_wpdb();
+		$database   = new class() extends Database {
 			public function is_ready(): bool {
 				return false;
 			}
@@ -105,9 +120,7 @@ final class SupportSnapshotTest extends RANBoosterTestCase {
 	}
 
 	public function test_failed_and_malformed_reads_are_unavailable_instead_of_empty(): void {
-		$connection = StorageTestWpdb::create();
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused passive-reader database fixture.
-		$GLOBALS['wpdb']          = $connection;
+		$connection               = $this->bind_wpdb();
 		$repository               = new PluginRepository( $this->ready_database() );
 		$connection->read_failure = true;
 		self::assertFalse( $repository->support_snapshot()['available'] );
@@ -115,6 +128,14 @@ final class SupportSnapshotTest extends RANBoosterTestCase {
 		$connection->last_error     = '';
 		$connection->forced_results = array( (object) array( 'package' => array( 'malformed' ) ) );
 		self::assertFalse( $repository->support_snapshot()['available'] );
+	}
+
+	private function bind_wpdb(): wpdb {
+		$connection = StorageTestWpdb::create();
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Focused passive-reader database fixture.
+		$GLOBALS['wpdb'] = $connection;
+
+		return $connection;
 	}
 
 	private function ready_database(): Database {

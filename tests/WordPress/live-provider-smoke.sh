@@ -64,7 +64,7 @@ if ! "$php_bin" "$wp_cli" plugin is-active ran-booster --path="$wordpress"; then
 fi
 
 cleanup() {
-	RAN_BOOSTER_LIVE_PHASE=cleanup "$php_bin" "$wp_cli" eval-file "$proof" --user=admin --path="$wordpress" >/dev/null 2>&1 || true
+	RAN_BOOSTER_LIVE_PHASE=cleanup "$php_bin" "$wp_cli" eval-file "$proof" --use-include --user=admin --path="$wordpress" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -93,10 +93,11 @@ if [[ "$RAN_BOOSTER_LIVE_PROVIDER" == 'gh' ]] && command -v curl >/dev/null 2>&1
 fi
 
 # Live network black-box proof: NO pinned DNS and NO HTTP mocking.
+# Pass --use-include so WP-CLI uses include instead of eval('?>' . ...), keeping declare(strict_types=1) valid on PHP 8.3/8.4.
 # Request 1 proves live branch install + branch update, then live release list + inspect + prospective install.
-RAN_BOOSTER_LIVE_PHASE=install "$php_bin" "$wp_cli" eval-file "$proof" --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
+RAN_BOOSTER_LIVE_PHASE=install "$php_bin" "$wp_cli" eval-file "$proof" --use-include --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
 
 # Request 2 crosses a fresh after_setup_theme lifecycle to prove live native WordPress release discovery and update.
-RAN_BOOSTER_LIVE_PHASE=native-update "$php_bin" "$wp_cli" eval-file "$proof" --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
+RAN_BOOSTER_LIVE_PHASE=native-update "$php_bin" "$wp_cli" eval-file "$proof" --use-include --exec="define( 'WP_DEBUG_LOG', true );" --user=admin --path="$wordpress"
 
 trap - EXIT

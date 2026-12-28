@@ -1162,46 +1162,70 @@ final class LocalDataRemoverTest extends TestCase {
 	}
 
 	private function assert_external_object_cache_leaves_shared_update_transients_untouched(): void {
-		$this->reset_case();
-		$GLOBALS['ran_booster_uninstall_ext_object_cache'] = true;
-		$this->database->packages                          = array(
-			$this->package_row( 1, 'acme-plugin/acme-plugin.php' ),
-			$this->package_row( 2, 'acme-theme' ),
-		);
-		$plugin_authority_option                           = $this->updater_authority_option( 'plugin', 'acme-plugin', 'acme-plugin.php' );
-		$theme_authority_option                            = $this->updater_authority_option( 'theme', 'acme-theme', 'style.css' );
-		$standalone_option                                 = $this->updater_authority_option( 'plugin', 'standalone', 'standalone.php' );
-		$GLOBALS['ran_booster_uninstall_options'][ $plugin_authority_option ] = 'plugin-state';
-		$GLOBALS['ran_booster_uninstall_options'][ $theme_authority_option ]  = 'theme-state';
-		$GLOBALS['ran_booster_uninstall_options'][ $standalone_option ]       = 'standalone-state';
-		$GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient'] = $this->acme_update_transients();
+		foreach ( array( false, true ) as $multisite ) {
+			$this->reset_case();
+			$GLOBALS['ran_booster_uninstall_multisite']        = $multisite;
+			$GLOBALS['ran_booster_uninstall_ext_object_cache'] = true;
+			$this->database->packages                          = array(
+				$this->package_row( 1, 'acme-plugin/acme-plugin.php' ),
+				$this->package_row( 2, 'acme-theme' ),
+			);
+			$plugin_authority_option                           = $this->updater_authority_option( 'plugin', 'acme-plugin', 'acme-plugin.php' );
+			$theme_authority_option                            = $this->updater_authority_option( 'theme', 'acme-theme', 'style.css' );
+			$standalone_option                                 = $this->updater_authority_option( 'plugin', 'standalone', 'standalone.php' );
+			$GLOBALS['ran_booster_uninstall_options'][ $plugin_authority_option ] = 'plugin-state';
+			$GLOBALS['ran_booster_uninstall_options'][ $theme_authority_option ]  = 'theme-state';
+			$GLOBALS['ran_booster_uninstall_options'][ $standalone_option ]       = 'standalone-state';
+			$GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient'] = $this->acme_update_transients();
 
-		$this->default_remover()->remove();
+			// Also seed matching DB transient rows so removing the external-cache early return would mutate them.
+			$db_transients = $this->acme_update_transients();
+			$db_plugin_raw = maybe_serialize( $db_transients['update_plugins'] );
+			$db_theme_raw  = maybe_serialize( $db_transients['update_themes'] );
+			if ( $multisite ) {
+				$GLOBALS['ran_booster_uninstall_sitemeta'][1]['_site_transient_update_plugins'] = $db_plugin_raw;
+				$GLOBALS['ran_booster_uninstall_sitemeta'][1]['_site_transient_update_themes']  = $db_theme_raw;
+			} else {
+				$GLOBALS['ran_booster_uninstall_options']['_site_transient_update_plugins'] = $db_plugin_raw;
+				$GLOBALS['ran_booster_uninstall_options']['_site_transient_update_themes']  = $db_theme_raw;
+			}
 
-		// External object cache lacks an atomic CAS primitive, so shared update transients remain untouched.
-		$this->assert_uninstall_logs_empty(
-			array( 'cache_gets', 'written_transients', 'deleted_transients', 'deleted_site_options', 'cache_deletes', 'filtered_transient_calls' )
-		);
-		self::assertSame(
-			array( 'acme-plugin/acme-plugin.php', 'standalone/standalone.php' ),
-			array_keys( $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_plugins']->response )
-		);
-		self::assertSame(
-			array( 'acme-theme', 'standalone-theme' ),
-			array_keys( $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_themes']->response )
-		);
+			$this->default_remover()->remove();
 
-		// All other Booster cleanup still completes.
-		self::assertArrayNotHasKey( $plugin_authority_option, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( $theme_authority_option, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( $this->updater_authority_option(), $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertSame( 'standalone-state', $GLOBALS['ran_booster_uninstall_options'][ $standalone_option ] );
-		self::assertSame( array( 'unrelated_meta' => array( 4 ) ), $this->database->user_meta );
-		self::assertArrayNotHasKey( WordPressWorkerWakeup::HOOK, $GLOBALS['ran_booster_uninstall_cron'] );
-		self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-		self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
-		self::assertContains( 'wp_unrelated', $this->database->tables );
+			// External object cache lacks an atomic CAS primitive, so shared update transients remain untouched.
+			$this->assert_uninstall_logs_empty(
+				array( 'cache_gets', 'written_transients', 'deleted_transients', 'deleted_site_options', 'cache_deletes', 'filtered_transient_calls' )
+			);
+			self::assertSame(
+				array( 'acme-plugin/acme-plugin.php', 'standalone/standalone.php' ),
+				array_keys( $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_plugins']->response )
+			);
+			self::assertSame(
+				array( 'acme-theme', 'standalone-theme' ),
+				array_keys( $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_themes']->response )
+			);
+			$stored_rows = $multisite
+				? $GLOBALS['ran_booster_uninstall_sitemeta'][1]
+				: $GLOBALS['ran_booster_uninstall_options'];
+			self::assertSame( $db_plugin_raw, $stored_rows['_site_transient_update_plugins'] );
+			self::assertSame( $db_theme_raw, $stored_rows['_site_transient_update_themes'] );
+			foreach ( array_merge( $this->database->reads, $this->database->writes ) as $sql ) {
+				self::assertStringNotContainsString( '_site_transient_update_plugins', $sql );
+				self::assertStringNotContainsString( '_site_transient_update_themes', $sql );
+			}
+
+			// All other Booster cleanup still completes.
+			self::assertArrayNotHasKey( $plugin_authority_option, $GLOBALS['ran_booster_uninstall_options'] );
+			self::assertArrayNotHasKey( $theme_authority_option, $GLOBALS['ran_booster_uninstall_options'] );
+			self::assertArrayNotHasKey( $this->updater_authority_option(), $GLOBALS['ran_booster_uninstall_options'] );
+			self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+			self::assertSame( 'standalone-state', $GLOBALS['ran_booster_uninstall_options'][ $standalone_option ] );
+			self::assertSame( array( 'unrelated_meta' => array( 4 ) ), $this->database->user_meta );
+			self::assertArrayNotHasKey( WordPressWorkerWakeup::HOOK, $GLOBALS['ran_booster_uninstall_cron'] );
+			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+			self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+			self::assertContains( 'wp_unrelated', $this->database->tables );
+		}
 	}
 
 	private function assert_concurrent_standalone_offer_cas_retry_and_persistent_contention(): void {
@@ -1268,6 +1292,7 @@ final class LocalDataRemoverTest extends TestCase {
 			$site    = $base . '/0123456789abcdef0123456789abcdef';
 			$sidecar = $site . '/ran-booster-store.json';
 			$config  = $root . '/wp-config.php';
+			$lock    = $config . '.ran-booster.lock';
 			$stub    = $base . '/.htaccess';
 			$writer  = new WpConfigSecretsPathWriter();
 			$owned   = 'manual' !== $source;
@@ -1284,15 +1309,22 @@ final class LocalDataRemoverTest extends TestCase {
 				} elseif ( $owned ) {
 					$writer->write( $config, $sidecar );
 				}
+				// Seed a removable 0600 0-byte wp-config lock so uninstall must clean it up even when no owned definition is edited.
+				$this->write_fixture_file( $lock, '', 0600 );
+				self::assertFileExists( $lock );
 				$this->remover( $this->secrets( $sidecar ), $writer, $config )->remove();
 				self::assertDirectoryExists( $site );
 				self::assertFileExists( $stub );
-				self::assertFileDoesNotExist( $config . '.ran-booster.lock' );
+				self::assertFileDoesNotExist( $lock );
 				self::assertSame( ! $owned, str_contains( $this->read_fixture_file( $config ), 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) );
 				if ( $owned ) {
+					// A repeat cleanup after the owned definition is already gone must still remove a leftover 0600 0-byte lock.
+					$this->write_fixture_file( $lock, '', 0600 );
+					self::assertFileExists( $lock );
 					$this->remover( $this->secrets( null ), $writer, $config )->remove();
 					self::assertDirectoryExists( $site );
 					self::assertFileExists( $stub );
+					self::assertFileDoesNotExist( $lock );
 				}
 			} finally {
 				$this->cleanup_temp_tree( $root );

@@ -1,10 +1,13 @@
 <?php
+/**
+ * Unit tests for SecretsFile runtime availability, retention, cleanup, and deletion boundaries.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Secrets;
-
-// Test-only inspection proves PHP exception arguments redact secret material.
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -84,13 +87,8 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		$original_tag = $secrets->credential_material_tag( 'gh', 'expired_manual' );
 
 		foreach ( array( 'expired_manual', 'expired_provider' ) as $expired_id ) {
-			foreach (
-				array(
-					'null'  => null,
-					'empty' => '',
-				) as $secret_case => $blank_secret
-			) {
-				$case_label = sprintf( '%s (%s secret)', $expired_id, $secret_case );
+			foreach ( array( null, '' ) as $blank_secret ) {
+				$case_label = sprintf( '%s (%s secret)', $expired_id, null === $blank_secret ? 'null' : 'empty' );
 				self::assert_throws(
 					\RuntimeException::class,
 					static fn (): string => self::save_classic_credential(
@@ -122,9 +120,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			true
 		);
 		self::assertSame( 'expired_manual', $replaced_id );
-		$material = $secrets->credential_material( 'gh', 'expired_manual' );
-		self::assertIsArray( $material );
-		self::assertSame( 'fresh-replacement-secret-canary', $material['secret'] );
+		self::assert_credential_secret( $secrets, 'expired_manual', 'fresh-replacement-secret-canary' );
 		self::assertNotSame( $original_tag, $secrets->credential_material_tag( 'gh', 'expired_manual' ) );
 	}
 
@@ -232,7 +228,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		$active_secrets->delete_managed_storage( true );
 		self::assertDirectoryDoesNotExist( dirname( $active ) );
 		self::assert_store_pair( $cloned_sibling, true );
-		self::assertSame( 'active-secret', $cloned_secrets->credential_material( 'gh', 'active_cred' )['secret'] ?? null );
+		self::assert_credential_secret( $cloned_secrets, 'active_cred', 'active-secret' );
 		self::assert_store_pair( $other, true );
 		self::assertFileExists( $htaccess );
 		self::assertFileExists( $index_php );
@@ -324,7 +320,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		}
 		self::assert_store_pair( $active, true );
 		self::assertNotNull( $key_store->load( false ) );
-		self::assertSame( 'live-secret-canary', $secrets->credential_material( 'gh', 'live_cred' )['secret'] ?? null );
+		self::assert_credential_secret( $secrets, 'live_cred', 'live-secret-canary' );
 		self::assertFileExists( $htaccess );
 		self::assertDirectoryExists( $base );
 
@@ -347,7 +343,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::make_dir( $directory );
 
 		$observed_init_mode = null;
-		$observed_inode     = null;
+		$observed_stat      = null;
 		$concurrent_locked  = false;
 		$lock_chmod_calls   = 0;
 		$lock_unlink_calls  = 0;
@@ -355,7 +351,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		$secrets = $this->hooked_secrets(
 			$path,
 			$this->key_store( $path ),
-			on_effective_user_id: static function () use ( $lock_path, &$observed_init_mode, &$observed_inode, &$concurrent_locked ): void {
+			on_effective_user_id: static function () use ( $lock_path, &$observed_init_mode, &$observed_stat, &$concurrent_locked ): void {
 				if ( null !== $observed_init_mode || ! is_file( $lock_path ) ) {
 					return;
 				}
@@ -368,14 +364,9 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 					$stat = fstat( $peer );
 					if ( false !== $stat ) {
 						$observed_init_mode = $stat['mode'] & 07777;
-						$observed_inode     = array(
-							'dev' => $stat['dev'],
-							'ino' => $stat['ino'],
-						);
+						$observed_stat      = $stat;
 					}
-					if ( flock( $peer, LOCK_EX | LOCK_NB ) ) {
-						$concurrent_locked = true;
-					}
+					$concurrent_locked = flock( $peer, LOCK_EX | LOCK_NB );
 				} finally {
 					self::close_handle( $peer, $concurrent_locked );
 				}
@@ -408,11 +399,11 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			self::assertSame( 0, $lock_unlink_calls );
 			self::assertFileExists( $lock_path );
 			$final_stat = self::lstat_fixture( $lock_path );
-			self::assertIsArray( $observed_inode );
+			self::assertIsArray( $observed_stat );
 			self::assertSame( 0600, $final_stat['mode'] & 07777 );
-			self::assertSame( $observed_inode['dev'], $final_stat['dev'] );
-			self::assertSame( $observed_inode['ino'], $final_stat['ino'] );
-			self::assertSame( 'init-private-secret-canary', $secrets->credential_material( 'gh', 'init_private_cred' )['secret'] ?? null );
+			self::assertSame( $observed_stat['dev'], $final_stat['dev'] );
+			self::assertSame( $observed_stat['ino'], $final_stat['ino'] );
+			self::assert_credential_secret( $secrets, 'init_private_cred', 'init-private-secret-canary' );
 		} finally {
 			umask( $previous_umask );
 		}
@@ -488,7 +479,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 				self::assertSame( 0, $lock_unlink_calls );
 				self::assertFileExists( $lock_path );
 				self::assert_file_mode( $lock_path, 0600 );
-				self::assertSame( 'init-cleanup-secret-canary', $secrets->credential_material( 'gh', 'init_cleanup_cred' )['secret'] ?? null );
+				self::assert_credential_secret( $secrets, 'init_cleanup_cred', 'init-cleanup-secret-canary' );
 
 				return;
 			}
@@ -676,15 +667,13 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		);
 
 		self::assertTrue( $secrets->has_available_credential( 'gh', SecretsFile::CONSTANT_PROFILE ) );
-		$material = $secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE );
-		self::assertNotNull( $material );
-		self::assertSame( $token, $material['secret'] );
+		self::assert_credential_secret( $secrets, SecretsFile::CONSTANT_PROFILE, $token );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_confirmed_uninstall_validates_identity_deletes_complete_store_and_preserves_incomplete_store(): void {
-		// 1. Missing WP_UNINSTALL_PLUGIN constant is rejected before defining the constant.
+	public function test_confirmed_uninstall_and_unset_document_root_automatic_store_lifecycle(): void {
+		// Phase 1: confirmed uninstall validates WP_UNINSTALL_PLUGIN (absent, mismatched, matching), deletes complete stores, and preserves incomplete stores.
 		$missing = self::assert_throws(
 			\LogicException::class,
 			static fn (): SecretsRuntimeAvailability => SecretsRuntimeAvailability::for_confirmed_uninstall( '/srv/wp-content/plugins/ran-booster/ran-booster.php' ),
@@ -692,7 +681,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		);
 		self::assertStringContainsString( 'cleanup context is unavailable', $missing->getMessage() );
 
-		// 2. Define WordPress uninstall identity, verify unrelated same-basename rejection and valid context.
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 		define( 'WP_UNINSTALL_PLUGIN', 'renamed-booster/ran-booster.php' );
 
@@ -707,7 +695,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertSame( 'available', $availability->code() );
 		self::assertTrue( $availability->is_available() );
 
-		// 3. Confirmed uninstall authenticates and deletes a complete sidecar and key.
 		[$path, $secrets, $key_store] = $this->sidecar_store( 'converted-uninstall-delete' );
 		self::save_classic_credential( $secrets, 'pre_conversion', 'pre-conversion-secret-canary' );
 		self::assert_store_pair( $path, true );
@@ -722,7 +709,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assert_store_pair( $path, false );
 		self::assertNull( $key_store->load( false ) );
 
-		// 4. Confirmed uninstall preserves incomplete sidecar material when its DB key is missing.
 		[$incomplete_path, $incomplete_secrets, $incomplete_key_store] = $this->sidecar_store( 'converted-uninstall-incomplete' );
 		self::save_classic_credential( $incomplete_secrets, 'pre_conversion', 'pre-conversion-secret-canary' );
 		self::drop_stored_key( $incomplete_key_store );
@@ -736,6 +722,55 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		);
 		self::assertStringNotContainsString( $incomplete_path, $failure->getMessage() );
 		self::assert_store_pair( $incomplete_path, true );
+
+		// Phase 2: automatic configured store reads, writes, verifies, and deletes when DOCUMENT_ROOT is unset or empty (orthogonal to WP_UNINSTALL_PLUGIN).
+		$root               = $this->temp_dir( 'cli-store' );
+		$temporary_boundary = $this->temp_dir( 'cli-temp' );
+		$site               = $root . '/home/site';
+		$wordpress          = $site . '/public_html/blog';
+		$content            = $wordpress . '/wp-content';
+		$real_plugins       = $site . '/real-plugins';
+		$plugins_link       = $site . '/plugins-link';
+		$private            = $site . '/.ran-booster/' . str_repeat( 'a', 32 );
+		$store_path         = $private . '/ran-booster-store.json';
+		$wp_config          = $wordpress . '/wp-config.php';
+
+		self::make_dir( $content . '/plugins/ran-booster' );
+		self::make_dir( $real_plugins );
+		self::assertTrue( symlink( $real_plugins, $plugins_link ) );
+		self::make_dir( $private );
+		self::write_fixture( $wp_config, "<?php\n/* That's all, stop editing! Happy publishing. */\n", 0600 );
+		( new WpConfigSecretsPathWriter() )->write( $wp_config, $store_path );
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model the WordPress runtime constants in this isolated process test.
+		define( 'ABSPATH', $wordpress . '/' );
+		define( 'WP_CONTENT_DIR', $content );
+		define( 'WP_PLUGIN_DIR', $plugins_link );
+		require $wp_config;
+		unset( $_SERVER['DOCUMENT_ROOT'] );
+		self::assertSame(
+			array(
+				'path'   => $store_path,
+				'source' => SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
+			),
+			( new SecretsStorageProvisioner() )->configuration_facts()
+		);
+
+		$cli_secrets = $this->real_secrets(
+			null,
+			$this->key_store( $store_path ),
+			resolver: new PrivateLocationCandidateResolver( $temporary_boundary )
+		);
+
+		self::save_classic_credential( $cli_secrets, 'cli_profile', 'cli-cron-secret-canary' );
+		self::assert_credential_secret( $cli_secrets, 'cli_profile', 'cli-cron-secret-canary' );
+
+		$_SERVER['DOCUMENT_ROOT'] = '';
+		self::assertTrue( $cli_secrets->has_healthy_managed_storage() );
+
+		unset( $_SERVER['DOCUMENT_ROOT'] );
+		$cli_secrets->delete_managed_storage();
+		self::assert_store_pair( $store_path, false );
 	}
 
 	public function test_deletion_preflight_rejects_recoverable_partial_stores_but_deletes_safe_lock_only_residue(): void {
@@ -866,25 +901,16 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 	public function test_orphaned_key_reset_preserves_a_key_that_changes_before_exact_deletion(): void {
 		$path      = $this->temp_dir( 'orphaned-key-rotated' ) . '/ran-booster-store.json';
-		$key_store = new class() extends SiteKeyStore {
-			public string $key;
+		$key_store = new class( random_bytes( 32 ) ) extends SiteKeyStore {
 			public bool $repaired_autoload = false;
 
-			public function __construct() {
-				$this->key = random_bytes( 32 );
+			public function __construct( public string $key ) {
 			}
 
 			public function load( bool $repair_autoload = true ): string {
 				$this->repaired_autoload = $this->repaired_autoload || $repair_autoload;
 
 				return $this->key;
-			}
-
-			public function load_or_create(): array {
-				return array(
-					'key'     => $this->key,
-					'created' => false,
-				);
 			}
 
 			public function delete_exact( #[\SensitiveParameter] string $key ): bool {
@@ -907,65 +933,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertNotSame( $old_key, $key_store->key );
 		self::assertFileDoesNotExist( $path );
 		self::assertFileExists( $path . '.lock' );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_automatic_configured_store_reads_writes_and_deletes_when_document_root_is_unset(): void {
-		$root               = $this->temp_dir( 'cli-store' );
-		$temporary_boundary = $this->temp_dir( 'cli-temp' );
-		$site               = $root . '/home/site';
-		$wordpress          = $site . '/public_html/blog';
-		$content            = $wordpress . '/wp-content';
-		$real_plugins       = $site . '/real-plugins';
-		$plugins_link       = $site . '/plugins-link';
-		$private            = $site . '/.ran-booster/' . str_repeat( 'a', 32 );
-		$store_path         = $private . '/ran-booster-store.json';
-		$wp_config          = $wordpress . '/wp-config.php';
-		$this->reset_keys[] = $store_path;
-
-		self::make_dir( $content . '/plugins/ran-booster' );
-		self::make_dir( $real_plugins );
-		self::assertTrue( symlink( $real_plugins, $plugins_link ) );
-		self::make_dir( $private );
-		self::write_fixture( $wp_config, "<?php\n/* That's all, stop editing! Happy publishing. */\n", 0600 );
-		( new WpConfigSecretsPathWriter() )->write( $wp_config, $store_path );
-
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model the WordPress runtime constants in this isolated process test.
-		define( 'ABSPATH', $wordpress . '/' );
-		define( 'WP_CONTENT_DIR', $content );
-		define( 'WP_PLUGIN_DIR', $plugins_link );
-		require $wp_config;
-		unset( $_SERVER['DOCUMENT_ROOT'] );
-		self::assertSame(
-			array(
-				'path'   => $store_path,
-				'source' => SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
-			),
-			( new SecretsStorageProvisioner() )->configuration_facts()
-		);
-
-		$secrets = new SecretsFile(
-			null,
-			array(),
-			ShippedSecretPolicyCatalog::create(),
-			SecretsFileTestFactory::key_store( $store_path ),
-			new EncryptedSecretsEnvelopeCodec(),
-			new PrivateLocationCandidateResolver( $temporary_boundary ),
-			new SecretsRuntimeAvailability( true, false )
-		);
-
-		self::save_classic_credential( $secrets, 'cli_profile', 'cli-cron-secret-canary' );
-		$material = $secrets->credential_material( 'gh', 'cli_profile' );
-		self::assertIsArray( $material );
-		self::assertSame( 'cli-cron-secret-canary', $material['secret'] ?? null );
-
-		$_SERVER['DOCUMENT_ROOT'] = '';
-		self::assertTrue( $secrets->has_healthy_managed_storage() );
-
-		unset( $_SERVER['DOCUMENT_ROOT'] );
-		$secrets->delete_managed_storage();
-		self::assert_store_pair( $store_path, false );
 	}
 
 	private function temp_dir( string $prefix ): string {
@@ -1075,15 +1042,16 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::assertStringNotContainsString( $secret, var_export( $failure->getTrace(), true ) );
 	}
 
-	private static function assert_store_pair( string $path, bool $exists ): void {
-		if ( $exists ) {
-			self::assertFileExists( $path );
-			self::assertFileExists( $path . '.lock' );
+	private static function assert_credential_secret( SecretsFile $secrets, string $id, string $expected ): void {
+		$material = $secrets->credential_material( 'gh', $id );
+		self::assertIsArray( $material );
+		self::assertSame( $expected, $material['secret'] ?? null );
+	}
 
-			return;
+	private static function assert_store_pair( string $path, bool $exists ): void {
+		foreach ( array( $path, $path . '.lock' ) as $target ) {
+			$exists ? self::assertFileExists( $target ) : self::assertFileDoesNotExist( $target );
 		}
-		self::assertFileDoesNotExist( $path );
-		self::assertFileDoesNotExist( $path . '.lock' );
 	}
 
 	private static function assert_file_mode( string $path, int $expected_mode ): void {
@@ -1168,20 +1136,14 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		}
 	}
 
-	private static function set_mode( string $path, int $mode, bool $assert = true ): void {
+	private static function set_mode( string $path, int $mode ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by private-path assertions and cleanup.
-		$changed = chmod( $path, $mode );
-		if ( $assert ) {
-			self::assertTrue( $changed );
-		}
+		self::assertTrue( chmod( $path, $mode ) );
 	}
 
-	private static function unlink_fixture( string $path, bool $assert = true ): void {
+	private static function unlink_fixture( string $path ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable native filesystem entries owned by this fixture.
-		$removed = unlink( $path );
-		if ( $assert ) {
-			self::assertTrue( $removed );
-		}
+		self::assertTrue( unlink( $path ) );
 	}
 
 	private static function copy_store_pair( string $source_store, string $target_store ): void {
@@ -1211,10 +1173,10 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			return;
 		}
 		if ( $unlock ) {
-			flock( $handle, LOCK_UN );
+			self::assertTrue( flock( $handle, LOCK_UN ) );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable native lock fixture handle.
-		fclose( $handle );
+		self::assertTrue( fclose( $handle ) );
 	}
 
 	private static function is_exclusively_locked( string $path ): bool {
@@ -1229,11 +1191,14 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	}
 
 	private function remove_tree( string $path ): void {
+		if ( '' === $path || ( ! is_link( $path ) && ! file_exists( $path ) ) ) {
+			return;
+		}
 		if ( is_link( $path ) || is_file( $path ) ) {
 			if ( ! is_link( $path ) && 0 === ( (int) fileperms( $path ) & 0200 ) ) {
-				self::set_mode( $path, 0600, false );
+				self::set_mode( $path, 0600 );
 			}
-			self::unlink_fixture( $path, false );
+			self::unlink_fixture( $path );
 
 			return;
 		}
@@ -1241,13 +1206,12 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			return;
 		}
 		$entries = scandir( $path );
-		foreach ( false === $entries ? array() : $entries as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
-				$this->remove_tree( $path . '/' . $entry );
-			}
+		self::assertIsArray( $entries );
+		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
+			$this->remove_tree( $path . '/' . $entry );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $path );
+		self::assertTrue( rmdir( $path ) );
 	}
 
 	private function secrets( bool $sodium, bool $multisite ): SecretsFile {
@@ -1259,9 +1223,10 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	}
 
 	private function real_secrets(
-		string $path,
+		?string $path,
 		SiteKeyStore $key_store,
-		?SecretsRuntimeAvailability $availability = null
+		?SecretsRuntimeAvailability $availability = null,
+		?PrivateLocationCandidateResolver $resolver = null
 	): SecretsFile {
 		return new SecretsFile(
 			$path,
@@ -1269,7 +1234,8 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			ShippedSecretPolicyCatalog::create(),
 			$key_store,
 			new EncryptedSecretsEnvelopeCodec(),
-			availability: $availability ?? new SecretsRuntimeAvailability( true, false )
+			$resolver,
+			$availability ?? new SecretsRuntimeAvailability( true, false )
 		);
 	}
 }

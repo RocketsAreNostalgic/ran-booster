@@ -9,112 +9,92 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
+use PHPUnit\Framework\Attributes\DataProvider;
+use RAN\Activity\ActivityStore;
+use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
+use RAN\Admin\PastReleaseObservation;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Activity\ActivityConnection;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 
 final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestCase {
 
+	private const THEME_EXTRA = array(
+		'theme'  => 'example-theme',
+		'action' => 'update',
+		'type'   => 'theme',
+	);
+
 	public function test_stale_managed_offers_fail_closed_when_target_registration_fails(): void {
-		$plugin  = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		$theme   = $this->package( 'theme', 'example-theme', 'example-theme', DeploymentPolicy::MANUAL );
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::NATIVE_PLUGIN => $plugin ) );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
-		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $theme );
-		$registrar = $this->registrar(
-			$plugins,
-			$themes,
-			new RuntimeReleaseStore(
-				array(
-					"plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ),
-					"theme\0example-theme"           => new ManagedReleaseConfiguration( 'example-theme', 'style.css' ),
-				)
-			),
-			new RuntimeUpdaterLock(),
+		$registrar = $this->dual_package_registrar(
 			$this->release_metadata_registry(
 				target_factory: static function (): never {
 					throw new \RuntimeException( 'target rejected' );
 				}
 			)
 		);
-		$registrar->register();
-		$incoming = new \WP_Error( 'download_failed', 'Download already failed.' );
+		$incoming  = new \WP_Error( 'download_failed', 'Download already failed.' );
 		self::assertSame(
 			$incoming,
 			$registrar->authorize_native_download( $incoming, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
 		);
 
-		foreach (
-			array(
-				self::NATIVE_EXTRA,
-				array(
-					'theme'  => 'example-theme',
-					'action' => 'update',
-					'type'   => 'theme',
-				),
-			) as $extra
-		) {
-			$this->assert_native_authority_error(
-				$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), $extra )
-			);
-			$this->assert_native_authority_error( $registrar->fence_native_mutation( false, $extra ) );
+		foreach ( array( self::NATIVE_EXTRA, self::THEME_EXTRA ) as $extra ) {
+			$this->assert_native_fenced( $registrar, $extra );
 		}
 	}
 
-	public function test_stale_offer_fails_closed_after_package_returns_to_branch(): void {
-		$release       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		$branch        = $this->package(
-			'plugin',
-			self::NATIVE_PLUGIN,
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
+	/** @return array<string, array{0: string}> */
+	public static function provide_lost_native_authority_cases(): array {
+		return array(
+			'returned to branch'         => array( 'returned_to_branch' ),
+			'branch companion recorded'  => array( 'branch_companion' ),
+			'management row disappeared' => array( 'row_disappeared' ),
+			'repository read uncertain'  => array( 'read_uncertain' ),
 		);
-		[ $registrar ] = $this->native_plugin_registrar( $release, $branch );
-
-		$this->assert_native_authority_error(
-			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
-		);
-		$this->assert_native_authority_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
 	}
 
-	public function test_registered_release_target_fails_closed_when_abranch_companion_is_recorded(): void {
-		$release       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[ $registrar ] = $this->native_plugin_registrar( $release );
-		$this->package(
-			'theme',
-			'branch-theme',
-			'branch-theme',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
-		);
+	#[DataProvider( 'provide_lost_native_authority_cases' )]
+	public function test_native_download_and_mutation_fail_closed_when_authority_is_lost( string $scenario ): void {
+		if ( 'branch_companion' === $scenario ) {
+			[ $registrar ] = $this->native_plugin_registrar( $this->manual_plugin() );
+			$this->package( 'theme', 'branch-theme', 'branch-theme', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH );
+		} else {
+			$registrar = match ( $scenario ) {
+				'returned_to_branch' => $this->native_plugin_registrar(
+					$this->manual_plugin(),
+					$this->manual_plugin( PackageSource::BRANCH )
+				)[0],
+				'row_disappeared'    => $this->native_plugin_registrar(
+					$this->manual_plugin(),
+					static function (): Package {
+						throw new PluginNotFound();
+					}
+				)[0],
+				'read_uncertain'     => $this->build_registrar(
+					$this->plugin_repository( single: new \RuntimeException( 'read failed' ) ),
+					register: true
+				),
+				default              => throw new \InvalidArgumentException( $scenario ),
+			};
+		}
 
-		$this->assert_native_authority_error(
-			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
-		);
-		$this->assert_native_authority_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		$this->assert_native_fenced( $registrar );
 	}
 
 	public function test_branch_managed_target_never_enters_native_release_mutation_fence(): void {
-		$branch               = $this->package(
-			'plugin',
-			self::NATIVE_PLUGIN,
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
-		);
-		[ $registrar, $lock ] = $this->native_plugin_registrar( $branch );
+		[ $registrar, $lock ] = $this->native_plugin_registrar( $this->manual_plugin( PackageSource::BRANCH ) );
 		$incoming             = '/tmp/branch-artifact.zip';
 
 		self::assertSame(
@@ -126,76 +106,40 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( array(), $lock->releases );
 	}
 
-	public function test_registered_target_fails_closed_when_its_management_row_disappears(): void {
-		$release       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[ $registrar ] = $this->native_plugin_registrar(
-			$release,
-			static function (): Package {
-				throw new PluginNotFound();
-			}
-		);
-
-		$this->assert_native_authority_error(
-			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
-		);
-		$this->assert_native_authority_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
-	}
-
 	public function test_unmanaged_plugin_and_theme_offers_remain_word_press_owned(): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
-		$plugins->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound() );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$themes->method( 'booster_theme_from_stylesheet' )->willThrowException( new ThemeNotFound() );
-		$registrar = $this->registrar(
-			$plugins,
-			$themes,
-			new RuntimeReleaseStore(),
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
+		$registrar = $this->build_registrar(
+			$this->plugin_repository( single: new PluginNotFound() ),
+			$this->theme_repository( single: new ThemeNotFound() ),
+			register: true
 		);
-		$registrar->register();
 
-		foreach (
-			array(
-				self::NATIVE_EXTRA,
-				array(
-					'theme'  => 'example-theme',
-					'action' => 'update',
-					'type'   => 'theme',
-				),
-			) as $extra
-		) {
+		foreach ( array( self::NATIVE_EXTRA, self::THEME_EXTRA ) as $extra ) {
 			self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), $extra ) );
 			self::assertFalse( $registrar->fence_native_mutation( false, $extra ) );
 		}
 	}
 
-	public function test_managed_offer_fails_closed_when_repository_read_is_uncertain(): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
-		$plugins->method( 'booster_plugin_from_file' )->willThrowException( new \RuntimeException( 'read failed' ) );
-		$registrar = $this->registrar(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			new RuntimeReleaseStore(),
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
+	/** @return array<string, array{0: bool}> */
+	public static function provide_fencing_diagnostics_states(): array {
+		return array(
+			'inactive diagnostics' => array( false ),
+			'throwing diagnostics' => array( true ),
 		);
-		$registrar->register();
-
-		$this->assert_native_authority_error(
-			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
-		);
-		$this->assert_native_authority_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
 	}
 
-	public function test_inactive_or_throwing_target_diagnostics_fence_native_update(): void {
-		$package                  = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[ $registrar, , $facade ] = $this->native_plugin_registrar( $package );
-		$facade->replace_diagnostics( array( 'state' => 'inactive' ) );
+	#[DataProvider( 'provide_fencing_diagnostics_states' )]
+	public function test_inactive_or_throwing_target_diagnostics_fence_native_update( bool $throws ): void {
+		$package = $this->manual_plugin();
+		$break   = static function ( RuntimeUpdaterFacade $facade ) use ( $throws ): void {
+			if ( $throws ) {
+				$facade->fail_diagnostics();
+			} else {
+				$facade->replace_diagnostics( array( 'state' => 'inactive' ) );
+			}
+		};
 
+		[ $registrar, , $facade ] = $this->native_plugin_registrar( $package );
+		$break( $facade );
 		$this->assert_native_authority_error(
 			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
 		);
@@ -204,26 +148,12 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertFalse(
 			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
 		);
-		$facade->replace_diagnostics( array( 'state' => 'inactive' ) );
-		$this->assert_native_authority_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
-
-		[ $registrar, , $facade ] = $this->native_plugin_registrar( $package );
-		$facade->fail_diagnostics();
-		$this->assert_native_authority_error(
-			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
-		);
-
-		[ $registrar, , $facade ] = $this->native_plugin_registrar( $package );
-		self::assertFalse(
-			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
-		);
-		$facade->fail_diagnostics();
+		$break( $facade );
 		$this->assert_native_authority_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
 	}
 
 	public function test_selected_target_with_unavailable_release_state_still_owns_its_offer(): void {
-		$package                  = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[ $registrar, , $facade ] = $this->native_plugin_registrar( $package );
+		[ $registrar, , $facade ] = $this->native_plugin_registrar( $this->manual_plugin() );
 		$facade->replace_diagnostics( array( 'state' => 'unavailable' ) );
 
 		self::assertFalse(
@@ -232,238 +162,124 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 	}
 
 	public function test_persisted_managed_offer_requires_an_active_exact_native_target(): void {
-		$package                  = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[ $registrar, , $target ] = $this->native_plugin_registrar( $package );
-		$active                   = (object) array(
-			'response'  => array( self::NATIVE_PLUGIN => (object) array() ),
-			'no_update' => array( self::NATIVE_PLUGIN => (object) array() ),
-		);
+		[ $registrar, , $target ] = $this->native_plugin_registrar( $this->manual_plugin() );
+		$active                   = self::offers( array( self::NATIVE_PLUGIN ), array( self::NATIVE_PLUGIN ) );
 		self::assertArrayHasKey( self::NATIVE_PLUGIN, $registrar->suppress_unauthorized_plugin_offers( $active )->response );
 
 		$target->replace_diagnostics( array( 'state' => 'inactive' ) );
-		$inactive = (object) array(
-			'response'  => array( self::NATIVE_PLUGIN => (object) array() ),
-			'no_update' => array( self::NATIVE_PLUGIN => (object) array() ),
+		$filtered = $registrar->suppress_unauthorized_plugin_offers(
+			self::offers( array( self::NATIVE_PLUGIN ), array( self::NATIVE_PLUGIN ) )
 		);
-		$filtered = $registrar->suppress_unauthorized_plugin_offers( $inactive );
 		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $filtered->response );
 		self::assertArrayHasKey( self::NATIVE_PLUGIN, $filtered->no_update );
 
 		$target->fail_diagnostics();
-		$throwing = (object) array( 'response' => array( self::NATIVE_PLUGIN => (object) array() ) );
+		$throwing = self::offers( array( self::NATIVE_PLUGIN ) );
 		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $registrar->suppress_unauthorized_plugin_offers( $throwing )->response );
 	}
 
 	public function test_persisted_plugin_and_theme_offers_are_suppressed_without_native_capability(): void {
-		$plugin  = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		$theme   = $this->package( 'theme', 'example-theme', 'example-theme', DeploymentPolicy::MANUAL );
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::NATIVE_PLUGIN => $plugin ) );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $theme ) );
-		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $theme );
-		$registrar = $this->registrar(
-			$plugins,
-			$themes,
-			new RuntimeReleaseStore(
-				array(
-					"plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ),
-					"theme\0example-theme"           => new ManagedReleaseConfiguration( 'example-theme', 'style.css' ),
-				)
-			),
-			new RuntimeUpdaterLock(),
-			$this->metadata_only_registry()
+		$registrar = $this->dual_package_registrar( $this->metadata_only_registry() );
+		self::assertArrayNotHasKey(
+			self::NATIVE_PLUGIN,
+			$registrar->suppress_unauthorized_plugin_offers( self::offers( array( self::NATIVE_PLUGIN ) ) )->response
 		);
-		$registrar->register();
-		$plugin_offers = (object) array( 'response' => array( self::NATIVE_PLUGIN => (object) array() ) );
-		$theme_offers  = (object) array( 'response' => array( 'example-theme' => (object) array() ) );
-		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $registrar->suppress_unauthorized_plugin_offers( $plugin_offers )->response );
-		self::assertArrayNotHasKey( 'example-theme', $registrar->suppress_unauthorized_theme_offers( $theme_offers )->response );
+		self::assertArrayNotHasKey(
+			'example-theme',
+			$registrar->suppress_unauthorized_theme_offers( self::offers( array( 'example-theme' ) ) )->response
+		);
 	}
 
 	public function test_persisted_managed_offers_fail_closed_after_source_change_or_repository_failure(): void {
-		$branch  = $this->package(
-			'plugin',
-			self::NATIVE_PLUGIN,
-			'example',
-			DeploymentPolicy::MANUAL,
-			source: PackageSource::BRANCH
-		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::NATIVE_PLUGIN => $branch ) );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$registrar = $this->registrar(
-			$plugins,
-			$themes,
-			new RuntimeReleaseStore(),
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
-		);
-		$offers    = (object) array(
-			'response'  => array(
-				self::NATIVE_PLUGIN   => (object) array(),
-				'unmanaged/other.php' => (object) array(),
-			),
-			'no_update' => array( self::NATIVE_PLUGIN => (object) array() ),
-		);
-
-		$filtered = $registrar->suppress_unauthorized_plugin_offers( $offers );
+		$branch   = $this->manual_plugin( PackageSource::BRANCH );
+		$filtered = $this->build_registrar( $this->plugin_repository( array( self::NATIVE_PLUGIN => $branch ) ) )
+			->suppress_unauthorized_plugin_offers(
+				self::offers( array( self::NATIVE_PLUGIN, 'unmanaged/other.php' ), array( self::NATIVE_PLUGIN ) )
+			);
 		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $filtered->response );
 		self::assertArrayHasKey( 'unmanaged/other.php', $filtered->response );
 		self::assertArrayHasKey( self::NATIVE_PLUGIN, $filtered->no_update );
 
-		$unavailable = $this->createStub( PluginRepository::class );
-		$unavailable->method( 'all_deployment_plugins' )->willThrowException( new \RuntimeException( 'read failed' ) );
-		$registrar = $this->registrar(
-			$unavailable,
-			$themes,
-			new RuntimeReleaseStore(),
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
-		);
-		$offers    = (object) array(
-			'response'  => array(
-				self::NATIVE_PLUGIN   => (object) array(),
-				'unmanaged/other.php' => (object) array(),
-			),
-			'no_update' => array( self::NATIVE_PLUGIN => (object) array() ),
-		);
-
-		$filtered = $registrar->suppress_unauthorized_plugin_offers( $offers );
+		$filtered = $this->build_registrar( $this->plugin_repository( new \RuntimeException( 'read failed' ) ) )
+			->suppress_unauthorized_plugin_offers(
+				self::offers( array( self::NATIVE_PLUGIN, 'unmanaged/other.php' ), array( self::NATIVE_PLUGIN ) )
+			);
 		self::assertArrayHasKey( self::NATIVE_PLUGIN, $filtered->response );
 		self::assertArrayHasKey( 'unmanaged/other.php', $filtered->response );
 		self::assertArrayHasKey( self::NATIVE_PLUGIN, $filtered->no_update );
 	}
 
 	public function test_absent_offer_costs_no_authority_read_but_present_unauthorized_offer_is_removed(): void {
-		$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+		$package = $this->manual_plugin();
 		$reads   = 0;
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array( self::NATIVE_PLUGIN => $package ) );
-		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
-			static function () use ( &$reads, $package ): Package {
-				++$reads;
-
-				return $package;
-			}
-		);
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
 		// No managed release configuration, so the package has no authority and its offer is unauthorized.
-		$registrar = $this->registrar( $plugins, $themes, new RuntimeReleaseStore(), new RuntimeUpdaterLock(), $this->release_metadata_registry() );
+		$registrar = $this->build_registrar(
+			$this->plugin_repository(
+				array( self::NATIVE_PLUGIN => $package ),
+				static function () use ( &$reads, $package ): Package {
+					++$reads;
 
-		$absent = $registrar->suppress_unauthorized_plugin_offers( (object) array( 'response' => array( 'unmanaged/other.php' => (object) array() ) ) );
+					return $package;
+				}
+			)
+		);
+
+		$absent = $registrar->suppress_unauthorized_plugin_offers( self::offers( array( 'unmanaged/other.php' ) ) );
 		self::assertSame( 0, $reads );
 		self::assertArrayHasKey( 'unmanaged/other.php', $absent->response );
 
 		$present = $registrar->suppress_unauthorized_plugin_offers(
-			(object) array(
-				'response' => array(
-					self::NATIVE_PLUGIN   => (object) array(),
-					'unmanaged/other.php' => (object) array(),
-				),
-			)
+			self::offers( array( self::NATIVE_PLUGIN, 'unmanaged/other.php' ) )
 		);
 		self::assertSame( 1, $reads );
 		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $present->response );
 		self::assertArrayHasKey( 'unmanaged/other.php', $present->response );
 	}
 
-	public function test_repository_failure_suppresses_only_targets_registered_by_core_this_request(): void {
-		$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		$reads   = 0;
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturnCallback(
-			static function () use ( &$reads, $package ): array {
-				if ( 0 < $reads++ ) {
-					throw new \RuntimeException( 'read failed' );
-				}
-
-				return array( self::NATIVE_PLUGIN => $package );
-			}
+	/** @return array<string, array{0: ?string, 1: string}> */
+	public static function provide_repository_failure_suppression_cases(): array {
+		return array(
+			'registered target'         => array( null, '' ),
+			'quarantined nested target' => array( 'packages/example', 'subdirectory_not_supported' ),
 		);
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$registrar = $this->registrar(
-			$plugins,
-			$themes,
-			new RuntimeReleaseStore(
-				array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
-			),
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
-		);
-		$registrar->register();
-		$offers = (object) array(
-			'response' => array(
-				self::NATIVE_PLUGIN   => (object) array(),
-				'unmanaged/other.php' => (object) array(),
-			),
-		);
-
-		$filtered = $registrar->suppress_unauthorized_plugin_offers( $offers );
-
-		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $filtered->response );
-		self::assertArrayHasKey( 'unmanaged/other.php', $filtered->response );
 	}
 
-	public function test_repository_failure_still_suppresses_aquarantined_legacy_release_offer(): void {
-		$nested  = $this->package(
-			'plugin',
-			self::NATIVE_PLUGIN,
-			'example',
-			DeploymentPolicy::MANUAL,
-			subdirectory: 'packages/example'
-		);
-		$reads   = 0;
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturnCallback(
-			static function () use ( &$reads, $nested ): array {
-				if ( 0 < $reads++ ) {
-					throw new \RuntimeException( 'read failed' );
-				}
+	#[DataProvider( 'provide_repository_failure_suppression_cases' )]
+	public function test_repository_failure_suppresses_core_tracked_release_offers(
+		?string $subdirectory,
+		string $expected_failure
+	): void {
+		$package   = $this->manual_plugin( subdirectory: $subdirectory );
+		$reads     = 0;
+		$registrar = $this->build_registrar(
+			$this->plugin_repository(
+				static function () use ( &$reads, $package ): array {
+					if ( 0 < $reads++ ) {
+						throw new \RuntimeException( 'read failed' );
+					}
 
-				return array( self::NATIVE_PLUGIN => $nested );
-			}
-		);
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$registrar = $this->registrar(
-			$plugins,
-			$themes,
-			new RuntimeReleaseStore(
+					return array( self::NATIVE_PLUGIN => $package );
+				},
+				null === $subdirectory ? $package : null
+			),
+			store: new RuntimeReleaseStore(
 				array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) )
 			),
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
-		);
-		$registrar->register();
-		$offers = (object) array(
-			'response' => array(
-				self::NATIVE_PLUGIN   => (object) array(),
-				'unmanaged/other.php' => (object) array(),
-			),
+			register: true
 		);
 
-		$filtered = $registrar->suppress_unauthorized_plugin_offers( $offers );
+		$filtered = $registrar->suppress_unauthorized_plugin_offers(
+			self::offers( array( self::NATIVE_PLUGIN, 'unmanaged/other.php' ) )
+		);
 
-		self::assertSame( 'subdirectory_not_supported', $registrar->failure_code( 'plugin', self::NATIVE_PLUGIN ) );
+		self::assertSame( $expected_failure, $registrar->failure_code( 'plugin', self::NATIVE_PLUGIN ) );
 		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $filtered->response );
 		self::assertArrayHasKey( 'unmanaged/other.php', $filtered->response );
 	}
 
 	public function test_previously_registered_target_becoming_nested_loses_its_offer_and_native_mutation_authority(): void {
-		$registered    = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		$nested        = $this->package(
-			'plugin',
-			self::NATIVE_PLUGIN,
-			'example',
-			DeploymentPolicy::MANUAL,
-			subdirectory: 'packages/example'
-		);
+		$registered    = $this->manual_plugin();
+		$nested        = $this->manual_plugin( subdirectory: 'packages/example' );
 		$live          = $registered;
 		[ $registrar ] = $this->native_plugin_registrar(
 			$registered,
@@ -472,9 +288,11 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			}
 		);
 		$live          = $nested;
-		$offers        = (object) array( 'response' => array( self::NATIVE_PLUGIN => (object) array() ) );
 
-		self::assertArrayNotHasKey( self::NATIVE_PLUGIN, $registrar->suppress_unauthorized_plugin_offers( $offers )->response );
+		self::assertArrayNotHasKey(
+			self::NATIVE_PLUGIN,
+			$registrar->suppress_unauthorized_plugin_offers( self::offers( array( self::NATIVE_PLUGIN ) ) )->response
+		);
 		$this->assert_native_authority_error(
 			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA )
 		);
@@ -482,15 +300,14 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 
 	public function test_runtime_release_provider_default_target_accepts_the_named_contract_arguments(): void {
 		$providers = $this->release_metadata_registry();
-		$provider  = $providers->require_capability( 'gh', \RAN\RepositoryProvider\RepositoryReleaseSupport::class );
-		$bridge    = RuntimeReleaseProvider::bridge( $providers );
-		$target    = $bridge->create_native_target(
+		$provider  = $providers->require_capability( 'gh', RepositoryReleaseSupport::class );
+		$target    = RuntimeReleaseProvider::bridge( $providers )->create_native_target(
 			'gh',
 			$provider,
 			'plugin',
 			new RepositoryReference( 'owner/example', '123456789', false, null ),
 			'/tmp/example/example.php',
-			'example/example.php',
+			self::NATIVE_PLUGIN,
 			'stable',
 			'manual'
 		);
@@ -500,23 +317,13 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 	}
 
 	public function test_facade_projects_native_diagnostics_and_refreshes_only_exact_release_revision(): void {
-		$package = $this->package(
-			'theme',
-			'example-theme',
-			'example-theme',
-			DeploymentPolicy::AUTOMATIC
+		$package       = $this->package( 'theme', 'example-theme', 'example-theme', DeploymentPolicy::AUTOMATIC );
+		$plugins       = $this->plugin_repository();
+		$themes        = $this->theme_repository( array( 'example-theme' => $package ), $package );
+		$store         = new RuntimeReleaseStore(
+			array( "theme\0example-theme" => new ManagedReleaseConfiguration( 'example-theme', 'style.css' ) )
 		);
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array( 'example-theme' => $package ) );
-		$themes->method( 'booster_theme_from_stylesheet' )->willReturn( $package );
-		$store     = new RuntimeReleaseStore(
-			array(
-				"theme\0example-theme" => new ManagedReleaseConfiguration( 'example-theme', 'style.css' ),
-			)
-		);
-		$updater   = new RuntimeUpdaterFacade(
+		$updater       = new RuntimeUpdaterFacade(
 			diagnostics: array(
 				'state'                => 'ready',
 				'code'                 => 'release_available',
@@ -526,17 +333,19 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				'version_relationship' => 'newer',
 			)
 		);
-		$registrar = $this->registrar(
+		$registrar     = $this->build_registrar(
 			$plugins,
 			$themes,
 			$store,
-			new RuntimeUpdaterLock(),
 			$this->release_metadata_registry(
-				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The release-runtime fixture callback retains the registered factory or provider callable signature while returning a controlled result.
-				target_factory: static fn ( mixed ...$options ): object => $updater
+				target_factory: static function ( mixed ...$options ) use ( $updater ): object {
+					unset( $options );
+
+					return $updater;
+				}
 			),
+			register: true
 		);
-		$registrar->register();
 		$refreshes     = array();
 		$answer        = new \stdClass();
 		$answer->value = self::scoped_report();
@@ -546,18 +355,11 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			static function ( mixed $value, string $type, string $identifier ) use ( &$refreshes, $answer ): mixed {
 				unset( $value );
 				$refreshes[] = array( $type, $identifier );
+
 				return $answer->value;
 			}
 		);
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$registrar,
-			$lock,
-			$this->release_metadata_registry()
-		);
-
+		$facade = $this->facade( $plugins, $themes, $store, $registrar, $lock, $this->release_metadata_registry() );
 		$status = $facade->status( 'theme', 'example-theme' );
 
 		self::assertSame( '123456789', $status->provider_repository_id() );
@@ -567,8 +369,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		// This fixture's updater emits no observation, so even its success report is not a completed check.
 		self::assertSame( 'refresh_unchecked', $facade->refresh( 'theme', 'example-theme', 1 )->code() );
 		self::assertSame( array( array( 'theme', 'example-theme' ) ), $refreshes );
-		$target = $registrar->target( 'theme', 'example-theme' );
-		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $target );
+		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $registrar->target( 'theme', 'example-theme' ) );
 		// The scoped filter resets only its own target, so the whole-type target refresh never runs.
 		self::assertSame( 0, $updater->refreshes() );
 		// An updater that does not answer, or answers without a report, fails with no type-wide fallback.
@@ -584,62 +385,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( array(), $lock->releases );
 	}
 
-	/** @return array<string, mixed> A scoped refresh report as the updater's refresh_target_v1 filter answers. */
-	private static function scoped_report( string $status = 'succeeded', string $reason = 'update_available' ): array {
-		return array(
-			'status'                    => $status,
-			'reason'                    => $reason,
-			'policy'                    => 'manual',
-			'relationship'              => null,
-			'installed_version'         => '1.0.0',
-			'candidate_version'         => null,
-			'offered_version'           => null,
-			'candidate_validation_code' => null,
-			'offered'                   => false,
-		);
-	}
-
-	/**
-	 * A scoped refresh as the updater runs it: it emits its check observation, then answers its report.
-	 *
-	 * @return \Closure(): array<string, mixed>
-	 */
-	private static function observed_refresh( ManagedReleaseTargetRegistrar $registrar, string $status = 'succeeded', string $reason = 'no_newer_candidate' ): \Closure {
-		return static function () use ( $registrar, $status, $reason ): array {
-			$check_id = str_repeat( 'f', 32 );
-			$registrar->activity_check_started(
-				array(
-					'check_id'            => $check_id,
-					'network_id'          => 1,
-					'blog_id'             => 1,
-					'target_type'         => 'plugin',
-					'installed_identity'  => self::NATIVE_PLUGIN,
-					'provider_code'       => 'github',
-					'repository_identity' => '123456789',
-					'channel'             => 'stable',
-					'binding_hash'        => str_repeat( 'b', 64 ),
-				)
-			);
-			$registrar->activity_check_completed(
-				array(
-					'check_id'                  => $check_id,
-					'status'                    => $status,
-					'reason'                    => $reason,
-					'relationship'              => null,
-					'installed_version'         => '1.0.0',
-					'candidate_version'         => null,
-					'offered_version'           => null,
-					'candidate_validation_code' => null,
-					'rejections'                => array(),
-					'fault'                     => null,
-				)
-			);
-
-			return self::scoped_report( $status, $reason );
-		};
-	}
-
-	/** @return array<string, array{0:string, 1:string, 2:string, 3?:bool}> */
+	/** @return array<string, array{0: string, 1: string, 2: string, 3?: bool}> */
 	public static function observed_check_outcomes(): array {
 		return array(
 			'disabled'      => array( 'skipped', 'policy_disabled', 'refresh_skipped_disabled' ),
@@ -652,60 +398,22 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		);
 	}
 
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'observed_check_outcomes' )]
-	public function test_refresh_never_reports_success_for_a_check_that_did_not_succeed( string $status, string $reason, string $code, bool $rate_limited = false ): void {
-		$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
+	#[DataProvider( 'observed_check_outcomes' )]
+	public function test_refresh_never_reports_success_for_a_check_that_did_not_succeed(
+		string $status,
+		string $reason,
+		string $code,
+		bool $rate_limited = false
+	): void {
 		// No Activity store: the outcome must not depend on Activity recording.
-		[$registrar] = $this->native_plugin_registrar( $package );
-		$plugins     = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		[ $facade, $registrar ] = $this->native_plugin_facade();
 		$this->stub_filter(
 			'ran_wp_release_updater_refresh_target_v1',
 			static function () use ( $registrar, $status, $reason, $rate_limited ): array {
-				$check_id = str_repeat( 'c', 32 );
-				$registrar->activity_check_started(
-					array(
-						'check_id'            => $check_id,
-						'network_id'          => 1,
-						'blog_id'             => 1,
-						'target_type'         => 'plugin',
-						'installed_identity'  => self::NATIVE_PLUGIN,
-						'provider_code'       => 'github',
-						'repository_identity' => '123456789',
-						'channel'             => 'stable',
-						'binding_hash'        => str_repeat( 'b', 64 ),
-					)
-				);
-				$registrar->activity_check_completed(
-					array(
-						'check_id'                  => $check_id,
-						'status'                    => $status,
-						'reason'                    => $reason,
-						'relationship'              => null,
-						'installed_version'         => '1.0.0',
-						'candidate_version'         => null,
-						'offered_version'           => null,
-						'candidate_validation_code' => null,
-						'rejections'                => array(),
-						'fault'                     => $rate_limited ? array(
-							'reason'      => 'rate_limited',
-							'retry_after' => null,
-							'http_status' => 429,
-						) : null,
-					)
-				);
+				self::emit_observed_check( $registrar, $status, $reason, 'c', rate_limited: $rate_limited );
 
 				return self::scoped_report( $status, $reason );
 			}
-		);
-		$facade = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
 		);
 
 		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
@@ -716,59 +424,19 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 	}
 
 	public function test_a_refresh_that_observes_no_check_does_not_reuse_the_previous_outcome(): void {
-		$package     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[$registrar] = $this->native_plugin_registrar( $package );
-		$plugins     = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store             = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$updater           = new \stdClass();
-		$updater->observed = array( 'skipped', 'policy_disabled' );
-		$updater->report   = self::scoped_report( 'skipped', 'policy_disabled' );
+		[ $facade, $registrar ] = $this->native_plugin_facade();
+		$updater                = new \stdClass();
+		$updater->observed      = array( 'skipped', 'policy_disabled' );
+		$updater->report        = self::scoped_report( 'skipped', 'policy_disabled' );
 		$this->stub_filter(
 			'ran_wp_release_updater_refresh_target_v1',
 			static function () use ( $registrar, $updater ): array {
-				if ( null === $updater->observed ) {
-					return $updater->report;
+				if ( null !== $updater->observed ) {
+					self::emit_observed_check( $registrar, $updater->observed[0], $updater->observed[1], 'd' );
 				}
-				$check_id = str_repeat( 'd', 32 );
-				$registrar->activity_check_started(
-					array(
-						'check_id'            => $check_id,
-						'network_id'          => 1,
-						'blog_id'             => 1,
-						'target_type'         => 'plugin',
-						'installed_identity'  => self::NATIVE_PLUGIN,
-						'provider_code'       => 'github',
-						'repository_identity' => '123456789',
-						'channel'             => 'stable',
-						'binding_hash'        => str_repeat( 'b', 64 ),
-					)
-				);
-				$registrar->activity_check_completed(
-					array(
-						'check_id'                  => $check_id,
-						'status'                    => $updater->observed[0],
-						'reason'                    => $updater->observed[1],
-						'relationship'              => null,
-						'installed_version'         => '1.0.0',
-						'candidate_version'         => null,
-						'offered_version'           => null,
-						'candidate_validation_code' => null,
-						'rejections'                => array(),
-						'fault'                     => null,
-					)
-				);
 
 				return $updater->report;
 			}
-		);
-		$facade = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
 		);
 
 		self::assertSame( 'refresh_skipped_disabled', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
@@ -791,11 +459,11 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			$unchecked         = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 			self::assertSame( array( 'refresh_unchecked', 'check_not_observed' ), array( $unchecked->code(), $unchecked->check_reason() ), $case );
 		}
-		$updater->observed = null;
 
 		// A busy runtime emits no observation; its report is the answer.
-		$updater->report = self::scoped_report( 'failed', 'runtime_busy' );
-		$busy            = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
+		$updater->observed = null;
+		$updater->report   = self::scoped_report( 'failed', 'runtime_busy' );
+		$busy              = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 		self::assertSame( array( 'refresh_check_failed', 'runtime_busy' ), array( $busy->code(), $busy->check_reason() ) );
 
 		// A runtime displaced after observing a success reports the loss, which wins.
@@ -805,7 +473,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( array( 'refresh_check_failed', 'runtime_liveness_lost' ), array( $lost->code(), $lost->check_reason() ) );
 	}
 
-	/** @return array<string, array{0:DeploymentPolicy, 1:?array<string, mixed>, 2:string, 3:string, 4:bool, 5?:bool}> */
+	/** @return array<string, array{0: DeploymentPolicy, 1: ?array<string, mixed>, 2: string, 3: string, 4: bool, 5?: bool}> */
 	public static function read_only_check_answers(): array {
 		$report = static fn ( string $status, string $reason, ?string $candidate = null ): array => array(
 			'status'                    => $status,
@@ -831,7 +499,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			'older runtime'          => array( DeploymentPolicy::DISABLED, null, 'release_refreshed', '', false ),
 			'offer claimed'          => array( DeploymentPolicy::DISABLED, array_replace( $report( 'succeeded', 'newer_release_observed', '2.0.0' ), array( 'offered' => true ) ), 'release_refreshed', '', false ),
 			'not an array'           => array( DeploymentPolicy::DISABLED, null, 'release_refreshed', '', false ),
-			'unobserved claim'       => array( DeploymentPolicy::DISABLED, $report( 'succeeded', 'no_newer_candidate' ) + array( 'unobserved' => true ), 'refresh_unchecked', 'check_not_observed', true ),
+			'unobserved claim'       => array( DeploymentPolicy::DISABLED, array_replace( $report( 'succeeded', 'no_newer_candidate' ), array( 'unobserved' => true ) ), 'refresh_unchecked', 'check_not_observed', true ),
 			'bad reason'             => array( DeploymentPolicy::DISABLED, $report( 'succeeded', 'Bad Reason' ), 'release_refreshed', '', false ),
 			'unknown reason'         => array( DeploymentPolicy::DISABLED, $report( 'succeeded', 'something_new' ), 'refresh_unchecked', 'something_new', true ),
 			'manual is not asked'    => array( DeploymentPolicy::MANUAL, $report( 'succeeded', 'newer_release_observed', '2.0.0' ), 'release_refreshed', '', false ),
@@ -839,93 +507,55 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		);
 	}
 
-	/**
-	 * @param array<string, mixed>|null $report What the updater's read-only check filter answered.
-	 */
-	#[\PHPUnit\Framework\Attributes\DataProvider( 'read_only_check_answers' )]
-	public function test_check_releases_asks_the_read_only_check_only_while_updates_are_off( DeploymentPolicy $policy, ?array $report, string $code, string $check_reason, bool $answered, bool $rate_limited = false ): void {
-		$package                                     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', $policy );
-		$connection                                  = new \RAN\Tests\Activity\ActivityConnection();
-		$activity                                    = new \RAN\Activity\ActivityStore( $connection );
+	/** @param array<string, mixed>|null $report What the updater's read-only check filter answered. */
+	#[DataProvider( 'read_only_check_answers' )]
+	public function test_check_releases_asks_the_read_only_check_only_while_updates_are_off(
+		DeploymentPolicy $policy,
+		?array $report,
+		string $code,
+		string $check_reason,
+		bool $answered,
+		bool $rate_limited = false
+	): void {
+		$connection                                  = new ActivityConnection();
+		$activity                                    = new ActivityStore( $connection );
 		$GLOBALS['ran_booster_storage_test_options'] = array();
-		$GLOBALS['ran_booster_activity_options']     = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
-		[$registrar, , $target]                      = $this->native_plugin_registrar( $package, activity: $activity );
-		$plugins                                     = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store    = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$asked    = 0;
-		$native   = 0;
-		$identity = array(
-			'network_id'          => 1,
-			'blog_id'             => 1,
-			'target_type'         => 'plugin',
-			'installed_identity'  => self::NATIVE_PLUGIN,
-			'provider_code'       => 'github',
-			'repository_identity' => '123456789',
-			'channel'             => 'stable',
-			'binding_hash'        => str_repeat( 'b', 64 ),
-		);
+		$GLOBALS['ran_booster_activity_options']     = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		[ $facade, $registrar, $target ]             = $this->native_plugin_facade( $policy, $activity );
+		$asked                                       = 0;
+		$native                                      = 0;
 		$this->seed_update_transient( 'plugin', self::NATIVE_PLUGIN );
 		$this->stub_filter(
 			'ran_wp_release_updater_refresh_target_v1',
-			static function () use ( &$native, $registrar, $identity ): array {
+			static function () use ( &$native, $registrar ): array {
 				++$native;
 				// The scoped refresh emits its own observation, as a native check does.
-				$registrar->activity_check_started( array( 'check_id' => str_repeat( 'f', 32 ) ) + $identity );
-				$registrar->activity_check_completed(
-					array(
-						'check_id'                  => str_repeat( 'f', 32 ),
-						'status'                    => 'succeeded',
-						'reason'                    => 'no_newer_candidate',
-						'relationship'              => null,
-						'installed_version'         => '1.0.0',
-						'candidate_version'         => null,
-						'offered_version'           => null,
-						'candidate_validation_code' => null,
-						'rejections'                => array(),
-						'fault'                     => null,
-					)
-				);
-				return self::scoped_report( 'succeeded', 'no_newer_candidate' );
+				return ( self::observed_refresh( $registrar ) )();
 			}
 		);
 		$this->stub_filter(
 			'ran_wp_release_updater_check_releases_v1',
-			static function () use ( &$asked, $registrar, $report, $identity, $rate_limited ): ?array {
+			static function () use ( &$asked, $registrar, $report, $rate_limited ): ?array {
 				++$asked;
 				// The updater emits the same observation actions as a native check.
-				if ( null !== $report && ! isset( $report['unobserved'] ) && ! in_array( $report['reason'], array( 'policy_forced_off', 'runtime_busy', 'Bad Reason', 'something_new' ), true ) ) {
-					$registrar->activity_check_started( array( 'check_id' => str_repeat( 'e', 32 ) ) + $identity );
-					$registrar->activity_check_completed(
-						array(
-							'check_id'                  => str_repeat( 'e', 32 ),
-							'status'                    => $report['status'],
-							'reason'                    => $report['reason'],
-							'relationship'              => $report['relationship'],
-							'installed_version'         => $report['installed_version'],
-							'candidate_version'         => $report['candidate_version'],
-							'offered_version'           => null,
-							'candidate_validation_code' => null,
-							'rejections'                => array(),
-							'fault'                     => $rate_limited ? array(
-								'reason'      => 'rate_limited',
-								'retry_after' => null,
-								'http_status' => 429,
-							) : null,
-						)
+				if (
+					null !== $report
+					&& ! isset( $report['unobserved'] )
+					&& ! in_array( $report['reason'], array( 'policy_forced_off', 'runtime_busy', 'Bad Reason', 'something_new' ), true )
+				) {
+					self::emit_observed_check(
+						$registrar,
+						(string) $report['status'],
+						(string) $report['reason'],
+						'e',
+						is_string( $report['relationship'] ) ? $report['relationship'] : null,
+						is_string( $report['candidate_version'] ) ? $report['candidate_version'] : null,
+						$rate_limited
 					);
 				}
 
 				return $report;
 			}
-		);
-		$facade = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
 		);
 
 		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
@@ -960,7 +590,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				'version' => '2.0.0',
 				'at'      => '2026-11-13 10:00:00',
 			),
-			\RAN\Admin\PastReleaseObservation::from_record(
+			PastReleaseObservation::from_record(
 				array(
 					'facts'   => $completions[0]['args'][4],
 					'sort_at' => '2026-11-13 10:00:00',
@@ -969,10 +599,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		);
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_default_read_only_check_calls_the_updater_filter_once_a_minute_per_package(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$report                                 = array(
 			'status'            => 'succeeded',
 			'reason'            => 'no_newer_candidate',
@@ -984,18 +611,13 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			'transients' => array(),
 			'answer'     => null,
 		);
-		$package                                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED );
-		[$registrar]                            = $this->native_plugin_registrar( $package );
-		$plugins                                = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		[ $facade, $registrar ]                 = $this->native_plugin_facade( DeploymentPolicy::DISABLED );
 		$this->stub_filter( 'ran_wp_release_updater_refresh_target_v1', static fn (): array => ( self::observed_refresh( $registrar ) )() );
-		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
-		$state  = &$GLOBALS['ran_booster_read_only_check'];
+		$state = &$GLOBALS['ran_booster_read_only_check'];
 
 		// An updater that does not answer, or answers with something that is not a report, is not
 		// throttled, and falls back to the scoped refresh.
-		$unanswered = array(
+		foreach ( array(
 			null,
 			'yes',
 			true,
@@ -1003,8 +625,7 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 				'reason'  => 'no_newer_candidate',
 				'offered' => false,
 			),
-		);
-		foreach ( $unanswered as $answer ) {
+		) as $answer ) {
 			$state['answer'] = $answer;
 			self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 		}
@@ -1013,13 +634,12 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( array( 'ran_wp_release_updater_check_releases_v1', null, 'plugin', self::NATIVE_PLUGIN ), $state['calls'][0] );
 
 		// A failed, unadmitted, unobserved or forced-off check starts no cooldown, so each retry reaches the updater again.
-		$retried = array(
+		foreach ( array(
 			array( 'failed', 'release_list_failed', 'refresh_check_failed' ),
 			array( 'skipped', 'discovery_not_admitted', 'refresh_unchecked' ),
 			array( 'succeeded', 'no_newer_candidate', 'refresh_unchecked' ),
 			array( 'skipped', 'policy_forced_off', 'refresh_skipped_forced_off' ),
-		);
-		foreach ( $retried as [$status, $reason, $code] ) {
+		) as [ $status, $reason, $code ] ) {
 			$state['answer'] = array_replace(
 				$report,
 				array(
@@ -1027,9 +647,8 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 					'reason' => $reason,
 				)
 			);
-
-			$failed = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
-			$retry  = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
+			$failed          = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
+			$retry           = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 			self::assertSame( $code, $failed->code() );
 			self::assertSame( $code, $retry->code() );
 		}
@@ -1037,42 +656,14 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		self::assertSame( array(), $state['transients'] );
 
 		// Each completed check, observed as the updater observes it, starts the cooldown.
-		$completed = array(
+		foreach ( array(
 			array( 'succeeded', 'newer_release_observed', 'newer', '2.0.0', 'refresh_newer_while_off' ),
 			array( 'succeeded', 'no_newer_candidate', null, null, 'refresh_current_while_off' ),
 			array( 'rejected', 'candidate_rejected', null, null, 'refresh_rejected' ),
-		);
-		foreach ( $completed as $index => [$status, $reason, $relationship, $candidate, $code] ) {
+		) as $index => [ $status, $reason, $relationship, $candidate, $code ] ) {
 			$state['transients'] = array();
 			$state['answer']     = static function () use ( $registrar, $report, $status, $reason, $relationship, $candidate ): array {
-				$check_id = str_repeat( 'e', 32 );
-				$registrar->activity_check_started(
-					array(
-						'check_id'            => $check_id,
-						'network_id'          => 1,
-						'blog_id'             => 1,
-						'target_type'         => 'plugin',
-						'installed_identity'  => self::NATIVE_PLUGIN,
-						'provider_code'       => 'github',
-						'repository_identity' => '123456789',
-						'channel'             => 'stable',
-						'binding_hash'        => str_repeat( 'b', 64 ),
-					)
-				);
-				$registrar->activity_check_completed(
-					array(
-						'check_id'                  => $check_id,
-						'status'                    => $status,
-						'reason'                    => $reason,
-						'relationship'              => $relationship,
-						'installed_version'         => '1.0.0',
-						'candidate_version'         => $candidate,
-						'offered_version'           => null,
-						'candidate_validation_code' => null,
-						'rejections'                => array(),
-						'fault'                     => null,
-					)
-				);
+				self::emit_observed_check( $registrar, $status, $reason, 'e', $relationship, $candidate );
 
 				return array_replace(
 					$report,
@@ -1105,21 +696,13 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		}
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_the_default_check_releases_asks_the_updater_to_refresh_only_its_target(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$package                                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[$registrar]                            = $this->native_plugin_registrar( $package );
+		[ $facade, $registrar ]                 = $this->native_plugin_facade();
 		$GLOBALS['ran_booster_read_only_check'] = array(
 			'calls'      => array(),
 			'transients' => array(),
 			'answer'     => self::observed_refresh( $registrar ),
 		);
-		$plugins                                = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$facade = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
 
 		self::assertSame( 'release_refreshed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code() );
 		self::assertSame( array( array( 'ran_wp_release_updater_refresh_target_v1', null, 'plugin', self::NATIVE_PLUGIN ) ), $GLOBALS['ran_booster_read_only_check']['calls'] );
@@ -1131,14 +714,9 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 	}
 
 	public function test_check_releases_fails_closed_on_a_malformed_refresh_report(): void {
-		$package     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		[$registrar] = $this->native_plugin_registrar( $package );
-		$plugins     = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store  = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-		$answer = new \stdClass();
+		[ $facade ] = $this->native_plugin_facade();
+		$answer     = new \stdClass();
 		$this->stub_filter( 'ran_wp_release_updater_refresh_target_v1', static fn (): mixed => $answer->value );
-		$facade  = $this->facade( $plugins, $this->createStub( ThemeRepository::class ), $store, $registrar, new RuntimeUpdaterLock(), $this->release_metadata_registry() );
 		$reports = array(
 			'empty reason'        => array_replace( self::scoped_report( 'failed' ), array( 'reason' => '' ) ),
 			'empty success'       => array_replace( self::scoped_report(), array( 'reason' => '' ) ),
@@ -1148,49 +726,24 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 			'non-boolean offered' => array_replace( self::scoped_report(), array( 'offered' => 'yes' ) ),
 		);
 
-		$directory = sys_get_temp_dir() . '/ran-booster-refresh-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-28T12:00:00Z' ) );
-		$capture->start();
-		\RAN\Logging\BoosterLogger::configure_capture( $capture );
-		try {
-			foreach ( $reports as $case => $report ) {
-				$answer->value = $report;
-				self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code(), $case );
-			}
-			$entries = array_column( $capture->snapshot()['entries'], 'line' );
-		} finally {
-			\RAN\Logging\BoosterLogger::configure_capture( null );
-			foreach ( (array) glob( $directory . '/*' ) as $path ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
-				unlink( (string) $path );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
-			rmdir( $directory );
+		self::assertSame( array(), $this->captured_log_lines() );
+		foreach ( $reports as $case => $report ) {
+			$answer->value = $report;
+			self::assertSame( 'refresh_failed', $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 )->code(), $case );
 		}
 		// Each refusal writes one line holding only its code.
-		self::assertSame( array_fill( 0, count( $reports ), '[ran-booster] scoped release refresh unanswered {"event":"release_refresh_unanswered"}' ), $entries );
+		self::assertSame(
+			array_fill( 0, count( $reports ), '[ran-booster] scoped release refresh unanswered {"event":"release_refresh_unanswered"}' ),
+			$this->captured_log_lines()
+		);
 	}
 
 	public function test_a_refused_read_only_answer_never_vouches_for_the_refresh(): void {
-		$package     = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED );
-		[$registrar] = $this->native_plugin_registrar( $package );
-		$plugins     = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$store = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		[ $facade, $registrar ] = $this->native_plugin_facade( DeploymentPolicy::DISABLED );
 		// The scoped refresh claims the same success but emits no observation of its own.
 		$this->stub_filter( 'ran_wp_release_updater_refresh_target_v1', static fn (): array => self::scoped_report( 'succeeded', 'no_newer_candidate' ) );
 		// The read-only check is observed, but its answer claims an offer, so it is refused.
 		$this->stub_filter( 'ran_wp_release_updater_check_releases_v1', static fn (): array => array_replace( ( self::observed_refresh( $registrar ) )(), array( 'offered' => true ) ) );
-		$facade = $this->facade(
-			$plugins,
-			$this->createStub( ThemeRepository::class ),
-			$store,
-			$registrar,
-			new RuntimeUpdaterLock(),
-			$this->release_metadata_registry()
-		);
 
 		$result = $facade->refresh( 'plugin', self::NATIVE_PLUGIN, 1 );
 
@@ -1219,5 +772,205 @@ final class ManagedReleaseOfferAndRefreshTest extends ManagedReleaseRuntimeTestC
 		}
 		self::assertSame( 1, substr_count( $refresh[0], 'evict_for_refresh(' ) );
 		self::assertSame( 0, substr_count( $source, 'delete_site_transient(' ) );
+	}
+
+	private function manual_plugin( PackageSource $source = PackageSource::RELEASE_ASSET, ?string $subdirectory = null ): Package {
+		return $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $source, subdirectory: $subdirectory );
+	}
+
+	/**
+	 * @param array<string, Package>|callable(): array<string, Package>|\Throwable $all
+	 * @param Package|callable(): Package|\Throwable|null                          $single
+	 */
+	private function plugin_repository( array|callable|\Throwable $all = array(), Package|callable|\Throwable|null $single = null ): PluginRepository {
+		$plugins = $this->createStub( PluginRepository::class );
+		self::bind_stub( $plugins, 'all_deployment_plugins', $all );
+		if ( null !== $single ) {
+			self::bind_stub( $plugins, 'booster_plugin_from_file', $single );
+		}
+
+		return $plugins;
+	}
+
+	/**
+	 * @param array<string, Package>|callable(): array<string, Package>|\Throwable $all
+	 * @param Package|callable(): Package|\Throwable|null                          $single
+	 */
+	private function theme_repository( array|callable|\Throwable $all = array(), Package|callable|\Throwable|null $single = null ): ThemeRepository {
+		$themes = $this->createStub( ThemeRepository::class );
+		self::bind_stub( $themes, 'all_deployment_themes', $all );
+		if ( null !== $single ) {
+			self::bind_stub( $themes, 'booster_theme_from_stylesheet', $single );
+		}
+
+		return $themes;
+	}
+
+	private static function bind_stub( \PHPUnit\Framework\MockObject\Stub $stub, string $method, mixed $behavior ): void {
+		if ( $behavior instanceof \Throwable ) {
+			$stub->method( $method )->willThrowException( $behavior );
+		} elseif ( is_callable( $behavior ) ) {
+			$stub->method( $method )->willReturnCallback( $behavior );
+		} else {
+			$stub->method( $method )->willReturn( $behavior );
+		}
+	}
+
+	private function build_registrar(
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null,
+		?RuntimeReleaseStore $store = null,
+		?ProviderRegistry $providers = null,
+		bool $register = false
+	): ManagedReleaseTargetRegistrar {
+		$registrar = $this->registrar(
+			$plugins ?? $this->plugin_repository(),
+			$themes ?? $this->theme_repository(),
+			$store ?? new RuntimeReleaseStore(),
+			new RuntimeUpdaterLock(),
+			$providers ?? $this->release_metadata_registry()
+		);
+		if ( $register ) {
+			$registrar->register();
+		}
+
+		return $registrar;
+	}
+
+	private function dual_package_registrar( ProviderRegistry $providers ): ManagedReleaseTargetRegistrar {
+		$plugin = $this->manual_plugin();
+		$theme  = $this->package( 'theme', 'example-theme', 'example-theme', DeploymentPolicy::MANUAL );
+
+		return $this->build_registrar(
+			$this->plugin_repository( array( self::NATIVE_PLUGIN => $plugin ), $plugin ),
+			$this->theme_repository( array( 'example-theme' => $theme ), $theme ),
+			new RuntimeReleaseStore(
+				array(
+					"plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ),
+					"theme\0example-theme"           => new ManagedReleaseConfiguration( 'example-theme', 'style.css' ),
+				)
+			),
+			$providers,
+			register: true
+		);
+	}
+
+	/** @return array{NativeReleaseTrackingFacade, ManagedReleaseTargetRegistrar, RuntimeUpdaterFacade} */
+	private function native_plugin_facade(
+		DeploymentPolicy $policy = DeploymentPolicy::MANUAL,
+		?ActivityStore $activity = null
+	): array {
+		$package                          = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', $policy );
+		[ $registrar, , $target, $store ] = $this->native_plugin_registrar( $package, activity: $activity );
+		$facade                           = $this->facade(
+			$this->plugin_repository( single: $package ),
+			$this->theme_repository(),
+			$store,
+			$registrar,
+			new RuntimeUpdaterLock(),
+			$this->release_metadata_registry()
+		);
+
+		return array( $facade, $registrar, $target );
+	}
+
+	/** @param array<string, string> $extra */
+	private function assert_native_fenced( ManagedReleaseTargetRegistrar $registrar, array $extra = self::NATIVE_EXTRA ): void {
+		$this->assert_native_authority_error(
+			$registrar->authorize_native_download( false, 'package.zip', new \stdClass(), $extra )
+		);
+		$this->assert_native_authority_error( $registrar->fence_native_mutation( false, $extra ) );
+	}
+
+	/**
+	 * @param list<string> $response
+	 * @param list<string> $no_update
+	 */
+	private static function offers( array $response, array $no_update = array() ): \stdClass {
+		$map    = static fn ( array $keys ): array => array_combine(
+			$keys,
+			array_map( static fn (): \stdClass => new \stdClass(), $keys )
+		);
+		$offers = array( 'response' => $map( $response ) );
+		if ( array() !== $no_update ) {
+			$offers['no_update'] = $map( $no_update );
+		}
+
+		return (object) $offers;
+	}
+
+	/** @return array<string, mixed> A scoped refresh report as the updater's refresh_target_v1 filter answers. */
+	private static function scoped_report( string $status = 'succeeded', string $reason = 'update_available' ): array {
+		return array(
+			'status'                    => $status,
+			'reason'                    => $reason,
+			'policy'                    => 'manual',
+			'relationship'              => null,
+			'installed_version'         => '1.0.0',
+			'candidate_version'         => null,
+			'offered_version'           => null,
+			'candidate_validation_code' => null,
+			'offered'                   => false,
+		);
+	}
+
+	private static function emit_observed_check(
+		ManagedReleaseTargetRegistrar $registrar,
+		string $status,
+		string $reason,
+		string $check_char = 'f',
+		?string $relationship = null,
+		?string $candidate_version = null,
+		bool $rate_limited = false
+	): void {
+		$check_id = str_repeat( $check_char, 32 );
+		$registrar->activity_check_started(
+			array(
+				'check_id'            => $check_id,
+				'network_id'          => 1,
+				'blog_id'             => 1,
+				'target_type'         => 'plugin',
+				'installed_identity'  => self::NATIVE_PLUGIN,
+				'provider_code'       => 'github',
+				'repository_identity' => '123456789',
+				'channel'             => 'stable',
+				'binding_hash'        => str_repeat( 'b', 64 ),
+			)
+		);
+		$registrar->activity_check_completed(
+			array(
+				'check_id'                  => $check_id,
+				'status'                    => $status,
+				'reason'                    => $reason,
+				'relationship'              => $relationship,
+				'installed_version'         => '1.0.0',
+				'candidate_version'         => $candidate_version,
+				'offered_version'           => null,
+				'candidate_validation_code' => null,
+				'rejections'                => array(),
+				'fault'                     => $rate_limited ? array(
+					'reason'      => 'rate_limited',
+					'retry_after' => null,
+					'http_status' => 429,
+				) : null,
+			)
+		);
+	}
+
+	/**
+	 * A scoped refresh as the updater runs it: it emits its check observation, then answers its report.
+	 *
+	 * @return \Closure(): array<string, mixed>
+	 */
+	private static function observed_refresh(
+		ManagedReleaseTargetRegistrar $registrar,
+		string $status = 'succeeded',
+		string $reason = 'no_newer_candidate'
+	): \Closure {
+		return static function () use ( $registrar, $status, $reason ): array {
+			self::emit_observed_check( $registrar, $status, $reason );
+
+			return self::scoped_report( $status, $reason );
+		};
 	}
 }

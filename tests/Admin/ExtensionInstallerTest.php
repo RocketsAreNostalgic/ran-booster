@@ -142,6 +142,24 @@ final class ExtensionInstallerTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_valid_zip_with_mismatched_sha256_fails_before_mutation_and_cleans_temp(): void {
+		$this->executor->install                       = true;
+		$GLOBALS['ran_booster_extension_test_plugins'] = array( 'example/example.php' => array( 'Version' => '1.2.3' ) );
+		$this->entry['asset_sha256']                   = str_repeat( '0', 64 );
+
+		self::assertSame( 'failed', $this->installer()->install( 'example' ) );
+		self::assertSame( 0, $this->lock->acquires );
+		self::assertSame( 0, $this->executor->calls );
+		self::assertDirectoryDoesNotExist( WP_PLUGIN_DIR . '/example' );
+		self::assertSame( array(), $this->temp_files() );
+		self::assertSame(
+			array( self::expected_log( 'failed', '"step":"temporary_archive","event":"digest_mismatch","exception_class":"RAN\\\\UpdaterSupport\\\\V1\\\\TemporaryArchiveException","exception_code":"0"' ) ),
+			$this->captured_log_lines()
+		);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_catalogue_preflight_and_destination_guards_prevent_mutation(): void {
 		// Unknown, incompatible, and malformed plugin identifiers never download.
 		self::assertSame( 'failed', $this->installer()->install( 'unknown' ), 'unknown extension id' );

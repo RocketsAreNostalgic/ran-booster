@@ -1957,9 +1957,71 @@ final class PortabilityControllerTest extends TestCase {
 		self::assertSame( 'The repository credential decisions are invalid. Review the Blueprint again.', $result['data']['message'] ?? null );
 	}
 
+	public function test_requested_index_rejects_leading_zeros_and_overflow_without_php_warnings(): void {
+		$this->set_uploaded_blueprint( '/not-readable' );
+		$controller = $this->controller();
+
+		self::without_php_warnings(
+			static function () use ( $controller ): void {
+				$invalid = array(
+					'empty'             => '',
+					'leading zero 00'   => '00',
+					'leading zero 01'   => '01',
+					'leading zero 007'  => '007',
+					'spaced zero'       => ' 0 ',
+					'spaced int'        => ' 5 ',
+					'plus-signed zero'  => '+0',
+					'plus-signed int'   => '+5',
+					'negative zero'     => '-0',
+					'negative int'      => '-1',
+					'float string'      => '1.0',
+					'scientific string' => '1e2',
+					'non-numeric'       => 'abc',
+					'bool true'         => true,
+					'bool false'        => false,
+					'float value'       => 1.0,
+					'array value'       => array( '0' ),
+					'at package limit'  => (string) PackageBlueprint::MAX_PACKAGES,
+					'PHP_INT_MAX'       => (string) PHP_INT_MAX,
+					'PHP_INT_MAX + 1'   => '9223372036854775808',
+					'19 nines overflow' => '9999999999999999999',
+				);
+
+				foreach ( array( 'row', 'lookup' ) as $field ) {
+					foreach ( $invalid as $label => $value ) {
+						$_POST  = array( $field => $value );
+						$result = $controller->handle_apply();
+						self::assertIsArray( $result, $field . ':' . $label );
+						self::assertFalse( $result['success'] ?? true, $field . ':' . $label );
+						self::assertSame( 400, $result['status'] ?? null, $field . ':' . $label );
+						self::assertSame( 'Choose the same Blueprint and package row to apply.', $result['data']['message'] ?? null, $field . ':' . $label );
+					}
+				}
+
+				// Lookup limit (64) rejects index 64, while canonical 0 and 1 pass requested_index() without warnings.
+				$_POST           = array( 'lookup' => (string) PackageBlueprint::MAX_CREDENTIALS );
+				$at_lookup_limit = $controller->handle_apply();
+				self::assertIsArray( $at_lookup_limit );
+				self::assertSame( 400, $at_lookup_limit['status'] ?? null );
+				self::assertSame( 'Choose the same Blueprint and package row to apply.', $at_lookup_limit['data']['message'] ?? null );
+
+				foreach ( array(
+					'row zero'    => array( 'row' => '0' ),
+					'row one'     => array( 'row' => '1' ),
+					'lookup zero' => array( 'lookup' => '0' ),
+				) as $label => $post ) {
+					$_POST  = $post;
+					$result = $controller->handle_apply();
+					self::assertIsArray( $result, $label );
+					self::assertNotSame( 'Choose the same Blueprint and package row to apply.', $result['data']['message'] ?? null, $label );
+				}
+			}
+		);
+	}
+
 	private static function without_php_warnings( callable $callback ): mixed {
 		$warnings = array();
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing credential ordinals emit zero PHP runtime warnings even without --fail-on-warning.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing numeric inputs emit zero PHP runtime warnings even without --fail-on-warning.
 		set_error_handler(
 			static function ( int $severity, string $message ) use ( &$warnings ): bool {
 				$warnings[] = $severity . ':' . $message;

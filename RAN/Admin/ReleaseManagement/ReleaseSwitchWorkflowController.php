@@ -1128,12 +1128,24 @@ final class ReleaseSwitchWorkflowController {
 		return strlen( $identifier ) <= 255 ? $identifier : '';
 	}
 
-	/** @param array<string, mixed> $request */
+	/**
+	 * Parse a strictly positive canonical source revision from a request payload, returning 0 otherwise.
+	 *
+	 * @param array<string, mixed> $request
+	 */
 	public static function requested_revision( array $request ): int {
 		$value = $request['expected_source_revision'] ?? null;
-		$value = is_string( $value ) ? wp_unslash( $value ) : $value;
+		if ( is_int( $value ) ) {
+			return $value > 0 ? $value : 0;
+		}
+		if ( ! is_string( $value ) ) {
+			return 0;
+		}
 
-		return is_scalar( $value ) && 1 === preg_match( '/\A[1-9][0-9]*\z/D', (string) $value ) ? (int) $value : 0;
+		$value  = wp_unslash( $value );
+		$parsed = 1 === preg_match( '/\A[1-9][0-9]*\z/D', $value ) ? filter_var( $value, FILTER_VALIDATE_INT ) : false;
+
+		return false !== $parsed && $parsed > 0 ? $parsed : 0;
 	}
 
 	/** @param array<string, mixed> $request */

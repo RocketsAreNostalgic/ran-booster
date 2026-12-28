@@ -215,6 +215,65 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		}
 	}
 
+	public function test_overflowing_and_non_canonical_attempt_ids_fail_without_php_warnings(): void {
+		$reference = str_repeat( 'a', 32 );
+
+		self::assert_no_php_warnings(
+			function () use ( $reference ): void {
+				foreach ( array(
+					'zero'              => '0',
+					'leading zero 00'   => '00',
+					'leading zero 01'   => '01',
+					'leading zero 007'  => '007',
+					'spaced int'        => ' 5 ',
+					'plus-signed'       => '+5',
+					'negative zero'     => '-0',
+					'negative int'      => '-1',
+					'float string'      => '1.0',
+					'scientific string' => '1e2',
+					'PHP_INT_MAX + 1'   => '9223372036854775808',
+					'19 nines overflow' => '9999999999999999999',
+				) as $label => $attempt_id ) {
+					$this->assert_rejected_without_reads(
+						array(
+							'package_type' => 'plugin',
+							'attempts'     => array_fill_keys( array( $attempt_id ), $reference ),
+						),
+						400,
+						$label
+					);
+				}
+
+				$_POST                   = array(
+					'package_type' => 'plugin',
+					'attempts'     => array_fill_keys( array( (string) PHP_INT_MAX ), $reference ),
+				);
+				$this->database->queries = array();
+				$result                  = $this->controller()->handle();
+				self::assertIsArray( $result );
+				self::assertTrue( $result['success'] );
+				self::assertSame( array(), $result['data']['items'] );
+			}
+		);
+	}
+
+	private static function assert_no_php_warnings( callable $callback ): void {
+		$warnings = array();
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Assert overflowing attempt IDs emit zero PHP runtime warnings even without --fail-on-warning.
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( &$warnings ): bool {
+				$warnings[] = $severity . ':' . $message;
+				return true;
+			}
+		);
+		try {
+			$callback();
+		} finally {
+			restore_error_handler();
+		}
+		self::assertSame( array(), $warnings );
+	}
+
 	public function test_storage_failure_returns_one_safe_error(): void {
 		$attempt                    = $this->queued_attempt();
 		$this->database->fail_reads = true;

@@ -228,7 +228,8 @@ final class ReleaseTrackingOperations {
 			return array( $code, $successful );
 		}
 
-		$revision = ctype_digit( $attempt_revision ) ? (int) $attempt_revision : 0;
+		$parsed   = ctype_digit( $attempt_revision ) ? filter_var( $attempt_revision, FILTER_VALIDATE_INT ) : false;
+		$revision = false !== $parsed ? $parsed : 0;
 		$branch   = PackageSource::BRANCH->value === $status?->source();
 		$releases = PackageSource::RELEASE_ASSET->value === $status?->source();
 		$refused  = ! $successful && 'switch_refused' === $code;

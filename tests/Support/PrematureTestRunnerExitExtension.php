@@ -1,6 +1,6 @@
 <?php
 /**
- * PHPUnit extension that fails the test run if an in-process exit, die, or fatal error cuts collection or execution short.
+ * PHPUnit extension that fails the test run if collection or execution terminates before completing normally.
  *
  * @package RAN\Booster\Tests
  */
@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Support;
 
+use PHPUnit\Event\Application\Finished as ApplicationFinished;
+use PHPUnit\Event\Application\FinishedSubscriber as ApplicationFinishedSubscriber;
 use PHPUnit\Event\Test\DataProviderMethodCalled;
 use PHPUnit\Event\Test\DataProviderMethodCalledSubscriber;
 use PHPUnit\Event\Test\DataProviderMethodFinished;
@@ -29,12 +31,22 @@ use PHPUnit\Runner\Extension\ParameterCollection;
 use PHPUnit\TextUI\Configuration\Configuration;
 
 /**
- * Guards PHPUnit collection and execution against silent zero-exit truncation.
+ * Guards PHPUnit collection and execution against silent zero-exit truncation while passing through
+ * native PHP fatal errors via error_get_last() and disarming on TestSuite\Loaded, ExecutionFinished,
+ * and Application\Finished.
  */
 final class PrematureTestRunnerExitExtension implements Extension {
 
-	private const PHASE_COLLECTION = 'test collection';
-	private const PHASE_EXECUTION  = 'test execution';
+	private const PHASE_COLLECTION  = 'test collection';
+	private const PHASE_EXECUTION   = 'test execution';
+	private const FATAL_ERROR_TYPES = array(
+		E_ERROR,
+		E_PARSE,
+		E_CORE_ERROR,
+		E_COMPILE_ERROR,
+		E_USER_ERROR,
+		E_RECOVERABLE_ERROR,
+	);
 
 	private bool $armed                 = false;
 	private bool $collection_guarded    = false;
@@ -46,7 +58,7 @@ final class PrematureTestRunnerExitExtension implements Extension {
 
 	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceAfterLastUsed -- PHPUnit Extension::bootstrap() requires all three parameters.
 	public function bootstrap( Configuration $configuration, Facade $facade, ParameterCollection $parameters ): void {
-		// Guard collection only when configured targets resolve on disk so missing-path invocations retain PHPUnit's native exit code 2.
+		// Guard collection only when CLI path arguments resolve on disk so missing-path invocations retain PHPUnit's native exit code 2.
 		if ( self::has_resolvable_test_targets( $configuration ) ) {
 			$facade->registerSubscribers(
 				new class( $this ) implements EventFacadeSealedSubscriber {
@@ -73,7 +85,7 @@ final class PrematureTestRunnerExitExtension implements Extension {
 						$this->guard->clear_data_provider();
 					}
 				},
-				// Disarm on TestSuite\Loaded so --list-suites, --list-groups, and --list-tests exit cleanly after collection.
+				// Disarm on TestSuite\Loaded so --list-suites, --list-groups, --list-tests, --list-tests-xml, and --list-test-files exit cleanly.
 				new class( $this ) implements LoadedSubscriber {
 					public function __construct( private readonly PrematureTestRunnerExitExtension $guard ) {}
 
@@ -107,6 +119,14 @@ final class PrematureTestRunnerExitExtension implements Extension {
 
 				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- PHPUnit subscriber interface requires the event parameter.
 				public function notify( ExecutionFinished $event ): void {
+					$this->guard->disarm();
+				}
+			},
+			new class( $this ) implements ApplicationFinishedSubscriber {
+				public function __construct( private readonly PrematureTestRunnerExitExtension $guard ) {}
+
+				// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterface -- PHPUnit subscriber interface requires the event parameter.
+				public function notify( ApplicationFinished $event ): void {
 					$this->guard->disarm();
 				}
 			}
@@ -155,7 +175,7 @@ final class PrematureTestRunnerExitExtension implements Extension {
 	}
 
 	/**
-	 * Disarms the guard once the active PHPUnit collection or execution phase finishes normally.
+	 * Disarms the guard once the active PHPUnit collection, execution, or application lifecycle finishes normally.
 	 */
 	public function disarm(): void {
 		$this->armed = false;
@@ -179,11 +199,17 @@ final class PrematureTestRunnerExitExtension implements Extension {
 			return;
 		}
 
+		// Preserve PHP's native exit code (255) and STDERR when a fatal error is already terminating the process.
+		$last_error = error_get_last();
+		if ( null !== $last_error && in_array( $last_error['type'], self::FATAL_ERROR_TYPES, true ) ) {
+			return;
+		}
+
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Emit a CLI diagnostic directly to STDERR outside WordPress runtime.
 		fwrite(
 			STDERR,
 			sprintf(
-				"\nPHPUnit stopped before finishing %s (%s); failing run because an in-process exit, die, or fatal error interrupted the suite.\n",
+				"\nPHPUnit stopped before finishing %s (%s); failing run with exit code 1 because the phase did not complete normally.\n",
 				$this->phase,
 				$this->format_interruption_detail()
 			)
@@ -204,38 +230,13 @@ final class PrematureTestRunnerExitExtension implements Extension {
 	}
 
 	private static function has_resolvable_test_targets( Configuration $configuration ): bool {
-		if ( $configuration->hasCliArguments() ) {
-			foreach ( $configuration->cliArguments() as $cli_argument ) {
-				if ( false === realpath( $cli_argument ) ) {
-					return false;
-				}
-			}
-
+		if ( ! $configuration->hasCliArguments() ) {
 			return true;
 		}
 
-		$included = '' !== $configuration->includeTestSuite() ? explode( ',', $configuration->includeTestSuite() ) : array();
-		$excluded = '' !== $configuration->excludeTestSuite() ? explode( ',', $configuration->excludeTestSuite() ) : array();
-
-		foreach ( $configuration->testSuite() as $suite ) {
-			if ( array() !== $included && ! in_array( $suite->name(), $included, true ) ) {
-				continue;
-			}
-
-			if ( array() !== $excluded && in_array( $suite->name(), $excluded, true ) ) {
-				continue;
-			}
-
-			foreach ( $suite->directories() as $directory ) {
-				if ( ! str_contains( $directory->path(), '*' ) && ! is_dir( $directory->path() ) ) {
-					return false;
-				}
-			}
-
-			foreach ( $suite->files() as $file ) {
-				if ( ! is_file( $file->path() ) ) {
-					return false;
-				}
+		foreach ( $configuration->cliArguments() as $cli_argument ) {
+			if ( false === realpath( $cli_argument ) ) {
+				return false;
 			}
 		}
 

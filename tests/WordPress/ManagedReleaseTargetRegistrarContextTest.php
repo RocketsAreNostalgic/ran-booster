@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Tests\WordPress;
 
 use FilesystemIterator;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -1006,9 +1007,18 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$managed_package = $this->stub_package( 'managed-private/managed-private.php', 'managed-private', '555001', 1, credential_id: 'cred-1', is_private: true );
 			$plugin_repo     = $this->stub_plugin_repository( array( 'managed-private/managed-private.php' => $managed_package ) );
 			$plugin_repo->method( 'native_recovery_record' )->willReturn( null );
-			$store = new RuntimeReleaseStore(
-				array( "plugin\0managed-private/managed-private.php" => new ManagedReleaseConfiguration( 'managed-private', 'managed-private.php' ) )
-			);
+			$store = new class() extends ManagedReleaseStore {
+				public function __construct() {
+				}
+
+				public function configuration( string $type, string $identifier ): ManagedReleaseConfiguration {
+					if ( 'plugin' === $type && 'managed-private/managed-private.php' === $identifier ) {
+						return new ManagedReleaseConfiguration( 'managed-private', 'managed-private.php' );
+					}
+
+					throw new LogicException( 'Unexpected ManagedReleaseStore::configuration() call.' );
+				}
+			};
 			$container->bind( PluginRepository::class, $plugin_repo );
 			$container->bind( ThemeRepository::class, $this->stub_theme_repository() );
 			$container->bind( ManagedReleaseStore::class, $store );
@@ -1170,7 +1180,10 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		$registrar = new ManagedReleaseTargetRegistrar(
 			$this->stub_plugin_repository( array() ),
 			$this->stub_theme_repository(),
-			new RuntimeReleaseStore(),
+			new class() extends ManagedReleaseStore {
+				public function __construct() {
+				}
+			},
 			$this->createStub( WordPressUpdaterLock::class ),
 			$providers,
 			new RepositorySourceGuard( $wpdb, $this->createStub( Database::class ) ),

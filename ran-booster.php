@@ -52,6 +52,10 @@ if ( version_compare( PHP_VERSION, '8.3.0', '<' ) ) {
 	return;
 }
 
+if ( ! defined( 'RAN_BOOSTER_VERSION' ) ) {
+	define( 'RAN_BOOSTER_VERSION', '1.0.0-beta.60' ); // Release Please: x-release-please-version.
+}
+
 if ( ! defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {
 	define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );
 } elseif ( 17 !== constant( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) ) {

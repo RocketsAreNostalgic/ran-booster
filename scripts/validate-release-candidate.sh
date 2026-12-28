@@ -38,6 +38,11 @@ plugin_version() {
 		| read_release_header "$plugin_version_header"
 }
 
+plugin_version_constant() {
+	git show "$1:ran-booster.php" \
+		| read_release_version_constant
+}
+
 stable_tag() {
 	git show "$1:readme.txt" \
 		| read_release_header 'Stable tag'
@@ -53,18 +58,26 @@ release_version=$(manifest_version "$release_commit") \
 	|| fail 'release version did not change.'
 [[ "$(plugin_version "$base_commit")" == "$base_version" ]] \
 	|| fail 'base plugin header does not match the base manifest.'
+[[ "$(plugin_version_constant "$base_commit")" == "$base_version" ]] \
+	|| fail 'base RAN_BOOSTER_VERSION does not match the base manifest.'
 [[ "$(stable_tag "$base_commit")" == "$base_version" ]] \
 	|| fail 'base Stable tag does not match the base manifest.'
 [[ "$(plugin_version "$release_commit")" == "$release_version" ]] \
 	|| fail 'release plugin header does not match the release manifest.'
+[[ "$(plugin_version_constant "$release_commit")" == "$release_version" ]] \
+	|| fail 'release RAN_BOOSTER_VERSION does not match the release manifest.'
 [[ "$(stable_tag "$release_commit")" == "$release_version" ]] \
 	|| fail 'release Stable tag does not match the release manifest.'
 
 diff -u \
 	<(git show "$base_commit:ran-booster.php" \
-		| sed -E "s/^($plugin_version_header:[[:space:]]*)[^[:space:]]+([[:space:]]*)$/\1__RELEASE_VERSION__\2/") \
+		| sed -E \
+			-e "s|^($plugin_version_header:[[:space:]]*)[^[:space:]]+([[:space:]]*)$|\1__RELEASE_VERSION__\2|" \
+			-e "s|^(${plugin_version_constant_prefix})[^[:space:]']+(${plugin_version_constant_suffix})$|\1__RELEASE_VERSION__\2|") \
 	<(git show "$release_commit:ran-booster.php" \
-		| sed -E "s/^($plugin_version_header:[[:space:]]*)[^[:space:]]+([[:space:]]*)$/\1__RELEASE_VERSION__\2/") \
+		| sed -E \
+			-e "s|^($plugin_version_header:[[:space:]]*)[^[:space:]]+([[:space:]]*)$|\1__RELEASE_VERSION__\2|" \
+			-e "s|^(${plugin_version_constant_prefix})[^[:space:]']+(${plugin_version_constant_suffix})$|\1__RELEASE_VERSION__\2|") \
 	>/dev/null \
 	|| fail 'plugin bootstrap changed beyond the generated Version value.'
 

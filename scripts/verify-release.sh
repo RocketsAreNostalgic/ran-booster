@@ -20,6 +20,8 @@ sha256_file() {
 }
 
 plugin_version_header='[[:space:]]*[*][[:space:]]*Version'
+plugin_version_constant_prefix="[[:space:]]*define[(][[:space:]]*'RAN_BOOSTER_VERSION',[[:space:]]*'"
+plugin_version_constant_suffix="'[[:space:]]*[)];[[:space:]]*//.*x-release-please-version.*"
 
 read_release_header() {
 	LC_ALL=C awk -v "header=^$1:" '
@@ -29,6 +31,22 @@ read_release_header() {
 			sub(/^[[:space:]]+/, "")
 			sub(/[[:space:]]+$/, "")
 			value = $0
+		}
+		END {
+			if (count != 1 || value !~ /^[^[:space:]]+$/) exit 1
+			print value
+		}
+	'
+}
+
+read_release_version_constant() {
+	LC_ALL=C awk -v "prefix=^${plugin_version_constant_prefix}" -v "suffix=${plugin_version_constant_suffix}$" '
+		$0 ~ (prefix "[^[:space:]'\'']+" suffix) {
+			count++
+			line = $0
+			sub(prefix, "", line)
+			sub(suffix, "", line)
+			value = line
 		}
 		END {
 			if (count != 1 || value !~ /^[^[:space:]]+$/) exit 1
@@ -153,9 +171,11 @@ load_release_manifest() {
 }
 
 load_release_metadata() {
-	local stable_tag requires_wordpress requires_php tested_wordpress manifest_version compatibility_version
+	local plugin_version_constant stable_tag requires_wordpress requires_php tested_wordpress manifest_version compatibility_version
 	plugin_version=$(git show "$commit:ran-booster.php" | read_release_header "$plugin_version_header") \
 		|| fail 'ran-booster.php must contain exactly one plugin Version header with a single value.'
+	plugin_version_constant=$(git show "$commit:ran-booster.php" | read_release_version_constant) \
+		|| fail 'ran-booster.php must contain exactly one Release Please-annotated RAN_BOOSTER_VERSION constant.'
 	stable_tag=$(git show "$commit:readme.txt" | read_release_header 'Stable tag') \
 		|| fail 'readme.txt must contain exactly one Stable tag with a single value.'
 	requires_wordpress=$(git show "$commit:ran-booster.php" | read_release_header '[[:space:]]*[*][[:space:]]*Requires at least') \
@@ -179,6 +199,8 @@ load_release_metadata() {
 		fail 'release ref must contain a valid root manifest version.'
 	fi
 
+	[[ "$plugin_version" == "$plugin_version_constant" ]] \
+		|| fail "plugin Version ($plugin_version) does not match RAN_BOOSTER_VERSION ($plugin_version_constant)."
 	[[ "$plugin_version" == "$stable_tag" ]] \
 		|| fail "plugin Version ($plugin_version) does not match Stable tag ($stable_tag)."
 	[[ "$plugin_version" == "$manifest_version" ]] \
@@ -430,10 +452,14 @@ for required_path in \
 done
 archive_plugin_version=$(unzip -p "$archive" ran-booster/ran-booster.php | read_release_header "$plugin_version_header") \
 	|| fail 'archive plugin Version must have exactly one header with a single value.'
+archive_plugin_version_constant=$(unzip -p "$archive" ran-booster/ran-booster.php | read_release_version_constant) \
+	|| fail 'archive ran-booster.php must contain exactly one Release Please-annotated RAN_BOOSTER_VERSION constant.'
 archive_stable_tag=$(unzip -p "$archive" ran-booster/readme.txt | read_release_header 'Stable tag') \
 	|| fail 'archive Stable tag must have exactly one header with a single value.'
 [[ "$archive_plugin_version" == "$plugin_version" ]] \
 	|| fail 'archive plugin Version does not match the release ref.'
+[[ "$archive_plugin_version_constant" == "$plugin_version" ]] \
+	|| fail 'archive RAN_BOOSTER_VERSION does not match the release ref.'
 [[ "$archive_stable_tag" == "$plugin_version" ]] \
 	|| fail 'archive Stable tag does not match the release ref.'
 

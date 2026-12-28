@@ -47,6 +47,8 @@ final class ExternalFixturePortabilityPluginTest extends TestCase {
 
 		$this->load_fixture( 'old-api2-bridge.php' );
 		$old_bridge_before_core = $this->registered_callback( 'plugins_loaded' );
+		self::assertSame( array( 'plugins_loaded' ), array_keys( $GLOBALS['ran_booster_external_fixture_addon_actions'] ) );
+		self::assertArrayNotHasKey( 'ran_booster_fixture_portability_results', $GLOBALS );
 
 		define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', 6 );
 

@@ -82,6 +82,13 @@ final class AdvisoryServiceTest extends TestCase {
 		$release_service = new AdvisoryService( $this->plugin_fixture(), self::VERSION, transport: $transport );
 		self::assertTrue( $release_service->is_enabled() );
 
+		// A fresh settings read that fails must block the check, not admit it.
+		self::set_wpdb( null );
+		self::assertFalse( $release_service->is_enabled( true ) );
+		self::assertSame( 'disabled', $release_service->refresh_if_due( true ) );
+		self::set_wpdb( new \wpdb() );
+		self::assertTrue( $release_service->is_enabled( true ) );
+
 		self::set_general_preferences( array( 'security_advisories' => false ) );
 		self::assertFalse( $release_service->is_enabled() );
 		self::assertSame( 0, $calls );

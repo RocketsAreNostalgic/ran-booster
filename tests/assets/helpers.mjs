@@ -244,6 +244,7 @@ export class FakeElement {
 		this.children = [];
 		nodes.forEach((node) => {
 			if (node && typeof node === 'object') {
+				node.remove?.();
 				node.parentElement = this;
 			}
 			this.children.push(node);

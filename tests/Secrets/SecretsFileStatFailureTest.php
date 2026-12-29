@@ -9,9 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Secrets;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\EncryptedSecretsEnvelopeCodec;
 use RAN\Secrets\EncryptedSecretsStore;
@@ -104,7 +104,9 @@ final class SecretsFileStatFailureTest extends TestCase {
 		}
 	}
 
-	#[DataProvider( 'silenced_io_failure_cases' )]
+	#[TestWith( array( 'fopen', SecretsStorageUnavailable::REASON_FILE_UNUSABLE, 'The encrypted Booster secrets file is not readable.' ), 'unreadable fopen' )]
+	#[TestWith( array( 'rename', SecretsStorageUnavailable::REASON_GENERIC, 'Could not replace the encrypted Booster secrets file.' ), 'raced rename' )]
+	#[TestWith( array( 'lstat_missing_dir', SecretsStorageUnavailable::REASON_GENERIC, 'The encrypted Booster secrets directory is not secure and writable.' ), 'missing directory lstat' )]
 	public function test_native_secrets_io_failures_stay_silent_and_pathless( string $mode, string $expected_reason, string $expected_message ): void {
 		if ( 'fopen' === $mode && function_exists( 'posix_geteuid' ) && 0 === posix_geteuid() ) {
 			self::markTestSkipped( 'Root processes bypass 0000 read permissions on fopen().' );
@@ -118,7 +120,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 					$store_path,
 					static function ( string $source ): void {
 						if ( is_file( $source ) ) {
-							self::delete_file( $source );
+							self::remove_tree( $source );
 						}
 					}
 				)
@@ -146,13 +148,6 @@ final class SecretsFileStatFailureTest extends TestCase {
 		} finally {
 			InMemorySiteKeyStore::reset( $store_path );
 		}
-	}
-
-	/** @return iterable<string, array{string, string, string}> */
-	public static function silenced_io_failure_cases(): iterable {
-		yield 'unreadable fopen' => array( 'fopen', SecretsStorageUnavailable::REASON_FILE_UNUSABLE, 'The encrypted Booster secrets file is not readable.' );
-		yield 'raced rename' => array( 'rename', SecretsStorageUnavailable::REASON_GENERIC, 'Could not replace the encrypted Booster secrets file.' );
-		yield 'missing directory lstat' => array( 'lstat_missing_dir', SecretsStorageUnavailable::REASON_GENERIC, 'The encrypted Booster secrets directory is not secure and writable.' );
 	}
 
 	#[RunInSeparateProcess]
@@ -213,7 +208,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 			'Refusing to use an invalid encrypted Booster secrets file.',
 			$directory
 		);
-		self::delete_file( $path );
+		self::remove_tree( $path );
 
 		// 2. replace_ciphertext_at() finally-block @unlink failure.
 		$this->assert_fault_throws_silently(
@@ -647,10 +642,5 @@ final class SecretsFileStatFailureTest extends TestCase {
 	private static function close_handle( $handle ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable native handle opened by this test.
 		self::assertTrue( fclose( $handle ) );
-	}
-
-	private static function delete_file( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file owned by this test.
-		self::assertTrue( unlink( $path ) );
 	}
 }

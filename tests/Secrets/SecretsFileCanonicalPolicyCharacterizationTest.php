@@ -14,6 +14,7 @@ namespace RAN\Tests\Secrets;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintPackage;
@@ -75,7 +76,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$this->key_store     = new InMemorySiteKeyStore( $this->path );
 		$this->codec         = new EncryptedSecretsEnvelopeCodec();
 		$this->policies      = $this->catalog();
-		$this->secrets       = $this->new_secrets( array(), $this->policies );
+		$this->secrets       = $this->new_secrets();
 	}
 
 	#[After]
@@ -130,7 +131,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$this->assert_unlocked_policy_calls( array() );
 	}
 
-	#[DataProvider( 'replacement_failure_cases' )]
+	#[TestWith( array( false ), 'first write' )]
+	#[TestWith( array( true ), 'replacement' )]
 	public function test_failed_mutation_preserves_existing_storage_or_removes_the_new_key( bool $existing ): void {
 		if ( $existing ) {
 			$this->seed_representative_document();
@@ -157,12 +159,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 			self::assertSame( $before, hash_file( 'sha256', $this->path ) );
 			self::assertTrue( $this->secrets->has_healthy_managed_storage() );
 		}
-	}
-
-	/** @return iterable<string, array{bool}> */
-	public static function replacement_failure_cases(): iterable {
-		yield 'first write' => array( false );
-		yield 'replacement' => array( true );
 	}
 
 	public function test_failed_replacement_readback_restores_the_previous_ciphertext(): void {
@@ -347,7 +343,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	public function test_default_constant_credential_precedes_stored_material_without_stored_policy_callbacks(): void {
 		$this->seed_representative_document();
 		$before        = hash_file( 'sha256', $this->path );
-		$this->secrets = $this->new_secrets( array( 'RAN_BOOSTER_ALPHA_TOKEN' => 'synthetic-alpha-overlay-value' ), $this->policies );
+		$this->secrets = $this->new_secrets( array( 'RAN_BOOSTER_ALPHA_TOKEN' => 'synthetic-alpha-overlay-value' ) );
 		$this->reset_policy_events();
 
 		$material = $this->secrets->credential_material( 'alpha' );
@@ -365,14 +361,26 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	}
 
 	/** @param array<string, mixed> $constants */
-	#[DataProvider( 'bounded_webhook_candidate_read_cases' )]
+	#[TestWith( array( true, 2, array() ), 'representative subset' )]
+	#[TestWith( array( false, SecretsFile::DEFAULT_WEBHOOK_PROFILES, array() ), 'default limit (16)' )]
+	#[TestWith(
+		array(
+			false,
+			SecretsFile::MAXIMUM_WEBHOOK_PROFILES,
+			array(
+				'RAN_BOOSTER_MAX_WEBHOOK_SECRETS'  => SecretsFile::MAXIMUM_WEBHOOK_PROFILES,
+				'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' => 'wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww',
+			),
+		),
+		'ceiling limit (64) ignores constant'
+	)]
 	public function test_requested_webhook_read_revalidates_only_its_bounded_candidates_outside_lock(
 		bool $seed_representative,
 		int $expected_count,
 		array $constants
 	): void {
 		if ( array() !== $constants ) {
-			$this->secrets = $this->new_secrets( $constants, $this->policies );
+			$this->secrets = $this->new_secrets( $constants );
 		}
 		if ( $seed_representative ) {
 			$this->seed_representative_document();
@@ -388,23 +396,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$this->assert_unlocked_policy_calls( array( 'alpha:webhook:normalize' => $expected_count ) );
 	}
 
-	/** @return array<string, array{bool, int, array<string, mixed>}> */
-	public static function bounded_webhook_candidate_read_cases(): array {
-		return array(
-			'representative subset'               => array( true, 2, array() ),
-			'default limit (16)'                  => array( false, SecretsFile::DEFAULT_WEBHOOK_PROFILES, array() ),
-			'ceiling limit (64) ignores constant' => array(
-				false,
-				SecretsFile::MAXIMUM_WEBHOOK_PROFILES,
-				array(
-					'RAN_BOOSTER_MAX_WEBHOOK_SECRETS'  => SecretsFile::MAXIMUM_WEBHOOK_PROFILES,
-					'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' => str_repeat( 'w', 32 ),
-				),
-			),
-		);
-	}
-
-	#[DataProvider( 'replace_normalization_cases' )]
+	#[TestWith( array( 'credential', 'alpha-credential', 'Alpha credential renamed' ), 'credential' )]
+	#[TestWith( array( 'webhook', 'alpha-owner-one', 'Alpha owner renamed' ), 'webhook' )]
 	public function test_replace_normalizes_only_the_changed_record_outside_lock( string $kind, string $id, string $label ): void {
 		$this->seed_representative_document();
 		$this->reset_policy_events();
@@ -412,14 +405,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$this->save_alpha_record( $this->secrets, $kind, $id, $label, null );
 
 		$this->assert_unlocked_policy_calls( array( 'alpha:' . $kind . ':normalize' => 1 ), require_plaintext: true );
-	}
-
-	/** @return array<string, array{string, string, string}> */
-	public static function replace_normalization_cases(): array {
-		return array(
-			'credential' => array( 'credential', 'alpha-credential', 'Alpha credential renamed' ),
-			'webhook'    => array( 'webhook', 'alpha-owner-one', 'Alpha owner renamed' ),
-		);
 	}
 
 	public function test_empty_reads_call_only_the_requested_overlay_policy_and_do_not_create_storage(): void {
@@ -437,7 +422,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 
 	public function test_over_limit_webhook_candidate_read_refuses_before_any_provider_policy_runs(): void {
 		$constant      = array( 'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' => str_repeat( 'w', 32 ) );
-		$this->secrets = $this->new_secrets( array_replace( $constant, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ) ), $this->policies );
+		$this->secrets = $this->new_secrets( array_replace( $constant, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ) ) );
 		$this->save_alpha_webhooks( 20 );
 
 		// The limit falls back to 16 and the upgraded policy would reject every stored record.
@@ -465,7 +450,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 
 		// Management readers are not intake: they still normalize and resolve every saved profile.
 		$this->reset_policy_events();
-		self::assertCount( 20, $this->new_secrets( $constant, $this->policies )->webhook_materials( 'alpha' ) );
+		self::assertCount( 20, $this->new_secrets( $constant )->webhook_materials( 'alpha' ) );
 		$this->assert_unlocked_policy_calls( array( 'alpha:webhook:normalize' => 20 ) );
 	}
 
@@ -481,8 +466,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 				'RAN_BOOSTER_ALPHA_WEBHOOK_SECRET' => str_repeat( 'w', 32 ),
 				'RAN_BOOSTER_BETA_TOKEN'           => 'synthetic-beta-overlay-value',
 				'RAN_BOOSTER_UNDECLARED'           => 'synthetic-undeclared-overlay-value',
-			),
-			$this->policies
+			)
 		);
 
 		$this->reset_policy_events();
@@ -566,7 +550,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	}
 
 	/** @param array<string, mixed> $configuration */
-	#[DataProvider( 'idempotent_blueprint_import_cases' )]
+	#[TestWith( array( array( 'tenant' => 'fixture' ) ), 'configured' )]
+	#[TestWith( array( array() ), 'empty configuration' )]
 	public function test_reimporting_an_unchanged_blueprint_reuses_its_credential_without_a_write( array $configuration ): void {
 		$credential = $this->portable_credential( $configuration );
 		$blueprint  = $this->portable_blueprint( $credential );
@@ -580,14 +565,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame( $ids, $this->secrets->import_credentials_if_absent( $blueprint, $this->portable_credential( $configuration ) ) );
 		self::assertSame( $before, hash_file( 'sha256', $this->path ) );
 		self::assertCount( 1, $this->secrets->credential_profiles( 'alpha' ) );
-	}
-
-	/** @return array<string, array{array<string, mixed>}> */
-	public static function idempotent_blueprint_import_cases(): array {
-		return array(
-			'configured'          => array( array( 'tenant' => 'fixture' ) ),
-			'empty configuration' => array( array() ),
-		);
 	}
 
 	public function test_portable_credential_id_does_not_depend_on_secret_and_rotated_secret_fails_closed(): void {
@@ -633,33 +610,21 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$secrets        = $this->new_isolated_secrets( 'distinct-bindings-secrets.json', $catalog );
 		$first_package  = new BlueprintPackage( 'plugin', 'fixture/first.php', 'First', 'alpha', 'repo-1', 'fixture/first', 'main', null );
 		$second_package = new BlueprintPackage( 'plugin', 'fixture/second.php', 'Second', 'alpha', 'repo-2', 'fixture/second', 'main', null );
-		$bind           = static fn ( string $id ): array => array(
+		$bound          = fn ( array $config, string $secret, string $package_id ): BlueprintCredential => $this->portable_credential(
+			$config,
 			array(
-				'type'       => 'plugin',
-				'identifier' => $id,
-			),
-		);
-		$first          = $this->portable_credential(
-			array(),
-			array(
-				'secret'   => 'synthetic-first-value',
-				'packages' => $bind( 'fixture/first.php' ),
+				'secret'   => $secret,
+				'packages' => array(
+					array(
+						'type'       => 'plugin',
+						'identifier' => $package_id,
+					),
+				),
 			)
 		);
-		$second         = $this->portable_credential(
-			array( 'owner' => '' ),
-			array(
-				'secret'   => 'synthetic-second-value',
-				'packages' => $bind( 'fixture/second.php' ),
-			)
-		);
-		$first_rotated  = $this->portable_credential(
-			array(),
-			array(
-				'secret'   => 'synthetic-first-rotated-value',
-				'packages' => $bind( 'fixture/first.php' ),
-			)
-		);
+		$first          = $bound( array(), 'synthetic-first-value', 'fixture/first.php' );
+		$second         = $bound( array( 'owner' => '' ), 'synthetic-second-value', 'fixture/second.php' );
+		$first_rotated  = $bound( array(), 'synthetic-first-rotated-value', 'fixture/first.php' );
 		$blueprint      = new PackageBlueprint( array( $first_package, $second_package ), array( $first, $second ) );
 		$rotated        = new PackageBlueprint( array( $first_package, $second_package ), array( $first_rotated, $second ) );
 
@@ -728,25 +693,26 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	 * @param array<string, mixed> $blueprint_configuration
 	 * @param array<string, mixed> $needle_configuration
 	 */
-	#[DataProvider( 'matching_blueprint_configuration_cases' )]
+	#[TestWith(
+		array(
+			array(
+				'flag'   => 1,
+				'ratio'  => 1.5,
+				'tenant' => 'fixture',
+			),
+			array(
+				'tenant' => 'fixture',
+				'ratio'  => 1.5,
+				'flag'   => 1,
+			),
+		),
+		'reordered keys'
+	)]
+	#[TestWith( array( array( 'ratio' => -0.0 ), array( 'ratio' => 0.0 ) ), 'negative zero equals' )]
 	public function test_equal_blueprint_configuration_imports_credential( array $blueprint_configuration, array $needle_configuration ): void {
 		$blueprint = $this->portable_blueprint( $this->portable_credential( $blueprint_configuration ) );
 
 		self::assertCount( 1, $this->secrets->import_credentials_if_absent( $blueprint, $this->portable_credential( $needle_configuration ) ) );
-	}
-
-	/** @return array<string, array{array<string, mixed>, array<string, mixed>}> */
-	public static function matching_blueprint_configuration_cases(): array {
-		$configuration = array(
-			'flag'   => 1,
-			'ratio'  => 1.5,
-			'tenant' => 'fixture',
-		);
-
-		return array(
-			'reordered keys'       => array( $configuration, array_reverse( $configuration ) ),
-			'negative zero equals' => array( array( 'ratio' => -0.0 ), array( 'ratio' => 0.0 ) ),
-		);
 	}
 
 	public function test_distinct_floats_stay_distinct_under_reduced_serialize_precision(): void {
@@ -769,7 +735,9 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertFileDoesNotExist( $this->path );
 	}
 
-	#[DataProvider( 'corrupted_sidecar_cases' )]
+	#[TestWith( array( 'tampered' ), 'tampered ciphertext' )]
+	#[TestWith( array( 'non_canonical' ), 'authenticated non-canonical key order' )]
+	#[TestWith( array( 'malformed' ), 'authenticated malformed shape' )]
 	public function test_tampered_non_canonical_and_malformed_sidecars_fail_before_policy( string $mode ): void {
 		$this->seed_representative_document();
 		if ( 'tampered' === $mode ) {
@@ -804,17 +772,9 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$this->assert_unlocked_policy_calls( array() );
 	}
 
-	/** @return array<string, array{string}> */
-	public static function corrupted_sidecar_cases(): array {
-		return array(
-			'tampered ciphertext'                   => array( 'tampered' ),
-			'authenticated non-canonical key order' => array( 'non_canonical' ),
-			'authenticated malformed shape'         => array( 'malformed' ),
-		);
-	}
-
 	/** @param array<string, int> $expected_display_calls */
-	#[DataProvider( 'policy_drift_cases' )]
+	#[TestWith( array( 'credential', 'alpha-credential', 'Alpha credential', 'synthetic-alpha-value', array( 'alpha:credential:constants' => 1 ) ), 'credential' )]
+	#[TestWith( array( 'webhook', 'alpha-owner-one', 'Alpha owner one', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', array() ), 'webhook' )]
 	public function test_policy_drift_fails_only_at_material_use_without_rewriting(
 		string $kind,
 		string $profile_id,
@@ -841,15 +801,9 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		self::assertSame( $before, hash_file( 'sha256', $this->path ) );
 	}
 
-	/** @return array<string, array{string, string, string, string, array<string, int>}> */
-	public static function policy_drift_cases(): array {
-		return array(
-			'credential' => array( 'credential', 'alpha-credential', 'Alpha credential', 'synthetic-alpha-value', array( 'alpha:credential:constants' => 1 ) ),
-			'webhook'    => array( 'webhook', 'alpha-owner-one', 'Alpha owner one', str_repeat( 'a', 32 ), array() ),
-		);
-	}
-
-	#[DataProvider( 'exact_target_race_cases' )]
+	#[TestWith( array( 'credential', 'alpha-credential', true, 'Raced credential', 'Outer credential' ), 'credential replacement' )]
+	#[TestWith( array( 'credential', 'new-credential', false, 'Raced creation', 'Outer creation' ), 'credential creation' )]
+	#[TestWith( array( 'webhook', 'alpha-owner-one', true, 'Raced owner', 'Outer owner' ), 'webhook replacement' )]
 	public function test_exact_target_race_is_rejected_without_holding_the_lock(
 		string $kind,
 		string $id,
@@ -862,7 +816,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 			$this->save_alpha_record( $this->secrets, $kind, $id, $is_credential ? 'Alpha credential' : 'Alpha owner one', $is_credential ? 'synthetic-alpha-value' : str_repeat( 'a', 32 ) );
 		}
 
-		$racer = $this->new_secrets( array(), $this->policies );
+		$racer = $this->new_secrets();
 		$raced = $this->single_provider_secrets(
 			'alpha',
 			credential: $is_credential,
@@ -879,15 +833,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$section = $is_credential ? SecretsFile::CREDENTIALS : SecretsFile::WEBHOOKS;
 		self::assertSame( $raced_label, $this->decoded_document()[ $section ]['alpha'][ $id ]['label'] );
 		$this->assert_unlocked_policy_calls( array( 'alpha:' . $kind . ':normalize' => 1 ), self::ISOLATED_CHANNEL );
-	}
-
-	/** @return array<string, array{string, string, bool, string, string}> */
-	public static function exact_target_race_cases(): array {
-		return array(
-			'credential replacement' => array( 'credential', 'alpha-credential', true, 'Raced credential', 'Outer credential' ),
-			'credential creation'    => array( 'credential', 'new-credential', false, 'Raced creation', 'Outer creation' ),
-			'webhook replacement'    => array( 'webhook', 'alpha-owner-one', true, 'Raced owner', 'Outer owner' ),
-		);
 	}
 
 	public function test_canonical_writes_sort_providers_and_ids_and_replace_the_ciphertext_atomically(): void {
@@ -928,21 +873,25 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	}
 
 	private function new_store(): EncryptedSecretsStore {
-		$bridge = new class( $this->path, array(), $this->policies, $this->key_store, $this->codec ) extends SecretsFile {
-			public function build_store(
-				string $path,
-				SiteKeyStore $key_store,
-				EncryptedSecretsEnvelopeCodec $codec,
-				ProviderSecretPolicyCatalog $policies
-			): EncryptedSecretsStore {
+		$bridge = new class( $this->path, $this->policies, $this->key_store, $this->codec ) extends SecretsFile {
+			public function __construct(
+				private readonly string $store_path,
+				private readonly ProviderSecretPolicyCatalog $store_policies,
+				private readonly SiteKeyStore $store_keys,
+				private readonly EncryptedSecretsEnvelopeCodec $store_codec
+			) {
+				parent::__construct( $store_path, array(), $store_policies, $store_keys, $store_codec );
+			}
+
+			public function build_store(): EncryptedSecretsStore {
 				return new EncryptedSecretsStore(
-					$path,
+					$this->store_path,
 					false,
-					$key_store,
-					$codec,
+					$this->store_keys,
+					$this->store_codec,
 					new PrivateLocationCandidateResolver(),
 					new SecretsRuntimeAvailability(),
-					new SecretsDocumentCodec( array(), $policies ),
+					new SecretsDocumentCodec( array(), $this->store_policies ),
 					$this->change_permissions( ... ),
 					$this->replace_file( ... ),
 					$this->remove_file( ... ),
@@ -952,7 +901,7 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 			}
 		};
 
-		return $bridge->build_store( $this->path, $this->key_store, $this->codec, $this->policies );
+		return $bridge->build_store();
 	}
 
 	/** @param array<string, mixed> $constants */
@@ -1006,14 +955,12 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 			'kind'          => 'api-key',
 			'configuration' => array( 'tenant' => 'fixture' ),
 		);
+		if ( $expired ) {
+			$metadata['self_destruct'] = true;
+			$metadata['destroy_on']    = '2020-01-01';
+		}
 
-		return $expired ? array_replace(
-			$metadata,
-			array(
-				'self_destruct' => true,
-				'destroy_on'    => '2020-01-01',
-			)
-		) : $metadata;
+		return $metadata;
 	}
 
 	/** @return array<string, mixed> */
@@ -1180,8 +1127,8 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 	}
 
 	/** @param array<string, mixed> $constants */
-	private function new_secrets( array $constants, ProviderSecretPolicyCatalog $policies ): SecretsFile {
-		return new SecretsFile( $this->path, $constants, $policies, $this->key_store, $this->codec );
+	private function new_secrets( array $constants = array(), ?ProviderSecretPolicyCatalog $policies = null ): SecretsFile {
+		return new SecretsFile( $this->path, $constants, $policies ?? $this->policies, $this->key_store, $this->codec );
 	}
 
 	/** @return array<string, mixed> */

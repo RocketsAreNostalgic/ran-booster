@@ -17,6 +17,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\WpConfigPathWriteException;
 use RAN\Secrets\WpConfigSecretsPathWriter;
@@ -92,7 +93,7 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 
 	public function test_acquire_verified_lock_retries_when_a_concurrent_writer_unlinks_the_lock(): void {
 		$lock_path = $this->config_path . '.ran-booster.lock';
-		$writer    = new class( $lock_path, self::unlink_path( ... ) ) extends WpConfigSecretsPathWriter {
+		$writer    = new class( $lock_path, self::remove_tree( ... ) ) extends WpConfigSecretsPathWriter {
 			public int $acquire_attempts = 0;
 
 			/** @param Closure(string): void $unlink */
@@ -173,21 +174,6 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		$this->assert_preserved_metadata( 0640, $owner, $group );
 	}
 
-	public function test_retarget_leaves_manual_definition_untouched(): void {
-		$config = "<?php\n" . self::define_line( dirname( $this->sidecar_path ) ) . self::STOP_MARKER;
-		$this->write_config( $config );
-
-		self::assertFalse(
-			( new WpConfigSecretsPathWriter() )->retarget_owned_definition(
-				$this->config_path,
-				$this->sidecar_path,
-				$this->directory . '/private/previous/secrets.json'
-			)
-		);
-		self::assertSame( $config, $this->read_config() );
-		self::assertFileDoesNotExist( $this->config_path . '.ran-booster.lock' );
-	}
-
 	#[DataProvider( 'operator_provenance_cases' )]
 	public function test_operator_provenance_requires_a_direct_matching_definition( string $source, string $expected ): void {
 		$directory = dirname( $this->sidecar_path );
@@ -241,29 +227,36 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		);
 
 		self::assertSame( 'automatic', $writer->storage_path_provenance( $this->config_path, dirname( $this->sidecar_path ) ) );
-		$this->assert_refused( 'config_owner_invalid', fn () => $writer->write( $this->config_path, $this->sidecar_path ) );
-		$this->assert_refused( 'config_owner_invalid', fn () => $writer->assert_owned_definition_removable( $this->config_path, $this->sidecar_path ) );
-		$this->assert_refused( 'config_owner_invalid', fn () => $writer->remove_owned_definition( $this->config_path, $this->sidecar_path ) );
-		$this->assert_refused( 'config_owner_invalid', fn () => $writer->retarget_owned_definition( $this->config_path, $this->sidecar_path, $this->directory . '/other/secrets.json' ) );
+		foreach ( array(
+			fn () => $writer->write( $this->config_path, $this->sidecar_path ),
+			fn () => $writer->assert_owned_definition_removable( $this->config_path, $this->sidecar_path ),
+			fn () => $writer->remove_owned_definition( $this->config_path, $this->sidecar_path ),
+			fn () => $writer->retarget_owned_definition( $this->config_path, $this->sidecar_path, $this->directory . '/other/secrets.json' ),
+		) as $operation ) {
+			$this->assert_refused( 'config_owner_invalid', $operation );
+		}
 		self::assertFileDoesNotExist( $this->config_path . '.ran-booster.lock' );
 		self::assertSame( array(), $this->temporary_files() );
 	}
 
-	public function test_removal_leaves_amanual_matching_definition_untouched(): void {
-		$config = "<?php\n" . self::define_line( dirname( $this->sidecar_path ) ) . self::STOP_MARKER;
+	#[TestWith( array( 'manual_remove' ), 'manual matching removal' )]
+	#[TestWith( array( 'mismatched_remove' ), 'mismatched owned removal' )]
+	#[TestWith( array( 'manual_retarget' ), 'manual matching retarget' )]
+	public function test_unowned_or_mismatched_definitions_stay_untouched( string $mode ): void {
+		$config = 'mismatched_remove' === $mode
+			? "<?php\n" . self::OWNED_MARKER . self::define_line( '/manually/changed' ) . "\n" . self::STOP_MARKER
+			: "<?php\n" . self::define_line( dirname( $this->sidecar_path ) ) . self::STOP_MARKER;
 		$this->write_config( $config );
-		$this->set_config_mode( 0400 );
+		if ( 'manual_remove' === $mode ) {
+			$this->set_config_mode( 0400 );
+		}
 
-		self::assertFalse( ( new WpConfigSecretsPathWriter() )->remove_owned_definition( $this->config_path, $this->sidecar_path ) );
-		self::assertSame( $config, $this->read_config() );
-		self::assertFileDoesNotExist( $this->config_path . '.ran-booster.lock' );
-	}
+		$writer  = new WpConfigSecretsPathWriter();
+		$changed = 'manual_retarget' === $mode
+			? $writer->retarget_owned_definition( $this->config_path, $this->sidecar_path, $this->directory . '/private/previous/secrets.json' )
+			: $writer->remove_owned_definition( $this->config_path, $this->sidecar_path );
 
-	public function test_removal_leaves_amismatched_owned_definition_untouched(): void {
-		$config = "<?php\n" . self::OWNED_MARKER . self::define_line( '/manually/changed' ) . "\n" . self::STOP_MARKER;
-		$this->write_config( $config );
-
-		self::assertFalse( ( new WpConfigSecretsPathWriter() )->remove_owned_definition( $this->config_path, $this->sidecar_path ) );
+		self::assertFalse( $changed );
 		self::assertSame( $config, $this->read_config() );
 		self::assertFileDoesNotExist( $this->config_path . '.ran-booster.lock' );
 	}
@@ -280,18 +273,13 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		self::assertSame( $config, $this->read_config() );
 	}
 
-	/** @return iterable<string, array{string, string}> */
-	public static function unsafe_path_provider(): iterable {
-		yield 'relative config' => array( 'wp-config.php', '/private/secrets.json' );
-		yield 'relative sidecar' => array( '/tmp/wp-config.php', 'private/secrets.json' );
-		yield 'parent segment' => array( '/tmp/wp-config.php', '/private/../secrets.json' );
-		yield 'current segment' => array( '/tmp/wp-config.php', '/private/./secrets.json' );
-		yield 'duplicate separator' => array( '/tmp/wp-config.php', '/private//secrets.json' );
-		yield 'line break' => array( '/tmp/wp-config.php', "/private/secrets\n.json" );
-		yield 'directory value' => array( '/tmp/wp-config.php', '/private/' );
-	}
-
-	#[DataProvider( 'unsafe_path_provider' )]
+	#[TestWith( array( 'wp-config.php', '/private/secrets.json' ), 'relative config' )]
+	#[TestWith( array( '/tmp/wp-config.php', 'private/secrets.json' ), 'relative sidecar' )]
+	#[TestWith( array( '/tmp/wp-config.php', '/private/../secrets.json' ), 'parent segment' )]
+	#[TestWith( array( '/tmp/wp-config.php', '/private/./secrets.json' ), 'current segment' )]
+	#[TestWith( array( '/tmp/wp-config.php', '/private//secrets.json' ), 'duplicate separator' )]
+	#[TestWith( array( '/tmp/wp-config.php', "/private/secrets\n.json" ), 'line break' )]
+	#[TestWith( array( '/tmp/wp-config.php', '/private/' ), 'directory value' )]
 	public function test_it_refuses_unsafe_paths( string $config_path, string $sidecar_path ): void {
 		$expected = '/tmp/wp-config.php' === $config_path ? 'sidecar_path_invalid' : 'config_path_invalid';
 		$this->assert_refused(
@@ -340,77 +328,66 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		self::assertSame( $original, $this->read_config() );
 	}
 
-	public function test_it_refuses_asymlinked_config(): void {
-		$target = $this->directory . '/actual-config.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move the actual fixture inode to exercise replacement/symlink race handling.
-		self::assertTrue( rename( $this->config_path, $target ) );
-		self::assertTrue( symlink( $target, $this->config_path ) );
+	#[TestWith( array( 'symlink', 'config_file_invalid' ), 'symlinked config' )]
+	#[TestWith( array( 'hardlink', 'config_file_invalid' ), 'multiply linked config' )]
+	#[TestWith( array( 'group_writable', 'config_permissions_unsafe' ), 'group writable config' )]
+	#[TestWith( array( 'oversized', 'config_size_unsupported' ), 'oversized config' )]
+	public function test_it_refuses_unsafe_config_file_states( string $mode, string $expected_reason ): void {
+		if ( 'symlink' === $mode ) {
+			$target = $this->directory . '/actual-config.php';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Move the actual fixture inode to exercise replacement/symlink race handling.
+			self::assertTrue( rename( $this->config_path, $target ) );
+			self::assertTrue( symlink( $target, $this->config_path ) );
+		} elseif ( 'hardlink' === $mode ) {
+			self::assertTrue( link( $this->config_path, $this->directory . '/config-copy.php' ) );
+		} elseif ( 'group_writable' === $mode ) {
+			$this->set_config_mode( 0660 );
+		} else {
+			$this->write_config( "<?php\n/* " . str_repeat( 'x', 1048576 ) . " */\n" . self::STOP_MARKER );
+		}
+
 		$this->assert_refused(
-			'config_file_invalid',
+			$expected_reason,
 			fn () => ( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->sidecar_path )
 		);
 	}
 
-	public function test_it_refuses_amultiply_linked_config(): void {
-		self::assertTrue( link( $this->config_path, $this->directory . '/config-copy.php' ) );
-		$this->assert_refused(
-			'config_file_invalid',
-			fn () => ( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->sidecar_path )
-		);
-	}
-
-	public function test_it_refuses_agroup_writable_config(): void {
-		$this->set_config_mode( 0660 );
-		$this->assert_refused(
-			'config_permissions_unsafe',
-			fn () => ( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->sidecar_path )
-		);
-	}
-
-	public function test_it_refuses_an_oversized_config(): void {
-		$this->write_config( "<?php\n/* " . str_repeat( 'x', 1048576 ) . " */\n" . self::STOP_MARKER );
-		$this->assert_refused(
-			'config_size_unsupported',
-			fn () => ( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->sidecar_path )
-		);
-	}
-
-	public function test_it_detects_aconcurrent_config_change_before_replacement(): void {
+	#[TestWith( array( false ), 'write' )]
+	#[TestWith( array( true ), 'remove' )]
+	public function test_it_detects_concurrent_config_change_before_replacement( bool $remove ): void {
+		if ( $remove ) {
+			( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->sidecar_path );
+		}
 		$original = $this->read_config();
 		$writer   = self::concurrent_edit_writer();
-		$this->assert_refused( 'config_changed', fn () => $writer->write( $this->config_path, $this->sidecar_path ) );
-		$written = $this->read_config();
-		self::assertNotSame( $original, $written );
-		self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $written );
-	}
 
-	public function test_removal_detects_aconcurrent_config_change_before_replacement(): void {
-		( new WpConfigSecretsPathWriter() )->write( $this->config_path, $this->sidecar_path );
-		$writer = self::concurrent_edit_writer();
 		$this->assert_refused(
 			'config_changed',
-			fn () => $writer->remove_owned_definition( $this->config_path, $this->sidecar_path )
+			fn () => $remove
+				? $writer->remove_owned_definition( $this->config_path, $this->sidecar_path )
+				: $writer->write( $this->config_path, $this->sidecar_path )
 		);
+
 		$written = $this->read_config();
-		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $written );
+		self::assertNotSame( $original, $written );
 		self::assertStringContainsString( '// concurrent edit', $written );
+		if ( $remove ) {
+			self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $written );
+		} else {
+			self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $written );
+		}
 		self::assertSame( array(), $this->temporary_files() );
 	}
 
-	/** @return iterable<string, array{string, string}> */
-	public static function failure_writer_provider(): iterable {
-		yield 'lock' => array( 'lock_failed', 'acquire_lock' );
-		yield 'temporary creation' => array( 'temporary_create_failed', 'create_temporary' );
-		yield 'write' => array( 'temporary_write_failed', 'write_handle' );
-		yield 'flush' => array( 'temporary_flush_failed', 'flush_handle' );
-		yield 'fsync' => array( 'temporary_sync_failed', 'sync_first' );
-		yield 'fsync after permissions' => array( 'temporary_permissions_failed', 'sync_second' );
-		yield 'temporary read-back' => array( 'temporary_readback_failed', 'read_back' );
-		yield 'atomic rename' => array( 'replace_failed', 'replace_path' );
-		yield 'post-replacement read-back' => array( 'replacement_readback_failed', 'read_installed' );
-	}
-
-	#[DataProvider( 'failure_writer_provider' )]
+	#[TestWith( array( 'lock_failed', 'acquire_lock' ), 'lock' )]
+	#[TestWith( array( 'temporary_create_failed', 'create_temporary' ), 'temporary creation' )]
+	#[TestWith( array( 'temporary_write_failed', 'write_handle' ), 'write' )]
+	#[TestWith( array( 'temporary_flush_failed', 'flush_handle' ), 'flush' )]
+	#[TestWith( array( 'temporary_sync_failed', 'sync_first' ), 'fsync' )]
+	#[TestWith( array( 'temporary_permissions_failed', 'sync_second' ), 'fsync after permissions' )]
+	#[TestWith( array( 'temporary_readback_failed', 'read_back' ), 'temporary read-back' )]
+	#[TestWith( array( 'replace_failed', 'replace_path' ), 'atomic rename' )]
+	#[TestWith( array( 'replacement_readback_failed', 'read_installed' ), 'post-replacement read-back' )]
 	public function test_failure_seams_leave_bytes_unchanged_and_no_temporary_file_on_write_and_removal(
 		string $reason,
 		string $fail_seam
@@ -617,11 +594,6 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 	private static function write_bytes( string $path, string $contents, int $flags = 0 ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact disposable fixture bytes to exercise native filesystem boundaries.
 		self::assertNotFalse( file_put_contents( $path, $contents, $flags ) );
-	}
-
-	private static function unlink_path( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-		unlink( $path );
 	}
 
 	private function assert_preserved_metadata( int $mode, int|false $owner, int|false $group ): void {

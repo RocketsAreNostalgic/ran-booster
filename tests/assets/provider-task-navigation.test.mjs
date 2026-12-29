@@ -1,6 +1,6 @@
-// Non-E2E behavioral and security tests for assets/ran-booster.js provider task
+// Behavioral and security tests for assets/ran-booster.js provider task
 // navigation, HTMX region/login swap guards, request ownership, and repository
-// filter i18n (happy-path aria-current, focus retention, and swaps are covered by J06, J10, J16).
+// filter i18n (happy-path aria-current and post-swap focus retention are covered by J10).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -53,10 +53,15 @@ function fixture() {
 			this.scrollOptions = options;
 		},
 	});
+	const current = makeEl({
+		dataset: { ranBoosterProviderTask: 'repositories' },
+	});
 	const panel = {
 		dataset: { ranBoosterProviderTask: 'repositories' },
 		id: 'ran-booster-provider-task-panel',
 	};
+	const repositoryTab = makeEl();
+	let activeRepositoryTab = null;
 	const region = makeEl({
 		id: 'ran-booster-provider-tasks',
 		querySelector(sel) {
@@ -66,27 +71,37 @@ function fixture() {
 			if (sel.includes('task-error')) {
 				return error;
 			}
-			return sel === '#ran-booster-provider-task-panel' ? panel : null;
+			if (sel === '#ran-booster-provider-task-panel') {
+				return panel;
+			}
+			return sel === `${REPO_TABS} [aria-current="page"]`
+				? activeRepositoryTab
+				: null;
 		},
-		querySelectorAll: () => [],
+		querySelectorAll: (sel) =>
+			sel === '.ran-booster-provider-task-tab' ? [current] : [],
 	});
 	const document = {
 		addEventListener: (name, fn) => listeners.set(name, fn),
 		getElementById: (id) => (id === region.id ? region : null),
 	};
 	return {
+		current,
 		document,
 		error,
 		listeners,
 		panel,
 		progress,
+		repositoryTab,
 		region,
 		fire: (type, detail) => listeners.get(type)({ detail }),
+		setActiveRepositoryTab: (tab) => (activeRepositoryTab = tab),
 	};
 }
 
-function bootNav(extraDeps = {}) {
+function bootNav(extraDeps = {}, prepare = null) {
 	const state = fixture();
+	prepare?.(state);
 	loadNavFn('initProviderTaskNavigation', {
 		CustomEvent: TestCustomEvent,
 		document: state.document,
@@ -262,7 +277,28 @@ test('repeated provider traversal reloads an unmarked destination only when the 
 	checkPop(null, 1);
 });
 
-test('provider task requests focus failure alerts on sendError and isolate superseded request owners', () => {
+test('provider task requests track progress, notify swapped controls, expose failure alerts, and isolate owners', () => {
+	const calls = [];
+	const state = bootNav({
+		initProviderRepositoryFilter: (root) =>
+			calls.push(['repositories', root]),
+	});
+	const detail = { target: state.panel, xhr: {} };
+	state.fire('htmx:beforeRequest', detail);
+	assert.equal(state.region.getAttribute('aria-busy'), 'true');
+	assert.equal(state.progress.hidden, false);
+
+	state.fire('htmx:afterRequest', detail);
+	state.fire('htmx:afterSwap', detail);
+	assertIdle(state);
+	assert.deepEqual(calls, [['repositories', state.region]]);
+	assert.equal(
+		state.region.events[0].type,
+		'ran-booster:provider-tasks-ready'
+	);
+	assert.equal(state.region.events[0].detail.panel, state.panel);
+	assert.equal(state.region.events[0].detail.root, state.region);
+
 	const failed = bootNav();
 	const failDetail = { target: failed.panel, xhr: {} };
 	failed.fire('htmx:beforeRequest', failDetail);
@@ -288,6 +324,60 @@ test('provider task requests focus failure alerts on sendError and isolate super
 	assert.equal(owned.error.hidden, true);
 	owned.fire('htmx:afterRequest', newReq);
 	assertIdle(owned);
+});
+
+test('committed navigation delegates to the shared navigation owner and repository swaps restore focus', () => {
+	for (const handled of [true, false]) {
+		const focused = [];
+		const live = { focus: () => focused.push('focus') };
+		const calls = [];
+		let nativeWrites = 0;
+		const state = bootNav(
+			{
+				window: {
+					location: new URL(
+						'https://example.test/?panel=repositories'
+					),
+					addEventListener() {},
+					ranBoosterUI: {
+						setNavigationCurrent(region, task) {
+							calls.push([region, task]);
+							focused.push('commit');
+							return handled ? live : null;
+						},
+					},
+				},
+			},
+			(nextState) => {
+				nextState.region.querySelectorAll = () => {
+					nativeWrites++;
+					return [];
+				};
+			}
+		);
+		const oldReq = { target: state.panel, xhr: {} };
+		const detail = { target: state.panel, xhr: {} };
+		state.fire('htmx:beforeRequest', oldReq);
+		state.fire('htmx:beforeRequest', detail);
+		state.fire('htmx:afterSwap', oldReq);
+		assert.equal(calls.length, 0);
+		state.fire('htmx:afterSwap', detail);
+		assert.deepEqual(calls, [[state.region, 'repositories']]);
+		assert.equal(nativeWrites, 0);
+		assert.deepEqual(focused, handled ? ['commit', 'focus'] : ['commit']);
+	}
+
+	const repoState = bootNav();
+	repoState.setActiveRepositoryTab(repoState.repositoryTab);
+	const target = { id: PROFILE_ID };
+	const link = { closest: (sel) => sel === REPO_TABS };
+	const detail = { target, elt: link, requestConfig: { elt: link }, xhr: {} };
+	repoState.fire('htmx:beforeRequest', detail);
+	repoState.fire('htmx:afterSwap', { ...detail, elt: target });
+	assert.deepEqual(repoState.repositoryTab.focusOptions, {
+		preventScroll: true,
+	});
+	assert.equal(repoState.current.focusOptions, null);
 });
 
 test('provider repository filter formats contextual plural translations in JavaScript', () => {

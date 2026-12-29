@@ -1,7 +1,7 @@
-// Non-E2E behavioral and security tests for assets/ran-booster-secure-inputs.js:
-// secret visibility/expiry reset, replace_credential deep-link URL cleanup,
-// concurrent delete lock, trigger-bound CSRF nonce handoff, and manual webhook setup
-// (authoritative HTMX profile region swaps and single-modal flows are covered by J05, J06, J17).
+// Behavioral and security tests for assets/ran-booster-secure-inputs.js:
+// authoritative profile swap rebinding (#1396), secret visibility/expiry reset,
+// replace_credential deep-link URL cleanup, concurrent delete lock, trigger-bound
+// CSRF nonce handoff, and manual webhook setup.
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
@@ -63,11 +63,15 @@ function boot({
 	const openDialogCalls = [];
 	const confirmCalls = [];
 	const replacedUrls = [];
+	const docQueries = [];
 	let lastClose = null;
 	const doc = makeEl({
 		readyState: 'complete',
 		getElementById: (id) => byId[id] ?? null,
-		querySelector: (sel) => elements[sel] ?? null,
+		querySelector(sel) {
+			docQueries.push(sel);
+			return elements[sel] ?? null;
+		},
 		querySelectorAll: (sel) => lists[sel] ?? [],
 	});
 	const win = makeEl({
@@ -115,6 +119,7 @@ function boot({
 	return {
 		doc,
 		win,
+		docQueries,
 		announcements,
 		openDialogCalls,
 		confirmCalls,
@@ -289,6 +294,50 @@ function makeWebhookModal({ hidden = true } = {}) {
 	});
 	return { ...shell, cancel, secret };
 }
+
+test('authoritative provider profile swaps rebind the live post-swap region instead of the detached target', () => {
+	const liveQueries = [];
+	const detachedQueries = [];
+	const makeRegion = (queries) => ({
+		id: 'ran-booster-provider-profile-region',
+		querySelectorAll: (sel) => (queries.push(sel), []),
+	});
+	const liveRegion = makeRegion(liveQueries);
+	const detachedTarget = makeRegion(detachedQueries);
+	const { doc, docQueries } = boot({
+		byId: { 'ran-booster-provider-profile-region': liveRegion },
+	});
+	docQueries.length = 0;
+
+	doc.fire('htmx:afterSwap', {
+		detail: { target: { id: 'unrelated-region' } },
+	});
+	assert.deepEqual(liveQueries, []);
+	assert.deepEqual(detachedQueries, []);
+	assert.deepEqual(docQueries, []);
+
+	doc.fire('htmx:afterSwap', { detail: { target: detachedTarget } });
+	assert.deepEqual(detachedQueries, []);
+	assert.deepEqual(liveQueries, [
+		'[data-webhook-secret-tools]',
+		'[data-access-secret-tools]',
+		'[data-ran-booster-manual-setup-content]',
+		'[data-ran-booster-manual-setup-open]',
+	]);
+	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
+
+	liveQueries.length = 0;
+	docQueries.length = 0;
+	doc.fire('ran-booster:provider-tasks-ready', {
+		detail: { root: liveRegion },
+	});
+	assert.deepEqual(liveQueries, [
+		'[data-webhook-secret-tools]',
+		'[data-ran-booster-manual-setup-content]',
+		'[data-ran-booster-manual-setup-open]',
+	]);
+	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
+});
 
 test('credential secret visibility reveals only entered text, clears expiry on replacement, and resets to masked', () => {
 	const sampleToken = 'github_pat_' + 'test-value';

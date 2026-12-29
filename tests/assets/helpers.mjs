@@ -107,8 +107,8 @@ export function runAsset(
 		i18n,
 	} = {}
 ) {
-	const wp = createWpStub({ doc, i18n });
-	win.wp ??= wp;
+	const wp = win.wp ?? createWpStub({ doc, i18n });
+	win.wp = wp;
 	vm.runInNewContext(source, {
 		document: doc,
 		window: win,

@@ -1,9 +1,14 @@
-// Non-E2E form-associated control, hidden-credential, and context-event tests
-// for assets/ran-booster-repository-picker.js (inline lookup, browse-list
-// selection, and Repository found. are covered by J03, J12, J13, and J16).
+// Non-E2E form-associated control, inline browse-list selection, hidden-credential,
+// and context-event tests for assets/ran-booster-repository-picker.js
+// (standard branch='inside' create-form lookup is covered by J03, J12, and J16).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadFunction, readAsset, TestCustomEvent } from './helpers.mjs';
+import {
+	extractFunctionSource,
+	loadFunction,
+	readAsset,
+	TestCustomEvent,
+} from './helpers.mjs';
 
 const source = readAsset('ran-booster-repository-picker.js');
 const findFormControl = loadFunction(source, 'findFormControl');
@@ -149,6 +154,21 @@ test('selection updates form-associated controls when branch is outside the form
 	});
 	assert.equal(lockedControls?.provider, hiddenProvider);
 	assert.equal(lockedControls?.repository, readonly);
+});
+
+test('selecting a repository collapses the inline list, shows Repository found., and dispatches context change', () => {
+	const body = extractFunctionSource(source, 'selectRepository', {
+		indent: '\t\t',
+	});
+	for (const pattern of [
+		/applyRepositorySelection\(/,
+		/hideInlinePanel\(form, els\);/,
+		/showLookupFound\(form, els\);/,
+		/dispatchRepositoryContextChanged\(form, 'picker', \{\s*found: true,\s*repository,\s*\}\);/,
+		/repositoryInput\.focus\?\.\(\);/,
+	]) {
+		assert.match(body, pattern);
+	}
 });
 
 test('hidden credential input created when no select exists works in updateProviderForm and selectCredential', () => {

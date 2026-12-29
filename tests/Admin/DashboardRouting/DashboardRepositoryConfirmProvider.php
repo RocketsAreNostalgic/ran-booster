@@ -16,6 +16,7 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RuntimeException;
 
@@ -73,20 +74,6 @@ final class DashboardRepositoryConfirmProvider implements RepositoryProvider, Pr
 			throw new \RAN\RepositoryProvider\ProviderRequestFailed( new \RAN\RepositoryProvider\ProviderFailure( $this->prepare_failure, 409 ) );
 		}
 
-		return new class() implements PreparedArchive {
-			public function get_url(): string {
-				return 'https://example.test/archive.zip';
-			}
-
-			public function get_resolved_ref(): string {
-				return str_repeat( 'a', 40 );
-			}
-
-			public function verify_current_head(): void {
-			}
-
-			public function cleanup(): void {
-			}
-		};
+		return new ExternalFixturePreparedArchive( 'https://example.test/archive.zip', str_repeat( 'a', 40 ) );
 	}
 }

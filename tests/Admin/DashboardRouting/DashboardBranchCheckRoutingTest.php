@@ -12,12 +12,14 @@ namespace RAN\Tests\Admin\DashboardRouting;
 use RAN\Activity\{ActivityOperation, ActivityProgress};
 use RAN\Admin\PackageAdminController;
 use RAN\Dashboard;
+use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
 use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\Package;
-use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry};
+use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryProvider};
 use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
 use RAN\Tests\Support\{InMemoryPublicRepositoryLookupProfileStore, StubRepositoryProvider, TempDirectoryTrait};
 use ReflectionMethod;
+use RuntimeException;
 
 final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCase {
 	use TempDirectoryTrait;
@@ -146,8 +148,11 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 
 		// Advisory evidence write failure fails closed before provider work.
 		$throw_provider = new DashboardBranchCheckProvider();
-		$throw_dash     = $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry( array( $throw_provider ) ), branch_check_evidence: new ThrowingDashboardBranchCheckEvidenceStore() );
-		$_GET           = $this->valid_check_query( $package );
+		$throw_evidence = $this->createStub( RepositoryBranchCheckEvidenceStore::class );
+		$throw_evidence->method( 'begin_check' )->willThrowException( new RuntimeException( 'evidence unavailable' ) );
+		$throw_evidence->method( 'record' )->willThrowException( new RuntimeException( 'evidence unavailable' ) );
+		$throw_dash = $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry( array( $throw_provider ) ), branch_check_evidence: $throw_evidence );
+		$_GET       = $this->valid_check_query( $package );
 		self::assertSame( 'unable_to_check', $this->invoke_check( $throw_dash, $package ) );
 		self::assertSame( 0, $throw_provider->prepare_calls );
 	}
@@ -196,12 +201,12 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		self::assertSame( 'provider_unavailable', $evidence->find( 'plugin', $pkg_miss, null )['outcome'] ?? null );
 
 		// Subdirectory inspection: exists, missing (cached), path check fails (cached), and deferred without inspector.
-		/** @var list<array{DashboardBranchCheckProvider|DashboardBranchCheckProviderWithoutPathInspector, string, string, int, bool}> $sub_cases */
+		/** @var list<array{RepositoryProvider, string, string, int, bool}> $sub_cases */
 		$sub_cases = array(
 			array( new DashboardBranchCheckProvider(), 'packages/example', 'verified', 1, false ),
 			array( new DashboardBranchCheckProvider( path_exists: false ), 'packages/missing', 'subdirectory_unavailable', 1, true ),
 			array( new DashboardBranchCheckProvider( path_check_fails: true ), 'packages/example', 'subdirectory_unverified', 1, true ),
-			array( new DashboardBranchCheckProviderWithoutPathInspector(), 'packages/example', 'subdirectory_deferred', 0, false ),
+			array( $this->provider_without_path_inspector(), 'packages/example', 'subdirectory_deferred', 0, false ),
 		);
 		foreach ( $sub_cases as $i => list( $sub_provider, $subdir, $expected_outcome, $expected_path_calls, $recheck_cache ) ) {
 			$GLOBALS['ran_booster_dashboard_test_transients'] = array();
@@ -210,7 +215,9 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 			$_GET          = $this->valid_check_query( $sub_pkg );
 			$first_outcome = $this->invoke_check( $sub_dash, $sub_pkg );
 			self::assertSame( $expected_outcome, $first_outcome, $expected_outcome );
-			self::assertSame( $expected_path_calls, $sub_provider->path_calls, $expected_outcome );
+			if ( $sub_provider instanceof DashboardBranchCheckProvider ) {
+				self::assertSame( $expected_path_calls, $sub_provider->path_calls, $expected_outcome );
+			}
 			if ( $recheck_cache ) {
 				$cached_outcome = $this->invoke_check( $sub_dash, $sub_pkg );
 				self::assertSame( $expected_outcome, $cached_outcome );

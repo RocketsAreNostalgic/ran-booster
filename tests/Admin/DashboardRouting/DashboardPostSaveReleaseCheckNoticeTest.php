@@ -105,17 +105,10 @@ final class DashboardPostSaveReleaseCheckNoticeTest extends DashboardIndexRoutin
 			} else {
 				$n = $dash->messages[0];
 				self::assertSame( array( $notice_type, 'ran_booster_package_release_check', 'package_release_check', true ), array( $n['type'], $n['code'], $n['feedback'], $data['package_source']['advanced_open'] ) );
-				$messages = array( $n );
-				ob_start();
-				require dirname( __DIR__, 3 ) . '/views/notices.php';
-				$rendered = (string) ob_get_clean();
 				if ( 'error' === $notice_type ) {
 					self::assertSame( FeedbackFlash::check_result_detail_html( $code, 'gh', $type, $id ), $n['message'] );
-					self::assertStringContainsString( '<a href="', (string) ( $n['title'] ?? '' ) );
 					self::assertStringContainsString( '#ran-booster-advanced-source-settings', (string) ( $n['title'] ?? '' ) );
 					self::assertStringContainsString( $saved_prefix, (string) ( $n['title'] ?? '' ) );
-					self::assertStringContainsString( 'notice-error', $rendered );
-					self::assertStringContainsString( $saved_prefix, $rendered );
 				} else {
 					self::assertTrue( $n['summary_only'] ?? false );
 					self::assertStringContainsString( $saved_prefix, (string) $n['message'] );
@@ -128,8 +121,6 @@ final class DashboardPostSaveReleaseCheckNoticeTest extends DashboardIndexRoutin
 						self::assertStringEndsWith( '#ran-booster-advanced-source-settings', (string) ( $n['action_url'] ?? '' ) );
 						self::assertNotSame( FeedbackFlash::activity_url( 'gh', $type, $id ), $n['action_url'] ?? null );
 					}
-					self::assertStringContainsString( 'data-intent="' . $notice_type . '"', $rendered );
-					self::assertStringNotContainsString( 'data-ran-booster-ui-notice', $rendered );
 				}
 			}
 

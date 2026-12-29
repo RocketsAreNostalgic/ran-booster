@@ -36,12 +36,14 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Admin\RoutingDashboard;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -124,11 +126,36 @@ abstract class DashboardIndexRoutingTestCase extends TestCase {
 		$GLOBALS['ran_booster_package_view_multisite']   = $multisite;
 	}
 
+	protected function ready_database(): Database {
+		return $this->createStub( Database::class );
+	}
+
+	protected function failing_plugin_repository(): PluginRepository {
+		$repo = $this->createStub( PluginRepository::class );
+		$repo->method( 'all_booster_plugins' )->willThrowException( PackageStorageFailure::invalid_provider_identity() );
+		$repo->method( 'booster_plugin_from_file' )->willThrowException( PackageStorageFailure::invalid_provider_identity() );
+		return $repo;
+	}
+
+	protected function failing_theme_repository(): ThemeRepository {
+		$repo = $this->createStub( ThemeRepository::class );
+		$repo->method( 'all_booster_themes' )->willThrowException( PackageStorageFailure::invalid_provider_identity() );
+		$repo->method( 'booster_theme_from_stylesheet' )->willThrowException( PackageStorageFailure::invalid_provider_identity() );
+		return $repo;
+	}
+
+	protected function provider_without_path_inspector(): RepositoryProvider {
+		return new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' ),
+			resolve_repository: static fn (): never => throw new RuntimeException( 'Repository resolution is not used by the branch check.' )
+		);
+	}
+
 	protected function deployment_attempts( DashboardActivityWpdb $database ): DeploymentAttemptRepository {
 		return new DeploymentAttemptRepository(
 			$database,
 			'wp_ran_booster_deployment_attempts',
-			database_lifecycle: new ReadyDashboardDatabase()
+			database_lifecycle: $this->ready_database()
 		);
 	}
 
@@ -157,45 +184,22 @@ abstract class DashboardIndexRoutingTestCase extends TestCase {
 	): RoutingDashboard {
 		$providers         = $providers ?? $this->providers( $provider_credentials );
 		$branch_check_lock = $branch_check_lock ?? new DashboardBranchCheckUpdaterLock();
-		$plugin_repository = $plugins ?? new class() extends PluginRepository {
-
-			public function __construct() {
-			}
-
-			/** @return array{} */
-			public function all_booster_plugins(): array {
-				return array();
-			}
-
-			/** @return array{} */
-			public function unavailable_managed_records(): array {
-				return array();
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of all_deployment_plugins retains the production method contract; these inputs do not affect this controlled result.
-			public function all_deployment_plugins( ?\RAN\PackageSource $source = null ): array {
-				return array();
-			}
-		};
-		$theme_repository  = $themes ?? new class() extends ThemeRepository {
-
-			public function __construct() {
-			}
-
-			public function all_booster_themes(): array {
-				return array();
-			}
-
-			/** @return array{} */
-			public function unavailable_managed_records(): array {
-				return array();
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of all_deployment_themes retains the production method contract; these inputs do not affect this controlled result.
-			public function all_deployment_themes( ?\RAN\PackageSource $source = null ): array {
-				return array();
-			}
-		};
+		$plugin_repository = $plugins ?? self::createConfiguredStub(
+			PluginRepository::class,
+			array(
+				'all_booster_plugins'         => array(),
+				'unavailable_managed_records' => array(),
+				'all_deployment_plugins'      => array(),
+			)
+		);
+		$theme_repository  = $themes ?? self::createConfiguredStub(
+			ThemeRepository::class,
+			array(
+				'all_booster_themes'          => array(),
+				'unavailable_managed_records' => array(),
+				'all_deployment_themes'       => array(),
+			)
+		);
 
 		return new RoutingDashboard(
 			$database ?? new Database(),
@@ -226,22 +230,10 @@ abstract class DashboardIndexRoutingTestCase extends TestCase {
 	}
 
 	protected function throwing_secrets(): SecretsFile {
-		return new class() extends SecretsFile {
-
-			public function __construct() {
-				parent::__construct( '/unused/test-secrets.php', array() );
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of credential_profiles retains the production method contract; these inputs do not affect this controlled result.
-			public function credential_profiles( ProviderCode|string $provider ): array {
-				throw new RuntimeException( 'Static tabs must not read credential profiles.' );
-			}
-
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- The fixture implementation of webhook_profiles retains the production method contract; these inputs do not affect this controlled result.
-			public function webhook_profiles( ProviderCode|string $provider ): array {
-				throw new RuntimeException( 'Static tabs must not read webhook profiles.' );
-			}
-		};
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'credential_profiles' )->willThrowException( new RuntimeException( 'Static tabs must not read credential profiles.' ) );
+		$secrets->method( 'webhook_profiles' )->willThrowException( new RuntimeException( 'Static tabs must not read webhook profiles.' ) );
+		return $secrets;
 	}
 
 	protected function managed_package(

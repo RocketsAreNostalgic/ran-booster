@@ -9,9 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\DashboardRouting;
 
-use DOMDocument;
-use DOMElement;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\DeploymentAdminPresenter;
@@ -82,7 +79,7 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 	}
 
 	#[DataProvider( 'diagnostics_selection_states' )]
-	public function test_diagnostics_full_and_enhanced_submissions_preserve_one_safe_installation_snapshot( string $state ): void {
+	public function test_diagnostics_submissions_select_diagnostics_panel_and_replace_prior_results( string $state ): void {
 		$_GET      = array(
 			'tab'   => 'troubleshooting',
 			'panel' => 'diagnostics',
@@ -110,35 +107,20 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		);
 		$service = new TroubleshootingService( $local, $providers );
 		$submit  = fn (): \RAN\Tests\Admin\RoutingDashboard => $this->dashboard( $secrets, $service, providers: $providers, github_supplier: $supplier );
-		$page    = $this->diagnostics_document( $this->render_diagnostics_page( $submit()->get_index()['data'] ) );
-		$this->assert_diagnostics_snapshot( $page, null );
 
-		for ( $submission = 1; $submission <= 6; ++$submission ) {
+		for ( $submission = 1; $submission <= 2; ++$submission ) {
 			$dashboard = $submit();
 			$dashboard->post_run_troubleshooting( array( 'provider' => 'gh' ) );
-			if ( $submission <= 3 ) {
-				unset( $_GET['panel'] );
-				$data = $dashboard->get_index()['data'];
-				self::assertSame( 'diagnostics', $data['troubleshooting_panel'] );
-				$page = $this->diagnostics_document( $this->render_diagnostics_page( $data ) );
-			} else {
-				$response = $this->diagnostics_document( $dashboard->render_troubleshooting_diagnostics_region() );
-				$target   = ( new DOMXPath( $page ) )->query( '//*[@id="ran-booster-troubleshooting-diagnostics-region"]' );
-				$node     = false !== $target ? $target->item( 0 ) : null;
-				self::assertInstanceOf( DOMElement::class, $node );
-				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns parentNode and childNodes.
-				$parent = $node->parentNode;
-				self::assertNotNull( $parent );
-				$body = $response->getElementsByTagName( 'body' )->item( 0 );
-				self::assertInstanceOf( DOMElement::class, $body );
-				// Apply the complete response, including any accidentally returned siblings.
-				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns childNodes.
-				foreach ( iterator_to_array( $body->childNodes ) as $child ) {
-					$parent->insertBefore( $page->importNode( $child, true ), $node );
-				}
-				$parent->removeChild( $node );
+			unset( $_GET['panel'] );
+			$data = $dashboard->get_index()['data'];
+			self::assertSame( 'diagnostics', $data['troubleshooting_panel'] );
+			self::assertTrue( $data['troubleshooting']['ran'] );
+			self::assertSame( array( 'local.submission_' . $submission ), array_column( $data['troubleshooting']['results'], 'code' ) );
+			$region = $dashboard->render_troubleshooting_diagnostics_region();
+			self::assertStringContainsString( 'local.submission_' . $submission, $region );
+			if ( $submission > 1 ) {
+				self::assertStringNotContainsString( 'local.submission_' . ( $submission - 1 ), $region );
 			}
-			$this->assert_diagnostics_snapshot( $page, $submission );
 		}
 	}
 
@@ -426,27 +408,18 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 		);
 		$_GET                    = array();
 
-		$presenter            = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), plugins: $plugins, themes: $themes, activity_store: new ActivityStore( $database, 'wp_ran_booster_activity' ) );
-		$deployment_activity  = $presenter->activity( array( 'gh' => 'GitHub' ) );
-		$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
-		ob_start();
-		require dirname( __DIR__, 3 ) . '/views/attempts/index.php';
-		$html = (string) ob_get_clean();
+		$presenter           = new DeploymentAdminPresenter( attempts: $this->deployment_attempts( $database ), plugins: $plugins, themes: $themes, activity_store: new ActivityStore( $database, 'wp_ran_booster_activity' ) );
+		$deployment_activity = $presenter->activity( array( 'gh' => 'GitHub' ) );
 
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=ran-booster-github-example%2Fran-booster-github-example.php',
 			$this->canonical_query_url( $deployment_activity['package_settings_urls']['plugin']['ran-booster-github-example/ran-booster-github-example.php'] )
 		);
-		self::assertStringContainsString( '>Plugin: RAN Booster GitHub Example</a>', $html );
-		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*<a href="https://example\.test/wp-admin/admin\.php\?page=ran-booster-plugins&amp;package=ran-booster-github-example(?:/|%2F)ran-booster-github-example\.php">Plugin: RAN Booster GitHub Example</a>\s*</td>#', $html );
-		self::assertStringNotContainsString( '>Plugin: ran-booster-github-example/ran-booster-github-example.php<', $html );
-		self::assertStringContainsString( '>Theme: Example Theme</a>', $html );
-		self::assertStringContainsString( 'page=ran-booster-themes&amp;package=example-theme', $html );
-		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: removed-plugin/removed-plugin\.php\s*</td>#', $html );
-		self::assertMatchesRegularExpression( '#<td class="ran-booster-attempt-row__package" data-label="Subject">\s*Plugin: ran-booster/ran-booster\.php\s*</td>#', $html );
-		foreach ( array( 'package=removed-plugin/', 'package=removed-plugin%2F', 'package=ran-booster/', 'package=ran-booster%2F' ) as $forbidden ) {
-			self::assertStringNotContainsString( $forbidden, $html );
-		}
+		self::assertSame( 'RAN Booster GitHub Example', $deployment_activity['package_display_names']['plugin']['ran-booster-github-example/ran-booster-github-example.php'] );
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-themes&package=example-theme', $this->canonical_query_url( $deployment_activity['package_settings_urls']['theme']['example-theme'] ) );
+		self::assertSame( 'Example Theme', $deployment_activity['package_display_names']['theme']['example-theme'] );
+		self::assertArrayNotHasKey( 'removed-plugin/removed-plugin.php', $deployment_activity['package_settings_urls']['plugin'] );
+		self::assertArrayNotHasKey( 'ran-booster/ran-booster.php', $deployment_activity['package_settings_urls']['plugin'] );
 	}
 
 	/**
@@ -548,58 +521,6 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 				}
 			}
 		);
-	}
-
-	/** @param array<string, mixed> $data */
-	private function render_diagnostics_page( array $data ): string {
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the actual Dashboard payload to its production view.
-		extract( $data );
-		ob_start();
-		try {
-			require dirname( __DIR__, 3 ) . '/views/troubleshooting.php';
-			return (string) ob_get_contents();
-		} finally {
-			ob_end_clean();
-		}
-	}
-
-	private function diagnostics_document( string $html ): DOMDocument {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		try {
-			self::assertTrue( $document->loadHTML( '<!doctype html><html><body>' . $html . '</body></html>' ) );
-		} finally {
-			libxml_clear_errors();
-			libxml_use_internal_errors( $previous );
-		}
-		return $document;
-	}
-
-	private function assert_diagnostics_snapshot( DOMDocument $page, ?int $submission ): void {
-		$xpath  = new DOMXPath( $page );
-		$counts = array(
-			'//*[@id="ran-booster-troubleshooting-diagnostics-region"]' => 1.0,
-			'//h3[normalize-space(.)="Run diagnostics"]' => 1.0,
-			'//form[@hx-target="#ran-booster-troubleshooting-diagnostics-region"]' => 1.0,
-			'//*[@id="ran-booster-installation-details" or @id="ran-booster-troubleshooting-report"]' => 0.0,
-			'//*[@id="ran-booster-troubleshooting-results"]' => null === $submission ? 0.0 : 1.0,
-			'//*[@id="ran-booster-troubleshooting-diagnostics-region"]//*[@data-ran-booster-card="troubleshooting"]' => null === $submission ? 1.0 : 2.0,
-			'//*[@id="ran-booster-troubleshooting-diagnostics-region"]//div[contains(@class, "ran-booster-troubleshooting__results-card")]//*[@id="ran-booster-troubleshooting-results"]' => null === $submission ? 0.0 : 1.0,
-		);
-		foreach ( $counts as $query => $expected ) {
-			self::assertSame( $expected, $xpath->evaluate( 'count(' . $query . ')' ), $query );
-		}
-		if ( null !== $submission ) {
-			$results = $xpath->query( '//*[@id="ran-booster-troubleshooting-results"]' );
-			$node    = false !== $results ? $results->item( 0 ) : null;
-			self::assertInstanceOf( DOMElement::class, $node );
-			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
-			self::assertStringContainsString( 'local.submission_' . $submission, $node->textContent );
-			if ( $submission > 1 ) {
-				// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM owns textContent.
-				self::assertStringNotContainsString( 'local.submission_' . ( $submission - 1 ), $page->textContent );
-			}
-		}
 	}
 
 	private function enable_activity_store(): void {

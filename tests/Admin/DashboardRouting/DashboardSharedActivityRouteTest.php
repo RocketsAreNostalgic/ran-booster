@@ -13,7 +13,10 @@ use DateTimeImmutable;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Deployment\DeploymentAttemptRepository;
+use RAN\Deployment\DeploymentCoordinator;
 use RAN\Deployment\DeploymentOutcome;
+use RAN\Deployment\DeploymentRequest;
+use RAN\PackageOperation;
 use RAN\PackageOperationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
@@ -490,13 +493,31 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 			'wp_ran_booster_deployment_attempts',
 			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-07-27 12:00:00 UTC' ),
 			static fn ( int $length ): string => str_repeat( "\x0b", $length ),
-			new ReadyDashboardDatabase()
+			$this->ready_database()
 		);
 		$plugins                 = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::never() )->method( 'from_slug' );
 		$themes       = $this->createStub( ThemeRepository::class );
 		$updater_lock = $this->createStub( WordPressUpdaterLock::class );
-		$coordinator  = new DashboardNeedsAttentionCoordinator( $attempts );
+		$coordinator  = new class( $attempts ) extends DeploymentCoordinator {
+			public int $calls = 0;
+
+			public function __construct( private DeploymentAttemptRepository $attempts ) {
+			}
+
+			public function execute_manual( PackageOperation $command ): array {
+				++$this->calls;
+				$request  = new DeploymentRequest( (string) $command->repository, $command->credential_id, $command->is_private, (string) $command->branch, (string) $command->package_slug, $command->subdirectory, $command->deployment_policy, 7 );
+				$attempt  = $this->attempts->admit_and_claim_manual( $command->operation, $command->package_type, (string) $command->provider_code, (string) $command->provider_repository_id, $request, (string) $command->branch, 'branch', 1 );
+				$finished = $this->attempts->finish( $attempt->get_id(), DeploymentOutcome::from_code( DeploymentOutcome::CODE_PREFLIGHT_FAILED ) );
+
+				return array(
+					'status'         => 'failed',
+					'correlation_id' => $finished->get_correlation_id(),
+					'outcome_code'   => (string) $finished->get_outcome()?->get_code(),
+				);
+			}
+		};
 		$operations   = new PackageOperationService(
 			$plugins,
 			$themes,
@@ -531,9 +552,7 @@ final class DashboardSharedActivityRouteTest extends DashboardIndexRoutingTestCa
 
 		self::assertFalse( $dashboard->post_package_operation( 'install-plugin', $request ) );
 		self::assertSame( 3, $coordinator->calls );
-		self::assertThat( $attempt_database->rows, self::countOf( 2 ) );
-		// @phpstan-ignore offsetAccess.notFound (The injected coordinator appends the second row during the preceding retry; preserve its exact position assertion.)
-		self::assertSame( 'failed', $attempt_database->rows[1]['state'] );
+		self::assertSame( array( 'needs_attention', 'failed' ), array_column( $attempt_database->rows, 'state' ) );
 
 		$_GET     = array(
 			'tab'       => 'troubleshooting',

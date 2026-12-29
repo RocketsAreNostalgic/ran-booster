@@ -13,7 +13,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\AdminPackageProjection;
 use RAN\Admin\WebhookManagement\WebhookReadiness;
 use RAN\Deployment\DeploymentPolicy;
-use RAN\{AdoptionIdentity, ManagedRepository, Package, PackageSource, Plugin};
+use RAN\{AdoptionIdentity, ManagedRepository, PackageSource, Plugin};
 use RAN\RepositoryProvider\{ProviderCode, ProviderCredentialPolicySupplier, ProviderMetadata, ProviderRegistry, RepositoryProvider, WebhookNormalizer};
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\{PluginNotFound, PluginRepository, ThemeRepository};
@@ -182,7 +182,7 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $pkg );
 		$plugins->method( 'all_booster_plugins' )->willReturn( array( $pkg ) );
-		$dash = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, database: new ReadyDashboardDatabase() );
+		$dash = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, database: $this->ready_database() );
 
 		$_GET   = array( 'source_view' => 'release_asset' );
 		$create = $dash->get_plugins_create()['data'];
@@ -224,50 +224,33 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 		$package->set_source( PackageSource::RELEASE_ASSET, 1 );
 		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$package->set_adoption_token( AdoptionIdentity::create( 'gh', '101' ) );
-		$plugins  = new class( $package ) extends PluginRepository {
-			public int $inventory_reads = 0;
-			public function __construct( private Plugin $package ) {}
-			public function booster_plugin_from_file( mixed $file ): Plugin {
-				return 'release/release.php' === $file ? $this->package : throw PluginNotFound::for_identifier(); }
-			/** @return list<Package> */
-			public function all_booster_plugins(): array {
-				return array( $this->package ); }
-			/** @return array{} */
-			public function unavailable_managed_records(): array {
-				return array(); }
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Retains contract.
-			public function all_deployment_plugins( ?PackageSource $source = null ): array {
-				++$this->inventory_reads;
-				return array( 'release/release.php' => $this->package );
+		$plugin_reads = 0;
+		$theme_reads  = 0;
+		$plugins      = $this->createStub( PluginRepository::class );
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( static fn ( mixed $file ): Plugin => 'release/release.php' === $file ? $package : throw PluginNotFound::for_identifier() );
+		$plugins->method( 'all_booster_plugins' )->willReturn( array( $package ) );
+		$plugins->method( 'unavailable_managed_records' )->willReturn( array() );
+		$plugins->method( 'all_deployment_plugins' )->willReturnCallback(
+			static function () use ( &$plugin_reads, $package ): array {
+				++$plugin_reads;
+				return array( 'release/release.php' => $package );
 			}
-		};
-		$themes   = new class() extends ThemeRepository {
-			public int $inventory_reads = 0;
-			public function __construct() {}
-			public function all_booster_themes(): array {
-				return array(); }
-			/** @return array{} */
-			public function unavailable_managed_records(): array {
-				return array(); }
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Retains contract.
-			public function all_deployment_themes( ?PackageSource $source = null ): array {
-				++$this->inventory_reads;
+		);
+		$themes = $this->createStub( ThemeRepository::class );
+		$themes->method( 'all_booster_themes' )->willReturn( array() );
+		$themes->method( 'unavailable_managed_records' )->willReturn( array() );
+		$themes->method( 'all_deployment_themes' )->willReturnCallback(
+			static function () use ( &$theme_reads ): array {
+				++$theme_reads;
 				return array();
 			}
-		};
-		$secrets  = new class( $secrets_unavailable ) extends SecretsFile {
-			public function __construct( private bool $unavailable ) {
-				parent::__construct( '/unused/test-secrets.php', array() );
-			}
-			public function assert_managed_storage_ready(): void {}
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Retains contract.
-			public function webhook_profiles( ProviderCode|string $provider ): array {
-				if ( $this->unavailable ) {
-					throw new RuntimeException( 'Controlled sidecar failure.' );
-				}
-				return array( 'webhook-profile' => array_combine( array( 'scope', 'target', 'authority_id', 'configured' ), array( 'repository', 'owner/repository', '101', true ) ) );
-			}
-		};
+		);
+		$secrets = $this->createStub( SecretsFile::class );
+		if ( $secrets_unavailable ) {
+			$secrets->method( 'webhook_profiles' )->willThrowException( new RuntimeException( 'Controlled sidecar failure.' ) );
+		} else {
+			$secrets->method( 'webhook_profiles' )->willReturn( array( 'webhook-profile' => array_combine( array( 'scope', 'target', 'authority_id', 'configured' ), array( 'repository', 'owner/repository', '101', true ) ) ) );
+		}
 		$provider = $this->createMockForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class, WebhookNormalizer::class ) );
 		$policies = ShippedSecretPolicyCatalog::create();
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' ) );
@@ -278,11 +261,11 @@ final class DashboardPackageHooksTest extends DashboardIndexRoutingTestCase {
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 
 		$_GET      = array_combine( array( 'package', 'source_view' ), array( 'release/release.php', 'branch' ) );
-		$readiness = $this->dashboard( $secrets, plugins: $plugins, themes: $themes, database: new ReadyDashboardDatabase(), providers: new ProviderRegistry( array( $provider ) ), webhook_assistance: new WebhookReadiness( $plugins, $themes, $secrets, new ReadyDashboardDatabase(), static fn (): bool => true ) )->get_plugins()['data']['package_branch_readiness'];
+		$readiness = $this->dashboard( $secrets, plugins: $plugins, themes: $themes, database: $this->ready_database(), providers: new ProviderRegistry( array( $provider ) ), webhook_assistance: new WebhookReadiness( $plugins, $themes, $secrets, $this->ready_database(), static fn (): bool => true ) )->get_plugins()['data']['package_branch_readiness'];
 		self::assertTrue( $readiness['retained'] ?? false );
 		self::assertSame( $secrets_unavailable ? 'blocked' : 'ready', $readiness['site']['status'] );
 		self::assertSame( '101', $readiness['repository']['repository_id'] );
 		self::assertSame( $secrets_unavailable ? 'unknown' : 'repository', $readiness['repository']['local_secret_coverage'] );
-		self::assertSame( array( 1, 1 ), array( $plugins->inventory_reads, $themes->inventory_reads ) );
+		self::assertSame( array( 1, 1 ), array( $plugin_reads, $theme_reads ) );
 	}
 }

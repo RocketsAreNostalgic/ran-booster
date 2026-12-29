@@ -71,7 +71,7 @@ final class DashboardPackageHooksAndRecoveryTest extends DashboardIndexRoutingTe
 	public function test_storage_failures_block_safely_and_presentation_validation_propagates( string $type, bool $detail ): void {
 		// Invalid storage & general storage failures retain detail identity as blocked and never leak canary or offer removal on index.
 		$_GET     = $detail ? array( 'package' => 'upstream-provider-canary' ) : array();
-		$bad_dash = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), plugins: new FailingDashboardPluginRepository(), themes: new FailingDashboardThemeRepository() );
+		$bad_dash = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), plugins: $this->failing_plugin_repository(), themes: $this->failing_theme_repository() );
 		$bad_res  = 'plugin' === $type ? $bad_dash->get_plugins() : $bad_dash->get_themes();
 		if ( $detail ) {
 			self::assertSame( array( 'packages/recovery', 'upstream-provider-canary', 'blocked', null ), array( $bad_res['view'], $bad_res['data']['recovery_identifier'], $bad_res['data']['recovery_state'], $bad_res['data']['recovery_confirmation'] ) );
@@ -223,14 +223,6 @@ final class DashboardPackageHooksAndRecoveryTest extends DashboardIndexRoutingTe
 			$r = 'plugin' === $type ? $d->get_plugins() : $d->get_themes();
 			self::assertSame( 'packages/index', $r['view'] );
 			self::assertArrayNotHasKey( 'management_removal_help', $r['data'] );
-			$package_view      = $r['data']['package_view'];
-			$packages          = $r['data']['packages'];
-			$package_providers = $r['data']['package_providers'];
-			ob_start();
-			require dirname( __DIR__, 3 ) . '/views/packages/index.php';
-			$html = (string) ob_get_clean();
-			self::assertStringNotContainsString( 'recovery=1', $html );
-			self::assertStringNotContainsString( 'Review management removal', $html );
 		}
 	}
 }

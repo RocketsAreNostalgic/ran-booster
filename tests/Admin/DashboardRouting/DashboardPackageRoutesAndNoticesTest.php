@@ -87,7 +87,7 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 
 		$update_cap  = 'plugin' === $type ? 'update_plugins' : 'update_themes';
 		$install_cap = 'plugin' === $type ? 'install_plugins' : 'install_themes';
-		$dashboard   = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, themes: $themes, database: new ReadyDashboardDatabase() );
+		$dashboard   = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, themes: $themes, database: $this->ready_database() );
 
 		// Isolate all 3 capabilities for readopt=1.
 		$_GET = array_combine( array( 'package', 'readopt' ), array( $id, '1' ) );
@@ -135,7 +135,7 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 		);
 		$plugins  = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( static fn ( string $file ): Package => $packages[ $file ] ?? throw new PluginNotFound( $file ) );
-		$dashboard = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, database: new ReadyDashboardDatabase() );
+		$dashboard = $this->dashboard( $this->throwing_secrets(), plugins: $plugins, database: $this->ready_database() );
 		foreach ( array_keys( $packages ) as $id ) {
 			$_GET = array( 'package' => $id );
 			$res  = $dashboard->get_plugins();
@@ -178,13 +178,8 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 		$_GET = array();
 		self::assertSame( array( 'gh' => array( 'page' => 'ran-booster-extensions' ) ), $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry(), plugins: $p_stub )->get_plugins()['data']['provider_restore_args'] );
 
-		$pg = new class() {
-			public string $last_error = '';
-			public function db_server_info(): string {
-				return 'PostgreSQL 17.5'; }
-		};
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			$db_dash = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), database: new Database( $pg ) );
+			$db_dash = $this->dashboard( new SecretsFile( '/path/that/does/not/exist.php', array(), ShippedSecretPolicyCatalog::create() ), database: $this->incompatible_database() );
 			$res     = 'plugin' === $type ? $db_dash->get_plugins_create() : $db_dash->get_themes_create();
 			self::assertFalse( $res['data']['package_mutation_available'] );
 			self::assertFalse( $res['data']['open_repository_picker'] );
@@ -242,20 +237,15 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 			)
 		);
 		$secrets->method( 'webhook_profiles' )->willReturn( array() );
-		$pg = new class() {
-			public string $last_error = '';
-			public function db_server_info(): string {
-				return 'PostgreSQL 17.5'; }
-		};
 		foreach ( array( true, false ) as $authority ) {
 			$GLOBALS['ran_booster_test_capabilities'] = array_combine( array( 'manage_options', 'activate_plugins' ), array( true, $authority ) );
-			$d                                        = $this->dashboard( $secrets, plugins: $p_cred, database: new ReadyDashboardDatabase(), provider_credentials: true );
+			$d                                        = $this->dashboard( $secrets, plugins: $p_cred, database: $this->ready_database(), provider_credentials: true );
 			$_GET                                     = array();
 			$create                                   = $d->get_plugins_create()['data'];
 			$_GET                                     = array( 'package' => 'ex/ex.php' );
 			$edit                                     = $d->get_plugins()['data'];
 			$_GET                                     = array();
-			$disabled                                 = $this->dashboard( $secrets, database: new Database( $pg ), provider_credentials: true )->get_plugins_create()['data'];
+			$disabled                                 = $this->dashboard( $secrets, database: $this->incompatible_database(), provider_credentials: true )->get_plugins_create()['data'];
 			foreach ( array( $create, $edit, $disabled ) as $page_data ) {
 				$urls = array_column( $page_data['package_provider_settings']['providers'], 'credentials_url' );
 				self::assertSame( ! $authority, array( '' ) === array_unique( $urls ) );
@@ -264,5 +254,16 @@ final class DashboardPackageRoutesAndNoticesTest extends DashboardIndexRoutingTe
 			self::assertSame( $authority ? array( array( 'saved', 'other' ), array( 'saved', 'other' ) ) : array( array(), array() ), $ids( $create ) );
 			self::assertSame( $authority ? array( array( 'saved', 'other' ), array( 'saved', 'other' ) ) : array( array( 'saved' ), array() ), $ids( $edit ) );
 		}
+	}
+
+	private function incompatible_database(): Database {
+		return new Database(
+			new class() {
+				public string $last_error = '';
+				public function db_server_info(): string {
+					return 'PostgreSQL 17.5';
+				}
+			}
+		);
 	}
 }

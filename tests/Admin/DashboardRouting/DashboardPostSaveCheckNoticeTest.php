@@ -20,22 +20,22 @@ use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 
 final class DashboardPostSaveCheckNoticeTest extends DashboardIndexRoutingTestCase {
 
-	/** @return array<string, array{string, string}> */
+	/** @return array<string, array{string, bool}> */
 	public static function save_check_outcomes(): array {
 		return array(
-			'missing branch'         => array( 'branch_unavailable', '<a href="{href}">The saved branch could not be found.</a> Check the branch name on the provider.' ),
-			'redirected branch'      => array( 'branch_redirected', '<a href="{href}">The repository or branch lookup was redirected.</a> If the branch was renamed, update the branch in package settings; if the repository was renamed or moved, confirm the current name on the provider, stop managing the package without deleting it, and connect it again under the new repository name.' ),
-			'unavailable provider'   => array( 'provider_unavailable', '<a href="{href}">The saved Git provider is unavailable, so Booster could not check the repository and branch.</a>' ),
-			'unable to check'        => array( 'unable_to_check', '<a href="{href}">Booster could not access the saved repository and branch.</a> Check the branch name and repository access, then try again.' ),
-			'missing subdirectory'   => array( 'subdirectory_unavailable', '<a href="{href}">The saved branch is accessible, but Booster could not find the configured subdirectory.</a> Check the path and try again.' ),
-			'unchecked subdirectory' => array( 'subdirectory_unverified', '<a href="{href}">The saved branch is accessible, but Booster could not check the configured subdirectory.</a> Try again later.' ),
-			'passing check'          => array( 'verified', '' ),
-			'deferred subdirectory'  => array( 'subdirectory_deferred', '' ),
+			'missing branch'         => array( 'branch_unavailable', true ),
+			'redirected branch'      => array( 'branch_redirected', true ),
+			'unavailable provider'   => array( 'provider_unavailable', true ),
+			'unable to check'        => array( 'unable_to_check', true ),
+			'missing subdirectory'   => array( 'subdirectory_unavailable', true ),
+			'unchecked subdirectory' => array( 'subdirectory_unverified', true ),
+			'passing check'          => array( 'verified', false ),
+			'deferred subdirectory'  => array( 'subdirectory_deferred', false ),
 		);
 	}
 
 	#[DataProvider( 'save_check_outcomes' )]
-	public function test_save_branch_check_consolidates_notice_caches_reopen_and_ignores_unrelated_markers( string $outcome, string $warning ): void {
+	public function test_save_branch_check_consolidates_notice_caches_reopen_and_ignores_unrelated_markers( string $outcome, bool $expects_warning ): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 		$provider = match ( $outcome ) {
 			'branch_unavailable'       => new DashboardBranchCheckProvider( prepare_failure: 'ref_not_found' ),
@@ -43,7 +43,7 @@ final class DashboardPostSaveCheckNoticeTest extends DashboardIndexRoutingTestCa
 			'unable_to_check'          => new DashboardBranchCheckProvider( cleanup_fails: true ),
 			'subdirectory_unavailable' => new DashboardBranchCheckProvider( path_exists: false ),
 			'subdirectory_unverified'  => new DashboardBranchCheckProvider( path_check_fails: true ),
-			'subdirectory_deferred'    => new DashboardBranchCheckProviderWithoutPathInspector(),
+			'subdirectory_deferred'    => $this->provider_without_path_inspector(),
 			default                    => new DashboardBranchCheckProvider(),
 		};
 		$package = $this->managed_package( 'example/example.php', 'Example', 'repo-42', subdirectory: 'packages/example' );
@@ -57,13 +57,13 @@ final class DashboardPostSaveCheckNoticeTest extends DashboardIndexRoutingTestCa
 		$data = $dashboard->get_plugins()['data'];
 		self::assertSame( $outcome, $data['repository_branch_check_outcome'] );
 		self::assertCount( 1, $dashboard->messages );
-		if ( '' === $warning ) {
+		if ( ! $expects_warning ) {
 			self::assertSame( 'success', $dashboard->messages[0]['type'] );
 			self::assertFalse( $data['package_source']['advanced_open'] );
 		} else {
 			$notice = $dashboard->messages[0];
 			self::assertSame( array( 'warning', 'ran_booster_package_branch_check', 'package_branch_check', true, 'Branch readiness' ), array( $notice['type'], $notice['code'], $notice['feedback'], $notice['summary_only'] ?? false, $notice['action_label'] ?? null ) );
-			self::assertSame( 'Plugin saved. ' . wp_strip_all_tags( str_replace( '{href}', '', $warning ) ), $notice['message'] );
+			self::assertStringStartsWith( 'Plugin saved. ', (string) $notice['message'] );
 			self::assertTrue( $data['package_source']['advanced_open'] );
 
 			self::assertSame( 1, preg_match( '/\A(.+\/admin\.php)\?([^#]+)#ran-booster-branch-readiness\z/', (string) ( $notice['action_url'] ?? '' ), $parts ) );

@@ -14,8 +14,6 @@ final class GitHubModuleHostBoundaryTest extends TestCase {
 		// The real normalizer's tag, deletion and non-push results must stop before Core's admission.
 		'tests/Deployment/UnmatchedPushTest.php',
 		'tests/Admin/Support/ExpiryReminderProvider.php',
-		// Actual admin form metadata/policy must cross Core's canonical credential-access guard.
-		'tests/Admin/CredentialProfileInteractionDispatcherTest.php',
 		'tests/Logging/GitHubDiagnosticsLoggingTest.php',
 		'tests/Portability/BlueprintRepositoryVerifierTest.php',
 		'tests/Portability/EncryptedStoreBlueprintIntegrationTest.php',

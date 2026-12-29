@@ -13,7 +13,7 @@ use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\{AdminTabRegistry, ProviderProfileListPresenter, ProviderSettingsPresenter};
+use RAN\Admin\{AdminTabRegistry, ProviderProfileAdminController, ProviderProfileListPresenter, ProviderSettingsPresenter};
 use RAN\Booster;
 use RAN\RepositoryProvider\Admin\{CredentialFieldMetadata, CredentialKindMetadata, ProviderAdminMetadata};
 use RAN\RepositoryProvider\{ProviderCode, ProviderCredentialPolicy, ProviderCredentialPolicySupplier, ProviderMetadata, ProviderRegistry, ProviderSecretPolicyCatalog, RepositoryProvider};
@@ -133,6 +133,49 @@ final class CredentialEditorFallbackTest extends TestCase {
 
 		$_POST['ran_booster']['kind'] = 'unknown';
 		self::assertSame( array(), $this->request( $dashboard )['configuration'] );
+	}
+
+	public function test_draft_url_sanitization_suppresses_userinfo_and_malformed_urls_while_preserving_percent_encoding(): void {
+		$rejected_urls = array(
+			'https://user:pass@git.example.test/api',
+			'https:user:pass@git.example.test',
+			'https:/user:pass@git.example.test',
+			'https:\\\\user:pass@git.example.test',
+			'https://token@git.example.test',
+			'javascript:alert(1)',
+		);
+		$valid_percent = 'https://git.example.test/api/my%20org/v4';
+
+		foreach ( $rejected_urls as $bad_url ) {
+			self::assertSame(
+				'',
+				ProviderProfileAdminController::sanitize_draft_url_field( $bad_url ),
+				'Draft URL sanitizer must suppress invalid or credential-bearing URL: ' . $bad_url
+			);
+		}
+		self::assertSame( $valid_percent, ProviderProfileAdminController::sanitize_draft_url_field( $valid_percent ) );
+
+		$dashboard                 = $this->dashboard( 'ran_booster_credentials_error', include_url_field: true );
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_GET['view']              = 'credentials';
+
+		foreach ( $rejected_urls as $bad_url ) {
+			$_POST['ran_booster'] = array_replace(
+				self::VALID_DRAFT_POST,
+				array(
+					'configuration' => array(
+						'account'      => 'acme',
+						'instance_url' => addslashes( $bad_url ),
+					),
+				)
+			);
+			$draft                = $this->request( $dashboard );
+			self::assertSame( '', $draft['configuration']['instance_url'] ?? null, 'Native error draft must suppress invalid or malformed URL: ' . $bad_url );
+			self::assertSame( 'acme', $draft['configuration']['account'] ?? null );
+		}
+
+		$_POST['ran_booster']['configuration']['instance_url'] = $valid_percent;
+		self::assertSame( $valid_percent, $this->request( $dashboard )['configuration']['instance_url'] ?? null );
 	}
 
 	public function test_return_connect_and_relink_survive_projection_and_modal_markup_while_invalid_targets_drop(): void {
@@ -333,14 +376,18 @@ final class CredentialEditorFallbackTest extends TestCase {
 	}
 
 	/** Constructs a real RoutingDashboard backed by the fixture provider to exercise Dashboard::get_index(). */
-	private function dashboard( ?string $error_code = null ): RoutingDashboard {
+	private function dashboard( ?string $error_code = null, bool $include_url_field = false ): RoutingDashboard {
 		$code   = ProviderCode::parse( 'fixture' );
 		$policy = $this->createStub( ProviderCredentialPolicy::class );
 		$policy->method( 'get_provider' )->willReturn( $code );
 		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class ) );
 		$provider->method( 'get_credential_policy' )->willReturn( $policy );
+		$token_fields = array( new CredentialFieldMetadata( 'account', 'Account', 'text', true ) );
+		if ( $include_url_field ) {
+			$token_fields[] = new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', false, 'https://git.example', 'API base URL.', true );
+		}
 		$kinds = array(
-			new CredentialKindMetadata( 'token', 'Token', 'Secret', '', array( new CredentialFieldMetadata( 'account', 'Account', 'text', true ) ) ),
+			new CredentialKindMetadata( 'token', 'Token', 'Secret', '', $token_fields ),
 			new CredentialKindMetadata( 'second', 'Second', 'Secret', '', array( new CredentialFieldMetadata( 'other', 'Account', 'email', true ) ) ),
 		);
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( $code, 'Fixture', 'https://fixture.test/', 'Owner', admin: new ProviderAdminMetadata( $kinds, array() ) ) );

@@ -260,7 +260,6 @@ class ProviderProfileAdminController {
 						sanitize_key( self::request_string( $request, 'kind' ) ),
 						is_array( $request['configuration'] ?? null ) ? wp_unslash( $request['configuration'] ) : array(),
 						trim( self::request_string( $request, 'secret' ) ),
-						'1' === ( $request['require_secret'] ?? null ),
 						$manual_expiry_submitted,
 						$raw_expires_on,
 						isset( $request['self_destruct'] ) && '1' === $request['self_destruct']

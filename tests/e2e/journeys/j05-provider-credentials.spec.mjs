@@ -667,10 +667,10 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		]).profiles[0].id;
 		await expect(sel).toHaveValue(savedId);
 
-		// 2. Replace credential from Install Theme return sets return_mode=replace, preserves relink, and keeps default access.
+		// 2. Replace credential from Install Theme return opens Edit with return_mode=replace, preserves relink, and keeps default access.
 		const encId = encodeURIComponent(savedId);
 		const replaceUrl = await submitReturn(
-			`replace_credential=${encId}&require_secret=1&return_page=ran-booster-themes-create&return_repository=e2e-fixtures%2Fpublic-theme&return_relink=acme-theme`,
+			`replace_credential=${encId}&return_page=ran-booster-themes-create&return_repository=e2e-fixtures%2Fpublic-theme&return_relink=acme-theme`,
 			SYNTHETIC_TOKEN_ROTATED
 		);
 		assertRedirect(
@@ -690,7 +690,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 
 		// 3. Traversal in return_connect is stripped; return_mode=replace suppresses credential_saved on Install Plugin.
 		const traversalUrl = await submitReturn(
-			`replace_credential=${encId}&require_secret=1&return_page=ran-booster-plugins-create`,
+			`replace_credential=${encId}&return_page=ran-booster-plugins-create`,
 			SYNTHETIC_TOKEN_INITIAL,
 			{
 				inject: () => {

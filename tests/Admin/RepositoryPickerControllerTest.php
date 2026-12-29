@@ -834,10 +834,12 @@ final class RepositoryPickerControllerTest extends TestCase {
 						'message'             => 'Prod PAT was rejected.',
 					),
 				),
-				array( 'data-ran-booster-credential-return-link="replace"', '>Replace it</a>', 'replace_credential=cred-prod', 'require_secret=1', 'return_relink=private-plugin%2Fprivate-plugin.php' ),
+				array( 'data-ran-booster-credential-return-link="replace"', '>Replace it</a>', 'replace_credential=cred-prod', 'return_relink=private-plugin%2Fprivate-plugin.php' ),
 			),
 		) as [ $result, $expected_fragments ] ) {
-			self::assert_contains_all( $controller->render_htmx_response( $result, 'lookup', $context ), $expected_fragments );
+			$htmx_html = $controller->render_htmx_response( $result, 'lookup', $context );
+			self::assert_contains_all( $htmx_html, $expected_fragments );
+			self::assertStringNotContainsString( 'require_secret=', $htmx_html );
 		}
 
 		$list_html = RepositoryPickerController::render_repository_list_items_html(

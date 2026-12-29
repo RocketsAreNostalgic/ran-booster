@@ -370,10 +370,7 @@ final class RepositoryPickerController {
 		$base = ( is_multisite() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) )
 			. '?page=ran-booster&tab=' . rawurlencode( $provider_code->value ) . '&view=credentials';
 		$args = 'replace' === $action
-			? array(
-				'replace_credential' => rawurlencode( $credential_id ),
-				'require_secret'     => '1',
-			)
+			? array( 'replace_credential' => rawurlencode( $credential_id ) )
 			: array( 'add_credential' => '1' );
 		if ( is_string( $context['return_page'] ?? null ) && '' !== $context['return_page'] ) {
 			$args['return_page'] = rawurlencode( $context['return_page'] );

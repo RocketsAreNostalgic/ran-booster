@@ -272,6 +272,8 @@ final class ProviderProfileServicesTest extends TestCase {
 						'label'         => $normalized['label'],
 						'kind'          => $normalized['kind'],
 						'configuration' => $normalized['configuration'],
+						'source'        => 'file',
+						'immutable'     => false,
 						'self_destruct' => $metadata['self_destruct'],
 						'destroy_on'    => $metadata['destroy_on'],
 						'configured'    => true,
@@ -311,6 +313,8 @@ final class ProviderProfileServicesTest extends TestCase {
 				'label'         => 'Original',
 				'kind'          => 'pat',
 				'configuration' => array(),
+				'source'        => 'file',
+				'immutable'     => false,
 				'self_destruct' => false,
 				'destroy_on'    => null,
 				'configured'    => true,
@@ -448,7 +452,7 @@ final class ProviderProfileServicesTest extends TestCase {
 			$secrets->expects( self::never() )->method( 'save_credential' );
 			$exception = self::assert_throws(
 				CredentialRequestException::class,
-				fn () => $this->credential_profile_service( $registry, $secrets )->save( $provider, null, 'Fixture token', 'api-token', array(), 'secret-token', false, true, $submitted_date, true ),
+				fn () => $this->credential_profile_service( $registry, $secrets )->save( $provider, null, 'Fixture token', 'api-token', array(), 'secret-token', true, $submitted_date, true ),
 				'Past automatic removal date must fail before saving.',
 				'The automatic removal date must be today or a future date (UTC).'
 			);
@@ -458,7 +462,7 @@ final class ProviderProfileServicesTest extends TestCase {
 
 		$saved_profiles = array();
 		$secrets        = $this->in_memory_credential_secrets( $saved_profiles, static fn ( array $metadata ): array => array( 'cred_saved', $metadata + array( 'configured' => true ) ), expect_once: true );
-		$saved          = $this->credential_profile_service( $registry, $secrets )->save( $provider, null, 'Fixture token', 'api-token', array(), 'secret-token', false, true, $submitted_date, $self_destruct );
+		$saved          = $this->credential_profile_service( $registry, $secrets )->save( $provider, null, 'Fixture token', 'api-token', array(), 'secret-token', true, $submitted_date, $self_destruct );
 		self::assertSame( array( 'cred_saved', $expected_message, $self_destruct ? $submitted_date : null ), array( $saved['id'], $saved['message'], $saved_profiles['cred_saved']['destroy_on'] ) );
 	}
 

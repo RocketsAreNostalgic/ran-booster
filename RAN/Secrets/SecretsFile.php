@@ -542,12 +542,12 @@ class SecretsFile {
 		$this->store->assert_available();
 		$provider_code = $this->documents->provider_value( $provider );
 		if ( $require_existing && null === $id ) {
-			throw new RuntimeException( 'The saved repository credential is no longer available to replace.' );
+			throw new RuntimeException( 'The saved repository credential is no longer available to edit.' );
 		}
 		$id       = $this->documents->writable_id( $id, 'cred' );
 		$existing = $this->file_document()[ self::CREDENTIALS ][ $provider_code ][ $id ] ?? null;
 		if ( $require_existing && ! is_array( $existing ) ) {
-			throw new RuntimeException( 'The saved repository credential is no longer available to replace.' );
+			throw new RuntimeException( 'The saved repository credential is no longer available to edit.' );
 		}
 		$retain_secret = null === $secret || '' === $secret;
 		if ( $retain_secret && is_array( $existing ) ) {

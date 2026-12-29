@@ -624,16 +624,15 @@ final class TargetBoundNoncesAndMethodGuardTest extends TestCase {
 			),
 		);
 		$credential_form         = array(
-			'open'           => false,
-			'id'             => '',
-			'label'          => '',
-			'kind'           => 'pat',
-			'expires_on'     => '',
-			'provider_max'   => '',
-			'self_destruct'  => false,
-			'require_secret' => false,
-			'field_errors'   => array(),
-			'values'         => array(),
+			'open'          => false,
+			'id'            => '',
+			'label'         => '',
+			'kind'          => 'pat',
+			'expires_on'    => '',
+			'provider_max'  => '',
+			'self_destruct' => false,
+			'field_errors'  => array(),
+			'values'        => array(),
 		);
 		$has_credential_settings = true;
 		$has_webhook_settings    = true;

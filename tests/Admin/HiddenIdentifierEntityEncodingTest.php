@@ -97,7 +97,7 @@ $render_modal = static fn ( string $relink, string $connect ): string => $render
 		),
 		'credential_form'         => array(
 			'open' => true, 'draft' => false, 'id' => '', 'label' => '', 'kind' => 'pat', 'expires_on' => '', 'provider_max' => '',
-			'self_destruct' => false, 'require_secret' => true, 'configuration' => array(), 'field_errors' => array(),
+			'self_destruct' => false, 'configuration' => array(), 'field_errors' => array(),
 			'return_page' => 'ran-booster-plugins', 'return_repository' => 'owner/example', 'return_relink' => $relink, 'return_connect' => $connect,
 		),
 		'has_credential_settings' => true,

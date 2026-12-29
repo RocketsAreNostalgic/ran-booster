@@ -175,7 +175,7 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		self::assert_omits_all( $hook_html, array( 'ran-booster-open-credential-modal', 'save-webhook-profile', 'value="delete-webhook-profile"', 'data-credential-modal="webhook"' ) );
 	}
 
-	public function test_credentials_view_renders_replace_token_on_expired_rows_and_swap_consumers_only_when_eligible_and_authorized(): void {
+	public function test_credentials_view_renders_single_edit_action_on_expired_rows_and_swap_consumers_only_when_eligible_and_authorized(): void {
 		$credentials = array(
 			self::fixture_credential( 'expired_cred', 'Expired PAT' ),
 			self::fixture_credential( 'healthy_cred', 'Healthy PAT' ),
@@ -204,30 +204,30 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 			}
 		);
 
-		$xpath = $this->xpath(
-			$render(
-				$credentials,
-				array(
-					'expired_cred' => array(
-						'expiry_status'         => $expired,
-						'usage'                 => $usage( 2 ),
-						'public_lookup_default' => true,
+		$html  = $render(
+			$credentials,
+			array(
+				'expired_cred' => array(
+					'expiry_status'         => $expired,
+					'usage'                 => $usage( 2 ),
+					'public_lookup_default' => true,
+				),
+				'healthy_cred' => array(
+					'expiry_status' => array(
+						'stage'       => 'future',
+						'badge_tone'  => 'neutral',
+						'badge_label' => 'Expires 2027-12-01',
 					),
-					'healthy_cred' => array(
-						'expiry_status' => array(
-							'stage'       => 'future',
-							'badge_tone'  => 'neutral',
-							'badge_label' => 'Expires 2027-12-01',
-						),
-						'usage'         => $usage( 0 ),
-					),
-				)
+					'usage'         => $usage( 0 ),
+				),
 			)
 		);
+		$xpath = $this->xpath( $html );
 
-		self::assert_contains_all( self::xpath_string( $xpath, '//a[@data-require-secret="1"]/@href' ), array( 'replace_credential=expired_cred', 'require_secret=1' ) );
-		self::assert_xpath_count( 1, $xpath, '//a[@data-require-secret="1" and @data-id="expired_cred" and normalize-space(.)="Replace token"]' );
-		self::assert_xpath_count( 0, $xpath, '//a[@data-require-secret="1" and @data-id="healthy_cred"]' );
+		self::assert_omits_all( $html, array( 'Replace token', 'data-require-secret', 'require_secret=1' ) );
+		self::assertStringContainsString( 'replace_credential=expired_cred', self::xpath_string( $xpath, '//a[@data-modal="access" and @data-id="expired_cred"]/@href' ) );
+		self::assert_xpath_count( 1, $xpath, '//a[@data-modal="access" and @data-id="expired_cred" and normalize-space(.)="Edit"]' );
+		self::assert_xpath_count( 1, $xpath, '//a[@data-modal="access" and @data-id="healthy_cred" and normalize-space(.)="Edit"]' );
 		self::assert_xpath_count( 1, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="expired_cred" and normalize-space(.)="Swap consumers"]' );
 		self::assert_xpath_count( 0, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="healthy_cred"]' );
 		self::assert_xpath_count( 0, $xpath, '//select[@id="ran-booster-swap-access-replacement"]/option[@value=":default"]' );
@@ -237,7 +237,7 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		$sole_xpath = $this->xpath( $render( array( $credentials[0] ), array( 'expired_cred' => array( 'usage' => $usage( 2 ) ) ) ) );
 		self::assert_xpath_count( 0, $sole_xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal")] | //table//a[normalize-space(.)="Swap consumers"]' );
 
-		// Without CredentialAuthority (activate_plugins=false), Replace token, Swap consumers, and modals are omitted.
+		// Without CredentialAuthority (activate_plugins=false), Edit, Swap consumers, and modals are omitted.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
 		self::assert_omits_all(
 			$render(

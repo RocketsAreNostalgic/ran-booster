@@ -246,11 +246,6 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 	);
 	$can_swap_consumers   = $credential_authority_held && ! $credentials_read_only && ! $storage_unavailable && $usage_available
 		&& $has_other_credential && ( $usage_total > 0 || $holds_public_lookup );
-	$expiry_stage         = is_array( $profile['expiry_status'] ?? null ) && is_string( $profile['expiry_status']['stage'] ?? null )
-		? $profile['expiry_status']['stage']
-		: '';
-	$can_replace_token    = $credential_authority_held && ! $credentials_read_only && ! empty( $profile['editable'] )
-		&& in_array( $expiry_stage, array( 'expired', 'urgent', 'warning' ), true );
 	$usage_template_id    = 'ran-booster-delete-credential-usage-' . (string) $profile['profile_index'];
 	$render_usage_list    = static function () use ( $usage, $usage_template_id, $confirm_package_labels ): void {
 		$package_labels = $confirm_package_labels( $usage['packages'] );
@@ -288,18 +283,6 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 		);
 		?>
 		<a href="<?php echo esc_url( $swap_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-swap-credential-modal' ); ?>" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $swap_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-usage-total="<?php echo esc_attr( (string) $usage_total ); ?>" data-usage-listed="<?php echo esc_attr( (string) $profile['usage_listed'] ); ?>" data-usage-template="<?php echo esc_attr( $usage_template_id ); ?>" data-public-lookup-default="<?php echo $holds_public_lookup ? '1' : '0'; ?>"><?php esc_html_e( 'Swap consumers', 'ran-booster' ); ?></a>
-		<?php
-	};
-	$render_access_link = static function ( string $url, string $label, bool $require_secret ) use ( $profile, $provider ): void {
-		$edit_nonce = wp_create_nonce(
-			\RAN\Admin\ProviderProfileAdminController::nonce_action(
-				'save-access-profile',
-				(string) $provider['code'],
-				(string) $profile['id']
-			)
-		);
-		?>
-		<a href="<?php echo esc_url( $url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="access"<?php echo $require_secret ? ' data-require-secret="1"' : ''; ?> data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $edit_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-kind="<?php echo esc_attr( $profile['kind'] ); ?>" data-configuration="<?php echo esc_attr( $profile['configuration_json'] ); ?>" data-expires-on="<?php echo esc_attr( $profile['expiry']['manual_expires_on'] ?? '' ); ?>" data-provider-expires-on="<?php echo esc_attr( $profile['provider_expires_on'] ); ?>" data-self-destruct="<?php echo ! empty( $profile['self_destruct'] ) ? '1' : '0'; ?>" data-destroy-on="<?php echo esc_attr( $profile['destroy_on'] ?? '' ); ?>"><?php echo esc_html( $label ); ?></a>
 		<?php
 	};
 	if ( $credential_authority_held && $profile['configured'] && $provider['capabilities']['credentials'] ) {
@@ -343,24 +326,17 @@ $render_credential_cell = static function ( array $profile, string $column ) use
 		),
 		$credential_delete_base
 	);
-	if ( $can_replace_token ) {
-		$render_access_link(
-			add_query_arg(
-				array(
-					'replace_credential' => $profile['id'],
-					'require_secret'     => '1',
-				),
-				$credentials_url
-			) . '#ran-booster-credential-editor',
-			__( 'Replace token', 'ran-booster' ),
-			true
-		);
-	}
-	$render_access_link(
-		add_query_arg( 'replace_credential', $profile['id'], $credentials_url ) . '#ran-booster-credential-editor',
-		__( 'Edit', 'ran-booster' ),
-		false
+	$edit_credential_url   = add_query_arg( 'replace_credential', $profile['id'], $credentials_url ) . '#ran-booster-credential-editor';
+	$edit_nonce            = wp_create_nonce(
+		\RAN\Admin\ProviderProfileAdminController::nonce_action(
+			'save-access-profile',
+			(string) $provider['code'],
+			(string) $profile['id']
+		)
 	);
+	?>
+	<a href="<?php echo esc_url( $edit_credential_url ); ?>" class="<?php echo esc_attr( \RAN\Admin\Component\ButtonClasses::secondary( false, true ) . ' ran-booster-open-credential-modal' ); ?>" data-modal="access" data-id="<?php echo esc_attr( $profile['id'] ); ?>" data-nonce="<?php echo esc_attr( $edit_nonce ); ?>" data-label="<?php echo esc_attr( $profile['label'] ); ?>" data-kind="<?php echo esc_attr( $profile['kind'] ); ?>" data-configuration="<?php echo esc_attr( $profile['configuration_json'] ); ?>" data-expires-on="<?php echo esc_attr( $profile['expiry']['manual_expires_on'] ?? '' ); ?>" data-provider-expires-on="<?php echo esc_attr( $profile['provider_expires_on'] ); ?>" data-self-destruct="<?php echo ! empty( $profile['self_destruct'] ) ? '1' : '0'; ?>" data-destroy-on="<?php echo esc_attr( $profile['destroy_on'] ?? '' ); ?>"><?php esc_html_e( 'Edit', 'ran-booster' ); ?></a>
+	<?php
 	if ( $can_swap_consumers ) {
 		$render_swap_link();
 	}

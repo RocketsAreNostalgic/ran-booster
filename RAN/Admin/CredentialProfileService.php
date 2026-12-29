@@ -87,7 +87,6 @@ final readonly class CredentialProfileService {
 		string $kind,
 		array $submitted_configuration,
 		#[\SensitiveParameter] string $secret,
-		bool $require_secret = false,
 		bool $manual_expiry_submitted = false,
 		mixed $raw_expires_on = null,
 		bool $self_destruct = false
@@ -117,16 +116,9 @@ final readonly class CredentialProfileService {
 				throw new CredentialRequestException( __( 'Enter a valid URL.', 'ran-booster' ), field: 'configuration.' . $field->key );
 			}
 		}
-		if ( $require_secret && null === $id ) {
+		if ( null === $id && '' === $secret ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( __( 'Choose a saved repository credential to replace.', 'ran-booster' ) );
-		}
-		if ( ( null === $id || $require_secret ) && '' === $secret ) {
-			$secret_error = $require_secret
-				? __( 'Enter a new credential secret to replace the saved one.', 'ran-booster' )
-				: __( 'Enter the credential secret.', 'ran-booster' );
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-			throw new CredentialRequestException( $secret_error, field: 'secret' );
+			throw new CredentialRequestException( __( 'Enter the credential secret.', 'ran-booster' ), field: 'secret' );
 		}
 		$configuration = $this->normalize_submitted_configuration( $provider, $label, $kind, $configuration, $secret );
 		$manual_expiry = null;
@@ -177,11 +169,11 @@ final readonly class CredentialProfileService {
 		// Pre-check secret-changing saves in memory before acquiring updater_lock or writing to disk (#1842).
 		$pre_check = null;
 		if ( '' !== $secret ) {
-			if ( $require_secret && null !== $id ) {
+			if ( null !== $id ) {
 				$existing_before_check = $this->secrets->credential_profiles( $provider )[ $id ] ?? null;
 				if ( ! is_array( $existing_before_check ) || ! empty( $existing_before_check['immutable'] ) || 'file' !== ( $existing_before_check['source'] ?? null ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
+					throw new CredentialRequestException( __( 'That repository credential is no longer available to edit. Reload the page and choose a saved credential.', 'ran-booster' ) );
 				}
 			}
 			$pre_check = $this->pre_validate_secret(
@@ -201,11 +193,11 @@ final readonly class CredentialProfileService {
 		$saved_id = '';
 		$warning  = false;
 		$message  = $this->updater_lock->run(
-			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $require_secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, $pre_check, &$saved_id, &$warning ): string {
+			function () use ( $provider, $admin, $kind_metadata, $id, $secret, $label, $kind, $configuration, $self_destruct, $manual_expiry_submitted, $manual_expiry, $manual_expiry_is_provider_fallback, $pre_check, &$saved_id, &$warning ): string {
 				$existing_profile = null === $id ? null : ( $this->secrets->credential_profiles( $provider )[ $id ] ?? null );
-				if ( $require_secret && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
+				if ( null !== $id && ( ! is_array( $existing_profile ) || ! empty( $existing_profile['immutable'] ) || 'file' !== ( $existing_profile['source'] ?? null ) ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed translated failure text is escaped by the controller response boundary, not when thrown.
-					throw new CredentialRequestException( __( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', 'ran-booster' ) );
+					throw new CredentialRequestException( __( 'That repository credential is no longer available to edit. Reload the page and choose a saved credential.', 'ran-booster' ) );
 				}
 				if ( is_array( $existing_profile ) && ( $existing_profile['kind'] ?? null ) === $kind ) {
 					$existing_config = is_array( $existing_profile['configuration'] ?? null ) ? $existing_profile['configuration'] : array();
@@ -243,7 +235,7 @@ final readonly class CredentialProfileService {
 						),
 						$secret,
 						true,
-						$require_secret
+						null !== $id
 					),
 					$this->secrets_storage,
 					on_failure: CredentialRequestException::storage_setup_failed( ... )

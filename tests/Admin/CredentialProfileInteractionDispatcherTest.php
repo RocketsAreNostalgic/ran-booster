@@ -248,12 +248,8 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array( $before_bytes, $before ), array( $this->sidecar_bytes(), array( $secrets->credential_profiles( 'fixture' ), $secrets->webhook_profiles( 'fixture' ) ) ) );
 	}
 
-	public function test_replace_credential_rejects_blank_secret_and_deleted_cross_provider_or_constant_targets(): void {
-		$secrets       = $this->secrets();
-		$before_secret = $secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null;
-		self::assertSame( 'Enter a new credential secret to replace the saved one.', $this->dispatch_native_failure( self::edit_access( label: 'Attempted label change', secret: '   ', require_secret: true ) ) );
-		self::assertSame( array( 'Existing credential', $before_secret ), array( $secrets->credential_profiles( 'fixture' )['credential_existing']['label'], $secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null ) );
-
+	public function test_edit_credential_rejects_deleted_cross_provider_or_constant_targets_with_or_without_secret(): void {
+		$secrets = $this->secrets();
 		$this->seed_credential( 'credential_deleted', 'Deleted credential', 'old', 'fixture-deleted-access-secret' );
 		self::assertTrue( $secrets->delete_credential( 'fixture', 'credential_deleted' ) );
 		$secrets->save_credential(
@@ -268,8 +264,13 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		);
 
 		foreach ( array( 'credential_deleted', 'credential_other_provider', SecretsFile::CONSTANT_PROFILE ) as $refused_id ) {
-			self::assertSame( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', $this->dispatch_native_failure( self::edit_access( id: $refused_id, label: 'Attempted hijack', tenant: 'old', secret: 'new-replacement-secret-value', require_secret: true ) ) );
-			self::assertArrayNotHasKey( $refused_id, $secrets->credential_profiles( 'fixture' ) );
+			foreach ( array( 'new-replacement-secret-value', '' ) as $candidate_secret ) {
+				self::assertSame(
+					'That repository credential is no longer available to edit. Reload the page and choose a saved credential.',
+					$this->dispatch_native_failure( self::edit_access( id: $refused_id, label: 'Attempted hijack', tenant: 'old', secret: $candidate_secret ) )
+				);
+				self::assertArrayNotHasKey( $refused_id, $secrets->credential_profiles( 'fixture' ) );
+			}
 		}
 	}
 
@@ -456,7 +457,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// 2. Past UTC removal date is rejected on expires_on without overwriting existing label or secret.
 		$past_error = 'The automatic removal date must be today or a future date (UTC).';
-		self::assertSame( $past_error, $this->dispatch_native_failure( self::edit_access( label: 'Replaced label', secret: 'replacement-secret-must-not-write', require_secret: true, expires_on: gmdate( 'Y-m-d', time() - 86400 ), self_destruct: true ) ) );
+		self::assertSame( $past_error, $this->dispatch_native_failure( self::edit_access( label: 'Replaced label', secret: 'replacement-secret-must-not-write', expires_on: gmdate( 'Y-m-d', time() - 86400 ), self_destruct: true ) ) );
 		$stored = $this->secrets()->credential_material( 'fixture', 'credential_existing' );
 		self::assertSame( array( array( 'expires_on' => $past_error ), 'Another label', 'fixture-existing-access-secret' ), array( ProviderProfileAdminController::take_field_errors( 'fixture' ), $stored['label'] ?? null, $stored['secret'] ?? null ) );
 
@@ -1105,26 +1106,25 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private static function save_access( ?string $id = null, string $label = 'Deployment access', string $tenant = 'deployment', #[\SensitiveParameter] string $secret = 'secret-canary-access', ?string $expires_on = null, bool $self_destruct = false, bool $require_secret = false ): array {
+	private static function save_access( ?string $id = null, string $label = 'Deployment access', string $tenant = 'deployment', #[\SensitiveParameter] string $secret = 'secret-canary-access', ?string $expires_on = null, bool $self_destruct = false ): array {
 		return self::non_null(
 			array(
-				'action'         => 'save-access-profile',
-				'provider'       => 'fixture',
-				'id'             => $id,
-				'label'          => $label,
-				'kind'           => 'api-key',
-				'configuration'  => array( 'tenant' => $tenant ),
-				'secret'         => $secret,
-				'expires_on'     => $expires_on,
-				'self_destruct'  => $self_destruct ? '1' : null,
-				'require_secret' => $require_secret ? '1' : null,
+				'action'        => 'save-access-profile',
+				'provider'      => 'fixture',
+				'id'            => $id,
+				'label'         => $label,
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => $tenant ),
+				'secret'        => $secret,
+				'expires_on'    => $expires_on,
+				'self_destruct' => $self_destruct ? '1' : null,
 			)
 		);
 	}
 
 	/** @return array<string, mixed> */
-	private static function edit_access( string $id = 'credential_existing', string $label = 'Existing credential', string $tenant = 'existing', #[\SensitiveParameter] string $secret = '', ?string $expires_on = null, bool $self_destruct = false, bool $require_secret = false ): array {
-		return self::save_access( $id, $label, $tenant, $secret, $expires_on, $self_destruct, $require_secret );
+	private static function edit_access( string $id = 'credential_existing', string $label = 'Existing credential', string $tenant = 'existing', #[\SensitiveParameter] string $secret = '', ?string $expires_on = null, bool $self_destruct = false ): array {
+		return self::save_access( $id, $label, $tenant, $secret, $expires_on, $self_destruct );
 	}
 
 	/** @return array<string, mixed> */

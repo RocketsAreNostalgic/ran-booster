@@ -223,7 +223,6 @@ final readonly class ProviderProfileListPresenter {
 			'expires_on'          => '',
 			'provider_max'        => '',
 			'self_destruct'       => false,
-			'require_secret'      => false,
 			'return_page'         => '',
 			'return_repository'   => '',
 			'return_connect'      => '',
@@ -235,7 +234,6 @@ final readonly class ProviderProfileListPresenter {
 		}
 		$form['open']              = ! empty( $request['open'] );
 		$form['draft']             = ! empty( $request['draft'] );
-		$form['require_secret']    = ! empty( $request['require_secret'] );
 		$form['return_page']       = is_string( $request['return_page'] ?? null ) && in_array( $request['return_page'], array( 'ran-booster-plugins-create', 'ran-booster-themes-create' ), true ) ? $request['return_page'] : '';
 		$form['return_repository'] = is_string( $request['return_repository'] ?? null ) && PackageConnectionEligibility::is_supported_repository( $request['return_repository'] ) ? $request['return_repository'] : '';
 		$return_target_type        = 'ran-booster-themes-create' === $form['return_page'] ? 'theme' : 'plugin';
@@ -251,24 +249,16 @@ final readonly class ProviderProfileListPresenter {
 		if ( '' !== $id ) {
 			$matches = array_values( array_filter( $rows, static fn ( array $row ): bool => $row['id'] === $id && ! empty( $row['editable'] ) ) );
 			if ( empty( $matches ) ) {
-				$form['open']           = false;
-				$form['require_secret'] = false;
+				$form['open'] = false;
 				return $form;
 			}
 			$row                         = $matches[0];
-			$copy_keys                   = $form['require_secret']
-				? array( 'id', 'label', 'kind', 'configuration' )
-				: array( 'id', 'label', 'kind', 'configuration', 'self_destruct' );
-			$form                        = array_merge( $form, array_intersect_key( $row, array_flip( $copy_keys ) ) );
+			$form                        = array_merge( $form, array_intersect_key( $row, array_flip( array( 'id', 'label', 'kind', 'configuration', 'self_destruct' ) ) ) );
 			$form['saved_kind']          = is_string( $row['kind'] ?? null ) ? $row['kind'] : '';
 			$form['saved_configuration'] = is_array( $row['configuration'] ?? null ) ? $row['configuration'] : array();
 			$form['open']                = true;
-			if ( ! $form['require_secret'] ) {
-				$form['provider_max'] = $row['provider_expires_on'];
-				$form['expires_on']   = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
-			}
-		} else {
-			$form['require_secret'] = false;
+			$form['provider_max']        = $row['provider_expires_on'];
+			$form['expires_on']          = ! empty( $row['self_destruct'] ) ? ( $row['destroy_on'] ?? '' ) : ( ! empty( $row['expiry']['manual_expires_on'] ) ? $row['expiry']['manual_expires_on'] : $row['provider_expires_on'] );
 		}
 		return array_replace( $form, array_intersect_key( $request, array_flip( array( 'label', 'kind', 'configuration', 'expires_on', 'self_destruct' ) ) ) );
 	}

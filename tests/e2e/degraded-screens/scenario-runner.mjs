@@ -35,6 +35,13 @@ import {
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	buildReleaseAssetDescriptor,
+	buildStubRepository,
+	restoreStubManifest,
+	sha256File,
+	snapshotStubManifest,
+} from '../helpers/journey-fixtures.mjs';
+import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
 	capturePhpLogOffset,
@@ -89,41 +96,94 @@ const INERT_PLUGINS = Object.freeze({
 	},
 });
 
-export const DS_FRESH_PLUGIN = Object.freeze({
-	slug: 'e2e-ds-fresh-plugin',
-	name: 'E2E Degraded Fresh Plugin',
-	file: 'e2e-ds-fresh-plugin/e2e-ds-fresh-plugin.php',
-	repo: 'e2e-fixtures/e2e-ds-fresh-plugin',
-	repoId: '920161',
-	sha: 'a'.repeat(40),
+const dsPluginMeta = (slug, name, repoId, shaChar) =>
+	Object.freeze({
+		slug,
+		name,
+		file: `${slug}/${slug}.php`,
+		repo: `e2e-fixtures/${slug}`,
+		repoId,
+		sha: shaChar.repeat(40),
+	});
+
+export const DS_FRESH_PLUGIN = dsPluginMeta(
+	'e2e-ds-fresh-plugin',
+	'E2E Degraded Fresh Plugin',
+	'920161',
+	'a'
+);
+export const DS_ADOPT_PLUGIN = dsPluginMeta(
+	'e2e-ds-adopt-plugin',
+	'E2E Degraded Adopt Plugin',
+	'920162',
+	'b'
+);
+
+export const branchPlugin = (
+	slug,
+	name,
+	repoId,
+	policy = 'manual',
+	extra = {}
+) => ({
+	slug,
+	name,
+	managed: true,
+	source: 'branch',
+	policy,
+	repoId,
+	...extra,
 });
 
-export const DS_ADOPT_PLUGIN = Object.freeze({
-	slug: 'e2e-ds-adopt-plugin',
-	name: 'E2E Degraded Adopt Plugin',
-	file: 'e2e-ds-adopt-plugin/e2e-ds-adopt-plugin.php',
-	repo: 'e2e-fixtures/e2e-ds-adopt-plugin',
-	repoId: '920162',
-	sha: 'b'.repeat(40),
+export const releasePlugin = (
+	slug,
+	name,
+	repoId,
+	version,
+	policy = 'manual',
+	extra = {}
+) => ({
+	slug,
+	name,
+	version,
+	managed: true,
+	source: 'release_asset',
+	channel: 'stable',
+	policy,
+	repoId,
+	...extra,
 });
 
-const SECRETS_FILE_BOOTSTRAP_PHP = `
-$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+export const repoWebhook = (label, slug, repoId, origin = 'manual') => ({
+	label,
+	scope: 'repository',
+	target: `e2e-fixtures/${slug}`,
+	authorityId: repoId,
+	origin,
+});
+
+const SECRETS_FILE_BOOTSTRAP_PHP = `$gh_code = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
 $policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
 $policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
-$secrets = new RAN\\Secrets\\SecretsFile( provider_policies: $policies, availability: new RAN\\Secrets\\SecretsRuntimeAvailability() );
-`;
+$secrets = new RAN\\Secrets\\SecretsFile( provider_policies: $policies, availability: new RAN\\Secrets\\SecretsRuntimeAvailability() );`;
 
-const CREATE_STORAGE_LEAF_PHP = `
-$base = dirname( $site_root ) . DIRECTORY_SEPARATOR . '.ran-booster';
-if ( ! is_dir( $base ) ) {
-	if ( ! mkdir( $base, 0700, false ) ) { throw new RuntimeException( 'Failed to create verified .ran-booster base directory.' ); }
-	chmod( $base, 0700 );
-}
+const CREATE_STORAGE_LEAF_PHP = `$base = dirname( $site_root ) . DIRECTORY_SEPARATOR . '.ran-booster';
+if ( ! is_dir( $base ) ) { if ( ! mkdir( $base, 0700, false ) ) { throw new RuntimeException( 'Failed to create verified .ran-booster base directory.' ); } chmod( $base, 0700 ); }
 $leaf = $base . DIRECTORY_SEPARATOR . bin2hex( random_bytes( 16 ) );
 if ( ! mkdir( $leaf, 0700, false ) ) { throw new RuntimeException( 'Failed to create verified storage leaf directory.' ); }
-chmod( $leaf, 0700 );
-`;
+chmod( $leaf, 0700 );`;
+
+const VERIFY_STORAGE_BASE_PHP = `$real_base = realpath( dirname( $site_root ) . DIRECTORY_SEPARATOR . '.ran-booster' );
+$in_verified_base = static fn( string $raw, string|false $real ): bool => false !== $real && false !== $real_base && ! is_link( $raw ) && str_starts_with( $real, $real_base . DIRECTORY_SEPARATOR ) && str_starts_with( $real, $expected_scratch . DIRECTORY_SEPARATOR );`;
+
+const WRITE_PLUGIN_DIR_PHP = `$write_plugin_dir = static function ( string $slug, string $pat, string $body ) use ( $plugin_root, $remove_verified_fixture_dir, $assert_fixture_tree_safe ): string {
+	$remove_verified_fixture_dir( $slug, $pat );
+	$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug; wp_mkdir_p( $dir );
+	$real = $assert_fixture_tree_safe( $dir, $slug, $pat );
+	if ( null === $real ) { throw new RuntimeException( 'Failed to create verified fixture plugin directory.' ); }
+	file_put_contents( $real . DIRECTORY_SEPARATOR . $slug . '.php', $body );
+	return $real;
+};`;
 
 function evalOwnedPhp(
 	runtime,
@@ -143,12 +203,11 @@ function evalOwnedPhp(
 	return json ? JSON.parse(raw) : raw;
 }
 
-function requireHarnessOwnedSite(runtime) {
+const requireHarnessOwnedSite = (runtime) =>
 	expect(
 		isHarnessOwnedSite(runtime),
 		'Degraded-screens suite requires a fresh harness-owned self-bootstrapped site (refusing silent skip).'
 	).toBe(true);
-}
 
 /**
  * Generate a syntactically valid ephemeral GitHub token at runtime.
@@ -156,49 +215,14 @@ function requireHarnessOwnedSite(runtime) {
  * @param {'fine-grained'|'classic'} [kind='fine-grained'] Token shape.
  * @return {string} Ephemeral synthetic token.
  */
-export function generateSyntheticGitHubToken(kind = 'fine-grained') {
-	const prefix =
-		kind === 'classic'
-			? ['ghp', ''].join('_')
-			: ['github', 'pat', ''].join('_');
-	return `${prefix}${crypto.randomBytes(24).toString('hex')}`;
-}
+export const generateSyntheticGitHubToken = (kind = 'fine-grained') =>
+	`${kind === 'classic' ? ['ghp', ''].join('_') : ['github', 'pat', ''].join('_')}${crypto.randomBytes(24).toString('hex')}`;
 
-function generateSyntheticSecret(bytes = 24) {
-	return crypto.randomBytes(bytes).toString('hex');
-}
-
-function generateSyntheticPassphrase() {
-	return `Ds9!${crypto.randomBytes(14).toString('base64url')}`;
-}
-
-function snapshotStubManifest(runtime) {
-	if (
-		!runtime?.stubManifestPath ||
-		!fs.existsSync(runtime.stubManifestPath)
-	) {
-		return { exists: false, raw: null };
-	}
-	return {
-		exists: true,
-		raw: fs.readFileSync(runtime.stubManifestPath, 'utf8'),
-	};
-}
-
-function restoreStubManifest(runtime, snapshot) {
-	if (!runtime?.stubManifestPath) {
-		return;
-	}
-	if (snapshot?.exists && typeof snapshot.raw === 'string') {
-		const tmpPath = `${runtime.stubManifestPath}.tmp`;
-		fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
-		fs.renameSync(tmpPath, runtime.stubManifestPath);
-	} else if (fs.existsSync(runtime.stubManifestPath)) {
-		fs.rmSync(runtime.stubManifestPath, { force: true });
-	}
-}
-
-function writeDegradedStubManifest(runtime, repositories = {}, overrides = {}) {
+const writeDegradedStubManifest = (
+	runtime,
+	repositories = {},
+	overrides = {}
+) =>
 	writeStubManifest(
 		{
 			user: {
@@ -211,7 +235,6 @@ function writeDegradedStubManifest(runtime, repositories = {}, overrides = {}) {
 		},
 		runtime
 	);
-}
 
 function installDegradedConstantsBridge(runtime) {
 	const wpConfigSnapshot = prepareCleanHarnessStorage(runtime, 'ds-bridge');
@@ -221,46 +244,29 @@ function installDegradedConstantsBridge(runtime) {
 	);
 	try {
 		fs.writeFileSync(constantsPath, '{}\n', 'utf8');
-		const wpConfigContent = fs.readFileSync(
-			wpConfigSnapshot.wpConfigPath,
-			'utf8'
+		const content = fs.readFileSync(wpConfigSnapshot.wpConfigPath, 'utf8');
+		const idx = content.indexOf(
+			"require_once ABSPATH . 'wp-settings.php';"
 		);
-		const anchor = "require_once ABSPATH . 'wp-settings.php';";
-		const anchorIndex = wpConfigContent.indexOf(anchor);
-		if (anchorIndex === -1) {
+		if (idx === -1) {
 			throw new Error(
 				'Could not locate wp-settings.php require anchor in harness wp-config.php.'
 			);
 		}
-		const escapedPath = constantsPath
-			.replace(/\\/g, '\\\\')
-			.replace(/'/g, "\\'");
-		const allowedPhp = [...ALLOWED_BRIDGE_CONSTANTS]
-			.map((name) => `'${name}'`)
+		const esc = constantsPath.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+		const allowed = [...ALLOWED_BRIDGE_CONSTANTS]
+			.map((n) => `'${n}'`)
 			.join(', ');
-		const bridgeBlock = [
+		const block = [
 			'// BEGIN RAN E2E DEGRADED CONSTANTS BRIDGE',
 			`if ( function_exists( 'opcache_invalidate' ) ) { @opcache_invalidate( __FILE__, true ); }`,
-			`if ( is_file( '${escapedPath}' ) ) {`,
-			`	$ran_e2e_ds_raw = file_get_contents( '${escapedPath}' );`,
-			`	$ran_e2e_ds_map = is_string( $ran_e2e_ds_raw ) ? json_decode( $ran_e2e_ds_raw, true ) : null;`,
-			`	if ( is_array( $ran_e2e_ds_map ) ) {`,
-			`		foreach ( array( ${allowedPhp} ) as $ran_e2e_ds_name ) {`,
-			`			if ( array_key_exists( $ran_e2e_ds_name, $ran_e2e_ds_map ) && ! defined( $ran_e2e_ds_name ) ) {`,
-			`				define( $ran_e2e_ds_name, $ran_e2e_ds_map[ $ran_e2e_ds_name ] );`,
-			`			}`,
-			`		}`,
-			`	}`,
-			`	unset( $ran_e2e_ds_raw, $ran_e2e_ds_map, $ran_e2e_ds_name );`,
-			'}',
+			`if ( is_file( '${esc}' ) ) { $ran_e2e_ds_raw = file_get_contents( '${esc}' ); $ran_e2e_ds_map = is_string( $ran_e2e_ds_raw ) ? json_decode( $ran_e2e_ds_raw, true ) : null; if ( is_array( $ran_e2e_ds_map ) ) { foreach ( array( ${allowed} ) as $ran_e2e_ds_name ) { if ( array_key_exists( $ran_e2e_ds_name, $ran_e2e_ds_map ) && ! defined( $ran_e2e_ds_name ) ) { define( $ran_e2e_ds_name, $ran_e2e_ds_map[ $ran_e2e_ds_name ] ); } } } unset( $ran_e2e_ds_raw, $ran_e2e_ds_map, $ran_e2e_ds_name ); }`,
 			'// END RAN E2E DEGRADED CONSTANTS BRIDGE',
 			'',
 		].join('\n');
 		fs.writeFileSync(
 			wpConfigSnapshot.wpConfigPath,
-			wpConfigContent.slice(0, anchorIndex) +
-				bridgeBlock +
-				wpConfigContent.slice(anchorIndex),
+			content.slice(0, idx) + block + content.slice(idx),
 			'utf8'
 		);
 	} catch (error) {
@@ -272,7 +278,7 @@ function installDegradedConstantsBridge(runtime) {
 }
 
 function setDegradedConstants(bridge, constants = {}) {
-	if (!bridge || typeof bridge.constantsPath !== 'string') {
+	if (!bridge?.constantsPath) {
 		throw new Error('Missing degraded-constants bridge handle.');
 	}
 	const filtered = {};
@@ -282,9 +288,9 @@ function setDegradedConstants(bridge, constants = {}) {
 		}
 		filtered[name] = value;
 	}
-	const tmpPath = `${bridge.constantsPath}.tmp`;
-	fs.writeFileSync(tmpPath, `${JSON.stringify(filtered, null, 2)}\n`, 'utf8');
-	fs.renameSync(tmpPath, bridge.constantsPath);
+	const tmp = `${bridge.constantsPath}.tmp`;
+	fs.writeFileSync(tmp, `${JSON.stringify(filtered, null, 2)}\n`, 'utf8');
+	fs.renameSync(tmp, bridge.constantsPath);
 }
 
 function removeDegradedConstantsBridge(bridge) {
@@ -292,7 +298,7 @@ function removeDegradedConstantsBridge(bridge) {
 		return;
 	}
 	try {
-		if (bridge.constantsPath && fs.existsSync(bridge.constantsPath)) {
+		if (bridge.constantsPath) {
 			fs.rmSync(bridge.constantsPath, { force: true });
 		}
 	} finally {
@@ -300,62 +306,45 @@ function removeDegradedConstantsBridge(bridge) {
 	}
 }
 
-export function clearDatabaseEncryptionKey(runtime) {
+export const clearDatabaseEncryptionKey = (runtime) =>
 	evalOwnedPhp(
 		runtime,
 		`delete_option( RAN\\Secrets\\SiteKeyStore::OPTION_NAME );`
 	);
-}
+export const hasDatabaseEncryptionKey = (runtime) =>
+	wpEval(
+		`echo null !== ( new RAN\\Secrets\\SiteKeyStore() )->load( false ) ? '1' : '0';`,
+		{},
+		{ runtime }
+	) === '1';
 
-export function hasDatabaseEncryptionKey(runtime) {
-	return (
-		wpEval(
-			`echo null !== ( new RAN\\Secrets\\SiteKeyStore() )->load( false ) ? '1' : '0';`,
-			{},
-			{ runtime }
-		) === '1'
-	);
-}
-
-function seedInertPlugin(runtime, spec) {
+const seedInertPlugin = (runtime, spec) =>
 	evalOwnedPhp(
 		runtime,
-		`
-		$s = json_decode( (string) file_get_contents( 'php://stdin' ), true );
-		$slug = (string) $s['slug']; $pat = (string) $s['slugPattern'];
-		$remove_verified_fixture_dir( $slug, $pat );
-		$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug;
-		wp_mkdir_p( $dir );
-		$real = $assert_fixture_tree_safe( $dir, $slug, $pat );
-		if ( null === $real ) { throw new RuntimeException( 'Failed to create verified inert fixture directory.' ); }
+		`${WRITE_PLUGIN_DIR_PHP}
+		$s = json_decode( (string) file_get_contents( 'php://stdin' ), true ); $slug = (string) $s['slug'];
 		$req = ( $s['requiresHeaders'] ?? true ) ? "\\nRequires at least: 7.0\\nRequires PHP: 8.3" : '';
 		$hdr = chr( 60 ) . "?php\\n/*\\nPlugin Name: " . (string) $s['pluginName'] . "\\nVersion: " . (string) ( $s['version'] ?? '1.0.0' ) . $req . "\\nDescription: " . (string) ( $s['description'] ?? 'Inert E2E fixture' ) . "\\n*/\\n";
-		file_put_contents( $real . DIRECTORY_SEPARATOR . $slug . '.php', $hdr );
-		if ( ! empty( $s['activate'] ) ) {
-			$active = get_option( 'active_plugins', array() );
-			$active = is_array( $active ) ? $active : array();
-			$base = $slug . '/' . $slug . '.php';
-			if ( ! in_array( $base, $active, true ) ) { $active[] = $base; sort( $active ); update_option( 'active_plugins', $active ); }
-		}
-		wp_clean_plugins_cache( true );
-		`,
+		$write_plugin_dir( $slug, (string) $s['slugPattern'], $hdr );
+		if ( ! empty( $s['activate'] ) ) { $a = get_option( 'active_plugins', array() ); $a = is_array( $a ) ? $a : array(); $b = $slug . '/' . $slug . '.php'; if ( ! in_array( $b, $a, true ) ) { $a[] = $b; sort( $a ); update_option( 'active_plugins', $a ); } }
+		wp_clean_plugins_cache( true );`,
 		{ input: JSON.stringify(spec) }
 	);
-}
 
-function removeInertPlugin(runtime, slug, slugPattern) {
+const removeInertPlugin = (runtime, slug, slugPattern) =>
 	evalOwnedPhp(
 		runtime,
 		`$remove_verified_fixture_dir( (string) getenv( 'E2E_DS_EXT_SLUG' ), (string) getenv( 'E2E_DS_EXT_PATTERN' ) ); wp_clean_plugins_cache( true );`,
-		{ env: { E2E_DS_EXT_SLUG: slug, E2E_DS_EXT_PATTERN: slugPattern } }
+		{
+			env: { E2E_DS_EXT_SLUG: slug, E2E_DS_EXT_PATTERN: slugPattern },
+		}
 	);
-}
 
-function seedPluginFixtures(runtime, fixtures) {
+const seedPluginFixtures = (runtime, fixtures) =>
 	evalOwnedPhp(
 		runtime,
-		`
-		$table = ran_booster_table_name(); $slug_pattern = '${DS_SLUG_PATTERN}';
+		`${WRITE_PLUGIN_DIR_PHP}
+		$table = ran_booster_table_name(); $pat = '${DS_SLUG_PATTERN}';
 		$items = json_decode( (string) file_get_contents( 'php://stdin' ), true );
 		if ( ! is_array( $items ) ) { throw new RuntimeException( 'Invalid plugin fixture specification.' ); }
 		foreach ( $items as $item ) {
@@ -363,33 +352,21 @@ function seedPluginFixtures(runtime, fixtures) {
 			$name = (string) ( $item['name'] ?? $slug ); $ver = (string) ( $item['version'] ?? '1.0.0' );
 			$repo = (string) ( $item['repo'] ?? 'e2e-fixtures/' . $slug );
 			$uri  = array_key_exists( 'updateUri', $item ) ? (string) $item['updateUri'] : 'https://github.com/' . $repo;
-			$remove_verified_fixture_dir( $slug, $slug_pattern );
 			$wpdb_delete_rows( $table, array( 'package' => $file ), 'Failed to clear pre-existing degraded-screens package row' );
 			if ( false !== ( $item['installOnDisk'] ?? true ) ) {
-				$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug; wp_mkdir_p( $dir );
-				$real = $assert_fixture_tree_safe( $dir, $slug, $slug_pattern );
-				if ( null === $real ) { throw new RuntimeException( 'Failed to create verified fixture plugin directory.' ); }
 				$hdr = chr( 60 ) . "?php\\n/*\\nPlugin Name: {$name}\\nVersion: {$ver}\\nRequires at least: 7.0\\nRequires PHP: 8.3" . ( '' !== $uri ? "\\nUpdate URI: {$uri}" : '' ) . "\\nDescription: Degraded-screens E2E fixture\\n*/\\n";
-				file_put_contents( $real . DIRECTORY_SEPARATOR . $slug . '.php', $hdr );
-				if ( ! empty( $item['gitDir'] ) ) {
-					wp_mkdir_p( $real . DIRECTORY_SEPARATOR . '.git' );
-					file_put_contents( $real . DIRECTORY_SEPARATOR . '.git' . DIRECTORY_SEPARATOR . 'HEAD', "ref: refs/heads/main\\n" );
-				}
-			}
+				$real = $write_plugin_dir( $slug, $pat, $hdr );
+				if ( ! empty( $item['gitDir'] ) ) { wp_mkdir_p( $real . DIRECTORY_SEPARATOR . '.git' ); file_put_contents( $real . DIRECTORY_SEPARATOR . '.git' . DIRECTORY_SEPARATOR . 'HEAD', "ref: refs/heads/main\\n" ); }
+			} else { $remove_verified_fixture_dir( $slug, $pat ); }
 			if ( ! empty( $item['managed'] ) ) {
 				$provider = (string) ( $item['provider'] ?? 'gh' ); $repo_id = (string) ( $item['repoId'] ?? '920200' );
-				$source   = (string) ( $item['source'] ?? 'branch' ); $rel_json = null;
-				if ( 'release_asset' === $source ) {
-					$rel_json = ( new RAN\\WordPress\\ManagedReleaseConfiguration( $slug, $slug . '.php', (string) ( $item['channel'] ?? 'stable' ) ) )->to_json();
-				} elseif ( is_string( $item['rawReleaseConfiguration'] ?? null ) ) {
-					$rel_json = (string) $item['rawReleaseConfiguration'];
-				}
+				$source = (string) ( $item['source'] ?? 'branch' ); $rel_json = null;
+				if ( 'release_asset' === $source ) { $rel_json = ( new RAN\\WordPress\\ManagedReleaseConfiguration( $slug, $slug . '.php', (string) ( $item['channel'] ?? 'stable' ) ) )->to_json(); }
+				elseif ( is_string( $item['rawReleaseConfiguration'] ?? null ) ) { $rel_json = (string) $item['rawReleaseConfiguration']; }
 				$wpdb_insert_row( $table, array(
-					'package' => $file, 'repository' => $repo,
-					'branch' => (string) ( $item['branch'] ?? ( 'release_asset' === $source ? '' : 'main' ) ),
-					'package_type' => 1, 'deployment_policy' => (string) ( $item['policy'] ?? 'manual' ),
-					'source' => $source, 'source_revision' => (int) ( $item['sourceRevision'] ?? 1 ),
-					'provider' => $provider, 'provider_repository_id' => $repo_id,
+					'package' => $file, 'repository' => $repo, 'branch' => (string) ( $item['branch'] ?? ( 'release_asset' === $source ? '' : 'main' ) ),
+					'package_type' => 1, 'deployment_policy' => (string) ( $item['policy'] ?? 'manual' ), 'source' => $source,
+					'source_revision' => (int) ( $item['sourceRevision'] ?? 1 ), 'provider' => $provider, 'provider_repository_id' => $repo_id,
 					'adoption_token' => array_key_exists( 'adoptionToken', $item ) ? $item['adoptionToken'] : RAN\\AdoptionIdentity::create( $provider, $repo_id ),
 					'private' => ! empty( $item['private'] ) ? 1 : 0,
 					'credential_id' => is_string( $item['credentialId'] ?? null ) && '' !== $item['credentialId'] ? $item['credentialId'] : null,
@@ -398,11 +375,9 @@ function seedPluginFixtures(runtime, fixtures) {
 				), 'Failed to insert degraded-screens managed plugin row' );
 			}
 		}
-		wp_clean_plugins_cache( true );
-		`,
+		wp_clean_plugins_cache( true );`,
 		{ input: JSON.stringify(fixtures), wpdb: true }
 	);
-}
 
 export function cleanupPluginFixtures(runtime, slugs) {
 	if (!Array.isArray(slugs) || slugs.length === 0) {
@@ -410,28 +385,32 @@ export function cleanupPluginFixtures(runtime, slugs) {
 	}
 	evalOwnedPhp(
 		runtime,
-		`
-		$table = ran_booster_table_name(); $slug_pattern = '${DS_SLUG_PATTERN}';
-		foreach ( json_decode( (string) getenv( 'E2E_DS_SLUGS' ), true ) ?: array() as $slug ) {
-			if ( is_string( $slug ) && '' !== $slug ) {
-				$remove_verified_fixture_dir( $slug, $slug_pattern );
-				$wpdb_delete_rows( $table, array( 'package' => $slug . '/' . $slug . '.php' ), 'Failed to delete degraded-screens package row' );
-			}
-		}
-		wp_clean_plugins_cache( true );
-		`,
+		`$table = ran_booster_table_name(); $pat = '${DS_SLUG_PATTERN}';
+		foreach ( json_decode( (string) getenv( 'E2E_DS_SLUGS' ), true ) ?: array() as $slug ) { if ( is_string( $slug ) && '' !== $slug ) { $remove_verified_fixture_dir( $slug, $pat ); $wpdb_delete_rows( $table, array( 'package' => $slug . '/' . $slug . '.php' ), 'Failed to delete degraded-screens package row' ); } }
+		wp_clean_plugins_cache( true );`,
 		{ env: { E2E_DS_SLUGS: JSON.stringify(slugs) }, wpdb: true }
 	);
 }
 
-export function provisionStorageAndSecrets(
+const normalizeCreds = (creds = []) =>
+	creds.map((c) => {
+		const obj =
+			typeof c === 'string'
+				? { label: c, kind: 'fine-grained', owner: 'e2e-fixtures' }
+				: c;
+		return {
+			...obj,
+			secret: generateSyntheticGitHubToken(obj.kind || 'fine-grained'),
+		};
+	});
+
+function provisionStorageAndSecrets(
 	runtime,
-	{ credentials = [], webhooks = [] } = {}
+	{ credentials = [], creds = [], webhooks = [] } = {}
 ) {
 	return evalOwnedPhp(
 		runtime,
-		`
-		$payload = json_decode( (string) file_get_contents( 'php://stdin' ), true );
+		`$payload = json_decode( (string) file_get_contents( 'php://stdin' ), true );
 		if ( ! is_array( $payload ) ) { throw new RuntimeException( 'Invalid storage seed payload.' ); }
 		${SECRETS_FILE_BOOTSTRAP_PHP}
 		$configured = ( new RAN\\Secrets\\SecretsStorageProvisioner( secrets: $secrets ) )->configuration_facts();
@@ -440,42 +419,26 @@ export function provisionStorageAndSecrets(
 			$configured_path = $leaf . DIRECTORY_SEPARATOR . 'ran-booster-store.json';
 			( new RAN\\Secrets\\WpConfigSecretsPathWriter() )->write( $site_root . DIRECTORY_SEPARATOR . 'wp-config.php', $configured_path );
 			$secrets->bind_provisioned_path( $configured_path );
-		} else {
-			$configured_path = (string) $configured['path'];
-		}
-		$credential_ids = array();
-		$observations   = new RAN\\Admin\\CredentialExpiryObservationStore();
+		} else { $configured_path = (string) $configured['path']; }
+		$credential_ids = array(); $observations = new RAN\\Admin\\CredentialExpiryObservationStore();
 		$observations->read_material_tags_with( $secrets->credential_material_tag( ... ) );
 		foreach ( $payload['credentials'] ?? array() as $cred ) {
-			$kind   = (string) ( $cred['kind'] ?? 'fine-grained' );
-			$config = 'classic' === $kind ? array() : array( 'owner' => (string) ( $cred['owner'] ?? 'e2e-fixtures' ) );
-			$id     = $secrets->save_credential( $gh_code, null, array( 'label' => (string) $cred['label'], 'kind' => $kind, 'configuration' => $config ), (string) $cred['secret'] );
-			if ( is_string( $cred['manualExpiresOn'] ?? null ) && '' !== $cred['manualExpiresOn'] ) {
-				$observations->set_manual_expiry( 'gh', $id, (string) $cred['manualExpiresOn'] );
-			}
+			$kind = (string) ( $cred['kind'] ?? 'fine-grained' ); $cfg = 'classic' === $kind ? array() : array( 'owner' => (string) ( $cred['owner'] ?? 'e2e-fixtures' ) );
+			$id = $secrets->save_credential( $gh_code, null, array( 'label' => (string) $cred['label'], 'kind' => $kind, 'configuration' => $cfg ), (string) $cred['secret'] );
+			if ( is_string( $cred['manualExpiresOn'] ?? null ) && '' !== $cred['manualExpiresOn'] ) { $observations->set_manual_expiry( 'gh', $id, (string) $cred['manualExpiresOn'] ); }
 			$credential_ids[] = $id;
 		}
 		$webhook_ids = array();
 		foreach ( $payload['webhooks'] ?? array() as $hook ) {
-			$webhook_ids[] = $secrets->save_webhook( $gh_code, null, array(
-				'label' => (string) $hook['label'], 'scope' => (string) ( $hook['scope'] ?? 'repository' ),
-				'target' => (string) ( $hook['target'] ?? '' ), 'authority_id' => (string) ( $hook['authorityId'] ?? '' ),
-				'origin' => (string) ( $hook['origin'] ?? 'manual' ),
-			), (string) $hook['secret'] );
+			$webhook_ids[] = $secrets->save_webhook( $gh_code, null, array( 'label' => (string) $hook['label'], 'scope' => (string) ( $hook['scope'] ?? 'repository' ), 'target' => (string) ( $hook['target'] ?? '' ), 'authority_id' => (string) ( $hook['authorityId'] ?? '' ), 'origin' => (string) ( $hook['origin'] ?? 'manual' ) ), (string) $hook['secret'] );
 		}
-		echo wp_json_encode( array( 'configuredPath' => (string) $configured_path, 'credentialIds' => $credential_ids, 'webhookIds' => $webhook_ids ) );
-		`,
+		echo wp_json_encode( array( 'configuredPath' => (string) $configured_path, 'credentialIds' => $credential_ids, 'webhookIds' => $webhook_ids ) );`,
 		{
 			input: JSON.stringify({
-				credentials: credentials.map((c) => ({
-					...c,
-					secret: generateSyntheticGitHubToken(
-						c.kind || 'fine-grained'
-					),
-				})),
+				credentials: normalizeCreds([...credentials, ...creds]),
 				webhooks: webhooks.map((h) => ({
 					...h,
-					secret: generateSyntheticSecret(24),
+					secret: crypto.randomBytes(24).toString('hex'),
 				})),
 			}),
 			json: true,
@@ -483,126 +446,60 @@ export function provisionStorageAndSecrets(
 	);
 }
 
-export function provisionUnknownSourceStorage(runtime) {
-	return evalOwnedPhp(
+export const provisionUnknownSourceStorage = (runtime) =>
+	evalOwnedPhp(
 		runtime,
-		`
-		$token = (string) file_get_contents( 'php://stdin' );
-		${CREATE_STORAGE_LEAF_PHP}
-		$file_path = $leaf . DIRECTORY_SEPARATOR . 'ran-booster-store.json';
-		${SECRETS_FILE_BOOTSTRAP_PHP}
+		`$token = (string) file_get_contents( 'php://stdin' ); ${CREATE_STORAGE_LEAF_PHP}
+		$file_path = $leaf . DIRECTORY_SEPARATOR . 'ran-booster-store.json'; ${SECRETS_FILE_BOOTSTRAP_PHP}
 		$secrets->bind_provisioned_path( $file_path );
 		$secrets->save_credential( $gh_code, null, array( 'label' => 'E2E Cron Warning Cred', 'kind' => 'fine-grained', 'configuration' => array( 'owner' => 'e2e-fixtures' ) ), $token );
-		echo wp_json_encode( array( 'leafDir' => realpath( $leaf ), 'filePath' => realpath( $file_path ) ) );
-		`,
+		echo wp_json_encode( array( 'leafDir' => realpath( $leaf ), 'filePath' => realpath( $file_path ) ) );`,
 		{ input: generateSyntheticGitHubToken('fine-grained'), json: true }
 	);
-}
 
-export function retargetToEmptySiblingStorageLeaf(runtime, currentFile) {
-	return evalOwnedPhp(
+export const retargetToEmptySiblingStorageLeaf = (runtime, currentFile) =>
+	evalOwnedPhp(
 		runtime,
-		`
-		$current_file = (string) getenv( 'E2E_DS_CURRENT_FILE' );
-		$orig_leaf    = dirname( $current_file ); $base = dirname( $orig_leaf );
-		if ( '.ran-booster' !== basename( $base ) || ! str_starts_with( (string) realpath( $base ), $expected_scratch . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Refusing sibling leaf creation outside verified scratch .ran-booster directory.' );
-		}
+		`$current_file = (string) getenv( 'E2E_DS_CURRENT_FILE' ); $orig_leaf = dirname( $current_file ); $base = dirname( $orig_leaf );
+		if ( '.ran-booster' !== basename( $base ) || ! str_starts_with( (string) realpath( $base ), $expected_scratch . DIRECTORY_SEPARATOR ) ) { throw new RuntimeException( 'Refusing sibling leaf creation outside verified scratch .ran-booster directory.' ); }
 		$empty_leaf = $base . DIRECTORY_SEPARATOR . bin2hex( random_bytes( 16 ) );
-		if ( ! mkdir( $empty_leaf, 0700, false ) ) { throw new RuntimeException( 'Failed to create sibling empty storage leaf.' ); }
-		chmod( $empty_leaf, 0700 );
+		if ( ! mkdir( $empty_leaf, 0700, false ) ) { throw new RuntimeException( 'Failed to create sibling empty storage leaf.' ); } chmod( $empty_leaf, 0700 );
 		( new RAN\\Secrets\\WpConfigSecretsPathWriter() )->retarget_owned_definition( $site_root . DIRECTORY_SEPARATOR . 'wp-config.php', $current_file, $empty_leaf . DIRECTORY_SEPARATOR . 'ran-booster-store.json' );
-		echo wp_json_encode( array( 'originalLeafDir' => realpath( $orig_leaf ), 'emptyLeafDir' => realpath( $empty_leaf ) ) );
-		`,
+		echo wp_json_encode( array( 'originalLeafDir' => realpath( $orig_leaf ), 'emptyLeafDir' => realpath( $empty_leaf ) ) );`,
 		{ env: { E2E_DS_CURRENT_FILE: currentFile }, json: true }
 	);
-}
 
-export function removeVerifiedStorageLeaf(runtime, leafDir) {
-	if (!leafDir) {
-		return;
-	}
+export const removeVerifiedStorageLeaf = (runtime, leafDir) =>
+	leafDir &&
 	evalOwnedPhp(
 		runtime,
-		`
-		$leaf = (string) getenv( 'E2E_DS_LEAF_DIR' ); $real_leaf = realpath( $leaf );
-		$real_base = realpath( dirname( $site_root ) . DIRECTORY_SEPARATOR . '.ran-booster' );
-		if ( false === $real_leaf || false === $real_base || is_link( $leaf )
-			|| ! str_starts_with( $real_leaf, $real_base . DIRECTORY_SEPARATOR )
-			|| ! str_starts_with( $real_leaf, $expected_scratch . DIRECTORY_SEPARATOR ) ) { return; }
-		foreach ( array( 'ran-booster-store.json', 'ran-booster-store.json.lock' ) as $name ) {
-			$entry = $real_leaf . DIRECTORY_SEPARATOR . $name;
-			if ( is_file( $entry ) && ! is_link( $entry ) ) { unlink( $entry ); }
-		}
-		if ( is_dir( $real_leaf ) ) { @rmdir( $real_leaf ); }
-		`,
+		`${VERIFY_STORAGE_BASE_PHP} $leaf = (string) getenv( 'E2E_DS_LEAF_DIR' ); $real_leaf = realpath( $leaf );
+		if ( ! $in_verified_base( $leaf, $real_leaf ) ) { return; }
+		foreach ( array( 'ran-booster-store.json', 'ran-booster-store.json.lock' ) as $name ) { $e = $real_leaf . DIRECTORY_SEPARATOR . $name; if ( is_file( $e ) && ! is_link( $e ) ) { unlink( $e ); } }
+		if ( is_dir( $real_leaf ) ) { @rmdir( $real_leaf ); }`,
 		{ env: { E2E_DS_LEAF_DIR: leafDir } }
 	);
-}
 
-export function corruptVerifiedStorageFile(runtime, filePath) {
-	if (!filePath) {
-		return;
-	}
+export const corruptVerifiedStorageFile = (runtime, filePath) =>
+	filePath &&
 	evalOwnedPhp(
 		runtime,
-		`
-		$file = (string) getenv( 'E2E_DS_STORAGE_FILE' ); $real_file = realpath( $file );
-		$real_base = realpath( dirname( $site_root ) . DIRECTORY_SEPARATOR . '.ran-booster' );
-		if ( false === $real_file || false === $real_base || is_link( $file ) || 'ran-booster-store.json' !== basename( $real_file )
-			|| ! str_starts_with( $real_file, $real_base . DIRECTORY_SEPARATOR )
-			|| ! str_starts_with( $real_file, $expected_scratch . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Refusing write outside verified .ran-booster storage file.' );
-		}
+		`${VERIFY_STORAGE_BASE_PHP} $file = (string) getenv( 'E2E_DS_STORAGE_FILE' ); $real_file = realpath( $file );
+		if ( ! $in_verified_base( $file, $real_file ) || 'ran-booster-store.json' !== basename( $real_file ) ) { throw new RuntimeException( 'Refusing write outside verified .ran-booster storage file.' ); }
 		if ( false === file_put_contents( $real_file, '{"corrupted":true}' ) ) { throw new RuntimeException( 'Failed to corrupt verified storage file.' ); }
-		chmod( $real_file, 0600 );
-		`,
+		chmod( $real_file, 0600 );`,
 		{ env: { E2E_DS_STORAGE_FILE: filePath } }
 	);
-}
 
-export function seedWordPressOrgUpdateTransient(
-	runtime,
-	slug,
-	version = '1.0.0'
-) {
-	evalOwnedPhp(
-		runtime,
-		`
-		require_once ABSPATH . 'wp-admin/includes/plugin.php'; wp_clean_plugins_cache( true );
-		$slug = (string) getenv( 'E2E_DS_WPORG_SLUG' ); $ver = (string) getenv( 'E2E_DS_WPORG_VER' );
-		$plugin = $slug . '/' . $slug . '.php';
-		$rec = get_site_transient( 'update_plugins' ); $rec = is_object( $rec ) ? $rec : new stdClass();
-		$rec->last_checked = time();
-		$rec->response     = is_array( $rec->response ?? null ) ? $rec->response : array();
-		$rec->no_update    = is_array( $rec->no_update ?? null ) ? $rec->no_update : array();
-		$rec->checked      = is_array( $rec->checked ?? null ) ? $rec->checked : array();
-		foreach ( get_plugins() as $f => $d ) { $rec->checked[ (string) $f ] = (string) ( $d['Version'] ?? '' ); }
-		$rec->checked[ $plugin ]   = $ver;
-		$rec->no_update[ $plugin ] = (object) array(
-			'id' => 'w.org/plugins/' . $slug, 'slug' => $slug, 'plugin' => $plugin, 'new_version' => $ver,
-			'url' => 'https://wordpress.org/plugins/' . $slug . '/',
-			'package' => 'https://downloads.wordpress.org/plugin/' . $slug . '.' . $ver . '.zip',
-		);
-		set_site_transient( 'update_plugins', $rec );
-		`,
-		{ env: { E2E_DS_WPORG_SLUG: slug, E2E_DS_WPORG_VER: version } }
-	);
-}
-
-export function seedWebhookUpsertProvenance(
+export const seedWebhookUpsertProvenance = (
 	runtime,
 	repoId,
 	webhookId,
 	revision = 1
-) {
+) =>
 	evalOwnedPhp(
 		runtime,
-		`
-		if ( RAN\\Webhook\\WebhookStateStore::WRITE_FAILED === ( new RAN\\Webhook\\WebhookStateStore() )->record_upsert( 'gh', (string) getenv( 'E2E_DS_WH_REPO_ID' ), (string) getenv( 'E2E_DS_WH_SECRET_ID' ), (int) getenv( 'E2E_DS_WH_SECRET_REV' ) ) ) {
-			throw new RuntimeException( 'Failed to record webhook upsert provenance.' );
-		}
-		`,
+		`if ( RAN\\Webhook\\WebhookStateStore::WRITE_FAILED === ( new RAN\\Webhook\\WebhookStateStore() )->record_upsert( 'gh', (string) getenv( 'E2E_DS_WH_REPO_ID' ), (string) getenv( 'E2E_DS_WH_SECRET_ID' ), (int) getenv( 'E2E_DS_WH_SECRET_REV' ) ) ) { throw new RuntimeException( 'Failed to record webhook upsert provenance.' ); }`,
 		{
 			env: {
 				E2E_DS_WH_REPO_ID: repoId,
@@ -611,58 +508,47 @@ export function seedWebhookUpsertProvenance(
 			},
 		}
 	);
-}
 
-export function readWebhookSecretProbe(runtime, repoId, webhookId) {
-	return evalOwnedPhp(
+export const readWebhookSecretProbe = (runtime, repoId, webhookId) =>
+	evalOwnedPhp(
 		runtime,
-		`
-		$repo_id = (string) getenv( 'E2E_DS_WH_REPO_ID' ); $webhook_id = (string) getenv( 'E2E_DS_WH_SECRET_ID' );
+		`$repo_id = (string) getenv( 'E2E_DS_WH_REPO_ID' ); $webhook_id = (string) getenv( 'E2E_DS_WH_SECRET_ID' );
 		${SECRETS_FILE_BOOTSTRAP_PHP}
-		$record = $secrets->webhook_materials( $gh_code )[ $webhook_id ] ?? null;
-		$state  = ( new RAN\\Webhook\\WebhookStateStore() )->find( 'gh', $repo_id );
+		$record = $secrets->webhook_materials( $gh_code )[ $webhook_id ] ?? null; $state = ( new RAN\\Webhook\\WebhookStateStore() )->find( 'gh', $repo_id );
 		echo wp_json_encode( array(
-			'revision'      => is_array( $record ) && is_int( $record['revision'] ?? null ) ? $record['revision'] : null,
-			'secretHash'    => is_array( $record ) && is_string( $record['secret'] ?? null ) ? hash( 'sha256', $record['secret'] ) : null,
+			'revision' => is_array( $record ) && is_int( $record['revision'] ?? null ) ? $record['revision'] : null,
+			'secretHash' => is_array( $record ) && is_string( $record['secret'] ?? null ) ? hash( 'sha256', $record['secret'] ) : null,
 			'stateSecretId' => is_array( $state ) && is_string( $state['created_secret_id'] ?? null ) ? $state['created_secret_id'] : null,
 			'stateRevision' => is_array( $state ) && is_int( $state['created_secret_revision'] ?? null ) ? $state['created_secret_revision'] : null,
-		) );
-		`,
+		) );`,
 		{
 			env: { E2E_DS_WH_REPO_ID: repoId, E2E_DS_WH_SECRET_ID: webhookId },
 			json: true,
 		}
 	);
-}
 
 function createFixturePluginZip(runtime, spec) {
 	const zipPath = path.join(runtime.fixturesDir, spec.zipFilename);
 	evalOwnedPhp(
 		runtime,
-		`
-		$spec = json_decode( (string) file_get_contents( 'php://stdin' ), true );
-		$zip_path = (string) $spec['zipPath'];
+		`$spec = json_decode( (string) file_get_contents( 'php://stdin' ), true ); $zip_path = (string) $spec['zipPath'];
 		if ( file_exists( $zip_path ) ) { unlink( $zip_path ); }
 		$zip = new ZipArchive();
 		if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) { throw new RuntimeException( 'Failed to create fixture ZIP.' ); }
-		if ( ! empty( $spec['rawEntryContent'] ) ) {
-			$zip->addFromString( (string) $spec['rawEntryPath'], (string) $spec['rawEntryContent'] );
-		} else {
-			$root  = (string) ( $spec['rootDir'] ?? $spec['slug'] );
-			$entry = (string) ( $spec['entryPath'] ?? ( $root . '/' . $spec['slug'] . '.php' ) );
-			$hdr   = chr( 60 ) . "?php\\n/*\\nPlugin Name: " . (string) $spec['name'] . "\\nVersion: " . (string) ( $spec['version'] ?? '1.0.0' ) . "\\nRequires at least: 7.0\\nRequires PHP: 8.3" . ( ! empty( $spec['updateUri'] ) ? "\\nUpdate URI: " . (string) $spec['updateUri'] : '' ) . "\\nDescription: Degraded-screens E2E fixture\\n*/\\n";
+		if ( ! empty( $spec['rawEntryContent'] ) ) { $zip->addFromString( (string) $spec['rawEntryPath'], (string) $spec['rawEntryContent'] ); }
+		else {
+			$root = (string) ( $spec['rootDir'] ?? $spec['slug'] ); $entry = (string) ( $spec['entryPath'] ?? ( $root . '/' . $spec['slug'] . '.php' ) );
+			$hdr = chr( 60 ) . "?php\\n/*\\nPlugin Name: " . (string) $spec['name'] . "\\nVersion: " . (string) ( $spec['version'] ?? '1.0.0' ) . "\\nRequires at least: 7.0\\nRequires PHP: 8.3" . ( ! empty( $spec['updateUri'] ) ? "\\nUpdate URI: " . (string) $spec['updateUri'] : '' ) . "\\nDescription: Degraded-screens E2E fixture\\n*/\\n";
 			$zip->addFromString( $entry, $hdr );
 		}
-		$zip->close();
-		`,
+		$zip->close();`,
 		{ input: JSON.stringify({ ...spec, zipPath }) }
 	);
-	const stat = fs.statSync(zipPath);
-	const sha256 = crypto
-		.createHash('sha256')
-		.update(fs.readFileSync(zipPath))
-		.digest('hex');
-	return { zipPath, size: stat.size, sha256 };
+	return {
+		zipPath,
+		size: fs.statSync(zipPath).size,
+		sha256: sha256File(zipPath),
+	};
 }
 
 function createBlueprintFixture(
@@ -670,42 +556,34 @@ function createBlueprintFixture(
 	{ filename, packages, sealed = false }
 ) {
 	const zipPath = path.join(runtime.fixturesDir, filename);
-	const passphrase = sealed ? generateSyntheticPassphrase() : null;
-	const wrongPassphrase = sealed ? generateSyntheticPassphrase() : null;
+	const passphrase = sealed
+		? `Ds9!${crypto.randomBytes(14).toString('base64url')}`
+		: null;
+	const wrongPassphrase = sealed
+		? `Ds9!${crypto.randomBytes(14).toString('base64url')}`
+		: null;
 	const sealToken = sealed
 		? generateSyntheticGitHubToken('fine-grained')
 		: null;
 	evalOwnedPhp(
 		runtime,
-		`
-		$spec = json_decode( (string) file_get_contents( 'php://stdin' ), true );
-		$records = array();
+		`$spec = json_decode( (string) file_get_contents( 'php://stdin' ), true ); $records = array();
 		foreach ( $spec['packages'] as $pkg ) {
-			$rc = 'release_asset' === ( $pkg['source'] ?? 'branch' )
-				? new RAN\\WordPress\\ManagedReleaseConfiguration( (string) $pkg['packageRoot'], (string) $pkg['metadataFile'], (string) ( $pkg['channel'] ?? 'stable' ) )
-				: null;
-			$records[] = new RAN\\Portability\\BlueprintPackage(
-				(string) ( $pkg['type'] ?? 'plugin' ), (string) $pkg['identifier'], (string) $pkg['displayName'],
-				(string) ( $pkg['provider'] ?? 'gh' ), (string) $pkg['repoId'], (string) $pkg['repo'],
-				null === $rc ? (string) ( $pkg['branch'] ?? 'main' ) : '', null === $rc ? ( $pkg['subdirectory'] ?? null ) : null, $rc
-			);
+			$rc = 'release_asset' === ( $pkg['source'] ?? 'branch' ) ? new RAN\\WordPress\\ManagedReleaseConfiguration( (string) $pkg['packageRoot'], (string) $pkg['metadataFile'], (string) ( $pkg['channel'] ?? 'stable' ) ) : null;
+			$records[] = new RAN\\Portability\\BlueprintPackage( (string) ( $pkg['type'] ?? 'plugin' ), (string) $pkg['identifier'], (string) $pkg['displayName'], (string) ( $pkg['provider'] ?? 'gh' ), (string) $pkg['repoId'], (string) $pkg['repo'], null === $rc ? (string) ( $pkg['branch'] ?? 'main' ) : '', null === $rc ? ( $pkg['subdirectory'] ?? null ) : null, $rc );
 		}
 		$creds = array();
 		if ( is_string( $spec['sealToken'] ?? null ) && '' !== $spec['sealToken'] && array() !== $records ) {
-			$creds[] = new RAN\\Portability\\BlueprintCredential(
-				'gh', 'E2E Sealed Blueprint Credential', 'fine-grained', array( 'owner' => 'e2e-fixtures' ),
-				(string) $spec['sealToken'], array( array( 'type' => $records[0]->type, 'identifier' => $records[0]->identifier ) )
-			);
+			$creds[] = new RAN\\Portability\\BlueprintCredential( 'gh', 'E2E Sealed Blueprint Credential', 'fine-grained', array( 'owner' => 'e2e-fixtures' ), (string) $spec['sealToken'], array( array( 'type' => $records[0]->type, 'identifier' => $records[0]->identifier ) ) );
 		}
 		$pass = is_string( $spec['passphrase'] ?? null ) && '' !== $spec['passphrase'] ? (string) $spec['passphrase'] : null;
-		( new RAN\\Portability\\BlueprintArchive() )->write_to( (string) $spec['zipPath'], new RAN\\Portability\\PackageBlueprint( $records, $creds ), $pass );
-		`,
+		( new RAN\\Portability\\BlueprintArchive() )->write_to( (string) $spec['zipPath'], new RAN\\Portability\\PackageBlueprint( $records, $creds ), $pass );`,
 		{ input: JSON.stringify({ zipPath, packages, passphrase, sealToken }) }
 	);
 	return { zipPath, passphrase, wrongPassphrase };
 }
 
-export function buildStubRelease(
+const buildStubRelease = (
 	repo,
 	{
 		id,
@@ -717,29 +595,24 @@ export function buildStubRelease(
 		immutable = true,
 		publishedAt = '2026-12-05T00:00:00Z',
 	}
-) {
-	return {
-		id,
-		tag_name: tag,
-		commit_sha: sha.length === 1 ? sha.repeat(40) : sha,
-		draft: false,
-		prerelease,
-		immutable,
-		published_at: publishedAt,
-		html_url: `https://github.com/${repo}/releases/tag/${tag}`,
-		assets: [
-			{
-				id: assetId,
-				name: path.basename(zip.zipPath),
-				size: zip.size,
-				state: 'uploaded',
-				digest: `sha256:${zip.sha256}`,
-				browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/${assetId}`,
-				file_path: zip.zipPath,
-			},
-		],
-	};
-}
+) => ({
+	id,
+	tag_name: tag,
+	commit_sha: sha.length === 1 ? sha.repeat(40) : sha,
+	draft: false,
+	prerelease,
+	immutable,
+	published_at: publishedAt,
+	html_url: `https://github.com/${repo}/releases/tag/${tag}`,
+	assets: [
+		buildReleaseAssetDescriptor({
+			id: assetId,
+			repo,
+			zipPath: zip.zipPath,
+			digest: `sha256:${zip.sha256}`,
+		}),
+	],
+});
 
 export function buildStubRepo(
 	repo,
@@ -754,24 +627,22 @@ export function buildStubRepo(
 		delayMs,
 	} = {}
 ) {
-	const [, name = repo] = repo.split('/');
+	const [, slug = repo] = repo.split('/');
 	return {
-		id: Number(repoId),
-		name,
-		full_name: repo,
-		private: false,
-		default_branch: 'main',
-		html_url: `https://github.com/${repo}`,
-		owner: { login: 'e2e-fixtures' },
-		...(delayMs ? { delay_ms: delayMs } : {}),
-		branches: {
-			main: {
-				sha: sha.length === 1 ? sha.repeat(40) : sha,
-				...(zipPath ? { zip_path: zipPath } : {}),
-				...(directories ? { directories } : {}),
+		...buildStubRepository({
+			id: repoId,
+			slug,
+			repo,
+			releases,
+			branches: {
+				main: {
+					sha: sha.length === 1 ? sha.repeat(40) : sha,
+					...(zipPath ? { zip_path: zipPath } : {}),
+					...(directories ? { directories } : {}),
+				},
 			},
-		},
-		releases,
+		}),
+		...(delayMs ? { delay_ms: delayMs } : {}),
 		...(hooks !== undefined ? { hooks } : {}),
 		...(hooksErrors ? { hooks_errors: hooksErrors } : {}),
 	};
@@ -792,31 +663,25 @@ function filterExpectedHttpConsoleErrors(
 	const htmxCounts = new Map();
 	const unexpected = [];
 	for (const msg of errors.consoleErrors) {
-		const htmxMatch = htmxRegex.exec(msg);
-		if (htmxMatch) {
-			htmxCounts.set(
-				htmxMatch[1],
-				(htmxCounts.get(htmxMatch[1]) ?? 0) + 1
-			);
+		const hm = htmxRegex.exec(msg);
+		if (hm) {
+			htmxCounts.set(hm[1], (htmxCounts.get(hm[1]) ?? 0) + 1);
 			continue;
 		}
-		const loadMatch = loadRegex.exec(msg);
-		if (loadMatch) {
-			loadCounts.set(
-				loadMatch[1],
-				(loadCounts.get(loadMatch[1]) ?? 0) + 1
-			);
+		const lm = loadRegex.exec(msg);
+		if (lm) {
+			loadCounts.set(lm[1], (loadCounts.get(lm[1]) ?? 0) + 1);
 			continue;
 		}
 		unexpected.push(msg);
 	}
 	expect(unexpected).toEqual([]);
 	for (const [status, count] of loadCounts.entries()) {
-		const pairedCount = htmxCounts.get(status) ?? 0;
+		const paired = htmxCounts.get(status) ?? 0;
 		expect(
 			count,
-			`Expected every HTTP ${status} "Failed to load resource" console error (${count}) to pair with an HTMX error matching /${endpointPattern}/ (saw ${pairedCount}).`
-		).toBeLessThanOrEqual(pairedCount);
+			`Expected every HTTP ${status} "Failed to load resource" console error (${count}) to pair with an HTMX error matching /${endpointPattern}/ (saw ${paired}).`
+		).toBeLessThanOrEqual(paired);
 	}
 	const filteredCount = errors.consoleErrors.length;
 	errors.consoleErrors.length = 0;
@@ -839,7 +704,6 @@ async function captureDegradedScenario(
 	fs.mkdirSync(path.join(path.resolve(outputDir), 'screenshots'), {
 		recursive: true,
 	});
-
 	const captures = {};
 	for (const name of ['desktop', 'mobile']) {
 		const viewport = VIEWPORTS[name];
@@ -865,11 +729,9 @@ async function captureDegradedScenario(
 			screenshot: shotPaths.relativePath,
 		};
 	}
-
 	await page.setViewportSize(VIEWPORTS.desktop);
 	await waitForPaintSettle(page);
 	errors.assertClean();
-
 	const recorded = {
 		...definition,
 		consoleErrors: errors.consoleErrors.length,
@@ -903,616 +765,652 @@ async function loginAsUser(page, username, password, runtime) {
 	).toBeVisible();
 }
 
-function createScenarioContext({ page, runtime, id, getBridge, defer }) {
-	const ctx = {
-		page,
-		runtime,
-		errors: null,
-		phpLogOffset: 0,
-		captured: false,
-		defer,
-		setConstants(map) {
-			setDegradedConstants(getBridge(), map);
-		},
-		snapshotOptions(names, label = 'restore-options') {
-			const snap = snapshotOptions(names, { runtime });
-			defer(label, () => restoreOptions(snap, { runtime }));
-			return snap;
-		},
-		cleanStorage(tag) {
-			const snap = prepareCleanHarnessStorage(runtime, tag);
-			defer(`restore-storage-${tag}`, () => restoreHarnessStorage(snap));
-			return snap;
-		},
-		stubManifest(repos = {}, overrides = {}) {
-			const backup = snapshotStubManifest(runtime);
-			defer('restore-stub', () => restoreStubManifest(runtime, backup));
-			writeDegradedStubManifest(runtime, repos, overrides);
-		},
-		seedPlugins(fixtures) {
-			seedPluginFixtures(runtime, fixtures);
-			const slugs = fixtures.map((item) => item.slug);
-			defer(`cleanup-plugins-${slugs[0]}`, () =>
-				cleanupPluginFixtures(runtime, slugs)
-			);
-			return slugs;
-		},
-		seedProviderPlugins(plugins) {
-			const opts = snapshotOptions(
-				['active_plugins', 'ran_booster_github_supplier_shown'],
-				{ runtime }
-			);
-			const slugs = plugins.map((item) => item.slug);
-			// LIFO: restore options before removing plugin directories.
-			defer(`remove-provider-dirs-${slugs[0]}`, () =>
-				evalOwnedPhp(
-					runtime,
-					`$p = '${DS_SLUG_PATTERN}'; foreach ( json_decode( (string) getenv( 'E2E_DS_SLUGS' ), true ) ?: array() as $s ) { if ( is_string( $s ) && '' !== $s ) { $remove_verified_fixture_dir( $s, $p ); } } wp_clean_plugins_cache( true );`,
-					{ env: { E2E_DS_SLUGS: JSON.stringify(slugs) } }
-				)
-			);
-			defer('restore-provider-options', () =>
-				restoreOptions(opts, { runtime })
-			);
+const roleOpts = (name, exact) =>
+	typeof name === 'string' && exact ? { name, exact: true } : { name };
+const toArray = (v) => {
+	if (v === undefined) {
+		return [];
+	}
+	return Array.isArray(v) ? v : [v];
+};
+
+class ScenarioContext {
+	constructor({ page, runtime, id, getBridge, defer }) {
+		Object.assign(this, {
+			page,
+			runtime,
+			id,
+			getBridge,
+			defer,
+			errors: null,
+			phpLogOffset: 0,
+			captured: false,
+		});
+	}
+	loc(target, root = this.page) {
+		return typeof target === 'string' ? root.locator(target) : target;
+	}
+	btn(name, root = this.page, exact = true) {
+		return root.getByRole('button', roleOpts(name, exact));
+	}
+	link(name, root = this.page, exact = true) {
+		return root.getByRole('link', roleOpts(name, exact));
+	}
+	heading(name, level, root = this.page) {
+		return root.getByRole('heading', { name, ...(level ? { level } : {}) });
+	}
+	reviewTable(section) {
+		return section.getByRole('table', {
+			name: 'Packages in this import review',
+		});
+	}
+	tableRow(table, name) {
+		return table.getByRole('row').filter({ hasText: name }).first();
+	}
+	async see(target, texts, timeout) {
+		const el = this.loc(target);
+		const opt = timeout ? { timeout } : undefined;
+		await expect(el).toBeVisible(opt);
+		for (const t of toArray(texts)) {
+			await expect(el).toContainText(t, opt);
+		}
+		return el;
+	}
+	async click(target, timeout) {
+		const el = await this.see(target, undefined, timeout);
+		await el.click();
+		return el;
+	}
+	async text(target, texts, timeout) {
+		const el = this.loc(target);
+		const opt = timeout ? { timeout } : undefined;
+		for (const t of toArray(texts)) {
+			await expect(el).toContainText(t, opt);
+		}
+		return el;
+	}
+	async absent(...targets) {
+		for (const t of targets) {
+			await expect(this.loc(t)).toHaveCount(0);
+		}
+	}
+	async attr(target, attrs, checkVisible = false) {
+		const el = this.loc(target);
+		if (checkVisible) {
+			await expect(el).toBeVisible();
+		}
+		for (const [k, v] of Object.entries(attrs)) {
+			await expect(el).toHaveAttribute(k, v);
+		}
+		return el;
+	}
+	async disabled(target, checkVisible = false) {
+		const el = this.loc(target);
+		if (checkVisible) {
+			await expect(el).toBeVisible();
+		}
+		await expect(el).toBeDisabled();
+		return el;
+	}
+	async enabled(target, checkVisible = false) {
+		const el = this.loc(target);
+		if (checkVisible) {
+			await expect(el).toBeVisible();
+		}
+		await expect(el).toBeEnabled();
+		return el;
+	}
+	setConstants(map) {
+		setDegradedConstants(this.getBridge(), map);
+	}
+	snapshotOptions(names, label = 'restore-options') {
+		const snap = snapshotOptions(names, { runtime: this.runtime });
+		this.defer(label, () =>
+			restoreOptions(snap, { runtime: this.runtime })
+		);
+		return snap;
+	}
+	seedStorage(tag, opts = {}) {
+		const snap = prepareCleanHarnessStorage(this.runtime, tag);
+		this.defer(`restore-storage-${tag}`, () => restoreHarnessStorage(snap));
+		return provisionStorageAndSecrets(this.runtime, opts);
+	}
+	stubManifest(repos = {}, overrides = {}) {
+		const backup = snapshotStubManifest(this.runtime);
+		this.defer('restore-stub', () =>
+			restoreStubManifest(this.runtime, backup)
+		);
+		writeDegradedStubManifest(this.runtime, repos, overrides);
+	}
+	seedPlugins(fixtures) {
+		seedPluginFixtures(this.runtime, fixtures);
+		const slugs = fixtures.map((item) => item.slug);
+		this.defer(`cleanup-plugins-${slugs[0]}`, () =>
+			cleanupPluginFixtures(this.runtime, slugs)
+		);
+		return slugs;
+	}
+	seedProviderPlugins(plugins) {
+		const opts = snapshotOptions(
+			['active_plugins', 'ran_booster_github_supplier_shown'],
+			{ runtime: this.runtime }
+		);
+		const slugs = plugins.map((item) => item.slug);
+		this.defer(`remove-provider-dirs-${slugs[0]}`, () =>
 			evalOwnedPhp(
-				runtime,
-				`
-					$pat = '${DS_SLUG_PATTERN}'; $plugins = json_decode( (string) file_get_contents( 'php://stdin' ), true );
-					if ( ! is_array( $plugins ) ) { throw new RuntimeException( 'Invalid provider test plugin specification.' ); }
-					$active = get_option( 'active_plugins', array() ); $active = is_array( $active ) ? $active : array();
-					foreach ( $plugins as $s ) {
-						$slug = (string) $s['slug']; $remove_verified_fixture_dir( $slug, $pat );
-						$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug; wp_mkdir_p( $dir );
-						$real = $assert_fixture_tree_safe( $dir, $slug, $pat );
-						if ( null === $real ) { throw new RuntimeException( 'Failed to create verified provider test plugin directory.' ); }
-						file_put_contents( $real . DIRECTORY_SEPARATOR . $slug . '.php', chr( 60 ) . "?php\\n/*\\nPlugin Name: " . (string) $s['name'] . "\\nVersion: 1.0.0\\n*/\\n" . (string) $s['hookBody'] . "\\n" );
-						$base = $slug . '/' . $slug . '.php';
-						if ( ! in_array( $base, $active, true ) ) { $active[] = $base; }
-					}
-					sort( $active ); update_option( 'active_plugins', $active );
-					delete_option( RAN\\Admin\\GitHubSupplierNotice::OPTION ); wp_clean_plugins_cache( true );
-					`,
-				{ input: JSON.stringify(plugins) }
-			);
-		},
-		seedAttempt(spec) {
-			const correlationId = crypto.randomBytes(16).toString('hex');
-			const attempt = evalOwnedPhp(
-				runtime,
-				`
-					$table = RAN\\Storage\\Database::attempt_table_name(); $pkg_table = ran_booster_table_name();
-					$s = json_decode( (string) file_get_contents( 'php://stdin' ), true );
-					$pkg_file = (string) $s['slug'] . '/' . (string) $s['slug'] . '.php';
-					$tok = $wpdb->get_var( $wpdb->prepare( "SELECT adoption_token FROM {$pkg_table} WHERE package = %s", $pkg_file ) );
-					$adoption = is_string( $tok ) && '' !== $tok ? $tok : null;
-					$req = new RAN\\Deployment\\DeploymentRequest(
-						repository: (string) $s['repo'], credential_id: null, is_private: false, configured_branch: 'main',
-						package_slug: (string) $s['slug'], subdirectory: null, deployment_policy: RAN\\Deployment\\DeploymentPolicy::AUTOMATIC,
-						initiating_user_id: null, installed_identifier: null !== $adoption ? $pkg_file : null, adoption_token: $adoption
-					);
-					$created = gmdate( 'Y-m-d H:i:s', time() - (int) ( $s['ageSeconds'] ?? 60 ) );
-					$src = (string) ( $s['source'] ?? 'webhook' );
-					$wpdb_insert_row( $table, array(
-						'correlation_id' => (string) $s['correlationId'], 'source' => $src, 'operation' => (string) ( $s['operation'] ?? 'update' ),
-						'package_type' => 'plugin', 'package_slug' => (string) $s['slug'], 'package_source' => 'branch', 'package_source_revision' => 1,
-						'provider' => 'gh', 'provider_repository_id' => (string) $s['repoId'], 'requested_ref' => 'main', 'resolved_ref' => str_repeat( 'a', 40 ),
-						'delivery_id' => 'webhook' === $src ? 'e2e-ds-' . (string) $s['correlationId'] : null,
-						'delivery_digest' => 'webhook' === $src ? hash( 'sha256', (string) $s['correlationId'] ) : null,
-						'state' => (string) $s['state'], 'mutation_started_at' => ! empty( $s['mutationStarted'] ) ? $created : null,
-						'outcome_code' => $s['outcomeCode'] ?? null, 'request_json' => $req->to_json(),
-						'created_at' => $created, 'finished_at' => ! empty( $s['finished'] ) ? gmdate( 'Y-m-d H:i:s', time() - 30 ) : null,
-						'resolved_at' => null, 'resolved_by' => null,
-					), 'Failed to insert degraded-screens deployment attempt' );
-					$id = (int) $wpdb->insert_id;
-					$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d", $id ) );
-					if ( ! is_object( $row ) ) { throw new RuntimeException( 'Inserted deployment attempt row could not be read back.' ); }
-					RAN\\Deployment\\DeploymentAttempt::from_database( $row );
-					echo wp_json_encode( array( 'id' => $id, 'correlationId' => (string) $s['correlationId'] ) );
-					`,
+				this.runtime,
+				`$p = '${DS_SLUG_PATTERN}'; foreach ( json_decode( (string) getenv( 'E2E_DS_SLUGS' ), true ) ?: array() as $s ) { if ( is_string( $s ) && '' !== $s ) { $remove_verified_fixture_dir( $s, $p ); } } wp_clean_plugins_cache( true );`,
+				{ env: { E2E_DS_SLUGS: JSON.stringify(slugs) } }
+			)
+		);
+		this.defer('restore-provider-options', () =>
+			restoreOptions(opts, { runtime: this.runtime })
+		);
+		evalOwnedPhp(
+			this.runtime,
+			`${WRITE_PLUGIN_DIR_PHP}
+			$pat = '${DS_SLUG_PATTERN}'; $plugins = json_decode( (string) file_get_contents( 'php://stdin' ), true );
+			if ( ! is_array( $plugins ) ) { throw new RuntimeException( 'Invalid provider test plugin specification.' ); }
+			$active = get_option( 'active_plugins', array() ); $active = is_array( $active ) ? $active : array();
+			foreach ( $plugins as $s ) { $slug = (string) $s['slug']; $write_plugin_dir( $slug, $pat, chr( 60 ) . "?php\\n/*\\nPlugin Name: " . (string) $s['name'] . "\\nVersion: 1.0.0\\n*/\\n" . (string) $s['hookBody'] . "\\n" ); $b = $slug . '/' . $slug . '.php'; if ( ! in_array( $b, $active, true ) ) { $active[] = $b; } }
+			sort( $active ); update_option( 'active_plugins', $active ); delete_option( RAN\\Admin\\GitHubSupplierNotice::OPTION ); wp_clean_plugins_cache( true );`,
+			{ input: JSON.stringify(plugins) }
+		);
+	}
+	seedAttempt(spec) {
+		const correlationId = crypto.randomBytes(16).toString('hex');
+		const attempt = evalOwnedPhp(
+			this.runtime,
+			`$table = RAN\\Storage\\Database::attempt_table_name(); $pkg_table = ran_booster_table_name();
+			$s = json_decode( (string) file_get_contents( 'php://stdin' ), true ); $pkg_file = (string) $s['slug'] . '/' . (string) $s['slug'] . '.php';
+			$tok = $wpdb->get_var( $wpdb->prepare( "SELECT adoption_token FROM {$pkg_table} WHERE package = %s", $pkg_file ) ); $adoption = is_string( $tok ) && '' !== $tok ? $tok : null;
+			$req = new RAN\\Deployment\\DeploymentRequest( repository: (string) $s['repo'], credential_id: null, is_private: false, configured_branch: 'main', package_slug: (string) $s['slug'], subdirectory: null, deployment_policy: RAN\\Deployment\\DeploymentPolicy::AUTOMATIC, initiating_user_id: null, installed_identifier: null !== $adoption ? $pkg_file : null, adoption_token: $adoption );
+			$created = gmdate( 'Y-m-d H:i:s', time() - (int) ( $s['ageSeconds'] ?? 60 ) ); $src = (string) ( $s['source'] ?? 'webhook' );
+			$wpdb_insert_row( $table, array(
+				'correlation_id' => (string) $s['correlationId'], 'source' => $src, 'operation' => (string) ( $s['operation'] ?? 'update' ),
+				'package_type' => 'plugin', 'package_slug' => (string) $s['slug'], 'package_source' => 'branch', 'package_source_revision' => 1,
+				'provider' => 'gh', 'provider_repository_id' => (string) $s['repoId'], 'requested_ref' => 'main', 'resolved_ref' => str_repeat( 'a', 40 ),
+				'delivery_id' => 'webhook' === $src ? 'e2e-ds-' . (string) $s['correlationId'] : null,
+				'delivery_digest' => 'webhook' === $src ? hash( 'sha256', (string) $s['correlationId'] ) : null,
+				'state' => (string) $s['state'], 'mutation_started_at' => ! empty( $s['mutationStarted'] ) ? $created : null,
+				'outcome_code' => $s['outcomeCode'] ?? null, 'request_json' => $req->to_json(),
+				'created_at' => $created, 'finished_at' => ! empty( $s['finished'] ) ? gmdate( 'Y-m-d H:i:s', time() - 30 ) : null,
+				'resolved_at' => null, 'resolved_by' => null,
+			), 'Failed to insert degraded-screens deployment attempt' );
+			$id = (int) $wpdb->insert_id; $row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d", $id ) );
+			if ( ! is_object( $row ) ) { throw new RuntimeException( 'Inserted deployment attempt row could not be read back.' ); }
+			RAN\\Deployment\\DeploymentAttempt::from_database( $row );
+			echo wp_json_encode( array( 'id' => $id, 'correlationId' => (string) $s['correlationId'] ) );`,
+			{
+				input: JSON.stringify({ ...spec, correlationId }),
+				wpdb: true,
+				json: true,
+			}
+		);
+		this.defer(`cleanup-attempt-${spec.slug}`, () =>
+			evalOwnedPhp(
+				this.runtime,
+				`$wpdb_delete_rows( RAN\\Storage\\Database::attempt_table_name(), array( 'correlation_id' => (string) getenv( 'E2E_DS_CID' ) ), 'Failed to delete degraded-screens deployment attempt' );`,
 				{
-					input: JSON.stringify({ ...spec, correlationId }),
+					env: { E2E_DS_CID: attempt.correlationId },
 					wpdb: true,
-					json: true,
 				}
-			);
-			defer(`cleanup-attempt-${spec.slug}`, () =>
-				evalOwnedPhp(
-					runtime,
-					`$wpdb_delete_rows( RAN\\Storage\\Database::attempt_table_name(), array( 'correlation_id' => (string) getenv( 'E2E_DS_CID' ) ), 'Failed to delete degraded-screens deployment attempt' );`,
-					{
-						env: { E2E_DS_CID: attempt.correlationId },
-						wpdb: true,
-					}
-				)
-			);
-			return attempt;
-		},
-		createZip(label, spec) {
-			const zip = createFixturePluginZip(runtime, spec);
-			defer(`remove-${label}-zip`, () =>
-				fs.rmSync(zip.zipPath, { force: true })
-			);
-			return zip;
-		},
-		createBlueprint(label, opts) {
-			const bp = createBlueprintFixture(runtime, opts);
-			defer(`remove-${label}-blueprint`, () =>
-				fs.rmSync(bp.zipPath, { force: true })
-			);
-			return bp;
-		},
-		createCorruptBlueprint(label, filename) {
-			const filePath = path.join(runtime.fixturesDir, filename);
-			fs.writeFileSync(
-				filePath,
-				'NOT-A-VALID-BLUEPRINT-ZIP-ARCHIVE\n',
-				'utf8'
-			);
-			defer(`remove-${label}-corrupt`, () =>
-				fs.rmSync(filePath, { force: true })
-			);
-			return filePath;
-		},
-		seedUser(roleSlug, username, caps, label = 'E2E Custom Role') {
-			const password = crypto.randomBytes(18).toString('base64url');
-			const parsed = evalOwnedPhp(
-				runtime,
-				`
-					$role = (string) getenv( 'E2E_DS_ROLE' ); $user = (string) getenv( 'E2E_DS_USERNAME' );
-					$caps = json_decode( (string) getenv( 'E2E_DS_CAPS' ), true );
-					$pass = (string) file_get_contents( 'php://stdin' );
-					if ( ! is_array( $caps ) || ! str_starts_with( $role, 'ran_e2e_' ) || ! str_starts_with( $user, 'ran_e2e_' ) ) {
-						throw new RuntimeException( 'Refusing invalid custom E2E role/user identifiers.' );
-					}
-					remove_role( $role ); add_role( $role, (string) getenv( 'E2E_DS_ROLE_LABEL' ), $caps );
-					$existing = get_user_by( 'login', $user );
-					if ( $existing instanceof WP_User ) { require_once ABSPATH . 'wp-admin/includes/user.php'; wp_delete_user( $existing->ID ); }
-					$uid = wp_insert_user( array( 'user_login' => $user, 'user_pass' => $pass, 'user_email' => $user . '@example.invalid', 'role' => $role ) );
-					if ( is_wp_error( $uid ) || ! is_int( $uid ) || $uid <= 0 ) { throw new RuntimeException( 'Failed to create E2E custom role user.' ); }
-					echo wp_json_encode( array( 'userId' => $uid ) );
-					`,
-				{
-					env: {
-						E2E_DS_ROLE: roleSlug,
-						E2E_DS_USERNAME: username,
-						E2E_DS_ROLE_LABEL: label,
-						E2E_DS_CAPS: JSON.stringify(caps),
-					},
-					input: password,
-					json: true,
-				}
-			);
-			defer(`cleanup-user-${roleSlug}`, () =>
-				evalOwnedPhp(
-					runtime,
-					`
-						$existing = get_user_by( 'login', (string) getenv( 'E2E_DS_USERNAME' ) );
-						if ( $existing instanceof WP_User ) { require_once ABSPATH . 'wp-admin/includes/user.php'; wp_delete_user( $existing->ID ); }
-						remove_role( (string) getenv( 'E2E_DS_ROLE' ) );
-						`,
-					{
-						env: {
-							E2E_DS_ROLE: roleSlug,
-							E2E_DS_USERNAME: username,
-						},
-					}
-				)
-			);
-			return {
-				username,
-				password,
-				role: roleSlug,
-				userId: parsed.userId,
-			};
-		},
-		seedRestrictedUser() {
-			return ctx.seedUser(
-				'ran_e2e_restricted_installer',
-				'ran_e2e_restricted',
-				{ read: true, manage_options: true, install_plugins: true },
-				'E2E Restricted Installer'
-			);
-		},
-		trackActivity(action, provider = null) {
-			const priorMaxId = readMaxActivityId({ runtime });
-			defer(`cleanup-activity-${action}`, () =>
-				cleanupActivityRows(priorMaxId, action, provider, {
-					runtime,
-				})
-			);
-			return priorMaxId;
-		},
-		seedWpPusher() {
-			const activeSnap = snapshotOptions(['active_plugins'], {
-				runtime,
-			});
-			// LIFO: restore active_plugins before removing wppusher dir.
-			defer('remove-wppusher-fixture-dir', () =>
-				removeInertPlugin(
-					runtime,
-					INERT_PLUGINS.wppusher.slug,
-					INERT_PLUGINS.wppusher.slugPattern
-				)
-			);
-			defer('restore-active-plugins', () =>
-				restoreOptions(activeSnap, { runtime })
-			);
-			seedInertPlugin(runtime, INERT_PLUGINS.wppusher);
-		},
-		seedDbKeyWithoutPath() {
+			)
+		);
+		return attempt;
+	}
+	createZip(label, spec) {
+		const zip = createFixturePluginZip(this.runtime, spec);
+		this.defer(`remove-${label}-zip`, () =>
+			fs.rmSync(zip.zipPath, { force: true })
+		);
+		return zip;
+	}
+	stubReleaseRepo({
+		slug,
+		name,
+		repoId,
+		branchSha = 'a',
+		branchZipTag,
+		releases,
+	}) {
+		const repo = `e2e-fixtures/${slug}`;
+		const built = releases.map((r, i) => {
+			const ver = r.version ?? r.tag.replace(/^v/, '');
+			const zip =
+				r.zip ??
+				this.createZip(`${slug}-r${i}`, {
+					zipFilename: `${slug}-${ver}.zip`,
+					slug,
+					name,
+					version: ver,
+					updateUri: `https://github.com/${repo}`,
+				});
+			return { ...r, zip };
+		});
+		const branchRel = branchZipTag
+			? built.find((r) => r.tag === branchZipTag)
+			: built[built.length - 1];
+		this.stubManifest({
+			[repo]: buildStubRepo(repo, repoId, {
+				sha: branchSha,
+				zipPath: branchRel?.zip?.zipPath,
+				releases: built.map((r) => buildStubRelease(repo, r)),
+			}),
+		});
+		return { slug, repo, repoId };
+	}
+	createBlueprint(label, opts) {
+		const bp = createBlueprintFixture(this.runtime, opts);
+		this.defer(`remove-${label}-blueprint`, () =>
+			fs.rmSync(bp.zipPath, { force: true })
+		);
+		return bp;
+	}
+	createCorruptBlueprint(label, filename) {
+		const filePath = path.join(this.runtime.fixturesDir, filename);
+		fs.writeFileSync(
+			filePath,
+			'NOT-A-VALID-BLUEPRINT-ZIP-ARCHIVE\n',
+			'utf8'
+		);
+		this.defer(`remove-${label}-corrupt`, () =>
+			fs.rmSync(filePath, { force: true })
+		);
+		return filePath;
+	}
+	seedUser(roleSlug, username, caps, label = 'E2E Custom Role') {
+		const password = crypto.randomBytes(18).toString('base64url');
+		const parsed = evalOwnedPhp(
+			this.runtime,
+			`$role = (string) getenv( 'E2E_DS_ROLE' ); $user = (string) getenv( 'E2E_DS_USERNAME' );
+			$caps = json_decode( (string) getenv( 'E2E_DS_CAPS' ), true ); $pass = (string) file_get_contents( 'php://stdin' );
+			if ( ! is_array( $caps ) || ! str_starts_with( $role, 'ran_e2e_' ) || ! str_starts_with( $user, 'ran_e2e_' ) ) { throw new RuntimeException( 'Refusing invalid custom E2E role/user identifiers.' ); }
+			remove_role( $role ); add_role( $role, (string) getenv( 'E2E_DS_ROLE_LABEL' ), $caps );
+			$e = get_user_by( 'login', $user ); if ( $e instanceof WP_User ) { require_once ABSPATH . 'wp-admin/includes/user.php'; wp_delete_user( $e->ID ); }
+			$uid = wp_insert_user( array( 'user_login' => $user, 'user_pass' => $pass, 'user_email' => $user . '@example.invalid', 'role' => $role ) );
+			if ( is_wp_error( $uid ) || ! is_int( $uid ) || $uid <= 0 ) { throw new RuntimeException( 'Failed to create E2E custom role user.' ); }
+			echo wp_json_encode( array( 'userId' => $uid ) );`,
+			{
+				env: {
+					E2E_DS_ROLE: roleSlug,
+					E2E_DS_USERNAME: username,
+					E2E_DS_ROLE_LABEL: label,
+					E2E_DS_CAPS: JSON.stringify(caps),
+				},
+				input: password,
+				json: true,
+			}
+		);
+		this.defer(`cleanup-user-${roleSlug}`, () =>
 			evalOwnedPhp(
-				runtime,
-				`
-					if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ) { throw new RuntimeException( 'Refusing key-without-path seed: storage path constant is configured.' ); }
-					$store = new RAN\\Secrets\\SiteKeyStore(); $store->load_or_create();
-					if ( null === $store->load( false ) ) { throw new RuntimeException( 'Failed to verify seeded database encryption key.' ); }
-					`
+				this.runtime,
+				`$e = get_user_by( 'login', (string) getenv( 'E2E_DS_USERNAME' ) ); if ( $e instanceof WP_User ) { require_once ABSPATH . 'wp-admin/includes/user.php'; wp_delete_user( $e->ID ); } remove_role( (string) getenv( 'E2E_DS_ROLE' ) );`,
+				{ env: { E2E_DS_ROLE: roleSlug, E2E_DS_USERNAME: username } }
+			)
+		);
+		return { username, password, role: roleSlug, userId: parsed.userId };
+	}
+	trackActivity(action, provider = null) {
+		const priorMaxId = readMaxActivityId({ runtime: this.runtime });
+		this.defer(`cleanup-activity-${action}`, () =>
+			cleanupActivityRows(priorMaxId, action, provider, {
+				runtime: this.runtime,
+			})
+		);
+		return priorMaxId;
+	}
+	seedInertExtension(key, version) {
+		const spec = { ...INERT_PLUGINS[key], ...(version ? { version } : {}) };
+		const activeSnap = spec.activate
+			? snapshotOptions(['active_plugins'], { runtime: this.runtime })
+			: null;
+		this.defer(`remove-${key}-ext`, () =>
+			removeInertPlugin(this.runtime, spec.slug, spec.slugPattern)
+		);
+		if (activeSnap) {
+			this.defer(`restore-active-${key}`, () =>
+				restoreOptions(activeSnap, { runtime: this.runtime })
 			);
-			defer('clear-database-key', () =>
-				clearDatabaseEncryptionKey(runtime)
+		}
+		seedInertPlugin(this.runtime, spec);
+	}
+	seedWpPusher() {
+		this.seedInertExtension('wppusher');
+	}
+	seedWordPressOrgTransient(slug, version = '1.0.0') {
+		const backup = wpEval(
+			`echo base64_encode( serialize( get_site_transient( 'update_plugins' ) ) );`,
+			{},
+			{ runtime: this.runtime }
+		);
+		this.defer('restore-update-plugins-transient', () =>
+			wpEval(
+				`$raw = base64_decode( (string) getenv( 'E2E_DS_TR' ), true ); $val = false === $raw ? false : unserialize( $raw ); if ( false === $val ) { delete_site_transient( 'update_plugins' ); } else { set_site_transient( 'update_plugins', $val ); }`,
+				{ E2E_DS_TR: backup },
+				{ runtime: this.runtime }
+			)
+		);
+		evalOwnedPhp(
+			this.runtime,
+			`require_once ABSPATH . 'wp-admin/includes/plugin.php'; wp_clean_plugins_cache( true );
+			$slug = (string) getenv( 'E2E_DS_WPORG_SLUG' ); $ver = (string) getenv( 'E2E_DS_WPORG_VER' ); $plugin = $slug . '/' . $slug . '.php';
+			$rec = get_site_transient( 'update_plugins' ); $rec = is_object( $rec ) ? $rec : new stdClass(); $rec->last_checked = time();
+			foreach ( array( 'response', 'no_update', 'checked' ) as $k ) { $rec->$k = is_array( $rec->$k ?? null ) ? $rec->$k : array(); }
+			foreach ( get_plugins() as $f => $d ) { $rec->checked[ (string) $f ] = (string) ( $d['Version'] ?? '' ); }
+			$rec->checked[ $plugin ] = $ver;
+			$rec->no_update[ $plugin ] = (object) array( 'id' => 'w.org/plugins/' . $slug, 'slug' => $slug, 'plugin' => $plugin, 'new_version' => $ver, 'url' => 'https://wordpress.org/plugins/' . $slug . '/', 'package' => 'https://downloads.wordpress.org/plugin/' . $slug . '.' . $ver . '.zip' );
+			set_site_transient( 'update_plugins', $rec );`,
+			{ env: { E2E_DS_WPORG_SLUG: slug, E2E_DS_WPORG_VER: version } }
+		);
+	}
+	seedDbKeyWithoutPath() {
+		evalOwnedPhp(
+			this.runtime,
+			`if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ) { throw new RuntimeException( 'Refusing key-without-path seed: storage path constant is configured.' ); }
+			$store = new RAN\\Secrets\\SiteKeyStore(); $store->load_or_create();
+			if ( null === $store->load( false ) ) { throw new RuntimeException( 'Failed to verify seeded database encryption key.' ); }`
+		);
+		this.defer('clear-database-key', () =>
+			clearDatabaseEncryptionKey(this.runtime)
+		);
+	}
+	installMuPlugin(filename, phpBody) {
+		if (!/^e2e-ds-[a-z0-9-]+\.php$/.test(filename)) {
+			throw new Error(
+				`Invalid temporary MU-plugin filename: ${filename}`
 			);
-		},
-		installMuPlugin(filename, phpBody) {
-			if (!/^e2e-ds-[a-z0-9-]+\.php$/.test(filename)) {
-				throw new Error(
-					`Invalid temporary MU-plugin filename: ${filename}`
+		}
+		evalOwnedPhp(
+			this.runtime,
+			`$mu_dir = $content_root . DIRECTORY_SEPARATOR . 'mu-plugins'; wp_mkdir_p( $mu_dir ); $fn = (string) getenv( 'E2E_DS_MU_FILE' );
+			if ( 1 !== preg_match( '/\\Ae2e-ds-[a-z0-9-]+\\.php\\z/', $fn ) ) { throw new RuntimeException( 'Refusing invalid MU-plugin filename.' ); }
+			file_put_contents( $mu_dir . DIRECTORY_SEPARATOR . $fn, chr( 60 ) . "?php\\n" . (string) file_get_contents( 'php://stdin' ) . "\\n" );`,
+			{ env: { E2E_DS_MU_FILE: filename }, input: phpBody }
+		);
+		this.defer(`remove-mu-${filename}`, () =>
+			evalOwnedPhp(
+				this.runtime,
+				`$t = $content_root . DIRECTORY_SEPARATOR . 'mu-plugins' . DIRECTORY_SEPARATOR . (string) getenv( 'E2E_DS_MU_FILE' ); if ( is_file( $t ) && ! is_link( $t ) ) { unlink( $t ); }`,
+				{
+					env: { E2E_DS_MU_FILE: filename },
+				}
+			)
+		);
+	}
+	seedTransporterAdoptVsFresh() {
+		const zips = [
+			['ds-fresh', DS_FRESH_PLUGIN],
+			['ds-adopt', DS_ADOPT_PLUGIN],
+		].map(([label, p]) =>
+			this.createZip(label, {
+				zipFilename: `${p.slug}-main.zip`,
+				slug: p.slug,
+				name: p.name,
+				rootDir: `${p.slug}-main`,
+				updateUri: `https://github.com/${p.repo}`,
+			})
+		);
+		this.seedPlugins([
+			{ ...DS_FRESH_PLUGIN, installOnDisk: false, managed: false },
+			{ ...DS_ADOPT_PLUGIN, installOnDisk: true, managed: false },
+		]);
+		const blueprint = this.createBlueprint('adopt-vs-fresh', {
+			filename: 'e2e-ds-adopt-vs-fresh-blueprint.zip',
+			packages: [DS_FRESH_PLUGIN, DS_ADOPT_PLUGIN].map((p) => ({
+				identifier: p.file,
+				displayName: p.name,
+				repo: p.repo,
+				repoId: p.repoId,
+				branch: 'main',
+			})),
+		});
+		this.stubManifest({
+			[DS_FRESH_PLUGIN.repo]: buildStubRepo(
+				DS_FRESH_PLUGIN.repo,
+				DS_FRESH_PLUGIN.repoId,
+				{
+					sha: DS_FRESH_PLUGIN.sha,
+					zipPath: zips[0].zipPath,
+					directories: [],
+				}
+			),
+			[DS_ADOPT_PLUGIN.repo]: buildStubRepo(
+				DS_ADOPT_PLUGIN.repo,
+				DS_ADOPT_PLUGIN.repoId,
+				{
+					sha: DS_ADOPT_PLUGIN.sha,
+					zipPath: zips[1].zipPath,
+					directories: [],
+				}
+			),
+		});
+		return { blueprintZipPath: blueprint.zipPath };
+	}
+	seedInvalidInventory(pkg = 'e2e-ds-invalid-row/invalid.php') {
+		evalOwnedPhp(
+			this.runtime,
+			`$table = ran_booster_table_name(); $pkg = (string) getenv( 'E2E_DS_INVALID_PKG' );
+			$wpdb_delete_rows( $table, array( 'package' => $pkg ), 'Failed to clear invalid inventory row' );
+			$wpdb_insert_row( $table, array( 'package' => $pkg, 'repository' => 'not a valid repo locator!!!', 'branch' => '', 'package_type' => 1, 'deployment_policy' => 'invalid', 'source' => 'branch', 'source_revision' => 1, 'provider' => 'gh', 'provider_repository_id' => '', 'adoption_token' => null, 'private' => 0 ), 'Failed to insert invalid package inventory row' );`,
+			{ env: { E2E_DS_INVALID_PKG: pkg }, wpdb: true }
+		);
+		this.defer('cleanup-invalid-inventory-row', () =>
+			evalOwnedPhp(
+				this.runtime,
+				`$wpdb_delete_rows( ran_booster_table_name(), array( 'package' => (string) getenv( 'E2E_DS_INVALID_PKG' ) ), 'Failed to delete invalid inventory row' );`,
+				{
+					env: { E2E_DS_INVALID_PKG: pkg },
+					wpdb: true,
+				}
+			)
+		);
+	}
+	seedOverflowInventory() {
+		evalOwnedPhp(
+			this.runtime,
+			`$table = ran_booster_table_name(); $wpdb_exec_mutation( "DELETE FROM {$table} WHERE package LIKE 'e2e-ds-bulk-%'", 'Failed to clear pre-existing overflow inventory rows' );
+			$values = array();
+			for ( $i = 1; $i <= 101; $i++ ) { $slug = sprintf( 'e2e-ds-bulk-%03d', $i ); $rid = (string) ( 925000 + $i ); $values[] = $wpdb->prepare( '(%s, %s, %s, 1, %s, %s, 1, %s, %s, %s, 0)', $slug . '/' . $slug . '.php', 'e2e-fixtures/' . $slug, 'main', 'manual', 'branch', 'gh', $rid, RAN\\AdoptionIdentity::create( 'gh', $rid ) ); }
+			$wpdb_exec_mutation( "INSERT INTO {$table} (package, repository, branch, package_type, deployment_policy, source, source_revision, provider, provider_repository_id, adoption_token, private) VALUES " . implode( ', ', $values ), 'Failed to bulk insert 101 overflow inventory rows' );`,
+			{ wpdb: true }
+		);
+		this.defer('cleanup-overflow-inventory-rows', () =>
+			evalOwnedPhp(
+				this.runtime,
+				`$table = ran_booster_table_name(); $wpdb_exec_mutation( "DELETE FROM {$table} WHERE package LIKE 'e2e-ds-bulk-%'", 'Failed to delete overflow inventory rows' );`,
+				{ wpdb: true }
+			)
+		);
+	}
+	provisionLookupProfile({ storageTag, creds, lookupProfileId }) {
+		this.snapshotOptions(
+			['ran_booster_public_repository_lookup_profiles'],
+			`restore-${storageTag}-options`
+		);
+		const seeded = this.seedStorage(storageTag, { creds });
+		const resolvedLookupId =
+			typeof lookupProfileId === 'function'
+				? lookupProfileId(seeded)
+				: lookupProfileId;
+		wpEval(
+			`update_option( 'ran_booster_public_repository_lookup_profiles', array( 'gh' => (string) getenv( 'E2E_DS_LOOKUP_ID' ) ), false );`,
+			{ E2E_DS_LOOKUP_ID: resolvedLookupId },
+			{ runtime: this.runtime }
+		);
+		return { seeded, resolvedLookupId };
+	}
+	provisionWebhookError({
+		slug,
+		repoId,
+		storageTag,
+		pluginName,
+		credentialLabel,
+		webhooks = [],
+	}) {
+		const repo = `e2e-fixtures/${slug}`;
+		const stubBackup = snapshotStubManifest(this.runtime);
+		this.defer('restore-stub', () =>
+			restoreStubManifest(this.runtime, stubBackup)
+		);
+		this.snapshotOptions(
+			[
+				'ran_e2e_webhook_public_origin',
+				'ran_booster_assisted_hooks_installations',
+			],
+			'restore-wh-options'
+		);
+		this.seedPlugins([branchPlugin(slug, pluginName, repoId, 'automatic')]);
+		const seeded = this.seedStorage(storageTag, {
+			creds: [credentialLabel],
+			webhooks,
+		});
+		wpEval(
+			`update_option( 'ran_e2e_webhook_public_origin', (string) getenv( 'E2E_DS_WH_ORIGIN' ), false );`,
+			{ E2E_DS_WH_ORIGIN: 'https://webhook-ds.example.com' },
+			{ runtime: this.runtime }
+		);
+		const writeHookErrorManifest = (status, message, branchSha = '8') =>
+			writeDegradedStubManifest(this.runtime, {
+				[repo]: buildStubRepo(repo, repoId, {
+					sha: branchSha,
+					hooks: [],
+					hooksErrors: { POST: { status, message } },
+				}),
+			});
+		return { repo, seeded, writeHookErrorManifest };
+	}
+	gotoAdmin(relativeAdminPath) {
+		return this.page.goto(
+			`${this.runtime.baseUrl}/wp-admin/${relativeAdminPath}`,
+			{ waitUntil: 'domcontentloaded' }
+		);
+	}
+	gotoSection(sectionName) {
+		return navigateToBoosterSection(this.page, sectionName);
+	}
+	gotoPackageEdit(slug) {
+		return this.gotoAdmin(
+			`admin.php?page=ran-booster-plugins&package=${encodeURIComponent(`${slug}/${slug}.php`)}`
+		);
+	}
+	gotoRepoDetail(repoId) {
+		return this.gotoAdmin(
+			`admin.php?page=ran-booster&tab=gh&panel=repositories&repository=${encodeURIComponent(repoId)}`
+		);
+	}
+	async openDangerZone() {
+		const dz = await this.see('#ran-booster-danger-zone');
+		const toggle = this.btn('Danger zone', dz, false).first();
+		await ((await toggle.isVisible().catch(() => false))
+			? toggle.click()
+			: dz.locator('summary').click());
+		return dz;
+	}
+	async reviewBlueprint(
+		zipPath,
+		{
+			password = null,
+			expectStatus = null,
+			waitForReviewed = true,
+			timeout = 15_000,
+		} = {}
+	) {
+		const section = this.page.getByRole('region', {
+			name: 'Open a Blueprint',
+		});
+		if (!(await section.isVisible().catch(() => false))) {
+			await this.click(this.btn(/Open a Blueprint/i));
+			await expect(section).toBeVisible();
+		}
+		await section
+			.getByLabel('Blueprint ZIP (required)', { exact: true })
+			.setInputFiles(zipPath);
+		if (password !== null) {
+			await fillSecretInput(
+				section
+					.locator('input[type="password"], input[name*="pass"]')
+					.first(),
+				password
+			);
+		}
+		const reviewBtn = this.btn('Review Blueprint', section);
+		if (expectStatus !== null) {
+			await Promise.all([
+				this.page.waitForResponse(
+					(res) =>
+						res.url().includes('admin-ajax.php') &&
+						res.status() === expectStatus
+				),
+				reviewBtn.click(),
+			]);
+		} else {
+			await reviewBtn.click();
+			if (waitForReviewed) {
+				await expect(
+					section.getByText('Blueprint reviewed.')
+				).toBeVisible({ timeout });
+			}
+		}
+		return section;
+	}
+	waitForPostError(action) {
+		return Promise.all([
+			this.page.waitForResponse(
+				(res) =>
+					res.request().method() === 'POST' &&
+					res.url().includes('wp-admin/') &&
+					res.status() >= 400
+			),
+			action(),
+		]);
+	}
+	async assertAxeClean(
+		state,
+		{ viewports = ['desktop'], checkOverflow = false } = {}
+	) {
+		const multi = viewports.length > 1;
+		for (const vp of viewports) {
+			const viewport = typeof vp === 'string' ? VIEWPORTS[vp] : vp;
+			const label = typeof vp === 'string' ? vp : `${vp.width}px`;
+			if (multi || checkOverflow) {
+				await this.page.setViewportSize(viewport);
+				await waitForPaintSettle(this.page);
+			}
+			if (checkOverflow) {
+				await assertNoHorizontalOverflow(
+					this.page,
+					`${state} (${label})`
 				);
 			}
-			evalOwnedPhp(
-				runtime,
-				`
-					$mu_dir = $content_root . DIRECTORY_SEPARATOR . 'mu-plugins'; wp_mkdir_p( $mu_dir );
-					$fn = (string) getenv( 'E2E_DS_MU_FILE' );
-					if ( 1 !== preg_match( '/\\Ae2e-ds-[a-z0-9-]+\\.php\\z/', $fn ) ) { throw new RuntimeException( 'Refusing invalid MU-plugin filename.' ); }
-					file_put_contents( $mu_dir . DIRECTORY_SEPARATOR . $fn, chr( 60 ) . "?php\\n" . (string) file_get_contents( 'php://stdin' ) . "\\n" );
-					`,
-				{ env: { E2E_DS_MU_FILE: filename }, input: phpBody }
-			);
-			defer(`remove-mu-${filename}`, () =>
-				evalOwnedPhp(
-					runtime,
-					`$t = $content_root . DIRECTORY_SEPARATOR . 'mu-plugins' . DIRECTORY_SEPARATOR . (string) getenv( 'E2E_DS_MU_FILE' ); if ( is_file( $t ) && ! is_link( $t ) ) { unlink( $t ); }`,
-					{ env: { E2E_DS_MU_FILE: filename } }
-				)
-			);
-		},
-		seedTransporterAdoptVsFresh() {
-			const freshZip = ctx.createZip('ds-fresh', {
-				zipFilename: `${DS_FRESH_PLUGIN.slug}-main.zip`,
-				slug: DS_FRESH_PLUGIN.slug,
-				name: DS_FRESH_PLUGIN.name,
-				rootDir: `${DS_FRESH_PLUGIN.slug}-main`,
-				updateUri: `https://github.com/${DS_FRESH_PLUGIN.repo}`,
+			const axe = await scanBoosterAccessibility(this.page, {
+				journey: 'DEGRADED',
+				state: multi ? `${state}-${label}` : state,
+				media: 'default',
 			});
-			const adoptZip = ctx.createZip('ds-adopt', {
-				zipFilename: `${DS_ADOPT_PLUGIN.slug}-main.zip`,
-				slug: DS_ADOPT_PLUGIN.slug,
-				name: DS_ADOPT_PLUGIN.name,
-				rootDir: `${DS_ADOPT_PLUGIN.slug}-main`,
-				updateUri: `https://github.com/${DS_ADOPT_PLUGIN.repo}`,
-			});
-			ctx.seedPlugins([
-				{
-					slug: DS_FRESH_PLUGIN.slug,
-					name: DS_FRESH_PLUGIN.name,
-					repo: DS_FRESH_PLUGIN.repo,
-					installOnDisk: false,
-					managed: false,
-				},
-				{
-					slug: DS_ADOPT_PLUGIN.slug,
-					name: DS_ADOPT_PLUGIN.name,
-					repo: DS_ADOPT_PLUGIN.repo,
-					installOnDisk: true,
-					managed: false,
-				},
-			]);
-			const blueprint = ctx.createBlueprint('adopt-vs-fresh', {
-				filename: 'e2e-ds-adopt-vs-fresh-blueprint.zip',
-				packages: [DS_FRESH_PLUGIN, DS_ADOPT_PLUGIN].map((p) => ({
-					identifier: p.file,
-					displayName: p.name,
-					repo: p.repo,
-					repoId: p.repoId,
-					branch: 'main',
-				})),
-			});
-			ctx.stubManifest({
-				[DS_FRESH_PLUGIN.repo]: buildStubRepo(
-					DS_FRESH_PLUGIN.repo,
-					DS_FRESH_PLUGIN.repoId,
-					{
-						sha: DS_FRESH_PLUGIN.sha,
-						zipPath: freshZip.zipPath,
-						directories: [],
-					}
-				),
-				[DS_ADOPT_PLUGIN.repo]: buildStubRepo(
-					DS_ADOPT_PLUGIN.repo,
-					DS_ADOPT_PLUGIN.repoId,
-					{
-						sha: DS_ADOPT_PLUGIN.sha,
-						zipPath: adoptZip.zipPath,
-						directories: [],
-					}
-				),
-			});
-			return { blueprintZipPath: blueprint.zipPath };
-		},
-		seedInactiveBitbucket(version = '0.0.1') {
-			const spec = { ...INERT_PLUGINS.bitbucket, version };
-			seedInertPlugin(runtime, spec);
-			defer('remove-bitbucket-ext', () =>
-				removeInertPlugin(runtime, spec.slug, spec.slugPattern)
-			);
-		},
-		seedInactiveMigrator(version = '0.1.0-beta.15') {
-			const spec = { ...INERT_PLUGINS.migrator, version };
-			seedInertPlugin(runtime, spec);
-			defer('remove-migrator-ext', () =>
-				removeInertPlugin(runtime, spec.slug, spec.slugPattern)
-			);
-		},
-		seedInvalidInventory(pkg = 'e2e-ds-invalid-row/invalid.php') {
-			evalOwnedPhp(
-				runtime,
-				`
-					$table = ran_booster_table_name(); $pkg = (string) getenv( 'E2E_DS_INVALID_PKG' );
-					$wpdb_delete_rows( $table, array( 'package' => $pkg ), 'Failed to clear invalid inventory row' );
-					$wpdb_insert_row( $table, array(
-						'package' => $pkg, 'repository' => 'not a valid repo locator!!!', 'branch' => '',
-						'package_type' => 1, 'deployment_policy' => 'invalid', 'source' => 'branch',
-						'source_revision' => 1, 'provider' => 'gh', 'provider_repository_id' => '',
-						'adoption_token' => null, 'private' => 0,
-					), 'Failed to insert invalid package inventory row' );
-					`,
-				{ env: { E2E_DS_INVALID_PKG: pkg }, wpdb: true }
-			);
-			defer('cleanup-invalid-inventory-row', () =>
-				evalOwnedPhp(
-					runtime,
-					`$wpdb_delete_rows( ran_booster_table_name(), array( 'package' => (string) getenv( 'E2E_DS_INVALID_PKG' ) ), 'Failed to delete invalid inventory row' );`,
-					{ env: { E2E_DS_INVALID_PKG: pkg }, wpdb: true }
-				)
-			);
-		},
-		seedOverflowInventory() {
-			evalOwnedPhp(
-				runtime,
-				`
-					$table = ran_booster_table_name();
-					$wpdb_exec_mutation( "DELETE FROM {$table} WHERE package LIKE 'e2e-ds-bulk-%'", 'Failed to clear pre-existing overflow inventory rows' );
-					$values = array();
-					for ( $i = 1; $i <= 101; $i++ ) {
-						$slug = sprintf( 'e2e-ds-bulk-%03d', $i ); $rid = (string) ( 925000 + $i );
-						$values[] = $wpdb->prepare( '(%s, %s, %s, 1, %s, %s, 1, %s, %s, %s, 0)', $slug . '/' . $slug . '.php', 'e2e-fixtures/' . $slug, 'main', 'manual', 'branch', 'gh', $rid, RAN\\AdoptionIdentity::create( 'gh', $rid ) );
-					}
-					$wpdb_exec_mutation( "INSERT INTO {$table} (package, repository, branch, package_type, deployment_policy, source, source_revision, provider, provider_repository_id, adoption_token, private) VALUES " . implode( ', ', $values ), 'Failed to bulk insert 101 overflow inventory rows' );
-					`,
-				{ wpdb: true }
-			);
-			defer('cleanup-overflow-inventory-rows', () =>
-				evalOwnedPhp(
-					runtime,
-					`$table = ran_booster_table_name(); $wpdb_exec_mutation( "DELETE FROM {$table} WHERE package LIKE 'e2e-ds-bulk-%'", 'Failed to delete overflow inventory rows' );`,
-					{ wpdb: true }
-				)
-			);
-		},
-		provisionLookupProfile({ storageTag, credentials, lookupProfileId }) {
-			ctx.snapshotOptions(
-				['ran_booster_public_repository_lookup_profiles'],
-				`restore-${storageTag}-options`
-			);
-			ctx.cleanStorage(storageTag);
-			const seeded = provisionStorageAndSecrets(runtime, {
-				credentials,
-			});
-			const resolvedLookupId =
-				typeof lookupProfileId === 'function'
-					? lookupProfileId(seeded)
-					: lookupProfileId;
-			wpEval(
-				`update_option( 'ran_booster_public_repository_lookup_profiles', array( 'gh' => (string) getenv( 'E2E_DS_LOOKUP_ID' ) ), false );`,
-				{ E2E_DS_LOOKUP_ID: resolvedLookupId },
-				{ runtime }
-			);
-			return { seeded, resolvedLookupId };
-		},
-		provisionWebhookError({
-			slug,
-			repoId,
-			storageTag,
-			pluginName,
-			credentialLabel,
-			webhooks = [],
-		}) {
-			const repo = `e2e-fixtures/${slug}`;
-			const stubBackup = snapshotStubManifest(runtime);
-			defer('restore-stub', () =>
-				restoreStubManifest(runtime, stubBackup)
-			);
-			ctx.snapshotOptions(
-				[
-					'ran_e2e_webhook_public_origin',
-					'ran_booster_assisted_hooks_installations',
-				],
-				'restore-wh-options'
-			);
-			ctx.seedPlugins([
-				{
-					slug,
-					name: pluginName,
-					managed: true,
-					source: 'branch',
-					policy: 'automatic',
-					repo,
-					repoId,
-				},
-			]);
-			ctx.cleanStorage(storageTag);
-			wpEval(
-				`update_option( 'ran_e2e_webhook_public_origin', (string) getenv( 'E2E_DS_WH_ORIGIN' ), false );`,
-				{ E2E_DS_WH_ORIGIN: 'https://webhook-ds.example.com' },
-				{ runtime }
-			);
-			const seeded = provisionStorageAndSecrets(runtime, {
-				credentials: [
-					{
-						label: credentialLabel,
-						kind: 'fine-grained',
-						owner: 'e2e-fixtures',
-					},
-				],
-				webhooks,
-			});
-			const writeHookErrorManifest = (
-				status,
-				message,
-				branchSha = '8'
-			) => {
-				writeDegradedStubManifest(runtime, {
-					[repo]: buildStubRepo(repo, repoId, {
-						sha: branchSha,
-						hooks: [],
-						hooksErrors: { POST: { status, message } },
-					}),
-				});
-			};
-			return { repo, seeded, writeHookErrorManifest };
-		},
-		async gotoAdmin(relativeAdminPath) {
-			await page.goto(
-				`${runtime.baseUrl}/wp-admin/${relativeAdminPath}`,
-				{ waitUntil: 'domcontentloaded' }
-			);
-		},
-		async gotoSection(sectionName) {
-			await navigateToBoosterSection(page, sectionName);
-		},
-		async gotoPackageEdit(slug) {
-			await ctx.gotoAdmin(
-				`admin.php?page=ran-booster-plugins&package=${encodeURIComponent(`${slug}/${slug}.php`)}`
-			);
-		},
-		async gotoRepoDetail(repoId) {
-			await ctx.gotoAdmin(
-				`admin.php?page=ran-booster&tab=gh&panel=repositories&repository=${encodeURIComponent(repoId)}`
-			);
-		},
-		async openDangerZone() {
-			const dangerZone = page.locator('#ran-booster-danger-zone');
-			await expect(dangerZone).toBeVisible();
-			const toggle = dangerZone
-				.getByRole('button', { name: 'Danger zone' })
-				.first();
-			if (await toggle.isVisible().catch(() => false)) {
-				await toggle.click();
-			} else {
-				await dangerZone.locator('summary').click();
-			}
-			return dangerZone;
-		},
-		async reviewBlueprint(
-			zipPath,
-			{
-				password = null,
-				expectStatus = null,
-				waitForReviewed = true,
-				timeout = 15_000,
-			} = {}
-		) {
-			const importSection = page.getByRole('region', {
-				name: 'Open a Blueprint',
-			});
-			if (!(await importSection.isVisible().catch(() => false))) {
-				const openButton = page.getByRole('button', {
-					name: /Open a Blueprint/i,
-				});
-				await expect(openButton).toBeVisible();
-				await openButton.click();
-				await expect(importSection).toBeVisible();
-			}
-			await importSection
-				.getByLabel('Blueprint ZIP (required)', { exact: true })
-				.setInputFiles(zipPath);
-			if (password !== null) {
-				const passwordInput = importSection
-					.locator('input[type="password"], input[name*="pass"]')
-					.first();
-				await fillSecretInput(passwordInput, password);
-			}
-			const reviewButton = importSection.getByRole('button', {
-				name: 'Review Blueprint',
-				exact: true,
-			});
-			if (expectStatus !== null) {
-				await Promise.all([
-					page.waitForResponse(
-						(res) =>
-							res.url().includes('admin-ajax.php') &&
-							res.status() === expectStatus
-					),
-					reviewButton.click(),
-				]);
-			} else {
-				await reviewButton.click();
-				if (waitForReviewed) {
-					await expect(
-						importSection.getByText('Blueprint reviewed.')
-					).toBeVisible({ timeout });
-				}
-			}
-			return importSection;
-		},
-		async assertAxeClean(
-			state,
-			{ viewports = ['desktop'], checkOverflow = false } = {}
-		) {
-			const multiViewport = viewports.length > 1;
-			for (const vp of viewports) {
-				const viewport = typeof vp === 'string' ? VIEWPORTS[vp] : vp;
-				const label = typeof vp === 'string' ? vp : `${vp.width}px`;
-				if (multiViewport || checkOverflow) {
-					await page.setViewportSize(viewport);
-					await waitForPaintSettle(page);
-				}
-				if (checkOverflow) {
-					await assertNoHorizontalOverflow(
-						page,
-						`${state} (${label})`
-					);
-				}
-				const axe = await scanBoosterAccessibility(page, {
-					journey: 'DEGRADED',
-					state: multiViewport ? `${state}-${label}` : state,
-					media: 'default',
-				});
-				expect(axe.violationCount).toBe(0);
-			}
-			if (multiViewport) {
-				await page.setViewportSize(VIEWPORTS.desktop);
-			}
-		},
-		filterHttpErrors(statusPattern, endpointPattern) {
-			return filterExpectedHttpConsoleErrors(
-				ctx.errors,
-				statusPattern,
-				endpointPattern
-			);
-		},
-		async capture(extraOptions = {}) {
-			ctx.captured = true;
-			return captureDegradedScenario(page, {
-				id,
-				errors: ctx.errors,
-				phpLogOffset: ctx.phpLogOffset,
-				runtime,
-				...extraOptions,
-			});
-		},
-	};
-	return ctx;
+			expect(axe.violationCount).toBe(0);
+		}
+		if (multi) {
+			await this.page.setViewportSize(VIEWPORTS.desktop);
+		}
+	}
+	filterHttpErrors(statusPattern, endpointPattern) {
+		return filterExpectedHttpConsoleErrors(
+			this.errors,
+			statusPattern,
+			endpointPattern
+		);
+	}
+	async capture(extraOptions = {}) {
+		this.captured = true;
+		return captureDegradedScenario(this.page, {
+			id: this.id,
+			errors: this.errors,
+			phpLogOffset: this.phpLogOffset,
+			runtime: this.runtime,
+			...extraOptions,
+		});
+	}
 }
 
 /**
@@ -1537,14 +1435,12 @@ export function createDegradedSuite() {
 			);
 			constantsBridge = installDegradedConstantsBridge(runtime);
 		});
-
 		test.beforeEach(() => {
 			cleanupTasks = [];
 			if (constantsBridge) {
 				setDegradedConstants(constantsBridge, {});
 			}
 		});
-
 		test.afterEach(() => {
 			const steps = cleanupTasks.slice().reverse();
 			cleanupTasks = [];
@@ -1558,7 +1454,6 @@ export function createDegradedSuite() {
 				runTeardownSteps(steps);
 			}
 		});
-
 		test.afterAll(() => {
 			try {
 				const recorded = loadRecordedScenarios(
@@ -1587,6 +1482,15 @@ export function createDegradedSuite() {
 			user = 'admin',
 			section,
 			adminPath,
+			packageSlug,
+			repoId,
+			options,
+			activity,
+			plugin,
+			plugins,
+			storage,
+			attempt,
+			releaseRepo,
 			setup,
 			verify,
 			afterCapture,
@@ -1596,22 +1500,65 @@ export function createDegradedSuite() {
 		requireHarnessOwnedSite(runtime);
 		resetE2eLogs(runtime);
 
-		const ctx = createScenarioContext({
+		const ctx = new ScenarioContext({
 			page,
 			runtime,
 			id,
 			getBridge: () => constantsBridge,
 			defer: (name, fn) => cleanupTasks.push([name, fn]),
 		});
-
 		if (constants) {
 			ctx.setConstants(constants);
 		}
-		const setupState = setup ? await setup(ctx) : undefined;
+		if (activity) {
+			ctx.trackActivity(activity[0], activity[1] ?? null);
+		}
+		if (options) {
+			ctx.snapshotOptions(options);
+		}
+		const pluginList = plugin ? [plugin] : plugins;
+		if (pluginList) {
+			ctx.seedPlugins(pluginList);
+		}
+		let setupState = storage
+			? ctx.seedStorage(storage.tag, storage)
+			: undefined;
+		if (attempt) {
+			setupState = ctx.seedAttempt({
+				...(plugin
+					? {
+							slug: plugin.slug,
+							repo: plugin.repo ?? `e2e-fixtures/${plugin.slug}`,
+							repoId: plugin.repoId,
+						}
+					: {}),
+				...attempt,
+			});
+		}
+		if (releaseRepo) {
+			setupState = ctx.stubReleaseRepo({
+				...(plugin
+					? {
+							slug: plugin.slug,
+							name: plugin.name,
+							repoId: plugin.repoId,
+						}
+					: {}),
+				...releaseRepo,
+			});
+		}
+		if (setup) {
+			setupState = await setup(ctx, setupState);
+		}
 
 		let authUser = null;
 		if (user === 'restricted') {
-			authUser = ctx.seedRestrictedUser();
+			authUser = ctx.seedUser(
+				'ran_e2e_restricted_installer',
+				'ran_e2e_restricted',
+				{ read: true, manage_options: true, install_plugins: true },
+				'E2E Restricted Installer'
+			);
 		} else if (user && typeof user === 'object') {
 			authUser = ctx.seedUser(
 				user.role,
@@ -1624,7 +1571,6 @@ export function createDegradedSuite() {
 		ctx.errors = trackBrowserErrors(page);
 		ctx.phpLogOffset = capturePhpLogOffset(runtime);
 		await page.setViewportSize(VIEWPORTS.desktop);
-
 		if (authUser) {
 			await loginAsUser(
 				page,
@@ -1638,6 +1584,10 @@ export function createDegradedSuite() {
 
 		if (section) {
 			await ctx.gotoSection(section);
+		} else if (packageSlug) {
+			await ctx.gotoPackageEdit(packageSlug);
+		} else if (repoId) {
+			await ctx.gotoRepoDetail(repoId);
 		} else if (adminPath) {
 			await ctx.gotoAdmin(
 				typeof adminPath === 'function'
@@ -1654,7 +1604,6 @@ export function createDegradedSuite() {
 					: {}
 			);
 		}
-
 		if (afterCapture) {
 			await afterCapture(ctx, setupState);
 			await assertNoPhpErrors(page, {
@@ -1663,7 +1612,6 @@ export function createDegradedSuite() {
 			});
 			ctx.errors.assertClean();
 		}
-
 		assertZeroBlockedOutbound(runtime);
 	}
 

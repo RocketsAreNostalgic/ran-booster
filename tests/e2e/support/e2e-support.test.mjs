@@ -35,13 +35,28 @@ import {
 const SUPPORT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const STUB_ROUTER_PATH = path.join(SUPPORT_DIR, 'provider-stub-router.php');
 const INTERCEPT_MU_PATH = path.join(SUPPORT_DIR, 'e2e-http-intercept.php');
+const WEBHOOK_URL =
+	'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh';
+const AUTH_HEADERS = { Authorization: 'Bearer synthetic-test-token' };
+
+const makeHook = (id, secret) => ({
+	id,
+	name: 'web',
+	active: true,
+	events: ['push'],
+	config: {
+		url: WEBHOOK_URL,
+		content_type: 'json',
+		insecure_ssl: '0',
+		secret,
+	},
+});
 
 async function waitForStubReady(baseUrl, timeoutMs = 10_000) {
 	const deadline = Date.now() + timeoutMs;
 	for (;;) {
 		try {
-			const res = await fetch(`${baseUrl}/__e2e/ready`);
-			if (res.ok) {
+			if ((await fetch(`${baseUrl}/__e2e/ready`)).ok) {
 				return;
 			}
 		} catch {
@@ -56,59 +71,14 @@ async function waitForStubReady(baseUrl, timeoutMs = 10_000) {
 	}
 }
 
-test('provider-stub-router strips config.secret from manifest-seeded hooks, disk-loaded hooks, GET list/item responses, POST/PATCH, and logs', async () => {
-	const root = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-stub-sanitize-')
-	);
+async function withStubServer(prefix, initialManifest, fn) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 	const manifestPath = path.join(root, 'manifest.json');
-	const hooksStatePath = path.join(root, 'hooks-state.json');
 	const stubLogPath = path.join(root, 'stub.jsonl');
-	const serverLogPath = path.join(root, 'stub-server.log');
+	const writeManifest = (m) =>
+		fs.writeFileSync(manifestPath, JSON.stringify(m, null, 2), 'utf8');
 	fs.writeFileSync(stubLogPath, '', 'utf8');
-
-	const seededSecret = 'seeded_manifest_secret_canary_9911';
-	const diskSecret = 'disk_loaded_secret_canary_8822';
-	const postedSecret = 'posted_hook_secret_canary_7733';
-	const patchedSecret = 'patched_hook_secret_canary_6644';
-
-	const writeManifest = (manifest) => {
-		fs.writeFileSync(
-			manifestPath,
-			JSON.stringify(manifest, null, 2),
-			'utf8'
-		);
-	};
-
-	// 1. Seed manifest hook with config.secret (no hooks_state_file first).
-	writeManifest({
-		repositories: {
-			'e2e-fixtures/seeded-repo': {
-				id: 9901,
-				name: 'seeded-repo',
-				full_name: 'e2e-fixtures/seeded-repo',
-				hooks: [
-					{
-						id: 5101,
-						name: 'web',
-						active: true,
-						events: ['push'],
-						config: {
-							url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-							content_type: 'json',
-							insecure_ssl: '0',
-							secret: seededSecret,
-						},
-					},
-				],
-			},
-			'e2e-fixtures/disk-repo': {
-				id: 9902,
-				name: 'disk-repo',
-				full_name: 'e2e-fixtures/disk-repo',
-				hooks: [],
-			},
-		},
-	});
+	writeManifest(initialManifest);
 
 	const port = await allocatePort();
 	const baseUrl = `http://127.0.0.1:${port}`;
@@ -122,216 +92,156 @@ test('provider-stub-router strips config.secret from manifest-seeded hooks, disk
 				RAN_E2E_STUB_MANIFEST: manifestPath,
 				RAN_E2E_STUB_LOG: stubLogPath,
 			},
-			logFile: serverLogPath,
+			logFile: path.join(root, 'stub-server.log'),
 		}
 	);
-
 	try {
 		await waitForStubReady(baseUrl);
-		const authHeaders = { Authorization: 'Bearer synthetic-test-token' };
-
-		// GET /hooks for manifest-seeded repo must strip config.secret.
-		const seededListRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/seeded-repo/hooks`,
-			{ headers: authHeaders }
-		);
-		assert.equal(seededListRes.status, 200);
-		const seededListRaw = await seededListRes.text();
-		assert.equal(seededListRaw.includes(seededSecret), false);
-		const seededList = JSON.parse(seededListRaw);
-		assert.equal(seededList.length, 1);
-		assert.equal(seededList[0].id, 5101);
-		assert.equal(
-			Object.prototype.hasOwnProperty.call(
-				seededList[0].config,
-				'secret'
-			),
-			false
-		);
-
-		// GET /hooks/{id} for manifest-seeded repo must also strip config.secret.
-		const seededItemRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/seeded-repo/hooks/5101`,
-			{ headers: authHeaders }
-		);
-		assert.equal(seededItemRes.status, 200);
-		const seededItemRaw = await seededItemRes.text();
-		assert.equal(seededItemRaw.includes(seededSecret), false);
-		const seededItem = JSON.parse(seededItemRaw);
-		assert.equal(seededItem.id, 5101);
-		assert.equal(
-			Object.prototype.hasOwnProperty.call(seededItem.config, 'secret'),
-			false
-		);
-
-		// 2. Now enable disk-backed hooks_state_file pre-populated with a raw config.secret.
-		fs.writeFileSync(
-			hooksStatePath,
-			JSON.stringify({
-				next_id: 5200,
-				repos: {
-					'e2e-fixtures/disk-repo': [
-						{
-							id: 5201,
-							name: 'web',
-							active: true,
-							events: ['push'],
-							config: {
-								url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-								content_type: 'json',
-								insecure_ssl: '0',
-								secret: diskSecret,
-							},
-						},
-					],
-				},
-			}),
-			'utf8'
-		);
-		writeManifest({
-			hooks_state_file: hooksStatePath,
-			repositories: {
-				'e2e-fixtures/seeded-repo': {
-					id: 9901,
-					name: 'seeded-repo',
-					full_name: 'e2e-fixtures/seeded-repo',
-					hooks: [
-						{
-							id: 5101,
-							name: 'web',
-							active: true,
-							events: ['push'],
-							config: {
-								url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-								content_type: 'json',
-								insecure_ssl: '0',
-								secret: seededSecret,
-							},
-						},
-					],
-				},
-				'e2e-fixtures/disk-repo': {
-					id: 9902,
-					name: 'disk-repo',
-					full_name: 'e2e-fixtures/disk-repo',
-					hooks: [],
-				},
-			},
-		});
-
-		const diskListRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks`,
-			{ headers: authHeaders }
-		);
-		assert.equal(diskListRes.status, 200);
-		const diskListRaw = await diskListRes.text();
-		assert.equal(diskListRaw.includes(diskSecret), false);
-		const diskList = JSON.parse(diskListRaw);
-		assert.equal(diskList.length, 1);
-		assert.equal(diskList[0].id, 5201);
-		assert.equal(
-			Object.prototype.hasOwnProperty.call(diskList[0].config, 'secret'),
-			false
-		);
-
-		const diskItemRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks/5201`,
-			{ headers: authHeaders }
-		);
-		assert.equal(diskItemRes.status, 200);
-		const diskItemRaw = await diskItemRes.text();
-		assert.equal(diskItemRaw.includes(diskSecret), false);
-		assert.equal(
-			Object.prototype.hasOwnProperty.call(
-				JSON.parse(diskItemRaw).config,
-				'secret'
-			),
-			false
-		);
-
-		// POST + PATCH with config.secret must never echo or store config.secret.
-		const postRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks`,
-			{
-				method: 'POST',
-				headers: {
-					...authHeaders,
-					'Content-Type': 'application/json',
-				},
-				body: JSON.stringify({
-					name: 'web',
-					active: true,
-					events: ['push'],
-					config: {
-						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-						content_type: 'json',
-						secret: postedSecret,
-					},
-				}),
-			}
-		);
-		assert.equal(postRes.status, 201);
-		const postRaw = await postRes.text();
-		assert.equal(postRaw.includes(postedSecret), false);
-		const createdHook = JSON.parse(postRaw);
-		assert.equal(
-			Object.prototype.hasOwnProperty.call(createdHook.config, 'secret'),
-			false
-		);
-
-		const patchRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/disk-repo/hooks/${createdHook.id}`,
-			{
-				method: 'PATCH',
-				headers: {
-					...authHeaders,
-					'Content-Type': 'application/json',
-				},
-				body: JSON.stringify({
-					config: {
-						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-						secret: patchedSecret,
-					},
-				}),
-			}
-		);
-		assert.equal(patchRes.status, 200);
-		const patchRaw = await patchRes.text();
-		assert.equal(patchRaw.includes(patchedSecret), false);
-
-		// Verify disk state file and stub log contain ZERO secrets.
-		const persistedDiskState = fs.readFileSync(hooksStatePath, 'utf8');
-		const stubLogRaw = fs.readFileSync(stubLogPath, 'utf8');
-		for (const secret of [
-			seededSecret,
-			diskSecret,
-			postedSecret,
-			patchedSecret,
-		]) {
-			assert.equal(persistedDiskState.includes(secret), false);
-			assert.equal(stubLogRaw.includes(secret), false);
-		}
-		assert.equal(persistedDiskState.includes('"secret"'), false);
+		return await fn({ root, baseUrl, stubLogPath, writeManifest });
 	} finally {
 		await killProcessGroup(proc.pid, port);
 		fs.rmSync(root, { recursive: true, force: true });
 	}
+}
+
+test('provider-stub-router strips config.secret from manifest-seeded hooks, disk-loaded hooks, GET list/item responses, POST/PATCH, and logs', async () => {
+	const seededSecret = 'seeded_manifest_secret_canary_9911';
+	const diskSecret = 'disk_loaded_secret_canary_8822';
+	const postedSecret = 'posted_hook_secret_canary_7733';
+	const patchedSecret = 'patched_hook_secret_canary_6644';
+	const repositories = {
+		'e2e-fixtures/seeded-repo': {
+			id: 9901,
+			name: 'seeded-repo',
+			full_name: 'e2e-fixtures/seeded-repo',
+			hooks: [makeHook(5101, seededSecret)],
+		},
+		'e2e-fixtures/disk-repo': {
+			id: 9902,
+			name: 'disk-repo',
+			full_name: 'e2e-fixtures/disk-repo',
+			hooks: [],
+		},
+	};
+
+	await withStubServer(
+		'ran-e2e-stub-sanitize-',
+		{ repositories },
+		async ({ root, baseUrl, stubLogPath, writeManifest }) => {
+			const assertSanitized = async (
+				url,
+				secret,
+				expectedStatus = 200,
+				init = { headers: AUTH_HEADERS }
+			) => {
+				const res = await fetch(`${baseUrl}${url}`, init);
+				assert.equal(res.status, expectedStatus);
+				const raw = await res.text();
+				assert.equal(raw.includes(secret), false);
+				return JSON.parse(raw);
+			};
+			const assertNoConfigSecret = (hook) =>
+				assert.equal(
+					Object.prototype.hasOwnProperty.call(hook.config, 'secret'),
+					false
+				);
+
+			const assertHookEndpoints = async (repo, id, secret) => {
+				const list = await assertSanitized(
+					`/repos/e2e-fixtures/${repo}/hooks`,
+					secret
+				);
+				assert.equal(list.length, 1);
+				assert.equal(list[0].id, id);
+				assertNoConfigSecret(list[0]);
+				const item = await assertSanitized(
+					`/repos/e2e-fixtures/${repo}/hooks/${id}`,
+					secret
+				);
+				assert.equal(item.id, id);
+				assertNoConfigSecret(item);
+			};
+
+			// 1. Manifest-seeded repo GET list & GET item strip config.secret.
+			await assertHookEndpoints('seeded-repo', 5101, seededSecret);
+
+			// 2. Disk-backed hooks_state_file pre-populated with raw config.secret.
+			const hooksStatePath = path.join(root, 'hooks-state.json');
+			fs.writeFileSync(
+				hooksStatePath,
+				JSON.stringify({
+					next_id: 5200,
+					repos: {
+						'e2e-fixtures/disk-repo': [makeHook(5201, diskSecret)],
+					},
+				}),
+				'utf8'
+			);
+			writeManifest({ hooks_state_file: hooksStatePath, repositories });
+			await assertHookEndpoints('disk-repo', 5201, diskSecret);
+
+			// 3. POST + PATCH with config.secret never echo or persist config.secret.
+			const jsonHeaders = {
+				...AUTH_HEADERS,
+				'Content-Type': 'application/json',
+			};
+			const created = await assertSanitized(
+				'/repos/e2e-fixtures/disk-repo/hooks',
+				postedSecret,
+				201,
+				{
+					method: 'POST',
+					headers: jsonHeaders,
+					body: JSON.stringify({
+						name: 'web',
+						active: true,
+						events: ['push'],
+						config: {
+							url: WEBHOOK_URL,
+							content_type: 'json',
+							secret: postedSecret,
+						},
+					}),
+				}
+			);
+			assertNoConfigSecret(created);
+
+			await assertSanitized(
+				`/repos/e2e-fixtures/disk-repo/hooks/${created.id}`,
+				patchedSecret,
+				200,
+				{
+					method: 'PATCH',
+					headers: jsonHeaders,
+					body: JSON.stringify({
+						config: { url: WEBHOOK_URL, secret: patchedSecret },
+					}),
+				}
+			);
+
+			// 4. Disk state file and stub log contain zero secrets.
+			const diskState = fs.readFileSync(hooksStatePath, 'utf8');
+			const stubLog = fs.readFileSync(stubLogPath, 'utf8');
+			for (const secret of [
+				seededSecret,
+				diskSecret,
+				postedSecret,
+				patchedSecret,
+			]) {
+				assert.equal(diskState.includes(secret), false);
+				assert.equal(stubLog.includes(secret), false);
+			}
+			assert.equal(diskState.includes('"secret"'), false);
+		}
+	);
 });
 
 test('provider-stub-router resolves /contents/{path} directories by both branch name and commit SHA', async () => {
-	const root = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-stub-contents-')
-	);
-	const manifestPath = path.join(root, 'manifest.json');
-	const stubLogPath = path.join(root, 'stub.jsonl');
-	const serverLogPath = path.join(root, 'stub-server.log');
-	fs.writeFileSync(stubLogPath, '', 'utf8');
-
 	const developSha = '2a4b6c8d0e'.repeat(4);
 	assert.notEqual(developSha.toUpperCase(), developSha);
-	fs.writeFileSync(
-		manifestPath,
-		JSON.stringify({
+	await withStubServer(
+		'ran-e2e-stub-contents-',
+		{
 			repositories: {
 				'e2e-fixtures/subdir-repo': {
 					id: 9903,
@@ -339,10 +249,7 @@ test('provider-stub-router resolves /contents/{path} directories by both branch 
 					full_name: 'e2e-fixtures/subdir-repo',
 					default_branch: 'main',
 					branches: {
-						main: {
-							sha: '1'.repeat(40),
-							directories: [],
-						},
+						main: { sha: '1'.repeat(40), directories: [] },
 						develop: {
 							sha: developSha,
 							directories: ['packages/plugin'],
@@ -350,72 +257,46 @@ test('provider-stub-router resolves /contents/{path} directories by both branch 
 					},
 				},
 			},
-		}),
-		'utf8'
-	);
+		},
+		async ({ baseUrl }) => {
+			const byBranch = await fetch(
+				`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/plugin?ref=develop`
+			);
+			assert.equal(byBranch.status, 200);
+			const byBranchBody = await byBranch.json();
+			assert.equal(Array.isArray(byBranchBody), true);
+			assert.equal(byBranchBody[0].path, 'packages/plugin');
 
-	const port = await allocatePort();
-	const baseUrl = `http://127.0.0.1:${port}`;
-	const proc = await spawnProcessGroup(
-		resolvePhpBin(),
-		['-S', `127.0.0.1:${port}`, STUB_ROUTER_PATH],
-		{
-			cwd: root,
-			env: {
-				...process.env,
-				RAN_E2E_STUB_MANIFEST: manifestPath,
-				RAN_E2E_STUB_LOG: stubLogPath,
-			},
-			logFile: serverLogPath,
+			const bySha = await fetch(
+				`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/plugin?ref=${developSha.toUpperCase()}`
+			);
+			assert.equal(bySha.status, 200);
+			const byShaBody = await bySha.json();
+			assert.equal(Array.isArray(byShaBody), true);
+			assert.equal(byShaBody[0].type, 'dir');
+
+			assert.equal(
+				(
+					await fetch(
+						`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/missing?ref=${developSha}`
+					)
+				).status,
+				404
+			);
+			const commitRes = await fetch(
+				`${baseUrl}/repos/e2e-fixtures/subdir-repo/commits/${developSha.toUpperCase()}`
+			);
+			assert.equal(commitRes.status, 200);
+			assert.equal(await commitRes.text(), developSha);
 		}
 	);
-
-	try {
-		await waitForStubReady(baseUrl);
-
-		const byBranchRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/plugin?ref=develop`
-		);
-		assert.equal(byBranchRes.status, 200);
-		const byBranchBody = await byBranchRes.json();
-		assert.equal(Array.isArray(byBranchBody), true);
-		assert.equal(byBranchBody[0].path, 'packages/plugin');
-
-		const byShaRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/plugin?ref=${developSha.toUpperCase()}`
-		);
-		assert.equal(byShaRes.status, 200);
-		const byShaBody = await byShaRes.json();
-		assert.equal(Array.isArray(byShaBody), true);
-		assert.equal(byShaBody[0].type, 'dir');
-
-		const missingRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/subdir-repo/contents/packages/missing?ref=${developSha}`
-		);
-		assert.equal(missingRes.status, 404);
-
-		const commitByShaRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/subdir-repo/commits/${developSha.toUpperCase()}`
-		);
-		assert.equal(commitByShaRes.status, 200);
-		assert.equal(await commitByShaRes.text(), developSha);
-	} finally {
-		await killProcessGroup(proc.pid, port);
-		fs.rmSync(root, { recursive: true, force: true });
-	}
 });
 
 test('provider-stub-router honors method-scoped hooks_errors and bounded delay_ms without leaking secrets', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ran-e2e-stub-errors-'));
-	const manifestPath = path.join(root, 'manifest.json');
-	const stubLogPath = path.join(root, 'stub.jsonl');
-	const serverLogPath = path.join(root, 'stub-server.log');
-	fs.writeFileSync(stubLogPath, '', 'utf8');
-
-	const canarySecret = 'hooks_error_secret_canary_5511';
-	fs.writeFileSync(
-		manifestPath,
-		JSON.stringify({
+	const canary = 'hooks_error_secret_canary_5511';
+	await withStubServer(
+		'ran-e2e-stub-errors-',
+		{
 			repositories: {
 				'e2e-fixtures/err-repo': {
 					id: 9904,
@@ -428,92 +309,55 @@ test('provider-stub-router honors method-scoped hooks_errors and bounded delay_m
 							message:
 								'Resource not accessible by personal access token',
 						},
-						PATCH: {
-							status: 502,
-							message: 'Bad Gateway',
-						},
+						PATCH: { status: 502, message: 'Bad Gateway' },
 					},
 				},
 			},
-		}),
-		'utf8'
-	);
+		},
+		async ({ baseUrl, stubLogPath }) => {
+			const headers = {
+				...AUTH_HEADERS,
+				'Content-Type': 'application/json',
+			};
+			const startedAt = Date.now();
+			assert.equal(
+				(
+					await fetch(`${baseUrl}/repos/e2e-fixtures/err-repo`, {
+						headers,
+					})
+				).status,
+				200
+			);
+			const elapsedMs = Date.now() - startedAt;
+			assert.ok(
+				elapsedMs >= 30,
+				`Expected delay_ms >= 30ms, got ${elapsedMs}`
+			);
 
-	const port = await allocatePort();
-	const baseUrl = `http://127.0.0.1:${port}`;
-	const proc = await spawnProcessGroup(
-		resolvePhpBin(),
-		['-S', `127.0.0.1:${port}`, STUB_ROUTER_PATH],
-		{
-			cwd: root,
-			env: {
-				...process.env,
-				RAN_E2E_STUB_MANIFEST: manifestPath,
-				RAN_E2E_STUB_LOG: stubLogPath,
-			},
-			logFile: serverLogPath,
+			const body = JSON.stringify({
+				config: { url: WEBHOOK_URL, secret: canary },
+			});
+			const postRes = await fetch(
+				`${baseUrl}/repos/e2e-fixtures/err-repo/hooks`,
+				{ method: 'POST', headers, body }
+			);
+			assert.equal(postRes.status, 403);
+			const postRaw = await postRes.text();
+			assert.equal(postRaw.includes(canary), false);
+			assert.match(postRaw, /Resource not accessible/);
+
+			const patchRes = await fetch(
+				`${baseUrl}/repos/e2e-fixtures/err-repo/hooks/5001`,
+				{ method: 'PATCH', headers, body }
+			);
+			assert.equal(patchRes.status, 502);
+			assert.equal((await patchRes.text()).includes(canary), false);
+			assert.equal(
+				fs.readFileSync(stubLogPath, 'utf8').includes(canary),
+				false
+			);
 		}
 	);
-
-	try {
-		await waitForStubReady(baseUrl);
-		const authHeaders = {
-			Authorization: 'Bearer synthetic-test-token',
-			'Content-Type': 'application/json',
-		};
-
-		const startedAt = Date.now();
-		const repoRes = await fetch(`${baseUrl}/repos/e2e-fixtures/err-repo`, {
-			headers: authHeaders,
-		});
-		const elapsedMs = Date.now() - startedAt;
-		assert.equal(repoRes.status, 200);
-		assert.ok(
-			elapsedMs >= 30,
-			`Expected delay_ms >= 30ms, got ${elapsedMs}`
-		);
-
-		const postRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/err-repo/hooks`,
-			{
-				method: 'POST',
-				headers: authHeaders,
-				body: JSON.stringify({
-					config: {
-						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-						secret: canarySecret,
-					},
-				}),
-			}
-		);
-		assert.equal(postRes.status, 403);
-		const postRaw = await postRes.text();
-		assert.equal(postRaw.includes(canarySecret), false);
-		assert.match(postRaw, /Resource not accessible/);
-
-		const patchRes = await fetch(
-			`${baseUrl}/repos/e2e-fixtures/err-repo/hooks/5001`,
-			{
-				method: 'PATCH',
-				headers: authHeaders,
-				body: JSON.stringify({
-					config: {
-						url: 'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-						secret: canarySecret,
-					},
-				}),
-			}
-		);
-		assert.equal(patchRes.status, 502);
-		const patchRaw = await patchRes.text();
-		assert.equal(patchRaw.includes(canarySecret), false);
-
-		const stubLogRaw = fs.readFileSync(stubLogPath, 'utf8');
-		assert.equal(stubLogRaw.includes(canarySecret), false);
-	} finally {
-		await killProcessGroup(proc.pid, port);
-		fs.rmSync(root, { recursive: true, force: true });
-	}
 });
 
 test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as https://<host>[:<port>] only', () => {
@@ -521,85 +365,56 @@ test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as htt
 		path.join(os.tmpdir(), 'ran-e2e-origin-validate-')
 	);
 	try {
-		const heartbeatPath = path.join(root, 'heartbeat.txt');
-		const harnessScript = `
+		const script = `
 			define( 'ABSPATH', ${JSON.stringify(`${root}/`)} );
-			define( 'RAN_E2E_HEARTBEAT_FILE', ${JSON.stringify(heartbeatPath)} );
+			define( 'RAN_E2E_HEARTBEAT_FILE', ${JSON.stringify(path.join(root, 'heartbeat.txt'))} );
 			$GLOBALS['e2e_filters'] = array();
 			$GLOBALS['e2e_options'] = array( 'siteurl' => 'http://127.0.0.1:41234' );
-			function get_option( $name, $default = false ) {
-				return array_key_exists( $name, $GLOBALS['e2e_options'] ) ? $GLOBALS['e2e_options'][ $name ] : $default;
-			}
-			function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
-				$GLOBALS['e2e_filters'][ $tag ][] = $callback;
-			}
-			function wp_parse_url( $url, $component = -1 ) {
-				return parse_url( $url, $component );
-			}
-			function wp_json_encode( $data ) {
-				return json_encode( $data );
-			}
+			function get_option( $n, $d = false ) { return array_key_exists( $n, $GLOBALS['e2e_options'] ) ? $GLOBALS['e2e_options'][ $n ] : $d; }
+			function add_filter( $tag, $cb, $p = 10, $a = 1 ) { $GLOBALS['e2e_filters'][ $tag ][] = $cb; }
+			function wp_parse_url( $url, $c = -1 ) { return parse_url( $url, $c ); }
+			function wp_json_encode( $d ) { return json_encode( $d ); }
 			require ${JSON.stringify(INTERCEPT_MU_PATH)};
-			$rest_url_filters = $GLOBALS['e2e_filters']['rest_url'] ?? array();
-			if ( 1 !== count( $rest_url_filters ) ) {
-				throw new RuntimeException( 'Expected rest_url filter to register.' );
+			$filters = $GLOBALS['e2e_filters']['rest_url'] ?? array();
+			if ( 1 !== count( $filters ) ) { throw new RuntimeException( 'Expected rest_url filter to register.' ); }
+			$out = array();
+			foreach ( json_decode( file_get_contents( 'php://stdin' ), true ) as $c ) {
+				$GLOBALS['e2e_options']['ran_e2e_webhook_public_origin'] = $c['origin'];
+				$out[] = $filters[0]( $c['fallback'], $c['path'] );
 			}
-			$filter = $rest_url_filters[0];
-			$cases  = json_decode( file_get_contents( 'php://stdin' ), true );
-			$out    = array();
-			foreach ( $cases as $case ) {
-				$GLOBALS['e2e_options']['ran_e2e_webhook_public_origin'] = $case['origin'];
-				$out[] = $filter( $case['fallback'], $case['path'] );
-			}
-			echo json_encode( $out );
-		`;
+			echo json_encode( $out );`;
 
 		const fallback =
 			'http://127.0.0.1:41234/wp-json/ran-booster/v1/webhooks/gh';
+		const whPath = 'ran-booster/v1/webhooks/gh';
+		const maxHost = `https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
 		const cases = [
-			// Valid strict HTTPS origins.
-			{
-				origin: 'https://booster-e2e.example.com',
-				path: 'ran-booster/v1/webhooks/gh',
+			['https://booster-e2e.example.com', whPath, fallback, WEBHOOK_URL],
+			[
+				'https://booster-e2e.example.com/',
+				`/${whPath}`,
 				fallback,
-				expected:
-					'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-			},
-			{
-				origin: 'https://booster-e2e.example.com/',
-				path: '/ran-booster/v1/webhooks/gh',
+				WEBHOOK_URL,
+			],
+			[
+				'https://booster-e2e.example.com:8443',
+				whPath,
 				fallback,
-				expected:
-					'https://booster-e2e.example.com/wp-json/ran-booster/v1/webhooks/gh',
-			},
-			{
-				origin: 'https://booster-e2e.example.com:8443',
-				path: 'ran-booster/v1/webhooks/gh',
+				'https://booster-e2e.example.com:8443/wp-json/ran-booster/v1/webhooks/gh',
+			],
+			[
+				'https://booster-e2e.example.com:8443/',
+				whPath,
 				fallback,
-				expected:
-					'https://booster-e2e.example.com:8443/wp-json/ran-booster/v1/webhooks/gh',
-			},
-			{
-				origin: 'https://booster-e2e.example.com:8443/',
-				path: 'ran-booster/v1/webhooks/gh',
-				fallback,
-				expected:
-					'https://booster-e2e.example.com:8443/wp-json/ran-booster/v1/webhooks/gh',
-			},
-			{
-				origin: `https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`,
-				path: 'ran-booster/v1/webhooks/gh',
-				fallback,
-				expected: `https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}/wp-json/ran-booster/v1/webhooks/gh`,
-			},
-			// Non-webhook path must remain untouched.
-			{
-				origin: 'https://booster-e2e.example.com',
-				path: 'wp/v2/posts',
-				fallback: 'http://127.0.0.1:41234/wp-json/wp/v2/posts',
-				expected: 'http://127.0.0.1:41234/wp-json/wp/v2/posts',
-			},
-			// Rejected origins: userinfo, paths, double slash, query, fragment, http, whitespace, NBSP, brackets, multiple colons, invalid labels/lengths/ports, backslash.
+				'https://booster-e2e.example.com:8443/wp-json/ran-booster/v1/webhooks/gh',
+			],
+			[maxHost, whPath, fallback, `${maxHost}/wp-json/${whPath}`],
+			[
+				'https://booster-e2e.example.com',
+				'wp/v2/posts',
+				'http://127.0.0.1:41234/wp-json/wp/v2/posts',
+				'http://127.0.0.1:41234/wp-json/wp/v2/posts',
+			],
 			...[
 				'http://booster-e2e.example.com',
 				'HTTPS://booster-e2e.example.com',
@@ -626,26 +441,27 @@ test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as htt
 				'https://bad-.example.com',
 				`https://${'a'.repeat(64)}.example.com`,
 				`https://${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(62)}`,
-			].map((origin) => ({
-				origin,
-				path: 'ran-booster/v1/webhooks/gh',
-				fallback,
-				expected: fallback,
-			})),
-		];
+			].map((origin) => [origin, whPath, fallback, fallback]),
+		].map(([origin, restPath, fb, expected]) => ({
+			origin,
+			path: restPath,
+			fallback: fb,
+			expected,
+		}));
 
-		const stdout = execFileSync(resolvePhpBin(), ['-r', harnessScript], {
-			encoding: 'utf8',
-			input: JSON.stringify(cases),
-		});
-		const actuals = JSON.parse(stdout);
-		cases.forEach((testCase, idx) => {
+		const actuals = JSON.parse(
+			execFileSync(resolvePhpBin(), ['-r', script], {
+				encoding: 'utf8',
+				input: JSON.stringify(cases),
+			})
+		);
+		cases.forEach((tc, i) =>
 			assert.equal(
-				actuals[idx],
-				testCase.expected,
-				`Origin ${JSON.stringify(testCase.origin)} on path ${JSON.stringify(testCase.path)} returned unexpected URL`
-			);
-		});
+				actuals[i],
+				tc.expected,
+				`Origin ${JSON.stringify(tc.origin)} on path ${JSON.stringify(tc.path)} returned unexpected URL`
+			)
+		);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -659,7 +475,9 @@ test('journey-fixtures enforces scratch/fixture containment, symlink refusal, ma
 		const scratchDir = path.join(root, 'scratch');
 		const fixturesDir = path.join(scratchDir, 'fixtures');
 		const outsideFile = path.join(root, 'outside.txt');
+		const outsideDir = path.join(root, 'outside-dir');
 		fs.mkdirSync(fixturesDir, { recursive: true });
+		fs.mkdirSync(outsideDir, { recursive: true });
 		fs.writeFileSync(outsideFile, 'outside', 'utf8');
 
 		const runtime = {
@@ -667,83 +485,83 @@ test('journey-fixtures enforces scratch/fixture containment, symlink refusal, ma
 			fixturesDir,
 			stubManifestPath: path.join(scratchDir, 'manifest.json'),
 		};
-
-		// Containment & symlink refusal.
-		const safeScratch = assertOwnedScratchFilePath(
-			runtime,
-			path.join(scratchDir, 'ok.json'),
-			'test scratch'
-		);
-		assert.equal(safeScratch, path.join(scratchDir, 'ok.json'));
-		assert.throws(
-			() =>
-				assertOwnedScratchFilePath(
-					runtime,
-					outsideFile,
-					'escape scratch'
-				),
-			/escaped verified scratchDir/
+		assert.equal(
+			assertOwnedScratchFilePath(
+				runtime,
+				path.join(scratchDir, 'ok.json'),
+				'test scratch'
+			),
+			path.join(scratchDir, 'ok.json')
 		);
 
 		const symlinkTarget = path.join(fixturesDir, 'link.zip');
-		fs.symlinkSync(outsideFile, symlinkTarget);
-		assert.throws(
-			() => assertOwnedFixtureFilePath(runtime, symlinkTarget),
-			/symlink detected/
-		);
-		// Intermediate symlinked subdirectories inside scratchDir and fixturesDir must also be refused.
-		const outsideDir = path.join(root, 'outside-dir');
-		fs.mkdirSync(outsideDir, { recursive: true });
-		const symlinkedScratchSubdir = path.join(scratchDir, 'sub-link');
-		fs.symlinkSync(outsideDir, symlinkedScratchSubdir);
-		assert.throws(
-			() =>
-				assertOwnedScratchFilePath(
-					runtime,
-					path.join(symlinkedScratchSubdir, 'nested.json'),
-					'nested scratch'
-				),
-			/symlink detected/
-		);
-		const symlinkedFixturesSubdir = path.join(fixturesDir, 'sub-link');
-		fs.symlinkSync(outsideDir, symlinkedFixturesSubdir);
-		assert.throws(
-			() =>
-				assertOwnedFixtureFilePath(
-					runtime,
-					path.join(symlinkedFixturesSubdir, 'nested.zip'),
-					'nested fixture'
-				),
-			/symlink detected/
-		);
-		// Symlinked scratchDir root itself must be refused.
+		const symlinkedScratchSub = path.join(scratchDir, 'sub-link');
+		const symlinkedFixturesSub = path.join(fixturesDir, 'sub-link');
 		const symlinkedScratchRoot = path.join(root, 'scratch-link');
+		fs.symlinkSync(outsideFile, symlinkTarget);
+		fs.symlinkSync(outsideDir, symlinkedScratchSub);
+		fs.symlinkSync(outsideDir, symlinkedFixturesSub);
 		fs.symlinkSync(scratchDir, symlinkedScratchRoot);
-		assert.throws(
-			() =>
-				assertOwnedScratchFilePath(
-					{ ...runtime, scratchDir: symlinkedScratchRoot },
-					path.join(symlinkedScratchRoot, 'ok.json'),
-					'symlinked scratch root'
-				),
-			/missing, symlinked, or not a directory/
-		);
-		assert.throws(
-			() =>
-				assertOwnedFixtureFilePath(
-					runtime,
-					path.join(scratchDir, 'not-in-fixtures.zip')
-				),
-			/escaped verified fixturesDir/
-		);
 
-		// Manifest snapshot/restore round-trip (absent -> present -> restored absent -> restored present).
+		for (const [fn, pattern] of [
+			[
+				() =>
+					assertOwnedScratchFilePath(
+						runtime,
+						outsideFile,
+						'escape scratch'
+					),
+				/escaped verified scratchDir/,
+			],
+			[
+				() => assertOwnedFixtureFilePath(runtime, symlinkTarget),
+				/symlink detected/,
+			],
+			[
+				() =>
+					assertOwnedScratchFilePath(
+						runtime,
+						path.join(symlinkedScratchSub, 'nested.json'),
+						'nested scratch'
+					),
+				/symlink detected/,
+			],
+			[
+				() =>
+					assertOwnedFixtureFilePath(
+						runtime,
+						path.join(symlinkedFixturesSub, 'nested.zip'),
+						'nested fixture'
+					),
+				/symlink detected/,
+			],
+			[
+				() =>
+					assertOwnedScratchFilePath(
+						{ ...runtime, scratchDir: symlinkedScratchRoot },
+						path.join(symlinkedScratchRoot, 'ok.json'),
+						'symlinked scratch root'
+					),
+				/missing, symlinked, or not a directory/,
+			],
+			[
+				() =>
+					assertOwnedFixtureFilePath(
+						runtime,
+						path.join(scratchDir, 'not-in-fixtures.zip')
+					),
+				/escaped verified fixturesDir/,
+			],
+		]) {
+			assert.throws(fn, pattern);
+		}
+
+		// Manifest snapshot/restore round-trip.
 		const absentSnap = snapshotStubManifest(runtime);
 		assert.deepEqual(absentSnap, { exists: false, raw: null });
 		fs.writeFileSync(runtime.stubManifestPath, '{"a":1}', 'utf8');
 		const presentSnap = snapshotStubManifest(runtime);
-		assert.equal(presentSnap.exists, true);
-		assert.equal(presentSnap.raw, '{"a":1}');
+		assert.deepEqual(presentSnap, { exists: true, raw: '{"a":1}' });
 		restoreStubManifest(runtime, absentSnap);
 		assert.equal(fs.existsSync(runtime.stubManifestPath), false);
 		restoreStubManifest(runtime, presentSnap);
@@ -752,7 +570,7 @@ test('journey-fixtures enforces scratch/fixture containment, symlink refusal, ma
 			'{"a":1}'
 		);
 
-		// Release asset + repo descriptor + sha256File.
+		// Release asset + repo descriptor + sha256File + secret token guards.
 		const zipFile = path.join(fixturesDir, 'sample.zip');
 		fs.writeFileSync(zipFile, 'PK-stub-bytes', 'utf8');
 		const asset = buildReleaseAssetDescriptor({
@@ -771,7 +589,6 @@ test('journey-fixtures enforces scratch/fixture containment, symlink refusal, ma
 		assert.equal(repo.id, 100);
 		assert.equal(repo.html_url, 'https://github.com/e2e-fixtures/sample');
 
-		// Empty/invalid forbiddenTokens rejected before invoking PHP.
 		assert.throws(
 			() => inspectEncryptedStorePosture(scratchDir, []),
 			TypeError
@@ -799,76 +616,38 @@ test('e2e-seed-helpers.php enforces slug/protected-slug/symlink tree guards, ZIP
 			require_once ${JSON.stringify(SEED_HELPERS_PHP_PATH)};
 			function wp_delete_file( string $file ): void { @unlink( $file ); }
 			$root = realpath( ${JSON.stringify(pluginRoot)} );
-			$results = array();
-
-			// 1. Disallowed slug rejected.
-			try {
-				RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'not-e2e', '/\\Ae2e-j01-[a-z0-9-]+\\z/' );
-				$results['disallowedSlug'] = 'allowed';
-			} catch ( RuntimeException $e ) {
-				$results['disallowedSlug'] = $e->getMessage();
-			}
-
-			// 2. Protected slug (active theme) rejected.
-			try {
-				RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'e2e-j12-active', '/\\Ae2e-j12-[a-z0-9-]+\\z/', array( 'e2e-j12-active' ) );
-				$results['protectedSlug'] = 'allowed';
-			} catch ( RuntimeException $e ) {
-				$results['protectedSlug'] = $e->getMessage();
-			}
-
-			// 3. Symlink inside fixture directory rejected.
+			$capture = static function ( callable $fn ): string {
+				try { $fn(); return 'allowed'; } catch ( RuntimeException $e ) { return $e->getMessage(); }
+			};
 			$bad_dir = $root . DIRECTORY_SEPARATOR . 'e2e-j01-symlinked';
 			mkdir( $bad_dir, 0755, true );
 			symlink( ${JSON.stringify(outside)}, $bad_dir . DIRECTORY_SEPARATOR . 'evil.php' );
-			try {
-				RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'e2e-j01-symlinked', '/\\Ae2e-j01-[a-z0-9-]+\\z/' );
-				$results['symlinkTree'] = 'allowed';
-			} catch ( RuntimeException $e ) {
-				$results['symlinkTree'] = $e->getMessage();
-			}
-
-			// 4. Symlinked ZIP target rejected; regular ZIP created cleanly.
-			try {
-				RAN\\Tests\\E2E\\Support\\write_zip_files( ${JSON.stringify(symlinkZip)}, array( 'a.php' => 'x' ) );
-				$results['symlinkZip'] = 'allowed';
-			} catch ( RuntimeException $e ) {
-				$results['symlinkZip'] = $e->getMessage();
-			}
 			$ok_zip = ${JSON.stringify(path.join(root, 'ok.zip'))};
 			RAN\\Tests\\E2E\\Support\\write_zip_files( $ok_zip, array( 'demo/demo.php' => RAN\\Tests\\E2E\\Support\\build_plugin_php( array( 'name' => 'Demo', 'version' => '2.0.0', 'repo' => 'e2e-fixtures/demo' ) ) ) );
-			$results['zipExists'] = is_file( $ok_zip );
-
-			// 5. Unscoped Activity cleanup rule rejected; scoped rule builds expected WHERE clause.
-			try {
-				RAN\\Tests\\E2E\\Support\\build_activity_rule_where( 10, array() );
-				$results['unscopedRule'] = 'allowed';
-			} catch ( RuntimeException $e ) {
-				$results['unscopedRule'] = $e->getMessage();
-			}
-			$where = RAN\\Tests\\E2E\\Support\\build_activity_rule_where( 10, array( 'provider' => 'gh', 'operations' => array( 'update' ), 'subjects' => array( 'a/a.php' ) ) );
-			$results['scopedWhere'] = $where;
-
-			// 6. SensitiveParameter redacts secret payloads from stack traces even when zend.exception_ignore_args=0.
 			$canary = 'canary_secret_must_never_appear_in_trace_9988';
+			$trace_redacted = false;
 			try {
-				RAN\\Tests\\E2E\\Support\\execute_seed_action(
-					'verify_stored_secret',
-					array( 'kind' => 'credential', 'profileId' => '', 'expectedSecret' => $canary )
-				);
-				$results['traceRedacted'] = false;
+				RAN\\Tests\\E2E\\Support\\execute_seed_action( 'verify_stored_secret', array( 'kind' => 'credential', 'profileId' => '', 'expectedSecret' => $canary ) );
 			} catch ( RuntimeException $e ) {
-				$results['traceRedacted'] = ! str_contains( $e->getTraceAsString(), $canary );
+				$trace_redacted = ! str_contains( $e->getTraceAsString(), $canary );
 			}
-
-			echo json_encode( $results );
-		`;
-		const stdout = execFileSync(
-			resolvePhpBin(),
-			['-d', 'zend.exception_ignore_args=0', '-r', script],
-			{ encoding: 'utf8' }
+			echo json_encode( array(
+				'disallowedSlug' => $capture( static fn() => RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'not-e2e', '/\\Ae2e-j01-[a-z0-9-]+\\z/' ) ),
+				'protectedSlug' => $capture( static fn() => RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'e2e-j12-active', '/\\Ae2e-j12-[a-z0-9-]+\\z/', array( 'e2e-j12-active' ) ) ),
+				'symlinkTree' => $capture( static fn() => RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'e2e-j01-symlinked', '/\\Ae2e-j01-[a-z0-9-]+\\z/' ) ),
+				'symlinkZip' => $capture( static fn() => RAN\\Tests\\E2E\\Support\\write_zip_files( ${JSON.stringify(symlinkZip)}, array( 'a.php' => 'x' ) ) ),
+				'zipExists' => is_file( $ok_zip ),
+				'unscopedRule' => $capture( static fn() => RAN\\Tests\\E2E\\Support\\build_activity_rule_where( 10, array() ) ),
+				'scopedWhere' => RAN\\Tests\\E2E\\Support\\build_activity_rule_where( 10, array( 'provider' => 'gh', 'operations' => array( 'update' ), 'subjects' => array( 'a/a.php' ) ) ),
+				'traceRedacted' => $trace_redacted,
+			) );`;
+		const res = JSON.parse(
+			execFileSync(
+				resolvePhpBin(),
+				['-d', 'zend.exception_ignore_args=0', '-r', script],
+				{ encoding: 'utf8' }
+			)
 		);
-		const res = JSON.parse(stdout);
 		assert.match(res.disallowedSlug, /disallowed slug/);
 		assert.match(res.protectedSlug, /protected slug/);
 		assert.match(res.symlinkTree, /containing a symlink/);

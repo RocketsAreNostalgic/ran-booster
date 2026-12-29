@@ -19,8 +19,10 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\SecretsStorageSetupPresenter;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 final class SecretsStorageSetupPresenterTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private const DEFAULT_CANDIDATE  = '/private/.ran-booster/0123456789abcdef/ran-booster-store.json';
 	private const RECOVERY_CANDIDATE = '/private/.ran-booster/abcdef0123456789/ran-booster-store.json';
@@ -342,62 +344,57 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_file_mods_disabled_cause_attributes_filter_basename_only_and_redacts_when_unprivileged(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$root        = sys_get_temp_dir() . '/booster-storage-file-mod-' . bin2hex( random_bytes( 8 ) );
+		$root        = $this->make_temp_dir( 'booster-storage-file-mod-' );
 		$plugin_dir  = $root . '/private-server-path/plugins';
 		$plugin_file = $plugin_dir . '/site-lockdown/site-lockdown.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable plugin fixture directory.
-		mkdir( dirname( $plugin_file ), 0700, true );
+		self::make_dir( dirname( $plugin_file ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable plugin closure fixture.
 		file_put_contents( $plugin_file, "<?php\nreturn static fn (): bool => false;\n" );
 
-		try {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress plugin directory constant.
-			define( 'WP_PLUGIN_DIR', $plugin_dir );
-			$closure = require $plugin_file;
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-			$set_callbacks = static function ( array $callbacks ): void {
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate isolated hook table for attribution verification.
-				$GLOBALS['wp_filter'] = array( 'file_mod_allowed' => (object) array( 'callbacks' => array( 10 => $callbacks ) ) );
-			};
-			$set_callbacks( array( 'site_lockdown' => array( 'function' => $closure ) ) );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress plugin directory constant.
+		define( 'WP_PLUGIN_DIR', $plugin_dir );
+		$closure = require $plugin_file;
+		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
+		$set_callbacks = static function ( array $callbacks ): void {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Populate isolated hook table for attribution verification.
+			$GLOBALS['wp_filter'] = array( 'file_mod_allowed' => (object) array( 'callbacks' => array( 10 => $callbacks ) ) );
+		};
+		$set_callbacks( array( 'site_lockdown' => array( 'function' => $closure ) ) );
 
-			$setup      = SecretsStorageProvisioningResult::setup_available( self::DEFAULT_CANDIDATE );
-			$privileged = $this->build_payload( $setup );
-			self::assertSame( 'Cause: a file_mod_allowed filter (registered by plugin site-lockdown).', $privileged['file_mods_disabled_cause'] );
-			self::assertStringNotContainsString( 'private-server-path', (string) $privileged['file_mods_disabled_cause'] );
-			self::assertStringNotContainsString( $root, (string) $privileged['file_mods_disabled_cause'] );
-			self::assertStringContainsString(
-				'This site does not allow file changes, so Booster cannot change its secure storage. Cause: a file_mod_allowed filter (registered by plugin site-lockdown).',
-				self::render_storage_view( $privileged )
-			);
+		$setup      = SecretsStorageProvisioningResult::setup_available( self::DEFAULT_CANDIDATE );
+		$privileged = $this->build_payload( $setup );
+		self::assertSame( 'Cause: a file_mod_allowed filter (registered by plugin site-lockdown).', $privileged['file_mods_disabled_cause'] );
+		self::assertStringNotContainsString( 'private-server-path', (string) $privileged['file_mods_disabled_cause'] );
+		self::assertStringNotContainsString( $root, (string) $privileged['file_mods_disabled_cause'] );
+		self::assertStringContainsString(
+			'This site does not allow file changes, so Booster cannot change its secure storage. Cause: a file_mod_allowed filter (registered by plugin site-lockdown).',
+			self::render_storage_view( $privileged )
+		);
 
-			// Translated plugin nouns and wrapper sentence localize cleanly without splicing untranslated English nouns.
-			$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
-				'plugin %s' => 'extension %s',
-				'Cause: a file_mod_allowed filter (registered by %s).' => 'Cause : filtre file_mod_allowed (enregistré par %s).',
-			);
-			self::assertSame( 'Cause : filtre file_mod_allowed (enregistré par extension site-lockdown).', $this->build_payload( $setup )['file_mods_disabled_cause'] );
-			$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array();
+		// Translated plugin nouns and wrapper sentence localize cleanly without splicing untranslated English nouns.
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
+			'plugin %s' => 'extension %s',
+			'Cause: a file_mod_allowed filter (registered by %s).' => 'Cause : filtre file_mod_allowed (enregistré par %s).',
+		);
+		self::assertSame( 'Cause : filtre file_mod_allowed (enregistré par extension site-lockdown).', $this->build_payload( $setup )['file_mods_disabled_cause'] );
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array();
 
-			self::assertSame(
-				'Cause: a file_mod_allowed filter callback is disabling file modifications.',
-				$this->build_payload( $setup, include_sensitive_details: false )['file_mods_disabled_cause']
-			);
+		self::assertSame(
+			'Cause: a file_mod_allowed filter callback is disabling file modifications.',
+			$this->build_payload( $setup, include_sensitive_details: false )['file_mods_disabled_cause']
+		);
 
-			// Mixed hook table with an unattributable callback degrades to generic filter attribution (never blames site-lockdown).
-			$set_callbacks(
-				array(
-					'unattributable' => array( 'function' => static fn (): bool => false ),
-					'site_lockdown'  => array( 'function' => $closure ),
-				)
-			);
-			self::assertSame(
-				'Cause: a file_mod_allowed filter callback is disabling file modifications.',
-				$this->build_payload( $setup )['file_mods_disabled_cause']
-			);
-		} finally {
-			self::remove_temp_dir( $root );
-		}
+		// Mixed hook table with an unattributable callback degrades to generic filter attribution (never blames site-lockdown).
+		$set_callbacks(
+			array(
+				'unattributable' => array( 'function' => static fn (): bool => false ),
+				'site_lockdown'  => array( 'function' => $closure ),
+			)
+		);
+		self::assertSame(
+			'Cause: a file_mod_allowed filter callback is disabling file modifications.',
+			$this->build_payload( $setup )['file_mods_disabled_cause']
+		);
 	}
 
 	/**
@@ -465,23 +462,5 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
 		return (string) ob_get_clean();
-	}
-
-	private static function remove_temp_dir( string $directory ): void {
-		if ( ! is_dir( $directory ) ) {
-			return;
-		}
-		$entries = scandir( $directory );
-		foreach ( array_diff( is_array( $entries ) ? $entries : array(), array( '.', '..' ) ) as $entry ) {
-			$path = $directory . '/' . $entry;
-			if ( is_dir( $path ) ) {
-				self::remove_temp_dir( $path );
-			} elseif ( is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test file.
-				unlink( $path );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
-		rmdir( $directory );
 	}
 }

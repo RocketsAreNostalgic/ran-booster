@@ -24,6 +24,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Theme;
 use RuntimeException;
 
@@ -31,6 +32,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Verifies OnboardingPresenter package indicator breakdowns, working-copy detection, and repository identity attention. */
 final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
+	use TempDirectoryTrait;
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_automatic_unavailable_and_repository_identity_conflicts_sort_critical_first(): void {
@@ -110,9 +113,8 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_package_indicators_classify_working_copies_automatic_unavailable_and_wordpress_state(): void {
-		$root = sys_get_temp_dir() . '/ran-booster-overview-wc-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated working-copy fixture.
-		mkdir( $root . '/wc-plugin/.git', 0700, true );
+		$root = $this->make_temp_dir( 'ran-booster-overview-wc-' );
+		self::make_dir( $root . '/wc-plugin/.git' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR.
 		define( 'WP_PLUGIN_DIR', $root );
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'rel-plugin/rel-plugin.php' );
@@ -154,10 +156,6 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 			);
 		} finally {
 			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
-			foreach ( array( '/wc-plugin/.git', '/wc-plugin', '' ) as $subdir ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated working-copy fixture cleanup.
-				rmdir( $root . $subdir );
-			}
 		}
 	}
 

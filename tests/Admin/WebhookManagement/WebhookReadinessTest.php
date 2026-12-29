@@ -28,11 +28,14 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 /** Verifies local webhook readiness evaluation, credential preselection, and storage-state gating. */
 final class WebhookReadinessTest extends TestCase {
+	use TempDirectoryTrait;
+
 	#[DataProvider( 'accepted_callback_urls' )]
 	public function test_is_structurally_public_https_accepts_pretty_plain_and_non_default_port_urls( string $url, string $provider ): void {
 		$readiness = $this->readiness();
@@ -428,10 +431,7 @@ final class WebhookReadinessTest extends TestCase {
 	}
 
 	public function test_resolve_webhook_secret_reads_a_saved_profile_above_a_lowered_limit(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-readiness-limit-' . bin2hex( random_bytes( 8 ) );
-		$path      = $directory . '/ran-booster-store.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory used by the encrypted sidecar fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
+		$path = $this->make_temp_dir( 'ran-booster-readiness-limit-' ) . '/ran-booster-store.json';
 		try {
 			$raised = SecretsFileTestFactory::create( $path, array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => 20 ), ShippedSecretPolicyCatalog::create() );
 			$ids    = array();
@@ -468,14 +468,6 @@ final class WebhookReadinessTest extends TestCase {
 			self::assertSame( str_repeat( 'T', 32 ), $resolved['secret'] );
 		} finally {
 			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-					unlink( $file );
-				}
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-			rmdir( $directory );
 		}
 	}
 

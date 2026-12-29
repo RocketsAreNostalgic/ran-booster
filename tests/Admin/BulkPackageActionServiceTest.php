@@ -43,6 +43,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 use SensitiveParameter;
@@ -51,6 +52,7 @@ use WP_Error;
 final class BulkPackageActionServiceTest extends TestCase {
 
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private WordPressUpdaterLock $updater_lock;
 
@@ -567,32 +569,23 @@ final class BulkPackageActionServiceTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_queue_update_skips_working_copy_packages_without_queuing_attempts(): void {
-		$root = sys_get_temp_dir() . '/ran-booster-bulk-wc-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable plugin root for working-copy bulk test.
-		mkdir( $root . '/working/.git', 0700, true );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable clean plugin directory.
-		mkdir( $root . '/clean', 0700, true );
+		$root = $this->make_temp_dir( 'ran-booster-bulk-wc-' );
+		self::make_dir( $root . '/working/.git' );
+		self::make_dir( $root . '/clean' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR for working-copy probe test.
 		define( 'WP_PLUGIN_DIR', $root );
 
-		try {
-			$plugins = self::fixture_plugins( 'working/working.php', 'clean/clean.php' );
-			$coord   = new BulkActionCoordinator();
+		$plugins = self::fixture_plugins( 'working/working.php', 'clean/clean.php' );
+		$coord   = new BulkActionCoordinator();
 
-			$result = $this->service( $plugins, true, $coord )->execute(
-				self::bulk_action( 'queue-update', array( 'working/working.php', 'clean/clean.php' ) )
-			);
+		$result = $this->service( $plugins, true, $coord )->execute(
+			self::bulk_action( 'queue-update', array( 'working/working.php', 'clean/clean.php' ) )
+		);
 
-			self::assertSame( 1, $result->queued );
-			self::assertSame( array( 'working_copy' => 1 ), $result->skipped_by_reason );
-			self::assertCount( 1, $coord->targets );
-			self::assertSame( 'clean', $coord->targets[0]['request']->package_slug );
-		} finally {
-			foreach ( array( $root . '/working/.git', $root . '/working', $root . '/clean', $root ) as $dir ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable working-copy fixture directories.
-				rmdir( $dir );
-			}
-		}
+		self::assertSame( 1, $result->queued );
+		self::assertSame( array( 'working_copy' => 1 ), $result->skipped_by_reason );
+		self::assertCount( 1, $coord->targets );
+		self::assertSame( 'clean', $coord->targets[0]['request']->package_slug );
 	}
 
 	public function test_mutating_actions_use_the_updater_lock_while_queued_updates_do_not(): void {
@@ -791,10 +784,8 @@ final class BulkPackageActionServiceTest extends TestCase {
 	}
 
 	public function test_bulk_credential_readiness_preserves_stored_default_constant_and_policy_drift_cases(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-bulk-credentials-' . bin2hex( random_bytes( 8 ) );
+		$directory = $this->make_temp_dir( 'ran-booster-bulk-credentials-' );
 		$path      = $directory . '/ran-booster-store.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable sidecar directory owned by this fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
 
 		$inner_keys = new InMemorySiteKeyStore( $path );
 		$key_loads  = 0;
@@ -903,16 +894,6 @@ final class BulkPackageActionServiceTest extends TestCase {
 			self::assertNotInstanceOf( BulkPackageActionFailure::class, $failure );
 		} finally {
 			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files owned by this test.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable fixture directory owned by this test.
-				rmdir( $directory );
-			}
 		}
 	}
 

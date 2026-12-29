@@ -40,6 +40,7 @@ use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RuntimeException;
 
 /**
@@ -260,13 +261,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 	}
 
 	public function test_provider_without_browsing_capability_fails_closed(): void {
-		$provider = new class() implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-		};
+		$provider = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 		$result   = $this->post_handle( $this->controller( $provider ), 'gh', 'accessible' );
 
 		self::assert_error_response( $result, 501, error_message: 'The selected Git provider does not support repository browsing.' );

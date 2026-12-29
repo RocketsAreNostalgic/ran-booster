@@ -58,6 +58,7 @@ use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\HtmxResponseCapture;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once __DIR__ . '/Interaction/AdminInteractionWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
@@ -65,6 +66,7 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestCase {
 
 	use BuildsStubDashboard;
+	use TempDirectoryTrait;
 
 	private const PROVIDER_REASON    = 'This site does not allow file changes, so Booster cannot change saved credentials.';
 	private const FILE_MODS_NOTICE   = 'ran-booster-provider-file-mods-notice';
@@ -313,12 +315,11 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_file_mods_notice_attributes_filter_sources_without_leaking_paths_and_redacts_unprivileged(): void {
-		$root           = sys_get_temp_dir() . '/booster-provider-file-mod-' . bin2hex( random_bytes( 8 ) );
+		$root           = $this->make_temp_dir( 'booster-provider-file-mod-' );
 		$plugin_dir     = $root . '/private-server-path/plugins';
 		$mu_dir         = $root . '/private-server-path/mu-plugins';
 		$write_callback = static function ( string $path ): Closure {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable callback fixture directory.
-			mkdir( dirname( $path ), 0700, true );
+			self::make_dir( dirname( $path ) );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable callback fixture.
 			file_put_contents( $path, "<?php\nreturn static fn (): bool => false;\n" );
 			return require $path;
@@ -368,7 +369,6 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 			self::assertStringNotContainsString( 'site-lockdown', $mixed_html );
 		} finally {
 			unset( $GLOBALS['wp_filter'] );
-			self::remove_temp_dir( $root );
 		}
 	}
 
@@ -927,41 +927,35 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		self::assertStringContainsString( '>New repository secret</option>', $conflict_html );
 
 		// 3. Manual repository secret with mixed-case stored target ("Owner/Repo" vs row "owner/repo") round-trips through SecretsFile::save_webhook().
-		$directory = sys_get_temp_dir() . '/ran-booster-manual-replace-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable directory for encrypted SecretsFile test.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		try {
-			$secrets     = SecretsFileTestFactory::create( $directory . '/secrets.json', array(), ShippedSecretPolicyCatalog::create() );
-			$manual_meta = static fn ( string $label, string $target ): array => array(
-				'label'        => $label,
-				'scope'        => 'repository',
-				'target'       => $target,
-				'authority_id' => '101',
-				'origin'       => 'manual',
-			);
-			$saved_id    = $secrets->save_webhook( 'gh', null, $manual_meta( 'Cased manual hook', 'Owner/Repo' ), str_repeat( 'a', 32 ) );
+		$directory   = $this->make_temp_dir( 'ran-booster-manual-replace-' );
+		$secrets     = SecretsFileTestFactory::create( $directory . '/secrets.json', array(), ShippedSecretPolicyCatalog::create() );
+		$manual_meta = static fn ( string $label, string $target ): array => array(
+			'label'        => $label,
+			'scope'        => 'repository',
+			'target'       => $target,
+			'authority_id' => '101',
+			'origin'       => 'manual',
+		);
+		$saved_id    = $secrets->save_webhook( 'gh', null, $manual_meta( 'Cased manual hook', 'Owner/Repo' ), str_repeat( 'a', 32 ) );
 
-			$manual_html = $render_detail(
-				array( self::webhook_profile( $saved_id, 'Cased manual hook', 'repository', 'Owner/Repo', '101', 'manual' ) )
-			);
-			self::assert_contains_all(
-				$manual_html,
-				array( 'Replace &quot;Cased manual hook&quot; with a new value', 'name="ran_booster[id]" value="' . $saved_id . '" data-ran-booster-manual-secret-id', 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', 'data-profile-target="Owner/Repo"' )
-			);
+		$manual_html = $render_detail(
+			array( self::webhook_profile( $saved_id, 'Cased manual hook', 'repository', 'Owner/Repo', '101', 'manual' ) )
+		);
+		self::assert_contains_all(
+			$manual_html,
+			array( 'Replace &quot;Cased manual hook&quot; with a new value', 'name="ran_booster[id]" value="' . $saved_id . '" data-ran-booster-manual-secret-id', 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', 'data-profile-target="Owner/Repo"' )
+		);
 
-			if ( 1 !== preg_match( '/name="ran_booster\[target\]" value="([^"]+)"/', $manual_html, $target_match )
-				|| 1 !== preg_match( '/name="ran_booster\[id\]" value="([^"]+)"/', $manual_html, $id_match )
-				|| 1 !== preg_match( '/name="ran_booster\[label\]" value="([^"]+)"/', $manual_html, $label_match ) ) {
-				self::fail( 'Expected Manual setup hidden inputs were not rendered.' );
-			}
-
-			$changed     = false;
-			$replaced_id = $secrets->save_webhook( 'gh', $id_match[1], $manual_meta( $label_match[1], $target_match[1] ), str_repeat( 'b', 32 ), $changed );
-			self::assertSame( $saved_id, $replaced_id );
-			self::assertTrue( $changed );
-		} finally {
-			self::remove_temp_dir( $directory );
+		if ( 1 !== preg_match( '/name="ran_booster\[target\]" value="([^"]+)"/', $manual_html, $target_match )
+			|| 1 !== preg_match( '/name="ran_booster\[id\]" value="([^"]+)"/', $manual_html, $id_match )
+			|| 1 !== preg_match( '/name="ran_booster\[label\]" value="([^"]+)"/', $manual_html, $label_match ) ) {
+			self::fail( 'Expected Manual setup hidden inputs were not rendered.' );
 		}
+
+		$changed     = false;
+		$replaced_id = $secrets->save_webhook( 'gh', $id_match[1], $manual_meta( $label_match[1], $target_match[1] ), str_repeat( 'b', 32 ), $changed );
+		self::assertSame( $saved_id, $replaced_id );
+		self::assertTrue( $changed );
 	}
 
 	/**
@@ -1427,23 +1421,5 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 
 	private static function assert_capacity_note( DOMXPath $xpath, string $predicate, string $message = '' ): void {
 		self::assert_xpath_count( 1, $xpath, '//p[contains(@class,"ran-booster-page-heading__description")]/span[@id="' . self::CAPACITY_NOTE . '" and ' . $predicate . ']', $message );
-	}
-
-	private static function remove_temp_dir( string $directory ): void {
-		if ( ! is_dir( $directory ) ) {
-			return;
-		}
-		$entries = scandir( $directory );
-		foreach ( array_diff( is_array( $entries ) ? $entries : array(), array( '.', '..' ) ) as $entry ) {
-			$path = $directory . '/' . $entry;
-			if ( is_dir( $path ) ) {
-				self::remove_temp_dir( $path );
-			} elseif ( is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test files.
-				unlink( $path );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
-		rmdir( $directory );
 	}
 }

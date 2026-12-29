@@ -26,7 +26,7 @@ use RAN\{ManagedRepository, PackageSource, Plugin};
 use RAN\RepositoryProvider\{ProviderCode, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderRequestFailed, RepositoryProvider, RepositoryReference, RepositoryReleaseCandidate, RepositoryReleaseCandidateList, RepositoryReleaseInspection, RepositoryReleaseRejected, RepositoryReleaseSupport};
 use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-use RAN\Tests\Support\{CapturesBoosterLog, FakeProtocol13ReleaseBridge, RepositorySourceGuardDatabase};
+use RAN\Tests\Support\{CapturesBoosterLog, FakeProtocol13ReleaseBridge, RepositorySourceGuardDatabase, StubRepositoryProvider};
 use RAN\Tests\WordPress\RuntimeUpdaterFacade;
 use RAN\WordPress\{ManagedReleaseSourceBridge, ManagedReleaseStore, ManagedReleaseTargetRegistrar, SwitchToReleasesCheckStore, WordPressUpdaterLock};
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
@@ -297,13 +297,7 @@ final class NativeReleaseTrackingFacadeSwitchCheckTest extends TestCase {
 		$package = self::make_package();
 
 		// Case 1: Provider registered without release capabilities (UnsupportedProviderCapability).
-		$partial_provider = new class() implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Non-release fixture', 'https://github.com/', 'Owner' );
-			}
-		};
+		$partial_provider = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Non-release fixture', 'https://github.com/', 'Owner' ) );
 		$partial          = $this->make_facade( $package, $partial_provider )->check_switch_readiness( 'plugin', self::PLUGIN_ID, 3, 'stable' );
 		self::assertTrue( $partial['successful'] );
 		self::assertSame( 'checked', $partial['code'] );

@@ -22,15 +22,14 @@ use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\{AdoptionIdentity, ManagedRepository, Package, PackageSource, Plugin, Theme};
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
 abstract class PackageStatusProjectionTestCase extends TestCase {
-
-	protected string $temp_dir = '';
+	use TempDirectoryTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function setUp(): void {
-		$this->temp_dir = sys_get_temp_dir() . '/ran-booster-projection-test-' . bin2hex( random_bytes( 6 ) );
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 		$GLOBALS['ran_booster_bulk_active_plugins']              = array();
 		$GLOBALS['ran_booster_repository_admin_capabilities']    = array();
@@ -47,14 +46,6 @@ abstract class PackageStatusProjectionTestCase extends TestCase {
 	protected function tearDown(): void {
 		unset( $GLOBALS['ran_booster_package_mutation_guard_multisite'], $GLOBALS['ran_booster_bulk_active_plugins'], $GLOBALS['ran_booster_repository_admin_capabilities'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_recheck_deleted'], $GLOBALS['ran_booster_recheck_set'], $GLOBALS['ran_booster_recheck_transients'], $GLOBALS['ran_booster_theme_parity_active_stylesheet'], $GLOBALS['ran_booster_theme_parity_active_template'] );
 		$_POST = array();
-		if ( '' !== $this->temp_dir && is_dir( $this->temp_dir ) ) {
-			foreach ( (array) glob( $this->temp_dir . '/*' ) as $file ) {
-				if ( is_file( (string) $file ) ) {
-					unlink( (string) $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Temp fixture cleanup.
-				}
-			}
-			rmdir( $this->temp_dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Temp fixture cleanup.
-		}
 	}
 
 	/** @return iterable<string, array{string}> */

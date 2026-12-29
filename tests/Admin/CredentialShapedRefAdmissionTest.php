@@ -48,6 +48,7 @@ use RAN\Tests\Deployment\DeploymentRequestTest;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookProcessor;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -57,6 +58,7 @@ use WP_Error;
 final class CredentialShapedRefAdmissionTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
+	use TempDirectoryTrait;
 
 	private const MANUAL_CONTEXT = array(
 		'operation' => 'update-plugin',
@@ -71,7 +73,6 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 	private ThemeRepository&MockObject $themes;
 	private Plugin $package;
 	private TemporaryDebugCapture $capture;
-	private string $directory;
 	/** @var list<string> */
 	private array $forbidden_calls = array();
 
@@ -84,12 +85,10 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
 		require_once dirname( __DIR__ ) . '/Support/WPError.php';
 
-		$this->directory = sys_get_temp_dir() . '/ran-booster-ref-refusal-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- The debug sink belongs exclusively to this isolated test.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
+		$directory     = $this->make_temp_dir( 'ran-booster-ref-refusal-' );
 		$clock         = 1_800_000_000;
 		$this->capture = new TemporaryDebugCapture(
-			$this->directory . '/secrets.php',
+			$directory . '/secrets.php',
 			static function () use ( &$clock ): int {
 				$clock += 5;
 				return $clock;
@@ -102,15 +101,6 @@ final class CredentialShapedRefAdmissionTest extends TestCase {
 	protected function tearDown(): void {
 		BoosterLogger::configure_capture( null );
 		unset( $GLOBALS['ran_booster_test_status_header'] );
-		foreach ( array( 'ran-booster-debug.php', 'ran-booster-debug.php.lock' ) as $name ) {
-			$path = $this->directory . '/' . $name;
-			if ( is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test's temporary debug sink.
-				unlink( $path );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test's isolated directory.
-		rmdir( $this->directory );
 	}
 
 	#[RunInSeparateProcess]

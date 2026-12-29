@@ -1,4 +1,9 @@
 <?php
+/**
+ * Tests for AdminTabRegistry provider tab ordering, fallback resolution, and allowlist enforcement.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -16,6 +21,7 @@ use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
+use RAN\Tests\Support\StubRepositoryProvider;
 
 final class AdminTabRegistryTest extends TestCase {
 
@@ -115,14 +121,7 @@ final class AdminTabRegistryTest extends TestCase {
 	}
 
 	public function test_metadata_only_providers_do_not_become_settings_tabs(): void {
-		$metadata_only = new class() implements RepositoryProvider {
-
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Metadata only', 'https://example.test/', 'Owner' );
-			}
-		};
+		$metadata_only = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Metadata only', 'https://example.test/', 'Owner' ) );
 		$registry      = new AdminTabRegistry( new ProviderRegistry( array( $metadata_only ) ) );
 
 		self::assertSame(
@@ -145,36 +144,25 @@ final class AdminTabRegistryTest extends TestCase {
 	}
 
 	private function provider( ProviderCode $code, string $label ): RepositoryProvider {
-		return new class( $code, $label ) implements RepositoryProvider {
-
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public function __construct(
-				private ProviderCode $code,
-				private string $label
-			) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata(
-					$this->code,
-					$this->label,
-					'https://example.test/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array(),
-						array(),
-						navigation: new ProviderNavigationPlacement(
-							'fixture' === $this->code->value ? ProviderNavigationPlacement::OTHER_PROVIDER : ProviderNavigationPlacement::GIT_HOST,
-							match ( $this->code->value ) {
-								'gh' => 100,
-								'bb' => 200,
-								default => 300,
-							}
-						)
+		return new StubRepositoryProvider(
+			new ProviderMetadata(
+				$code,
+				$label,
+				'https://example.test/',
+				'Owner',
+				new ProviderAdminMetadata(
+					array(),
+					array(),
+					navigation: new ProviderNavigationPlacement(
+						'fixture' === $code->value ? ProviderNavigationPlacement::OTHER_PROVIDER : ProviderNavigationPlacement::GIT_HOST,
+						match ( $code->value ) {
+							'gh'    => 100,
+							'bb'    => 200,
+							default => 300,
+						}
 					)
-				);
-			}
-		};
+				)
+			)
+		);
 	}
 }

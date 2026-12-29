@@ -24,12 +24,14 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\DomXPathTrait;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
 final class SharedStorageResetReconnectWarningTest extends TestCase {
 	use AssertsMarkupStrings;
 	use DomXPathTrait;
+	use TempDirectoryTrait;
 
 	private const DOCUMENTATION_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage';
 	private const ACTION_URL        = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
@@ -42,55 +44,47 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 	public function test_provisioner_warns_about_shared_paths_for_orphaned_ciphertext_reset_and_blocked_custom_paths(): void {
 		$fixture = $this->create_storage_fixture();
 		$canary  = self::secret_canary();
-		try {
-			$this->write_file( $fixture['candidate'], $canary );
-			$secrets = $this->createStub( SecretsFile::class );
-			$secrets->method( 'can_reset_orphaned_ciphertext_at' )->willReturn( true );
-			$provisioner = $this->make_provisioner( $secrets, $fixture['wp_root'], array( $fixture['config'] ), $fixture['base'] );
+		$this->write_file( $fixture['candidate'], $canary );
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'can_reset_orphaned_ciphertext_at' )->willReturn( true );
+		$provisioner = $this->make_provisioner( $secrets, $fixture['wp_root'], array( $fixture['config'] ), $fixture['base'] );
 
-			$cases = array(
-				'automatic reset' => array( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'reset_available', SecretsStorageProvisioner::RESET_CONFIRMATION, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'staging', 'deleting Booster' ) ),
-				'manual blocked'  => array( SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'blocked', null, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'staging' ) ),
-			);
-			foreach ( $cases as $label => [$path_source, $state, $confirmation, $expected_text] ) {
-				$offer = $provisioner->recovery_state( SecretsStorageProvisioningResult::storage_needs_attention( $fixture['candidate'], $path_source, 'storage_key_missing', 'Encrypted file exists without its database key.' ) );
-				self::assertIsArray( $offer, $label );
-				self::assertSame( $state, $offer['state'], $label );
-				self::assertSame( $confirmation, $offer['confirmation'], $label );
-				self::assert_contains_all( $offer['message'], $expected_text, $label );
-				self::assertStringNotContainsString( $canary, $offer['message'], $label );
-			}
-		} finally {
-			$this->cleanup_storage_fixture( $fixture );
+		$cases = array(
+			'automatic reset' => array( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'reset_available', SecretsStorageProvisioner::RESET_CONFIRMATION, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'staging', 'deleting Booster' ) ),
+			'manual blocked'  => array( SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'blocked', null, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'staging' ) ),
+		);
+		foreach ( $cases as $label => [$path_source, $state, $confirmation, $expected_text] ) {
+			$offer = $provisioner->recovery_state( SecretsStorageProvisioningResult::storage_needs_attention( $fixture['candidate'], $path_source, 'storage_key_missing', 'Encrypted file exists without its database key.' ) );
+			self::assertIsArray( $offer, $label );
+			self::assertSame( $state, $offer['state'], $label );
+			self::assertSame( $confirmation, $offer['confirmation'], $label );
+			self::assert_contains_all( $offer['message'], $expected_text, $label );
+			self::assertStringNotContainsString( $canary, $offer['message'], $label );
 		}
 	}
 
 	public function test_provisioner_warns_about_shared_paths_for_sibling_reconnect_offers(): void {
 		$fixture = $this->create_storage_fixture( true );
 		$canary  = self::secret_canary();
-		try {
-			$secrets = $this->createStub( SecretsFile::class );
-			$secrets->method( 'can_recover_from_missing_ciphertext_at' )->willReturn( true );
-			$secrets->method( 'recovery_credentials_fit_at' )->willReturn( true );
+		$secrets = $this->createStub( SecretsFile::class );
+		$secrets->method( 'can_recover_from_missing_ciphertext_at' )->willReturn( true );
+		$secrets->method( 'recovery_credentials_fit_at' )->willReturn( true );
 
-			$status = SecretsStorageProvisioningResult::storage_needs_attention( $fixture['candidate'], SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_file_missing', 'Encrypted file missing at configured path.' );
-			$cases  = array(
-				'automatic reconnect' => array( array( $fixture['config'] ), 'available', $fixture['sibling_candidate'], 'reconnecting' ),
-				'manual reconnect'    => array( array(), 'manual_required', null, 'reconnect' ),
-			);
-			foreach ( $cases as $label => [$included, $state, $expected_candidate, $verb] ) {
-				$offer = $this->make_provisioner( $secrets, $fixture['wp_root'], $included, $fixture['base'] )->recovery_state( $status );
-				self::assertIsArray( $offer, $label );
-				self::assertSame( $state, $offer['state'], $label );
-				if ( null !== $expected_candidate ) {
-					self::assertSame( $expected_candidate, $offer['candidate_path'], $label );
-				}
-				self::assert_contains_all( $offer['message'], array( 'not shared with another WordPress site', 'staging', $verb ), $label );
-				self::assertStringNotContainsStringIgnoringCase( 'adopt', $offer['message'], $label );
-				self::assertStringNotContainsString( $canary, $offer['message'], $label );
+		$status = SecretsStorageProvisioningResult::storage_needs_attention( $fixture['candidate'], SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_file_missing', 'Encrypted file missing at configured path.' );
+		$cases  = array(
+			'automatic reconnect' => array( array( $fixture['config'] ), 'available', $fixture['sibling_candidate'], 'reconnecting' ),
+			'manual reconnect'    => array( array(), 'manual_required', null, 'reconnect' ),
+		);
+		foreach ( $cases as $label => [$included, $state, $expected_candidate, $verb] ) {
+			$offer = $this->make_provisioner( $secrets, $fixture['wp_root'], $included, $fixture['base'] )->recovery_state( $status );
+			self::assertIsArray( $offer, $label );
+			self::assertSame( $state, $offer['state'], $label );
+			if ( null !== $expected_candidate ) {
+				self::assertSame( $expected_candidate, $offer['candidate_path'], $label );
 			}
-		} finally {
-			$this->cleanup_storage_fixture( $fixture );
+			self::assert_contains_all( $offer['message'], array( 'not shared with another WordPress site', 'staging', $verb ), $label );
+			self::assertStringNotContainsStringIgnoringCase( 'adopt', $offer['message'], $label );
+			self::assertStringNotContainsString( $canary, $offer['message'], $label );
 		}
 	}
 
@@ -260,11 +254,6 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		self::assertTrue( chmod( $path, $mode ) );
 	}
 
-	private function make_dir( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable directory for provisioner fixture.
-		self::assertTrue( mkdir( $path, 0700, true ) );
-	}
-
 	private function write_file( string $path, string $content, ?int $mode = null ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable test fixture file.
 		self::assertNotFalse( file_put_contents( $path, $content ) );
@@ -275,11 +264,9 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 
 	/** @return array{root: string, wp_root: string, config: string, base: string, leaf: string, candidate: string, sibling_leaf: string, sibling_candidate: string} */
 	private function create_storage_fixture( bool $with_sibling = false ): array {
-		$root = sys_get_temp_dir() . '/ran-booster-shared-warning-' . bin2hex( random_bytes( 8 ) );
-		$this->make_dir( $root . '/.ran-booster/0123456789abcdef' );
-		$this->make_dir( $root . '/wordpress' );
-		$canonical_root = realpath( $root );
-		self::assertIsString( $canonical_root );
+		$canonical_root = $this->make_temp_dir( 'ran-booster-shared-warning-' );
+		self::make_dir( $canonical_root . '/.ran-booster/0123456789abcdef' );
+		self::make_dir( $canonical_root . '/wordpress' );
 
 		$wp_root           = $canonical_root . '/wordpress';
 		$config            = $wp_root . '/wp-config.php';
@@ -294,7 +281,7 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		( new WpConfigSecretsPathWriter() )->write( $config, $candidate );
 
 		if ( $with_sibling ) {
-			$this->make_dir( $sibling_leaf );
+			self::make_dir( $sibling_leaf );
 			$this->write_file( $sibling_candidate, self::secret_canary(), 0600 );
 			$this->write_file( $sibling_candidate . '.lock', '', 0600 );
 		}
@@ -309,22 +296,6 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 			'sibling_leaf'      => $sibling_leaf,
 			'sibling_candidate' => $sibling_candidate,
 		);
-	}
-
-	/** @param array{root: string, wp_root: string, config: string, base: string, leaf: string, candidate: string, sibling_leaf: string, sibling_candidate: string} $fixture */
-	private function cleanup_storage_fixture( array $fixture ): void {
-		foreach ( array( $fixture['candidate'], $fixture['sibling_candidate'], $fixture['sibling_candidate'] . '.lock', $fixture['config'], $fixture['config'] . '.ran-booster.lock' ) as $file ) {
-			if ( file_exists( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test fixture file.
-				unlink( $file );
-			}
-		}
-		foreach ( array( $fixture['leaf'], $fixture['sibling_leaf'], $fixture['base'], $fixture['wp_root'], $fixture['root'] ) as $directory ) {
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test fixture directory.
-				rmdir( $directory );
-			}
-		}
 	}
 
 	/** @param list<string> $included */

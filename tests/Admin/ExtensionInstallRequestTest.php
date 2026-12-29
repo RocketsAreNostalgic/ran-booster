@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -17,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\ExtensionsController;
 use RAN\Internal\CoreContainer;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
@@ -24,34 +24,22 @@ use RuntimeException;
 /** Verifies capability, nonce, compatibility, and redirect boundaries for ExtensionsController mutations. */
 final class ExtensionInstallRequestTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const string BITBUCKET_ID     = 'ran-booster-bitbucket';
 	private const string BITBUCKET_PLUGIN = 'ran-booster-bitbucket/ran-booster-bitbucket.php';
 
-	private string $root;
-
 	#[Before]
 	public function set_up_extension_request_fixture(): void {
 		require_once __DIR__ . '/ExtensionInstallRequestWordPressFunctions.php';
-		$this->root = sys_get_temp_dir() . '/ran-extension-request-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated test fixture setup and cleanup.
-		mkdir( $this->root . '/wp-admin/includes', 0700, true );
+		$root = $this->make_temp_dir( 'ran-extension-request-' );
+		self::make_dir( $root . '/wp-admin/includes' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated test fixture setup and cleanup.
-		file_put_contents( $this->root . '/wp-admin/includes/plugin.php', '<?php' );
+		file_put_contents( $root . '/wp-admin/includes/plugin.php', '<?php' );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated WordPress test root.
-		define( 'ABSPATH', $this->root . '/' );
+		define( 'ABSPATH', $root . '/' );
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$this->reset_request_state();
-	}
-
-	#[After]
-	public function tear_down_extension_request_fixture(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated test fixture setup and cleanup.
-		unlink( $this->root . '/wp-admin/includes/plugin.php' );
-		foreach ( array( '/wp-admin/includes', '/wp-admin', '' ) as $subdir ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated test fixture setup and cleanup.
-			rmdir( $this->root . $subdir );
-		}
 	}
 
 	#[RunInSeparateProcess]

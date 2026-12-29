@@ -15,19 +15,20 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\{AdminStatusSummaryRenderer, NonceField, ProviderManagementTableRenderer, RepositoryDetailRenderer, RepositoryTableRenderer};
 use RAN\Admin\{CredentialExpiryNotice, CredentialExpiryReminder, ProviderProfileAdminController, ProviderRepositoryRowsNormalizer, ProviderSettingsPresenter};
-use RAN\RepositoryProvider\{InvalidCredentialInput, ProviderCode, ProviderCredentialPolicy, ProviderCredentialPolicySupplier, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderSecretPolicyCatalog, RepositoryProvider};
+use RAN\RepositoryProvider\{InvalidCredentialInput, ProviderCode, ProviderCredentialPolicy, ProviderCredentialPolicySupplier, ProviderMetadata, ProviderRegistry, ProviderSecretPolicyCatalog};
 use RAN\RepositoryProvider\Admin\{CredentialKindMetadata, ProviderAdminMetadata};
 use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
 use RAN\Secrets\{SecretsFile, SecretsRuntimeAvailability, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
 use RAN\Storage\CredentialUsageReader;
-use RAN\Tests\RepositoryProvider\Support\{ExternalFixtureProvider, SuppliesProviderManualCapabilities};
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\Secrets\{InMemorySiteKeyStore, SecretsFileTestFactory};
-use RAN\Tests\Support\{AssertsMarkupStrings, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\Support\{AssertsMarkupStrings, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore, StubRepositoryProvider, TempDirectoryTrait};
 use RuntimeException;
 
 final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 	use AssertsMarkupStrings;
+	use TempDirectoryTrait;
 
 	private const WEBHOOK_URL      = 'https://example.test/wp-json/ran-booster/v1/webhooks/fixture';
 	private const HTTP_WEBHOOK_URL = 'http://example.test/wp-json/ran-booster/v1/webhooks/fixture';
@@ -298,10 +299,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		require_once dirname( __DIR__ ) . '/Secrets/MaterialTagWordPressFunctions.php';
 
-		$directory = sys_get_temp_dir() . '/ran-booster-provider-invalid-const-' . bin2hex( random_bytes( 8 ) );
-		$path      = $directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated fixture directory.
-		self::assertTrue( mkdir( $directory, 0700 ) );
+		$path = $this->make_temp_dir( 'ran-booster-provider-invalid-const-' ) . '/secrets.json';
 
 		$expected_message = "Enter the user or organisation selected as the token's resource owner, not an email address.";
 		$false_message    = 'Deployment token constant must be a personal access token string or an associative array.';
@@ -323,18 +321,9 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 				throw new InvalidCredentialInput( $code, $message );
 			}
 		);
-		$provider         = new class( $policy, $credential_kinds, $this->createStub( ProviderDiagnostics::class ) ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
-			use SuppliesProviderManualCapabilities;
-
-			/** @param list<CredentialKindMetadata> $credential_kinds */
-			public function __construct( private readonly ProviderCredentialPolicy $policy, private readonly array $credential_kinds, private readonly ProviderDiagnostics $diagnostics ) {}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'fixture' ), 'Fixture', 'https://example.test/', 'Owner', new ProviderAdminMetadata( $this->credential_kinds, array() ) );
-			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				return $this->diagnostics;
+		$provider         = new class( new ProviderMetadata( ProviderCode::parse( 'fixture' ), 'Fixture', 'https://example.test/', 'Owner', new ProviderAdminMetadata( $credential_kinds, array() ) ), $policy ) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier {
+			public function __construct( ProviderMetadata $metadata, private readonly ProviderCredentialPolicy $policy ) {
+				parent::__construct( $metadata );
 			}
 
 			public function get_credential_policy(): ProviderCredentialPolicy {
@@ -409,16 +398,6 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 			);
 		} finally {
 			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $file ) {
-				if ( is_file( $file ) || is_link( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture file.
-					unlink( $file );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleanup fixture directory.
-				rmdir( $directory );
-			}
 		}
 	}
 

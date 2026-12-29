@@ -27,18 +27,17 @@ use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\PackageRepositoryRequestResolver;
 use RAN\Plugin;
-use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
-use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\Theme;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
@@ -878,32 +877,19 @@ final class PackageConnectControllerTest extends TestCase {
 		?PluginRepository $plugins = null,
 		?ThemeRepository $themes = null
 	): PackageAdminController {
-		$provider  = new class( $head_commit ) implements RepositoryProvider {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public function __construct( private readonly string $commit ) {}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				return new RepositoryDescriptor(
-					ProviderCode::parse( 'gh' ),
-					$request->locator,
-					'example',
-					'R_example',
-					false,
-					'main',
-					$request->credential_id
-				);
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				unset( $request );
-				return new \RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive( 'https://example.test/archive.zip', $this->commit );
-			}
-		};
+		$provider  = new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' ),
+			resolve_repository: static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
+				ProviderCode::parse( 'gh' ),
+				$request->locator,
+				'example',
+				'R_example',
+				false,
+				'main',
+				$request->credential_id
+			),
+			prepare_archive: new ExternalFixturePreparedArchive( 'https://example.test/archive.zip', $head_commit )
+		);
 		$providers = new ProviderRegistry( array( $provider ) );
 
 		return new PackageAdminController(

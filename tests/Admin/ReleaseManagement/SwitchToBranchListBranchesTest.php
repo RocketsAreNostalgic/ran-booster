@@ -18,16 +18,16 @@ use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\{AdoptionIdentity, Booster, BoosterServiceProvider, ManagedRepository, PackageSource, Plugin};
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Internal\CoreContainer;
-use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderRequestFailed, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider};
+use RAN\RepositoryProvider\{ProviderCode, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderRequestFailed};
 use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\{Database, PluginRepository};
 use RAN\Tests\Admin\ReleaseManagement\Support\{PackageProjection, ProspectiveReleaseFacadeDouble, ReleaseManagementFixture, ReleaseTrackingFacadeDouble};
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\HostSelectionDatabase;
-use RAN\Tests\RepositoryProvider\Support\{ShippedSecretPolicyCatalog, SuppliesProviderDiagnostics};
+use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
-use RAN\Tests\Support\{AssertsMarkupStrings, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\Support\{AssertsMarkupStrings, InMemoryPublicRepositoryLookupProfileStore, StubRepositoryProvider};
 use wpdb;
 
 /** Verifies Switch to branch branch-listing capability gating, no-JS round-trips, and credential link authority. */
@@ -387,27 +387,11 @@ final class SwitchToBranchListBranchesTest extends TestCase {
 			}
 		};
 
-		$provider = new class() implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				unset( $request );
-				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				unset( $request );
-				throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) );
-			}
-
-			public function cleanup_archive( PreparedArchive $archive ): void {
-				unset( $archive );
-			}
-		};
+		$provider = new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 ),
+			resolve_repository: static fn (): never => throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) ),
+			prepare_archive: static fn (): never => throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) )
+		);
 
 		$run_case = function ( bool $is_private, string $assigned_credential_id, ?string $default_lookup_credential_id ) use ( $provider ): array {
 			$container = new CoreContainer();

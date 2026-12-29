@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for AuthenticatedPreparedArchive authentication, guard, and redirect scrubbing contracts.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,66 +12,57 @@ namespace RAN\Tests\RepositoryProvider;
 require_once __DIR__ . '/AuthenticatedPreparedArchiveWordPressFunctions.php';
 
 use Closure;
+use Error;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
 use RAN\RepositoryProvider\Support\OperationRefused;
 use ReflectionMethod;
 use RuntimeException;
+use SensitiveParameter;
+use stdClass;
 
+/** Verifies one-request archive authentication, operation guards, retry binding, and redirect scrubbing. */
 final class AuthenticatedPreparedArchiveTest extends TestCase {
 
-	private const REF = '0123456789abcdef0123456789abcdef01234567';
+	private const REF            = '0123456789abcdef0123456789abcdef01234567';
+	private const AUTH_ERROR     = 'Provider archive authentication could not be applied safely.';
+	private const REDIRECT_ERROR = 'Provider archive redirect target is invalid.';
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		parent::setUp();
-
+	#[Before]
+	protected function set_up(): void {
 		\RAN\RepositoryProvider\authenticated_archive_hooks_reset();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		\RAN\RepositoryProvider\authenticated_archive_hooks_reset();
-
-		parent::tearDown();
 	}
 
 	public function test_distinct_same_and_cross_provider_archives_coexist_without_cross_authentication(): void {
-		$github_one = new AuthenticatedPreparedArchive(
-			'https://api.github.com/repos/example/plugin/zipball/' . self::REF,
-			self::REF,
-			$this->authorizer( 'Bearer github-one-canary' )
+		$cases    = array(
+			array( 'https://api.github.com/repos/example/plugin/zipball/' . self::REF, 'Bearer github-one-canary' ),
+			array( 'https://api.github.com/repos/example/theme/zipball/' . self::REF, 'Bearer github-two-canary' ),
+			array( 'https://bitbucket.org/example/plugin/get/' . self::REF . '.zip', 'Basic bitbucket-canary' ),
 		);
-		$github_two = new AuthenticatedPreparedArchive(
-			'https://api.github.com/repos/example/theme/zipball/' . self::REF,
-			self::REF,
-			$this->authorizer( 'Bearer github-two-canary' )
-		);
-		$bitbucket  = new AuthenticatedPreparedArchive(
-			'https://bitbucket.org/example/plugin/get/' . self::REF . '.zip',
-			self::REF,
-			$this->authorizer( 'Basic bitbucket-canary' )
+		$archives = array_map(
+			fn ( #[SensitiveParameter] array $spec ): AuthenticatedPreparedArchive => new AuthenticatedPreparedArchive( $spec[0], self::REF, $this->authorizer( $spec[1] ) ),
+			$cases
 		);
 
 		self::assertCount( 3, $this->filters() );
 		self::assertCount( 3, $this->actions() );
-
-		$arguments = $this->apply_filters( $github_one->get_url() );
-		self::assertSame( 'Bearer github-one-canary', $arguments['headers']['Authorization'] );
-		self::assertCount( 2, $this->filters() );
-
-		$arguments = $this->apply_filters( $github_two->get_url() );
-		self::assertSame( 'Bearer github-two-canary', $arguments['headers']['Authorization'] );
-		self::assertCount( 1, $this->filters() );
-
-		$arguments = $this->apply_filters( $bitbucket->get_url() );
-		self::assertSame( 'Basic bitbucket-canary', $arguments['headers']['Authorization'] );
+		foreach ( $cases as $index => $case ) {
+			self::assertSame( $case[1], $this->apply_filters( $archives[ $index ]->get_url() )['headers']['Authorization'] );
+			self::assertCount( 2 - $index, $this->filters() );
+		}
 		self::assertSame( array(), $this->filters() );
 		self::assertCount( 3, $this->actions() );
 
-		$github_one->cleanup();
-		$github_two->cleanup();
-		$bitbucket->cleanup();
+		foreach ( $archives as $archive ) {
+			$archive->cleanup();
+		}
 		$this->assert_no_hooks();
 	}
 
@@ -90,7 +86,6 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 
 		self::assertCount( 1, $this->filters() );
 		self::assertCount( 1, $this->actions() );
-
 		$private->cleanup();
 		$this->assert_no_hooks();
 	}
@@ -101,7 +96,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		try {
 			clone $original; // @phpstan-ignore expr.resultUnused (Executing the private clone hook must throw; the result is intentionally unused.)
 			self::fail( 'Prepared archives must not be cloneable.' );
-		} catch ( \Error $error ) { // @phpstan-ignore catch.neverThrown (PHP throws Error for the private clone hook; PHPStan does not model that runtime rejection.)
+		} catch ( Error $error ) { // @phpstan-ignore catch.neverThrown (PHP throws Error for the private clone hook; PHPStan does not model that runtime rejection.)
 			self::assertStringNotContainsString( 'original-canary', $error->getMessage() );
 		}
 
@@ -112,8 +107,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		self::assertCount( 1, $this->actions() );
 
 		$original->cleanup();
-		$replacement = new AuthenticatedPreparedArchive( $original->get_url(), self::REF );
-		$replacement->cleanup();
+		( new AuthenticatedPreparedArchive( $original->get_url(), self::REF ) )->cleanup();
 		$this->assert_no_hooks();
 	}
 
@@ -131,23 +125,28 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$this->assert_no_hooks();
 
 		$owner->cleanup();
-		$replacement = new AuthenticatedPreparedArchive( $url, self::REF );
-		$replacement->cleanup();
+		( new AuthenticatedPreparedArchive( $url, self::REF ) )->cleanup();
 		$this->assert_no_hooks();
 	}
 
 	public function test_pre_existing_mixed_case_authorization_fails_closed_and_cleans_explicitly(): void {
-		$archive  = $this->private_archive( $this->authorizer( 'Bearer archive-canary' ) );
+		$called   = false;
+		$archive  = $this->private_archive(
+			static function ( #[SensitiveParameter] array $arguments ) use ( &$called ): array {
+				$called                                = true;
+				$arguments['headers']['Authorization'] = 'Bearer archive-canary';
+				return $arguments;
+			}
+		);
 		$callback = $this->filters()[0]['callback'];
 
-		try {
-			$callback( array( 'headers' => array( 'aUtHoRiZaTiOn' => 'foreign-secret-canary' ) ), $archive->get_url() );
-			self::fail( 'An inherited authorization header must be rejected.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertStringNotContainsString( 'foreign-secret-canary', $exception->getMessage() );
-			self::assertStringNotContainsString( 'archive-canary', $exception->getMessage() );
-		}
+		$this->assert_runtime_refusal(
+			static fn () => $callback( array( 'headers' => array( 'aUtHoRiZaTiOn' => 'foreign-secret-canary' ) ), $archive->get_url() ),
+			null,
+			array( 'foreign-secret-canary', 'archive-canary' )
+		);
 
+		self::assertFalse( $called );
 		self::assertSame( array(), $this->filters() );
 		self::assertCount( 1, $this->actions() );
 		$archive->cleanup();
@@ -156,33 +155,25 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 
 	public function test_throwing_and_malformed_authorizers_expose_only_fixed_failures(): void {
 		$authorizers = array(
-			static function (): never {
-				throw new RuntimeException( 'authorizer-secret-canary' );
-			},
+			static fn (): never => throw new RuntimeException( 'authorizer-secret-canary' ),
 			static fn (): string => 'malformed-secret-canary',
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The archive authorizer accepts request arguments; this negative fixture deliberately returns malformed authorization headers.
-			static fn ( array $arguments ): array => array(
+			static fn (): array => array(
 				'headers' => array(
 					'Authorization' => 'Bearer first-secret-canary',
 					'authorization' => 'Bearer second-secret-canary',
 				),
 			),
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The archive authorizer accepts request arguments; this negative fixture deliberately returns malformed authorization headers.
-			static fn ( array $arguments ): array => array( 'headers' => array( 'Authorization' => array( 'invalid-secret-canary' ) ) ),
+			static fn (): array => array( 'headers' => array( 'Authorization' => array( 'invalid-secret-canary' ) ) ),
 		);
 
 		foreach ( $authorizers as $index => $authorizer ) {
 			$archive  = $this->private_archive( Closure::fromCallable( $authorizer ), '-' . $index );
 			$callback = $this->filters()[0]['callback'];
-
-			try {
-				$callback( array( 'headers' => array() ), $archive->get_url() );
-				self::fail( 'Unsafe authorizer output must be rejected.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertSame( 'Provider archive authentication could not be applied safely.', $exception->getMessage() );
-				self::assertStringNotContainsString( 'secret-canary', $exception->getMessage() );
-			}
-
+			$this->assert_runtime_refusal(
+				static fn () => $callback( array( 'headers' => array() ), $archive->get_url() ),
+				self::AUTH_ERROR,
+				array( 'secret-canary' )
+			);
 			self::assertSame( array(), $this->filters() );
 			self::assertCount( 1, $this->actions() );
 			$archive->cleanup();
@@ -199,9 +190,9 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		foreach ( array( 'valid', 'url', 'revision', 'cleanup' ) as $case ) {
 			$archive = $this->private_archive( $this->authorizer( 'Basic fixture' ) );
 			$url     = $archive->get_url();
-			$retry   = $archive->reserve_download_retry( static fn ( array $request ): bool => $args === $request );
+			$retry   = $archive->reserve_download_retry( static fn ( #[SensitiveParameter] array $request ): bool => $args === $request );
 			self::assertNotNull( $retry );
-			self::assertNull( $archive->reserve_download_retry( static fn ( array $request ): bool => $args === $request ) );
+			self::assertNull( $archive->reserve_download_retry( static fn ( #[SensitiveParameter] array $request ): bool => $args === $request ) );
 			self::assertSame( array( 'headers' => array() ), $this->apply_filters( $url ) );
 			self::assertSame( 'Basic fixture', $archive->authenticate_request( $args, $url )['headers']['Authorization'] );
 			if ( 'cleanup' === $case ) {
@@ -215,12 +206,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 				self::assertNotSame( 'valid', $case );
 				self::assertSame( 'Provider archive retry is unavailable.', $failure->getMessage() );
 			}
-			try {
-				$retry( $url, self::REF );
-				self::fail( 'Retry authority must be consumed once.' );
-			} catch ( RuntimeException $failure ) {
-				self::assertSame( 'Provider archive retry is unavailable.', $failure->getMessage() );
-			}
+			$this->assert_runtime_refusal( static fn () => $retry( $url, self::REF ), 'Provider archive retry is unavailable.' );
 			$archive->cleanup();
 			$this->assert_no_hooks();
 		}
@@ -244,13 +230,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 
 		self::assertSame( 1, $verified );
 		$this->assert_no_hooks();
-
-		try {
-			$callback( array( 'headers' => array() ), $archive->get_url() );
-			self::fail( 'Cleaned authentication must remain unavailable.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertStringNotContainsString( 'verifier-canary', $exception->getMessage() );
-		}
+		$this->assert_runtime_refusal( static fn () => $callback( array( 'headers' => array() ), $archive->get_url() ), null, array( 'verifier-canary' ) );
 	}
 
 	public function test_cleanup_closes_guarded_archive_resources_but_retains_fresh_head_authority(): void {
@@ -318,8 +298,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$this->assert_no_hooks();
 		$allowed = true;
 		$this->assert_operation_refused( fn () => $archive->get_url() );
-		$replacement = new AuthenticatedPreparedArchive( $url, self::REF );
-		$replacement->cleanup();
+		( new AuthenticatedPreparedArchive( $url, self::REF ) )->cleanup();
 	}
 
 	public function test_private_guard_preserves_one_request_authentication_and_rechecks_authorizer_drift(): void {
@@ -330,7 +309,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 			$archive        = new AuthenticatedPreparedArchive(
 				$url,
 				self::REF,
-				static function ( array $arguments ) use ( &$allowed, &$authorizations, $drift ): array {
+				static function ( #[SensitiveParameter] array $arguments ) use ( &$allowed, &$authorizations, $drift ): array {
 					++$authorizations;
 					$arguments['headers']['Authorization'] = 'Bearer guarded-test-only';
 					$allowed                               = ! $drift;
@@ -363,14 +342,17 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$archive        = new AuthenticatedPreparedArchive(
 			$url,
 			self::REF,
-			static function ( array $arguments ) use ( &$authorizations ): array {
+			static function ( #[SensitiveParameter] array $arguments ) use ( &$authorizations ): array {
 				++$authorizations;
-				return $arguments; },
+				return $arguments;
+			},
 			static function () use ( &$allowed, &$verifications ): void {
 				++$verifications;
-				$allowed = false; },
+				$allowed = false;
+			},
 			static function () use ( &$allowed ): bool {
-				return $allowed; }
+				return $allowed;
+			}
 		);
 		$this->assert_operation_refused( fn () => $this->apply_filters( $url ) );
 		$this->assert_operation_refused( fn () => $archive->verify_current_head() );
@@ -405,7 +387,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		);
 		\RAN\RepositoryProvider\add_filter(
 			'http_request_args',
-			static function ( array $arguments ) use ( &$allowed ): array {
+			static function ( #[SensitiveParameter] array $arguments ) use ( &$allowed ): array {
 				$allowed = false;
 				return $arguments;
 			},
@@ -427,25 +409,27 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 					return $allowed;
 				}
 			);
-			$hooks    = new \stdClass();
+			$hooks    = new stdClass();
 			$location = 'https://cdn.example.test/first';
-			$headers  = array(
-				'Authorization' => 'Bearer redirect-canary',
-				'Accept'        => 'application/zip',
-			);
 			$callback = $this->actions()[0]['callback'];
-			$callback( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
-			self::assertSame( array( 'Accept' => 'application/zip' ), $headers );
-			$callback( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => 'https://cdn.example.test/first' ) );
-			$allowed         = false;
-			$foreign_headers = array( 'Authorization' => 'Bearer foreign-canary' );
-			$callback( $location, $foreign_headers, null, array( 'hooks' => new \stdClass() ), (object) array( 'url' => 'https://cdn.example.test/first' ) );
-			self::assertSame( array( 'Authorization' => 'Bearer foreign-canary' ), $foreign_headers );
-			$this->assert_operation_refused(
-				static function () use ( $callback, &$location, &$headers, $hooks ): void {
-					$callback( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => 'https://cdn.example.test/second' ) );
-				}
+			$headers  = $this->dispatch_redirect(
+				$callback,
+				$location,
+				array(
+					'Authorization' => 'Bearer redirect-canary',
+					'Accept'        => 'application/zip',
+				),
+				$hooks,
+				$url
 			);
+			self::assertSame( array( 'Accept' => 'application/zip' ), $headers );
+			$headers = $this->dispatch_redirect( $callback, $location, $headers, $hooks, 'https://cdn.example.test/first' );
+			$allowed = false;
+			self::assertSame(
+				array( 'Authorization' => 'Bearer foreign-canary' ),
+				$this->dispatch_redirect( $callback, $location, array( 'Authorization' => 'Bearer foreign-canary' ), new stdClass(), 'https://cdn.example.test/first' )
+			);
+			$this->assert_operation_refused( fn () => $this->dispatch_redirect( $callback, $location, $headers, $hooks, 'https://cdn.example.test/second' ) );
 			$archive->cleanup();
 			$this->assert_no_hooks();
 		}
@@ -456,32 +440,31 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$archive = new AuthenticatedPreparedArchive(
 			$url,
 			self::REF,
-			static function ( array $arguments ): array {
-				$arguments['headers']['Authorization'] = 'Bearer primary-canary';
-				$arguments['headers']['X-Api-Key']     = 'api-key-canary';
-				$arguments['headers']['X-Custom-Auth'] = 'modified-canary';
-				return $arguments;
-			},
+			$this->authorizer(
+				array(
+					'Authorization' => 'Bearer primary-canary',
+					'X-Api-Key'     => 'api-key-canary',
+					'X-Custom-Auth' => 'modified-canary',
+				)
+			),
 			operation_guard: static fn (): bool => true
 		);
 
-		$initial = array(
-			'headers' => array(
-				'Accept'        => 'application/zip',
-				'X-Custom-Auth' => 'placeholder',
-			),
+		$authenticated = $this->apply_filters(
+			$url,
+			array(
+				'headers' => array(
+					'Accept'        => 'application/zip',
+					'X-Custom-Auth' => 'placeholder',
+				),
+			)
 		);
-		$filters = $this->filters();
-		usort( $filters, static fn ( array $left, array $right ): int => $left['priority'] <=> $right['priority'] );
-		$authenticated = $initial;
-		foreach ( $filters as $filter ) {
-			$authenticated = $filter['callback']( $authenticated, $url );
-		}
 		self::assertSame( 'Bearer primary-canary', $authenticated['headers']['Authorization'] );
 
-		$hooks    = new \stdClass();
+		$hooks    = new stdClass();
 		$location = 'https://cdn.example.test/archive.zip';
-		$headers  = array(
+		$callback = $this->actions()[0]['callback'];
+		$hop_one  = array(
 			'Accept'        => 'application/zip',
 			'Authorization' => 'Bearer primary-canary',
 			'private-token' => 'private-token-custom-canary',
@@ -489,32 +472,22 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 			'X-Custom-Auth' => 'modified-canary',
 			'Cookie'        => 'session=cookie-canary',
 		);
-		$callback = $this->actions()[0]['callback'];
-		$callback( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
-		self::assertSame( array( 'Accept' => 'application/zip' ), $headers );
+		self::assertSame( array( 'Accept' => 'application/zip' ), $this->dispatch_redirect( $callback, $location, $hop_one, $hooks, $url ) );
 
 		// Subsequent redirect hop in the same chain also strips any reattached auth or cookie headers.
-		$hop_headers = array(
+		$hop_two = array(
 			'Accept'        => 'application/zip',
 			'PRIVATE-TOKEN' => 'private-token-custom-canary',
 			'cookie'        => 'session=hop-canary',
 		);
-		$callback( $location, $hop_headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $location ) );
-		self::assertSame( array( 'Accept' => 'application/zip' ), $hop_headers );
+		self::assertSame( array( 'Accept' => 'application/zip' ), $this->dispatch_redirect( $callback, $location, $hop_two, $hooks, $location ) );
 
 		// Foreign requests remain untouched.
-		$foreign_headers = array(
+		$foreign = array(
 			'PRIVATE-TOKEN' => 'foreign-canary',
 			'Cookie'        => 'foreign=1',
 		);
-		$callback( $location, $foreign_headers, null, array( 'hooks' => new \stdClass() ), (object) array( 'url' => 'https://other.example.test/archive.zip' ) );
-		self::assertSame(
-			array(
-				'PRIVATE-TOKEN' => 'foreign-canary',
-				'Cookie'        => 'foreign=1',
-			),
-			$foreign_headers
-		);
+		self::assertSame( $foreign, $this->dispatch_redirect( $callback, $location, $foreign, new stdClass(), 'https://other.example.test/archive.zip' ) );
 
 		$archive->cleanup();
 		$this->assert_no_hooks();
@@ -534,11 +507,8 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 					return $allowed;
 				}
 			);
-			$headers = array( 'Authorization' => $sentinel );
-			$hooks   = new \stdClass();
 			$scrub   = $this->actions()[0]['callback'];
-			$first   = 'https://cdn.example.test/first';
-			$scrub( $first, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
+			$this->dispatch_redirect( $scrub, 'https://cdn.example.test/first', array( 'Authorization' => $sentinel ), new stdClass(), $url );
 			$headers  = array( 'Authorization' => $sentinel );
 			$allowed  = false;
 			$failures = array(
@@ -547,7 +517,7 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 				},
 				'redirect' => function () use ( $scrub, &$headers, $url ): void {
 					$other = 'https://cdn.example.test/other';
-					$scrub( $other, $headers, null, array( 'hooks' => new \stdClass() ), (object) array( 'url' => $url ) );
+					$scrub( $other, $headers, null, array( 'hooks' => new stdClass() ), (object) array( 'url' => $url ) );
 				},
 			);
 			foreach ( $failures as $name => $operation ) {
@@ -567,78 +537,13 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		}
 	}
 
-	private function assert_operation_refused( Closure $operation ): void {
-		try {
-			$operation();
-			self::fail( 'Unavailable archive operation proceeded.' );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'Provider archive operation is unavailable.', $failure->getMessage() );
-		}
-	}
-
-	private function private_archive( Closure $authorizer, string $suffix = '' ): AuthenticatedPreparedArchive {
-		return new AuthenticatedPreparedArchive(
-			'https://archives.example.test/private' . $suffix . '.zip',
-			self::REF,
-			$authorizer
-		);
-	}
-
-	private function authorizer( string $authorization ): Closure {
-		return static function ( array $arguments ) use ( $authorization ): array {
-			$arguments['headers']['Authorization'] = $authorization;
-
-			return $arguments;
-		};
-	}
-
-	private function assert_duplicate_url_rejected( string $url ): void {
-		try {
-			new AuthenticatedPreparedArchive( $url, self::REF );
-			self::fail( 'A reserved archive URL must be rejected.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'The provider archive URL is already prepared for this request.', $exception->getMessage() );
-		}
-	}
-
-	/**
-	 * @return array<string, mixed>
-	 * @phpstan-impure HTTP hooks consume authentication and recheck mutable authority.
-	 */
-	private function apply_filters( string $url ): array {
-		$arguments = array( 'headers' => array() );
-		$filters   = $this->filters();
-		usort( $filters, static fn ( array $left, array $right ): int => $left['priority'] <=> $right['priority'] );
-		foreach ( $filters as $filter ) {
-			$arguments = $filter['callback']( $arguments, $url );
-		}
-
-		return $arguments;
-	}
-
-	/** @return list<array{callback: callable, priority: int, accepted_args: int}> */
-	private function filters(): array {
-		return \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' );
-	}
-
-	/** @return list<array{callback: callable, priority: int, accepted_args: int}> */
-	private function actions(): array {
-		return \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK );
-	}
-
 	public function test_redirect_rejects_unsafe_targets_enforces_hop_cap_and_marks_authenticate_request_sensitive(): void {
-		$method     = new ReflectionMethod( AuthenticatedPreparedArchive::class, 'authenticate_request' );
-		$parameters = $method->getParameters();
-		self::assertNotEmpty( $parameters[0]->getAttributes( \SensitiveParameter::class ) );
+		$method = new ReflectionMethod( AuthenticatedPreparedArchive::class, 'authenticate_request' );
+		self::assertNotEmpty( $method->getParameters()[0]->getAttributes( SensitiveParameter::class ) );
 
 		$url     = 'https://archives.example.test/strict-redirect.zip';
-		$archive = new AuthenticatedPreparedArchive(
-			$url,
-			self::REF,
-			$this->authorizer( 'Bearer hop-canary' ),
-			operation_guard: static fn (): bool => true
-		);
-		$hooks   = new \stdClass();
+		$archive = new AuthenticatedPreparedArchive( $url, self::REF, $this->authorizer( 'Bearer hop-canary' ), operation_guard: static fn (): bool => true );
+		$hooks   = new stdClass();
 		$scrub   = $this->actions()[0]['callback'];
 
 		foreach ( array(
@@ -649,30 +554,15 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 			'https://example..test/archive.zip',
 			'/relative/path.zip',
 		) as $bad_target ) {
-			$headers = array( 'Authorization' => 'Bearer hop-canary' );
-			try {
-				$scrub( $bad_target, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
-				self::fail( 'Unsafe redirect target must be rejected: ' . $bad_target );
-			} catch ( RuntimeException $exception ) {
-				self::assertSame( 'Provider archive redirect target is invalid.', $exception->getMessage() );
-				self::assertSame( array(), $headers );
-			}
+			$this->assert_redirect_refused( $scrub, $bad_target, array( 'Authorization' => 'Bearer hop-canary' ), $hooks, $url, self::REDIRECT_ERROR );
 		}
 
 		// Exceeding MAX_REDIRECT_HOPS fails closed after 5 valid HTTPS hops.
 		$location = 'https://cdn.example.test/hop.zip';
 		for ( $hop = 1; $hop <= 5; ++$hop ) {
-			$headers = array( 'Authorization' => 'Bearer hop-canary' );
-			$scrub( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => 1 === $hop ? $url : $location ) );
-			self::assertSame( array(), $headers );
+			self::assertSame( array(), $this->dispatch_redirect( $scrub, $location, array( 'Authorization' => 'Bearer hop-canary' ), $hooks, 1 === $hop ? $url : $location ) );
 		}
-		try {
-			$headers = array();
-			$scrub( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $location ) );
-			self::fail( 'Sixth redirect hop must exceed hop cap.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Provider archive redirect limit exceeded.', $exception->getMessage() );
-		}
+		$this->assert_redirect_refused( $scrub, $location, array(), $hooks, $location, 'Provider archive redirect limit exceeded.' );
 
 		$archive->cleanup();
 		$this->expectException( OperationRefused::class );
@@ -684,93 +574,53 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$url       = 'https://archives.example.test/unguarded-chain.zip';
 		$unguarded = new AuthenticatedPreparedArchive( $url, self::REF, $this->authorizer( 'Bearer unguarded-canary' ) );
 		$scrub     = $this->actions()[0]['callback'];
-		$hooks     = new \stdClass();
+		$hooks     = new stdClass();
 		$hop_one   = 'https://cdn.example.test/hop-1.zip';
-		$headers   = array( 'Authorization' => 'Bearer unguarded-canary' );
-		$scrub( $hop_one, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $url ) );
-		self::assertSame( array(), $headers );
-
-		$hop_two_headers = array( 'Cookie' => 'session=leaked' );
-		$bad_hop_two     = 'http://downgrade.example.test/hop-2.zip';
-		try {
-			$scrub( $bad_hop_two, $hop_two_headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $hop_one ) );
-			self::fail( 'Hop 2 plaintext redirect must fail closed even without an operation guard.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Provider archive redirect target is invalid.', $exception->getMessage() );
-			self::assertSame( array(), $hop_two_headers );
-		}
+		self::assertSame( array(), $this->dispatch_redirect( $scrub, $hop_one, array( 'Authorization' => 'Bearer unguarded-canary' ), $hooks, $url ) );
+		$this->assert_redirect_refused( $scrub, 'http://downgrade.example.test/hop-2.zip', array( 'Cookie' => 'session=leaked' ), $hooks, $hop_one, self::REDIRECT_ERROR );
 		$unguarded->cleanup();
 		$this->assert_no_hooks();
 
 		// Retry after a redirected attempt resets redirect_hooks and redirect_hops for the fresh HTTP call.
 		$retry_url = 'https://archives.example.test/retry-redirect-chain.zip';
-		$guarded   = new AuthenticatedPreparedArchive(
-			$retry_url,
-			self::REF,
-			$this->authorizer( 'Bearer retry-canary' ),
-			operation_guard: static fn (): bool => true
-		);
-		$retry     = $guarded->reserve_download_retry( static fn ( array $args ): bool => true === ( $args['stream'] ?? false ) );
+		$guarded   = new AuthenticatedPreparedArchive( $retry_url, self::REF, $this->authorizer( 'Bearer retry-canary' ), operation_guard: static fn (): bool => true );
+		$retry     = $guarded->reserve_download_retry( static fn ( #[SensitiveParameter] array $args ): bool => true === ( $args['stream'] ?? false ) );
 		self::assertNotNull( $retry );
 		$guarded->authenticate_request( array( 'stream' => true ), $retry_url );
 		$scrub_guarded = $this->actions()[0]['callback'];
-		$attempt_one   = new \stdClass();
-		$target_one    = 'https://cdn.example.test/attempt-1.zip';
-		$headers_one   = array( 'Authorization' => 'Bearer retry-canary' );
-		$scrub_guarded( $target_one, $headers_one, null, array( 'hooks' => $attempt_one ), (object) array( 'url' => $retry_url ) );
-		self::assertSame( array(), $headers_one );
+		self::assertSame( array(), $this->dispatch_redirect( $scrub_guarded, 'https://cdn.example.test/attempt-1.zip', array( 'Authorization' => 'Bearer retry-canary' ), new stdClass(), $retry_url ) );
 
 		$retry( $retry_url, self::REF );
 		$guarded->authenticate_request( array( 'stream' => true ), $retry_url );
-		$attempt_two = new \stdClass();
-		$target_two  = 'https://cdn.example.test/attempt-2.zip';
-		$headers_two = array( 'Authorization' => 'Bearer retry-canary' );
-		$scrub_guarded( $target_two, $headers_two, null, array( 'hooks' => $attempt_two ), (object) array( 'url' => $retry_url ) );
-		self::assertSame( array(), $headers_two );
+		self::assertSame( array(), $this->dispatch_redirect( $scrub_guarded, 'https://cdn.example.test/attempt-2.zip', array( 'Authorization' => 'Bearer retry-canary' ), new stdClass(), $retry_url ) );
 		$guarded->cleanup();
 		$this->assert_no_hooks();
 	}
 
 	public function test_private_token_is_accepted_on_hop_one_stripped_on_redirect_and_mutually_exclusive_with_authorization(): void {
-		$url           = 'https://gitlab.example.test/api/v4/projects/42/repository/archive.zip';
-		$archive       = new AuthenticatedPreparedArchive(
-			$url,
-			self::REF,
-			static function ( array $args ): array {
-				$args['headers']                  = is_array( $args['headers'] ?? null ) ? $args['headers'] : array();
-				$args['headers']['Private-Token'] = 'private-token-hop1-canary';
-				return $args;
-			}
-		);
-		$auth_callback = $this->filters()[0]['callback'];
-		$scrub         = $this->actions()[0]['callback'];
+		$url     = 'https://gitlab.example.test/api/v4/projects/42/repository/archive.zip';
+		$archive = new AuthenticatedPreparedArchive( $url, self::REF, $this->authorizer( array( 'Private-Token' => 'private-token-hop1-canary' ) ) );
 
-		$authenticated = $auth_callback( array( 'headers' => array() ), $url );
+		$authenticated = ( $this->filters()[0]['callback'] )( array( 'headers' => array() ), $url );
 		self::assertSame( array( 'Private-Token' => 'private-token-hop1-canary' ), $authenticated['headers'] );
-
 		$redirect_headers = array(
 			'Private-Token' => 'private-token-hop1-canary',
 			'Accept'        => 'application/zip',
 		);
-		$target           = 'https://cdn.example.test/archive.zip';
-		$scrub( $target, $redirect_headers, null, array( 'hooks' => new \stdClass() ), (object) array( 'url' => $url ) );
-		self::assertSame( array( 'Accept' => 'application/zip' ), $redirect_headers );
+		self::assertSame(
+			array( 'Accept' => 'application/zip' ),
+			$this->dispatch_redirect( $this->actions()[0]['callback'], 'https://cdn.example.test/archive.zip', $redirect_headers, new stdClass(), $url )
+		);
 		$archive->cleanup();
 		$this->assert_no_hooks();
 
 		// Pre-existing Private-Token fails closed.
-		$preexisting = new AuthenticatedPreparedArchive(
-			$url,
-			self::REF,
-			static fn ( array $args ): array => array_merge( $args, array( 'headers' => array( 'Private-Token' => 'private-token-second-canary' ) ) )
+		$preexisting = new AuthenticatedPreparedArchive( $url, self::REF, $this->authorizer( array( 'Private-Token' => 'private-token-second-canary' ) ) );
+		$this->assert_runtime_refusal(
+			fn () => ( $this->filters()[0]['callback'] )( array( 'headers' => array( 'pRiVaTe-ToKeN' => 'foreign-canary' ) ), $url ),
+			null,
+			array( 'foreign-canary', 'private-token-second-canary' )
 		);
-		try {
-			( $this->filters()[0]['callback'] )( array( 'headers' => array( 'pRiVaTe-ToKeN' => 'foreign-canary' ) ), $url );
-			self::fail( 'Pre-existing Private-Token header must fail closed.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertStringNotContainsString( 'foreign-canary', $exception->getMessage() );
-			self::assertStringNotContainsString( 'private-token-second-canary', $exception->getMessage() );
-		}
 		$preexisting->cleanup();
 		$this->assert_no_hooks();
 
@@ -778,25 +628,106 @@ final class AuthenticatedPreparedArchiveTest extends TestCase {
 		$both = new AuthenticatedPreparedArchive(
 			$url,
 			self::REF,
-			static fn ( array $args ): array => array_merge(
-				$args,
+			$this->authorizer(
 				array(
-					'headers' => array(
-						'Authorization' => 'Bearer auth-canary',
-						'Private-Token' => 'private-token-both-canary',
-					),
+					'Authorization' => 'Bearer auth-canary',
+					'Private-Token' => 'private-token-both-canary',
 				)
 			)
 		);
-		try {
-			( $this->filters()[0]['callback'] )( array( 'headers' => array() ), $url );
-			self::fail( 'Supplying both Authorization and Private-Token must fail closed.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Provider archive authentication could not be applied safely.', $exception->getMessage() );
-			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
-		}
+		$this->assert_runtime_refusal(
+			fn () => ( $this->filters()[0]['callback'] )( array( 'headers' => array() ), $url ),
+			self::AUTH_ERROR,
+			array( 'canary' )
+		);
 		$both->cleanup();
 		$this->assert_no_hooks();
+	}
+
+	/** @param list<string> $forbidden */
+	private function assert_runtime_refusal( Closure $operation, ?string $expected_message = null, array $forbidden = array() ): void {
+		try {
+			$operation();
+			self::fail( 'Expected RuntimeException was not thrown.' );
+		} catch ( RuntimeException $exception ) {
+			if ( null !== $expected_message ) {
+				self::assertSame( $expected_message, $exception->getMessage() );
+			}
+			foreach ( $forbidden as $secret ) {
+				self::assertStringNotContainsString( $secret, $exception->getMessage() );
+			}
+		}
+	}
+
+	private function assert_operation_refused( Closure $operation ): void {
+		$this->assert_runtime_refusal( $operation, 'Provider archive operation is unavailable.' );
+	}
+
+	private function assert_duplicate_url_rejected( string $url ): void {
+		$this->assert_runtime_refusal(
+			static fn () => new AuthenticatedPreparedArchive( $url, self::REF ),
+			'The provider archive URL is already prepared for this request.'
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $headers
+	 * @return array<string, mixed>
+	 */
+	private function dispatch_redirect( callable $callback, #[SensitiveParameter] string $location, #[SensitiveParameter] array $headers, object $hooks, string $original_url ): array {
+		$callback( $location, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $original_url ) );
+		return $headers;
+	}
+
+	/** @param array<string, mixed> $headers */
+	private function assert_redirect_refused( callable $callback, #[SensitiveParameter] string $location, #[SensitiveParameter] array $headers, object $hooks, string $original_url, string $expected_message ): void {
+		$this->assert_runtime_refusal(
+			static function () use ( $callback, $location, &$headers, $hooks, $original_url ): void {
+				$target = $location;
+				$callback( $target, $headers, null, array( 'hooks' => $hooks ), (object) array( 'url' => $original_url ) );
+			},
+			$expected_message
+		);
+		self::assertSame( array(), $headers );
+	}
+
+	private function private_archive( Closure $authorizer, string $suffix = '' ): AuthenticatedPreparedArchive {
+		return new AuthenticatedPreparedArchive( 'https://archives.example.test/private' . $suffix . '.zip', self::REF, $authorizer );
+	}
+
+	/** @param string|array<string, mixed> $authorization */
+	private function authorizer( #[SensitiveParameter] string|array $authorization ): Closure {
+		$headers = is_string( $authorization ) ? array( 'Authorization' => $authorization ) : $authorization;
+
+		return static function ( #[SensitiveParameter] array $arguments ) use ( $headers ): array {
+			$existing             = is_array( $arguments['headers'] ?? null ) ? $arguments['headers'] : array();
+			$arguments['headers'] = array_merge( $existing, $headers );
+			return $arguments;
+		};
+	}
+
+	/**
+	 * @param array<string, mixed> $arguments
+	 * @return array<string, mixed>
+	 * @phpstan-impure HTTP hooks consume authentication and recheck mutable authority.
+	 */
+	private function apply_filters( string $url, #[SensitiveParameter] array $arguments = array( 'headers' => array() ) ): array {
+		$filters = $this->filters();
+		usort( $filters, static fn ( array $left, array $right ): int => $left['priority'] <=> $right['priority'] );
+		foreach ( $filters as $filter ) {
+			$arguments = $filter['callback']( $arguments, $url );
+		}
+		return $arguments;
+	}
+
+	/** @return list<array{callback: callable, priority: int, accepted_args: int}> */
+	private function filters(): array {
+		return \RAN\RepositoryProvider\authenticated_archive_filters( 'http_request_args' );
+	}
+
+	/** @return list<array{callback: callable, priority: int, accepted_args: int}> */
+	private function actions(): array {
+		return \RAN\RepositoryProvider\authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK );
 	}
 
 	private function assert_no_hooks(): void {

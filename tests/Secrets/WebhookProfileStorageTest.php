@@ -18,12 +18,14 @@ use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
 /**
  * Verifies encrypted webhook profile lifecycle, immutability, capacity bounds, and scheme validation.
  */
 final class WebhookProfileStorageTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $directory = '';
 	private string $path      = '';
@@ -31,27 +33,15 @@ final class WebhookProfileStorageTest extends TestCase {
 
 	#[Before]
 	protected function set_up(): void {
-		$this->directory = sys_get_temp_dir() . '/ran-booster-webhook-profile-' . bin2hex( random_bytes( 8 ) );
+		$this->directory = $this->make_temp_dir( 'ran-booster-webhook-profile-' );
 		$this->path      = $this->directory . '/ran-booster-store.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-		$this->secrets = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
+		$this->secrets   = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
 	}
 
 	#[After]
 	protected function tear_down(): void {
 		if ( '' !== $this->path ) {
 			InMemorySiteKeyStore::reset( $this->path );
-			foreach ( array( $this->path, $this->path . '.lock' ) as $path ) {
-				if ( is_file( $path ) || is_link( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-					unlink( $path );
-				}
-			}
-		}
-		if ( '' !== $this->directory && is_dir( $this->directory ) && ! is_link( $this->directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-			rmdir( $this->directory );
 		}
 	}
 

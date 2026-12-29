@@ -21,28 +21,25 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 #[CoversClass( PosixLockedFile::class )]
 #[CoversClass( SecretsStorageUnavailable::class )]
 final class PosixLockedFileTest extends TestCase {
 
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private string $root;
 
 	#[Before]
 	protected function set_up(): void {
-		$this->root = sys_get_temp_dir() . '/ran-booster-posix-locked-' . bin2hex( random_bytes( 8 ) );
-		self::make_dir( $this->root );
-		$real = realpath( $this->root );
-		self::assertIsString( $real );
-		$this->root = $real;
+		$this->root = $this->make_temp_dir( 'ran-booster-posix-locked-' );
 	}
 
 	#[After]
 	protected function tear_down(): void {
 		InMemorySiteKeyStore::reset( $this->root );
-		self::remove_tree( $this->root );
 	}
 
 	/** @return array<string, array{string}> */
@@ -130,7 +127,7 @@ final class PosixLockedFileTest extends TestCase {
 
 	public function test_resolve_loaded_wp_config_path_handles_parent_directory_and_multiple_loaded_configs(): void {
 		$parent_root = $this->root . '/site';
-		$wp_root     = self::make_dir( $parent_root . '/wordpress', 0700, true );
+		$wp_root     = self::make_dir( $parent_root . '/wordpress' );
 		$above_root  = self::write_bytes( $parent_root . '/wp-config.php', "<?php\n" );
 
 		self::assertSame( $above_root, PosixLockedFile::resolve_loaded_wp_config_path( $wp_root, array( $above_root ) ) );
@@ -235,12 +232,6 @@ final class PosixLockedFileTest extends TestCase {
 		self::assertSame( $expected_reason, $failure->reason() );
 	}
 
-	private static function make_dir( string $path, int $mode = 0700, bool $recursive = false ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable native fixture directory.
-		self::assertTrue( mkdir( $path, $mode, $recursive ) );
-		return $path;
-	}
-
 	private static function write_bytes( string $path, string $bytes, ?int $mode = null ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write disposable native fixture bytes.
 		self::assertNotFalse( file_put_contents( $path, $bytes ) );
@@ -274,24 +265,5 @@ final class PosixLockedFileTest extends TestCase {
 	private static function close_handle( mixed $handle ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close disposable native fixture handle.
 		self::assertTrue( fclose( $handle ) );
-	}
-
-	private static function remove_tree( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native entries owned by this test.
-			unlink( $path );
-			return;
-		}
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		$entries = scandir( $path );
-		foreach ( false === $entries ? array() : $entries as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
-				self::remove_tree( $path . '/' . $entry );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native directories owned by this test.
-		rmdir( $path );
 	}
 }

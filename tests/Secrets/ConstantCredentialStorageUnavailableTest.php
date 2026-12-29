@@ -36,12 +36,15 @@ use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once __DIR__ . '/MaterialTagWordPressFunctions.php';
 
 /** Proves constant credential readback, validation, and UI presentation when encrypted storage is unavailable. */
 final class ConstantCredentialStorageUnavailableTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private const TOKEN_CONSTANT = 'RAN_BOOSTER_GH_TOKEN';
 
 	/** @return array<string, array{bool, bool}> */
@@ -102,66 +105,52 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 	}
 
 	public function test_broken_sidecar_keeps_constant_material_and_readonly_validate_working_without_writes(): void {
-		$directory = sys_get_temp_dir() . '/ran-const-broken-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated test directory.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$path = $directory . '/ran-booster-store.json';
-		try {
-			$policies = new ProviderSecretPolicyCatalog();
-			$store    = null;
-			$provider = self::provider_fixture(
-				static function () use ( &$store ): ?ProviderCredentialStore {
-					return $store;
-				}
-			);
-			$registry = new ProviderRegistry( array( $provider ), $policies );
-
-			// Broken sidecar: file exists with unreadable mode 0000 and no matching site key.
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable broken sidecar fixture.
-			file_put_contents( $path, 'corrupted-ciphertext' );
-			self::set_mode( $path, 0000 );
-
-			$secret  = 'ghp_BrokenSidecarConstantCanary7890123';
-			$secrets = SecretsFileTestFactory::create( $path, array( self::TOKEN_CONSTANT => $secret ), $policies );
-			$store   = $secrets->credentials_for( 'gh' );
-
-			// Direct constant material readback succeeds with both null and 'constant' IDs.
-			self::assertSame( $secret, $secrets->credential_material( 'gh', null )['secret'] ?? null );
-			self::assertSame( $secret, $secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE )['secret'] ?? null );
-			self::assertNotNull( $secrets->constant_credential_profile( 'gh' ) );
-
-			// Validate action runs read-only with ZERO sidecar writes (lock file is never created, sidecar bytes untouched).
-			$observations = new InMemoryCredentialExpiryObservationStore();
-			$observations->read_material_tags_with( $secrets->credential_material_tag( ... ) );
-			$service = new CredentialProfileService(
-				$registry,
-				$secrets,
-				new WordPressUpdaterLock(),
-				new CredentialUsageReader(),
-				new PublicRepositoryLookupProfileStore(),
-				$observations,
-				new RepositoryBranchCheckEvidenceStore()
-			);
-			$result  = $service->check_credential( ProviderCode::parse( 'gh' ), SecretsFile::CONSTANT_PROFILE );
-
-			self::assertNotNull( $result );
-			self::assertTrue( $result->is_valid() );
-			self::assertFileDoesNotExist( $path . '.lock' );
-			self::set_mode( $path, 0600 );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify zero sidecar writes.
-			self::assertSame( 'corrupted-ciphertext', file_get_contents( $path ) );
-			self::assertSame( '2026-12-31T23:59:59Z', $observations->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
-		} finally {
-			if ( ! is_link( $path ) && is_file( $path ) ) {
-				self::set_mode( $path, 0600 );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture file.
-				unlink( $path );
+		$directory = $this->make_temp_dir( 'ran-const-broken-' );
+		$path      = $directory . '/ran-booster-store.json';
+		$policies  = new ProviderSecretPolicyCatalog();
+		$store     = null;
+		$provider  = self::provider_fixture(
+			static function () use ( &$store ): ?ProviderCredentialStore {
+				return $store;
 			}
-			if ( ! is_link( $directory ) && is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleanup fixture directory.
-				rmdir( $directory );
-			}
-		}
+		);
+		$registry  = new ProviderRegistry( array( $provider ), $policies );
+
+		// Broken sidecar: file exists with unreadable mode 0000 and no matching site key.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable broken sidecar fixture.
+		file_put_contents( $path, 'corrupted-ciphertext' );
+		self::set_mode( $path, 0000 );
+
+		$secret  = 'ghp_BrokenSidecarConstantCanary7890123';
+		$secrets = SecretsFileTestFactory::create( $path, array( self::TOKEN_CONSTANT => $secret ), $policies );
+		$store   = $secrets->credentials_for( 'gh' );
+
+		// Direct constant material readback succeeds with both null and 'constant' IDs.
+		self::assertSame( $secret, $secrets->credential_material( 'gh', null )['secret'] ?? null );
+		self::assertSame( $secret, $secrets->credential_material( 'gh', SecretsFile::CONSTANT_PROFILE )['secret'] ?? null );
+		self::assertNotNull( $secrets->constant_credential_profile( 'gh' ) );
+
+		// Validate action runs read-only with ZERO sidecar writes (lock file is never created, sidecar bytes untouched).
+		$observations = new InMemoryCredentialExpiryObservationStore();
+		$observations->read_material_tags_with( $secrets->credential_material_tag( ... ) );
+		$service = new CredentialProfileService(
+			$registry,
+			$secrets,
+			new WordPressUpdaterLock(),
+			new CredentialUsageReader(),
+			new PublicRepositoryLookupProfileStore(),
+			$observations,
+			new RepositoryBranchCheckEvidenceStore()
+		);
+		$result  = $service->check_credential( ProviderCode::parse( 'gh' ), SecretsFile::CONSTANT_PROFILE );
+
+		self::assertNotNull( $result );
+		self::assertTrue( $result->is_valid() );
+		self::assertFileDoesNotExist( $path . '.lock' );
+		self::set_mode( $path, 0600 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify zero sidecar writes.
+		self::assertSame( 'corrupted-ciphertext', file_get_contents( $path ) );
+		self::assertSame( '2026-12-31T23:59:59Z', $observations->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
 	}
 
 	public function test_presenter_exposes_constant_profile_on_credentials_and_package_picker_while_gating_writes(): void {

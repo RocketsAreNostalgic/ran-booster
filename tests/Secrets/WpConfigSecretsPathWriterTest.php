@@ -12,7 +12,6 @@ namespace RAN\Tests\Secrets;
 // Native local filesystem behavior is the subject of these tests.
 
 use Closure;
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -22,12 +21,14 @@ use PHPUnit\Framework\TestCase;
 use RAN\Secrets\WpConfigPathWriteException;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /** Verifies wp-config.php insertion, retargeting, removal, provenance, locking, and rollback invariants. */
 #[CoversClass( WpConfigSecretsPathWriter::class )]
 #[CoversClass( WpConfigPathWriteException::class )]
 final class WpConfigSecretsPathWriterTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const STOP_MARKER  = "/* That's all, stop editing! Happy publishing. */\n";
 	private const OWNED_MARKER = "/* RAN Booster encrypted secrets storage. */\n";
@@ -38,18 +39,10 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 
 	#[Before]
 	protected function set_up_fixture(): void {
-		$this->directory    = sys_get_temp_dir() . '/ran-booster-wp-config-' . bin2hex( random_bytes( 8 ) );
+		$this->directory    = $this->make_temp_dir( 'ran-booster-wp-config-' );
 		$this->config_path  = $this->directory . '/wp-config.php';
 		$this->sidecar_path = $this->directory . '/private/secrets.json';
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
 		$this->write_config( $this->valid_config() );
-	}
-
-	#[After]
-	protected function tear_down_fixture(): void {
-		$this->remove_tree( $this->directory );
 	}
 
 	public function test_it_adds_the_fixed_definition_invalidates_opcache_and_refuses_repeat_write(): void {
@@ -660,24 +653,5 @@ final class WpConfigSecretsPathWriterTest extends TestCase {
 		}
 
 		return $files;
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			self::unlink_path( $path );
-			return;
-		}
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		$entries = scandir( $path );
-		foreach ( false === $entries ? array() : $entries as $entry ) {
-			if ( '.' === $entry || '..' === $entry ) {
-				continue;
-			}
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $path );
 	}
 }

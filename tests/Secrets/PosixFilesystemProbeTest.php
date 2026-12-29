@@ -9,29 +9,24 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Secrets;
 
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PosixFilesystemProbe;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /** Verifies POSIX permission, legacy leaf, symlink, candidate-shape, and handle-identity probe guards. */
 final class PosixFilesystemProbeTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $root     = '';
 	private string $base_dir = '';
 
 	#[Before]
 	protected function set_up(): void {
-		$this->root     = sys_get_temp_dir() . '/ran-booster-probe-' . bin2hex( random_bytes( 6 ) );
+		$this->root     = $this->make_temp_dir( 'ran-booster-probe-' );
 		$this->base_dir = $this->root . '/.ran-booster';
-		$this->make_dir( $this->root );
-	}
-
-	#[After]
-	protected function tear_down(): void {
-		$this->remove_tree( $this->root );
 	}
 
 	public function test_proves_required_operations_without_creating_the_secrets_file(): void {
@@ -119,11 +114,6 @@ final class PosixFilesystemProbeTest extends TestCase {
 		self::assertFileDoesNotExist( $candidate );
 	}
 
-	private function make_dir( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable native directory topology for filesystem/security fixtures.
-		self::assertTrue( mkdir( $path, 0700 ) );
-	}
-
 	private function write_file( string $path, string $contents ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact disposable fixture bytes to exercise native filesystem boundaries.
 		self::assertNotFalse( file_put_contents( $path, $contents ) );
@@ -140,24 +130,5 @@ final class PosixFilesystemProbeTest extends TestCase {
 	private function set_mode( string $path, int $mode ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by private-path security assertions and fixture cleanup.
 		self::assertTrue( chmod( $path, $mode ) );
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path || ! ( is_link( $path ) || file_exists( $path ) ) ) {
-			return;
-		}
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-			self::assertTrue( unlink( $path ) );
-			return;
-		}
-		$this->set_mode( $path, 0700 );
-		$entries = scandir( $path );
-		self::assertIsArray( $entries );
-		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		self::assertTrue( rmdir( $path ) );
 	}
 }

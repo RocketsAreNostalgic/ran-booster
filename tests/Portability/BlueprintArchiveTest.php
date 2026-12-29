@@ -21,6 +21,7 @@ use RAN\Portability\PackageBlueprint;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\TempDirectoryTrait;
 use ZipArchive;
 
 #[CoversClass( BlueprintArchive::class )]
@@ -28,6 +29,7 @@ final class BlueprintArchiveTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsNoPhpWarnings;
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private const PASSWORD = 'correct-horse-battery-staple';
 
@@ -37,17 +39,12 @@ final class BlueprintArchiveTest extends TestCase {
 	#[Before]
 	protected function set_up(): void {
 		$this->archive = new BlueprintArchive();
-		$this->file    = sys_get_temp_dir() . '/ran-booster-' . bin2hex( random_bytes( 8 ) ) . '.zip';
+		$this->file    = $this->make_temp_dir( 'ran-booster-' ) . '/blueprint.zip';
 	}
 
 	#[After]
 	protected function tear_down(): void {
 		$this->stop_log_capture();
-		$file = $this->file ?? '';
-		if ( '' !== $file && ( is_link( $file ) || is_file( $file ) ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only temporary archive cleanup.
-			unlink( $file );
-		}
 	}
 
 	public function test_package_only_archive_has_one_plain_entry_and_round_trips(): void {

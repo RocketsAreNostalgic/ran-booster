@@ -58,12 +58,14 @@ use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 use ZipArchive;
 
 final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const CLASSIC_SUFFIX   = 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 	private const ARCHIVE_PASSWORD = 'correct-horse-battery-staple';
@@ -83,21 +85,19 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	#[Before]
 	protected function set_up_fixture(): void {
 		$this->codec           = new EncryptedSecretsEnvelopeCodec();
-		$this->root            = sys_get_temp_dir() . '/ran-booster-two-site-' . bin2hex( random_bytes( 8 ) );
+		$this->root            = $this->make_temp_dir( 'ran-booster-two-site-' );
 		$this->source_path     = $this->root . '/source/secrets.json';
 		$this->target_path     = $this->root . '/target/secrets.json';
 		$this->archive_path    = $this->root . '/blueprint.zip';
 		$this->key_store_paths = array( $this->source_path, $this->target_path );
 		foreach ( $this->key_store_paths as $path ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-			self::assertTrue( mkdir( dirname( $path ), 0700, true ) );
+			self::make_dir( dirname( $path ) );
 			InMemorySiteKeyStore::reset( $path );
 		}
 	}
 
 	#[After]
 	protected function tear_down_fixture(): void {
-		$this->remove_tree( $this->root );
 		foreach ( $this->key_store_paths as $path ) {
 			InMemorySiteKeyStore::reset( $path );
 		}
@@ -743,21 +743,5 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 				return new RepositoryDescriptor( ProviderCode::parse( 'selfhosted' ), $request->locator, 'example', 'repo-42', true, 'main', $request->credential_id );
 			}
 		};
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( ! is_dir( $path ) || is_link( $path ) ) {
-			if ( is_link( $path ) || is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-				unlink( $path );
-			}
-			return;
-		}
-		$entries = scandir( $path );
-		foreach ( is_array( $entries ) ? array_diff( $entries, array( '.', '..' ) ) : array() as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $path );
 	}
 }

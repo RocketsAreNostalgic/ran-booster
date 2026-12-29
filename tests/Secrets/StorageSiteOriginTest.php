@@ -28,6 +28,7 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 
@@ -37,6 +38,7 @@ require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunc
 /** Verifies storage site-origin normalization, read-only checks, confirmation, codec rules, and non-leakage. */
 final class StorageSiteOriginTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const ORIGIN_CANARY = 'secret-live-origin-canary.example.test';
 
@@ -48,9 +50,8 @@ final class StorageSiteOriginTest extends TestCase {
 
 	#[Before]
 	protected function set_up_storage_origin_fixture(): void {
-		$this->directory = sys_get_temp_dir() . '/ran-booster-site-origin-' . bin2hex( random_bytes( 8 ) );
-		$this->make_dir( $this->directory );
-		$this->path = $this->directory . '/ran-booster-store.json';
+		$this->directory = $this->make_temp_dir( 'ran-booster-site-origin-' );
+		$this->path      = $this->directory . '/ran-booster-store.json';
 		$this->reset_storage();
 	}
 
@@ -58,7 +59,6 @@ final class StorageSiteOriginTest extends TestCase {
 	protected function tear_down_storage_origin_fixture(): void {
 		unset( $GLOBALS['ran_booster_test_home_url'], $GLOBALS['ran_booster_test_capabilities'] );
 		InMemorySiteKeyStore::reset();
-		$this->remove_store_dir( $this->directory, $this->path );
 	}
 
 	#[RunInSeparateProcess]
@@ -148,7 +148,7 @@ final class StorageSiteOriginTest extends TestCase {
 			$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/';
 			self::assertFalse( $this->make_provisioner()->has_site_origin_mismatch() );
 		} finally {
-			$this->remove_store_dir( $copy_dir, $copy_path );
+			self::remove_tree( $copy_dir );
 		}
 
 		// Ordinary writes stay warn-only and never overwrite mismatched origin until explicitly confirmed.
@@ -283,30 +283,13 @@ final class StorageSiteOriginTest extends TestCase {
 	}
 
 	private function reset_storage(): void {
-		$this->remove_store_dir( $this->directory, $this->path, false );
+		self::remove_tree( $this->path );
+		self::remove_tree( $this->path . '.lock' );
 		InMemorySiteKeyStore::reset();
 		$this->key_store                      = new InMemorySiteKeyStore( $this->path );
 		$this->codec                          = new EncryptedSecretsEnvelopeCodec();
 		$this->secrets                        = new SecretsFile( $this->path, array(), new ProviderSecretPolicyCatalog(), $this->key_store, $this->codec );
 		$GLOBALS['ran_booster_test_home_url'] = 'https://live.example.test/';
-	}
-
-	private function make_dir( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated test storage directory.
-		self::assertTrue( mkdir( $path, 0700 ) );
-	}
-
-	private function remove_store_dir( string $directory, string $path, bool $remove_dir = true ): void {
-		foreach ( array( $path, $path . '.lock' ) as $file ) {
-			if ( file_exists( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test file.
-				unlink( $file );
-			}
-		}
-		if ( $remove_dir && is_dir( $directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test directory.
-			rmdir( $directory );
-		}
 	}
 
 	private function save_credential( string $id, string $label, ?SecretsFile $secrets = null ): void {

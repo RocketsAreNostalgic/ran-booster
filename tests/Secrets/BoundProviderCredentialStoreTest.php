@@ -16,10 +16,13 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
 /** A provider's bound store hands over credential material only under that provider's registered policy (#1348). */
 final class BoundProviderCredentialStoreTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private const METADATA = array(
 		'label'         => 'Stored credential',
 		'kind'          => 'token',
@@ -34,25 +37,11 @@ final class BoundProviderCredentialStoreTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		$this->directory = sys_get_temp_dir() . '/ran-booster-bound-store-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable sidecar directory owned by this fixture.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-		$this->policies = new ProviderSecretPolicyCatalog();
-		$this->secrets  = SecretsFileTestFactory::create( $this->directory . '/secrets.json', array(), $this->policies );
+		$this->directory = $this->make_temp_dir( 'ran-booster-bound-store-' );
+		$this->policies  = new ProviderSecretPolicyCatalog();
+		$this->secrets   = SecretsFileTestFactory::create( $this->directory . '/secrets.json', array(), $this->policies );
 		// Saved while no policy is registered, as an import or an earlier provider version could leave it.
 		$this->secrets->save_credential( 'alpha', 'stored', self::METADATA, 'stored-secret' );
-	}
-
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
-		foreach ( array( '/secrets.json', '/secrets.json.lock' ) as $file ) {
-			if ( is_file( $this->directory . $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable files owned by this fixture.
-				unlink( $this->directory . $file );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable directory owned by this fixture.
-		rmdir( $this->directory );
 	}
 
 	public function test_a_code_without_a_credential_policy_gets_no_stored_or_temporary_material(): void {

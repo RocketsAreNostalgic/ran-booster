@@ -21,22 +21,22 @@ use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once __DIR__ . '/SecretsStorageWordPressFunctions.php';
 
 /** Proves real EncryptedSecretsStore POSIX/flock cause propagation, zero unsilenced open_basedir warnings, and 3-state location_kind(). */
 final class SecretsStorageActionableCausesTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private string $root          = '';
 	private int $validation_calls = 0;
 
 	#[Before]
 	protected function set_up_fixture(): void {
-		$temp_root = realpath( sys_get_temp_dir() );
-		self::assertIsString( $temp_root );
-		$this->root = $temp_root . '/ran-booster-causes-' . bin2hex( random_bytes( 6 ) );
-		self::make_dir( $this->root . '/site/wp-content/plugins/ran-booster', true );
+		$this->root = $this->make_temp_dir( 'ran-booster-causes-' );
+		self::make_dir( $this->root . '/site/wp-content/plugins/ran-booster' );
 		self::make_dir( $this->root . '/isolated-tmp' );
 		self::write_bytes( $this->root . '/site/wp-config.php', "<?php\n/* That's all, stop editing! Happy publishing. */\n" );
 	}
@@ -44,7 +44,6 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 	#[After]
 	protected function tear_down_fixture(): void {
 		InMemorySiteKeyStore::reset();
-		$this->remove_tree( $this->root );
 		$this->root             = '';
 		$this->validation_calls = 0;
 	}
@@ -95,7 +94,7 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 	public function test_real_open_basedir_rejects_symlink_alias_inside_webroot_and_git_with_zero_warnings(): void {
 		$site  = $this->root . '/site';
 		$alias = $this->root . '/alias-outside-basedir';
-		self::make_dir( $site . '/wp-content/git-vault/.git', true );
+		self::make_dir( $site . '/wp-content/git-vault/.git' );
 		self::assertTrue( symlink( $site . '/wp-content', $alias ) );
 
 		$repo_root = (string) realpath( dirname( __DIR__, 2 ) );
@@ -135,7 +134,7 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 		self::assert_status_cause( $this->make_provisioner( configured: $symlink_parent . '/leaf/ran-booster-store.json', validate_pass: true )->status(), 'storage_directory_unavailable', 'symlink_parent', $symlink_parent );
 
 		$locked_parent = $this->root . '/non-exec-parent-canary';
-		self::make_dir( $locked_parent . '/leaf', true );
+		self::make_dir( $locked_parent . '/leaf' );
 		self::assertTrue( self::set_mode( $locked_parent, 0600 ) );
 		try {
 			self::assert_status_cause( $this->make_provisioner( configured: $locked_parent . '/leaf/ran-booster-store.json', validate_pass: true )->status(), 'storage_directory_unavailable', 'non_executable_parent', $locked_parent );
@@ -275,12 +274,6 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 		return error_reporting( $level );
 	}
 
-	private static function make_dir( string $path, bool $recursive = false ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable 0700 fixture directory owned by this test.
-		self::assertTrue( mkdir( $path, 0700, $recursive ) );
-		return $path;
-	}
-
 	private static function write_bytes( string $path, string $bytes, ?int $mode = null ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed disposable fixture file owned by this test.
 		self::assertNotFalse( file_put_contents( $path, $bytes ) );
@@ -292,22 +285,5 @@ final class SecretsStorageActionableCausesTest extends TestCase {
 	private static function set_mode( string $path, int $mode ): bool {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Apply required POSIX mode on disposable fixture paths.
 		return chmod( $path, $mode );
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path || ( ! is_link( $path ) && ! file_exists( $path ) ) ) {
-			return;
-		}
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable fixture file/symlink.
-			unlink( $path );
-			return;
-		}
-		self::set_mode( $path, 0700 );
-		foreach ( array_diff( (array) scandir( $path ), array( '.', '..' ) ) as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable fixture directory.
-		rmdir( $path );
 	}
 }

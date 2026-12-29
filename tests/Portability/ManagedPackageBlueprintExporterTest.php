@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Portability;
 
 use InvalidArgumentException;
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -36,6 +35,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 use RuntimeException;
@@ -45,25 +45,11 @@ require_once dirname( __DIR__ ) . '/Storage/StorageTestEnvironment.php';
 
 #[CoversClass( ManagedPackageBlueprintExporter::class )]
 final class ManagedPackageBlueprintExporterTest extends TestCase {
-
-	/** @var list<string> */
-	private array $temp_files = array();
+	use TempDirectoryTrait;
 
 	#[Before]
 	protected function set_up(): void {
 		$GLOBALS['ran_booster_storage_test_options'] = array();
-	}
-
-	#[After]
-	protected function clean_up_temp_files(): void {
-		$paths            = $this->temp_files;
-		$this->temp_files = array();
-		foreach ( $paths as $file ) {
-			if ( is_link( $file ) || is_file( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-				unlink( $file );
-			}
-		}
 	}
 
 	public function test_it_uses_only_the_non_cleaning_managed_package_readers(): void {
@@ -555,9 +541,7 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	}
 
 	private function temp_secrets_file(): SecretsFile {
-		$path               = sys_get_temp_dir() . '/ran-booster-exporter-' . bin2hex( random_bytes( 8 ) ) . '.php';
-		$this->temp_files[] = $path;
-		$this->temp_files[] = $path . '.lock';
+		$path = $this->make_temp_dir( 'ran-booster-exporter-' ) . '/secrets.php';
 
 		return SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
 	}

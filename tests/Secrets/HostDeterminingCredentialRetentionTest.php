@@ -25,6 +25,7 @@ use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
 /**
@@ -32,44 +33,21 @@ use RuntimeException;
  * host-determining configuration field changes, at the storage boundary shared by all callers.
  */
 final class HostDeterminingCredentialRetentionTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $directory = '';
 	private string $path      = '';
 
 	#[Before]
 	protected function set_up(): void {
-		$directory = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-host-field-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the isolated temporary directory for this secrets fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$this->directory = $directory;
-		$this->path      = $directory . '/ran-booster-store.json';
+		$this->directory = $this->make_temp_dir( 'ran-booster-host-field-' );
+		$this->path      = $this->directory . '/ran-booster-store.json';
 	}
 
 	#[After]
 	protected function tear_down(): void {
-		if ( '' !== $this->directory ) {
+		if ( '' !== $this->path ) {
 			InMemorySiteKeyStore::reset( $this->path );
-			self::remove_tree( $this->directory );
-		}
-	}
-
-	/** Remove hidden fixture files too, without following links. */
-	private static function remove_tree( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable test fixture files.
-			unlink( $path );
-		} elseif ( is_dir( $path ) ) {
-			$entries = scandir( $path );
-			if ( false === $entries ) {
-				return;
-			}
-			foreach ( $entries as $entry ) {
-				if ( '.' !== $entry && '..' !== $entry ) {
-					self::remove_tree( $path . '/' . $entry );
-				}
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable test fixture directory.
-			rmdir( $path );
 		}
 	}
 

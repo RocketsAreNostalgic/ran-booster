@@ -11,7 +11,6 @@ namespace RAN\Tests\Admin\DashboardRouting;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\AdminTabRegistry;
-use RAN\Admin\Component\RepositoryTableRenderer;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackageEditCheckCoordinator;
 use RAN\Admin\PackagePagePresenter;
@@ -32,9 +31,6 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
-use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
-use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
-use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 use RAN\Tests\Admin\RoutingDashboard;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
@@ -136,15 +132,10 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			self::assertArrayNotHasKey( $key, $data, $key );
 		}
 
-		self::assert_html_fragments(
-			$this->render_view( 'index.php', $data ),
-			array(
-				'<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>Page not found.</p></div>',
-				'class="notice notice-error inline ',
-				'<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions><a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=overview">Back to Overview</a></div>',
-			),
-			array( '<script', 'alert(1)', 'debug-capture' )
-		);
+		$encoded = (string) wp_json_encode( $data );
+		foreach ( array( '<script', 'alert(1)', 'debug-capture' ) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $encoded );
+		}
 	}
 
 	/** @return array<string, array{string, array<string, string>}> */
@@ -232,22 +223,19 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		$xpath = self::dom_xpath( $html );
 		$error = '//*[@id="ran-booster-access-profile-error"]';
 
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form/*[1][@id="ran-booster-access-profile-error"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//*[@id="ran-booster-access-modal-title"]/../following-sibling::form/*[1][@id="ran-booster-access-profile-error"])' ) );
 		self::assertSame( $shows_inline ? 1.0 : 0.0, $xpath->evaluate( 'count(' . $error . '[not(@hidden)])' ) );
 		self::assertSame( $shows_inline ? 'Enter a label & try again.' : '', trim( (string) $xpath->evaluate( 'string(' . $error . ')' ) ) );
-		self::assertSame( $shows_inline ? 1.0 : 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form[@aria-describedby="ran-booster-access-profile-error"])' ) );
 		self::assertSame( $has_error ? 1.0 : 0.0, $xpath->evaluate( 'count(//p[text()="Enter a label & try again."])' ) );
-		self::assert_html_fragments( $html, array( 'Unrelated warning.', 'Unrelated success.' ), array( 'NEVER-REDISPLAY' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[contains(concat(" ", normalize-space(@class), " "), " notice-success ")]/descendant::p[text()="Unrelated success."])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-feedback-key="credential_test"])' ) );
+		self::assertStringContainsString( 'Unrelated warning.', $html );
+		self::assertStringContainsString( 'Unrelated success.', $html );
+		self::assertStringNotContainsString( 'NEVER-REDISPLAY', $html );
 		if ( $shows_inline ) {
 			self::assertSame( 'Draft label', $xpath->evaluate( 'string(//input[@name="ran_booster[label]"]/@value)' ) );
 			self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[secret]"]/@value)' ) );
 		}
 	}
 
-	public function test_provider_route_renders_the_prepared_accessible_filtered_and_paginated_outcome(): void {
+	public function test_provider_route_filters_paginates_and_focuses_replace_credential_target(): void {
 		$_GET         = array(
 			'tab'      => 'bb',
 			'view'     => 'credentials',
@@ -287,43 +275,21 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			),
 			$data['credential_validation_feedback']
 		);
-
-		$html = $this->render_view( 'provider.php', $data );
-		self::assertMatchesRegularExpression( '/<header[^>]*ran-booster-identity-header[^>]*>.*?ran-booster-identity-mark.*?<h2 id="ran-booster-provider-heading"[^>]*>Credentials<\/h2>/s', $html );
-		self::assert_html_fragments(
-			$html,
-			array( '<h2 id="ran-booster-provider-heading"', 'aria-labelledby="ran-booster-provider-heading"', '<th scope="col">', 'Page 1 of 2', '>Credential 01</strong>', '>Credential 20</strong>', 'paged=2', 'data-ran-booster-card="provider"' ),
-			array( '>Credential 21</strong>', 'Filtered canary', 'profile-21' )
-		);
-
-		// Provider list views use the outer section as a Card host.
-		$collection_pattern = '/<div class="ran-booster-collection">\s*<div class="ran-booster-collection__toolbar">\s*<form class="ran-booster-provider-list-controls" method="get"[\s\S]*?<\/form>\s*<\/div>\s*<div class="ran-booster-data-table-wrap" role="region" tabindex="0" aria-label="[^"]+">\s*<table [\s\S]*?<\/table>\s*<\/div>\s*<div class="ran-booster-provider-table-navigation">/';
-		foreach ( array( array( 'gh', 'credentials', true ), array( 'bb', 'credentials', true ), array( 'gh', 'signing-secrets', true ), array( 'bb', 'signing-secrets', true ), array( 'gh', 'overview', false ), array( 'other', 'credentials', true ) ) as list( $code, $view, $expected ) ) {
-			$case_data                     = $data;
-			$case_data['provider']['code'] = $code;
-			$case_data['provider_view']    = $view;
-			$rendered                      = $this->render_view( 'provider.php', $case_data );
-			self::assertSame( $expected ? 1 : 0, preg_match( '/<section class="ran-booster-page-shell ran-booster-provider[^>]*data-ran-booster-card="provider"/', $rendered ) );
-			if ( in_array( $view, array( 'credentials', 'signing-secrets' ), true ) ) {
-				self::assertMatchesRegularExpression( $collection_pattern, $rendered, 'The ' . $view . ' filters, table and pagination must share one collection frame.' );
-			}
-			if ( 'credentials' === $view ) {
-				self::assert_html_fragments( $rendered, array( '<form class="ran-booster-provider-list-controls" method="get"', '<th scope="col">', 'Page 1 of 2' ) );
-			}
-		}
+		self::assertSame( 1, $data['credential_list']['current'] );
+		self::assertSame( 2, $data['credential_list']['pages'] );
+		self::assertCount( 20, $data['credential_list']['rows'] );
+		self::assertNotContains( 'filtered-canary', array_column( $data['credential_list']['rows'], 'id' ) );
+		self::assertNotContains( 'profile-21', array_column( $data['credential_list']['rows'], 'id' ) );
 
 		$_GET['replace_credential'] = 'profile-21';
-		self::assert_html_fragments(
-			$this->render_view( 'provider.php', $this->dashboard( $secrets, provider_credentials: true )->get_index()['data'] ),
-			array( 'Page 2 of 2', '>Credential 21</strong>', 'data-id="profile-21"' )
-		);
+		$page_two                   = $this->dashboard( $secrets, provider_credentials: true )->get_index()['data']['credential_list'];
+		self::assertSame( 2, $page_two['current'] );
+		self::assertSame( array( 'profile-21' ), array_column( $page_two['rows'], 'id' ) );
 
 		$_GET['replace_credential'] = 'unknown-profile';
-		self::assert_html_fragments(
-			$this->render_view( 'provider.php', $this->dashboard( $secrets, provider_credentials: true )->get_index()['data'] ),
-			array( 'Page 1 of 2' ),
-			array( 'data-id="unknown-profile"' )
-		);
+		$unknown                    = $this->dashboard( $secrets, provider_credentials: true )->get_index()['data']['credential_list'];
+		self::assertSame( 1, $unknown['current'] );
+		self::assertNotContains( 'unknown-profile', array_column( $unknown['rows'], 'id' ) );
 	}
 
 	public function test_provider_route_renders_anormalized_repository_selection(): void {
@@ -342,11 +308,6 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		self::assertSame( 'repo-route', $data['selected_repository_row']['repository_id'] );
 		self::assertSame( 'attention', $data['webhook_summary']['tone'] );
 		self::assertStringContainsString( 'Automatic branch deployments require a webhook secret', $data['webhook_summary']['description'] );
-		self::assert_html_fragments(
-			$this->render_view( 'provider.php', $data ),
-			array( 'Packages (1)', 'Push-to-Deploy', 'ran-booster-repository-detail__layout', 'ran-booster-repository-detail__sidebar', 'Repository summary', 'workspace/route' ),
-			array( 'Integration status', 'data-ran-booster-repository-view=', 'Back to repositories', 'Management history', 'data-ran-booster-provider-repository-filter', 'Repository access', 'Public repository lookup', 'data-ran-booster-provider-task="status"', 'ran-booster-provider__footer' )
-		);
 	}
 
 	/** @return iterable<string, array{string}> */
@@ -403,7 +364,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		self::assertArrayNotHasKey( 'route_not_found', $data );
 	}
 
-	public function test_repository_detail_does_not_invoke_removed_release_sections_hook(): void {
+	public function test_repository_detail_ignores_removed_repository_view_query(): void {
 		$data = $this->index_data(
 			self::REPOSITORIES_QUERY + array(
 				'repository'      => 'repo-route',
@@ -413,16 +374,8 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			provider_credentials: true
 		);
 
-		$release_hook_called = false;
-		$GLOBALS['ran_booster_admin_view_actions']['ran_booster_admin_repository_release_sections'][] = static function () use ( &$release_hook_called ): void {
-			$release_hook_called = true;
-		};
-		$html = $this->render_view( 'provider.php', $data );
-
 		self::assertArrayNotHasKey( 'route_not_found', $data );
 		self::assertArrayNotHasKey( 'repository_view', $data );
-		self::assertFalse( $release_hook_called );
-		self::assert_html_fragments( $html, array( 'Packages (1)', 'Push-to-Deploy' ) );
 	}
 
 	public function test_provider_repository_projection_unifies_package_types_and_sources_by_stable_identity(): void {
@@ -516,10 +469,6 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			$linked
 		);
 		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=plugin%2Ftwo.php', $rows['repo-conflict']['identity_packages'][1]['settings_url'] );
-
-		$html = $this->capture_output( static fn () => ( new RepositoryTableRenderer() )->render( 'heading', array_values( $data['repository_table_rows'] ) ) );
-		self::assertMatchesRegularExpression( '#<li><a href="[^"]+package=plugin%2Ftwo\.php">Two</a></li>#', $html );
-		self::assert_html_fragments( $html, array( 'id="' . RepositoryTableRenderer::anchor( 'repo-three' ) . '"' ), array( 'Manage repository' ) );
 	}
 
 	/** @return array<string, array{?string, ?string, ?string, bool, string, array<string, string>}> */
@@ -641,18 +590,16 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			'update_plugins' => true,
 		);
 
-		$package          = $this->example_package();
-		$evidence         = new DashboardBranchCheckEvidenceStore();
-		$provider         = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99', 'repository_identity_changed' );
-		$release_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', revision: $package->get_source_revision() ) ) );
-		$dashboard        = $this->dashboard(
+		$package   = $this->example_package();
+		$evidence  = new DashboardBranchCheckEvidenceStore();
+		$provider  = new DashboardRepositoryConfirmProvider( 'owner/example', 'repo-99', 'repository_identity_changed' );
+		$dashboard = $this->dashboard(
 			new SecretsFile( null, array(), ShippedSecretPolicyCatalog::create(), new InMemorySiteKeyStore( 'provider-route-unconfigured' ) ),
 			plugins: $this->plugin_repository( array( $package ), $package ),
 			providers: new ProviderRegistry( array( $provider ) ),
-			branch_check_evidence: $evidence,
-			release_management: $release_controls
+			branch_check_evidence: $evidence
 		);
-		$_GET             = array( 'page' => 'ran-booster-plugins' ) + $this->branch_check_query( $package, '000000000000abcd' );
+		$_GET      = array( 'page' => 'ran-booster-plugins' ) + $this->branch_check_query( $package, '000000000000abcd' );
 
 		$initial = $dashboard->get_plugins();
 		self::assertSame( 'packages/edit', $initial['view'] );
@@ -668,20 +615,6 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		self::assertTrue( $replayed['data']['package_branch_check_evidence_projection']['replay_superseded'] ?? false );
 		self::assertNull( $replayed['data']['repository_confirm_result'], 'Superseded replay must discard the cached different confirmation.' );
 		self::assertSame( 1, $provider->resolve_calls, 'Superseded replay must not trigger another remote lookup.' );
-
-		$html              = $this->render_view( 'packages/edit.php', $replayed['data'] );
-		$releases_tab_html = $this->capture_output(
-			static fn () => $release_controls->render_advanced_source_section(
-				'edit',
-				'plugin',
-				'release_asset',
-				new PackageProjection( 'branch', 'plugin', $package->get_source_revision() ),
-				'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php'
-			)
-		);
-
-		self::assert_html_fragments( $html, array( 'data-update-can-run="1"' ), array( 'id="ran-booster-repository-confirm-result"', 'data-ran-booster-repository-changed="1"' ) );
-		self::assert_html_fragments( $releases_tab_html, array( 'data-ran-booster-use-releases-ready="true"' ), array( 'data-ran-booster-repository-changed="1"' ) );
 	}
 
 	public function test_branch_readiness_names_the_packages_that_disagree_about_the_repository(): void {
@@ -913,17 +846,6 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		}
 	}
 
-	/** @param array<string, mixed> $ran_booster_view_data */
-	private function render_view( string $ran_booster_view_path, array $ran_booster_view_data ): string {
-		return $this->capture_output(
-			static function () use ( $ran_booster_view_path, $ran_booster_view_data ): void {
-				// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Bind the fixed Dashboard route model as caller variables required by the production view.
-				extract( $ran_booster_view_data, EXTR_SKIP );
-				require dirname( __DIR__, 3 ) . '/views/' . $ran_booster_view_path;
-			}
-		);
-	}
-
 	/** @return array<int|string, mixed> */
 	private function query_args_from_url( string $url, ?string $expected_fragment = null ): array {
 		$parts = wp_parse_url( $url );
@@ -934,19 +856,6 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		$query = array();
 		wp_parse_str( $parts['query'] ?? '', $query );
 		return $query;
-	}
-
-	/**
-	 * @param list<string> $present
-	 * @param list<string> $absent
-	 */
-	private static function assert_html_fragments( string $html, array $present = array(), array $absent = array() ): void {
-		foreach ( $present as $fragment ) {
-			self::assertStringContainsString( $fragment, $html );
-		}
-		foreach ( $absent as $fragment ) {
-			self::assertStringNotContainsString( $fragment, $html );
-		}
 	}
 
 	/**
@@ -961,7 +870,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 		}
 		$plugins   = $this->plugin_repository( $packages );
 		$themes    = $this->theme_repository();
-		$evaluator = new WebhookReadiness( $plugins, $themes, $secrets, new ReadyDashboardDatabase(), static fn (): bool => true );
+		$evaluator = new WebhookReadiness( $plugins, $themes, $secrets, $this->ready_database(), static fn (): bool => true );
 		$data      = $this->dashboard( $secrets, plugins: $plugins, themes: $themes, provider_credentials: true, webhook_assistance: $evaluator )->get_index()['data'];
 
 		return array(

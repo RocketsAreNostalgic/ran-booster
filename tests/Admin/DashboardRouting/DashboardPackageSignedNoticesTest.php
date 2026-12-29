@@ -23,7 +23,7 @@ final class DashboardPackageSignedNoticesTest extends DashboardIndexRoutingTestC
 			'already-managed' => ucfirst( $type ) . ' is already installed and managed by Booster. No package settings were changed.',
 		) as $op => $expected_msg ) {
 			$_GET = array_combine( array( 'ran_booster_result', 'ran_booster_package', '_ran_booster_notice_nonce' ), array( $op, $id, wp_create_nonce( 'ran-booster-package-success|' . $type . '|' . $op . '|' . $id ) ) );
-			$dash = $this->dashboard( $this->throwing_secrets(), database: new ReadyDashboardDatabase() );
+			$dash = $this->dashboard( $this->throwing_secrets(), database: $this->ready_database() );
 			$res  = 'plugin' === $type ? $dash->get_plugins_create() : $dash->get_themes_create();
 			self::assertSame( $id, $res['data']['managed_package_identifier'] );
 			self::assertCount( 1, $dash->messages );
@@ -32,7 +32,7 @@ final class DashboardPackageSignedNoticesTest extends DashboardIndexRoutingTestC
 
 		// Forged install notice does not project managed_package_identifier or emit notices.
 		$_GET   = array_combine( array( 'ran_booster_result', 'ran_booster_package', '_ran_booster_notice_nonce' ), array( 'install', 'forged-package', 'forged' ) );
-		$forged = $this->dashboard( $this->throwing_secrets(), database: new ReadyDashboardDatabase() );
+		$forged = $this->dashboard( $this->throwing_secrets(), database: $this->ready_database() );
 		$res    = 'plugin' === $type ? $forged->get_plugins_create() : $forged->get_themes_create();
 		self::assertNull( $res['data']['managed_package_identifier'] );
 		self::assertSame( array(), $forged->messages );
@@ -43,7 +43,7 @@ final class DashboardPackageSignedNoticesTest extends DashboardIndexRoutingTestC
 			'install' => 'installed',
 		) as $op => $verb ) {
 			$_GET      = array_combine( array( 'package', 'ran_booster_result', 'ran_booster_package', '_ran_booster_notice_nonce' ), array( $id, $op, $id, wp_create_nonce( 'ran-booster-package-success|' . $type . '|' . $op . '|' . $id ) ) );
-			$dash      = $this->dashboard( $this->throwing_secrets(), plugins: new FailingDashboardPluginRepository(), themes: new FailingDashboardThemeRepository() );
+			$dash      = $this->dashboard( $this->throwing_secrets(), plugins: $this->failing_plugin_repository(), themes: $this->failing_theme_repository() );
 			$rec       = 'plugin' === $type ? $dash->get_plugins() : $dash->get_themes();
 			$successes = array_values( array_filter( $dash->messages, static fn ( array $m ): bool => 'success' === $m['type'] ) );
 			self::assertSame( array( 'packages/recovery', $id, 'blocked' ), array( $rec['view'], $rec['data']['recovery_identifier'], $rec['data']['recovery_state'] ) );

@@ -1,5 +1,9 @@
 <?php
-/** Tests Branch Connect admission, installed baselines and adoption under the updater lock. */
+/**
+ * Tests Branch Connect admission, installed baselines and adoption under the updater lock.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -8,46 +12,26 @@ namespace RAN\Tests\Deployment;
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 require_once __DIR__ . '/AdmittedBranchExecutionTest.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use DateTimeImmutable;
 use InvalidArgumentException;
-use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\Before;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, PreserveGlobalState, RunInSeparateProcess, TestWith};
 use PHPUnit\Framework\TestCase;
-use RAN\Deployment\AdmittedBranchHostAdapter;
-use RAN\Deployment\DeploymentAttempt;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\DeploymentState;
-use RAN\Deployment\WordPressWorkerWakeup;
-use RAN\ManagedRepository;
-use RAN\PackageSource;
-use RAN\Plugin;
+use RAN\{ManagedRepository, PackageSource, Plugin, Theme};
+use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttempt, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState, WordPressWorkerWakeup};
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Storage\PackageMutationResult;
-use RAN\Storage\PackageStorageOperation;
-use RAN\Storage\PluginNotFound;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\ThemeNotFound;
-use RAN\Storage\ThemeRepository;
-use RAN\Theme;
+use RAN\Storage\{Database, PackageMutationResult, PackageStorageOperation, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeNotFound, ThemeRepository};
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
-use RAN\WPBranchUpdater\V1\Runtime\Outcome;
+use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, Outcome};
 use RuntimeException;
-
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Connect replaces an unmanaged package through the update path before adopting it. */
 final class AdmittedBranchConnectTest extends TestCase {
+	use AssertsExceptions;
+
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
 	private ConnectPluginRepository $plugins;
@@ -64,10 +48,8 @@ final class AdmittedBranchConnectTest extends TestCase {
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
 			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-12-09 12:00:00 UTC' ),
-			function ( int $length ): string {
-				return str_repeat( chr( $this->random_byte++ ), $length );
-			},
-			$this->createStub( \RAN\Storage\Database::class )
+			fn ( int $length ): string => str_repeat( chr( $this->random_byte++ ), $length ),
+			$this->createStub( Database::class )
 		);
 		$this->plugins   = new ConnectPluginRepository();
 	}
@@ -78,20 +60,14 @@ final class AdmittedBranchConnectTest extends TestCase {
 		unset( $GLOBALS['wpdb'] );
 	}
 
-	public function test_connect_declares_an_update_of_the_exact_installed_package(): void {
-		$target = $this->adapter( static fn (): bool => true )->target();
+	#[TestWith( array( true, 'update', 'example/example.php' ), 'connect declares update of installed package' )]
+	#[TestWith( array( false, 'install', null ), 'install without admitting check stays ordinary install' )]
+	public function test_target_declaration_depends_on_admitting_readiness_check( bool $has_readiness_check, string $expected_operation, ?string $expected_installed_id ): void {
+		$target = $this->adapter( $has_readiness_check ? static fn (): bool => true : null )->target();
 
-		self::assertSame( 'update', $target->operation );
+		self::assertSame( $expected_operation, $target->operation );
 		self::assertSame( 'example', $target->slug );
-		self::assertSame( 'example/example.php', $target->installed_identifier );
-		self::assertNull( $target->expected_identifier );
-	}
-
-	public function test_an_install_without_the_admitting_check_is_an_ordinary_install(): void {
-		$target = $this->adapter( null )->target();
-
-		self::assertSame( 'install', $target->operation );
-		self::assertNull( $target->installed_identifier );
+		self::assertSame( $expected_installed_id, $target->installed_identifier );
 		self::assertNull( $target->expected_identifier );
 	}
 
@@ -102,7 +78,6 @@ final class AdmittedBranchConnectTest extends TestCase {
 		require_once __DIR__ . '/AdmittedBranchPathsWordPressFunctions.php';
 		$plugin_adapter = $this->adapter( static fn (): bool => true );
 		$plugin_adapter->target();
-
 		self::assertSame(
 			array(
 				'identifier' => 'example/example.php',
@@ -118,12 +93,11 @@ final class AdmittedBranchConnectTest extends TestCase {
 			$this->plugins,
 			new ConnectThemeRepository(),
 			new ProviderRegistry(),
-			new RepositorySourceGuard( $this->database, $this->createStub( \RAN\Storage\Database::class ) ),
+			new RepositorySourceGuard( $this->database, $this->createStub( Database::class ) ),
 			new WordPressUpdaterLock(),
 			static fn (): bool => true
 		);
 		$theme_adapter->target();
-
 		self::assertSame(
 			array(
 				'identifier' => 'MixedTheme',
@@ -168,12 +142,12 @@ final class AdmittedBranchConnectTest extends TestCase {
 		) as $label => $invalid_identifier ) {
 			$this->database->rows                = array();
 			$this->plugins->installed_identifier = $invalid_identifier;
-			try {
-				$this->attempt( $invalid_identifier );
-				self::fail( 'Connect request must reject invalid plugin file identifier before admission: ' . $label );
-			} catch ( InvalidArgumentException $failure ) {
-				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage(), $label );
-			}
+			$failure                             = self::assert_throws(
+				InvalidArgumentException::class,
+				fn () => $this->attempt( $invalid_identifier ),
+				'Connect request must reject invalid plugin file identifier before admission: ' . $label
+			);
+			self::assertSame( 'The connect package identity is invalid.', $failure->getMessage(), $label );
 			self::assertSame( array(), $this->database->rows, 'No deployment attempt may be admitted for ' . $label );
 		}
 	}
@@ -189,6 +163,24 @@ final class AdmittedBranchConnectTest extends TestCase {
 			sys_get_temp_dir() . '/ran-booster-admitted-branch-maintenance',
 			new WordPressUpdaterLock()
 		);
+		$base_row    = array(
+			'source'                  => 'manual',
+			'operation'               => 'install',
+			'package_type'            => 'plugin',
+			'package_slug'            => 'my-plugin',
+			'package_source'          => 'branch',
+			'package_source_revision' => 0,
+			'provider'                => 'gh',
+			'provider_repository_id'  => 'R_example',
+			'requested_ref'           => 'main',
+			'resolved_ref'            => null,
+			'delivery_id'             => null,
+			'delivery_digest'         => null,
+			'mutation_started_at'     => null,
+			'created_at'              => '2026-12-09 11:00:00',
+			'resolved_at'             => null,
+			'resolved_by'             => null,
+		);
 
 		foreach ( array( 'my-plugin/a&b.php', 'my-plugin/m%20ain.php' ) as $index => $legacy_identifier ) {
 			$running_id           = ( $index * 2 ) + 1;
@@ -196,25 +188,6 @@ final class AdmittedBranchConnectTest extends TestCase {
 			$running_corr         = str_repeat( dechex( $running_id ), 32 );
 			$stopped_corr         = str_repeat( dechex( $stopped_id ), 32 );
 			$stored_json          = str_replace( '"connect_identifier":"my-plugin/my-plugin.php"', '"connect_identifier":"' . $legacy_identifier . '"', $template );
-			$base_row             = array(
-				'source'                  => 'manual',
-				'operation'               => 'install',
-				'package_type'            => 'plugin',
-				'package_slug'            => 'my-plugin',
-				'package_source'          => 'branch',
-				'package_source_revision' => 0,
-				'provider'                => 'gh',
-				'provider_repository_id'  => 'R_example',
-				'requested_ref'           => 'main',
-				'resolved_ref'            => null,
-				'delivery_id'             => null,
-				'delivery_digest'         => null,
-				'mutation_started_at'     => null,
-				'request_json'            => $stored_json,
-				'created_at'              => '2026-12-09 11:00:00',
-				'resolved_at'             => null,
-				'resolved_by'             => null,
-			);
 			$this->database->rows = array(
 				$running_id => $base_row + array(
 					'id'             => $running_id,
@@ -222,6 +195,7 @@ final class AdmittedBranchConnectTest extends TestCase {
 					'state'          => 'running',
 					'outcome_code'   => null,
 					'finished_at'    => null,
+					'request_json'   => $stored_json,
 				),
 				$stopped_id => $base_row + array(
 					'id'             => $stopped_id,
@@ -229,26 +203,22 @@ final class AdmittedBranchConnectTest extends TestCase {
 					'state'          => 'failed',
 					'outcome_code'   => DeploymentOutcome::CODE_WORKER_STOPPED,
 					'finished_at'    => '2026-12-09 11:05:00',
+					'request_json'   => $stored_json,
 				),
 			);
 
-			$stored_stopped = $this->attempts->find_exact( $stopped_id );
-			self::assertInstanceOf( DeploymentAttempt::class, $stored_stopped );
-			self::assertSame( DeploymentState::FAILED, $stored_stopped->get_state() );
-			self::assertSame( DeploymentOutcome::CODE_WORKER_STOPPED, $stored_stopped->get_outcome()?->get_code() );
-			self::assertSame( $legacy_identifier, $stored_stopped->get_request()->connect_identifier );
-
-			$settled = $coordinator->reconcile_confirmed_stopped( $running_id, $running_corr );
-			self::assertSame( DeploymentState::FAILED, $settled->get_state() );
-			self::assertSame( DeploymentOutcome::CODE_WORKER_STOPPED, $settled->get_outcome()?->get_code() );
-			self::assertSame( $legacy_identifier, $settled->get_request()->connect_identifier );
-
-			try {
-				$this->attempt( $legacy_identifier );
-				self::fail( 'New connect admission must still refuse ' . $legacy_identifier );
-			} catch ( InvalidArgumentException $failure ) {
-				self::assertSame( 'The connect package identity is invalid.', $failure->getMessage() );
+			foreach ( array(
+				'stored'  => $this->attempts->find_exact( $stopped_id ),
+				'settled' => $coordinator->reconcile_confirmed_stopped( $running_id, $running_corr ),
+			) as $label => $attempt ) {
+				self::assertInstanceOf( DeploymentAttempt::class, $attempt, $label );
+				self::assertSame( DeploymentState::FAILED, $attempt->get_state(), $label );
+				self::assertSame( DeploymentOutcome::CODE_WORKER_STOPPED, $attempt->get_outcome()?->get_code(), $label );
+				self::assertSame( $legacy_identifier, $attempt->get_request()->connect_identifier, $label );
 			}
+
+			$failure = self::assert_throws( InvalidArgumentException::class, fn () => $this->attempt( $legacy_identifier ), 'New connect admission must still refuse ' . $legacy_identifier );
+			self::assertSame( 'The connect package identity is invalid.', $failure->getMessage() );
 		}
 	}
 
@@ -259,18 +229,23 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$this->adapter( static fn (): bool => true, null );
 	}
 
-	public function test_a_deployed_connect_adopts_the_package_before_the_lock_is_released(): void {
-		$adapter = $this->adapter( static fn (): bool => true );
-
-		self::assertSame( Outcome::DEPLOYED, $adapter->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
-		self::assertSame( array( 'example/example.php' ), $this->plugins->adopted );
+	/** @return array<string, array{Outcome, ?PackageMutationResult, Outcome, list<string>}> */
+	public static function provide_lock_adoption_outcomes(): array {
+		return array(
+			'deployed connect adopts before lock release' => array( Outcome::DEPLOYED, null, Outcome::DEPLOYED, array( 'example/example.php' ) ),
+			'storage failure becomes persistence uncertain' => array( Outcome::DEPLOYED, PackageMutationResult::failed( PackageStorageOperation::INSERT, 'ran_booster_storage_failed', 'Storage failed.' ), Outcome::PERSISTENCE_UNCERTAIN, array() ),
+			'failed connect is never adopted'             => array( Outcome::DOWNGRADE_BLOCKED, null, Outcome::DOWNGRADE_BLOCKED, array() ),
+		);
 	}
 
-	public function test_files_replaced_without_a_management_record_are_persistence_uncertain(): void {
-		$this->plugins->adoption = PackageMutationResult::failed( PackageStorageOperation::INSERT, 'ran_booster_storage_failed', 'Storage failed.' );
+	/** @param list<string> $expected_adopted */
+	#[DataProvider( 'provide_lock_adoption_outcomes' )]
+	public function test_lock_adoption_outcome_reflects_deployment_and_storage_results( Outcome $inner_outcome, ?PackageMutationResult $adoption_result, Outcome $expected_outcome, array $expected_adopted ): void {
+		$this->plugins->adoption = $adoption_result;
 		$adapter                 = $this->adapter( static fn (): bool => true );
 
-		self::assertSame( Outcome::PERSISTENCE_UNCERTAIN, $adapter->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
+		self::assertSame( $expected_outcome, $adapter->with_lock( static fn (): Outcome => $inner_outcome ) );
+		self::assertSame( $expected_adopted, $this->plugins->adopted );
 	}
 
 	#[TestWith( array( true, Outcome::DEPLOYED ), 'exact conflict remains verified success' )]
@@ -282,54 +257,23 @@ final class AdmittedBranchConnectTest extends TestCase {
 		$existing->set_source( PackageSource::BRANCH, 1 );
 		$this->plugins->existing_managed = $existing;
 		$this->plugins->adoption         = PackageMutationResult::conflict( PackageStorageOperation::INSERT, 'ran_booster_storage_adoption_conflict', 'Existing package management data was found.' );
-		$adapter                         = $this->adapter( static fn (): bool => true );
 
-		self::assertSame( $expected, $adapter->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
+		self::assertSame( $expected, $this->adapter( static fn (): bool => true )->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
 	}
 
-	public function test_a_failed_connect_is_never_adopted(): void {
-		$adapter = $this->adapter( static fn (): bool => true );
+	#[TestWith( array( true, true, 'A package managed since the form opened must not be replaced.' ), 'managed since form opened' )]
+	#[TestWith( array( false, false, 'A package that no longer passes the request checks must not be replaced.' ), 'target no longer ready' )]
+	public function test_locked_read_refuses_replacement_when_target_snapshot_changed( bool $ready, bool $managed, string $failure_message ): void {
+		$adapter                = $this->adapter( static fn (): bool => $ready );
+		$this->plugins->managed = $managed;
 
-		self::assertSame( Outcome::DOWNGRADE_BLOCKED, $adapter->with_lock( static fn (): Outcome => Outcome::DOWNGRADE_BLOCKED ) );
-		self::assertSame( array(), $this->plugins->adopted );
-	}
-
-	public function test_a_package_managed_since_the_form_opened_is_not_replaced(): void {
-		$adapter                = $this->adapter( static fn (): bool => true );
-		$this->plugins->managed = true;
-
-		try {
-			$adapter->read_target( 'locked' );
-			self::fail( 'A package managed since the form opened must not be replaced.' );
-		} catch ( BranchFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
-		}
-	}
-
-	public function test_a_target_that_is_no_longer_ready_is_not_replaced(): void {
-		$adapter = $this->adapter( static fn (): bool => false );
-
-		try {
-			$adapter->read_target( 'locked' );
-			self::fail( 'A package that no longer passes the request checks must not be replaced.' );
-		} catch ( BranchFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
-		}
+		$failure = self::assert_throws( BranchFailure::class, static fn () => $adapter->read_target( 'locked' ), $failure_message );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
 	}
 
 	private function attempt( ?string $connect_identifier, string $type = 'plugin' ): DeploymentAttempt {
 		$slug    = null === $connect_identifier ? 'example' : PackageDirectory::installed_slug( $type, $connect_identifier );
-		$request = new DeploymentRequest(
-			'owner/example',
-			null,
-			false,
-			'main',
-			$slug,
-			null,
-			DeploymentPolicy::MANUAL,
-			7,
-			connect_identifier: $connect_identifier
-		);
+		$request = new DeploymentRequest( 'owner/example', null, false, 'main', $slug, null, DeploymentPolicy::MANUAL, 7, connect_identifier: $connect_identifier );
 
 		return $this->attempts->admit_and_claim_manual( 'install', $type, 'gh', 'R_example', $request, 'main', 'branch', 1 );
 	}
@@ -355,7 +299,7 @@ final class AdmittedBranchConnectTest extends TestCase {
 			$this->plugins,
 			new BoundaryThemeRepository(),
 			new ProviderRegistry(),
-			new RepositorySourceGuard( $source_db, $this->createStub( \RAN\Storage\Database::class ) ),
+			new RepositorySourceGuard( $source_db, $this->createStub( Database::class ) ),
 			new WordPressUpdaterLock(),
 			$ready
 		);
@@ -378,17 +322,8 @@ final class ConnectPluginRepository extends PluginRepository {
 		return Plugin::from_wp_array(
 			$file,
 			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
+				'Name'    => 'Example',
+				'Version' => '1.0.0',
 			)
 		);
 	}

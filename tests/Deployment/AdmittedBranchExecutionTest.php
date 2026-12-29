@@ -2,7 +2,7 @@
 /**
  * Unit tests for admitted branch execution and host adapter boundaries.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -13,42 +13,24 @@ require_once __DIR__ . '/AttemptRepositoryDatabase.php';
 require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider};
 use PHPUnit\Framework\TestCase;
-use RAN\Deployment\AdmittedBranchHostAdapter;
-use RAN\Deployment\DeploymentAttempt;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\DeploymentState;
-use RAN\ManagedRepository;
-use RAN\Plugin;
-use RAN\RepositoryProvider\PreparedArchive as ProviderPreparedArchive;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\ThemeRepository;
+use RAN\{ManagedRepository, Plugin};
+use RAN\Deployment\{AdmittedBranchHostAdapter, DeploymentAttempt, DeploymentAttemptRepository, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState};
+use RAN\RepositoryProvider\{PreparedArchive as ProviderPreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryProvider};
+use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
-use RAN\WPBranchUpdater\V1\Contract\BranchHost;
-use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
-use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
-use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
-use RAN\WPBranchUpdater\V1\Runtime\Outcome;
-use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\Contract\{BranchHost, PreparedPackageArtifact};
+use RAN\WPBranchUpdater\V1\Runtime\{BranchDeploymentRunner, BranchFailure, BranchTarget, FailureReason, Outcome};
+use RAN\WPBranchUpdater\V1\WordPress\{CorePackageExecutionResult, WordPressCorePackageExecutor};
 use RuntimeException;
 use ZipArchive;
 
 final class AdmittedBranchExecutionTest extends TestCase {
+	use AssertsExceptions;
+
 	private const string ADOPTION_TOKEN = 'gh:R_example:11111111-1111-4111-8111-111111111111';
 
 	private AttemptRepositoryDatabase $database;
@@ -66,9 +48,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 			$this->database,
 			'wp_ran_booster_deployment_attempts',
 			static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-09-12 12:00:00 UTC' ),
-			function ( int $length ): string {
-				return str_repeat( chr( $this->random_byte++ ), $length );
-			},
+			fn ( int $length ): string => str_repeat( chr( $this->random_byte++ ), $length ),
 			$this->createStub( Database::class )
 		);
 		$plugin          = $this->plugin();
@@ -144,11 +124,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$adapter = $this->adapter( $attempt );
 		$target  = $adapter->target();
 
-		self::assertSame( 'plugin', $target->package_type );
-		self::assertSame( 'example', $target->slug );
-		self::assertSame( 'update', $target->operation );
-		self::assertSame( 'example/example.php', $target->installed_identifier );
-		self::assertTrue( $target->allow_parent_vcs_checkout );
+		self::assertSame( array( 'plugin', 'example', 'update', 'example/example.php', true ), array( $target->package_type, $target->slug, $target->operation, $target->installed_identifier, $target->allow_parent_vcs_checkout ) );
 
 		$adapter->finish( Outcome::PROVIDER_FAILED );
 		$terminal = $adapter->terminal_attempt();
@@ -174,15 +150,16 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$token   = ( new WordPressUpdaterLock() )->acquire();
 		$adapter = $this->adapter( $this->running_update() );
 		$ran     = array();
-		try {
-			$adapter->with_lock(
+		$failure = self::assert_throws(
+			RuntimeException::class,
+			static fn () => $adapter->with_lock(
 				static function () use ( &$ran ): void {
 					$ran[] = 'mutation';
 				}
-			);
-		} catch ( RuntimeException $failure ) {
-			$ran[] = $failure->getMessage();
-		}
+			),
+			'Lock contention must refuse manual branch deployment.'
+		);
+		$ran[]   = $failure->getMessage();
 		// Recording the terminal attempt takes no lock, so the refusal survives until the failure notice reports it.
 		$adapter->finish( Outcome::LOCK_UNAVAILABLE );
 		self::assertSame( array( 'The WordPress updater is already running.' ), $ran );
@@ -209,51 +186,16 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		self::assertArrayNotHasKey( WordPressUpdaterLock::OWNER_OPTION, $this->database->option_rows );
 	}
 
-	public function test_provider_archive_is_cleaned_when_its_resolved_revision_is_invalid(): void {
-		$this->assert_archive_cleanup_on_failure(
-			'',
-			DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID,
-			'An invalid resolved revision must fail before artifact acquisition.'
+	/** @return array<string, array{?string, Outcome|string, string}> */
+	public static function provide_archive_cleanup_failures(): array {
+		return array(
+			'invalid resolved revision'          => array( '', DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID, 'An invalid resolved revision must fail before artifact acquisition.' ),
+			'resolved revision retrieval throws' => array( null, Outcome::PROVIDER_FAILED, 'Resolved revision retrieval failure must clean the provider archive.' ),
 		);
 	}
 
-	public function test_provider_archive_is_cleaned_when_resolved_revision_retrieval_throws(): void {
-		$this->assert_archive_cleanup_on_failure(
-			null,
-			Outcome::PROVIDER_FAILED,
-			'Resolved revision retrieval failure must clean the provider archive.'
-		);
-	}
-
-	public function test_legacy_update_remains_readable_but_cannot_execute(): void {
-		$this->running_update();
-		$row                 = $this->database->rows[0];
-		$row['request_json'] = ( new DeploymentRequest( 'owner/example', null, false, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 7 ) )->to_json();
-		$legacy              = DeploymentAttempt::from_database( $row );
-		self::assertNull( $legacy->get_request()->adoption_token );
-		try {
-			$this->adapter( $legacy )->target();
-			self::fail( 'Legacy update authority must not be reconstructed.' );
-		} catch ( BranchFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
-		}
-	}
-
-	public function test_identical_replacement_is_rejected_after_admission(): void {
-		$attempt             = $this->running_update();
-		$row                 = $this->database->rows[0];
-		$row['request_json'] = str_replace( '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', (string) $row['request_json'] );
-		$old_lifetime        = DeploymentAttempt::from_database( $row );
-		try {
-			$this->adapter( $old_lifetime )->target();
-			self::fail( 'An identical replacement must not accept the departed adoption request.' );
-		} catch ( BranchFailure $failure ) {
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
-			self::assertSame( DeploymentState::RUNNING, $attempt->get_state() );
-		}
-	}
-
-	private function assert_archive_cleanup_on_failure( ?string $resolved_ref, Outcome|string $expected_outcome, string $failure_message ): void {
+	#[DataProvider( 'provide_archive_cleanup_failures' )]
+	public function test_provider_archive_is_cleaned_when_resolved_revision_fails( ?string $resolved_ref, Outcome|string $expected_outcome, string $failure_message ): void {
 		$cleanup_calls = 0;
 		$archive       = $this->createStub( ProviderPreparedArchive::class );
 		$archive->method( 'get_url' )->willReturn( 'https://example.test/archive.zip' );
@@ -274,15 +216,37 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$provider->method( 'prepare_archive' )->willReturn( $archive );
 
 		$adapter = $this->adapter( $this->running_update(), new ProviderRegistry( array( $provider ) ) );
+		$failure = self::assert_throws( BranchFailure::class, static fn () => $adapter->acquire_archive(), $failure_message );
 
-		try {
-			$adapter->acquire_archive();
-			self::fail( $failure_message );
-		} catch ( BranchFailure $failure ) {
-			self::assertSame( $expected_outcome, $failure->outcome );
+		self::assertSame( $expected_outcome, $failure->outcome );
+		self::assertSame( 1, $cleanup_calls );
+	}
+
+	/** @return array<string, array{bool, string}> */
+	public static function provide_invalid_adoption_lifetimes(): array {
+		return array(
+			'legacy update without adoption token' => array( true, 'Legacy update authority must not be reconstructed.' ),
+			'departed adoption token replacement'  => array( false, 'An identical replacement must not accept the departed adoption request.' ),
+		);
+	}
+
+	#[DataProvider( 'provide_invalid_adoption_lifetimes' )]
+	public function test_invalid_adoption_lifetime_cannot_execute( bool $legacy_without_token, string $failure_message ): void {
+		$attempt             = $this->running_update();
+		$row                 = $this->database->rows[0];
+		$row['request_json'] = $legacy_without_token
+			? ( new DeploymentRequest( 'owner/example', null, false, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 7 ) )->to_json()
+			: str_replace( '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', (string) $row['request_json'] );
+		$reloaded            = DeploymentAttempt::from_database( $row );
+		if ( $legacy_without_token ) {
+			self::assertNull( $reloaded->get_request()->adoption_token );
 		}
 
-		self::assertSame( 1, $cleanup_calls );
+		$failure = self::assert_throws( BranchFailure::class, fn () => $this->adapter( $reloaded )->target(), $failure_message );
+		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, $failure->outcome );
+		if ( ! $legacy_without_token ) {
+			self::assertSame( DeploymentState::RUNNING, $attempt->get_state() );
+		}
 	}
 
 	private function running_update(): DeploymentAttempt {
@@ -320,17 +284,8 @@ final class AdmittedBranchExecutionTest extends TestCase {
 		$plugin = Plugin::from_wp_array(
 			'example/example.php',
 			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
+				'Name'    => 'Example',
+				'Version' => '1.0.0',
 			)
 		);
 		$plugin->set_adoption_token( self::ADOPTION_TOKEN );
@@ -417,8 +372,7 @@ final class AdmittedBranchExecutionTest extends TestCase {
 
 			public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
 				unset( $reason, $detail, $cleanup_failed );
-				$code           = $outcome instanceof Outcome ? $outcome->value : $outcome;
-				$this->events[] = 'finish:' . $code;
+				$this->events[] = 'finish:' . ( $outcome instanceof Outcome ? $outcome->value : $outcome );
 			}
 		};
 	}

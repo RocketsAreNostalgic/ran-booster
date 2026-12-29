@@ -96,9 +96,13 @@ final class AdmittedBranchPathsTest extends TestCase {
 		$adapter = $this->host_adapter( 'update', 'plugin', 'shared', 'shared/two.php', $plugins );
 		$adapter->target();
 
-		self::assertSame( 'shared/two.php', $adapter->read_target( 'locked' )['identifier'] ?? null );
-		// The postcondition reads the exact admitted file, never the folder, where the sibling would be found first.
-		self::assertSame( 'shared/two.php', $adapter->read_target( 'installed' )['identifier'] ?? null );
+		// Both locked read and postcondition read the exact admitted file, never the folder where a sibling would be found first.
+		foreach ( array( 'locked', 'installed' ) as $phase ) {
+			$target_state = $adapter->read_target( $phase );
+			self::assertIsArray( $target_state, $phase );
+			self::assertArrayHasKey( 'identifier', $target_state, $phase );
+			self::assertSame( 'shared/two.php', $target_state['identifier'], $phase );
+		}
 
 		// Local readiness accepts non-direct WP_Filesystem when initialized and rejects unavailable.
 		$wp_includes = ABSPATH . 'wp-admin/includes';
@@ -116,11 +120,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 
 		$GLOBALS['ran_booster_admitted_wp_filesystem_ready'] = false;
 
-		$failure = self::assert_throws(
-			BranchFailure::class,
-			static fn () => AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true ),
-			'Unavailable WP_Filesystem must fail readiness cleanly.'
-		);
+		$failure = self::assert_throws( BranchFailure::class, static fn () => AdmittedBranchHostAdapter::assert_local_readiness( $target, 1024, true ), 'Unavailable WP_Filesystem must fail readiness cleanly.' );
 		self::assertSame( DeploymentOutcome::CODE_DEPLOYMENT_FILESYSTEM_UNSUPPORTED, $failure->outcome );
 	}
 
@@ -171,11 +171,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 		};
 
 		try {
-			self::assert_throws(
-				ReleaseArtifactCleanupFailure::class,
-				static fn () => ReleaseArtifactCustodian::claim( TestReleaseArtifactCustody::from_path( $source, str_repeat( 'a', 40 ), '1.0.0' ) ),
-				'A symlink-swapped custody directory must fail closed.'
-			);
+			self::assert_throws( ReleaseArtifactCleanupFailure::class, static fn () => ReleaseArtifactCustodian::claim( TestReleaseArtifactCustody::from_path( $source, str_repeat( 'a', 40 ), '1.0.0' ) ), 'A symlink-swapped custody directory must fail closed.' );
 
 			self::assertIsString( $swapped );
 			self::assertTrue( is_link( $swapped ) );
@@ -194,14 +190,7 @@ final class AdmittedBranchPathsTest extends TestCase {
 		file_put_contents( $path, $contents );
 	}
 
-	private function host_adapter(
-		string $operation,
-		string $package_type,
-		string $slug,
-		?string $installed_identifier = null,
-		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null
-	): AdmittedBranchHostAdapter {
+	private function host_adapter( string $operation, string $package_type, string $slug, ?string $installed_identifier = null, ?PluginRepository $plugins = null, ?ThemeRepository $themes = null ): AdmittedBranchHostAdapter {
 		$repository      = 'owner/' . $slug;
 		$repository_id   = 'R_' . $slug;
 		$token           = null === $installed_identifier ? null : self::token_for( $slug );

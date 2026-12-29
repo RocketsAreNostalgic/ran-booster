@@ -25,6 +25,7 @@ use RAN\Webhook\WebhookStateStore;
 /**
  * Reusable package, credential, webhook profile, state store, and global-policy builders.
  *
+ * @phpstan-require-extends \PHPUnit\Framework\TestCase
  * @phpstan-import-type CredentialProfile from SecretsFile
  */
 trait WebhookManagementFixtures {
@@ -85,7 +86,7 @@ trait WebhookManagementFixtures {
 	 * @param 'file'|'constant' $source
 	 * @return CredentialProfile
 	 */
-	protected static function credential_profile( string $id, string $label, string $source = 'file', bool $immutable = false ): array {
+	public static function credential_profile( string $id, string $label, string $source = 'file', bool $immutable = false ): array {
 		return array(
 			'id'            => $id,
 			'provider'      => 'gh',
@@ -101,7 +102,7 @@ trait WebhookManagementFixtures {
 	}
 
 	/** @return array<string, mixed> */
-	protected static function webhook_profile_entry(
+	public static function webhook_profile_entry(
 		string $label,
 		string $scope = 'repository',
 		string $target = 'owner/repo',

@@ -14,8 +14,6 @@ use RAN\Secrets\SecretsFile;
 
 /** Minimal SecretsFile double exposing one credential profile, one assisted webhook secret, and revision-checked delete. */
 final class ControllerTestSecretsFile extends SecretsFile {
-	use WebhookManagementFixtures;
-
 	/** @var list<array{string, string, int}> */
 	public array $deleted_revisions = array();
 	public bool $fail_delete        = false;
@@ -30,20 +28,20 @@ final class ControllerTestSecretsFile extends SecretsFile {
 	public function credential_profiles( ProviderCode|string $provider ): array {
 		unset( $provider );
 
-		return array( 'cred_1' => self::credential_profile( 'cred_1', 'Primary token' ) );
+		return array( 'cred_1' => WebhookManagementControllerTestCase::credential_profile( 'cred_1', 'Primary token' ) );
 	}
 
 	public function webhook_profiles( ProviderCode|string $provider ): array {
 		unset( $provider );
 
-		return array( $this->secret_id => self::webhook_profile_entry( 'Repository secret', 'repository', 'owner/repo', $this->repository_id ) );
+		return array( $this->secret_id => WebhookManagementControllerTestCase::webhook_profile_entry( 'Repository secret', 'repository', 'owner/repo', $this->repository_id ) );
 	}
 
 	public function webhook_materials( ProviderCode|string $provider, bool $intake = false ): array {
 		unset( $provider, $intake );
 
 		return array(
-			$this->secret_id => self::webhook_profile_entry( 'Repository secret', 'repository', 'owner/repo', $this->repository_id, origin: 'assisted' ) + array(
+			$this->secret_id => WebhookManagementControllerTestCase::webhook_profile_entry( 'Repository secret', 'repository', 'owner/repo', $this->repository_id, origin: 'assisted' ) + array(
 				'revision' => 3,
 				'secret'   => 'signed-secret-value-0123456789abcdef',
 			),

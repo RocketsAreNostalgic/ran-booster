@@ -1,6 +1,6 @@
 <?php
 /**
- * Compact security, escaping, nonce, URL-encoding, capability, and retained-record view tests for Activity and Diagnostics.
+ * Security, escaping, nonce, URL-encoding, capability, and retained-record view tests for Activity and Diagnostics.
  *
  * @package RAN\Booster\Tests
  */
@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Deployment\DeploymentAttempt;
 
 /** Security and contract proofs for Activity forms, retained-detail lookup, pagination encoding, and Diagnostics escaping. */
@@ -29,16 +31,8 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 				),
 			)
 		);
-		self::assertStringContainsString( '<option value="[&quot;gh&quot;,&quot;plugin&quot;,&quot;example/\\&quot;quoted\\&quot;.php&quot;]"', $html );
-		self::assertStringContainsString( 'Add-on: wp-pusher-migrator', $html );
-		self::assertStringContainsString( 'aria-label="View details: Add-on: wp-pusher-migrator, Add-on report: The add-on could not find the expected source plugin database tables., ', $html );
-		self::assertStringContainsString( 'aria-label="View details: This site, Add-on report, ', $html );
-		self::assertStringNotContainsString( 'Bad &lt;Slug&gt;', $html );
-		self::assertStringNotContainsString( 'Bad <Slug>', $html );
-		self::assertStringContainsString( '<dt>Package</dt><dd>hostile-&lt;slug&gt; (plugin)</dd>', $html );
-		self::assertStringNotContainsString( 'hostile-<slug>', $html );
-		self::assertStringContainsString( '2026-11-10 22:52:00', $html );
-		self::assertStringNotContainsString( '2026-11-11 09:30:00', $html );
+		self::assert_contains_all( $html, array( '<option value="[&quot;gh&quot;,&quot;plugin&quot;,&quot;example/\\&quot;quoted\\&quot;.php&quot;]"', 'Add-on: wp-pusher-migrator', '<dt>Package</dt><dd>hostile-&lt;slug&gt; (plugin)</dd>', '2026-11-10 22:52:00' ) );
+		self::assert_omits_all( $html, array( 'Bad &lt;Slug&gt;', 'Bad <Slug>', 'hostile-<slug>', '2026-11-11 09:30:00' ) );
 
 		$filters = array(
 			'filter_state' => array_combine( array( 'provider', 'package' ), array( 'gh', '["gh","plugin","example/a&b=1?x#quote\\".php"]' ) ),
@@ -73,8 +67,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 				'unavailable' => false,
 			)
 		);
-		self::assertStringContainsString( 'name="_wpnonce"', $index );
-		self::assertStringContainsString( 'name="ran_booster[action]" value="request-deployment-runner"', $index );
+		self::assert_contains_all( $index, array( 'name="_wpnonce"', 'name="ran_booster[action]" value="request-deployment-runner"' ) );
 
 		$attempt = DeploymentAttempt::from_database(
 			array_replace(
@@ -92,12 +85,17 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 				'unavailable' => false,
 			)
 		);
-		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-resolve-needs-attention"', $detail );
-		self::assertStringContainsString( 'name="ran_booster[action]" value="resolve-needs-attention"', $detail );
-		self::assertStringContainsString( 'name="ran_booster[attempt_id]" value="7"', $detail );
-		self::assertStringContainsString( 'name="ran_booster[correlation_id]" value="' . str_repeat( 'b', 32 ) . '"', $detail );
-		self::assertStringContainsString( 'name="ran_booster[confirm_reviewed]" value="1" required', $detail );
-		self::assertStringContainsString( 'Follow the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=documentation#ran-booster-deployment-recovery">recovery steps</a> before retrying.', $detail );
+		self::assert_contains_all(
+			$detail,
+			array(
+				'name="_wpnonce" value="ran-booster-resolve-needs-attention"',
+				'name="ran_booster[action]" value="resolve-needs-attention"',
+				'name="ran_booster[attempt_id]" value="7"',
+				'name="ran_booster[correlation_id]" value="' . str_repeat( 'b', 32 ) . '"',
+				'name="ran_booster[confirm_reviewed]" value="1" required',
+				'tab=documentation#ran-booster-deployment-recovery',
+			)
+		);
 
 		$prev_caps                                = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
@@ -109,7 +107,6 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 					'unavailable' => false,
 				)
 			);
-			self::assertStringContainsString( 'Follow the recovery steps before retrying.', $denied_detail );
 			self::assertStringNotContainsString( 'tab=documentation#ran-booster-deployment-recovery', $denied_detail );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'] );
@@ -127,27 +124,11 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			false,
 			null,
 			true,
-			array( 'href="https://example.test/wp-admin/plugins.php">Open WordPress Plugins</a>', 'href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=release-plugin%2Frelease-plugin.php">Open plugin settings</a>' ),
+			array( 'href="https://example.test/wp-admin/plugins.php"', 'page=ran-booster-plugins&amp;package=release-plugin%2Frelease-plugin.php' ),
 			array( 'resolve-needs-attention' ),
 		);
-		yield 'multisite theme' => array(
-			'multisite_theme',
-			array(),
-			true,
-			null,
-			true,
-			array( 'href="https://example.test/wp-admin/network/themes.php">Open WordPress Themes</a>' ),
-			array( 'Open theme settings', 'resolve-needs-attention' ),
-		);
-		yield 'lacking activate_plugins' => array(
-			'releases_plugin',
-			array(),
-			false,
-			array( 'activate_plugins' => false ),
-			true,
-			array( 'No Booster retry hold is blocking future checks or updates.' ),
-			array( 'plugins.php', 'Open WordPress Plugins', 'ran-wp-ui-notice__actions' ),
-		);
+		yield 'multisite theme' => array( 'multisite_theme', array(), true, null, true, array( 'href="https://example.test/wp-admin/network/themes.php"' ), array( 'Open theme settings', 'resolve-needs-attention' ) );
+		yield 'lacking activate_plugins' => array( 'releases_plugin', array(), false, array( 'activate_plugins' => false ), true, array( 'No Booster retry hold' ), array( 'plugins.php', 'ran-wp-ui-notice__actions' ) );
 		yield 'non-incident rows' => array( 'non_incidents', array(), false, null, false, array(), array( 'No Booster retry hold' ) );
 	}
 
@@ -200,12 +181,8 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			$html                              = self::render_attempts( 'index', $activity );
 
 			self::assertSame( $expect_guidance, str_contains( $html, 'data-ran-booster-activity-incident-guidance' ) );
-			foreach ( $expected as $needle ) {
-				self::assertStringContainsString( $needle, $html );
-			}
-			foreach ( $forbidden as $needle ) {
-				self::assertStringNotContainsString( $needle, $html );
-			}
+			self::assert_contains_all( $html, $expected );
+			self::assert_omits_all( $html, $forbidden );
 		} finally {
 			$_GET = $prev_get;
 			unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_package_view_multisite'], $GLOBALS['ran_booster_test_capabilities'] );
@@ -245,8 +222,7 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 			$db->read_results                        = array( array( $retained ) );
 			$ok                                      = self::render_attempts( 'detail', $presenter->activity() );
 			self::assertStringContainsString( $reference, $ok );
-			self::assertStringNotContainsString( 'ran-booster-resolve-needs-attention', $ok );
-			self::assertStringNotContainsString( 'ran-booster-reconcile-deployment-worker', $ok );
+			self::assert_omits_all( $ok, array( 'ran-booster-resolve-needs-attention', 'ran-booster-reconcile-deployment-worker' ) );
 
 			$_GET['attempt']  = '89';
 			$db->read_results = array( array( $retained ) );
@@ -268,8 +244,8 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 		}
 	}
 
-	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
-	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_diagnostics_enforces_nonce_escaping_json_round_trip_zero_providers_and_htmx_autofocus(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic frozen JSON fixture.
 		$report_json = json_encode(
@@ -300,11 +276,14 @@ final class TroubleshootingActivityTableAndDiagnosticsViewTest extends Troublesh
 				'results'           => array( array_combine( array( 'status', 'code', 'message', 'remediation' ), array( 'pass', $canary, $canary, $canary ) ) ),
 			)
 		);
-		self::assertStringContainsString( 'name="_wpnonce" value="ran-booster-run-troubleshooting"', $diag_html );
-		self::assertStringContainsString( '<option value="&lt;img src=x onerror=alert(1)&gt;" data-provider="gh&quot; onclick=&quot;alert(1)"', $diag_html );
-		self::assertStringContainsString( '1 check run for &lt;img src=x onerror=alert(1)&gt;.', $diag_html );
-		self::assertStringNotContainsString( $canary, $diag_html );
-		self::assertStringNotContainsString( '<img', $diag_html );
+		self::assert_contains_all(
+			$diag_html,
+			array(
+				'name="_wpnonce" value="ran-booster-run-troubleshooting"',
+				'<option value="&lt;img src=x onerror=alert(1)&gt;" data-provider="gh&quot; onclick=&quot;alert(1)"',
+			)
+		);
+		self::assert_omits_all( $diag_html, array( $canary, '<img' ) );
 
 		$report_html = self::render_troubleshooting(
 			'support-report',

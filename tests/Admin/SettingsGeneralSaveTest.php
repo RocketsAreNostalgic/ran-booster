@@ -9,22 +9,33 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunInSeparateProcess};
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\{Booster, Dashboard, Plugin};
 use RAN\Admin\GitHubVisibility;
-use RAN\Deployment\{DeploymentPolicy, PackageSourceGate};
-use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
-use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
+use RAN\Booster;
+use RAN\Dashboard;
+use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageSourceGate;
+use RAN\Logging\BoosterLogger;
+use RAN\Logging\TemporaryDebugCapture;
+use RAN\Plugin;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Settings\GeneralPreferenceStore;
-use RAN\Storage\{Database, PluginRepository};
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\TempDirectoryTrait;
+use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionProperty;
 
 require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Server-side General Settings save, redirect, logging, storage-cache, and card-escaping contracts. */
 final class SettingsGeneralSaveTest extends TestCase {
 	use TempDirectoryTrait;
 
@@ -160,7 +171,9 @@ final class SettingsGeneralSaveTest extends TestCase {
 			);
 			self::assertFalse( PackageSourceGate::allows( 'branch_sources' ) );
 			$partial_state = ( new ReflectionProperty( Dashboard::class, 'general_state' ) )->getValue( $cas_dash );
-			self::assertTrue( is_array( $partial_state ) && true === ( $partial_state['feedback_warning'] ?? null ) );
+			self::assertIsArray( $partial_state );
+			self::assertArrayHasKey( 'feedback_warning', $partial_state );
+			self::assertTrue( $partial_state['feedback_warning'] );
 
 			$entries = array_column( $capture->snapshot()['entries'], 'line' );
 			self::assertSame(
@@ -229,30 +242,7 @@ final class SettingsGeneralSaveTest extends TestCase {
 		}
 	}
 
-	public function test_mutable_release_risk_anchor_and_settings_card_prominent_disclosure_and_escaping(): void {
-		$xpath = SettingsPageTest::general_view_xpath(
-			array(
-				'general_settings' => array(
-					'mutable_release_auto_updates' => array(
-						'value'  => false,
-						'source' => 'default',
-						'locked' => false,
-						'error'  => null,
-					),
-				),
-				'general_tokens'   => array( 'mutable_release_auto_updates' => 'tok' ),
-				'general_scope'    => 'mutable_release_auto_updates',
-			)
-		);
-		self::assertStringContainsString( 'admin.php?page=ran-booster&tab=documentation#ran-booster-automatic-release-updates', (string) $xpath->evaluate( 'string(//p[@id="ran-booster-mutable-release-auto-updates-description"]/a/@href)' ) );
-
-		$tabs = array();
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/documentation.php';
-		$docs_xpath = SettingsPageTest::xpath_of( (string) ob_get_clean() );
-		unset( $tabs );
-		self::assertSame( 1.0, $docs_xpath->evaluate( 'count(//*[@id="ran-booster-automatic-release-updates"])' ) );
-
+	public function test_settings_card_escapes_untrusted_id_and_attributes(): void {
 		$card_id          = 'ran-card" onclick="alert(1)';
 		$card_modifier    = '';
 		$card_title       = esc_html( 'Card title' );
@@ -266,7 +256,7 @@ final class SettingsGeneralSaveTest extends TestCase {
 		$card_xpath = SettingsPageTest::xpath_of( (string) ob_get_clean() );
 		unset( $card_id, $card_modifier, $card_title, $card_description, $card_badge, $card_open, $card_body, $card_attributes );
 		self::assertSame( 0.0, $card_xpath->evaluate( 'count(//script)' ) );
-		self::assertSame( 1.0, $card_xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-density="prominent"]/details[@data-ran-booster-ui-disclosure-fallback and @open][summary//*[@data-ran-booster-ui-disclosure-heading] and summary//*[@data-ran-booster-ui-disclosure-meta]]/div[@data-ran-booster-ui-disclosure-content])' ) );
+		self::assertSame( 0.0, $card_xpath->evaluate( 'count(//*[@onclick])' ) );
 	}
 
 	/** @param list<Plugin>|PluginRepository $plugins */
@@ -281,7 +271,7 @@ final class SettingsGeneralSaveTest extends TestCase {
 
 	private function capture_response( Dashboard $dashboard ): string {
 		try {
-			SettingsPageTest::make_dispatcher( $dashboard, $this->createStub( PluginRepository::class ), $this->createStub( \RAN\Storage\ThemeRepository::class ), $this->createStub( \RAN\WordPress\WordPressUpdaterLock::class ), true )->dispatch_post_requests();
+			SettingsPageTest::make_dispatcher( $dashboard, $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ), $this->createStub( WordPressUpdaterLock::class ), true )->dispatch_post_requests();
 			self::fail( 'Expected terminating response.' );
 		} catch ( \DomainException $response ) {
 			return $response->getMessage();

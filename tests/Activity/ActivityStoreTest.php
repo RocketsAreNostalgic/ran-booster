@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ActivityStore schema verification, writes, pruning, and announcement invariants.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -30,7 +35,7 @@ use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RuntimeException;
 use stdClass;
-use wpdb;
+use RAN\Tests\Support\InMemoryWpdb;
 
 require_once __DIR__ . '/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/ActivityConnection.php';
@@ -1603,14 +1608,15 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => '1' );
 		self::assertFalse( $this->store->available() );
 
-		$columns                         = ActivityConnection::default_columns( false );
-		$indexes                         = ActivityConnection::default_indexes( false );
-		$connection                      = new wpdb();
-		$connection->forced_table_status = (object) array(
+		$columns                        = ActivityConnection::default_columns( false );
+		$indexes                        = ActivityConnection::default_indexes( false );
+		$connection                     = new InMemoryWpdb();
+		$connection->handle_get_var     = static fn (): string => '0';
+		$connection->handle_get_row     = static fn (): object => (object) array(
 			'Name'   => 'wp_ran_booster_activity',
 			'Engine' => 'InnoDB',
 		);
-		$connection->on_get_results      = static function ( string $query ) use ( &$columns, &$indexes ): array {
+		$connection->handle_get_results = static function ( string $query ) use ( &$columns, &$indexes ): array {
 			if ( str_starts_with( $query, 'SHOW COLUMNS ' ) ) {
 				return self::object_rows( ...$columns );
 			}
@@ -1619,7 +1625,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			}
 			return array();
 		};
-		$connection->on_query            = static function ( string $query ) use ( $connection, &$columns, &$indexes ): int {
+		$connection->handle_query       = static function ( string $query ) use ( $connection, &$columns, &$indexes ): int {
 			$connection->queries[] = $query;
 			if ( str_contains( $query, 'ADD COLUMN deployment_attempt_id' ) ) {
 				$columns = ActivityConnection::default_columns( true );

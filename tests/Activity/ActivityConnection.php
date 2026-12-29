@@ -1,20 +1,23 @@
 <?php
+/**
+ * Scripted wpdb double for ActivityStore schema, read-failure, and write-race tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Activity;
 
-require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
+use RAN\Tests\Support\InMemoryWpdb;
 
 /** Scripted connection makes failed reads and conditional-write races explicit. */
-final class ActivityConnection extends \wpdb {
+final class ActivityConnection extends InMemoryWpdb {
 	/** A scripted row's completion time that stands for the one the store's own write took from the clock. */
 	public const WRITTEN  = '(written)';
 	public string $prefix = '';
 	/** @var list<array{sql:string,args:list<mixed>}> */
 	public array $prepared = array();
-	/** @var list<string> */
-	public array $queries = array();
 	/** @var list<array<string,mixed>> */
 	public array $inserted = array();
 	/** @var list<mixed> */
@@ -22,13 +25,12 @@ final class ActivityConnection extends \wpdb {
 	/** @var list<int|bool> */
 	public array $query_results = array();
 	/** @var list<string> */
-	public array $insert_tables                    = array();
-	public bool|\Throwable|null $read_failure      = null;
-	public bool $fail_insert                       = false;
-	public string|null $engine                     = 'InnoDB';
-	public string $charset_collate                 = 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci';
-	public int|string|null $lower_case_table_names = 0;
-	public ?string $stored_table_name              = null;
+	public array $insert_tables               = array();
+	public bool|\Throwable|null $read_failure = null;
+	public bool $fail_insert                  = false;
+	public string|null $engine                = 'InnoDB';
+	public string $charset_collate            = 'DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci';
+	public ?string $stored_table_name         = null;
 	/** @var list<array{Field:string,Type:string,Null:string,Default:?string,Extra:string}>|null */
 	public ?array $columns = null;
 	/** @var list<array{Key_name:string,Non_unique:int,Seq_in_index:int,Column_name:string,Sub_part:?int}>|null */
@@ -119,15 +121,6 @@ final class ActivityConnection extends \wpdb {
 		);
 	}
 
-	public function get_charset_collate(): string {
-		return $this->charset_collate;
-	}
-
-	/** @param string $value */
-	public function esc_like( $value ): string {
-		return addcslashes( (string) $value, '_%\\' );
-	}
-
 	/**
 	 * @param string $query
 	 * @param mixed  ...$arguments
@@ -147,21 +140,6 @@ final class ActivityConnection extends \wpdb {
 			return str_replace( '%i', '`' . $name . '`', $query );
 		}
 		return $query;
-	}
-
-	/**
-	 * @param string|null $query
-	 * @param int         $x
-	 * @param int         $y
-	 */
-	public function get_var( $query = null, $x = 0, $y = 0 ): ?string {
-		unset( $x, $y );
-		$query           = (string) $query;
-		$this->queries[] = $query;
-		if ( 'SELECT @@lower_case_table_names' === $query ) {
-			return (string) $this->lower_case_table_names;
-		}
-		return null;
 	}
 
 	/**

@@ -1,21 +1,22 @@
 <?php
+/**
+ * In-memory wpdb double modeling Booster's uninstall preflight checks and cleanup writes.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Uninstall;
 
-final class UninstallDatabase extends \wpdb {
+use RAN\Tests\Support\InMemoryWpdb;
 
-	public string $prefix                          = 'wp_';
-	public string $base_prefix                     = 'wp_';
-	public string $options                         = 'wp_options';
-	public string $sitemeta                        = 'wp_sitemeta';
-	public string $usermeta                        = 'wp_usermeta';
-	public int|string|null $lower_case_table_names = 0;
+/** Models options, sitemeta, usermeta, custody predicates, and table drops for LocalDataRemover tests. */
+final class UninstallDatabase extends InMemoryWpdb {
+
 	/** Optional override to simulate an unexpected table-name row returned by information_schema. */
 	public ?string $forced_information_schema_table = null;
 	public bool $omit_information_schema_mode       = false;
-	public bool $errors_suppressed                  = false;
 	public ?bool $lower_case_read_suppressed        = null;
 
 	/** @var list<string> */
@@ -39,13 +40,6 @@ final class UninstallDatabase extends \wpdb {
 	/** @var list<string> */
 	public array $writes = array();
 
-	public function get_charset_collate(): string {
-		return '';
-	}
-	/** @param string $value */
-	public function esc_like( $value ): string {
-		return addcslashes( (string) $value, '_%\\' );
-	}
 	/**
 	 * @param string|null $query
 	 * @param int         $x
@@ -83,13 +77,6 @@ final class UninstallDatabase extends \wpdb {
 			},
 			'Engine' => 'InnoDB',
 		);
-	}
-
-	/** @param bool $suppress */
-	public function suppress_errors( $suppress = true ): bool {
-		$previous                = $this->errors_suppressed;
-		$this->errors_suppressed = (bool) $suppress;
-		return $previous;
 	}
 
 	/**
@@ -276,25 +263,6 @@ final class UninstallDatabase extends \wpdb {
 
 	/**
 	 * @param string $query
-	 * @param mixed  ...$arguments
-	 */
-	public function prepare( $query, ...$arguments ): string {
-		$query = (string) $query;
-		foreach ( $arguments as $argument ) {
-			$placeholder = substr( $query, (int) strpos( $query, '%' ), 2 );
-			$replacement = match ( $placeholder ) {
-				'%i' => '`' . str_replace( '`', '``', (string) $argument ) . '`',
-				'%d' => (string) (int) $argument,
-				default => "'" . addslashes( (string) $argument ) . "'",
-			};
-			$query = (string) preg_replace( '/%[isd]/', $replacement, $query, 1 );
-		}
-
-		return $query;
-	}
-
-	/**
-	 * @param string $query
 	 * @return int|false
 	 */
 	public function query( $query ) {
@@ -316,7 +284,7 @@ final class UninstallDatabase extends \wpdb {
 			return count( $this->last_result );
 		}
 		$this->writes[] = $query;
-		if ( null !== $this->failure_contains && str_contains( $query, $this->failure_contains ) ) {
+		if ( null !== $this->failure_contains && ( str_contains( $query, $this->failure_contains ) || str_contains( $query, addslashes( $this->failure_contains ) ) ) ) {
 			return false;
 		}
 		if ( 1 === preg_match( '/^UPDATE `([^`]+)` SET option_value = \'((?:\\\\.|[^\'])*)\' WHERE option_name = \'([^\']+)\' AND CAST\(option_name AS BINARY\) = CAST\(\'([^\']+)\' AS BINARY\) AND CAST\(option_value AS BINARY\) = CAST\(\'((?:\\\\.|[^\'])*)\' AS BINARY\) LIMIT 1$/s', $query, $matches )
@@ -406,6 +374,20 @@ final class UninstallDatabase extends \wpdb {
 		if ( 1 === preg_match( '/^DELETE FROM `([^`]+)` WHERE meta_key = \'([^\']+)\'$/', $query, $matches ) && $matches[1] === $this->usermeta ) {
 			unset( $this->user_meta[ stripslashes( $matches[2] ) ] );
 			return 1;
+		}
+		if ( 1 === preg_match( "/^DELETE FROM `([^`]+)` WHERE option_name LIKE '([^']+)%' AND CAST\\(option_name AS BINARY\\) LIKE CAST\\('([^']+)%' AS BINARY\\)$/", $query, $matches )
+			&& $matches[1] === $this->options
+			&& $matches[2] === $matches[3]
+		) {
+			$prefix  = str_replace( array( '\\_', '\\%', '\\\\' ), array( '_', '%', '\\' ), stripslashes( $matches[2] ) );
+			$deleted = 0;
+			foreach ( array_keys( $GLOBALS['ran_booster_uninstall_options'] ) as $option_name ) {
+				if ( is_string( $option_name ) && str_starts_with( $option_name, $prefix ) ) {
+					unset( $GLOBALS['ran_booster_uninstall_options'][ $option_name ] );
+					++$deleted;
+				}
+			}
+			return $deleted;
 		}
 
 		return 0;

@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Advisories\AdvisoryService;
+use RAN\Tests\Support\InMemoryWpdb;
 use RAN\Advisories\AdvisoryVerifier;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Tests\Support\CapturesBoosterLog;
@@ -71,7 +72,7 @@ final class AdvisoryServiceTest extends TestCase {
 		AdvisoryTestHelper::set_wpdb( null );
 		self::assertFalse( $release_service->is_enabled( true ) );
 		self::assertSame( 'disabled', $release_service->refresh_if_due( true ) );
-		AdvisoryTestHelper::set_wpdb( new \wpdb() );
+		AdvisoryTestHelper::set_wpdb( new InMemoryWpdb() );
 		self::assertTrue( $release_service->is_enabled( true ) );
 
 		self::set_general_preferences( array( 'security_advisories' => false ) );

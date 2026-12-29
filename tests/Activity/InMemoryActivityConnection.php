@@ -1,35 +1,22 @@
 <?php
+/**
+ * Row-backed wpdb double executing ActivityStore insert, completion, discard, and summary queries in memory.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Activity;
 
-require_once dirname( __DIR__ ) . '/Storage/DatabaseDropInWpdb.php';
+use RAN\Tests\Support\InMemoryWpdb;
 
 /** Keeps real rows so the store's own insert, completion, discard and summary SQL decide what a test sees. */
-final class InMemoryActivityConnection extends \wpdb {
+final class InMemoryActivityConnection extends InMemoryWpdb {
 	/** @var list<array<string,mixed>> */
 	public array $rows       = array();
 	public bool $fail_reads  = false;
 	public bool $fail_insert = false;
-
-	public function __construct() {
-	}
-
-	/**
-	 * @param string $query
-	 * @param mixed  ...$arguments
-	 */
-	public function prepare( $query, ...$arguments ): string {
-		return (string) preg_replace_callback(
-			'/%[sd]/',
-			static function () use ( &$arguments ): string {
-				$value = array_shift( $arguments );
-				return is_int( $value ) ? (string) $value : "'" . addslashes( (string) $value ) . "'";
-			},
-			(string) $query
-		);
-	}
 
 	/**
 	 * @param string                    $table

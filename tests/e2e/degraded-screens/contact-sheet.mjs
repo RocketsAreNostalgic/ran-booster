@@ -22,6 +22,64 @@ export const DEFAULT_CONTACT_SHEET_DIR = path.resolve(
 );
 
 const SAFE_SCENARIO_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,95}$/;
+const SCENARIO_RESULTS_SUBDIR = '.scenarios';
+const RUN_ID_FILENAME = '.run-id';
+
+const CONTACT_SHEET_CSS = `
+		:root { color-scheme: light; --bg: #f6f7f7; --surface: #ffffff; --border: #dcdcde; --text: #1d2327; --muted: #50575e; --ok-bg: #edfaef; --ok-fg: #005c12; --partial-bg: #fcf9e8; --partial-fg: #6b4e00; --warn-bg: #fcf0f1; --warn-fg: #8a2424; --muted-bg: #f0f0f1; --muted-fg: #3c434a; --accent: #2271b1; }
+		* { box-sizing: border-box; }
+		body { margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+		.page-header { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px 24px; margin-bottom: 24px; }
+		.page-header h1 { margin: 0 0 8px; font-size: 1.5rem; }
+		.page-header p { margin: 0 0 12px; color: var(--muted); }
+		.stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; padding: 0; list-style: none; }
+		.stats li { background: var(--muted-bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 12px; font-size: 0.875rem; }
+		.category { margin-bottom: 32px; }
+		.category__header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+		.category__header h2 { margin: 0 0 4px; font-size: 1.25rem; }
+		.category__summary { margin: 0; color: var(--muted); max-width: 75ch; }
+		.category__grid { display: grid; gap: 20px; }
+		.card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; }
+		.card__header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; margin-bottom: 8px; }
+		.card__header h3 { margin: 0; font-size: 1.1rem; }
+		.card__meta { margin: 0 0 12px; color: var(--muted); font-size: 0.9rem; }
+		.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+		.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+		.badge--ok { background: var(--ok-bg); color: var(--ok-fg); }
+		.badge--partial { background: var(--partial-bg); color: var(--partial-fg); }
+		.badge--fail { background: var(--warn-bg); color: var(--warn-fg); }
+		.badge--muted { background: var(--muted-bg); color: var(--muted-fg); }
+		.remaining-states { background: var(--surface); border: 1px dashed var(--border); border-radius: 6px; padding: 14px 18px; }
+		.remaining-states h3 { margin: 0 0 8px; font-size: 0.95rem; color: var(--partial-fg); }
+		.remaining-states ul { margin: 0; padding-left: 20px; font-size: 0.9rem; color: var(--muted); }
+		.signals { margin: 0 0 16px; padding-left: 20px; font-size: 0.9rem; }
+		.shots { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
+		@media (max-width: 900px) { .shots { grid-template-columns: 1fr; } }
+		figure { margin: 0; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+		figcaption { padding: 8px 12px; font-size: 0.85rem; border-bottom: 1px solid var(--border); border-radius: 3px 3px 0 0; background: var(--muted-bg); display: flex; justify-content: space-between; gap: 8px; }
+		figcaption a { color: var(--accent); text-decoration: none; }
+		figcaption a:hover, figcaption a:focus { text-decoration: underline; }
+		figure a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+		.shot-link { display: block; }
+		figure img { display: block; width: 100%; height: auto; border-radius: 0 0 3px 3px; }
+		.empty-note { margin: 0; padding: 14px 16px; background: var(--surface); border: 1px dashed var(--border); border-radius: 6px; color: var(--muted); }`;
+
+function resolveContainedPath(rootDir, targetPath, errorMessage) {
+	const relativeFromRoot = path.relative(rootDir, targetPath);
+	if (
+		relativeFromRoot.startsWith('..') ||
+		path.isAbsolute(relativeFromRoot)
+	) {
+		throw new Error(errorMessage);
+	}
+	return relativeFromRoot;
+}
+
+function writeFileAtomic(targetPath, content) {
+	const tmpPath = `${targetPath}.tmp`;
+	fs.writeFileSync(tmpPath, content, 'utf8');
+	fs.renameSync(tmpPath, targetPath);
+}
 
 /**
  * Validate a scenario identifier for safe filename construction.
@@ -53,18 +111,13 @@ export function resolveScreenshotPath(outputDir, scenarioId, viewport) {
 		throw new Error(`Invalid degraded-screen viewport: ${viewport}`);
 	}
 	const resolvedOutDir = path.resolve(outputDir);
-	const screenshotsDir = path.join(resolvedOutDir, 'screenshots');
 	const filename = `${safeId}-${viewport}.png`;
-	const absolutePath = path.resolve(screenshotsDir, filename);
-	const relativeFromRoot = path.relative(resolvedOutDir, absolutePath);
-	if (
-		relativeFromRoot.startsWith('..') ||
-		path.isAbsolute(relativeFromRoot)
-	) {
-		throw new Error(
-			`Refusing screenshot path outside contact sheet directory: ${filename}`
-		);
-	}
+	const absolutePath = path.resolve(resolvedOutDir, 'screenshots', filename);
+	const relativeFromRoot = resolveContainedPath(
+		resolvedOutDir,
+		absolutePath,
+		`Refusing screenshot path outside contact sheet directory: ${filename}`
+	);
 	return {
 		absolutePath,
 		relativePath: relativeFromRoot.split(path.sep).join('/'),
@@ -139,13 +192,14 @@ export function renderContactSheetHtml({
 		const remaining = Array.isArray(category.remaining)
 			? category.remaining
 			: [];
+		const plural = items.length === 1 ? '' : 's';
 		let statusLabel = `Phase ${category.phase} (${category.status})`;
 		let badgeClass = 'badge badge--muted';
 		if (items.length > 0 && category.status === 'covered') {
-			statusLabel = `${items.length} scenario${items.length === 1 ? '' : 's'} captured`;
+			statusLabel = `${items.length} scenario${plural} captured`;
 			badgeClass = 'badge badge--ok';
 		} else if (items.length > 0 && category.status === 'partial') {
-			statusLabel = `${items.length} scenario${items.length === 1 ? '' : 's'} captured · partial`;
+			statusLabel = `${items.length} scenario${plural} captured · partial`;
 			badgeClass = 'badge badge--partial';
 		} else if (category.status === 'partial') {
 			statusLabel = `Phase ${category.phase} (partial)`;
@@ -154,16 +208,13 @@ export function renderContactSheetHtml({
 
 		const cardsHtml =
 			items.length > 0
-				? items.map((item) => renderScenarioCard(item)).join('\n')
+				? items.map(renderScenarioCard).join('\n')
 				: `<p class="empty-note">Scheduled for Phase ${escapeHtml(category.phase)} — ${escapeHtml(category.summary)}</p>`;
-
 		const remainingHtml =
 			remaining.length > 0
 				? `<div class="remaining-states">
 					<h3>Remaining uncovered states (${escapeHtml(remaining.length)})</h3>
-					<ul>
-						${remaining.map((state) => `<li>${escapeHtml(state)}</li>`).join('\n\t\t\t\t\t\t')}
-					</ul>
+					<ul>${remaining.map((state) => `<li>${escapeHtml(state)}</li>`).join('')}</ul>
 				</div>`
 				: '';
 
@@ -184,22 +235,14 @@ export function renderContactSheetHtml({
 	}).join('\n');
 
 	const coverageSummaryParts = [
-		`Complete categories: ${
-			coverage.coveredCategories.length > 0
-				? coverage.coveredCategories.join(', ')
-				: 'none'
-		} of ${coverage.totalCategories}`,
+		`Complete categories: ${coverage.coveredCategories.join(', ') || 'none'} of ${coverage.totalCategories}`,
+		...(coverage.partialCategories.length > 0
+			? [`Partial categories: ${coverage.partialCategories.join(', ')}`]
+			: []),
+		...(coverage.plannedCategories.length > 0
+			? [`Planned categories: ${coverage.plannedCategories.join(', ')}`]
+			: []),
 	];
-	if (coverage.partialCategories.length > 0) {
-		coverageSummaryParts.push(
-			`Partial categories: ${coverage.partialCategories.join(', ')}`
-		);
-	}
-	if (coverage.plannedCategories.length > 0) {
-		coverageSummaryParts.push(
-			`Planned categories: ${coverage.plannedCategories.join(', ')}`
-		);
-	}
 
 	return `<!DOCTYPE html>
 <html lang="en">
@@ -207,204 +250,7 @@ export function renderContactSheetHtml({
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>RAN Booster — Degraded Screens Contact Sheet</title>
-	<style>
-		:root {
-			color-scheme: light;
-			--bg: #f6f7f7;
-			--surface: #ffffff;
-			--border: #dcdcde;
-			--text: #1d2327;
-			--muted: #50575e;
-			--ok-bg: #edfaef;
-			--ok-fg: #005c12;
-			--partial-bg: #fcf9e8;
-			--partial-fg: #6b4e00;
-			--warn-bg: #fcf0f1;
-			--warn-fg: #8a2424;
-			--muted-bg: #f0f0f1;
-			--muted-fg: #3c434a;
-			--accent: #2271b1;
-		}
-		* { box-sizing: border-box; }
-		body {
-			margin: 0;
-			padding: 24px;
-			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
-			background: var(--bg);
-			color: var(--text);
-			line-height: 1.5;
-		}
-		.page-header {
-			background: var(--surface);
-			border: 1px solid var(--border);
-			border-radius: 6px;
-			padding: 20px 24px;
-			margin-bottom: 24px;
-		}
-		.page-header h1 {
-			margin: 0 0 8px;
-			font-size: 1.5rem;
-		}
-		.page-header p {
-			margin: 0 0 12px;
-			color: var(--muted);
-		}
-		.stats {
-			display: flex;
-			flex-wrap: wrap;
-			gap: 12px;
-			margin: 0;
-			padding: 0;
-			list-style: none;
-		}
-		.stats li {
-			background: var(--muted-bg);
-			border: 1px solid var(--border);
-			border-radius: 4px;
-			padding: 6px 12px;
-			font-size: 0.875rem;
-		}
-		.category {
-			margin-bottom: 32px;
-		}
-		.category__header {
-			display: flex;
-			flex-wrap: wrap;
-			justify-content: space-between;
-			align-items: flex-start;
-			gap: 12px;
-			margin-bottom: 16px;
-		}
-		.category__header h2 {
-			margin: 0 0 4px;
-			font-size: 1.25rem;
-		}
-		.category__summary {
-			margin: 0;
-			color: var(--muted);
-			max-width: 75ch;
-		}
-		.category__grid {
-			display: grid;
-			gap: 20px;
-		}
-		.card {
-			background: var(--surface);
-			border: 1px solid var(--border);
-			border-radius: 6px;
-			padding: 20px;
-		}
-		.card__header {
-			display: flex;
-			flex-wrap: wrap;
-			justify-content: space-between;
-			align-items: baseline;
-			gap: 8px 16px;
-			margin-bottom: 8px;
-		}
-		.card__header h3 {
-			margin: 0;
-			font-size: 1.1rem;
-		}
-		.card__meta {
-			margin: 0 0 12px;
-			color: var(--muted);
-			font-size: 0.9rem;
-		}
-		.badges {
-			display: flex;
-			flex-wrap: wrap;
-			gap: 8px;
-			margin: 0 0 12px;
-		}
-		.badge {
-			display: inline-block;
-			padding: 2px 10px;
-			border-radius: 999px;
-			font-size: 0.8rem;
-			font-weight: 600;
-		}
-		.badge--ok { background: var(--ok-bg); color: var(--ok-fg); }
-		.badge--partial { background: var(--partial-bg); color: var(--partial-fg); }
-		.badge--fail { background: var(--warn-bg); color: var(--warn-fg); }
-		.badge--muted { background: var(--muted-bg); color: var(--muted-fg); }
-		.remaining-states {
-			background: var(--surface);
-			border: 1px dashed var(--border);
-			border-radius: 6px;
-			padding: 14px 18px;
-		}
-		.remaining-states h3 {
-			margin: 0 0 8px;
-			font-size: 0.95rem;
-			color: var(--partial-fg);
-		}
-		.remaining-states ul {
-			margin: 0;
-			padding-left: 20px;
-			font-size: 0.9rem;
-			color: var(--muted);
-		}
-		.signals {
-			margin: 0 0 16px;
-			padding-left: 20px;
-			font-size: 0.9rem;
-		}
-		.shots {
-			display: grid;
-			grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
-			gap: 16px;
-			align-items: start;
-		}
-		@media (max-width: 900px) {
-			.shots { grid-template-columns: 1fr; }
-		}
-		figure {
-			margin: 0;
-			border: 1px solid var(--border);
-			border-radius: 4px;
-			background: #fff;
-		}
-		figcaption {
-			padding: 8px 12px;
-			font-size: 0.85rem;
-			border-bottom: 1px solid var(--border);
-			border-radius: 3px 3px 0 0;
-			background: var(--muted-bg);
-			display: flex;
-			justify-content: space-between;
-			gap: 8px;
-		}
-		figcaption a {
-			color: var(--accent);
-			text-decoration: none;
-		}
-		figcaption a:hover,
-		figcaption a:focus {
-			text-decoration: underline;
-		}
-		figure a:focus-visible {
-			outline: 2px solid var(--accent);
-			outline-offset: 2px;
-			border-radius: 2px;
-		}
-		.shot-link {
-			display: block;
-		}
-		figure img {
-			display: block;
-			width: 100%;
-			height: auto;
-			border-radius: 0 0 3px 3px;
-		}
-		.empty-note {
-			margin: 0;
-			padding: 14px 16px;
-			background: var(--surface);
-			border: 1px dashed var(--border);
-			border-radius: 6px;
-			color: var(--muted);
-		}
+	<style>${CONTACT_SHEET_CSS}
 	</style>
 </head>
 <body>
@@ -473,8 +319,7 @@ function renderScenarioCard(item) {
 }
 
 function renderScreenshotFigure(viewportName, label, capture, title) {
-	const relPath = capture?.screenshot || '';
-	const safeSrc = escapeHtml(relPath);
+	const safeSrc = escapeHtml(capture?.screenshot || '');
 	// Keep visible link text ("Open full PNG") contiguous inside aria-label for WCAG 2.5.3 (Label in Name).
 	const linkLabel = `Open full PNG: ${viewportName}, ${title} (opens in new tab)`;
 	return `
@@ -489,16 +334,13 @@ function renderScreenshotFigure(viewportName, label, capture, title) {
 	</figure>`;
 }
 
-const SCENARIO_RESULTS_SUBDIR = '.scenarios';
-const RUN_ID_FILENAME = '.run-id';
-
 /**
  * Prepare a per-run scenario results store under `<outputDir>/.scenarios/` so
- * Playwright worker restarts within the same run preserve previously recorded
- * scenarios, while a fresh run (`runId` change) starts from a clean slate.
+ * worker restarts within the same run preserve recorded scenarios while a new
+ * `runId` starts clean.
  *
  * @param {string} outputDir Contact sheet output directory.
- * @param {string} runId     Stable identifier for the current Playwright run (e.g. `runtime.scratchDir`).
+ * @param {string} runId     Stable identifier for the current Playwright run.
  */
 export function prepareContactSheetRun(
 	outputDir = DEFAULT_CONTACT_SHEET_DIR,
@@ -519,16 +361,13 @@ export function prepareContactSheetRun(
 		: '';
 	if (previousRunId !== runId.trim()) {
 		fs.rmSync(scenariosDir, { recursive: true, force: true });
-		const tmpRunIdPath = `${runIdPath}.tmp`;
-		fs.writeFileSync(tmpRunIdPath, `${runId.trim()}\n`, 'utf8');
-		fs.renameSync(tmpRunIdPath, runIdPath);
+		writeFileAtomic(runIdPath, `${runId.trim()}\n`);
 	}
 	fs.mkdirSync(scenariosDir, { recursive: true });
 }
 
 /**
- * Atomically persist a single recorded scenario result to disk so a subsequent
- * worker restart or retry never loses or overwrites earlier scenario results.
+ * Atomically persist a single recorded scenario result to disk.
  *
  * @param {Object} scenario  Recorded scenario entry with validated `id`.
  * @param {string} outputDir Contact sheet output directory.
@@ -539,23 +378,18 @@ export function recordScenarioResult(
 	outputDir = DEFAULT_CONTACT_SHEET_DIR
 ) {
 	const safeId = assertSafeScenarioId(scenario?.id);
-	const resolvedOutDir = path.resolve(outputDir);
-	const scenariosDir = path.join(resolvedOutDir, SCENARIO_RESULTS_SUBDIR);
+	const scenariosDir = path.join(
+		path.resolve(outputDir),
+		SCENARIO_RESULTS_SUBDIR
+	);
 	fs.mkdirSync(scenariosDir, { recursive: true });
-
 	const targetPath = path.resolve(scenariosDir, `${safeId}.json`);
-	const relativeFromRoot = path.relative(scenariosDir, targetPath);
-	if (
-		relativeFromRoot.startsWith('..') ||
-		path.isAbsolute(relativeFromRoot)
-	) {
-		throw new Error(
-			`Refusing scenario record path outside .scenarios directory: ${safeId}`
-		);
-	}
-	const tmpPath = `${targetPath}.tmp`;
-	fs.writeFileSync(tmpPath, JSON.stringify(scenario, null, 2), 'utf8');
-	fs.renameSync(tmpPath, targetPath);
+	resolveContainedPath(
+		scenariosDir,
+		targetPath,
+		`Refusing scenario record path outside .scenarios directory: ${safeId}`
+	);
+	writeFileAtomic(targetPath, JSON.stringify(scenario, null, 2));
 	return targetPath;
 }
 
@@ -567,8 +401,10 @@ export function recordScenarioResult(
  * @return {Object[]} Ordered list of recorded scenario results.
  */
 export function loadRecordedScenarios(outputDir = DEFAULT_CONTACT_SHEET_DIR) {
-	const resolvedOutDir = path.resolve(outputDir);
-	const scenariosDir = path.join(resolvedOutDir, SCENARIO_RESULTS_SUBDIR);
+	const scenariosDir = path.join(
+		path.resolve(outputDir),
+		SCENARIO_RESULTS_SUBDIR
+	);
 	if (!fs.existsSync(scenariosDir)) {
 		return [];
 	}
@@ -581,23 +417,22 @@ export function loadRecordedScenarios(outputDir = DEFAULT_CONTACT_SHEET_DIR) {
 		if (!entry.endsWith('.json')) {
 			continue;
 		}
-		const raw = fs.readFileSync(path.join(scenariosDir, entry), 'utf8');
-		const parsed = JSON.parse(raw);
+		const parsed = JSON.parse(
+			fs.readFileSync(path.join(scenariosDir, entry), 'utf8')
+		);
 		if (parsed && typeof parsed.id === 'string') {
 			loaded.push(parsed);
 		}
 	}
 
-	loaded.sort((left, right) => {
+	return loaded.sort((left, right) => {
 		const leftOrder = catalogOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER;
 		const rightOrder =
 			catalogOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER;
-		if (leftOrder !== rightOrder) {
-			return leftOrder - rightOrder;
-		}
-		return left.id.localeCompare(right.id);
+		return leftOrder !== rightOrder
+			? leftOrder - rightOrder
+			: left.id.localeCompare(right.id);
 	});
-	return loaded;
 }
 
 /**
@@ -605,7 +440,7 @@ export function loadRecordedScenarios(outputDir = DEFAULT_CONTACT_SHEET_DIR) {
  *
  * @param {Object[]} scenarios                   Recorded scenario results.
  * @param {Object}   [options]                   Output options.
- * @param {string}   [options.outputDir]         Target directory (defaults to build/degraded-screens).
+ * @param {string}   [options.outputDir]         Target directory.
  * @param {string}   [options.axeMode='enforce'] Active Axe mode label.
  * @param {string}   [options.generatedAt]       Optional ISO timestamp override.
  * @return {{ outputDir: string, htmlPath: string, manifestPath: string }} Written file paths.
@@ -620,27 +455,27 @@ export function writeContactSheet(
 ) {
 	const resolvedOutDir = path.resolve(outputDir);
 	fs.mkdirSync(resolvedOutDir, { recursive: true });
-
-	const manifest = {
-		generatedAt,
-		axeMode,
-		coverage: summarizeCatalogCoverage(),
-		categories: DEGRADED_SCREEN_CATEGORIES,
-		scenarios,
-	};
-
 	const manifestPath = path.join(resolvedOutDir, 'manifest.json');
 	const htmlPath = path.join(resolvedOutDir, 'index.html');
-	fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+	fs.writeFileSync(
+		manifestPath,
+		JSON.stringify(
+			{
+				generatedAt,
+				axeMode,
+				coverage: summarizeCatalogCoverage(),
+				categories: DEGRADED_SCREEN_CATEGORIES,
+				scenarios,
+			},
+			null,
+			2
+		),
+		'utf8'
+	);
 	fs.writeFileSync(
 		htmlPath,
 		renderContactSheetHtml({ generatedAt, axeMode, scenarios }),
 		'utf8'
 	);
-
-	return {
-		outputDir: resolvedOutDir,
-		htmlPath,
-		manifestPath,
-	};
+	return { outputDir: resolvedOutDir, htmlPath, manifestPath };
 }

@@ -1,6 +1,6 @@
 /**
  * Focused unit checks for E2E runtime state-file path safety, atomic writes,
- * and fail-closed Playwright config loading before outputDir cleanup.
+ * scratch-root POSIX permissions, and fail-closed Playwright config loading.
  */
 
 import assert from 'node:assert/strict';
@@ -22,308 +22,183 @@ import {
 	writeJsonAtomic,
 } from './wp-env.mjs';
 
-test('rejects state file paths inside or equal to Playwright outputDir directly, via ..prefix names, via symlink, and across case', () => {
-	const tmpDir = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-state-test-')
-	);
-	const outputDir = path.join(tmpDir, 'test-results');
-	fs.mkdirSync(outputDir, { recursive: true });
-
+function withTempDir(prefix, fn) {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 	try {
-		assert.throws(
-			() => assertSafeStateFilePath(outputDir, outputDir),
-			/directory|Playwright output directory/i
-		);
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(outputDir, 'runtime-state.json'),
-					outputDir
-				),
-			/Playwright output directory/i
-		);
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(outputDir, '..private', 'state.json'),
-					outputDir
-				),
-			/Playwright output directory/i
-		);
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(
-						REPO_ROOT,
-						'test-results',
-						'nested',
-						'state.json'
-					),
-					outputDir
-				),
-			/Playwright output directory/i
-		);
+		return fn(tmpDir);
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+}
 
-		// Existing outputDir with different casing (case-insensitive filesystems).
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(tmpDir, 'TEST-RESULTS', 'state.json'),
-					outputDir,
-					{ caseInsensitive: true }
-				),
-			/Playwright output directory/i
-		);
-
-		// Non-existent outputDir with different casing (case-insensitive filesystems).
+test('rejects state file paths inside or equal to Playwright outputDir directly, via ..prefix names, via symlink, and across case', () => {
+	withTempDir('ran-e2e-state-test-', (tmpDir) => {
+		const outputDir = path.join(tmpDir, 'test-results');
 		const missingOutputDir = path.join(tmpDir, 'future-results');
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(tmpDir, 'FUTURE-RESULTS', 'state.json'),
-					missingOutputDir,
-					{ caseInsensitive: true }
-				),
-			/Playwright output directory/i
-		);
-
-		if (process.platform === 'darwin' || process.platform === 'win32') {
-			assert.throws(
-				() =>
-					assertSafeStateFilePath(
-						path.join(tmpDir, 'TEST-RESULTS', 'state.json'),
-						outputDir
-					),
-				/Playwright output directory/i
-			);
-			assert.throws(
-				() =>
-					assertSafeStateFilePath(
-						path.join(tmpDir, 'FUTURE-RESULTS', 'state.json'),
-						missingOutputDir
-					),
-				/Playwright output directory/i
-			);
-		}
+		fs.mkdirSync(outputDir, { recursive: true });
 
 		const symlinkDir = path.join(tmpDir, 'link-to-output');
 		fs.symlinkSync(outputDir, symlinkDir);
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(symlinkDir, 'state.json'),
-					outputDir
-				),
-			/Playwright output directory/i
-		);
-
 		const directSymlink = path.join(tmpDir, 'state-symlink.json');
 		fs.symlinkSync(path.join(tmpDir, 'real-state.json'), directSymlink);
-		assert.throws(
-			() => assertSafeStateFilePath(directSymlink, outputDir),
-			/symlinked/i
-		);
 
+		const cases = [
+			[
+				outputDir,
+				outputDir,
+				undefined,
+				/directory|Playwright output directory/i,
+			],
+			[path.join(outputDir, 'runtime-state.json'), outputDir],
+			[path.join(outputDir, '..private', 'state.json'), outputDir],
+			[
+				path.join(REPO_ROOT, 'test-results', 'nested', 'state.json'),
+				outputDir,
+			],
+			[
+				path.join(tmpDir, 'TEST-RESULTS', 'state.json'),
+				outputDir,
+				{ caseInsensitive: true },
+			],
+			[
+				path.join(tmpDir, 'FUTURE-RESULTS', 'state.json'),
+				missingOutputDir,
+				{ caseInsensitive: true },
+			],
+			...(process.platform === 'darwin' || process.platform === 'win32'
+				? [
+						[
+							path.join(tmpDir, 'TEST-RESULTS', 'state.json'),
+							outputDir,
+						],
+						[
+							path.join(tmpDir, 'FUTURE-RESULTS', 'state.json'),
+							missingOutputDir,
+						],
+					]
+				: []),
+			[path.join(symlinkDir, 'state.json'), outputDir],
+			[directSymlink, outputDir, undefined, /symlinked/i],
+		];
+		for (const [
+			candidate,
+			outDir,
+			opts,
+			pattern = /Playwright output directory/i,
+		] of cases) {
+			assert.throws(
+				() => assertSafeStateFilePath(candidate, outDir, opts),
+				pattern
+			);
+		}
 		assert.doesNotThrow(() =>
 			assertSafeStateFilePath(
 				path.join(tmpDir, 'safe-state.json'),
 				DEFAULT_ARTIFACTS_DIR
 			)
 		);
-	} finally {
-		fs.rmSync(tmpDir, { recursive: true, force: true });
-	}
+	});
 });
 
 test('rejects state file paths whose parent or ancestor is a regular file with ENOTDIR', () => {
-	const tmpDir = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-state-notdir-test-')
-	);
-	const regularFile = path.join(tmpDir, 'not-a-dir.json');
-	fs.writeFileSync(regularFile, '{}', 'utf8');
-
-	try {
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(regularFile, 'state.json'),
-					DEFAULT_ARTIFACTS_DIR
-				),
-			{ code: 'ENOTDIR' }
-		);
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(regularFile, 'nested', 'state.json'),
-					DEFAULT_ARTIFACTS_DIR
-				),
-			{ code: 'ENOTDIR' }
-		);
-		assert.throws(
-			() =>
-				assertSafeStateFilePath(
-					path.join(REPO_ROOT, 'package.json', 'state.json'),
-					DEFAULT_ARTIFACTS_DIR
-				),
-			{ code: 'ENOTDIR' }
-		);
-	} finally {
-		fs.rmSync(tmpDir, { recursive: true, force: true });
-	}
+	withTempDir('ran-e2e-state-notdir-test-', (tmpDir) => {
+		const regularFile = path.join(tmpDir, 'not-a-dir.json');
+		fs.writeFileSync(regularFile, '{}', 'utf8');
+		for (const candidate of [
+			path.join(regularFile, 'state.json'),
+			path.join(regularFile, 'nested', 'state.json'),
+			path.join(REPO_ROOT, 'package.json', 'state.json'),
+		]) {
+			assert.throws(
+				() => assertSafeStateFilePath(candidate, DEFAULT_ARTIFACTS_DIR),
+				{ code: 'ENOTDIR' }
+			);
+		}
+	});
 });
 
 test('Playwright config fails closed before clearing outputDir when RAN_E2E_STATE_FILE overlaps outputDir or --output', () => {
-	const tmpDir = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-pw-config-test-')
-	);
-	const artifactsDir = path.join(tmpDir, 'test-results');
-	const cliOutputDir = path.join(tmpDir, 'cli-output');
-	fs.mkdirSync(artifactsDir, { recursive: true });
-	fs.mkdirSync(cliOutputDir, { recursive: true });
+	withTempDir('ran-e2e-pw-config-test-', (tmpDir) => {
+		const artifactsDir = path.join(tmpDir, 'test-results');
+		const cliOutputDir = path.join(tmpDir, 'cli-output');
+		fs.mkdirSync(artifactsDir, { recursive: true });
+		fs.mkdirSync(cliOutputDir, { recursive: true });
 
-	const sentinelInArtifacts = path.join(artifactsDir, 'sentinel.json');
-	const sentinelInCliOutput = path.join(cliOutputDir, 'sentinel.json');
-	fs.writeFileSync(sentinelInArtifacts, '{"keep":true}', 'utf8');
-	fs.writeFileSync(sentinelInCliOutput, '{"keep":true}', 'utf8');
+		const sentinelInArtifacts = path.join(artifactsDir, 'sentinel.json');
+		const sentinelInCliOutput = path.join(cliOutputDir, 'sentinel.json');
+		fs.writeFileSync(sentinelInArtifacts, '{"keep":true}', 'utf8');
+		fs.writeFileSync(sentinelInCliOutput, '{"keep":true}', 'utf8');
 
-	const playwrightCli = path.join(
-		REPO_ROOT,
-		'node_modules/@playwright/test/cli.js'
-	);
-
-	try {
-		const envOverlap = spawnSync(
-			process.execPath,
-			[playwrightCli, 'test', '--list'],
-			{
+		const playwrightCli = path.join(
+			REPO_ROOT,
+			'node_modules/@playwright/test/cli.js'
+		);
+		for (const [args, stateFile] of [
+			[['test', '--list'], sentinelInArtifacts],
+			[['test', '--list', '--output', cliOutputDir], sentinelInCliOutput],
+		]) {
+			const res = spawnSync(process.execPath, [playwrightCli, ...args], {
 				cwd: REPO_ROOT,
 				encoding: 'utf8',
 				env: {
 					...process.env,
 					RAN_E2E_ARTIFACTS_DIR: artifactsDir,
-					RAN_E2E_STATE_FILE: sentinelInArtifacts,
+					RAN_E2E_STATE_FILE: stateFile,
 				},
-			}
-		);
-		assert.notEqual(envOverlap.status, 0);
-		assert.match(
-			`${envOverlap.stdout}\n${envOverlap.stderr}`,
-			/Playwright output directory/i
-		);
-		assert.equal(
-			fs.readFileSync(sentinelInArtifacts, 'utf8'),
-			'{"keep":true}'
-		);
-
-		const cliOverlap = spawnSync(
-			process.execPath,
-			[playwrightCli, 'test', '--list', '--output', cliOutputDir],
-			{
-				cwd: REPO_ROOT,
-				encoding: 'utf8',
-				env: {
-					...process.env,
-					RAN_E2E_ARTIFACTS_DIR: artifactsDir,
-					RAN_E2E_STATE_FILE: sentinelInCliOutput,
-				},
-			}
-		);
-		assert.notEqual(cliOverlap.status, 0);
-		assert.match(
-			`${cliOverlap.stdout}\n${cliOverlap.stderr}`,
-			/Playwright output directory/i
-		);
-		assert.equal(
-			fs.readFileSync(sentinelInCliOutput, 'utf8'),
-			'{"keep":true}'
-		);
-	} finally {
-		fs.rmSync(tmpDir, { recursive: true, force: true });
-	}
+			});
+			assert.notEqual(res.status, 0);
+			assert.match(
+				`${res.stdout}\n${res.stderr}`,
+				/Playwright output directory/i
+			);
+			assert.equal(fs.readFileSync(stateFile, 'utf8'), '{"keep":true}');
+		}
+	});
 });
 
 test('writeJsonAtomic writes valid 0600 JSON, replaces atomically, and leaves zero stray .tmp files', () => {
-	const tmpDir = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-atomic-test-')
-	);
-	const statePath = path.join(tmpDir, 'runtime-state.json');
+	withTempDir('ran-e2e-atomic-test-', (tmpDir) => {
+		const statePath = path.join(tmpDir, 'runtime-state.json');
+		const readJson = () => JSON.parse(fs.readFileSync(statePath, 'utf8'));
 
-	try {
 		writeJsonAtomic(statePath, {
 			step: 'pre-edit',
 			existingRestore: { ok: true },
 		});
-		const firstStat = fs.statSync(statePath);
-		assert.equal(firstStat.mode % 0o1000, 0o600);
-		assert.deepEqual(JSON.parse(fs.readFileSync(statePath, 'utf8')), {
+		assert.equal(fs.statSync(statePath).mode % 0o1000, 0o600);
+		assert.deepEqual(readJson(), {
 			step: 'pre-edit',
 			existingRestore: { ok: true },
 		});
 
 		writeJsonAtomic(statePath, { step: 'final', ok: true });
-		assert.deepEqual(JSON.parse(fs.readFileSync(statePath, 'utf8')), {
-			step: 'final',
-			ok: true,
-		});
+		assert.deepEqual(readJson(), { step: 'final', ok: true });
 
-		// Unserializable payload must fail without disturbing existing JSON or leaving .tmp files.
 		const circular = {};
 		circular.self = circular;
 		assert.throws(() => writeJsonAtomic(statePath, circular));
-		assert.deepEqual(JSON.parse(fs.readFileSync(statePath, 'utf8')), {
-			step: 'final',
-			ok: true,
-		});
-
-		const remaining = fs.readdirSync(tmpDir);
-		assert.deepEqual(remaining, ['runtime-state.json']);
-	} finally {
-		fs.rmSync(tmpDir, { recursive: true, force: true });
-	}
+		assert.deepEqual(readJson(), { step: 'final', ok: true });
+		assert.deepEqual(fs.readdirSync(tmpDir), ['runtime-state.json']);
+	});
 });
 
 test('isHarnessOwnedSite returns true only for self-bootstrapped state with a fresh local database', () => {
-	assert.equal(
-		isHarnessOwnedSite({
-			mode: 'self-bootstrap',
-			harnessOwned: true,
-			dbOwned: true,
-		}),
-		true
-	);
-	// Self-bootstrap attached to an externally supplied DB (RAN_E2E_DB_*) is NOT harness-owned.
-	assert.equal(
-		isHarnessOwnedSite({
-			mode: 'self-bootstrap',
-			harnessOwned: false,
-			dbOwned: false,
-		}),
-		false
-	);
-	assert.equal(
-		isHarnessOwnedSite({
-			mode: 'self-bootstrap',
-			harnessOwned: true,
-			dbOwned: false,
-		}),
-		false
-	);
-	assert.equal(
-		isHarnessOwnedSite({ mode: 'self-bootstrap', harnessOwned: true }),
-		false
-	);
-	assert.equal(isHarnessOwnedSite({ mode: 'self-bootstrap' }), false);
-	assert.equal(
-		isHarnessOwnedSite({
-			mode: 'existing',
-			harnessOwned: true,
-			dbOwned: true,
-		}),
-		false
-	);
-	assert.equal(isHarnessOwnedSite({ mode: 'existing' }), false);
-	assert.equal(isHarnessOwnedSite({}), false);
-	assert.equal(isHarnessOwnedSite(null), false);
+	for (const [state, expected] of [
+		[{ mode: 'self-bootstrap', harnessOwned: true, dbOwned: true }, true],
+		[
+			{ mode: 'self-bootstrap', harnessOwned: false, dbOwned: false },
+			false,
+		],
+		[{ mode: 'self-bootstrap', harnessOwned: true, dbOwned: false }, false],
+		[{ mode: 'self-bootstrap', harnessOwned: true }, false],
+		[{ mode: 'self-bootstrap' }, false],
+		[{ mode: 'existing', harnessOwned: true, dbOwned: true }, false],
+		[{ mode: 'existing' }, false],
+		[{}, false],
+		[null, false],
+	]) {
+		assert.equal(isHarnessOwnedSite(state), expected);
+	}
 });
 
 const TEST_IDENTITY = {
@@ -338,9 +213,7 @@ const TEST_IDENTITY = {
 };
 
 function makeFsError(code, message) {
-	const error = new Error(message);
-	error.code = code;
-	return error;
+	return Object.assign(new Error(message), { code });
 }
 
 function makeStat(entry) {
@@ -379,7 +252,6 @@ function hasPosixPermission(entry, requestedMode, identity) {
 
 /**
  * Deterministic in-memory POSIX filesystem stub for scratch-path unit tests.
- * Keeps every test independent of os.homedir(), host permissions, and temp length.
  *
  * @param {Object}   [options]          Optional identity and fault-injection hooks.
  * @param {Object}   [options.identity] Simulated process UID/GID/groups.
@@ -397,13 +269,8 @@ function createVirtualFs({
 	const entries = new Map([
 		['/', { type: 'dir', mode: 0o755, uid: 0, gid: 0 }],
 	]);
-	const calls = {
-		mkdir: [],
-		chmod: [],
-		access: [],
-	};
-
-	const normalize = (targetPath) => path.posix.resolve('/', targetPath);
+	const calls = { mkdir: [], chmod: [], access: [] };
+	const normalize = (p) => path.posix.resolve('/', p);
 
 	const resolveSegments = (targetPath, followFinalSymlink) => {
 		const normalized = normalize(targetPath);
@@ -426,8 +293,7 @@ function createVirtualFs({
 				);
 			}
 			if (entry.type === 'symlink' && (!isFinal || followFinalSymlink)) {
-				symlinkDepth += 1;
-				if (symlinkDepth > 20) {
+				if (++symlinkDepth > 20) {
 					throw makeFsError(
 						'ELOOP',
 						`ELOOP: too many symbolic links, '${next}'`
@@ -439,10 +305,11 @@ function createVirtualFs({
 					remaining.length > 0
 						? path.posix.join(target, ...remaining)
 						: target;
-				const nextParts = normalize(redirected)
-					.split('/')
-					.filter(Boolean);
-				parts.splice(0, parts.length, ...nextParts);
+				parts.splice(
+					0,
+					parts.length,
+					...normalize(redirected).split('/').filter(Boolean)
+				);
 				current = '/';
 				i = -1;
 				continue;
@@ -467,63 +334,45 @@ function createVirtualFs({
 		let cursor = '/';
 		for (let i = 0; i < parts.length; i += 1) {
 			cursor = cursor === '/' ? `/${parts[i]}` : `${cursor}/${parts[i]}`;
-			if (!entries.has(cursor)) {
+			const isLeaf = i === parts.length - 1;
+			if (!entries.has(cursor) || isLeaf) {
 				entries.set(cursor, {
 					type: 'dir',
-					mode: i === parts.length - 1 ? mode : 0o755,
-					uid: i === parts.length - 1 ? uid : 0,
-					gid: i === parts.length - 1 ? gid : 0,
+					mode: isLeaf ? mode : 0o755,
+					uid: isLeaf ? uid : 0,
+					gid: isLeaf ? gid : 0,
 				});
-			} else if (i === parts.length - 1) {
-				entries.set(cursor, { type: 'dir', mode, uid, gid });
 			}
 		}
 		return normalized;
 	};
 
-	const addFile = (
-		filePath,
-		{ mode = 0o644, uid = identity.uid, gid = identity.egid } = {}
-	) => {
-		const normalized = normalize(filePath);
+	const addLeaf = (targetPath, entry) => {
+		const normalized = normalize(targetPath);
 		const parent = path.posix.dirname(normalized);
 		if (!entries.has(parent)) {
 			addDir(parent);
 		}
-		entries.set(normalized, { type: 'file', mode, uid, gid });
+		entries.set(normalized, entry);
 		return normalized;
 	};
-
+	const addFile = (
+		filePath,
+		{ mode = 0o644, uid = identity.uid, gid = identity.egid } = {}
+	) => addLeaf(filePath, { type: 'file', mode, uid, gid });
 	const addSymlink = (
 		linkPath,
 		target,
 		{ uid = identity.uid, gid = identity.egid } = {}
-	) => {
-		const normalized = normalize(linkPath);
-		const parent = path.posix.dirname(normalized);
-		if (!entries.has(parent)) {
-			addDir(parent);
-		}
-		entries.set(normalized, {
-			type: 'symlink',
-			target,
-			mode: 0o777,
-			uid,
-			gid,
-		});
-		return normalized;
-	};
+	) => addLeaf(linkPath, { type: 'symlink', target, mode: 0o777, uid, gid });
 
-	const realpathSync = (targetPath) =>
-		resolveSegments(targetPath, true).realPath;
+	const realpathSync = (p) => resolveSegments(p, true).realPath;
 	realpathSync.native = realpathSync;
 
 	const fsOps = {
 		constants: fs.constants,
-		lstatSync: (targetPath) =>
-			makeStat(resolveSegments(targetPath, false).entry),
-		statSync: (targetPath) =>
-			makeStat(resolveSegments(targetPath, true).entry),
+		lstatSync: (p) => makeStat(resolveSegments(p, false).entry),
+		statSync: (p) => makeStat(resolveSegments(p, true).entry),
 		realpathSync,
 		mkdirSync: (targetPath, options = {}) => {
 			const normalized = normalize(targetPath);
@@ -556,11 +405,8 @@ function createVirtualFs({
 		accessSync: (targetPath, mode = fs.constants.F_OK) => {
 			const normalized = normalize(targetPath);
 			calls.access.push({ path: normalized, mode });
-			if (onAccess) {
-				const handled = onAccess(normalized, mode);
-				if (handled === true) {
-					return;
-				}
+			if (onAccess && onAccess(normalized, mode) === true) {
+				return;
 			}
 			const { entry } = resolveSegments(normalized, true);
 			if (!hasPosixPermission(entry, mode, identity)) {
@@ -594,8 +440,8 @@ test('resolveScratchParentDir prepares private 0700 default and override directo
 	vfs.addDir('/u/dev', { mode: 0o755 });
 	vfs.addDir('/tmp', { mode: 0o1777, uid: 0, gid: 0 });
 	vfs.addDir('/tmp/u', { mode: 0o755 });
-	vfs.addDir('/u/git-home', { mode: 0o755 });
 	vfs.addDir('/u/git-home/.git', { mode: 0o755 });
+	vfs.addDir('/u/git-home', { mode: 0o755 });
 	const longHome = `/u/${'a'.repeat(70)}`;
 	vfs.addDir(longHome, { mode: 0o755 });
 
@@ -606,128 +452,105 @@ test('resolveScratchParentDir prepares private 0700 default and override directo
 		processIdentity: vfs.identity,
 	};
 
-	// 1. Valid default creation (0700) under /u/dev -> /u/dev/.ran-e2e.
-	const chosen = resolveScratchParentDir({
-		...opts,
-		homeDir: '/u/dev',
-		explicitRoot: '',
-	});
-	assert.equal(chosen, '/u/dev/.ran-e2e');
+	// 1. Default 0700 creation and idempotent re-run.
+	assert.equal(
+		resolveScratchParentDir({
+			...opts,
+			homeDir: '/u/dev',
+			explicitRoot: '',
+		}),
+		'/u/dev/.ran-e2e'
+	);
 	assert.equal(vfs.entries.get('/u/dev/.ran-e2e').mode % 0o1000, 0o700);
 	assert.equal(vfs.calls.mkdir.length, 1);
 	assert.equal(vfs.calls.chmod.length, 1);
 	assert.equal(vfs.calls.chmod[0].mode, 0o700);
 
-	// Re-running against an already-created 0700 directory succeeds idempotently without extra mkdir/chmod.
 	vfs.resetCalls();
-	const chosenAgain = resolveScratchParentDir({
-		...opts,
-		homeDir: '/u/dev',
-		explicitRoot: '',
-	});
-	assert.equal(chosenAgain, '/u/dev/.ran-e2e');
+	assert.equal(
+		resolveScratchParentDir({
+			...opts,
+			homeDir: '/u/dev',
+			explicitRoot: '',
+		}),
+		'/u/dev/.ran-e2e'
+	);
 	assert.equal(vfs.calls.mkdir.length, 0);
 	assert.equal(vfs.calls.chmod.length, 0);
 
-	// 2. Honors explicit RAN_E2E_SCRATCH_ROOT override (0700) even when default home is invalid.
+	// 2. Explicit override succeeds even when default home is invalid.
 	vfs.resetCalls();
-	const explicitChosen = resolveScratchParentDir({
-		...opts,
-		homeDir: longHome,
-		explicitRoot: '/u/dev/custom',
-	});
-	assert.equal(explicitChosen, '/u/dev/custom');
+	assert.equal(
+		resolveScratchParentDir({
+			...opts,
+			homeDir: longHome,
+			explicitRoot: '/u/dev/custom',
+		}),
+		'/u/dev/custom'
+	);
 	assert.equal(vfs.entries.get('/u/dev/custom').mode % 0o1000, 0o700);
 	assert.equal(vfs.calls.mkdir.length, 1);
 	assert.equal(vfs.calls.chmod.length, 1);
 
-	// 3. Trusted host group-writable boundary (root:admin 0775, user not in group, W_OK denied) is allowed.
+	// 3. Trusted host group-writable ancestor (root:admin 0775, W_OK denied) is allowed.
 	vfs.addDir('/h', { mode: 0o775, uid: 0, gid: 80 });
 	vfs.addDir('/h/dev', { mode: 0o755 });
-	const trustedChosen = resolveScratchParentDir({
-		...opts,
-		homeDir: '/h/dev',
-		explicitRoot: '',
-	});
-	assert.equal(trustedChosen, '/h/dev/.ran-e2e');
+	assert.equal(
+		resolveScratchParentDir({
+			...opts,
+			homeDir: '/h/dev',
+			explicitRoot: '',
+		}),
+		'/h/dev/.ran-e2e'
+	);
 	assert.equal(vfs.entries.get('/h/dev/.ran-e2e').mode % 0o1000, 0o700);
 
 	// 4. Fail-early default scratch rejection (no silent /tmp fallback).
-	vfs.resetCalls();
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '',
-				explicitRoot: '',
-			}),
-		/RAN_E2E_SCRATCH_ROOT/
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: 'relative/home',
-				explicitRoot: '',
-			}),
-		/RAN_E2E_SCRATCH_ROOT/
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/missing-home',
-				explicitRoot: '',
-			}),
-		/does not exist.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/tmp/u',
-				explicitRoot: '',
-			}),
-		/(?:temporary directory|unsafe world-writable ancestor).*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.has('/tmp/u/.ran-e2e'), false);
-
-	// Home inside a non-world-writable tmpDir still fails on the temporary-directory boundary.
 	vfs.addDir('/var/tmp-priv', { mode: 0o755, uid: 0, gid: 0 });
 	vfs.addDir('/var/tmp-priv/u', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				tmpDir: '/var/tmp-priv',
-				homeDir: '/var/tmp-priv/u',
-				explicitRoot: '',
-			}),
-		/temporary directory.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.has('/var/tmp-priv/u/.ran-e2e'), false);
+	vfs.resetCalls();
 
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/git-home',
-				explicitRoot: '',
-			}),
-		/VCS working tree.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.has('/u/git-home/.ran-e2e'), false);
-
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: longHome,
-				explicitRoot: '',
-			}),
-		/Unix socket path length.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.has(`${longHome}/.ran-e2e`), false);
+	for (const [overrides, pattern, forbiddenPath] of [
+		[{ homeDir: '' }, /RAN_E2E_SCRATCH_ROOT/],
+		[{ homeDir: 'relative/home' }, /RAN_E2E_SCRATCH_ROOT/],
+		[
+			{ homeDir: '/u/missing-home' },
+			/does not exist.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ homeDir: '/tmp/u' },
+			/(?:temporary directory|unsafe world-writable ancestor).*RAN_E2E_SCRATCH_ROOT/i,
+			'/tmp/u/.ran-e2e',
+		],
+		[
+			{ tmpDir: '/var/tmp-priv', homeDir: '/var/tmp-priv/u' },
+			/temporary directory.*RAN_E2E_SCRATCH_ROOT/i,
+			'/var/tmp-priv/u/.ran-e2e',
+		],
+		[
+			{ homeDir: '/u/git-home' },
+			/VCS working tree.*RAN_E2E_SCRATCH_ROOT/i,
+			'/u/git-home/.ran-e2e',
+		],
+		[
+			{ homeDir: longHome },
+			/Unix socket path length.*RAN_E2E_SCRATCH_ROOT/i,
+			`${longHome}/.ran-e2e`,
+		],
+	]) {
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					...opts,
+					explicitRoot: '',
+					...overrides,
+				}),
+			pattern
+		);
+		if (forbiddenPath) {
+			assert.equal(vfs.entries.has(forbiddenPath), false);
+		}
+	}
 	assert.equal(vfs.calls.mkdir.length, 0);
 	assert.equal(vfs.calls.chmod.length, 0);
 });
@@ -738,6 +561,45 @@ test('resolveScratchParentDir rejects symlinks, non-directories, unsafe ancestor
 	vfs.addDir('/u/dev', { mode: 0o755 });
 	vfs.addDir('/u/tmp', { mode: 0o755 });
 
+	// Seed symlink, non-directory, unsafe permissions/owner, ancestor, VCS, and UTF-8 fixtures.
+	vfs.addDir('/u/target', { mode: 0o755 });
+	vfs.addDir('/u/h-link', { mode: 0o755 });
+	vfs.addSymlink('/u/h-link/.ran-e2e', '/u/target');
+	vfs.addSymlink('/u/home-sym', '/u/dev');
+	vfs.addSymlink('/u/exp-link', '/u/target');
+
+	vfs.addDir('/u/h-file', { mode: 0o755 });
+	vfs.addFile('/u/h-file/.ran-e2e');
+	vfs.addFile('/u/file-home');
+	vfs.addFile('/u/exp-file');
+
+	vfs.addDir('/u/h-755/.ran-e2e', { mode: 0o755 });
+	vfs.addDir('/u/h-755', { mode: 0o755 });
+	vfs.addDir('/u/dev/exp-755', { mode: 0o755 });
+	vfs.addDir('/u/dev/foreign-700', { mode: 0o700, uid: 999, gid: 999 });
+	vfs.addDir('/u/foreign-parent', { mode: 0o755, uid: 999, gid: 999 });
+
+	vfs.addDir('/u/h-777', { mode: 0o777 });
+	vfs.addDir('/u/ww-anc', { mode: 0o777, uid: 0, gid: 0 });
+	vfs.addDir('/u/ww-anc/safe', { mode: 0o755 });
+	vfs.addDir('/u/sticky', { mode: 0o1777, uid: 0, gid: 0 });
+	vfs.addDir('/u/sticky/safe', { mode: 0o755 });
+	vfs.addDir('/u/gw-member', { mode: 0o775, uid: 0, gid: 20 });
+	vfs.addDir('/u/gw-member/safe', { mode: 0o755 });
+	vfs.addDir('/u/repo/.git', { mode: 0o755 });
+	vfs.addDir('/u/repo', { mode: 0o755 });
+
+	const multibyteExplicit = `/u/dev/${'中'.repeat(20)}`;
+	const multibyteHome = `/u/${'中'.repeat(18)}`;
+	vfs.addDir(multibyteHome, { mode: 0o755 });
+	for (const sample of [
+		`${multibyteExplicit}/run-123456/mysql-data/mysql.sock`,
+		`${multibyteHome}/.ran-e2e/run-123456/mysql-data/mysql.sock`,
+	]) {
+		assert.ok(sample.length <= 95);
+		assert.ok(Buffer.byteLength(sample, 'utf8') >= 96);
+	}
+
 	const opts = {
 		homeDir: '/u/dev',
 		tmpDir: '/u/tmp',
@@ -746,224 +608,118 @@ test('resolveScratchParentDir rejects symlinks, non-directories, unsafe ancestor
 		processIdentity: vfs.identity,
 	};
 
-	// 1. Symlink rejection on default target, explicit target, and ancestors before mkdir/chmod.
-	vfs.addDir('/u/target', { mode: 0o755 });
-	vfs.addDir('/u/h-link', { mode: 0o755 });
-	vfs.addSymlink('/u/h-link/.ran-e2e', '/u/target');
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/h-link',
-				explicitRoot: '',
-			}),
-		/symlinked.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.get('/u/target').mode % 0o1000, 0o755);
+	const rejectionCases = [
+		// 1. Symlinks
+		[
+			{ homeDir: '/u/h-link', explicitRoot: '' },
+			/symlinked.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ homeDir: '/u/home-sym', explicitRoot: '' },
+			/symlinked.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[{ explicitRoot: '/u/exp-link' }, /symlinked.*RAN_E2E_SCRATCH_ROOT/i],
+		[
+			{ explicitRoot: '/u/exp-link/child' },
+			/symlinked.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		// 2. Non-directories
+		[
+			{ homeDir: '/u/h-file', explicitRoot: '' },
+			/non-directory.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ homeDir: '/u/file-home', explicitRoot: '' },
+			/non-directory.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/exp-file' },
+			/non-directory.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/exp-file/child' },
+			/non-directory ancestor.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		// 3. Unsafe permissions & foreign ownership
+		[
+			{ homeDir: '/u/h-755', explicitRoot: '' },
+			/unsafe permissions.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/dev/exp-755' },
+			/unsafe permissions.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/dev/foreign-700' },
+			/not owned by current user.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/foreign-parent/scratch' },
+			/parent not owned by current user.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		// 4. Unsafe parents & ancestors
+		[
+			{ homeDir: '/u/h-777', explicitRoot: '' },
+			/unsafe group\/world-writable parent.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/h-777/scratch' },
+			/unsafe group\/world-writable parent.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ homeDir: '/u/ww-anc/safe', explicitRoot: '' },
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/ww-anc/safe/scratch' },
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ homeDir: '/u/sticky/safe', explicitRoot: '' },
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/sticky/safe/scratch' },
+			/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ homeDir: '/u/gw-member/safe', explicitRoot: '' },
+			/unsafe group-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/gw-member/safe/scratch' },
+			/unsafe group-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		// 5. Explicit override inside tmpDir or VCS tree
+		[
+			{ explicitRoot: '/u/tmp/nested' },
+			/temporary directory.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ explicitRoot: '/u/repo/scratch' },
+			/VCS working tree.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		// 6. UTF-8 socket-path overflow
+		[
+			{ explicitRoot: multibyteExplicit },
+			/Unix socket path length.*UTF-8 bytes.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+		[
+			{ homeDir: multibyteHome, explicitRoot: '' },
+			/Unix socket path length.*UTF-8 bytes.*RAN_E2E_SCRATCH_ROOT/i,
+		],
+	];
 
-	vfs.addSymlink('/u/home-sym', '/u/dev');
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/home-sym',
-				explicitRoot: '',
-			}),
-		/symlinked.*RAN_E2E_SCRATCH_ROOT/i
-	);
+	for (const [overrides, pattern] of rejectionCases) {
+		assert.throws(
+			() => resolveScratchParentDir({ ...opts, ...overrides }),
+			pattern
+		);
+	}
 
-	vfs.addSymlink('/u/exp-link', '/u/target');
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/exp-link',
-			}),
-		/symlinked.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/exp-link/child',
-			}),
-		/symlinked.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.get('/u/target').mode % 0o1000, 0o755);
-
-	// 2. Non-directory rejection on default target, default home, explicit target, and ancestor.
-	vfs.addDir('/u/h-file', { mode: 0o755 });
-	vfs.addFile('/u/h-file/.ran-e2e');
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/h-file',
-				explicitRoot: '',
-			}),
-		/non-directory.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	vfs.addFile('/u/file-home');
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/file-home',
-				explicitRoot: '',
-			}),
-		/non-directory.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	vfs.addFile('/u/exp-file');
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/exp-file',
-			}),
-		/non-directory.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/exp-file/child',
-			}),
-		/non-directory ancestor.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	// 3. Existing directory with unsafe 0755 permissions or foreign owner rejected before chmod.
-	vfs.addDir('/u/h-755', { mode: 0o755 });
-	vfs.addDir('/u/h-755/.ran-e2e', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/h-755',
-				explicitRoot: '',
-			}),
-		/unsafe permissions.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.get('/u/h-755/.ran-e2e').mode % 0o1000, 0o755);
-
-	vfs.addDir('/u/dev/exp-755', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/dev/exp-755',
-			}),
-		/unsafe permissions.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.equal(vfs.entries.get('/u/dev/exp-755').mode % 0o1000, 0o755);
-
-	vfs.addDir('/u/dev/foreign-700', { mode: 0o700, uid: 999, gid: 999 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/dev/foreign-700',
-			}),
-		/not owned by current user.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	vfs.addDir('/u/foreign-parent', { mode: 0o755, uid: 999, gid: 999 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/foreign-parent/scratch',
-			}),
-		/parent not owned by current user.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	// 4. Unsafe nearest parent (0777) and world-writable (0777), sticky world-writable (01777),
-	//    and untrusted group-writable (0775) ancestors rejected before mkdir.
-	vfs.addDir('/u/h-777', { mode: 0o777 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/h-777',
-				explicitRoot: '',
-			}),
-		/unsafe group\/world-writable parent.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/h-777/scratch',
-			}),
-		/unsafe group\/world-writable parent.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	vfs.addDir('/u/ww-anc', { mode: 0o777, uid: 0, gid: 0 });
-	vfs.addDir('/u/ww-anc/safe', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/ww-anc/safe',
-				explicitRoot: '',
-			}),
-		/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/ww-anc/safe/scratch',
-			}),
-		/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	vfs.addDir('/u/sticky', { mode: 0o1777, uid: 0, gid: 0 });
-	vfs.addDir('/u/sticky/safe', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/sticky/safe',
-				explicitRoot: '',
-			}),
-		/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/sticky/safe/scratch',
-			}),
-		/unsafe world-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	// Untrusted group-writable ancestor where current process belongs to the ancestor's group (gid 20).
-	vfs.addDir('/u/gw-member', { mode: 0o775, uid: 0, gid: 20 });
-	vfs.addDir('/u/gw-member/safe', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: '/u/gw-member/safe',
-				explicitRoot: '',
-			}),
-		/unsafe group-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/gw-member/safe/scratch',
-			}),
-		/unsafe group-writable ancestor.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	// Untrusted group-writable ancestor where uid/gid differ but W_OK still succeeds (e.g. ACL).
+	// Untrusted group-writable ancestor where ACL grants W_OK despite different uid/gid.
 	const aclVfs = createVirtualFs({
-		onAccess: (targetPath, mode) =>
-			targetPath === '/u/gw-acl' && mode === fs.constants.W_OK,
+		onAccess: (p, mode) => p === '/u/gw-acl' && mode === fs.constants.W_OK,
 	});
 	aclVfs.addDir('/u', { mode: 0o755, uid: 0, gid: 0 });
 	aclVfs.addDir('/u/tmp', { mode: 0o755, uid: 0, gid: 0 });
@@ -983,276 +739,161 @@ test('resolveScratchParentDir rejects symlinks, non-directories, unsafe ancestor
 	);
 	assert.equal(aclVfs.calls.mkdir.length, 0);
 
-	// 5. Explicit override inside tmpDir or VCS tree rejected before mkdir.
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/tmp/nested',
-			}),
-		/temporary directory.*RAN_E2E_SCRATCH_ROOT/i
-	);
-	vfs.addDir('/u/repo', { mode: 0o755 });
-	vfs.addDir('/u/repo/.git', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: '/u/repo/scratch',
-			}),
-		/VCS working tree.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	// 6. Multi-byte UTF-8 socket-path byte ceiling (<= 95 JS code units, >= 96 UTF-8 bytes) rejected before mkdir.
-	const multibyteExplicit = `/u/dev/${'中'.repeat(20)}`;
-	const explicitSocketSample = `${multibyteExplicit}/run-123456/mysql-data/mysql.sock`;
-	assert.ok(
-		explicitSocketSample.length <= 95,
-		`Expected UTF-16 length <= 95, got ${explicitSocketSample.length}`
-	);
-	assert.ok(
-		Buffer.byteLength(explicitSocketSample, 'utf8') >= 96,
-		`Expected UTF-8 byte length >= 96, got ${Buffer.byteLength(explicitSocketSample, 'utf8')}`
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				explicitRoot: multibyteExplicit,
-			}),
-		/Unix socket path length.*UTF-8 bytes.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	const multibyteHome = `/u/${'中'.repeat(18)}`;
-	vfs.addDir(multibyteHome, { mode: 0o755 });
-	const defaultSocketSample = `${multibyteHome}/.ran-e2e/run-123456/mysql-data/mysql.sock`;
-	assert.ok(
-		defaultSocketSample.length <= 95,
-		`Expected default UTF-16 length <= 95, got ${defaultSocketSample.length}`
-	);
-	assert.ok(
-		Buffer.byteLength(defaultSocketSample, 'utf8') >= 96,
-		`Expected default UTF-8 byte length >= 96, got ${Buffer.byteLength(defaultSocketSample, 'utf8')}`
-	);
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				...opts,
-				homeDir: multibyteHome,
-				explicitRoot: '',
-			}),
-		/Unix socket path length.*UTF-8 bytes.*RAN_E2E_SCRATCH_ROOT/i
-	);
-
-	// Confirm ZERO mkdir or chmod calls happened across all rejection cases above.
+	// Verify unchanged modes and ZERO mkdir/chmod calls across all rejection cases.
+	for (const untouched of [
+		'/u/target',
+		'/u/h-755/.ran-e2e',
+		'/u/dev/exp-755',
+	]) {
+		assert.equal(vfs.entries.get(untouched).mode % 0o1000, 0o755);
+	}
 	assert.equal(vfs.calls.mkdir.length, 0);
 	assert.equal(vfs.calls.chmod.length, 0);
 });
 
 test('resolveScratchParentDir wraps injected EACCES and EPERM errors while preserving original cause and naming RAN_E2E_SCRATCH_ROOT', () => {
-	// 1. EACCES on mkdirSync retains original cause and names RAN_E2E_SCRATCH_ROOT.
-	const mkdirEacces = makeFsError(
-		'EACCES',
-		"EACCES: permission denied, mkdir '/u/ro/.ran-e2e'"
-	);
-	const mkdirVfs = createVirtualFs({
-		onMkdir: () => {
-			throw mkdirEacces;
+	const cases = [
+		{
+			cause: makeFsError(
+				'EACCES',
+				"EACCES: permission denied, mkdir '/u/ro/.ran-e2e'"
+			),
+			hookKey: 'onMkdir',
+			setup: (vfs) => vfs.addDir('/u/ro', { mode: 0o500 }),
+			args: { homeDir: '/u/ro', explicitRoot: '' },
+			pattern:
+				/Unable to create default E2E scratch directory.*RAN_E2E_SCRATCH_ROOT/i,
+			verifyAfter: (vfs) =>
+				assert.equal(vfs.entries.has('/u/ro/.ran-e2e'), false),
 		},
-	});
-	mkdirVfs.addDir('/u', { mode: 0o755, uid: 0, gid: 0 });
-	mkdirVfs.addDir('/u/tmp', { mode: 0o755, uid: 0, gid: 0 });
-	mkdirVfs.addDir('/u/ro', { mode: 0o500 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				homeDir: '/u/ro',
-				tmpDir: '/u/tmp',
-				explicitRoot: '',
-				platform: 'linux',
-				fsOps: mkdirVfs.fsOps,
-				processIdentity: mkdirVfs.identity,
-			}),
-		(error) => {
-			assert.match(
-				error.message,
-				/Unable to create default E2E scratch directory.*RAN_E2E_SCRATCH_ROOT/i
-			);
-			assert.equal(error.cause, mkdirEacces);
-			return true;
-		}
-	);
-	assert.equal(mkdirVfs.entries.has('/u/ro/.ran-e2e'), false);
-
-	// 2. EPERM on chmodSync retains original cause and names RAN_E2E_SCRATCH_ROOT.
-	const chmodEperm = makeFsError(
-		'EPERM',
-		"EPERM: operation not permitted, chmod '/u/dev/custom'"
-	);
-	const chmodVfs = createVirtualFs({
-		onChmod: () => {
-			throw chmodEperm;
+		{
+			cause: makeFsError(
+				'EPERM',
+				"EPERM: operation not permitted, chmod '/u/dev/custom'"
+			),
+			hookKey: 'onChmod',
+			setup: (vfs) => vfs.addDir('/u/dev', { mode: 0o755 }),
+			args: { homeDir: '/u/dev', explicitRoot: '/u/dev/custom' },
+			pattern:
+				/Unable to secure permissions on explicit E2E scratch root.*RAN_E2E_SCRATCH_ROOT/i,
 		},
-	});
-	chmodVfs.addDir('/u', { mode: 0o755, uid: 0, gid: 0 });
-	chmodVfs.addDir('/u/tmp', { mode: 0o755, uid: 0, gid: 0 });
-	chmodVfs.addDir('/u/dev', { mode: 0o755 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				homeDir: '/u/dev',
-				tmpDir: '/u/tmp',
-				explicitRoot: '/u/dev/custom',
-				platform: 'linux',
-				fsOps: chmodVfs.fsOps,
-				processIdentity: chmodVfs.identity,
-			}),
-		(error) => {
-			assert.match(
-				error.message,
-				/Unable to secure permissions on explicit E2E scratch root.*RAN_E2E_SCRATCH_ROOT/i
-			);
-			assert.equal(error.cause, chmodEperm);
-			return true;
-		}
-	);
+		{
+			cause: makeFsError(
+				'EACCES',
+				"EACCES: permission denied, access '/u/dev/.ran-e2e'"
+			),
+			hookKey: 'onAccess',
+			matchPath: '/u/dev/.ran-e2e',
+			setup(vfs) {
+				vfs.addDir('/u/dev', { mode: 0o755 });
+				vfs.addDir('/u/dev/.ran-e2e', { mode: 0o700 });
+			},
+			args: { homeDir: '/u/dev', explicitRoot: '' },
+			pattern:
+				/Unable to access default E2E scratch directory.*RAN_E2E_SCRATCH_ROOT/i,
+		},
+	];
 
-	// 3. EACCES on final accessSync verification retains original cause and names RAN_E2E_SCRATCH_ROOT.
-	const accessEacces = makeFsError(
-		'EACCES',
-		"EACCES: permission denied, access '/u/dev/.ran-e2e'"
-	);
-	const accessVfs = createVirtualFs({
-		onAccess: (targetPath) => {
-			if (targetPath === '/u/dev/.ran-e2e') {
-				throw accessEacces;
+	for (const tc of cases) {
+		const vfs = createVirtualFs({
+			[tc.hookKey]: (targetPath) => {
+				if (!tc.matchPath || targetPath === tc.matchPath) {
+					throw tc.cause;
+				}
+			},
+		});
+		vfs.addDir('/u', { mode: 0o755, uid: 0, gid: 0 });
+		vfs.addDir('/u/tmp', { mode: 0o755, uid: 0, gid: 0 });
+		tc.setup(vfs);
+		assert.throws(
+			() =>
+				resolveScratchParentDir({
+					tmpDir: '/u/tmp',
+					platform: 'linux',
+					fsOps: vfs.fsOps,
+					processIdentity: vfs.identity,
+					...tc.args,
+				}),
+			(error) => {
+				assert.match(error.message, tc.pattern);
+				assert.equal(error.cause, tc.cause);
+				return true;
 			}
-		},
-	});
-	accessVfs.addDir('/u', { mode: 0o755, uid: 0, gid: 0 });
-	accessVfs.addDir('/u/tmp', { mode: 0o755, uid: 0, gid: 0 });
-	accessVfs.addDir('/u/dev', { mode: 0o755 });
-	accessVfs.addDir('/u/dev/.ran-e2e', { mode: 0o700 });
-	assert.throws(
-		() =>
-			resolveScratchParentDir({
-				homeDir: '/u/dev',
-				tmpDir: '/u/tmp',
-				explicitRoot: '',
-				platform: 'linux',
-				fsOps: accessVfs.fsOps,
-				processIdentity: accessVfs.identity,
-			}),
-		(error) => {
-			assert.match(
-				error.message,
-				/Unable to access default E2E scratch directory.*RAN_E2E_SCRATCH_ROOT/i
-			);
-			assert.equal(error.cause, accessEacces);
-			return true;
-		}
-	);
+		);
+		tc.verifyAfter?.(vfs);
+	}
 });
 
 test('runWpCli forwards optional stdin payload via php://stdin without exposing it in env or argv', () => {
-	const tmpDir = fs.mkdtempSync(
-		path.join(os.tmpdir(), 'ran-e2e-wpcli-stdin-')
-	);
-	const fakeWpCli = path.join(tmpDir, 'fake-wp.php');
-	const phpOpenTag = '<' + '?php';
-	const canaryToken = 'synthetic-stdin-only-token-value';
-	fs.writeFileSync(
-		fakeWpCli,
-		`${phpOpenTag}
-$raw        = (string) file_get_contents( 'php://stdin' );
-$decoded    = '' !== $raw ? json_decode( $raw, true ) : null;
-$canary     = is_array( $decoded ) && is_string( $decoded['secretCanary'] ?? null ) ? $decoded['secretCanary'] : '';
-$args       = isset( $argv ) && is_array( $argv ) ? $argv : array();
-$env        = getenv();
-$env_values = is_array( $env ) ? array_values( $env ) : array();
-$env_keys   = is_array( $env ) ? array_keys( $env ) : array();
-$argv_blob  = implode( "\\n", $args );
-$env_blob   = implode( "\\n", array_merge( $env_keys, $env_values ) );
-echo json_encode(
-	array(
-		'stdin'         => $raw,
-		'canary'        => $canary,
-		'payloadInArgv' => '' !== $raw && str_contains( $argv_blob, $raw ),
-		'payloadInEnv'  => '' !== $raw && str_contains( $env_blob, $raw ),
-		'canaryInArgv'  => '' !== $canary && str_contains( $argv_blob, $canary ),
-		'canaryInEnv'   => '' !== $canary && str_contains( $env_blob, $canary ),
-		'hasPath'       => in_array( '--path=' . ${JSON.stringify(tmpDir)}, $args, true ),
-	)
-);
+	withTempDir('ran-e2e-wpcli-stdin-', (tmpDir) => {
+		const fakeWpCli = path.join(tmpDir, 'fake-wp.php');
+		const canaryToken = 'synthetic-stdin-only-token-value';
+		fs.writeFileSync(
+			fakeWpCli,
+			`${String.fromCharCode(60)}?php
+$raw       = (string) file_get_contents( 'php://stdin' );
+$decoded   = '' !== $raw ? json_decode( $raw, true ) : null;
+$canary    = is_array( $decoded ) && is_string( $decoded['secretCanary'] ?? null ) ? $decoded['secretCanary'] : '';
+$args      = isset( $argv ) && is_array( $argv ) ? $argv : array();
+$env       = getenv();
+$argv_blob = implode( "\\n", $args );
+$env_blob  = implode( "\\n", is_array( $env ) ? array_merge( array_keys( $env ), array_values( $env ) ) : array() );
+echo json_encode( array(
+	'stdin'         => $raw,
+	'canary'        => $canary,
+	'payloadInArgv' => '' !== $raw && str_contains( $argv_blob, $raw ),
+	'payloadInEnv'  => '' !== $raw && str_contains( $env_blob, $raw ),
+	'canaryInArgv'  => '' !== $canary && str_contains( $argv_blob, $canary ),
+	'canaryInEnv'   => '' !== $canary && str_contains( $env_blob, $canary ),
+	'hasPath'       => in_array( '--path=' . ${JSON.stringify(tmpDir)}, $args, true ),
+) );
 `,
-		'utf8'
-	);
-
-	try {
-		const phpBin = resolvePhpBin();
-		const payload = JSON.stringify({
-			secretCanary: canaryToken,
-		});
-		const withInput = JSON.parse(
-			runWpCli(tmpDir, ['eval', 'noop'], {
-				phpBin,
-				wpCliBin: fakeWpCli,
-				input: payload,
-			})
+			'utf8'
 		);
-		assert.equal(withInput.stdin, payload);
-		assert.equal(withInput.canary, canaryToken);
-		assert.equal(withInput.payloadInArgv, false);
-		assert.equal(withInput.payloadInEnv, false);
-		assert.equal(withInput.canaryInArgv, false);
-		assert.equal(withInput.canaryInEnv, false);
-		assert.equal(withInput.hasPath, true);
 
+		const phpBin = resolvePhpBin();
+		const payload = JSON.stringify({ secretCanary: canaryToken });
+		assert.deepEqual(
+			JSON.parse(
+				runWpCli(tmpDir, ['eval', 'noop'], {
+					phpBin,
+					wpCliBin: fakeWpCli,
+					input: payload,
+				})
+			),
+			{
+				stdin: payload,
+				canary: canaryToken,
+				payloadInArgv: false,
+				payloadInEnv: false,
+				canaryInArgv: false,
+				canaryInEnv: false,
+				hasPath: true,
+			}
+		);
 		const withoutInput = JSON.parse(
-			runWpCli(tmpDir, ['eval', 'noop'], {
-				phpBin,
-				wpCliBin: fakeWpCli,
-			})
+			runWpCli(tmpDir, ['eval', 'noop'], { phpBin, wpCliBin: fakeWpCli })
 		);
 		assert.equal(withoutInput.stdin, '');
 		assert.equal(withoutInput.canary, '');
 		assert.equal(withoutInput.hasPath, true);
-	} finally {
-		fs.rmSync(tmpDir, { recursive: true, force: true });
-	}
+	});
 });
 
 test('parseLoopbackDbHost accepts loopback TCP/socket targets and rejects remote or malformed hosts', () => {
-	assert.deepEqual(parseLoopbackDbHost('127.0.0.1:3306'), {
-		host: '127.0.0.1',
-		port: 3306,
-		socket: '',
-	});
-	assert.deepEqual(parseLoopbackDbHost('127.0.0.1'), {
-		host: '127.0.0.1',
-		port: 3306,
-		socket: '',
-	});
-	assert.deepEqual(parseLoopbackDbHost('localhost:3307'), {
-		host: 'localhost',
-		port: 3307,
-		socket: '',
-	});
-	assert.deepEqual(parseLoopbackDbHost('localhost:/tmp/mysql.sock'), {
-		host: 'localhost',
-		port: 0,
-		socket: '/tmp/mysql.sock',
-	});
-	assert.deepEqual(parseLoopbackDbHost('[::1]:3306'), {
-		host: '::1',
-		port: 3306,
-		socket: '',
-	});
-	assert.deepEqual(parseLoopbackDbHost('::1'), {
-		host: '::1',
-		port: 3306,
-		socket: '',
-	});
+	for (const [input, expected] of [
+		['127.0.0.1:3306', { host: '127.0.0.1', port: 3306, socket: '' }],
+		['127.0.0.1', { host: '127.0.0.1', port: 3306, socket: '' }],
+		['localhost:3307', { host: 'localhost', port: 3307, socket: '' }],
+		[
+			'localhost:/tmp/mysql.sock',
+			{ host: 'localhost', port: 0, socket: '/tmp/mysql.sock' },
+		],
+		['[::1]:3306', { host: '::1', port: 3306, socket: '' }],
+		['::1', { host: '::1', port: 3306, socket: '' }],
+	]) {
+		assert.deepEqual(parseLoopbackDbHost(input), expected);
+	}
 
 	for (const invalid of [
 		'',
@@ -1276,13 +917,16 @@ test('parseLoopbackDbHost accepts loopback TCP/socket targets and rejects remote
 });
 
 test('verifyDisposableExternalDatabase requires loopback empty DB and keeps credentials out of argv', () => {
-	const seenCalls = [];
-	verifyDisposableExternalDatabase({
+	const baseArgs = {
 		phpBin: '/usr/bin/php',
 		dbHost: '127.0.0.1:3306',
 		dbName: 'wordpress_test',
 		dbUser: 'root',
 		dbPass: 'synthetic-db-secret',
+	};
+	const seenCalls = [];
+	verifyDisposableExternalDatabase({
+		...baseArgs,
 		execFile: (bin, args, options) => {
 			seenCalls.push({ bin, args, options });
 			return '0\n';
@@ -1309,11 +953,7 @@ test('verifyDisposableExternalDatabase requires loopback empty DB and keeps cred
 	assert.throws(
 		() =>
 			verifyDisposableExternalDatabase({
-				phpBin: '/usr/bin/php',
-				dbHost: '127.0.0.1:3306',
-				dbName: 'wordpress_test',
-				dbUser: 'root',
-				dbPass: 'synthetic-db-secret',
+				...baseArgs,
 				execFile: () => '12\n',
 			}),
 		/already contains 12 table\(s\)/
@@ -1324,11 +964,8 @@ test('verifyDisposableExternalDatabase requires loopback empty DB and keeps cred
 	assert.throws(
 		() =>
 			verifyDisposableExternalDatabase({
-				phpBin: '/usr/bin/php',
+				...baseArgs,
 				dbHost: 'db.internal:3306',
-				dbName: 'wordpress_test',
-				dbUser: 'root',
-				dbPass: 'synthetic-db-secret',
 				execFile: () => {
 					invokedForRemote = true;
 					return '0';
@@ -1342,15 +979,11 @@ test('verifyDisposableExternalDatabase requires loopback empty DB and keeps cred
 	assert.throws(
 		() =>
 			verifyDisposableExternalDatabase({
-				phpBin: '/usr/bin/php',
-				dbHost: '127.0.0.1:3306',
-				dbName: 'wordpress_test',
-				dbUser: 'root',
-				dbPass: 'synthetic-db-secret',
+				...baseArgs,
 				execFile: () => {
-					const err = new Error('exit 2');
-					err.stderr = 'connect_error:2002\n';
-					throw err;
+					throw Object.assign(new Error('exit 2'), {
+						stderr: 'connect_error:2002\n',
+					});
 				},
 			}),
 		(error) => {

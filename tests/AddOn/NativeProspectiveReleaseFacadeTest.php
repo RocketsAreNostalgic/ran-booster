@@ -249,7 +249,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	}
 
 	public function test_opaque_repository_identity_expectation_reaches_prospective_candidate_listing_unchanged(): void {
-		$provider   = self::provider_with_candidate( repository_id: "opaque\\id'42" );
+		$provider   = self::provider_with_candidate( self::candidate(), "opaque\\id'42" );
 		$facade     = $this->facade( new ProspectivePluginRepository(), new ProspectiveExecutor(), provider: $provider );
 		$repository = array( 'provider_repository_id' => "opaque\\\\id\\'42" ) + $this->repository_request();
 
@@ -285,7 +285,7 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 	#[TestWith( array( '9999999999999999999' ), 'formerly overflowing numeric string' )]
 	#[TestWith( array( 'release:opaque/42' ), 'opaque provider release identity' )]
 	public function test_candidate_projection_preserves_provider_release_identities( string $release_id ): void {
-		$provider = self::provider_with_candidate( release_id: $release_id );
+		$provider = self::provider_with_candidate( self::candidate( release_id: $release_id ) );
 		$listed   = $provider->list_releases( new RepositoryReference( 'owner/example', '123456789', false, null ) );
 		$result   = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 
@@ -310,11 +310,13 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		?string $expected_version
 	): void {
 		$provider = self::provider_with_candidate(
-			tag: $tag,
-			version: $version,
-			prerelease: $prerelease,
-			published_at: $published_at,
-			assets: array( 'example-' . $version . '.zip' )
+			self::candidate(
+				tag: $tag,
+				version: $version,
+				prerelease: $prerelease,
+				published_at: $published_at,
+				assets: array( 'example-' . $version . '.zip' )
+			)
 		);
 		$result   = $this->candidate_reader( $provider )->read( 'plugin', $this->repository_request(), 'stable' );
 
@@ -670,20 +672,12 @@ final class NativeProspectiveReleaseFacadeTest extends NativeProspectiveReleaseF
 		return new RepositoryReleaseCandidate( $release_id, $tag, $version, $prerelease, $published_at, $assets );
 	}
 
-	/** @param list<string> $assets */
 	private static function provider_with_candidate(
-		string $release_id = '42',
-		string $tag = 'v1.2.3',
-		string $version = '1.2.3',
-		bool $prerelease = false,
-		string $published_at = '2026-08-17T12:00:00Z',
-		array $assets = array( 'example-1.2.3.zip' ),
+		RepositoryReleaseCandidate $candidate,
 		string $repository_id = '123456789'
 	): ProspectiveRepositoryProvider {
 		return new ProspectiveRepositoryProvider(
-			candidate_list: new RepositoryReleaseCandidateList(
-				array( self::candidate( $release_id, $tag, $version, $prerelease, $published_at, $assets ) )
-			),
+			candidate_list: new RepositoryReleaseCandidateList( array( $candidate ) ),
 			repository_id: $repository_id
 		);
 	}

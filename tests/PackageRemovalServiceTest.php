@@ -18,9 +18,7 @@ require_once __DIR__ . '/RepositoryProvider/SelectionContextDatabase.php';
 
 use Closure;
 use InvalidArgumentException;
-use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\Before;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\ProviderSettingsPresenter;
@@ -33,6 +31,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, Database, PackageMutationResult, PackageStorageOperation, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\PackageOperation\OperationTheme;
 use RAN\Tests\Support\{AssertsExceptions, BranchActivityConnection, RepositorySourceGuardDatabase};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\WordPress\{SwitchToReleasesCheckStore, WordPressUpdaterLock};
@@ -40,7 +39,6 @@ use RuntimeException;
 
 /** Verifies PackageRemovalService unlink, deletion, recovery, lock, notice, activity, and logging contracts. */
 final class PackageRemovalServiceTest extends TestCase {
-
 	use AssertsExceptions;
 
 	#[Before]
@@ -53,12 +51,7 @@ final class PackageRemovalServiceTest extends TestCase {
 
 	#[After]
 	protected function tear_down_removal_globals(): void {
-		unset(
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
-			$GLOBALS['ran_booster_package_mutation_guard_multisite'],
-			$GLOBALS['ran_booster_repository_admin_translations'],
-			$GLOBALS['ran_booster_test_status_header']
-		);
+		unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'], $GLOBALS['ran_booster_package_mutation_guard_multisite'], $GLOBALS['ran_booster_repository_admin_translations'], $GLOBALS['ran_booster_test_status_header'] );
 	}
 
 	public function test_deletion_uses_physical_target_absence_instead_of_installed_metadata(): void {
@@ -94,10 +87,7 @@ final class PackageRemovalServiceTest extends TestCase {
 					$result->outcome_code
 				);
 				self::assertSame( in_array( $state, array( 'gone-false', 'gone-throw' ), true ), $fixture->unlinked[ $type ] );
-				self::assertSame(
-					'capture-failure' === $state ? DeploymentPolicy::MANUAL : DeploymentPolicy::DISABLED,
-					$fixture->package( $type )->get_deployment_policy()
-				);
+				self::assertSame( 'capture-failure' === $state ? DeploymentPolicy::MANUAL : DeploymentPolicy::DISABLED, $fixture->package( $type )->get_deployment_policy() );
 			}
 		}
 	}
@@ -125,13 +115,11 @@ final class PackageRemovalServiceTest extends TestCase {
 		foreach ( array( 'installed', 'record', 'lifetime' ) as $change ) {
 			$fixture      = $this->fixture();
 			$confirmation = $fixture->service->recovery_confirmation( 'plugin', 'example/example.php' );
-			if ( 'installed' === $change ) {
-				$fixture->fingerprint = 'replaced';
-			} elseif ( 'record' === $change ) {
-				$fixture->record_digest = 'changed';
-			} else {
-				$fixture->replacement_token = 'gh:R_example:22222222-2222-4222-8222-222222222222';
-			}
+			match ( $change ) {
+				'installed' => $fixture->fingerprint       = 'replaced',
+				'record'    => $fixture->record_digest     = 'changed',
+				'lifetime'  => $fixture->replacement_token = 'gh:R_example:22222222-2222-4222-8222-222222222222',
+			};
 
 			$this->assert_recover_throws( $fixture, $confirmation, 'A changed confirmation target must be rejected.' );
 			self::assertFalse( $fixture->unlinked['plugin'] );
@@ -169,12 +157,7 @@ final class PackageRemovalServiceTest extends TestCase {
 					default   => null,
 				};
 
-				self::assert_throws(
-					RuntimeException::class,
-					static fn (): mixed => $fixture->service->recovery_confirmation( $type, $identifier ),
-					'Unverified work state must prevent a removal confirmation.',
-					$expected_message
-				);
+				self::assert_throws( RuntimeException::class, static fn (): mixed => $fixture->service->recovery_confirmation( $type, $identifier ), 'Unverified work state must prevent a removal confirmation.', $expected_message );
 				self::assertFalse( $fixture->unlinked['plugin'] );
 				self::assertFalse( $fixture->unlinked['theme'] );
 				self::assertSame( array(), $fixture->events );
@@ -186,20 +169,8 @@ final class PackageRemovalServiceTest extends TestCase {
 
 	public function test_removal_requires_exact_confirmation_and_source_revision(): void {
 		$fixture = $this->fixture();
-		foreach (
-			array(
-				array( 'confirm_package_removal' => '0' ),
-				array( 'expected_source_revision' => '01' ),
-				array( 'expected_source_revision' => '0' ),
-				array( 'file' => '../example/example.php' ),
-				array( 'file' => 'example/example.txt' ),
-			) as $override
-		) {
-			self::assert_throws(
-				InvalidArgumentException::class,
-				static fn (): PackageOperation => PackageOperation::from_input( 'unlink-plugin', $fixture->input( 'plugin', $override ) ),
-				'Expected an invalid removal request.'
-			);
+		foreach ( array( array( 'confirm_package_removal' => '0' ), array( 'expected_source_revision' => '01' ), array( 'expected_source_revision' => '0' ), array( 'file' => '../example/example.php' ), array( 'file' => 'example/example.txt' ) ) as $override ) {
+			self::assert_throws( InvalidArgumentException::class, static fn (): PackageOperation => PackageOperation::from_input( 'unlink-plugin', $fixture->input( 'plugin', $override ) ), 'Expected an invalid removal request.' );
 		}
 
 		$operation = PackageOperation::from_input( 'unlink-delete-plugin', $fixture->input() );
@@ -209,42 +180,27 @@ final class PackageRemovalServiceTest extends TestCase {
 
 	public function test_stale_revision_changes_nothing(): void {
 		$fixture = $this->fixture();
-		$result  = $fixture->execute( 'unlink-delete-plugin', array( 'expected_source_revision' => '6' ) );
-
-		self::assertSame( 'failed', $result->status );
-		self::assertSame( 'stale', $result->outcome_code );
-		self::assertEquals( PackageRemovalResult::failed( outcome_code: 'stale' ), $result );
-		$this->assert_package_unchanged( $fixture );
-		self::assertSame( array(), $fixture->events );
+		self::assert_failed( $fixture->execute( 'unlink-delete-plugin', array( 'expected_source_revision' => '6' ) ), 'stale' );
+		$this->assert_unchanged_refusal( $fixture );
 	}
 
 	public function test_mismatched_adoption_token_refuses_before_removal_or_deletion(): void {
-		$actions = array( 'unlink-delete-plugin', 'unlink-delete-theme', 'unlink-plugin', 'unlink-theme' );
-		$tokens  = array( 'gh:R_example:22222222-2222-4222-8222-222222222222', '' );
-		foreach ( $actions as $action ) {
+		foreach ( array( 'unlink-delete-plugin', 'unlink-delete-theme', 'unlink-plugin', 'unlink-theme' ) as $action ) {
 			$type = str_ends_with( $action, '-theme' ) ? 'theme' : 'plugin';
-			foreach ( $tokens as $token ) {
+			foreach ( array( 'gh:R_example:22222222-2222-4222-8222-222222222222', '' ) as $token ) {
 				$fixture = $this->fixture();
 				$fixture->remove_files_on_delete( $type );
-				$result = $fixture->execute( $action, array( 'expected_adoption_token' => $token ) );
 
-				self::assertSame( 'failed', $result->status );
-				self::assertSame( 'stale', $result->outcome_code );
-				self::assertEquals( PackageRemovalResult::failed( outcome_code: 'stale' ), $result );
-				$this->assert_package_unchanged( $fixture, $type );
-				self::assertTrue( $fixture->installed[ $type ] );
-				self::assertSame( array(), $fixture->events );
-				self::assertSame( array(), $fixture->invalidated );
-				self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
+				self::assert_failed( $fixture->execute( $action, array( 'expected_adoption_token' => $token ) ), 'stale' );
+				$this->assert_unchanged_refusal( $fixture, $type );
 			}
 		}
 	}
 
 	public function test_confirmed_unlink_leaves_package_files_installed_and_uses_shared_lock(): void {
 		$fixture = $this->fixture();
-		$result  = $fixture->execute( 'unlink-plugin' );
 
-		self::assertSame( 'unlinked', $result->status );
+		self::assertSame( 'unlinked', $fixture->execute( 'unlink-plugin' )->status );
 		self::assertTrue( $fixture->unlinked['plugin'] );
 		self::assertTrue( $fixture->installed['plugin'] );
 		self::assertSame( DeploymentPolicy::MANUAL, $fixture->plugin->get_deployment_policy() );
@@ -252,41 +208,29 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
 	}
 
-	public function test_confirmed_unlink_clears_branch_evidence_before_the_same_identity_can_be_reused(): void {
-		$evidence = $this->evidence_store();
+	#[TestWith( array( false, false, true, false ), 'confirmed unlink clears evidence' )]
+	#[TestWith( array( true, false, false, false ), 'failed unlink conservatively invalidates evidence' )]
+	#[TestWith( array( false, true, true, true ), 'optional clear failure does not block unlink' )]
+	public function test_unlink_branch_evidence_handling( bool $unlink_fails, bool $clear_fails, bool $expect_unlinked, bool $expect_evidence_remains ): void {
+		$evidence = $this->evidence_store( clear_fails: $clear_fails );
 		$fixture  = $this->fixture( evidence: $evidence );
 		$this->record_verified_evidence( $evidence, 'plugin', $fixture->plugin );
-
 		self::assertNotNull( $evidence->find( 'plugin', $fixture->plugin, 'profile-a' ) );
-		self::assertSame( 'unlinked', $fixture->execute( 'unlink-plugin' )->status );
-		self::assertNull( $evidence->find( 'plugin', $fixture->plugin, 'profile-a' ) );
-	}
 
-	public function test_failed_unlink_conservatively_invalidates_branch_evidence(): void {
-		$evidence                = $this->evidence_store();
-		$fixture                 = $this->fixture( evidence: $evidence );
-		$fixture->unlink_failure = true;
-		$this->record_verified_evidence( $evidence, 'plugin', $fixture->plugin );
+		if ( $unlink_fails ) {
+			$fixture->unlink_failure = true;
+			self::assert_throws( RuntimeException::class, static fn (): PackageRemovalResult => $fixture->execute( 'unlink-plugin' ), 'Failed unlink should preserve the invalidated branch evidence state.', 'Fixture unlink failed.' );
+		} else {
+			self::assertSame( 'unlinked', $fixture->execute( 'unlink-plugin' )->status );
+		}
 
-		self::assert_throws(
-			RuntimeException::class,
-			static fn (): PackageRemovalResult => $fixture->execute( 'unlink-plugin' ),
-			'Failed unlink should preserve the invalidated branch evidence state.',
-			'Fixture unlink failed.'
-		);
-		self::assertFalse( $fixture->unlinked['plugin'] );
-		self::assertNull( $evidence->find( 'plugin', $fixture->plugin, 'profile-a' ) );
-	}
-
-	public function test_optional_evidence_failure_does_not_block_removal_or_native_cleanup(): void {
-		$evidence = $this->evidence_store( clear_fails: true );
-		$fixture  = $this->fixture( evidence: $evidence );
-		$this->record_verified_evidence( $evidence, 'plugin', $fixture->plugin );
-
-		self::assertSame( 'unlinked', $fixture->execute( 'unlink-plugin' )->status );
-		self::assertTrue( $fixture->unlinked['plugin'] );
-		self::assertNotNull( $evidence->find( 'plugin', $fixture->plugin, 'profile-a' ) );
-		self::assertSame( array( 'plugin:example/example.php' ), $fixture->invalidated );
+		self::assertSame( $expect_unlinked, $fixture->unlinked['plugin'] );
+		if ( $expect_evidence_remains ) {
+			self::assertNotNull( $evidence->find( 'plugin', $fixture->plugin, 'profile-a' ) );
+			self::assertSame( array( 'plugin:example/example.php' ), $fixture->invalidated );
+		} else {
+			self::assertNull( $evidence->find( 'plugin', $fixture->plugin, 'profile-a' ) );
+		}
 	}
 
 	public function test_changed_or_preflight_replaced_lock_token_refuses_before_removal(): void {
@@ -306,11 +250,10 @@ final class PackageRemovalServiceTest extends TestCase {
 	}
 
 	public function test_lost_or_replaced_updater_lock_refuses_before_deletion(): void {
-		$cases = array(
+		foreach ( array(
 			'plugin' => array( 'plugin_path', 'plugin_shared', 'plugin_dependents' ),
 			'theme'  => array( 'theme_path', 'theme_blocker' ),
-		);
-		foreach ( $cases as $type => $expected_preflight_events ) {
+		) as $type => $expected_preflight_events ) {
 			foreach ( array( 'replaced', 'lost' ) as $loss_mode ) {
 				$fixture = $this->fixture();
 				if ( 'plugin' === $type ) {
@@ -325,16 +268,8 @@ final class PackageRemovalServiceTest extends TestCase {
 					}
 				};
 
-				$result = $fixture->execute( 'unlink-delete-' . $type );
-
-				self::assertSame( 'failed', $result->status );
-				self::assertSame( 'operation_in_progress', $result->outcome_code );
-				self::assertEquals( PackageRemovalResult::failed( outcome_code: 'operation_in_progress' ), $result );
-				$this->assert_package_unchanged( $fixture, $type );
-				self::assertTrue( $fixture->installed[ $type ] );
-				self::assertSame( $expected_preflight_events, $fixture->events );
-				self::assertSame( array(), $fixture->invalidated );
-				self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
+				self::assert_failed( $fixture->execute( 'unlink-delete-' . $type ), 'operation_in_progress' );
+				$this->assert_unchanged_refusal( $fixture, $type, $expected_preflight_events );
 			}
 		}
 	}
@@ -345,18 +280,12 @@ final class PackageRemovalServiceTest extends TestCase {
 			$package                           = $fixture->package( $type );
 			$fingerprint_reads                 = 0;
 			$fixture->on_installed_fingerprint = static function () use ( $package, &$fingerprint_reads ): void {
-				++$fingerprint_reads;
-				if ( 2 === $fingerprint_reads ) {
+				if ( 2 === ++$fingerprint_reads ) {
 					$package->set_source( PackageSource::BRANCH, 8 );
 				}
 			};
 
-			self::assert_throws(
-				RuntimeException::class,
-				static fn (): PackageRemovalResult => $fixture->execute( 'unlink-' . $type ),
-				'A source revision change during locked unlink recovery must be rejected.',
-				'The managed source changed after confirmation.'
-			);
+			self::assert_throws( RuntimeException::class, static fn (): PackageRemovalResult => $fixture->execute( 'unlink-' . $type ), 'A source revision change during locked unlink recovery must be rejected.', 'The managed source changed after confirmation.' );
 			self::assertSame( 2, $fingerprint_reads );
 			self::assertFalse( $fixture->unlinked[ $type ] );
 			self::assertTrue( $fixture->installed[ $type ] );
@@ -396,33 +325,27 @@ final class PackageRemovalServiceTest extends TestCase {
 			}
 
 			// Valid hour-old expired locks are reclaimed cleanly under PU-039's single reclaim rule.
-			$expired                                    = (string) ( time() - 7200 );
-			$fixture                                    = $real_lock_fixture();
-			$database->option_rows['auto_updater.lock'] = $expired;
-			self::assertSame( 'unlinked', $fixture->execute( 'unlink-plugin' )->status );
-			self::assertTrue( $fixture->unlinked['plugin'] );
-			self::assertArrayNotHasKey( 'auto_updater.lock', $database->option_rows );
-
-			$fixture                                    = $real_lock_fixture();
-			$confirmation                               = $fixture->service->recovery_confirmation( 'plugin', 'example/example.php' );
-			$database->option_rows['auto_updater.lock'] = $expired;
-			$fixture->recover_plugin( $confirmation );
-			self::assertTrue( $fixture->unlinked['plugin'] );
-			self::assertArrayNotHasKey( 'auto_updater.lock', $database->option_rows );
+			$expired = (string) ( time() - 7200 );
+			foreach ( array( false, true ) as $via_recovery ) {
+				$fixture = $real_lock_fixture();
+				if ( $via_recovery ) {
+					$confirmation                               = $fixture->service->recovery_confirmation( 'plugin', 'example/example.php' );
+					$database->option_rows['auto_updater.lock'] = $expired;
+					$fixture->recover_plugin( $confirmation );
+				} else {
+					$database->option_rows['auto_updater.lock'] = $expired;
+					self::assertSame( 'unlinked', $fixture->execute( 'unlink-plugin' )->status );
+				}
+				self::assertTrue( $fixture->unlinked['plugin'] );
+				self::assertArrayNotHasKey( 'auto_updater.lock', $database->option_rows );
+			}
 		} finally {
 			$this->set_wpdb( $previous_database );
 		}
 	}
 
-	/** @return array<string, array{string}> */
-	public static function removal_actions(): array {
-		return array(
-			'plain unlink'       => array( 'unlink-plugin' ),
-			'destructive delete' => array( 'unlink-delete-plugin' ),
-		);
-	}
-
-	#[DataProvider( 'removal_actions' )]
+	#[TestWith( array( 'unlink-plugin' ), 'plain unlink' )]
+	#[TestWith( array( 'unlink-delete-plugin' ), 'destructive delete' )]
 	public function test_updater_lock_contention_changes_nothing( string $action ): void {
 		$fixture                 = $this->fixture();
 		$fixture->lock_available = false;
@@ -479,41 +402,27 @@ final class PackageRemovalServiceTest extends TestCase {
 		}
 	}
 
-	public function test_plugin_is_disabled_deactivated_uninstalled_deleted_then_unlinked_under_shared_lock(): void {
+	/** @param list<string> $expected_events */
+	#[TestWith( array( 'plugin', true, array( 'plugin_path', 'plugin_shared', 'plugin_dependents', 'plugin_active', 'plugin_deactivate', 'plugin_active', 'plugin_delete' ) ), 'active plugin' )]
+	#[TestWith( array( 'theme', false, array( 'theme_path', 'theme_blocker', 'theme_delete' ) ), 'theme' )]
+	public function test_package_deletion_disables_verifies_and_unlinks_under_shared_lock( string $type, bool $plugin_active, array $expected_events ): void {
 		$fixture                = $this->fixture();
-		$fixture->plugin_active = true;
-		$fixture->remove_files_on_delete( 'plugin' );
-		$result = $fixture->execute( 'unlink-delete-plugin' );
+		$fixture->plugin_active = $plugin_active;
+		$fixture->remove_files_on_delete( $type );
 
-		self::assertSame( 'deleted', $result->status );
-		self::assertSame( DeploymentPolicy::DISABLED, $fixture->plugin->get_deployment_policy() );
-		self::assertSame( 8, $fixture->plugin->get_source_revision() );
-		self::assertTrue( $fixture->unlinked['plugin'] );
-		self::assertSame(
-			array( 'plugin_path', 'plugin_shared', 'plugin_dependents', 'plugin_active', 'plugin_deactivate', 'plugin_active', 'plugin_delete' ),
-			$fixture->events
-		);
+		self::assertSame( 'deleted', $fixture->execute( 'unlink-delete-' . $type )->status );
+		self::assertSame( DeploymentPolicy::DISABLED, $fixture->package( $type )->get_deployment_policy() );
+		self::assertSame( 8, $fixture->package( $type )->get_source_revision() );
+		self::assertTrue( $fixture->unlinked[ $type ] );
+		self::assertSame( $expected_events, $fixture->events );
 		self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
 	}
 
-	/** @return array<string, array{bool, bool, bool, string, list<string>}> */
-	public static function unsafe_plugin_deletion_states(): array {
-		return array(
-			'unsafe path'       => array( false, false, false, 'unsafe_path', array( 'plugin_path' ) ),
-			'shared directory'  => array( true, true, false, 'shared_plugin_directory', array( 'plugin_path', 'plugin_shared' ) ),
-			'active dependents' => array( true, false, true, 'active_dependents', array( 'plugin_path', 'plugin_shared', 'plugin_dependents' ) ),
-		);
-	}
-
 	/** @param list<string> $expected_events */
-	#[DataProvider( 'unsafe_plugin_deletion_states' )]
-	public function test_unsafe_plugin_deletion_preconditions_change_nothing(
-		bool $safe_path,
-		bool $shared_directory,
-		bool $active_dependents,
-		string $outcome_code,
-		array $expected_events
-	): void {
+	#[TestWith( array( false, false, false, 'unsafe_path', array( 'plugin_path' ) ), 'unsafe path' )]
+	#[TestWith( array( true, true, false, 'shared_plugin_directory', array( 'plugin_path', 'plugin_shared' ) ), 'shared directory' )]
+	#[TestWith( array( true, false, true, 'active_dependents', array( 'plugin_path', 'plugin_shared', 'plugin_dependents' ) ), 'active dependents' )]
+	public function test_unsafe_plugin_deletion_preconditions_change_nothing( bool $safe_path, bool $shared_directory, bool $active_dependents, string $outcome_code, array $expected_events ): void {
 		$fixture                           = $this->fixture();
 		$fixture->plugin_safe_path         = $safe_path;
 		$fixture->plugin_shared_directory  = $shared_directory;
@@ -524,24 +433,11 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertSame( $expected_events, $fixture->events );
 	}
 
-	/** @return array<string, array{string, string, string, bool, bool}> */
-	public static function plugin_post_disable_deletion_cases(): array {
-		return array(
-			'failed deactivation stops before delete'    => array( 'deactivation_failed', 'failed', 'deactivation_failed', false, false ),
-			'reported deletion must remove files'        => array( 'files_still_present', 'failed', 'files_still_present', false, true ),
-			'verified absence overrides false wp return' => array( 'verified_absence_false_return', 'deleted', '', true, true ),
-			'deleted files with failed unlink stays bounded' => array( 'unlink_failed_after_delete', 'failed', 'management_state_uncertain', false, true ),
-		);
-	}
-
-	#[DataProvider( 'plugin_post_disable_deletion_cases' )]
-	public function test_plugin_post_disable_deletion_outcomes(
-		string $scenario,
-		string $expected_status,
-		string $expected_outcome_code,
-		bool $expected_unlinked,
-		bool $expects_delete_call
-	): void {
+	#[TestWith( array( 'deactivation_failed', 'failed', 'deactivation_failed', false, false ), 'failed deactivation stops before delete' )]
+	#[TestWith( array( 'files_still_present', 'failed', 'files_still_present', false, true ), 'reported deletion must remove files' )]
+	#[TestWith( array( 'verified_absence_false_return', 'deleted', '', true, true ), 'verified absence overrides false wp return' )]
+	#[TestWith( array( 'unlink_failed_after_delete', 'failed', 'management_state_uncertain', false, true ), 'deleted files with failed unlink stays bounded' )]
+	public function test_plugin_post_disable_deletion_outcomes( string $scenario, string $expected_status, string $expected_outcome_code, bool $expected_unlinked, bool $expects_delete_call ): void {
 		$fixture = $this->fixture();
 		if ( 'deactivation_failed' === $scenario ) {
 			$fixture->plugin_active             = true;
@@ -566,12 +462,9 @@ final class PackageRemovalServiceTest extends TestCase {
 		}
 	}
 
-	/** @return list<array{string}> */
-	public static function theme_blockers(): array {
-		return array( array( 'theme_active' ), array( 'theme_parent_in_use' ), array( 'theme_has_children' ) );
-	}
-
-	#[DataProvider( 'theme_blockers' )]
+	#[TestWith( array( 'theme_active' ) )]
+	#[TestWith( array( 'theme_parent_in_use' ) )]
+	#[TestWith( array( 'theme_has_children' ) )]
 	public function test_theme_safety_blocker_leaves_the_managed_theme_unchanged( string $blocker ): void {
 		$fixture                = $this->fixture();
 		$fixture->theme_blocker = $blocker;
@@ -581,33 +474,18 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertNotContains( 'theme_delete', $fixture->events );
 	}
 
-	public function test_theme_deletion_is_verified_before_management_is_unlinked(): void {
-		$fixture = $this->fixture();
-		$fixture->remove_files_on_delete( 'theme' );
-
-		self::assertSame( 'deleted', $fixture->execute( 'unlink-delete-theme' )->status );
-		self::assertSame( DeploymentPolicy::DISABLED, $fixture->theme->get_deployment_policy() );
-		self::assertSame( 8, $fixture->theme->get_source_revision() );
-		self::assertTrue( $fixture->unlinked['theme'] );
-		self::assertSame( array( 'theme_path', 'theme_blocker', 'theme_delete' ), $fixture->events );
-	}
-
 	public function test_disabled_file_modifications_prevent_any_state_change(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$fixture = $this->fixture();
 
-		self::assert_throws(
-			RuntimeException::class,
-			static fn (): PackageRemovalResult => $fixture->execute( 'unlink-delete-plugin' ),
-			'Disabled file modifications must refuse destructive removal.'
-		);
+		self::assert_throws( RuntimeException::class, static fn (): PackageRemovalResult => $fixture->execute( 'unlink-delete-plugin' ), 'Disabled file modifications must refuse destructive removal.' );
 		$this->assert_package_unchanged( $fixture );
 	}
 
 	/** @return iterable<string, array{'plugin'|'theme', string, 'dir'|'file'|'symlink'}> */
 	public static function working_copy_deletion_cases(): iterable {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			foreach ( array( array( '.git', 'dir' ), array( '.git', 'file' ), array( '.git', 'symlink' ), array( '.svn', 'dir' ), array( '.hg', 'dir' ), array( '.bzr', 'dir' ) ) as list( $marker, $kind ) ) {
+			foreach ( array( array( '.git', 'dir' ), array( '.git', 'file' ), array( '.git', 'symlink' ), array( '.svn', 'dir' ), array( '.hg', 'dir' ), array( '.bzr', 'dir' ) ) as [$marker, $kind] ) {
 				yield $type . ' ' . $marker . ' ' . ( 'dir' === $kind ? 'directory' : $kind ) => array( $type, $marker, $kind );
 			}
 		}
@@ -618,11 +496,7 @@ final class PackageRemovalServiceTest extends TestCase {
 	 * @param 'dir'|'file'|'symlink' $kind
 	 */
 	#[DataProvider( 'working_copy_deletion_cases' )]
-	public function test_working_copy_deletion_is_refused_before_deactivation_or_file_removal(
-		string $type,
-		string $marker,
-		string $kind
-	): void {
+	public function test_working_copy_deletion_is_refused_before_deactivation_or_file_removal( string $type, string $marker, string $kind ): void {
 		$this->with_working_copy(
 			$type,
 			$marker,
@@ -666,31 +540,27 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertStringNotContainsString( 'example/example.php', $dashboard->messages[0]['message'] );
 	}
 
-	public function test_dashboard_maps_working_copy_removal_failures_to_safe_package_type_notices(): void {
-		foreach (
-			array(
-				'plugin' => array( 'Stop managing plugin', 'Plugins screen' ),
-				'theme'  => array( 'Stop managing theme', 'Themes screen' ),
-			) as $type => $phrases
-		) {
-			$this->with_working_copy(
-				$type,
-				'.git',
-				'dir',
-				function ( string $identifier, RemovalFixture $fixture ) use ( $type, $phrases ): void {
-					$dashboard = $this->dashboard_for( $fixture );
+	/** @param 'plugin'|'theme' $type */
+	#[TestWith( array( 'plugin', 'Stop managing plugin', 'Plugins screen' ), 'plugin working copy' )]
+	#[TestWith( array( 'theme', 'Stop managing theme', 'Themes screen' ), 'theme working copy' )]
+	public function test_dashboard_maps_working_copy_removal_failures_to_safe_package_type_notices( string $type, string $action_phrase, string $screen_phrase ): void {
+		$this->with_working_copy(
+			$type,
+			'.git',
+			'dir',
+			function ( string $identifier, RemovalFixture $fixture ) use ( $type, $action_phrase, $screen_phrase ): void {
+				$dashboard = $this->dashboard_for( $fixture );
 
-					self::assertFalse( $dashboard->post_package_operation( 'unlink-delete-' . $type, $fixture->input( $type ) ) );
-					self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
-					self::assertCount( 1, $dashboard->messages );
-					self::assertSame( 'ran_booster_package_removal_working_copy', $dashboard->messages[0]['code'] );
-					self::assertStringNotContainsString( $identifier, $dashboard->messages[0]['message'] );
-					self::assertStringContainsString( 'version-controlled working copy', $dashboard->messages[0]['message'] );
-					self::assertStringContainsString( $phrases[0], $dashboard->messages[0]['message'] );
-					self::assertStringContainsString( $phrases[1], $dashboard->messages[0]['message'] );
+				self::assertFalse( $dashboard->post_package_operation( 'unlink-delete-' . $type, $fixture->input( $type ) ) );
+				self::assertSame( 400, $GLOBALS['ran_booster_test_status_header'] );
+				self::assertCount( 1, $dashboard->messages );
+				self::assertSame( 'ran_booster_package_removal_working_copy', $dashboard->messages[0]['code'] );
+				self::assertStringNotContainsString( $identifier, $dashboard->messages[0]['message'] );
+				foreach ( array( 'version-controlled working copy', $action_phrase, $screen_phrase ) as $phrase ) {
+					self::assertStringContainsString( $phrase, $dashboard->messages[0]['message'] );
 				}
-			);
-		}
+			}
+		);
 	}
 
 	public function test_dashboard_removal_failure_uses_contextual_package_type_translation(): void {
@@ -705,15 +575,12 @@ final class PackageRemovalServiceTest extends TestCase {
 		$dashboard = $this->dashboard_for( $fixture );
 
 		self::assertFalse( $dashboard->post_package_operation( 'unlink-delete-plugin', $input ) );
-		self::assertSame(
-			'Extension a été désactivée dans Booster, mais WordPress n’a pas pu la supprimer.',
-			$dashboard->messages[0]['message']
-		);
+		self::assertSame( 'Extension a été désactivée dans Booster, mais WordPress n’a pas pu la supprimer.', $dashboard->messages[0]['message'] );
 	}
 
 	public function test_unlink_clears_switch_to_releases_check_for_departed_identity_and_ignores_cleanup_failure(): void {
 		$switch_store = new class() extends SwitchToReleasesCheckStore {
-			/** @var list<array{type: string, identifier: string, token: string}> */
+			/** @var list<string> */
 			public array $cleared = array();
 			public bool $fails    = false;
 
@@ -721,27 +588,14 @@ final class PackageRemovalServiceTest extends TestCase {
 				if ( $this->fails ) {
 					throw new RuntimeException( 'Fixture switch-to-releases check clear failed.' );
 				}
-				$this->cleared[] = array(
-					'type'       => $type,
-					'identifier' => $identifier,
-					'token'      => $token,
-				);
+				$this->cleared[] = "{$type}|{$identifier}|{$token}";
 			}
 		};
 
 		$fixture = $this->fixture( switch_checks: $switch_store );
 		self::assertSame( 'unlinked', $fixture->execute( 'unlink-plugin' )->status );
 		self::assertTrue( $fixture->unlinked['plugin'] );
-		self::assertSame(
-			array(
-				array(
-					'type'       => 'plugin',
-					'identifier' => 'example/example.php',
-					'token'      => 'gh:R_example:11111111-1111-4111-8111-111111111111',
-				),
-			),
-			$switch_store->cleared
-		);
+		self::assertSame( array( 'plugin|example/example.php|gh:R_example:11111111-1111-4111-8111-111111111111' ), $switch_store->cleared );
 
 		// A throwing SwitchToReleasesCheckStore cleanup must never block recovery/unlink.
 		$switch_store->fails = true;
@@ -751,24 +605,14 @@ final class PackageRemovalServiceTest extends TestCase {
 		self::assertCount( 1, $switch_store->cleared );
 	}
 
-	/** @return iterable<string, array{string, string, ?string, string}> */
-	public static function removal_activity_and_logging_cases(): iterable {
-		yield 'unlink succeeded' => array( 'unlink', 'unlinked', 'succeeded', 'package_unlinked' );
-		yield 'delete succeeded' => array( 'unlink-and-delete', 'deleted', 'succeeded', 'package_deleted' );
-		yield 'stale refusal' => array( 'unlink-and-delete', 'stale', 'failed', 'stale' );
-		yield 'deactivation failed' => array( 'unlink-and-delete', 'deactivation_failed', 'failed', 'deactivation_failed' );
-		yield 'files still present' => array( 'unlink-and-delete', 'files_still_present', 'failed', 'files_still_present' );
-		yield 'deletion failed' => array( 'unlink-and-delete', 'deletion_failed', 'failed', 'deletion_failed' );
-		yield 'lock release failed' => array( 'unlink-and-delete', 'operation_lock_failed', null, 'package_removal.unconfirmed' );
-	}
-
-	#[DataProvider( 'removal_activity_and_logging_cases' )]
-	public function test_package_removal_records_activity_and_secret_free_logs(
-		string $mode,
-		string $scenario,
-		?string $expected_status,
-		string $expected_code
-	): void {
+	#[TestWith( array( 'unlink', 'unlinked', 'succeeded', 'package_unlinked' ), 'unlink succeeded' )]
+	#[TestWith( array( 'unlink-and-delete', 'deleted', 'succeeded', 'package_deleted' ), 'delete succeeded' )]
+	#[TestWith( array( 'unlink-and-delete', 'stale', 'failed', 'stale' ), 'stale refusal' )]
+	#[TestWith( array( 'unlink-and-delete', 'deactivation_failed', 'failed', 'deactivation_failed' ), 'deactivation failed' )]
+	#[TestWith( array( 'unlink-and-delete', 'files_still_present', 'failed', 'files_still_present' ), 'files still present' )]
+	#[TestWith( array( 'unlink-and-delete', 'deletion_failed', 'failed', 'deletion_failed' ), 'deletion failed' )]
+	#[TestWith( array( 'unlink-and-delete', 'operation_lock_failed', null, 'package_removal.unconfirmed' ), 'lock release failed' )]
+	public function test_package_removal_records_activity_and_secret_free_logs( string $mode, string $scenario, ?string $expected_status, string $expected_code ): void {
 		$this->with_activity_and_capture(
 			function ( InMemoryActivityConnection $connection, ActivityStore $activity, TemporaryDebugCapture $capture, array &$heard ) use ( $mode, $scenario, $expected_status, $expected_code ): void {
 				$fixture = $this->fixture( activity: $activity );
@@ -779,8 +623,7 @@ final class PackageRemovalServiceTest extends TestCase {
 					$input = $this->configure_plugin_failure_scenario( $fixture, $scenario );
 				}
 
-				$action = 'unlink' === $mode ? 'unlink-plugin' : 'unlink-delete-plugin';
-				$fixture->service->execute( PackageOperation::from_input( $action, $input ) );
+				$fixture->service->execute( PackageOperation::from_input( 'unlink' === $mode ? 'unlink-plugin' : 'unlink-delete-plugin', $input ) );
 
 				self::assertCount( 1, $connection->rows );
 				$expected_operation = 'unlink' === $mode ? 'package.unlink' : 'package.delete';
@@ -788,10 +631,7 @@ final class PackageRemovalServiceTest extends TestCase {
 				self::assertSame( $expected_status ?? 'incomplete', $connection->rows[0]['status'] );
 				self::assertSame( $expected_code, null === $expected_status ? $connection->rows[0]['stage'] : $connection->rows[0]['reason'] );
 				self::assertCount( 1, $heard );
-				self::assertSame(
-					array( $expected_operation, $expected_status ?? 'needs_attention', $expected_code ),
-					array( $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null )
-				);
+				self::assertSame( array( $expected_operation, $expected_status ?? 'needs_attention', $expected_code ), array( $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null ) );
 
 				$lines = self::captured_lines( $capture );
 				self::assertNotEmpty( $lines );
@@ -814,11 +654,7 @@ final class PackageRemovalServiceTest extends TestCase {
 				// Thrown ordinary unlink vs failed recovery emit distinct closed Activity reasons.
 				$failing_fixture                 = $this->fixture( activity: $activity );
 				$failing_fixture->unlink_failure = true;
-				self::assert_throws(
-					RuntimeException::class,
-					static fn (): PackageRemovalResult => $failing_fixture->execute( 'unlink-plugin' ),
-					'Expected unlink failure.'
-				);
+				self::assert_throws( RuntimeException::class, static fn (): PackageRemovalResult => $failing_fixture->execute( 'unlink-plugin' ), 'Expected unlink failure.' );
 				self::assertSame( array( 'failed', 'package_unlink_failed' ), array( $connection->rows[1]['status'], $connection->rows[1]['reason'] ) );
 
 				$this->assert_recover_throws( $failing_fixture, $confirmation, 'Expected recovery failure.' );
@@ -834,24 +670,33 @@ final class PackageRemovalServiceTest extends TestCase {
 
 				$cleanup_fixture                = $this->fixture( activity: $activity );
 				$cleanup_fixture->cleanup_fails = true;
-				$cleanup_confirmation           = $cleanup_fixture->service->recovery_confirmation( 'plugin', 'example/example.php' );
-				$cleanup_fixture->recover_plugin( $cleanup_confirmation );
-				$cleanup_lines = array_values(
-					array_filter(
-						self::captured_lines( $capture ),
-						static fn ( string $line ): bool => str_contains( $line, '"step":"recovery_cleanup_native_cache"' )
-					)
-				);
+				$cleanup_fixture->recover_plugin( $cleanup_fixture->service->recovery_confirmation( 'plugin', 'example/example.php' ) );
+				$cleanup_lines = array_values( array_filter( self::captured_lines( $capture ), static fn ( string $line ): bool => str_contains( $line, '"step":"recovery_cleanup_native_cache"' ) ) );
 				self::assertCount( 1, $cleanup_lines );
 				self::assert_log_contains_target( $cleanup_lines[0], 'package_recovery' );
 			}
 		);
 	}
 
+	private static function assert_failed( PackageRemovalResult $result, string $outcome_code ): void {
+		self::assertSame( 'failed', $result->status );
+		self::assertSame( $outcome_code, $result->outcome_code );
+		self::assertEquals( PackageRemovalResult::failed( outcome_code: $outcome_code ), $result );
+	}
+
 	private function assert_package_unchanged( RemovalFixture $fixture, string $type = 'plugin' ): void {
 		self::assertSame( DeploymentPolicy::MANUAL, $fixture->package( $type )->get_deployment_policy() );
 		self::assertSame( 7, $fixture->package( $type )->get_source_revision() );
 		self::assertFalse( $fixture->unlinked[ $type ] );
+	}
+
+	/** @param list<string> $expected_events */
+	private function assert_unchanged_refusal( RemovalFixture $fixture, string $type = 'plugin', array $expected_events = array() ): void {
+		$this->assert_package_unchanged( $fixture, $type );
+		self::assertTrue( $fixture->installed[ $type ] );
+		self::assertSame( $expected_events, $fixture->events );
+		self::assertSame( array(), $fixture->invalidated );
+		self::assertSame( array( 'acquire', 'release:fixture-lock' ), $fixture->lock_events );
 	}
 
 	/** @return list<string> */
@@ -867,13 +712,7 @@ final class PackageRemovalServiceTest extends TestCase {
 
 	/** @param array{adoption_token: string, digest: string, installed_digest: string} $confirmation */
 	private function assert_recover_throws( RemovalFixture $fixture, array $confirmation, string $message ): void {
-		self::assert_throws(
-			RuntimeException::class,
-			static function () use ( $fixture, $confirmation ): void {
-				$fixture->recover_plugin( $confirmation );
-			},
-			$message
-		);
+		self::assert_throws( RuntimeException::class, static fn () => $fixture->recover_plugin( $confirmation ), $message );
 	}
 
 	private function record_verified_evidence( RepositoryBranchCheckEvidenceStore $evidence, string $type, Package $package ): void {
@@ -910,24 +749,9 @@ final class PackageRemovalServiceTest extends TestCase {
 	private function dashboard_for( RemovalFixture $fixture ): Dashboard {
 		$providers  = new ProviderRegistry();
 		$secrets    = new SecretsFile( '/path/that/does/not/exist.php', array() );
-		$operations = new PackageOperationService(
-			$fixture->plugins,
-			$fixture->themes,
-			$this->createStub( DeploymentCoordinator::class ),
-			$fixture->service,
-			$fixture->lock,
-			new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) )
-		);
+		$operations = new PackageOperationService( $fixture->plugins, $fixture->themes, $this->createStub( DeploymentCoordinator::class ), $fixture->service, $fixture->lock, new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) ) );
 
-		return new Dashboard(
-			new Database(),
-			$fixture->plugins,
-			new Booster(),
-			$fixture->themes,
-			new ProviderSettingsPresenter( $providers, $secrets, new CredentialUsageReader() ),
-			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers ),
-			package_operations: $operations
-		);
+		return new Dashboard( new Database(), $fixture->plugins, new Booster(), $fixture->themes, new ProviderSettingsPresenter( $providers, $secrets, new CredentialUsageReader() ), new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $providers ), package_operations: $operations );
 	}
 
 	private function evidence_store( bool $clear_fails = false ): RepositoryBranchCheckEvidenceStore {
@@ -980,8 +804,7 @@ final class PackageRemovalServiceTest extends TestCase {
 		}
 		$slug       = 'wc-refuse-' . bin2hex( random_bytes( 6 ) );
 		$identifier = 'plugin' === $type ? $slug . '/' . $slug . '.php' : $slug;
-		$root       = 'plugin' === $type ? (string) constant( 'WP_PLUGIN_DIR' ) : get_theme_root( $slug );
-		$folder     = rtrim( $root, '/\\' ) . '/' . $slug;
+		$folder     = rtrim( 'plugin' === $type ? (string) constant( 'WP_PLUGIN_DIR' ) : get_theme_root( $slug ), '/\\' ) . '/' . $slug;
 		$marker_at  = $folder . '/' . $marker;
 
 		$this->make_directory( $folder, recursive: true, allow_existing: true );
@@ -994,16 +817,13 @@ final class PackageRemovalServiceTest extends TestCase {
 			} else {
 				self::assertTrue( symlink( sys_get_temp_dir() . '/ran-booster-missing-vcs-' . $slug, $marker_at ) );
 			}
-			$fixture = 'plugin' === $type ? $this->fixture( $identifier, 'example' ) : $this->fixture( 'example/example.php', $identifier );
-			$callback( $identifier, $fixture );
+			$callback( $identifier, 'plugin' === $type ? $this->fixture( $identifier, 'example' ) : $this->fixture( 'example/example.php', $identifier ) );
 		} finally {
 			$this->remove_path( $folder );
 		}
 	}
 
-	/**
-	 * @param callable(InMemoryActivityConnection, ActivityStore, TemporaryDebugCapture, list<array<string, mixed>>&): void $callback
-	 */
+	/** @param callable(InMemoryActivityConnection, ActivityStore, TemporaryDebugCapture, list<array<string, mixed>>&): void $callback */
 	private function with_activity_and_capture( callable $callback ): void {
 		$connection                              = new InMemoryActivityConnection();
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
@@ -1047,10 +867,9 @@ final class PackageRemovalServiceTest extends TestCase {
 		$entries = scandir( $path );
 		self::assertIsArray( $entries );
 		foreach ( $entries as $entry ) {
-			if ( '.' === $entry || '..' === $entry ) {
-				continue;
+			if ( '.' !== $entry && '..' !== $entry ) {
+				$this->remove_path( $path . '/' . $entry );
 			}
-			$this->remove_path( $path . '/' . $entry );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable test fixture directory.
 		self::assertTrue( rmdir( $path ) );
@@ -1077,23 +896,10 @@ final class PackageRemovalServiceTest extends TestCase {
 	}
 
 	private function attempts( ?AttemptRepositoryDatabase $database = null ): DeploymentAttemptRepository {
-		return new DeploymentAttemptRepository(
-			$database ?? new AttemptRepositoryDatabase(),
-			'wp_ran_booster_attempts',
-			database_lifecycle: $this->createStub( Database::class )
-		);
+		return new DeploymentAttemptRepository( $database ?? new AttemptRepositoryDatabase(), 'wp_ran_booster_attempts', database_lifecycle: $this->createStub( Database::class ) );
 	}
 
-	private function fixture(
-		string $plugin_file = 'example/example.php',
-		string $theme_stylesheet = 'example',
-		?DeploymentAttemptRepository $attempts = null,
-		bool $omit_attempts = false,
-		?WordPressUpdaterLock $lock = null,
-		?RepositoryBranchCheckEvidenceStore $evidence = null,
-		?SwitchToReleasesCheckStore $switch_checks = null,
-		?ActivityStore $activity = null
-	): RemovalFixture {
+	private function fixture( string $plugin_file = 'example/example.php', string $theme_stylesheet = 'example', ?DeploymentAttemptRepository $attempts = null, bool $omit_attempts = false, ?WordPressUpdaterLock $lock = null, ?RepositoryBranchCheckEvidenceStore $evidence = null, ?SwitchToReleasesCheckStore $switch_checks = null, ?ActivityStore $activity = null ): RemovalFixture {
 		return new RemovalFixture( $plugin_file, $theme_stylesheet, $omit_attempts ? null : ( $attempts ?? $this->attempts() ), $lock, $evidence, $switch_checks, $activity );
 	}
 }
@@ -1101,7 +907,6 @@ final class PackageRemovalServiceTest extends TestCase {
 /** In-memory removal harness implementing PackageRemovalGateway with isolated plugin/theme repositories and updater lock. */
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Concrete test harness shared only by PackageRemovalServiceTest.
 final class RemovalFixture implements PackageRemovalGateway {
-
 	public readonly Plugin $plugin;
 	public readonly Theme $theme;
 	public readonly PluginRepository $plugins;
@@ -1169,12 +974,7 @@ final class RemovalFixture implements PackageRemovalGateway {
 				'Version' => '1.0.0',
 			)
 		);
-		$this->theme  = new class( $theme_identifier ) extends Theme {
-			public function __construct( string $stylesheet = '' ) {
-				$this->stylesheet = $stylesheet;
-				$this->name       = 'Example';
-			}
-		};
+		$this->theme  = new OperationTheme( $theme_identifier );
 		foreach ( array( $this->plugin, $this->theme ) as $package ) {
 			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
 			$package->set_deployment_policy( DeploymentPolicy::MANUAL );
@@ -1184,67 +984,53 @@ final class RemovalFixture implements PackageRemovalGateway {
 
 		$this->physical_presence = fn ( string $type ): bool => $this->installed[ $type ];
 		$this->plugins           = new class( $this ) extends PluginRepository {
-			public function __construct( private readonly RemovalFixture $fixture ) {
-			}
-
+			public function __construct( private readonly RemovalFixture $fixture ) {}
 			/** @return array{id:string,package:string,type:int,adoption_token:string,source:string,digest:string} */
 			public function recovery_record( string $identifier ): array {
 				return $this->fixture->recovery_record( 'plugin', $identifier );
 			}
-
 			public function recover_unlink( string $identifier, string $expected_token, string $expected_record_digest, callable $guard ): PackageMutationResult {
 				unset( $identifier );
 				return $this->fixture->recover_unlink( 'plugin', $expected_token, $expected_record_digest, $guard );
 			}
-
 			public function is_installed( string $identifier ): bool {
 				unset( $identifier );
 				return $this->fixture->installed['plugin'];
 			}
-
 			public function booster_plugin_from_file( mixed $file ): Plugin {
 				unset( $file );
 				$this->fixture->assert_hydratable();
 				return $this->fixture->plugin;
 			}
-
 			public function disable_plugin_for_removal( Plugin $plugin ): PackageMutationResult {
 				return $this->fixture->disable_package( $plugin );
 			}
 		};
 		$this->themes            = new class( $this ) extends ThemeRepository {
-			public function __construct( private readonly RemovalFixture $fixture ) {
-			}
-
+			public function __construct( private readonly RemovalFixture $fixture ) {}
 			/** @return array{id:string,package:string,type:int,adoption_token:string,source:string,digest:string} */
 			public function recovery_record( string $identifier ): array {
 				return $this->fixture->recovery_record( 'theme', $identifier );
 			}
-
 			public function recover_unlink( string $identifier, string $expected_token, string $expected_record_digest, callable $guard ): PackageMutationResult {
 				unset( $identifier );
 				return $this->fixture->recover_unlink( 'theme', $expected_token, $expected_record_digest, $guard );
 			}
-
 			public function is_installed( string $identifier ): bool {
 				unset( $identifier );
 				return $this->fixture->installed['theme'];
 			}
-
 			public function booster_theme_from_stylesheet( mixed $stylesheet ): Theme {
 				unset( $stylesheet );
 				$this->fixture->assert_hydratable();
 				return $this->fixture->theme;
 			}
-
 			public function disable_theme_for_removal( Theme $theme ): PackageMutationResult {
 				return $this->fixture->disable_package( $theme );
 			}
 		};
 		$this->lock              = $lock ?? new class( $this ) extends WordPressUpdaterLock {
-			public function __construct( private readonly RemovalFixture $fixture ) {
-			}
-
+			public function __construct( private readonly RemovalFixture $fixture ) {}
 			public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
 				unset( $owner_operation );
 				$this->fixture->lock_events[] = 'acquire';
@@ -1253,11 +1039,9 @@ final class RemovalFixture implements PackageRemovalGateway {
 				}
 				return 'fixture-lock';
 			}
-
 			public function current_token(): ?string {
 				return $this->fixture->lock_current ?? ( $this->fixture->lock_available ? 'fixture-lock' : null );
 			}
-
 			public function release( string $token ): bool {
 				$this->fixture->lock_events[] = 'release:' . $token;
 				return $this->fixture->lock_releasable;
@@ -1342,12 +1126,7 @@ final class RemovalFixture implements PackageRemovalGateway {
 		}
 		$guard();
 		if ( $this->unlink_failure ) {
-			return PackageMutationResult::failed(
-				operation: PackageStorageOperation::DELETE,
-				diagnostic_id: 'fixture_unlink_failed',
-				message: 'Fixture unlink failed.',
-				recovery_required: true
-			);
+			return PackageMutationResult::failed( PackageStorageOperation::DELETE, 'fixture_unlink_failed', 'Fixture unlink failed.', recovery_required: true );
 		}
 		$this->unlinked[ $type ] = true;
 		return PackageMutationResult::changed( PackageStorageOperation::DELETE );

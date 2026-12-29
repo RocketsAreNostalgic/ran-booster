@@ -32,7 +32,7 @@ use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy;
 use RAN\Tests\Secrets\{InMemorySiteKeyStore, SecretsFileTestFactory};
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, CapturesBoosterLog, CredentialUsageDatabase, HtmxResponseCapture, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, CapturesBoosterLog, CredentialUsageDatabase, HtmxResponseCapture, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore, TempDirectoryTrait};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -45,16 +45,17 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	/** @var array<string, string> */
-	private const STORAGE_MUTATION_METHODS = array(
+	private const array STORAGE_MUTATION_METHODS = array(
 		'save-access-profile'    => 'save_credential',
 		'delete-access-profile'  => 'delete_credential',
 		'save-webhook-profile'   => 'save_webhook',
 		'delete-webhook-profile' => 'delete_webhook',
 	);
 
-	private const BINARY_CREDENTIAL_SQL = 'UPDATE %i SET credential_id = %s, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
+	private const string BINARY_CREDENTIAL_SQL = 'UPDATE %i SET credential_id = %s, source_revision = source_revision + 1 WHERE provider = %s AND credential_id = %s AND CAST(provider AS BINARY) = CAST(%s AS BINARY) AND CAST(credential_id AS BINARY) = CAST(%s AS BINARY)';
 
 	private ?string $path         = null;
 	private ?SecretsFile $secrets = null;
@@ -74,8 +75,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 	private ?Dashboard $last_dashboard                          = null;
 	private ?string $last_url                                   = null;
 	private mixed $last_held_row                                = null;
-	/** @var list<string> */
-	private array $temp_dirs = array();
 	/** @var list<string> */
 	private array $temp_sidecars = array();
 
@@ -113,18 +112,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $GLOBALS['ran_booster_interaction_test_actions'], $GLOBALS['ran_booster_interaction_test_nonce_tick'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_test_nonce_checks'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_nonce_valid'], $GLOBALS['ran_booster_repository_admin_translations'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
 		array_map( InMemorySiteKeyStore::reset( ... ), $this->temp_sidecars );
 		$this->temp_sidecars = array();
-		foreach ( array_reverse( $this->temp_dirs ) as $dir ) {
-			$entries = is_dir( $dir ) ? scandir( $dir ) : false;
-			foreach ( is_array( $entries ) ? array_diff( $entries, array( '.', '..' ) ) : array() as $entry ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable test fixture files.
-				unlink( $dir . '/' . $entry );
-			}
-			if ( is_dir( $dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable test fixture directories.
-				rmdir( $dir );
-			}
-		}
-		$this->temp_dirs = array();
 	}
 
 	// Security & fail-closed gates.
@@ -261,11 +248,29 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		self::assertSame( array( $before_bytes, $before ), array( $this->sidecar_bytes(), array( $secrets->credential_profiles( 'fixture' ), $secrets->webhook_profiles( 'fixture' ) ) ) );
 	}
 
-	public function test_replace_with_require_secret_rejects_blank_secret_and_never_reports_saved(): void {
+	public function test_replace_credential_rejects_blank_secret_and_deleted_cross_provider_or_constant_targets(): void {
 		$secrets       = $this->secrets();
 		$before_secret = $secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null;
 		self::assertSame( 'Enter a new credential secret to replace the saved one.', $this->dispatch_native_failure( self::edit_access( label: 'Attempted label change', secret: '   ', require_secret: true ) ) );
 		self::assertSame( array( 'Existing credential', $before_secret ), array( $secrets->credential_profiles( 'fixture' )['credential_existing']['label'], $secrets->credential_material( 'fixture', 'credential_existing' )['secret'] ?? null ) );
+
+		$this->seed_credential( 'credential_deleted', 'Deleted credential', 'old', 'fixture-deleted-access-secret' );
+		self::assertTrue( $secrets->delete_credential( 'fixture', 'credential_deleted' ) );
+		$secrets->save_credential(
+			'gh',
+			'credential_other_provider',
+			array(
+				'label'         => 'GitHub key',
+				'kind'          => 'classic',
+				'configuration' => array( 'owner' => '' ),
+			),
+			'ghp_' . str_repeat( 'b', 36 )
+		);
+
+		foreach ( array( 'credential_deleted', 'credential_other_provider', SecretsFile::CONSTANT_PROFILE ) as $refused_id ) {
+			self::assertSame( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', $this->dispatch_native_failure( self::edit_access( id: $refused_id, label: 'Attempted hijack', tenant: 'old', secret: 'new-replacement-secret-value', require_secret: true ) ) );
+			self::assertArrayNotHasKey( $refused_id, $secrets->credential_profiles( 'fixture' ) );
+		}
 	}
 
 	public function test_a_lock_owner_renders_only_from_an_intact_marker_while_that_token_holds_the_lock(): void {
@@ -319,27 +324,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$landing         = $this->land_on( $url );
 		self::assertStringContainsString( 'The result details are not available.', $landing );
 		self::assert_omits_all( $landing, array( 'ran-booster-updater-lock-owner', 'release-updater-lock' ) );
-	}
-
-	public function test_replace_token_refuses_deleted_cross_provider_or_constant_credential_without_recreating_it(): void {
-		$secrets = $this->secrets();
-		$this->seed_credential( 'credential_deleted', 'Deleted credential', 'old', 'fixture-deleted-access-secret' );
-		self::assertTrue( $secrets->delete_credential( 'fixture', 'credential_deleted' ) );
-		$secrets->save_credential(
-			'gh',
-			'credential_other_provider',
-			array(
-				'label'         => 'GitHub key',
-				'kind'          => 'classic',
-				'configuration' => array( 'owner' => '' ),
-			),
-			'ghp_' . str_repeat( 'b', 36 )
-		);
-
-		foreach ( array( 'credential_deleted', 'credential_other_provider', SecretsFile::CONSTANT_PROFILE ) as $refused_id ) {
-			self::assertSame( 'That repository credential is no longer available to replace. Reload the page and choose a saved credential.', $this->dispatch_native_failure( self::edit_access( id: $refused_id, label: 'Attempted hijack', tenant: 'old', secret: 'new-replacement-secret-value', require_secret: true ) ) );
-			self::assertArrayNotHasKey( $refused_id, $secrets->credential_profiles( 'fixture' ) );
-		}
 	}
 
 	public function test_credential_deletion_records_activity_and_secret_free_logs_on_success_and_failure(): void {
@@ -600,36 +584,35 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 		$exception   = new SecretsStorageUnavailable( 'fixture-host /private/fixture/store.json secret-canary' );
 		$facade      = new CoreAdminInteractionFacade();
 
-		if ( 'padded valid within 255 bytes' === $this->dataName() ) {
-			self::assertSame( $source, $this->dispatch_native_failure( self::save_access(), $this->failing_secrets_mock( 'save_credential', $exception ) ) );
+		$check_storage_failure = function ( string $expected, bool $check_region_link ) use ( $exception, $facade ): void {
 			foreach ( self::STORAGE_MUTATION_METHODS as $action => $method ) {
 				if ( 'save-access-profile' !== $action ) {
-					self::assertSame( $source, $this->dispatch_profile( self::req( $action ), $this->failing_secrets_mock( $method, $exception ) )['message'], $action );
+					$res = $this->dispatch_profile( self::req( $action ), $this->failing_secrets_mock( $method, $exception ) );
+					self::assertSame( array( 'validation_failure', $expected ), array( $res['kind'], $res['message'] ), $action );
+					self::assertLessThanOrEqual( 255, strlen( $res['message'] ) );
+					self::assert_omits_all( $res['message'], array( 'secret-canary', '/private/fixture/' ) );
 				}
 				$capture = $this->dispatch_htmx_422( self::req( $action ), $this->failing_secrets_mock( $method, $exception ) );
-				$region  = $facade->provider_profile_request( $action, 'fixture' )->error_region_id;
-				self::assertSame( '#' . $region, $capture->header( 'HX-Retarget' ) );
-				self::assertStringContainsString( $source, wp_strip_all_tags( $capture->body ) );
-				self::assert_contains_all( $capture->body, array( 'id="' . $region . '"', '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>' ) );
+				self::assertStringContainsString( $expected, wp_strip_all_tags( $capture->body ) );
 				self::assert_omits_all( $capture->body, array( 'fixture-host', '/private/fixture/', 'secret-canary' ) );
+				if ( $check_region_link ) {
+					$region = $facade->provider_profile_request( $action, 'fixture' )->error_region_id;
+					self::assertSame( '#' . $region, $capture->header( 'HX-Retarget' ) );
+					self::assert_contains_all( $capture->body, array( 'id="' . $region . '"', '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage">Secure credential storage</a>' ) );
+				}
 			}
+		};
+
+		if ( 'padded valid within 255 bytes' === $this->dataName() ) {
+			self::assertSame( $source, $this->dispatch_native_failure( self::save_access(), $this->failing_secrets_mock( 'save_credential', $exception ) ) );
+			$check_storage_failure( $source, true );
 		}
 
 		$GLOBALS['ran_booster_repository_admin_translations'] = array( 'ran-booster' => array( $gettext_key => $translated ) );
 		if ( $check_native_save ) {
 			self::assertSame( $source, $this->dispatch_native_failure( self::save_access(), $this->failing_secrets_mock( 'save_credential', $exception ) ) );
 		}
-		foreach ( self::STORAGE_MUTATION_METHODS as $action => $method ) {
-			if ( 'save-access-profile' !== $action ) {
-				$res = $this->dispatch_profile( self::req( $action ), $this->failing_secrets_mock( $method, $exception ) );
-				self::assertSame( array( 'validation_failure', $expected_signed ), array( $res['kind'], $res['message'] ), $action );
-				self::assertLessThanOrEqual( 255, strlen( $res['message'] ) );
-				self::assert_omits_all( $res['message'], array( 'secret-canary', '/private/fixture/' ) );
-			}
-			$capture = $this->dispatch_htmx_422( self::req( $action ), $this->failing_secrets_mock( $method, $exception ) );
-			self::assertStringContainsString( $expected_signed, wp_strip_all_tags( $capture->body ) );
-			self::assert_omits_all( $capture->body, array( 'fixture-host', '/private/fixture/', 'secret-canary' ) );
-		}
+		$check_storage_failure( $expected_signed, false );
 
 		if ( 'long over 255 bytes' === $this->dataName() ) {
 			$long_message = 'a' . str_repeat( 'क', 153 ) . 'z';
@@ -709,7 +692,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 		// Invalid input never invokes provisioner; replace_failed on webhook save saves nothing.
 		if ( 'wp_config_unavailable' === $reason ) {
-			$provisioned_path      = $this->temp_directory( 'ran-booster-provisioned-wh-' ) . '/ran-booster-store.json';
+			$provisioned_path      = $this->make_temp_dir( 'ran-booster-provisioned-wh-' ) . '/ran-booster-store.json';
 			$this->temp_sidecars[] = $provisioned_path;
 			$wh_secrets            = $this->unconfigured_secrets( $provisioned_path );
 			$this->provisioner     = $this->provisioner_mock( null );
@@ -887,7 +870,7 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 
 	private function sidecar_path(): string {
 		if ( null === $this->path ) {
-			$this->path            = $this->temp_directory( 'ran-booster-provider-profile-' ) . '/secrets.php';
+			$this->path            = $this->make_temp_dir( 'ran-booster-provider-profile-' ) . '/secrets.php';
 			$this->temp_sidecars[] = $this->path;
 		}
 		return $this->path;
@@ -940,14 +923,6 @@ final class CredentialProfileInteractionDispatcherTest extends TestCase {
 			$lock->expects( self::once() )->method( 'release' )->with( $acquire_outcome )->willReturn( (bool) $release_outcome );
 		}
 		return $lock;
-	}
-
-	private function temp_directory( string $prefix ): string {
-		$directory = sys_get_temp_dir() . '/' . $prefix . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary fixture directory.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$this->temp_dirs[] = $directory;
-		return $directory;
 	}
 
 	/**

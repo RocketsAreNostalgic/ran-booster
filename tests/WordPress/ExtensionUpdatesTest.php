@@ -24,6 +24,7 @@ final class ExtensionUpdatesTest extends TestCase {
 	use CapturesBoosterLog;
 
 	private bool $fail_ownership_read = false;
+	private int $ownership_throws     = 0;
 
 	public function test_does_not_register_a_compatible_catalogue_extension_with_existing_management(): void {
 		$runtime = $this->recording_runtime();
@@ -106,10 +107,7 @@ final class ExtensionUpdatesTest extends TestCase {
 			self::assertSame( $sibling, $this->read_offers( $sibling ) );
 			self::assertSame( array(), $checked );
 			$plugin_ids = array_column( $entries, 'plugin' );
-			self::assertSame(
-				$sibling + array( 'managed/managed.php' => $offer ),
-				$this->read_offers( $sibling + array_fill_keys( $plugin_ids, $offer ) )
-			);
+			self::assertSame( $sibling + array( 'managed/managed.php' => $offer ), $this->read_offers( $sibling + array_fill_keys( $plugin_ids, $offer ) ) );
 			self::assertSame( $plugin_ids, $checked );
 
 			// 3. Eligible ownership read failure blocks registration and suppresses only its offer without rechecking.
@@ -132,14 +130,11 @@ final class ExtensionUpdatesTest extends TestCase {
 			// 4. Unavailable registrar stays headless without a callback and invokes a supplied callback once.
 			$GLOBALS['ran_booster_extension_update_actions'] = array();
 			$GLOBALS['ran_booster_extension_update_filters'] = array();
-			$two_extensions                                  = array(
-				$this->extension( 'Active' ),
-				$this->extension( 'Active', array( 'plugin' => 'second/second.php' ) ),
-			);
+			$two_extensions                                  = array( $this->extension( 'Active' ), $this->extension( 'Active', array( 'plugin' => 'second/second.php' ) ) );
 			$this->updates( new \stdClass(), self::unmanaged( ... ), static fn (): array => $two_extensions )->register();
-
 			self::assertSame( array(), $GLOBALS['ran_booster_extension_update_actions'] );
 			self::assertSame( array(), $this->read_offers( array_fill_keys( array( 'example/example.php', 'second/second.php' ), $offer ) ) );
+
 			$notice_calls = 0;
 			$this->updates(
 				new \stdClass(),
@@ -175,32 +170,25 @@ final class ExtensionUpdatesTest extends TestCase {
 		// 1. Compatible active and inactive catalogue extensions register through one path and enforce descriptor admission.
 		$runtime                   = $this->recording_runtime();
 		$this->fail_ownership_read = false;
-		$ownership_throws          = 0;
+		$this->ownership_throws    = 0;
 		$this->updates(
 			$runtime,
-			function ( string $plugin ) use ( &$ownership_throws ): bool {
-				unset( $plugin );
-				if ( $this->fail_ownership_read ) {
-					++$ownership_throws;
-					throw new \RuntimeException( 'Synthetic ownership read failure.' );
-				}
-				return false;
-			},
+			$this->toggleable_ownership( 'Synthetic ownership read failure.' ),
 			fn (): array => array( $this->extension( 'Active' ), $this->extension( 'Installed, inactive' ) )
 		)->register();
 
 		self::assertCount( 2, $runtime->plugins );
 		self::assertSame( array(), $runtime->guards );
-		self::assertSame( 'manual', $runtime->plugins[0][5] );
-		self::assertSame( 'manual', $runtime->plugins[1][5] );
-		self::assertSame( 2097152, $runtime->plugins[0][7] );
-		self::assertSame( 2097152, $runtime->plugins[1][7] );
+		foreach ( $runtime->plugins as $registered ) {
+			self::assertSame( 'manual', $registered[5] );
+			self::assertSame( 2097152, $registered[7] );
+		}
 		self::assertTrue( ( $runtime->admissions[0] )( $this->descriptor() ) );
 		self::assertFalse( ( $runtime->admissions[0] )( $this->descriptor( version: '1.2.3-beta.2' ) ) );
 		self::assertFalse( ( $runtime->admissions[0] )( $this->descriptor( digest: str_repeat( 'b', 64 ) ) ) );
 		$this->fail_ownership_read = true;
 		self::assertFalse( ( $runtime->admissions[0] )( $this->descriptor() ) );
-		self::assertSame( 1, $ownership_throws );
+		self::assertSame( 1, $this->ownership_throws );
 
 		// 2. Descriptor admission rechecks the live catalogue entry rather than trusting registration-time compatibility.
 		$recheck_runtime = $this->recording_runtime();
@@ -213,7 +201,6 @@ final class ExtensionUpdatesTest extends TestCase {
 				return array( $this->extension( 'Active', array( 'compatible' => 1 === $calls ) ) );
 			}
 		)->register();
-
 		self::assertCount( 1, $recheck_runtime->plugins );
 		self::assertSame( array(), $recheck_runtime->guards );
 		self::assertFalse( ( $recheck_runtime->admissions[0] )( $this->descriptor() ) );
@@ -222,15 +209,7 @@ final class ExtensionUpdatesTest extends TestCase {
 		// 3. Offer suppression remains safe without WordPress hook functions loaded.
 		self::assertFalse( function_exists( 'add_filter' ) );
 		$headless_checks = 0;
-		$this->updates(
-			new \stdClass(),
-			static function ( string $plugin ) use ( &$headless_checks ): bool {
-				unset( $plugin );
-				++$headless_checks;
-				return false;
-			},
-			$active
-		)->register();
+		$this->updates( new \stdClass(), self::counting_unmanaged( $headless_checks ), $active )->register();
 		self::assertSame( 1, $headless_checks );
 
 		// Load WordPress hook stubs only after verifying headless offer-suppression safety above.
@@ -252,11 +231,7 @@ final class ExtensionUpdatesTest extends TestCase {
 		$ownership_checks = 0;
 		$this->updates(
 			$guard_runtime,
-			static function ( string $plugin ) use ( &$ownership_checks ): bool {
-				unset( $plugin );
-				++$ownership_checks;
-				return false;
-			},
+			self::counting_unmanaged( $ownership_checks ),
 			fn (): array => array( $this->extension( 'Active' ), $ineligible ),
 			static function () use ( &$allowed ): bool {
 				return $allowed;
@@ -279,33 +254,14 @@ final class ExtensionUpdatesTest extends TestCase {
 		$GLOBALS['ran_booster_extension_update_filters'] = array();
 		$this->start_log_capture();
 		try {
-			$this->updates(
-				new \stdClass(),
-				self::throwing_ownership( 'ghp_secret_register_extension_1234567890' ),
-				$active
-			)->register();
-
+			$this->updates( new \stdClass(), self::throwing_ownership( 'ghp_secret_register_extension_1234567890' ), $active )->register();
 			$admits_runtime            = $this->recording_runtime();
 			$this->fail_ownership_read = false;
-			$this->updates(
-				$admits_runtime,
-				function ( string $plugin ): bool {
-					unset( $plugin );
-					if ( $this->fail_ownership_read ) {
-						throw new \RuntimeException( 'ghp_secret_admits_extension_1234567890' );
-					}
-					return false;
-				},
-				$active
-			)->register();
+			$this->updates( $admits_runtime, $this->toggleable_ownership( 'ghp_secret_admits_extension_1234567890' ), $active )->register();
 			$this->fail_ownership_read = true;
 			self::assertFalse( ( $admits_runtime->admissions[0] )( $this->descriptor() ) );
 
-			$this->updates(
-				new \stdClass(),
-				self::throwing_ownership( 'ghp_secret_suppress_extension_1234567890' ),
-				static fn (): array => array( $ineligible )
-			)->register();
+			$this->updates( new \stdClass(), self::throwing_ownership( 'ghp_secret_suppress_extension_1234567890' ), static fn (): array => array( $ineligible ) )->register();
 			self::assertSame( array(), $this->read_offers( array( 'ineligible/ineligible.php' => $offer ) ) );
 
 			$lines           = $this->captured_log_lines();
@@ -315,9 +271,9 @@ final class ExtensionUpdatesTest extends TestCase {
 			self::assertCount( 3, $exception_lines );
 			self::assertStringContainsString( '"operation":"register_extension_updates"', $exception_lines[0] );
 			self::assertStringContainsString( '"operation":"admit_extension_update"', $exception_lines[1] );
-			self::assertStringContainsString( '"operation":"check_extension_ownership"', $exception_lines[2] );
-			self::assertStringContainsString( '"provider":"github"', $exception_lines[2] );
-			self::assertStringContainsString( '"package_slug":"ineligible"', $exception_lines[2] );
+			foreach ( array( '"operation":"check_extension_ownership"', '"provider":"github"', '"package_slug":"ineligible"' ) as $fragment ) {
+				self::assertStringContainsString( $fragment, $exception_lines[2] );
+			}
 
 			// Abnormal boot failures (registrar_unavailable, not_registered) still log.
 			$this->updates( new \stdClass(), self::unmanaged( ... ), $active )->register();
@@ -337,7 +293,7 @@ final class ExtensionUpdatesTest extends TestCase {
 
 		// 6. Dependency notice uses the admin-shell scope and follows translated Extensions submenu hook prefixes.
 		// Runs inside this isolated process because RAN\Admin\add_action() stubs loaded by sibling Admin tests shadow global add_action().
-		list( $output, $deferred ) = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
+		[ $output, $deferred ] = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
 		self::assertSame( '', $output );
 		self::assertStringContainsString( 'notice notice-warning inline', $deferred );
 		self::assertSame( 1, substr_count( $deferred, 'Native extension updates are unavailable' ) );
@@ -345,7 +301,7 @@ final class ExtensionUpdatesTest extends TestCase {
 		self::assertStringContainsString( 'class="notice notice-warning inline ran-wp-ui-notice ran-wp-ui-box-sizing is-warning"', $deferred );
 		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p>[^<]+</p></div><svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg></div>~', $deferred );
 
-		list( $output, $deferred ) = $this->render_unavailable_notice( 'plugins' );
+		[ $output, $deferred ] = $this->render_unavailable_notice( 'plugins' );
 		self::assertStringContainsString( 'notice notice-warning', $output );
 		self::assertStringNotContainsString( 'notice notice-warning inline', $output );
 		// The Plugins screen may not load the static Notice CSS; it renders a native WordPress admin notice.
@@ -355,20 +311,14 @@ final class ExtensionUpdatesTest extends TestCase {
 		self::assertSame( '', $deferred );
 
 		foreach ( array( 'dashboard', 'ran-booster_page_ran-booster-extensions' ) as $screen_id ) {
-			list( $output, $deferred ) = $this->render_unavailable_notice( $screen_id );
-			self::assertSame( '', $output );
-			self::assertSame( '', $deferred );
+			self::assertSame( array( '', '' ), $this->render_unavailable_notice( $screen_id ) );
 		}
 
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
-
-		list( $output, $deferred ) = $this->render_unavailable_notice( 'propulseur_page_ran-booster-extensions' );
+		[ $output, $deferred ]                            = $this->render_unavailable_notice( 'propulseur_page_ran-booster-extensions' );
 		self::assertSame( '', $output );
 		self::assertStringContainsString( 'notice notice-warning inline ran-wp-ui-notice', $deferred );
-
-		list( $output, $deferred ) = $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' );
-		self::assertSame( '', $output );
-		self::assertSame( '', $deferred );
+		self::assertSame( array( '', '' ), $this->render_unavailable_notice( 'booster_page_ran-booster-extensions' ) );
 	}
 
 	/**
@@ -384,6 +334,27 @@ final class ExtensionUpdatesTest extends TestCase {
 	private static function unmanaged( string $plugin ): bool {
 		unset( $plugin );
 		return false;
+	}
+
+	/** @return \Closure(string): bool */
+	private function toggleable_ownership( string $message ): \Closure {
+		return function ( string $plugin ) use ( $message ): bool {
+			unset( $plugin );
+			if ( $this->fail_ownership_read ) {
+				++$this->ownership_throws;
+				throw new \RuntimeException( $message );
+			}
+			return false;
+		};
+	}
+
+	/** @return \Closure(string): bool */
+	private static function counting_unmanaged( int &$checks ): \Closure {
+		return static function ( string $plugin ) use ( &$checks ): bool {
+			unset( $plugin );
+			++$checks;
+			return false;
+		};
 	}
 
 	/** @return \Closure(string): bool */
@@ -413,7 +384,6 @@ final class ExtensionUpdatesTest extends TestCase {
 		$output   = self::capture_output( $GLOBALS['ran_booster_extension_update_actions']['admin_notices'][0] );
 		$deferred = self::capture_output( BoosterNoticeScope::render_shell_notices( ... ) );
 		self::assertSame( '', self::capture_output( BoosterNoticeScope::render_shell_notices( ... ) ) );
-
 		return array( $output, $deferred );
 	}
 
@@ -438,41 +408,21 @@ final class ExtensionUpdatesTest extends TestCase {
 			public array $admissions = array();
 			/** @var list<callable> */
 			public array $guards = array();
-
 			public function __construct( private bool $register_result ) {}
-
-			public function with_descriptor_admission( callable $admission ): object {
+			public function with_descriptor_admission( callable $admission ): self {
 				$this->admissions[] = $admission;
-
-				return new class(
-					function ( array $arguments ): void {
-						$this->plugins[] = $arguments;
-					},
-					function ( callable $guard ): void {
-						$this->guards[] = $guard;
-					},
-					$this->register_result
-				) {
-					/**
-					 * @param \Closure(array<array-key, mixed>): void $record_plugin
-					 * @param \Closure(callable): void                $record_guard
-					 */
-					public function __construct( private \Closure $record_plugin, private \Closure $record_guard, private bool $register_result ) {}
-
-					public function with_operation_guard( callable $guard ): object {
-						( $this->record_guard )( $guard );
-						return clone $this;
-					}
-
-					public function plugin( mixed ...$arguments ): object {
-						( $this->record_plugin )( $arguments );
-						return $this;
-					}
-
-					public function register(): bool {
-						return $this->register_result;
-					}
-				};
+				return $this;
+			}
+			public function with_operation_guard( callable $guard ): self {
+				$this->guards[] = $guard;
+				return $this;
+			}
+			public function plugin( mixed ...$arguments ): self {
+				$this->plugins[] = $arguments;
+				return $this;
+			}
+			public function register(): bool {
+				return $this->register_result;
 			}
 		};
 	}
@@ -499,12 +449,11 @@ final class ExtensionUpdatesTest extends TestCase {
 
 	private function descriptor( string $version = '1.2.3-beta.1', string $digest = '' ): IdentityDescriptor {
 		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
-		$digest = '' === $digest ? str_repeat( 'a', 64 ) : $digest;
 		return IdentityDescriptor::create(
 			array(
 				'artifact_filename'          => 'example.zip',
 				'artifact_identity'          => 'asset-1',
-				'artifact_sha256'            => $digest,
+				'artifact_sha256'            => '' === $digest ? str_repeat( 'a', 64 ) : $digest,
 				'artifact_size'              => 100,
 				'assurance_facts'            => array_fill_keys( array( 'exact_artifact_identity', 'exact_commit_identity', 'exact_reacquisition_supported', 'exact_release_identity', 'provenance_verified', 'publication_immutable', 'repository_identity_stable', 'trusted_digest_source' ), true ),
 				'canonical_update_uri'       => 'https://github.com/owner/example',

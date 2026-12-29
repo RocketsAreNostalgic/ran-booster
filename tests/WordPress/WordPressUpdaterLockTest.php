@@ -11,11 +11,12 @@ namespace RAN\Tests\WordPress;
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\DeploymentStorageFailure;
-use RAN\Logging\BoosterLogger;
-use RAN\Logging\TemporaryDebugCapture;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
@@ -23,7 +24,11 @@ use RuntimeException;
 
 require_once __DIR__ . '/../Deployment/AttemptRepositoryDatabase.php';
 
+/** Verifies WordPressUpdaterLock ownership records, lease expiry, contention refusal, and storage-failure boundaries. */
 final class WordPressUpdaterLockTest extends TestCase {
+	use AssertsExceptions;
+	use CapturesBoosterLog;
+
 	private const OWNER = 'ran_booster_updater_lock_owner';
 
 	private AttemptRepositoryDatabase $database;
@@ -68,41 +73,35 @@ final class WordPressUpdaterLockTest extends TestCase {
 	}
 
 	public function test_stale_reclamation_dispatches_release_with_the_observed_token(): void {
-		$stale = (string) ( time() - 7200 );
+		$stale    = (string) ( time() - 7200 );
+		$released = array();
 		$this->database->option_rows['auto_updater.lock'] = $stale;
-		$lock  = new class() extends WordPressUpdaterLock {
-			/** @var list<string> */
-			public array $released = array();
-			public function release( string $token ): bool {
-				$this->released[] = $token;
-				return parent::release( $token );
+		$lock  = $this->lock_with(
+			on_release: static function ( string $token, callable $parent_release ) use ( &$released ): bool {
+				$released[] = $token;
+				return $parent_release( $token );
 			}
-		};
+		);
 		$token = $lock->acquire();
-		self::assertSame( array( $stale ), $lock->released );
+		self::assertSame( array( $stale ), $released );
 		self::assertNotSame( $stale, $token );
 		self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
 		self::assertTrue( $lock->release( $token ) );
 	}
 
-	public function test_current_token_is_read_only_and_release_cannot_remove_a_replacement(): void {
+	public function test_current_token_is_read_only_and_contention_preserves_existing_tokens(): void {
 		$lock  = new WordPressUpdaterLock();
 		$fresh = (string) ( time() + 600 );
 		$this->database->option_rows['auto_updater.lock'] = $fresh;
 		self::assertSame( $fresh, $lock->current_token() );
 		self::assertFalse( $lock->release( 'foreign-token' ) );
 		self::assertSame( $fresh, $this->database->option_rows['auto_updater.lock'] );
-		self::assertSame( array(), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 		foreach ( array( 'malformed', (string) ( time() - 7200 ) ) as $inactive ) {
 			$this->database->option_rows['auto_updater.lock'] = $inactive;
 			self::assertNull( $lock->current_token() );
 			self::assertSame( $inactive, $this->database->option_rows['auto_updater.lock'] );
 		}
-	}
-
-	public function test_fresh_and_malformed_contention_preserve_the_existing_token_and_core_message(): void {
-		$lock = new WordPressUpdaterLock();
-		foreach ( array( 'malformed', (string) ( time() + 600 ) ) as $held ) {
+		foreach ( array( 'malformed', $fresh ) as $held ) {
 			$this->database->option_rows['auto_updater.lock'] = $held;
 			$this->assert_acquire_refused( $lock );
 			self::assertSame( $held, $this->database->option_rows['auto_updater.lock'] );
@@ -110,7 +109,7 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_booster_attempt_cache_deletes'] );
 	}
 
-	public function test_storage_failures_use_the_core_safe_failure_without_database_details(): void {
+	public function test_storage_failures_and_invalid_wpdb_fail_closed_without_database_details(): void {
 		$lock                                = new WordPressUpdaterLock();
 		$this->database->fail_query_contains = 'INSERT IGNORE';
 		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchFailure::class );
@@ -122,10 +121,7 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$this->database->option_rows['auto_updater.lock'] = '1700000000';
 		$this->assert_core_storage_failure( static fn (): bool => $lock->release( '1700000000' ), BranchFailure::class );
 		self::assertSame( '1700000000', $this->database->option_rows['auto_updater.lock'] );
-	}
 
-	public function test_missing_or_magic_only_options_fail_closed_before_database_access(): void {
-		$lock  = new WordPressUpdaterLock();
 		$magic = new class() {
 			public int $reads = 0;
 			public function __get( string $name ): string {
@@ -142,90 +138,69 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertSame( 0, $magic->reads );
 	}
 
-	public function test_run_keeps_virtual_dispatch_and_callback_exception_identity(): void {
-		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'subclass-token' );
-		$lock->expects( self::once() )->method( 'release' )->with( 'subclass-token' )->willReturn( true );
-		$failure = new RuntimeException( 'callback failure' );
-		$this->expectExceptionObject( $failure );
-		try {
-			$lock->run( static fn () => throw $failure );
-		} catch ( RuntimeException $caught ) {
-			self::assertSame( $failure, $caught );
-			throw $caught;
-		}
-	}
-
-	public function test_run_keeps_named_acquisition_message_and_previous_cause(): void {
-		$failure = new RuntimeException( 'acquisition failure' );
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'custom acquisition' );
-		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'acquire' )->willThrowException( $failure );
-		$lock->expects( self::never() )->method( 'release' );
-		try {
-			$lock->run( static fn () => self::fail( 'Acquisition failed before this operation.' ), acquire_failure_message: 'custom acquisition' );
-		} catch ( RuntimeException $caught ) {
-			self::assertSame( 'custom acquisition', $caught->getMessage() );
-			self::assertSame( $failure, $caught->getPrevious() );
-			throw $caught;
-		}
-	}
-
-	public function test_run_keeps_named_release_message_and_the_failed_operation_as_cause(): void {
-		$failure           = new RuntimeException( 'release failure' );
-		$operation_failure = new RuntimeException( 'operation failure' );
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'custom release' );
-		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'subclass-token' );
-		$lock->expects( self::once() )->method( 'release' )->with( 'subclass-token' )->willThrowException( $failure );
-		try {
-			$lock->run( static fn () => throw $operation_failure, release_failure_message: 'custom release' );
-		} catch ( RuntimeException $caught ) {
-			self::assertSame( 'custom release', $caught->getMessage() );
-			// The failed operation stays the cause; the release failure is the outcome.
-			self::assertSame( $operation_failure, $caught->getPrevious() );
-			throw $caught;
-		}
-	}
-
-	public function test_run_keeps_the_failed_operation_as_cause_when_release_fails_without_a_message(): void {
-		$operation_failure = new RuntimeException( 'operation failure' );
-		$releases          = array(
-			'thrown'  => new RuntimeException( 'release failure' ),
-			'refused' => false,
+	/** @return array<string, array{string|\Throwable, bool|\Throwable|null, ?string, ?string, string}> */
+	public static function run_exception_cases(): array {
+		return array(
+			'callback exception preserves identity'  => array( 'subclass-token', true, null, null, 'callback' ),
+			'named acquisition keeps cause'          => array( new RuntimeException( 'acquisition failure' ), null, 'custom acquisition', null, 'acquire' ),
+			'named release keeps failed op as cause' => array( 'subclass-token', new RuntimeException( 'release failure' ), null, 'custom release', 'release' ),
 		);
-		$caught_cases      = array();
-		$logged            = array();
-		foreach ( $releases as $case => $release ) {
-			$logged[ $case ] = $this->logged_lines(
-				function () use ( $case, $operation_failure, $release, &$caught_cases ): void {
-					$lock   = $this->createMock( WordPressUpdaterLock::class );
-					$method = $lock->expects( self::once() )->method( 'release' )->with( 'subclass-token' );
-					$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'subclass-token' );
-					if ( false === $release ) {
-						$method->willReturn( false );
-					} else {
-						$method->willThrowException( $release );
-					}
-					try {
-						$lock->run( static fn () => throw $operation_failure );
-					} catch ( RuntimeException $caught ) {
-						self::assertSame( 'The WordPress updater lock could not be released.', $caught->getMessage(), $case );
-						self::assertSame( $operation_failure, $caught->getPrevious(), $case );
-						$caught_cases[] = $case;
-					}
-				}
-			);
-		}
-		self::assertSame( array_keys( $releases ), $caught_cases, 'A failed release must not be hidden.' );
+	}
+
+	#[DataProvider( 'run_exception_cases' )]
+	public function test_run_preserves_exception_identity_messages_and_causes(
+		string|\Throwable $acquire,
+		bool|\Throwable|null $release,
+		?string $acquire_message,
+		?string $release_message,
+		string $mode
+	): void {
+		$lock      = $this->mock_lock( $acquire, $release );
+		$operation = new RuntimeException( 'operation failure' );
+		$callback  = 'acquire' === $mode
+			? static fn () => self::fail( 'Acquisition failed before this operation.' )
+			: static fn () => throw $operation;
+		$caught    = self::assert_throws(
+			RuntimeException::class,
+			static fn () => $lock->run( $callback, acquire_failure_message: $acquire_message, release_failure_message: $release_message ),
+			expected_message: $acquire_message ?? $release_message
+		);
+		// The failed operation stays the cause on release failure; callback exceptions keep identity.
+		self::assertSame(
+			'acquire' === $mode ? $acquire : $operation,
+			'callback' === $mode ? $caught : $caught->getPrevious()
+		);
+	}
+
+	/** @return array<string, array{bool|\Throwable, string}> */
+	public static function release_failure_log_cases(): array {
+		return array(
+			'thrown'  => array( new RuntimeException( 'release failure' ), 'release_failed' ),
+			'refused' => array( false, 'not_released' ),
+		);
+	}
+
+	#[DataProvider( 'release_failure_log_cases' )]
+	public function test_run_keeps_the_failed_operation_as_cause_when_release_fails_without_a_message(
+		bool|\Throwable $release,
+		string $expected_event
+	): void {
+		$operation_failure = new RuntimeException( 'operation failure' );
+		$lock              = $this->mock_lock( 'subclass-token', $release );
+		$logged            = $this->logged_lines(
+			static function () use ( $lock, $operation_failure ): void {
+				$caught = self::assert_throws(
+					RuntimeException::class,
+					static fn () => $lock->run( static fn () => throw $operation_failure ),
+					'A failed release must not be hidden.',
+					'The WordPress updater lock could not be released.'
+				);
+				self::assertSame( $operation_failure, $caught->getPrevious() );
+			}
+		);
 		// The thrown and the refused release stay distinguishable in the log.
 		self::assertSame(
-			array(
-				'thrown'  => array( '[ran-booster] updater lock release failed {"step":"updater_lock_release","event":"release_failed","outcome_code":"operation_failed"}' ),
-				'refused' => array( '[ran-booster] updater lock release failed {"step":"updater_lock_release","event":"not_released","outcome_code":"operation_failed"}' ),
-			),
+			array( sprintf( '[ran-booster] updater lock release failed {"step":"updater_lock_release","event":"%s","outcome_code":"operation_failed"}', $expected_event ) ),
 			$logged
 		);
 	}
@@ -242,17 +217,16 @@ final class WordPressUpdaterLockTest extends TestCase {
 		// The Branch updater reads time() itself: repeat until every check ran inside one second.
 		do {
 			$now     = time();
-			$lock    = $this->lock_at( $now );
+			$lock    = $this->lock_with( $now );
 			$cutoff  = $now - 3600;
-			$rows    = array(
+			$results = array();
+			foreach ( array(
 				'live_after_cutoff' => ( $cutoff + 1 ) . '.000000000000000000000000000',
 				'fractional_cutoff' => $cutoff . '.500000000000000000000000000',
 				'integer_cutoff'    => (string) $cutoff,
 				'leading_zero'      => '0' . $cutoff,
 				'overflow_int'      => '9999999999999999999',
-			);
-			$results = array();
-			foreach ( $rows as $label => $row ) {
+			) as $label => $row ) {
 				$this->database->option_rows['auto_updater.lock'] = $row;
 				$blocking      = $lock->is_occupied( false );
 				$upstream_live = $row === $lock->current_token();
@@ -268,15 +242,20 @@ final class WordPressUpdaterLockTest extends TestCase {
 			}
 		} while ( time() !== $now );
 		// Integer-second cutoff: one second past the cutoff is live; exact cutoff (with or without fraction) is expired; leading-zero and overflowing tokens stay malformed and blocking.
-		self::assertSame( array( true, true, false ), $results['live_after_cutoff'] );
-		self::assertSame( array( false, false, true ), $results['fractional_cutoff'] );
-		self::assertSame( array( false, false, true ), $results['integer_cutoff'] );
-		self::assertSame( array( true, false, false ), $results['leading_zero'] );
-		self::assertSame( array( true, false, false ), $results['overflow_int'] );
+		self::assertSame(
+			array(
+				'live_after_cutoff' => array( true, true, false ),
+				'fractional_cutoff' => array( false, false, true ),
+				'integer_cutoff'    => array( false, false, true ),
+				'leading_zero'      => array( true, false, false ),
+				'overflow_int'      => array( true, false, false ),
+			),
+			$results
+		);
 	}
 
 	public function test_every_booster_acquisition_records_its_owner_and_release_removes_it(): void {
-		$lock  = $this->lock_at( 1700000000 );
+		$lock  = $this->lock_with( 1700000000 );
 		$token = $lock->acquire( 'branch_deployment' );
 		self::assertSame( $token . '|branch_deployment|1700000000', $this->database->option_rows[ self::OWNER ] );
 		self::assertSame(
@@ -291,15 +270,16 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertSame( array(), $this->database->option_rows );
 
 		// Callers that pass no operation, or an invalid code, record the generic one.
-		$token = $lock->acquire();
-		self::assertSame( WordPressUpdaterLock::DEFAULT_OPERATION, $lock->recorded_owner()['operation'] ?? null );
-		self::assertTrue( $lock->release( $token ) );
-		$token = $lock->acquire( 'Not A Code' );
-		self::assertSame( $token . '|package_operation|1700000000', $this->database->option_rows[ self::OWNER ] );
-		self::assertTrue( $lock->release( $token ) );
+		foreach ( array( WordPressUpdaterLock::DEFAULT_OPERATION, 'Not A Code' ) as $input ) {
+			$token = $lock->acquire( $input );
+			self::assertSame( $token . '|package_operation|1700000000', $this->database->option_rows[ self::OWNER ] );
+			self::assertSame( WordPressUpdaterLock::DEFAULT_OPERATION, $lock->recorded_owner()['operation'] ?? null );
+			self::assertTrue( $lock->release( $token ) );
+		}
+
 		$seen = null;
 		$lock->run(
-			function () use ( $lock, &$seen ): void {
+			static function () use ( $lock, &$seen ): void {
 				$seen = $lock->recorded_owner()['operation'] ?? null;
 			},
 			owner_operation: 'extension_install'
@@ -366,35 +346,31 @@ final class WordPressUpdaterLockTest extends TestCase {
 
 	public function test_a_request_that_lost_the_lock_before_recording_its_owner_never_runs_the_operation(): void {
 		$other  = '1700000000.' . str_repeat( '7', 27 );
-		$lock   = new class( $this->database, $other ) extends WordPressUpdaterLock {
-			private bool $paused = false;
-
-			public function __construct( private AttemptRepositoryDatabase $db, private string $other ) {
-				parent::__construct();
-			}
-
-			protected function now(): int {
+		$paused = false;
+		$lock   = $this->lock_with(
+			now: function () use ( $other, &$paused ): int {
 				// Another owner takes the lock while this request pauses between acquiring it and recording its owner.
-				if ( ! $this->paused && isset( $this->db->option_rows['auto_updater.lock'] ) ) {
-					$this->paused                               = true;
-					$this->db->option_rows['auto_updater.lock'] = $this->other;
-					$this->db->option_rows['ran_booster_updater_lock_owner'] = $this->other . '|package_operation|1700000000';
+				if ( ! $paused && isset( $this->database->option_rows['auto_updater.lock'] ) ) {
+					$paused = true;
+					$this->database->option_rows['auto_updater.lock'] = $other;
+					$this->database->option_rows[ self::OWNER ]       = $other . '|package_operation|1700000000';
 				}
 				return time();
 			}
-		};
+		);
 		$ran    = array();
 		$logged = $this->logged_lines(
 			static function () use ( $lock, &$ran ): void {
-				try {
-					$lock->run(
+				$failure = self::assert_throws(
+					RuntimeException::class,
+					static fn () => $lock->run(
 						static function () use ( &$ran ): void {
 							$ran[] = 'operation';
 						}
-					);
-				} catch ( RuntimeException $failure ) {
-					$ran[] = $failure->getMessage();
-				}
+					),
+					expected_message: 'The WordPress updater is already running.'
+				);
+				$ran[]   = $failure->getMessage();
 			}
 		);
 		self::assertSame( array( 'The WordPress updater is already running.' ), $ran );
@@ -405,109 +381,48 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertNull( WordPressUpdaterLock::take_refusal() );
 	}
 
-	/**
-	 * @param callable(): void $action
-	 * @return list<string>
-	 */
-	private function logged_lines( callable $action ): array {
-		$directory = sys_get_temp_dir() . '/ran-updater-lock-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
-		BoosterLogger::configure_capture( $capture );
-		try {
-			$capture->start();
-			$action();
-			return array_values( array_map( 'strval', array_column( $capture->snapshot()['entries'], 'line' ) ) );
-		} finally {
-			BoosterLogger::configure_capture( null );
-			if ( ! is_link( $directory ) && is_dir( $directory ) ) {
-				$entries = scandir( $directory );
-				foreach ( is_array( $entries ) ? array_diff( $entries, array( '.', '..' ) ) : array() as $entry ) {
-					$path = $directory . '/' . $entry;
-					if ( is_link( $path ) || is_file( $path ) ) {
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
-						unlink( $path );
-					}
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
-				rmdir( $directory );
-			}
-		}
-	}
+	public function test_stale_reclamation_release_override_failures_preserve_identity_or_reclassify_storage_causes(): void {
+		$stale = (string) ( time() - 7200 );
 
-	private function lock_at( int $now ): WordPressUpdaterLock {
-		return new class( $now ) extends WordPressUpdaterLock {
-			public function __construct( private int $fixed_now ) {
-				parent::__construct();
+		// 1. Ordinary override exception propagates without reclassification.
+		$this->database->option_rows['auto_updater.lock'] = $stale;
+		$ordinary = new RuntimeException( 'ordinary release callback' );
+		$seen     = '';
+		$lock     = $this->lock_with(
+			on_release: static function ( string $token ) use ( $ordinary, &$seen ): never {
+				$seen = $token;
+				throw $ordinary;
 			}
+		);
+		self::assertSame( $ordinary, self::assert_throws( RuntimeException::class, $lock->acquire( ... ), 'An ordinary override exception must propagate without reclassification.' ) );
+		self::assertSame( $stale, $seen );
 
-			protected function now(): int {
-				return $this->fixed_now;
-			}
-		};
-	}
+		// 2. Foreign BranchFailure storage failure is reclassified to DeploymentStorageFailure.
+		$this->database->option_rows['auto_updater.lock'] = $stale;
+		$this->assert_core_storage_failure(
+			$this->lock_with( on_release: static fn ( string $token ): never => throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, $token ) )->acquire( ... ),
+			BranchFailure::class
+		);
 
-	public function test_ordinary_release_override_failure_preserves_its_identity_during_stale_acquisition(): void {
-		$this->database->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
-		$failure = new RuntimeException( 'ordinary release callback' );
-		$lock    = new class( $failure ) extends WordPressUpdaterLock {
-			public string $seen = '';
-			public function __construct( private RuntimeException $failure ) {
-				parent::__construct();
-			}
-			public function release( string $token ): bool {
-				$this->seen = $token;
-				throw $this->failure;
-			}
-		};
-		try {
-			$lock->acquire();
-			self::fail( 'An ordinary override exception must propagate without reclassification.' );
-		} catch ( RuntimeException $caught ) {
-			self::assertSame( $failure, $caught );
-			self::assertSame( $this->database->option_rows['auto_updater.lock'], $lock->seen );
-		}
-	}
+		// 3. Nested database root cause is preserved without leaking secrets in the outer message.
+		$this->database->option_rows['auto_updater.lock'] = $stale;
 
-	public function test_foreign_branch_storage_failure_from_a_release_override_is_reclassified(): void {
-		$this->database->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
-		$lock = new class() extends WordPressUpdaterLock {
-			public function release( string $token ): bool {
-				throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, $token );
-			}
-		};
-		$this->assert_core_storage_failure( $lock->acquire( ... ), BranchFailure::class );
-	}
-
-	public function test_guard_storage_preserves_nested_database_cause_chain_without_exposing_it_in_message(): void {
 		$root_cause = new RuntimeException( 'MySQL server has gone away: secret-db-canary' );
-		$lock       = new class( $root_cause ) extends WordPressUpdaterLock {
-			public function __construct( private RuntimeException $cause ) {
-				parent::__construct();
-			}
-			public function release( string $token ): bool {
-				unset( $token );
-				throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'WordPress updater database is unavailable.', $this->cause );
-			}
-		};
-		$this->database->option_rows['auto_updater.lock'] = (string) ( time() - 7200 );
-
-		try {
-			$lock->acquire();
-			self::fail( 'Nested lock storage failure must fail closed.' );
-		} catch ( DeploymentStorageFailure $failure ) {
-			self::assertSame( DeploymentStorageFailure::unavailable()->getMessage(), $failure->getMessage() );
-			self::assertStringNotContainsString( 'secret-db-canary', $failure->getMessage() );
-			$branch_cause = $failure->getPrevious();
-			self::assertInstanceOf( BranchFailure::class, $branch_cause );
-			self::assertSame( $root_cause, $branch_cause->getPrevious() );
-		}
+		$failure    = self::assert_throws(
+			DeploymentStorageFailure::class,
+			$this->lock_with( on_release: static fn (): never => throw BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'WordPress updater database is unavailable.', $root_cause ) )->acquire( ... ),
+			'Nested lock storage failure must fail closed.',
+			DeploymentStorageFailure::unavailable()->getMessage()
+		);
+		self::assertStringNotContainsString( 'secret-db-canary', $failure->getMessage() );
+		$branch_cause = $failure->getPrevious();
+		self::assertInstanceOf( BranchFailure::class, $branch_cause );
+		self::assertSame( $root_cause, $branch_cause->getPrevious() );
 	}
 
-	public function test_is_occupied_can_exclude_valid_expired_rows_while_still_blocking_live_and_malformed_rows(): void {
+	public function test_is_occupied_and_empty_or_malformed_lock_rows_fail_closed_like_wordpress_wpdb(): void {
 		$now  = 1700000000;
-		$lock = $this->lock_at( $now );
+		$lock = $this->lock_with( $now );
 		self::assertFalse( $lock->is_occupied() );
 		self::assertFalse( $lock->is_occupied( false ) );
 
@@ -523,33 +438,31 @@ final class WordPressUpdaterLockTest extends TestCase {
 			self::assertTrue( $lock->is_occupied( false ) );
 			self::assertSame( $blocking, WordPressUpdaterLock::take_refusal() );
 		}
-	}
-
-	public function test_empty_and_null_lock_rows_are_distinguished_from_absent_rows_like_wordpress_wpdb(): void {
-		$now  = 1700000000;
-		$lock = $this->lock_at( $now );
 
 		// 1. WordPress wpdb::get_var() returns null for option_value = '', while get_row(..., 'ARRAY_A') returns the row.
 		$this->database->option_rows['auto_updater.lock'] = '';
+
 		$query = $this->database->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', 'wp_options', 'auto_updater.lock' );
 		self::assertNull( $this->database->get_var( $query ) );
 		self::assertSame( array( 'option_value' => '' ), $this->database->get_row( $query, 'ARRAY_A' ) );
 
-		self::assertTrue( $lock->is_occupied( true ) );
-		self::assertSame( '', WordPressUpdaterLock::take_refusal() );
-		self::assertTrue( $lock->is_occupied( false ) );
-		self::assertSame( '', WordPressUpdaterLock::take_refusal() );
-		$this->assert_acquire_refused( $lock, 'An empty auto_updater.lock row must fail closed.' );
-		self::assertSame( '', $this->database->option_rows['auto_updater.lock'] );
-
-		// 2. Existing row with SQL NULL or non-string option_value also fails closed, whereas null row means absent.
-		foreach ( array( null, 42 ) as $malformed_value ) {
-			$this->set_wpdb( $this->wpdb_returning_row( array( 'option_value' => $malformed_value ) ) );
+		// 2. Empty, SQL NULL, and non-string option_value rows all fail closed, whereas null row means absent.
+		foreach ( array(
+			'empty'    => array( null, 'An empty auto_updater.lock row must fail closed.' ),
+			'sql null' => array( $this->wpdb_returning_row( array( 'option_value' => null ) ), 'A malformed non-string auto_updater.lock row must fail closed.' ),
+			'integer'  => array( $this->wpdb_returning_row( array( 'option_value' => 42 ) ), 'A malformed non-string auto_updater.lock row must fail closed.' ),
+		) as [ $wpdb_override, $fail_message ] ) {
+			if ( null !== $wpdb_override ) {
+				$this->set_wpdb( $wpdb_override );
+			}
 			self::assertTrue( $lock->is_occupied( true ) );
 			self::assertSame( '', WordPressUpdaterLock::take_refusal() );
 			self::assertTrue( $lock->is_occupied( false ) );
 			self::assertSame( '', WordPressUpdaterLock::take_refusal() );
-			$this->assert_acquire_refused( $lock, 'A malformed non-string auto_updater.lock row must fail closed.' );
+			$this->assert_acquire_refused( $lock, $fail_message );
+			if ( null === $wpdb_override ) {
+				self::assertSame( '', $this->database->option_rows['auto_updater.lock'] );
+			}
 		}
 
 		// 3. Unexpected non-row return from get_row() fails closed as a storage failure.
@@ -557,32 +470,79 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$this->assert_core_storage_failure( static fn (): bool => $lock->is_occupied() );
 	}
 
+	/**
+	 * @param callable(): void $action
+	 * @return list<string>
+	 */
+	private function logged_lines( callable $action ): array {
+		$this->start_log_capture();
+		try {
+			$action();
+			return $this->captured_log_lines();
+		} finally {
+			$this->stop_log_capture();
+		}
+	}
+
+	private function mock_lock( string|\Throwable $acquire, bool|\Throwable|null $release ): WordPressUpdaterLock {
+		$lock           = $this->createMock( WordPressUpdaterLock::class );
+		$acquire_expect = $lock->expects( self::once() )->method( 'acquire' );
+		$acquire instanceof \Throwable ? $acquire_expect->willThrowException( $acquire ) : $acquire_expect->willReturn( $acquire );
+		if ( null === $release ) {
+			$lock->expects( self::never() )->method( 'release' );
+		} else {
+			$release_expect = $lock->expects( self::once() )->method( 'release' )->with( $acquire );
+			$release instanceof \Throwable ? $release_expect->willThrowException( $release ) : $release_expect->willReturn( $release );
+		}
+
+		return $lock;
+	}
+
+	/**
+	 * @param int|(callable(): int)|null                          $now
+	 * @param (callable(string, callable(string): bool): bool)|null $on_release
+	 */
+	private function lock_with( int|callable|null $now = null, ?callable $on_release = null ): WordPressUpdaterLock {
+		$now_cb     = is_int( $now ) ? static fn (): int => $now : ( null === $now ? null : \Closure::fromCallable( $now ) );
+		$release_cb = null === $on_release ? null : \Closure::fromCallable( $on_release );
+
+		return new class( $now_cb, $release_cb ) extends WordPressUpdaterLock {
+			/**
+			 * @param (\Closure(): int)|null                              $now_cb
+			 * @param (\Closure(string, callable(string): bool): bool)|null $release_cb
+			 */
+			public function __construct( private ?\Closure $now_cb, private ?\Closure $release_cb ) {
+				parent::__construct();
+			}
+			protected function now(): int {
+				return null !== $this->now_cb ? ( $this->now_cb )() : parent::now();
+			}
+			public function release( string $token ): bool {
+				return null !== $this->release_cb ? ( $this->release_cb )( $token, parent::release( ... ) ) : parent::release( $token );
+			}
+		};
+	}
+
 	private function set_wpdb( mixed $database ): void {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated lock test swaps the WordPress database boundary.
 		$GLOBALS['wpdb'] = $database;
 	}
 
-	/**
-	 * @param array<string, mixed> $row
-	 */
+	/** @param array<string, mixed> $row */
 	private function wpdb_returning_row( array $row ): object {
 		return new class( $row ) {
 			public string $options    = 'wp_options';
 			public string $last_error = '';
-
 			/** @param array<string, mixed> $row */
 			public function __construct( private array $row ) {}
-
 			public function prepare( string $query, mixed ...$args ): string {
 				unset( $args );
 				return $query;
 			}
-
 			public function query( string $query ): int {
 				unset( $query );
 				return 0;
 			}
-
 			/** @return array<string, mixed> */
 			public function get_row( string $query, string $output = 'OBJECT' ): array {
 				unset( $query, $output );
@@ -592,30 +552,16 @@ final class WordPressUpdaterLockTest extends TestCase {
 	}
 
 	private function assert_acquire_refused( WordPressUpdaterLock $lock, string $fail_message = 'An occupied updater lock must not admit another owner.' ): void {
-		try {
-			$lock->acquire();
-			self::fail( $fail_message );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'The WordPress updater is already running.', $failure->getMessage() );
-		}
+		self::assert_throws( RuntimeException::class, $lock->acquire( ... ), $fail_message, 'The WordPress updater is already running.' );
 	}
 
 	/**
-	 * @param callable(): mixed          $operation
+	 * @param callable(): mixed             $operation
 	 * @param class-string<\Throwable>|null $expected_previous_class
 	 */
 	private function assert_core_storage_failure( callable $operation, ?string $expected_previous_class = null ): void {
-		try {
-			$operation();
-			self::fail( 'Uncertain database access must fail closed.' );
-		} catch ( DeploymentStorageFailure $failure ) {
-			self::assertSame( DeploymentStorageFailure::unavailable()->getMessage(), $failure->getMessage() );
-			self::assertSame( 0, $failure->getCode() );
-			if ( null === $expected_previous_class ) {
-				self::assertNull( $failure->getPrevious() );
-			} else {
-				self::assertInstanceOf( $expected_previous_class, $failure->getPrevious() );
-			}
-		}
+		$failure = self::assert_throws( DeploymentStorageFailure::class, $operation, 'Uncertain database access must fail closed.', DeploymentStorageFailure::unavailable()->getMessage() );
+		self::assertSame( 0, $failure->getCode() );
+		null === $expected_previous_class ? self::assertNull( $failure->getPrevious() ) : self::assertInstanceOf( $expected_previous_class, $failure->getPrevious() );
 	}
 }

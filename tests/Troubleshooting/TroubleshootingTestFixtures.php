@@ -97,18 +97,17 @@ final class TroubleshootingTestFixtures {
 	}
 
 	/**
-	 * Build an in-memory ActivityStore primed with the current schema version and optional read rows.
+	 * Build an in-memory ActivityStore and backing connection primed with optional read rows.
 	 *
-	 * @param list<object>           $rows
-	 * @param-out ActivityConnection $connection
+	 * @param list<object> $rows
+	 * @return array{0: ActivityStore, 1: ActivityConnection}
 	 */
-	public static function activity_store( array $rows = array(), ?ActivityConnection &$connection = null ): ActivityStore {
-		$connection                              = new ActivityConnection();
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+	public static function activity_store( array $rows = array() ): array {
+		$connection = new ActivityConnection();
 		if ( array() !== $rows ) {
 			$connection->read_results = array( $rows );
 		}
-		return new ActivityStore( $connection );
+		return array( new ActivityStore( $connection ), $connection );
 	}
 
 	/** @param array<string, mixed> $extra */
@@ -143,13 +142,8 @@ final class TroubleshootingTestFixtures {
 		);
 	}
 
-	/**
-	 * Build an in-memory WebhookStateStore backed by a caller-resettable storage array.
-	 *
-	 * @param array{exists: bool, value: mixed}|null $storage
-	 * @param-out array{exists: bool, value: mixed}  $storage
-	 */
-	public static function in_memory_webhook_store( ?array &$storage = null ): WebhookStateStore {
+	/** Build an in-memory WebhookStateStore backed by private closure state. */
+	public static function in_memory_webhook_store(): WebhookStateStore {
 		$storage = array(
 			'exists' => false,
 			'value'  => array(),

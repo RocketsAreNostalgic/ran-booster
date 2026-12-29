@@ -425,7 +425,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_diagnose_surfaces_retained_webhook_intake_rejections_safely_for_every_closed_reason(): void {
-		$store   = TroubleshootingTestFixtures::in_memory_webhook_store( $storage );
+		$store   = TroubleshootingTestFixtures::in_memory_webhook_store();
 		$service = $this->service( webhook_state: $store );
 		self::assertCount( 5, $service->diagnose()['results'] );
 		self::assertNull( $service->webhook_intake_rejection_result() );
@@ -440,7 +440,7 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 			self::assert_diagnostic( $row, 'local.webhook_intake.rejected', ProviderDiagnosticResult::WARNING, array( $reason, WebhookStateStore::utc_seconds( $timestamp ) ), context: $reason );
 		}
 
-		$store   = TroubleshootingTestFixtures::in_memory_webhook_store( $storage );
+		$store   = TroubleshootingTestFixtures::in_memory_webhook_store();
 		$service = $this->service( webhook_state: $store );
 		foreach ( array(
 			array( 'signature_missing', '2026-09-03T10:00:00Z', 'missing webhook signature header', array( 'stripping the signature header' ), array(), true ),
@@ -464,11 +464,26 @@ final class LocalTroubleshootingServiceTest extends TestCase {
 		self::assertLessThanOrEqual( 512, strlen( $multi_row->message ) );
 		self::assert_diagnostic( $multi_row, 'local.webhook_intake.rejected', ProviderDiagnosticResult::WARNING, array( 'bb signature_malformed at 2026-09-03T10:10:00Z', 'gh signature_mismatch at 2026-09-03T10:05:00Z', 'and 1 more provider.' ) );
 
-		$store   = TroubleshootingTestFixtures::in_memory_webhook_store( $storage );
+		$storage = array(
+			'exists' => false,
+			'value'  => array(),
+		);
+		$store   = new WebhookStateStore(
+			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
+				unset( $option, $expected, $was_present );
+				$storage = array(
+					'exists' => true,
+					'value'  => $replacement,
+				);
+				return true;
+			},
+			static function () use ( &$storage ): array {
+				return $storage;
+			}
+		);
 		$service = $this->service( webhook_state: $store );
 		$store->record_verified( 'gh', '4001', '2026-09-03T10:05:00Z', 'owner_hook' );
 		$store->record_rejected( 'gh', 'signature_mismatch', '2026-09-03T10:05:00Z' );
-		self::assertIsArray( $storage['value'] );
 		self::assertArrayHasKey( '@rejected:gh', $storage['value'] );
 		self::assertNull( $service->webhook_intake_rejection_result( 'gh' ) );
 		self::assertNull( $service->webhook_intake_rejection_result() );

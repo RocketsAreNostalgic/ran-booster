@@ -12,6 +12,7 @@ namespace RAN\Tests\Troubleshooting;
 
 use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Troubleshooting\{InstallationFacts, SupportReport};
@@ -128,7 +129,8 @@ final class RuntimeSignalsAndPlainTextSummaryTest extends TestCase {
 			range( 1, 7 )
 		);
 
-		$captured = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: TroubleshootingTestFixtures::activity_store( $activity_rows ), plugins: $plugins, themes: $themes, clock: static fn (): float => 1761868800.0 ) )->generate(
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$captured                                = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: TroubleshootingTestFixtures::activity_store( $activity_rows )[0], plugins: $plugins, themes: $themes, clock: static fn (): float => 1761868800.0 ) )->generate(
 			TroubleshootingTestFixtures::assoc( state: 'healthy', secret: 'whsec_signingKeyCanary' ),
 			TroubleshootingTestFixtures::assoc( state: 'completed', local: array( TroubleshootingTestFixtures::diagnostic_row( 'local.deployment_worker.cron_disabled', 'warning', 'private-worker-prose-canary', 'private-remediation-canary' ) ) )
 		);

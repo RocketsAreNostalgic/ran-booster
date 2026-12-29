@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Troubleshooting;
 
-use PHPUnit\Framework\Attributes\{After, DataProvider, PreserveGlobalState, RunInSeparateProcess, TestWith};
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, PreserveGlobalState, RunInSeparateProcess, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Admin\DeploymentOutcomeMessage;
@@ -33,6 +33,11 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 final class SupportReportTest extends TestCase {
 	use CapturesBoosterLog;
 	use TempDirectoryTrait;
+
+	#[Before]
+	public function prime_activity_options(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+	}
 
 	#[After]
 	public function reset_state(): void {
@@ -85,14 +90,13 @@ final class SupportReportTest extends TestCase {
 		$runs   = new DiagnosticRunFixture( $memory );
 		self::assertTrue( $runs->save( 'gh', self::diagnostic_run() ) );
 
-		$activity = TroubleshootingTestFixtures::activity_store(
-			array( TroubleshootingTestFixtures::activity_row( '17', operation: 'diagnostics.run', status: 'failed', subject_identity: 'private-package-canary', provider: 'privateprovider', reason: 'diagnostics.partial', facts: '{"source_code":"abuse_detected"}', correlation: str_repeat( 'a', 32 ), extra: TroubleshootingTestFixtures::assoc( started_at: '2026-10-31 00:01:00', completed_at: '2026-10-31 00:01:10', actor: 'private-actor-canary', message: 'private-prose-canary' ) ) ),
-			$connection
+		[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store(
+			array( TroubleshootingTestFixtures::activity_row( '17', operation: 'diagnostics.run', status: 'failed', subject_identity: 'private-package-canary', provider: 'privateprovider', reason: 'diagnostics.partial', facts: '{"source_code":"abuse_detected"}', correlation: str_repeat( 'a', 32 ), extra: TroubleshootingTestFixtures::assoc( started_at: '2026-10-31 00:01:00', completed_at: '2026-10-31 00:01:10', actor: 'private-actor-canary', message: 'private-prose-canary' ) ) )
 		);
-		$plugins  = TroubleshootingTestFixtures::plugin_repository( array( TroubleshootingTestFixtures::package_row( 'private-package-canary', 'private-owner/private-repository-canary', 'privateprovider', 'automatic', 'release_asset', 'private-ref-canary' ) ) );
-		$captured = $this->generate_report( facts: self::registered_facts( new SupportReportProvider() ), runs: $runs, activity: $activity, plugins: $plugins, themes: TroubleshootingTestFixtures::theme_repository(), clock: 1100.0, storage: TroubleshootingTestFixtures::assoc( state: 'configured', source: 'constant', path: '/private/path-canary', token: 'private-token-canary' ) );
-		$text     = $captured['text'];
-		$data     = $captured['data'];
+		$plugins                   = TroubleshootingTestFixtures::plugin_repository( array( TroubleshootingTestFixtures::package_row( 'private-package-canary', 'private-owner/private-repository-canary', 'privateprovider', 'automatic', 'release_asset', 'private-ref-canary' ) ) );
+		$captured                  = $this->generate_report( facts: self::registered_facts( new SupportReportProvider() ), runs: $runs, activity: $activity, plugins: $plugins, themes: TroubleshootingTestFixtures::theme_repository(), clock: 1100.0, storage: TroubleshootingTestFixtures::assoc( state: 'configured', source: 'constant', path: '/private/path-canary', token: 'private-token-canary' ) );
+		$text                      = $captured['text'];
+		$data                      = $captured['data'];
 
 		self::assertSame( 'ran-booster-support-19700101-001820.json', $captured['filename'] );
 		TroubleshootingTestFixtures::assert_assoc( $data, schema_version: 2, capture_started_at: '1970-01-01T00:18:20+00:00', capture_ended_at: '1970-01-01T00:18:20+00:00' );
@@ -747,7 +751,7 @@ final class SupportReportTest extends TestCase {
 				TroubleshootingTestFixtures::activity_row( '104', operation: 'package.switch_to_branch', status: 'succeeded', subject_identity: 'beta-plugin/beta.php', provider: 'gl', reason: 'branch_restored', correlation: str_repeat( '4', 32 ) ),
 				TroubleshootingTestFixtures::activity_row( '105', operation: 'package.switch_to_branch', status: 'incomplete', subject_identity: 'beta-plugin/beta.php', provider: 'gl', reason: '', stage: 'branch_switch.unconfirmed', correlation: str_repeat( '5', 32 ) ),
 			)
-		);
+		)[0];
 		$capture    = $this->start_debug_capture();
 		$lock_token = '1700000000.123456789012345678901234567';
 		$traces     = array(
@@ -900,7 +904,7 @@ final class SupportReportTest extends TestCase {
 	 * @return array{text: string, data: array<string, mixed>, records: list<array<string, mixed>>}
 	 */
 	private function activity_report( array $rows, ?ThemeRepository $themes = null ): array {
-		$report = $this->generate_report( activity: TroubleshootingTestFixtures::activity_store( $rows ), themes: $themes );
+		$report = $this->generate_report( activity: TroubleshootingTestFixtures::activity_store( $rows )[0], themes: $themes );
 		return array(
 			'text'    => $report['text'],
 			'data'    => $report['data'],

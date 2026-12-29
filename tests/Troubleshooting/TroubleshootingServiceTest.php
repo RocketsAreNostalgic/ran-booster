@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Troubleshooting;
 
 use Closure;
-use PHPUnit\Framework\Attributes\{After, DataProvider, PreserveGlobalState, RunInSeparateProcess, TestWith};
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, PreserveGlobalState, RunInSeparateProcess, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
@@ -53,6 +53,11 @@ final class TroubleshootingServiceTest extends TestCase {
 		'marker_version'    => array( 'Marker version', '1.0.0-beta.45+build.7' ),
 		'marker_commit'     => array( 'Marker commit', 'abababababababababababababababababababab' ),
 	);
+
+	#[Before]
+	public function prime_activity_options(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+	}
 
 	#[After]
 	public function reset_state(): void {
@@ -187,7 +192,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_activity_captures_actor_before_provider_work(): void {
-		$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
+		[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store();
 
 		$GLOBALS['ran_booster_package_operation_user_id'] = 17;
 		unset( $GLOBALS['ran_booster_feedback_test'] );
@@ -203,9 +208,9 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_activity_records_status_counts_using_registered_metadata_without_leaking_secrets(): void {
-		$activity        = TroubleshootingTestFixtures::activity_store( connection: $connection );
-		$reject_metadata = false;
-		$provider        = $this->provider(
+		[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store();
+		$reject_metadata           = false;
+		$provider                  = $this->provider(
 			'gh',
 			static fn (): array => array(
 				new ProviderDiagnosticResult( 'warning', 'gh.warning', 'Configuration needs attention.', 'Review configuration.' ),
@@ -215,6 +220,7 @@ final class TroubleshootingServiceTest extends TestCase {
 			runs: $provider_runs,
 			reject_metadata: $reject_metadata
 		);
+
 		$registry        = new ProviderRegistry( array( $provider ) );
 		$reject_metadata = true;
 		$payload         = ( new TroubleshootingService( $this->local_fixture(), $registry, activity: $activity ) )->diagnose( 'gh', 'credential-canary', 'private-owner/private-repository' );
@@ -235,10 +241,10 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_partial_and_failed_storage_leave_diagnostic_budget_and_payload_unchanged(): void {
-		$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
-		$provider = $this->provider( 'gh', static fn ( ProviderDiagnosticRequest $request ): array => self::exhaust_remote_calls( $request ), runs: $provider_runs );
-		$service  = $this->service( array( $provider ), activity: $activity );
-		$payload  = $service->diagnose( 'gh', null, null );
+		[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store();
+		$provider                  = $this->provider( 'gh', static fn ( ProviderDiagnosticRequest $request ): array => self::exhaust_remote_calls( $request ), runs: $provider_runs );
+		$service                   = $this->service( array( $provider ), activity: $activity );
+		$payload                   = $service->diagnose( 'gh', null, null );
 		self::assertSame( 'remote_calls_exhausted', $payload['partial_reason'] );
 		$writes = self::activity_updates( $connection );
 		self::assertSame( 'diagnostics.partial', $writes[0]['args'][1] );
@@ -250,26 +256,26 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_warning_and_not_configured_remain_distinct_from_passed(): void {
 		foreach ( array( array( 'pass', 'succeeded', 'diagnostics.passed' ), array( 'warning', 'rejected', 'diagnostics.warning' ), array( 'not_configured', 'skipped', 'diagnostics.not_configured' ) ) as [ $result_status, $status, $reason ] ) {
-			$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
-			$provider = $this->provider( 'gh', static fn (): array => array( new ProviderDiagnosticResult( $result_status, 'gh.check', 'The check completed.', 'Review configuration.' ) ) );
+			[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store();
+			$provider                  = $this->provider( 'gh', static fn (): array => array( new ProviderDiagnosticResult( $result_status, 'gh.check', 'The check completed.', 'Review configuration.' ) ) );
 			$this->service( array( $provider ), activity: $activity )->diagnose( 'gh', null, null );
 			self::assertSame( array( $status, $reason, '' ), array_slice( self::activity_updates( $connection )[0]['args'], 0, 3 ), $result_status );
 		}
 	}
 
 	public function test_passive_form_unexpected_failure_and_missing_provider_preserve_activity_boundaries(): void {
-		$activity  = TroubleshootingTestFixtures::activity_store( connection: $connection );
-		$exception = new RuntimeException( 'unexpected-private-canary' );
-		$provider  = $this->provider( runs: $provider_runs );
-		$service   = $this->service( array( $provider ), $this->local_fixture( on_run: static fn () => throw $exception ), activity: $activity );
+		[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store();
+		$exception                 = new RuntimeException( 'unexpected-private-canary' );
+		$provider                  = $this->provider( runs: $provider_runs );
+		$service                   = $this->service( array( $provider ), $this->local_fixture( on_run: static fn () => throw $exception ), activity: $activity );
 
 		self::assertFalse( $service->form_payload()['ran'] );
 		self::assertCount( 0, $connection->inserted );
 		self::assertSame( $exception, self::assert_throws( RuntimeException::class, static fn (): array => $service->diagnose( 'gh', null, null ) ) );
 		self::assertSame( array( array(), 'incomplete', 0 ), array( self::activity_updates( $connection ), $connection->inserted[0]['status'], $provider_runs ) );
 
-		$missing_activity = TroubleshootingTestFixtures::activity_store( connection: $missing_connection );
-		$missing_payload  = $this->service( array(), activity: $missing_activity )->diagnose( 'unknown-provider', null, null );
+		[ $missing_activity, $missing_connection ] = TroubleshootingTestFixtures::activity_store();
+		$missing_payload                           = $this->service( array(), activity: $missing_activity )->diagnose( 'unknown-provider', null, null );
 		self::assertSame( array( 'provider_unavailable', array() ), array( $missing_payload['partial_reason'], $missing_connection->inserted ) );
 		self::assertNotEmpty( $missing_payload['results'] );
 	}
@@ -614,13 +620,13 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_omitted_provider_runs_core_and_all_registered_providers_with_retention_and_activity(): void {
-		$activity    = TroubleshootingTestFixtures::activity_store( connection: $connection );
-		$runs        = self::retained_runs();
-		$gh_requests = array();
-		$bb_requests = array();
-		$github      = $this->recording_provider( 'gh', $gh_requests, array( 'gh.connectivity' ), runs: $github_runs );
-		$bitbucket   = $this->recording_provider( 'bb', $bb_requests, array( 'bb.connectivity' ), runs: $bitbucket_runs );
-		$service     = $this->service( array( $github, $bitbucket ), $this->local_fixture( runs: $local_runs ), activity: $activity, retained_runs: $runs );
+		[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store();
+		$runs                      = self::retained_runs();
+		$gh_requests               = array();
+		$bb_requests               = array();
+		$github                    = $this->recording_provider( 'gh', $gh_requests, array( 'gh.connectivity' ), runs: $github_runs );
+		$bitbucket                 = $this->recording_provider( 'bb', $bb_requests, array( 'bb.connectivity' ), runs: $bitbucket_runs );
+		$service                   = $this->service( array( $github, $bitbucket ), $this->local_fixture( runs: $local_runs ), activity: $activity, retained_runs: $runs );
 
 		self::assertSame( '', $service->form_payload()['selected_provider'], 'Multi-provider form defaults to all registered providers.' );
 		TroubleshootingTestFixtures::assert_assoc( $service->diagnose( null, 'cross-provider-cred', 'owner/typed-repo' ), ran: false, selected_provider: '', credential_id: 'cross-provider-cred', repository: 'owner/typed-repo', validation_error: 'Choose a Git provider before checking a saved credential or repository.' );
@@ -650,8 +656,8 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( 1, $slow_bb_runs );
 		self::assertArrayHasKey( 'bb', self::runs_by_provider( $deadline_runs ) );
 
-		$local_fail_activity = TroubleshootingTestFixtures::activity_store( connection: $local_fail_connection );
-		$local_fail_payload  = $this->service( array( $uncontacted_github, $slow_bitbucket ), $this->local_fixture( self::diagnostic_results( 'local.one' ), partial: true ), activity: $local_fail_activity, retained_runs: $deadline_runs )->diagnose( null );
+		[ $local_fail_activity, $local_fail_connection ] = TroubleshootingTestFixtures::activity_store();
+		$local_fail_payload                              = $this->service( array( $uncontacted_github, $slow_bitbucket ), $this->local_fixture( self::diagnostic_results( 'local.one' ), partial: true ), activity: $local_fail_activity, retained_runs: $deadline_runs )->diagnose( null );
 		self::assertSame( array( 'local_incomplete', array(), $prior_gh_run ), array( $local_fail_payload['partial_reason'], $local_fail_connection->inserted, self::runs_by_provider( $deadline_runs )['gh'] ) );
 
 		$pe_fixture   = $this->provider( 'pe', array( 'pe.connectivity' ), runs: $pe_runs );
@@ -671,8 +677,8 @@ final class TroubleshootingServiceTest extends TestCase {
 		$single_payload  = $this->service( array( $this->recording_provider( 'gh', $single_requests, array( 'gh.credential' ) ) ) )->diagnose( null, 'sole-cred', 'owner/repo' );
 		self::assertSame( array( 'gh', 'sole-cred', 'owner/repo' ), array( $single_payload['selected_provider'], $single_requests[0]->get_credential_id(), $single_requests[0]->get_repository() ) );
 
-		$empty_activity = TroubleshootingTestFixtures::activity_store( connection: $empty_connection );
-		$empty_payload  = $this->service( array(), activity: $empty_activity )->diagnose( null, null, null );
+		[ $empty_activity, $empty_connection ] = TroubleshootingTestFixtures::activity_store();
+		$empty_payload                         = $this->service( array(), activity: $empty_activity )->diagnose( null, null, null );
 		self::assertSame( array( 'provider_unavailable', array() ), array( $empty_payload['partial_reason'], $empty_connection->inserted ) );
 		self::assertCount( 5, $empty_payload['results'] );
 	}
@@ -952,8 +958,8 @@ final class TroubleshootingServiceTest extends TestCase {
 	 * @return array{0: DiagnosticRunFixture, 1: array<string, mixed>}
 	 */
 	private function assert_sweep_budget_skips_uncontacted( string $skipped_code, RepositoryProvider $skipped_provider, int &$skipped_runs, array $sweep_providers, string $reason, array $expected_inserted, ?Closure $clock = null ): array {
-		$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
-		$runs     = self::retained_runs();
+		[ $activity, $connection ] = TroubleshootingTestFixtures::activity_store();
+		$runs                      = self::retained_runs();
 		self::assertFalse( $this->service( array( $skipped_provider ), retained_runs: $runs )->diagnose( $skipped_code )['partial'] );
 		$prior_run = self::runs_by_provider( $runs )[ $skipped_code ] ?? null;
 		self::assertNotNull( $prior_run );

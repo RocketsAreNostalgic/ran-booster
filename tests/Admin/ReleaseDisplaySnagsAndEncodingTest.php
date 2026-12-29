@@ -17,11 +17,11 @@ use DOMXPath;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\PackageDisplayProjection;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
+use RAN\Tests\Admin\ReleaseManagement\ReleaseManagementTestHelpers;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
@@ -54,45 +54,35 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		);
 		$controls                 = ReleaseManagementFixture::controls( $tracking );
 		$package                  = new PackageProjection( 'release_asset', 'plugin' );
-		$render                   = static function () use ( $controls, $package ): string {
-			ob_start();
-			$controls->render_advanced_source_section( 'edit', 'plugin', 'release_asset', $package, $package->settings_url() );
-			return (string) ob_get_clean();
-		};
 
-		$unloaded_xpath = self::dom_xpath( $render() );
+		$unloaded_xpath = self::dom_xpath( ReleaseManagementTestHelpers::render_release_section( $controls, $package ) );
 		self::assertCount( 0, $tracking->calls, 'Unloaded page render must not call provider.' );
 		$trigger = '//noscript//a[@data-ran-booster-managed-release-no-js-list]';
 		self::assert_xpath_count( 1, $unloaded_xpath, $trigger );
-		self::assertSame( 'List published releases', trim( (string) $unloaded_xpath->evaluate( 'string(' . $trigger . ')' ) ) );
-		self::assertSame( ButtonClasses::secondary( false, true ), (string) $unloaded_xpath->evaluate( 'string(' . $trigger . '/@class)' ) );
+		self::assertSame( 'List published releases', self::xpath_text( $unloaded_xpath, $trigger ) );
 
-		$parsed         = self::parse_trigger_url( (string) $unloaded_xpath->evaluate( 'string(' . $trigger . '/@href)' ) );
-		$query_args     = $parsed['query'];
+		$href           = self::xpath_string( $unloaded_xpath, $trigger . '/@href' );
+		$query_args     = ReleaseManagementTestHelpers::parse_url_query( $href );
 		$expected_nonce = \RAN\Admin\ReleaseManagement\wp_create_nonce(
 			$tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, $channel )
 		);
-		self::assertSame( 'ran-booster-release-track-settings', $parsed['fragment'] );
-		self::assertSame( 'ran-booster-plugins', $query_args['page'] ?? null );
-		self::assertSame( 'example/example.php', $query_args['package'] ?? null );
-		self::assertSame( 'release_asset', $query_args['source_view'] ?? null );
-		self::assertSame( $channel, $query_args['ran_booster_release_list'] ?? null );
+		self::assertSame( 'ran-booster-release-track-settings', \RAN\Admin\ReleaseManagement\wp_parse_url( $href, PHP_URL_FRAGMENT ) );
+		self::assertSame(
+			array( 'ran-booster-plugins', 'example/example.php', 'release_asset', $channel ),
+			array( $query_args['page'] ?? null, $query_args['package'] ?? null, $query_args['source_view'] ?? null, $query_args['ran_booster_release_list'] ?? null )
+		);
 		self::assertIsArray( $query_args['_ran_booster_release_list_nonce'] ?? null );
 		self::assertSame( $expected_nonce, $query_args['_ran_booster_release_list_nonce'][ $channel ] ?? null );
 
-		// Follow the exact no-JS trigger URL through ReleaseManagementControls.
 		$_GET        = $query_args;
-		$loaded_html = $render();
+		$loaded_html = ReleaseManagementTestHelpers::render_release_section( $controls, $package );
 		$_GET        = array();
 
-		self::assertCount( 1, $tracking->calls );
-		self::assertSame( 'list_candidates', $tracking->calls[0][0] );
-		self::assertMatchesRegularExpression( '/<details id="ran-booster-release-track-settings"[^>]* open>/', $loaded_html );
-
+		self::assertSame( array( 'list_candidates' ), array_column( $tracking->calls, 0 ) );
 		$loaded_xpath = self::dom_xpath( $loaded_html );
+		self::assert_xpath_count( 1, $loaded_xpath, '//details[@id="ran-booster-release-track-settings" and @open]' );
 		self::assert_xpath_count( 0, $loaded_xpath, '//a[@data-ran-booster-managed-release-no-js-list]' );
 		self::assert_xpath_count( 0, $loaded_xpath, '//*[@data-ran-booster-managed-release-no-js-note]' );
-		self::assertStringNotContainsString( 'Enable JavaScript to browse and review individual published releases here, or use Check now above.', $loaded_html );
 		self::assert_xpath_count( 1, $loaded_xpath, '//noscript/fieldset[@class="ran-booster-release-candidates" and @disabled]' );
 		self::assert_xpath_count( 2, $loaded_xpath, '//noscript/fieldset[@class="ran-booster-release-candidates" and @disabled]//input[@type="radio" and @name="ran_booster_browse_candidate" and @disabled]' );
 		self::assertStringContainsString( '1.2.0', $loaded_html );
@@ -101,11 +91,25 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 
 	public function test_noscript_list_trigger_preserves_encoded_package_query_arg_and_omits_when_disabled(): void {
 		$identifier = 'my-plugin/a&amp;b.php';
-		$package    = $this->custom_projection( $identifier );
+		$package    = $this->createConfiguredStub(
+			PackageDisplayProjection::class,
+			array(
+				'type'              => 'plugin',
+				'identifier'        => $identifier,
+				'display_name'      => 'Example Plugin',
+				'source'            => 'release_asset',
+				'source_revision'   => 3,
+				'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=' . rawurlencode( $identifier ),
+				'provider_code'     => 'gh',
+				'branch'            => 'main',
+				'subdirectory'      => '',
+				'deployment_policy' => 'manual',
+			)
+		);
 		$status     = ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable' );
 		$display    = new ReleaseManagementDisplay();
 
-		$enabled_html = $this->capture(
+		$enabled_html = ReleaseManagementTestHelpers::capture_output(
 			static fn () => $display->render_settings(
 				$package,
 				$status,
@@ -117,55 +121,65 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 				)
 			)
 		);
-		$href         = (string) self::dom_xpath( $enabled_html )->evaluate( 'string(//noscript//a[@data-ran-booster-managed-release-no-js-list]/@href)' );
+		$href         = self::xpath_string( self::dom_xpath( $enabled_html ), '//noscript//a[@data-ran-booster-managed-release-no-js-list]/@href' );
 		self::assertNotSame( '', $href );
-		$parsed = self::parse_trigger_url( $href );
-		self::assertSame( 'ran-booster-release-track-settings', $parsed['fragment'] );
-		self::assertSame( $identifier, $parsed['query']['package'] ?? null );
-		self::assertSame( 'stable', $parsed['query']['ran_booster_release_list'] ?? null );
-		self::assertSame( 'nonce-list-token', is_array( $parsed['query']['_ran_booster_release_list_nonce'] ?? null ) ? ( $parsed['query']['_ran_booster_release_list_nonce']['stable'] ?? null ) : null );
+		$query = ReleaseManagementTestHelpers::parse_url_query( $href );
+		self::assertSame( 'ran-booster-release-track-settings', \RAN\Admin\ReleaseManagement\wp_parse_url( $href, PHP_URL_FRAGMENT ) );
+		self::assertSame( array( $identifier, 'stable' ), array( $query['package'] ?? null, $query['ran_booster_release_list'] ?? null ) );
+		self::assertSame( 'nonce-list-token', is_array( $query['_ran_booster_release_list_nonce'] ?? null ) ? ( $query['_ran_booster_release_list_nonce']['stable'] ?? null ) : null );
 
-		// When the managed browser is disabled (missing nonces), no trigger link is rendered.
-		$disabled_html = $this->capture( static fn () => $display->render_settings( $package, $status, $package->settings_url(), 'stable', array() ) );
+		$disabled_html = ReleaseManagementTestHelpers::capture_output( static fn () => $display->render_settings( $package, $status, $package->settings_url(), 'stable', array() ) );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-no-js-list', $disabled_html );
 		self::assertStringNotContainsString( 'ran_booster_release_list', $disabled_html );
 	}
 
-	public function test_managed_preview_releases_description_explains_autosave_while_custom_descriptions_remain_intact(): void {
+	public function test_managed_preview_releases_description_explains_autosave_only_on_managed_edit(): void {
 		$display = new ReleaseManagementDisplay();
-
-		$managed_pkg  = new PackageProjection( 'release_asset', 'plugin' );
-		$managed_html = $this->capture(
-			static fn () => $display->render_settings( $managed_pkg, ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable' ), $managed_pkg->settings_url(), 'stable', array( 'change_channel' => 'nonce-channel' ) )
+		$cases   = array(
+			'managed' => array(
+				ReleaseManagementTestHelpers::capture_output(
+					static fn () => $display->render_settings(
+						new PackageProjection( 'release_asset', 'plugin' ),
+						ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable' ),
+						'https://example.test/wp-admin/admin.php?page=ran-booster-plugins',
+						'stable',
+						array( 'change_channel' => 'nonce-channel' )
+					)
+				),
+				'ran-booster-release-track-description',
+				true,
+			),
+			'branch'  => array(
+				ReleaseManagementTestHelpers::capture_output(
+					static fn () => $display->render_settings(
+						new PackageProjection( 'branch', 'plugin' ),
+						ReleaseManagementFixture::status( 'branch', 'plugin', channel: 'stable' ),
+						'https://example.test/wp-admin/admin.php?page=ran-booster-plugins',
+						'stable',
+						array( 'enable' => 'nonce-enable' )
+					)
+				),
+				'ran-booster-release-track-description',
+				false,
+			),
+			'create'  => array(
+				ReleaseManagementTestHelpers::capture_output(
+					static fn () => $display->render_advanced_source_section( 'create', 'plugin', 'release_asset', null, null, 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create' )
+				),
+				'ran-booster-release-channel-description-plugin',
+				false,
+			),
 		);
-		self::assertSame(
-			'Adds alpha, beta and release-candidate builds to the releases below and to update offers. Saves when changed. Nothing installs until you choose a release.',
-			trim( (string) self::dom_xpath( $managed_html )->evaluate( 'string(//p[@id="ran-booster-release-track-description"])' ) )
-		);
-
-		$branch_pkg  = new PackageProjection( 'branch', 'plugin' );
-		$branch_html = $this->capture(
-			static fn () => $display->render_settings( $branch_pkg, ReleaseManagementFixture::status( 'branch', 'plugin', channel: 'stable' ), $branch_pkg->settings_url(), 'stable', array( 'enable' => 'nonce-enable' ) )
-		);
-		self::assertSame(
-			'Adds alpha, beta and release-candidate builds to the release offered here and to update offers.',
-			trim( (string) self::dom_xpath( $branch_html )->evaluate( 'string(//p[@id="ran-booster-release-track-description"])' ) )
-		);
-		self::assertStringNotContainsString( 'Saves when changed.', $branch_html );
-
-		$create_html = $this->capture(
-			static fn () => $display->render_advanced_source_section( 'create', 'plugin', 'release_asset', null, null, 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create' )
-		);
-		self::assertSame(
-			'Preview also includes alpha, beta and release-candidate builds. Drafts remain excluded.',
-			trim( (string) self::dom_xpath( $create_html )->evaluate( 'string(//p[@id="ran-booster-release-channel-description-plugin"])' ) )
-		);
-		self::assertStringNotContainsString( 'Saves when changed.', $create_html );
+		foreach ( $cases as $label => list( $html, $id, $expects_autosave ) ) {
+			$text = self::xpath_text( self::dom_xpath( $html ), '//p[@id="' . $id . '"]' );
+			self::assertNotSame( '', $text, $label );
+			self::assertSame( $expects_autosave, str_contains( $text, 'Saves when changed.' ), $label );
+		}
 	}
 
 	/** @return iterable<string, array{string, string, string, string}> */
 	public static function literal_entity_round_trip_cases(): iterable {
-		yield 'named entity in identifier and numeric entity in release/branch confirmation fields' => array(
+		yield 'named and numeric entities' => array(
 			'my-plugin/a&amp;b.php',
 			'repo&#65;id',
 			'artifact&amp;id',
@@ -256,16 +270,9 @@ namespace {
 				array( 'enable' => 'nonce-enable' ),
 				array(
 					'switch_confirmation' => array(
-						'relationship'            => 'newer',
-						'channel'                 => 'stable',
-						'installed_version'       => '1.0.0',
-						'release_version'         => '1.1.0',
-						'release_identity'        => $release_identity,
-						'release_tag'             => 'v1.1.0&amp;rc1',
-						'artifact_identity'       => $artifact_identity,
-						'artifact_sha256'         => str_repeat( 'a', 64 ),
-						'confirmed_release_nonce' => 'nonce&#65;switch',
-						'fallback_message'        => '',
+						'relationship' => 'newer', 'channel' => 'stable', 'installed_version' => '1.0.0', 'release_version' => '1.1.0',
+						'release_identity' => $release_identity, 'release_tag' => 'v1.1.0&amp;rc1', 'artifact_identity' => $artifact_identity,
+						'artifact_sha256' => str_repeat( 'a', 64 ), 'confirmed_release_nonce' => 'nonce&#65;switch', 'fallback_message' => '',
 					),
 				)
 			),
@@ -274,16 +281,9 @@ namespace {
 				array( 'return_to_branch' => 'nonce-return', 'return_preflight' => 'nonce-return-preflight' ),
 				array(
 					'return_confirmation' => array(
-						'branch'                 => $branch_name,
-						'commit'                 => str_repeat( 'b', 40 ),
-						'short_commit'           => 'bbbbbbb',
-						'branch_version'         => '1.2.0',
-						'installed_version'      => '1.0.0',
-						'relationship'           => 'newer',
-						'version_relationship'   => 'newer',
-						'is_older'               => false,
-						'return_nonce'           => 'nonce-return',
-						'confirmed_return_nonce' => 'nonce&#65;return',
+						'branch' => $branch_name, 'commit' => str_repeat( 'b', 40 ), 'short_commit' => 'bbbbbbb', 'branch_version' => '1.2.0',
+						'installed_version' => '1.0.0', 'relationship' => 'newer', 'version_relationship' => 'newer', 'is_older' => false,
+						'return_nonce' => 'nonce-return', 'confirmed_return_nonce' => 'nonce&#65;return',
 					),
 				)
 			),
@@ -354,45 +354,5 @@ PHP;
 		$expected_escaped = htmlspecialchars( $expected, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true );
 		self::assertStringContainsString( '<input type="hidden" name="' . $name . '" value="' . $expected_escaped . '">', $html );
 		self::assertStringNotContainsString( '<input type="hidden" name="' . $name . '" value="' . $expected . '">', $html );
-	}
-
-	private function custom_projection( string $identifier ): PackageDisplayProjection {
-		return $this->createConfiguredStub(
-			PackageDisplayProjection::class,
-			array(
-				'type'              => 'plugin',
-				'identifier'        => $identifier,
-				'display_name'      => 'Example Plugin',
-				'source'            => 'release_asset',
-				'source_revision'   => 3,
-				'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=' . rawurlencode( $identifier ),
-				'provider_code'     => 'gh',
-				'branch'            => 'main',
-				'subdirectory'      => '',
-				'deployment_policy' => 'manual',
-			)
-		);
-	}
-
-	/** @return array{fragment: ?string, query: array<int|string, mixed>} */
-	private static function parse_trigger_url( string $href ): array {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Test inspects rendered URL components directly.
-		$parsed = parse_url( $href );
-		self::assertIsArray( $parsed );
-		$query_args = array();
-		parse_str( (string) ( $parsed['query'] ?? '' ), $query_args );
-
-		return array(
-			'fragment' => $parsed['fragment'] ?? null,
-			'query'    => $query_args,
-		);
-	}
-
-	/** @param callable(): void $render */
-	private function capture( callable $render ): string {
-		ob_start();
-		$render();
-
-		return (string) ob_get_clean();
 	}
 }

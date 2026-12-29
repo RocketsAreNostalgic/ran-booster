@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Troubleshooting;
 
+use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -32,14 +33,13 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 /** Proves 3-state location_kind in Troubleshooting/SupportReport and strict privacy isolation from logs and exports. */
 final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		unset(
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
 			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
 			$GLOBALS['ran_booster_test_error_log']
 		);
-		parent::tearDown();
 	}
 
 	public function test_installation_facts_and_support_report_emit_closed_three_state_location_kind(): void {
@@ -50,8 +50,7 @@ final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 		);
 
 		foreach ( $cases as $kind => $expected_label ) {
-			$provisioner = $this->stub_provisioner( $kind );
-			$facts       = new InstallationFacts( new ProviderRegistry(), secrets_storage: $provisioner );
+			$facts = $this->installation_facts( $kind );
 
 			self::assertSame( $kind, $facts->storage_location_kind() );
 			self::assertSame( $expected_label, InstallationFacts::storage_location_kind_label( $kind ) );
@@ -65,40 +64,15 @@ final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 	}
 
 	public function test_troubleshooting_installation_view_shows_zero_path_location_kind_label(): void {
-		if ( ! defined( 'WPINC' ) ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated view fixture constant.
-			define( 'WPINC', 'wp-includes' );
-		}
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		self::load_view_fixtures();
 
-		$local = new class() extends LocalTroubleshootingService {
-			public function __construct() {
-			}
-
-			#[\Override]
-			public function database_installation_status( ?string $recorded_schema_version = null ): ?array {
-				unset( $recorded_schema_version );
-				return null;
-			}
-
-			#[\Override]
-			public function package_inventory_status(): ?array {
-				return null;
-			}
-		};
-
-		$facts           = new InstallationFacts(
-			new ProviderRegistry(),
-			secrets_storage: $this->stub_provisioner( SecretsStorageProvisioner::LOCATION_KIND_AUTO_DEFAULT )
+		$facts           = $this->installation_facts( SecretsStorageProvisioner::LOCATION_KIND_AUTO_DEFAULT );
+		$service         = new TroubleshootingService( $this->createStub( LocalTroubleshootingService::class ), new ProviderRegistry(), installation_facts: $facts );
+		$health          = array(
+			'state'   => 'healthy',
+			'message' => 'Encrypted secrets storage is configured and authenticated.',
 		);
-		$service         = new TroubleshootingService( $local, new ProviderRegistry(), installation_facts: $facts );
-		$troubleshooting = $service->installation_payload(
-			array( 'message' => null ),
-			array(
-				'state'   => 'healthy',
-				'message' => 'Encrypted secrets storage is configured and authenticated.',
-			)
-		);
+		$troubleshooting = $service->installation_payload( array( 'message' => null ), $health );
 		self::assertSame( SecretsStorageProvisioner::LOCATION_KIND_AUTO_DEFAULT, $troubleshooting['storage_location_kind'] );
 
 		$core_self_update = array();
@@ -112,11 +86,7 @@ final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 	}
 
 	public function test_privileged_settings_storage_renders_php_identity_boundaries_causes_and_posix_fallback(): void {
-		if ( ! defined( 'WPINC' ) ) {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated view fixture constant.
-			define( 'WPINC', 'wp-includes' );
-		}
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+		self::load_view_fixtures();
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
 		$result = SecretsStorageProvisioningResult::storage_needs_attention(
@@ -133,74 +103,42 @@ final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 			)
 		);
 
-		$privileged = ( new SecretsStorageSetupPresenter() )->build(
-			$result,
-			'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
-			'/srv/webroot-abspath-canary',
-			true,
-			null,
-			array(
-				'php_uid'       => 33,
-				'php_user'      => 'www-data',
-				'document_root' => '/srv/webroot-docroot-canary',
-				'open_basedir'  => '/srv/allowed-basedir-canary',
-			)
+		$presenter   = new SecretsStorageSetupPresenter();
+		$url         = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
+		$abspath     = '/srv/webroot-abspath-canary';
+		$environment = array(
+			'php_uid'       => 33,
+			'php_user'      => 'www-data',
+			'document_root' => '/srv/webroot-docroot-canary',
+			'open_basedir'  => '/srv/allowed-basedir-canary',
 		);
-
+		$privileged  = $presenter->build( $result, $url, $abspath, true, null, $environment );
 		self::assertSame( 'www-data (UID 33)', $privileged['environment_context']['php_process_identity'] ?? null );
 		self::assertSame( '/srv/webroot-docroot-canary', $privileged['environment_context']['detected_webroot'] ?? null );
 		self::assertSame( '/srv/allowed-basedir-canary', $privileged['environment_context']['open_basedir'] ?? null );
 		self::assertSame( 'Observed UID 1001; expected PHP process UID 33.', $privileged['diagnostic_details']['ownership_summary'] ?? null );
 
-		$secrets_storage                      = $privileged;
-		$secrets_storage_error                = null;
-		$credential_storage_documentation_url = 'https://example.test/docs#ran-booster-credential-storage';
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
-		$html = (string) ob_get_clean();
+		$html = self::render_settings( $privileged );
 
 		foreach ( array( 'www-data (UID 33)', '/srv/webroot-docroot-canary', '/srv/allowed-basedir-canary', 'Observed UID 1001; expected PHP process UID 33.', 'data-ran-booster-storage-diagnostic-details', 'data-ran-booster-storage-environment-context' ) as $expected ) {
 			self::assertStringContainsString( $expected, $html );
 		}
 
-		// Graceful fallback when POSIX functions are absent (e.g. Windows or disabled POSIX extension) and open_basedir is unrestricted.
-		$no_posix = ( new SecretsStorageSetupPresenter() )->build(
-			$result,
-			'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
-			'/srv/webroot-abspath-canary',
-			true,
-			null,
-			array(
-				'php_uid'       => null,
-				'php_user'      => null,
-				'document_root' => null,
-				'open_basedir'  => '',
-			)
+		$without_posix = array(
+			'php_uid'       => null,
+			'php_user'      => null,
+			'document_root' => null,
+			'open_basedir'  => '',
 		);
+		$no_posix      = $presenter->build( $result, $url, $abspath, true, null, $without_posix );
 		self::assertSame( 'Unavailable (POSIX functions not active)', $no_posix['environment_context']['php_process_identity'] ?? null );
 		self::assertSame( '/srv/webroot-abspath-canary', $no_posix['environment_context']['detected_webroot'] ?? null );
 		self::assertNull( $no_posix['environment_context']['open_basedir'] ?? null );
 
-		// Unprivileged admins (without activate_plugins) receive ZERO sensitive environment or diagnostic details.
-		$unprivileged = ( new SecretsStorageSetupPresenter() )->build(
-			$result,
-			'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage',
-			'/srv/webroot-abspath-canary',
-			false,
-			null,
-			array(
-				'php_uid'       => 33,
-				'php_user'      => 'www-data',
-				'document_root' => '/srv/webroot-docroot-canary',
-				'open_basedir'  => '/srv/allowed-basedir-canary',
-			)
-		);
+		$unprivileged = $presenter->build( $result, $url, $abspath, false, null, $environment );
 		self::assertNull( $unprivileged['environment_context'] );
 		self::assertNull( $unprivileged['diagnostic_details'] );
-		$secrets_storage = $unprivileged;
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
-		$unprivileged_html = (string) ob_get_clean();
+		$unprivileged_html = self::render_settings( $unprivileged );
 		foreach ( array( 'www-data', '1001', 'UID 33', '/srv/webroot-docroot-canary', '/srv/allowed-basedir-canary', '/srv/private-canary' ) as $canary ) {
 			self::assertStringNotContainsString( $canary, $unprivileged_html );
 		}
@@ -223,16 +161,17 @@ final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 		self::assertSame( 'Custom directory', $conf['Secure storage location'] );
 		self::assertContains( $env['PHP INI open_basedir'], array( 'Default', 'Configured; value withheld' ) );
 
+		$details = array(
+			'configured_location' => $path_canary,
+			'storage_file'        => $path_canary . '/ran-booster-store.json',
+			'observed_uid'        => $uid_canary,
+			'open_basedir'        => $basedir,
+		);
 		$report  = new SupportReport( $facts );
 		$json    = $report->generate(
 			array(
 				'state'   => 'actionable',
-				'details' => array(
-					'configured_location' => $path_canary,
-					'storage_file'        => $path_canary . '/ran-booster-store.json',
-					'observed_uid'        => $uid_canary,
-					'open_basedir'        => $basedir,
-				),
+				'details' => $details,
 			)
 		)['text'];
 		$summary = SupportReport::plain_text_summary( $json );
@@ -241,28 +180,18 @@ final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 		self::assertSame( 'custom_dir', $decoded['sections']['storage']['data']['location_kind'] );
 		self::assertSame( 'constant', $decoded['sections']['storage']['data']['configuration_source'] );
 
-		foreach ( array( $path_canary, 'secret-vault-path-canary', (string) $uid_canary, $basedir ) as $canary ) {
-			self::assertStringNotContainsString( $canary, implode( ' ', $env ) );
-			self::assertStringNotContainsString( $canary, implode( ' ', $conf ) );
-			self::assertStringNotContainsString( $canary, $json );
-			self::assertStringNotContainsString( $canary, $summary );
-		}
-
 		// Verify storage diagnostic logging emits only closed codes, never paths, UIDs, or open_basedir values.
 		$capture_dir = sys_get_temp_dir() . '/ran-storage-privacy-' . bin2hex( random_bytes( 6 ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
 		self::assertTrue( mkdir( $capture_dir, 0700 ) );
-		$capture = new TemporaryDebugCapture( $capture_dir . '/ran-booster-store.json' );
-		$capture->start();
-		BoosterLogger::configure_capture( $capture );
 		try {
-			$service = new GeneralSettingsAdminService(
-				$this->createStub( PluginRepository::class ),
-				$this->createStub( ThemeRepository::class )
-			);
+			$capture = new TemporaryDebugCapture( $capture_dir . '/ran-booster-store.json' );
+			$capture->start();
+			BoosterLogger::configure_capture( $capture );
+			$service = new GeneralSettingsAdminService( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) );
 			$service->log_secrets_storage_diagnostic(
 				SecretsStorageProvisioningResult::storage_needs_attention(
-					$path_canary . '/ran-booster-store.json',
+					$details['storage_file'],
 					SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,
 					'storage_directory_unavailable',
 					'PHP cannot see the configured storage directory because open_basedir excludes it.',
@@ -274,39 +203,58 @@ final class StorageLocationKindAndPrivacyCanaryTest extends TestCase {
 					)
 				)
 			);
-			$entries  = $capture->snapshot()['entries'];
-			$log_blob = implode( "\n", array_column( $entries, 'line' ) );
+			$log_blob = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
 		} finally {
 			BoosterLogger::configure_capture( null );
-			$files = glob( $capture_dir . '/*' );
-			foreach ( false === $files ? array() : $files as $file ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated capture fixture files.
-				unlink( $file );
-			}
-			if ( is_dir( $capture_dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated capture fixture.
-				rmdir( $capture_dir );
-			}
+			self::remove_capture( $capture_dir );
 		}
 
 		self::assertStringContainsString( 'storage_directory_unavailable', $log_blob );
+		$outputs = array( implode( ' ', $env ), implode( ' ', $conf ), $json, $summary, $log_blob );
 		foreach ( array( $path_canary, 'secret-vault-path-canary', (string) $uid_canary, $basedir ) as $canary ) {
-			self::assertStringNotContainsString( $canary, $log_blob );
+			foreach ( $outputs as $output ) {
+				self::assertStringNotContainsString( $canary, $output );
+			}
 		}
 	}
 
 	/** @param 'unconfigured'|'auto_default'|'custom_dir' $kind */
-	private function stub_provisioner( string $kind ): SecretsStorageProvisioner {
-		return new class( $kind ) extends SecretsStorageProvisioner {
-			/** @param 'unconfigured'|'auto_default'|'custom_dir' $kind */
-			public function __construct( private readonly string $kind ) {
-				parent::__construct();
-			}
+	private function installation_facts( string $kind ): InstallationFacts {
+		$storage = $this->createStub( SecretsStorageProvisioner::class );
+		$storage->method( 'location_kind' )->willReturn( $kind );
+		return new InstallationFacts( new ProviderRegistry(), secrets_storage: $storage );
+	}
 
-			#[\Override]
-			public function location_kind(): string {
-				return $this->kind;
+	private static function load_view_fixtures(): void {
+		if ( ! defined( 'WPINC' ) ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated view fixture constant.
+			define( 'WPINC', 'wp-includes' );
+		}
+		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+	}
+
+	/** @param array<string, mixed> $payload */
+	private static function render_settings( #[\SensitiveParameter] array $payload ): string {
+		$secrets_storage                      = $payload;
+		$secrets_storage_error                = null;
+		$credential_storage_documentation_url = 'https://example.test/docs#ran-booster-credential-storage';
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
+		return (string) ob_get_clean();
+	}
+
+	/** Remove hidden capture files without following links. */
+	private static function remove_capture( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
+			unlink( $path );
+		} elseif ( is_dir( $path ) ) {
+			$entries = scandir( $path );
+			foreach ( array_diff( false === $entries ? array() : $entries, array( '.', '..' ) ) as $entry ) {
+				self::remove_capture( $path . '/' . $entry );
 			}
-		};
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
+			rmdir( $path );
+		}
 	}
 }

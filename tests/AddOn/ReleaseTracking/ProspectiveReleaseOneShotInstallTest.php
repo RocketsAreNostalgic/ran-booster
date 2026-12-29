@@ -16,33 +16,31 @@ require_once dirname( __DIR__, 2 ) . '/Portability/WpPusherCoexistenceWordPressF
 require_once dirname( __DIR__, 2 ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 require_once dirname( __DIR__, 2 ) . '/Support/PackageInstalledActionRecorder.php';
 
+use Closure;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
-use RAN\PackageRepositoryRequestResolver;
+use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\PackageRepositoryRequestResolver;
 use RAN\PackageSource;
 use RAN\Plugin;
-use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnosticRequest;
-use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
 use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
@@ -52,35 +50,59 @@ use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\Theme;
-use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseSourceBridge;
-use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
+use ReflectionMethod;
 use RuntimeException;
 use Throwable;
 
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
+/** Covers one-shot prospective release acquisition, guardrails, lock custody, and adoption invariants. */
 final class ProspectiveReleaseOneShotInstallTest extends TestCase {
-	use \RAN\Tests\Support\CapturesBoosterLog;
+	use CapturesBoosterLog;
 
 	private const FINGERPRINT = 'v2:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
-	private ?string $artifact_path                = null;
-	private ?OneShotReleaseArtifact $artifact     = null;
-	private ?OneShotSourceGuardDatabase $guard_db = null;
+	private ?string $artifact_path = null;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		$this->guard_db = null;
+	/** @var list<string> */
+	private array $artifact_paths = array();
+
+	private int $resolve_calls          = 0;
+	private int $inspection_calls       = 0;
+	private int $reviewed_acquire_calls = 0;
+	private int $one_shot_acquire_calls = 0;
+	private int $handoff_calls          = 0;
+	private int $discard_calls          = 0;
+	private int $install_calls          = 0;
+	private int $adoption_calls         = 0;
+	private int $lock_acquire_calls     = 0;
+	private int $lock_release_calls     = 0;
+	private bool $plugin_installed      = false;
+	private bool $lock_held             = false;
+	private ?string $active_token       = null;
+	private ?Plugin $adopted_package    = null;
+
+	private ?RepositoryReference $last_reference                                = null;
+	private ?RepositoryReleaseInspection $inspect_result                        = null;
+	private RepositoryReleaseOneShotAcquisition|Throwable|null $one_shot_result = null;
+
+	/** @var array{package_type?: string, repository?: RepositoryReference, release_id?: string, tag?: string, channel?: string} */
+	private array $one_shot_input = array();
+
+	#[Before]
+	protected function set_up(): void {
 		$this->start_log_capture();
 		$GLOBALS['ran_booster_prospective_options']              = array();
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
@@ -89,19 +111,23 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		Recorder::reset();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		$this->stop_log_capture();
-		if ( null !== $this->artifact_path && file_exists( $this->artifact_path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only temporary artifact cleanup.
-			unlink( $this->artifact_path );
+		foreach ( $this->artifact_paths as $path ) {
+			self::remove_artifact_file( $path );
 		}
-		$this->artifact_path = null;
-		$this->artifact      = null;
-		unset( $GLOBALS['ran_booster_prospective_options'] );
-		unset( $GLOBALS['ran_booster_wp_pusher_active_plugins'] );
-		unset( $GLOBALS['ran_booster_test_capabilities'] );
-		unset( $GLOBALS['ran_booster_test_general_preferences'] );
+		$this->artifact_path  = null;
+		$this->artifact_paths = array();
+		unset(
+			$GLOBALS['ran_booster_prospective_options'],
+			$GLOBALS['ran_booster_package_mutation_guard_multisite'],
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
+			$GLOBALS['ran_booster_wp_pusher_active_plugins'],
+			$GLOBALS['ran_booster_test_capabilities'],
+			$GLOBALS['ran_booster_test_general_preferences']
+		);
 		Recorder::reset();
 	}
 
@@ -112,20 +138,9 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
 			define( 'WP_PLUGIN_DIR', '/tmp/wp-content/plugins' );
 		}
-		$plugins  = new OneShotPluginRepository();
-		$executor = new OneShotExecutor( $plugins );
-		$lock     = new OneShotUpdaterLock();
-		$provider = new OneShotReleaseProvider();
-		$artifact = $this->create_artifact( 'example', 'example.php', '1.2.3' );
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition( $this->inspection(), $this->create_artifact() );
 
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$artifact
-		);
-
-		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-
-		$result = $facade->install_one_shot(
+		$result = $this->facade()->install_one_shot(
 			'plugin',
 			$this->repository_request(),
 			'42',
@@ -145,21 +160,21 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			),
 			$result->data()
 		);
-		self::assertSame( 1, $provider->resolve_calls );
-		self::assertSame( 0, $provider->inspection_calls );
-		self::assertSame( 0, $provider->reviewed_acquire_calls );
-		self::assertSame( 1, $provider->one_shot_acquire_calls );
-		self::assertSame( 'plugin', $provider->one_shot_input['package_type'] ?? null );
-		self::assertSame( '42', $provider->one_shot_input['release_id'] ?? null );
-		self::assertSame( 'v1.2.3', $provider->one_shot_input['tag'] ?? null );
-		self::assertSame( 'stable', $provider->one_shot_input['channel'] ?? null );
-		self::assertSame( 1, $lock->acquire_calls );
-		self::assertSame( 1, $lock->release_calls );
-		self::assertSame( 1, $artifact->handoff_calls );
-		self::assertSame( 1, $executor->install_calls );
-		self::assertSame( 1, $plugins->adoption_calls );
-		self::assertSame( DeploymentPolicy::AUTOMATIC, $plugins->adopted_package?->get_deployment_policy() );
-		self::assertSame( PackageSource::RELEASE_ASSET, $plugins->adopted_package->get_source() );
+		self::assertSame( 1, $this->resolve_calls );
+		self::assertSame( 0, $this->inspection_calls );
+		self::assertSame( 0, $this->reviewed_acquire_calls );
+		self::assertSame( 1, $this->one_shot_acquire_calls );
+		self::assertSame( 'plugin', $this->one_shot_input['package_type'] ?? null );
+		self::assertSame( '42', $this->one_shot_input['release_id'] ?? null );
+		self::assertSame( 'v1.2.3', $this->one_shot_input['tag'] ?? null );
+		self::assertSame( 'stable', $this->one_shot_input['channel'] ?? null );
+		self::assertSame( 1, $this->lock_acquire_calls );
+		self::assertSame( 1, $this->lock_release_calls );
+		self::assertSame( 1, $this->handoff_calls );
+		self::assertSame( 1, $this->install_calls );
+		self::assertSame( 1, $this->adoption_calls );
+		self::assertSame( DeploymentPolicy::AUTOMATIC, $this->adopted_package?->get_deployment_policy() );
+		self::assertSame( PackageSource::RELEASE_ASSET, $this->adopted_package->get_source() );
 		self::assertSame( array(), $GLOBALS['ran_booster_prospective_options']['active_plugins'] ?? array() );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
 		self::assertCount( 1, Recorder::fired() );
@@ -167,15 +182,9 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	}
 
 	public function test_one_shot_theme_install_succeeds_with_fingerprint(): void {
-		$plugins  = new OneShotPluginRepository();
-		$executor = new OneShotExecutor();
-		$lock     = new OneShotUpdaterLock();
-		$provider = new OneShotReleaseProvider();
-		$artifact = $this->create_artifact( 'example-theme', 'style.css', '2.0.0-beta.1' );
-
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '99', 'v2.0.0-beta.1', '2.0.0-beta.1', 'example-theme', 'style.css', self::FINGERPRINT ),
-			$artifact
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition(
+			$this->inspection( '99', 'v2.0.0-beta.1', '2.0.0-beta.1', 'example-theme', 'style.css' ),
+			$this->create_artifact( 'example-theme', 'style.css', '2.0.0-beta.1' )
 		);
 
 		$adoptions = 0;
@@ -183,7 +192,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		$theme     = $this->createPartialMock( Theme::class, array( 'get_identifier', 'get_version' ) );
 		$theme->method( 'get_identifier' )->willReturn( 'example-theme' );
 		$theme->method( 'get_version' )->willReturn( '2.0.0-beta.1' );
-		$themes->method( 'is_installed' )->willReturnCallback( static fn (): bool => $executor->install_calls > 0 );
+		$themes->method( 'is_installed' )->willReturnCallback( fn (): bool => $this->install_calls > 0 );
 		$themes->method( 'has_management_record' )->willReturn( false );
 		$themes->method( 'installed_theme_from_stylesheet' )->willReturn( $theme );
 		$themes->expects( self::once() )->method( 'adopt_release' )->willReturnCallback(
@@ -197,8 +206,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			}
 		);
 
-		$facade = $this->facade( $plugins, $executor, $provider, $lock, themes: $themes );
-		$result = $facade->install_one_shot(
+		$result = $this->facade( themes: $themes )->install_one_shot(
 			'theme',
 			$this->repository_request( expected_repository_id: '123456789' ),
 			'99',
@@ -219,21 +227,18 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 			$result->data()
 		);
 		self::assertSame( 1, $adoptions );
-		self::assertSame( 0, $provider->inspection_calls );
-		self::assertSame( 1, $provider->one_shot_acquire_calls );
-		self::assertSame( 1, $lock->acquire_calls );
-		self::assertSame( 1, $lock->release_calls );
+		self::assertSame( 0, $this->inspection_calls );
+		self::assertSame( 1, $this->one_shot_acquire_calls );
+		self::assertSame( 1, $this->lock_acquire_calls );
+		self::assertSame( 1, $this->lock_release_calls );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
 	}
 
 	public function test_one_shot_nonce_scope_is_isolated_from_reviewed_install(): void {
-		$plugins  = new OneShotPluginRepository();
-		$executor = new OneShotExecutor( $plugins );
-		$provider = new OneShotReleaseProvider();
-		$facade   = $this->facade( $plugins, $executor, $provider );
-
+		$facade          = $this->facade();
 		$reviewed_action = $facade->nonce_action( 'install', 'plugin', null, DeploymentPolicy::MANUAL );
 		$one_shot_action = $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::MANUAL );
+
 		self::assertNotSame( $reviewed_action, $one_shot_action );
 		self::assertNotSame( $one_shot_action, $facade->nonce_action( 'install_one_shot', 'theme', null, DeploymentPolicy::MANUAL ) );
 		self::assertNotSame( $one_shot_action, $facade->nonce_action( 'install_one_shot', 'plugin', null, DeploymentPolicy::AUTOMATIC ) );
@@ -241,14 +246,11 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	}
 
 	public function test_one_shot_enforces_multisite_capability_credential_authority_and_file_mod_guards(): void {
-		$plugins  = new OneShotPluginRepository();
-		$executor = new OneShotExecutor( $plugins );
-		$provider = new OneShotReleaseProvider();
-		$facade   = $this->facade( $plugins, $executor, $provider );
+		$facade = $this->facade();
 
 		// Multisite / unsupported runtime refuses before any provider call.
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
-		$multisite = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$multisite = $this->install_default_plugin( $facade );
 		self::assertFalse( $multisite->successful() );
 		self::assertSame( 'runtime_unsupported', $multisite->code() );
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
@@ -271,7 +273,7 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 
 		// Disallowed file modifications refuse before repository resolution or acquisition.
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		$file_mods = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$file_mods = $this->install_default_plugin( $facade );
 		self::assertFalse( $file_mods->successful() );
 		self::assertSame( 'install_failed', $file_mods->code() );
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
@@ -279,44 +281,55 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		// Invalid release_id / tag / channel / expected_identifier fail closed.
 		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '', 'v1.2.3', 'stable' )->code() );
 		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '42', "v1\nbad", 'stable' )->code() );
-		$invalid_channel = ( new \ReflectionMethod( $facade, 'install_one_shot' ) )->invoke( $facade, 'plugin', $this->repository_request(), '42', 'v1.2.3', 'beta' );
-		self::assertInstanceOf( \RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult::class, $invalid_channel );
+		$invalid_channel = ( new ReflectionMethod( $facade, 'install_one_shot' ) )->invoke( $facade, 'plugin', $this->repository_request(), '42', 'v1.2.3', 'beta' );
+		self::assertInstanceOf( ProspectiveReleaseResult::class, $invalid_channel );
 		self::assertSame( 'forbidden', $invalid_channel->code() );
 		self::assertSame( 'forbidden', $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable', '../bad.php' )->code() );
 
-		self::assertSame( 0, $provider->resolve_calls );
-		self::assertSame( 0, $provider->one_shot_acquire_calls );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $this->resolve_calls );
+		self::assertSame( 0, $this->one_shot_acquire_calls );
+		self::assertSame( 0, $this->install_calls );
 	}
 
 	public function test_provider_without_release_support_fails_closed_for_one_shot_and_reviewed_install(): void {
-		$plugins  = new OneShotPluginRepository();
-		$executor = new OneShotExecutor( $plugins );
-		$provider = new NonReleaseProvider();
-		$facade   = $this->facade( $plugins, $executor, $provider );
+		$on_resolve = function (): void {
+			++$this->resolve_calls;
+		};
+		$provider   = new class( $on_resolve ) implements RepositoryProvider {
+			use SuppliesProviderDiagnostics;
 
-		$one_shot = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+			/** @param Closure(): void $on_resolve */
+			public function __construct( private readonly Closure $on_resolve ) {
+			}
 
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Non-release provider', 'https://github.com/', 'Owner' );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				( $this->on_resolve )();
+				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, 'example', '123456789', false, 'main', null );
+			}
+		};
+		$facade     = $this->facade( provider: $provider );
+
+		$one_shot = $this->install_default_plugin( $facade );
 		self::assertFalse( $one_shot->successful() );
 		self::assertSame( 'unsupported_provider', $one_shot->code() );
 		self::assertSame( array(), $one_shot->data() );
-		self::assertSame( 0, $provider->resolve_calls );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $this->resolve_calls );
+		self::assertSame( 0, $this->install_calls );
 
 		$reviewed = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', self::FINGERPRINT, 'stable' );
 		self::assertFalse( $reviewed->successful() );
 		self::assertSame( 'unsupported_provider', $reviewed->code() );
-		self::assertSame( 0, $provider->resolve_calls );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $this->resolve_calls );
+		self::assertSame( 0, $this->install_calls );
 	}
 
 	public function test_reassigned_repository_identity_and_source_conflicts_fail_closed_before_one_shot_acquisition(): void {
-		$plugins  = new OneShotPluginRepository();
-		$executor = new OneShotExecutor( $plugins );
-		$provider = new OneShotReleaseProvider( repository_id: 'repo-current' );
-		$facade   = $this->facade( $plugins, $executor, $provider );
-
-		$reassigned = $facade->install_one_shot(
+		$provider   = $this->release_provider( 'repo-current' );
+		$reassigned = $this->facade( provider: $provider )->install_one_shot(
 			'plugin',
 			$this->repository_request( expected_repository_id: 'repo-expected' ),
 			'42',
@@ -325,25 +338,25 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		);
 		self::assertFalse( $reassigned->successful() );
 		self::assertSame( 'install_failed', $reassigned->code() );
-		self::assertSame( 0, $provider->one_shot_acquire_calls );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $this->one_shot_acquire_calls );
+		self::assertSame( 0, $this->install_calls );
 
-		$conflict_db       = new OneShotSourceGuardDatabase();
-		$conflict_db->rows = array(
-			(object) array(
-				'type'                   => 2,
-				'package'                => 'existing-theme',
-				'source'                 => PackageSource::RELEASE_ASSET->value,
-				'provider'               => 'gh',
-				'provider_repository_id' => 'repo-current',
-			),
+		$conflict_guard = $this->source_guard(
+			array(
+				(object) array(
+					'type'                   => 2,
+					'package'                => 'existing-theme',
+					'source'                 => PackageSource::RELEASE_ASSET->value,
+					'provider'               => 'gh',
+					'provider_repository_id' => 'repo-current',
+				),
+			)
 		);
-		$conflict_facade   = $this->facade( $plugins, $executor, $provider, source_guard: new RepositorySourceGuard( $conflict_db, $this->createStub( Database::class ) ) );
-		$conflict          = $conflict_facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$conflict       = $this->install_default_plugin( $this->facade( provider: $provider, source_guard: $conflict_guard ) );
 		self::assertFalse( $conflict->successful() );
 		self::assertSame( 'release_repository_conflict', $conflict->code() );
-		self::assertSame( 0, $provider->one_shot_acquire_calls );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $this->one_shot_acquire_calls );
+		self::assertSame( 0, $this->install_calls );
 	}
 
 	/**
@@ -369,47 +382,34 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		string $expected_code,
 		array $expected_data
 	): void {
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$lock                      = new OneShotUpdaterLock();
-		$provider                  = new OneShotReleaseProvider();
-		$artifact                  = $this->create_artifact( 'example', 'example.php', '1.2.3' );
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition( $inspection, $this->create_artifact() );
 
-		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$result = $this->install_default_plugin( $this->facade() );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( $expected_code, $result->code() );
 		self::assertSame( $expected_data, $result->data() );
-		self::assertSame( 1, $artifact->discard_calls );
-		self::assertSame( 0, $artifact->handoff_calls );
-		self::assertSame( 0, $lock->acquire_calls );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
+		self::assertSame( 1, $this->discard_calls );
+		self::assertSame( 0, $this->handoff_calls );
+		self::assertSame( 0, $this->lock_acquire_calls );
+		self::assertSame( 0, $this->install_calls );
+		self::assertSame( 0, $this->adoption_calls );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
 	}
 
 	public function test_failed_discard_after_drifted_evidence_reports_cleanup_failure(): void {
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$lock                      = new OneShotUpdaterLock();
-		$provider                  = new OneShotReleaseProvider();
-		$artifact                  = $this->create_artifact( 'example', 'example.php', '1.2.3' );
-		$artifact->discard_result  = false;
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '99', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$artifact
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition(
+			$this->inspection( release_id: '99' ),
+			$this->create_artifact( discard_result: false )
 		);
 
-		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$result = $this->install_default_plugin( $this->facade() );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'installation_cleanup_failed', $result->code() );
-		self::assertSame( 1, $artifact->discard_calls );
-		self::assertSame( 0, $lock->acquire_calls );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 1, $this->discard_calls );
+		self::assertSame( 0, $this->lock_acquire_calls );
+		self::assertSame( 0, $this->install_calls );
 	}
 
 	/**
@@ -483,21 +483,16 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		string $expected_code,
 		array $expected_data
 	): void {
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$lock                      = new OneShotUpdaterLock();
-		$provider                  = new OneShotReleaseProvider();
-		$provider->one_shot_result = $failure;
+		$this->one_shot_result = $failure;
 
-		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$result = $this->install_default_plugin( $this->facade() );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( $expected_code, $result->code() );
 		self::assertSame( $expected_data, $result->data() );
-		self::assertSame( 0, $lock->acquire_calls );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
+		self::assertSame( 0, $this->lock_acquire_calls );
+		self::assertSame( 0, $this->install_calls );
+		self::assertSame( 0, $this->adoption_calls );
 		self::assertSame( array(), Recorder::fired() );
 		foreach ( $this->captured_log_lines() as $line ) {
 			self::assertStringNotContainsString( 'ghp_secret_raw_upstream_message', $line );
@@ -507,20 +502,15 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	public function test_one_shot_acquisition_preserves_carried_provider_failure_and_rate_limit_cooldown(): void {
 		$GLOBALS['ran_booster_cooldown_transients'] = array();
 		try {
-			$plugins  = new OneShotPluginRepository();
-			$executor = new OneShotExecutor( $plugins );
-			$lock     = new OneShotUpdaterLock();
-			$provider = new OneShotReleaseProvider();
-
-			$provider->one_shot_result = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
-			$facade                    = $this->facade( $plugins, $executor, $provider, $lock );
-			$denied                    = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+			$facade                = $this->facade();
+			$this->one_shot_result = new ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
+			$denied                = $this->install_default_plugin( $facade );
 			self::assertFalse( $denied->successful() );
 			self::assertSame( 'unable_to_check', $denied->code() );
 			self::assertSame( array( 'provider_failure' => 'permission_denied' ), $denied->data() );
 
-			$provider->one_shot_result = new \RAN\RepositoryProvider\ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 240 ) );
-			$rate_limited              = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+			$this->one_shot_result = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 240 ) );
+			$rate_limited          = $this->install_default_plugin( $facade );
 			self::assertFalse( $rate_limited->successful() );
 			self::assertSame( 'unable_to_check', $rate_limited->code() );
 			self::assertSame( 'rate_limited', $rate_limited->data()['provider_failure'] ?? null );
@@ -537,133 +527,91 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	}
 
 	public function test_one_shot_missing_header_identifies_other_package_type(): void {
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$provider                  = new OneShotReleaseProvider();
-		$provider->one_shot_result = RepositoryReleaseRejected::for_reason( 'package_header_missing' );
-		$provider->inspect_result  = $this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'style.css', self::FINGERPRINT );
+		$this->one_shot_result = RepositoryReleaseRejected::for_reason( 'package_header_missing' );
+		$this->inspect_result  = $this->inspection( main_file: 'style.css' );
 
-		$facade  = $this->facade( $plugins, $executor, $provider );
-		$browser = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$browser = $this->install_default_plugin( $this->facade() );
 		self::assertFalse( $browser->successful() );
 		self::assertSame( 'release_invalid', $browser->code() );
 		self::assertSame( array( 'rejection_reason' => 'package_type_mismatch' ), $browser->data() );
-		self::assertSame( 1, $provider->inspection_calls );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 1, $this->inspection_calls );
+		self::assertSame( 0, $this->install_calls );
 	}
 
 	public function test_one_shot_lock_contention_discards_artifact_without_reclaiming_or_installing(): void {
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$lock                      = new OneShotUpdaterLock();
-		$lock->lock_held           = true;
-		$provider                  = new OneShotReleaseProvider();
-		$artifact                  = $this->create_artifact( 'example', 'example.php', '1.2.3' );
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$artifact
-		);
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition( $this->inspection(), $this->create_artifact() );
 
-		$facade = $this->facade( $plugins, $executor, $provider, $lock );
-		$result = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$result = $this->install_default_plugin( $this->facade( lock: $this->updater_lock( lock_held: true ) ) );
 
 		self::assertFalse( $result->successful() );
 		self::assertSame( 'install_failed', $result->code() );
-		self::assertSame( 1, $lock->acquire_calls );
-		self::assertSame( 0, $lock->release_calls );
-		self::assertTrue( $lock->lock_held );
-		self::assertSame( 1, $artifact->discard_calls );
-		self::assertSame( 0, $artifact->handoff_calls );
-		self::assertSame( 0, $executor->install_calls );
-		self::assertSame( 0, $plugins->adoption_calls );
+		self::assertSame( 1, $this->lock_acquire_calls );
+		self::assertSame( 0, $this->lock_release_calls );
+		self::assertTrue( $this->lock_held );
+		self::assertSame( 1, $this->discard_calls );
+		self::assertSame( 0, $this->handoff_calls );
+		self::assertSame( 0, $this->install_calls );
+		self::assertSame( 0, $this->adoption_calls );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
 	}
 
 	public function test_one_shot_partial_and_uncertain_outcomes_never_claim_adoption(): void {
 		// Case 1: WordPress executor fails while files are present -> installed_but_unmanaged.
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$executor->result          = CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED );
-		$provider                  = new OneShotReleaseProvider();
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$this->create_artifact( 'example', 'example.php', '1.2.3' )
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition( $this->inspection(), $this->create_artifact() );
+		$partial               = $this->install_default_plugin(
+			$this->facade( executor: $this->executor( CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED ) ) )
 		);
-
-		$facade  = $this->facade( $plugins, $executor, $provider );
-		$partial = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $partial->successful() );
 		self::assertSame( 'installed_but_unmanaged', $partial->code() );
-		self::assertSame( 0, $plugins->adoption_calls );
+		self::assertSame( 0, $this->adoption_calls );
 		self::assertSame( array(), Recorder::fired() );
 
 		// Case 2: Installed package unreadable after executor -> management_state_uncertain.
-		$plugins                              = new OneShotPluginRepository();
-		$plugins->installed_package_available = false;
-		$executor                             = new OneShotExecutor( $plugins );
-		$provider->one_shot_result            = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$this->create_artifact( 'example', 'example.php', '1.2.3' )
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition( $this->inspection(), $this->create_artifact() );
+		$uncertain             = $this->install_default_plugin(
+			$this->facade( plugins: $this->plugin_repository( installed_package_available: false ) )
 		);
-		$facade                               = $this->facade( $plugins, $executor, $provider );
-		$uncertain                            = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $uncertain->successful() );
 		self::assertSame( 'management_state_uncertain', $uncertain->code() );
-		self::assertSame( 0, $plugins->adoption_calls );
+		self::assertSame( 0, $this->adoption_calls );
 		self::assertSame( array(), Recorder::fired() );
 
 		// Case 3: Target becomes active during install -> installed_but_unmanaged.
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$executor->on_install      = static function (): void {
-			$GLOBALS['ran_booster_prospective_options']['active_plugins'] = array( 'example/example.php' );
-		};
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$this->create_artifact( 'example', 'example.php', '1.2.3' )
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition( $this->inspection(), $this->create_artifact() );
+		$activated             = $this->install_default_plugin(
+			$this->facade(
+				executor: $this->executor(
+					on_install: static function (): void {
+						$GLOBALS['ran_booster_prospective_options']['active_plugins'] = array( 'example/example.php' );
+					}
+				)
+			)
 		);
-		$facade                    = $this->facade( $plugins, $executor, $provider );
-		$activated                 = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertFalse( $activated->successful() );
 		self::assertSame( 'installed_but_unmanaged', $activated->code() );
-		self::assertSame( 0, $plugins->adoption_calls );
+		self::assertSame( 0, $this->adoption_calls );
 		self::assertSame( array(), Recorder::fired() );
 	}
 
 	public function test_one_shot_refuses_when_lock_replaced_during_handoff_or_when_lock_release_fails(): void {
-		$plugins                    = new OneShotPluginRepository();
-		$executor                   = new OneShotExecutor( $plugins );
-		$lock                       = new OneShotUpdaterLock();
-		$lock->strict_release_token = true;
-		$provider                   = new OneShotReleaseProvider();
-		$artifact                   = $this->create_artifact( 'example', 'example.php', '1.2.3' );
-		$artifact->on_handoff       = static function () use ( $lock ): void {
-			$lock->active_token = '1700009999';
-		};
-		$provider->one_shot_result  = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$artifact
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition(
+			$this->inspection(),
+			$this->create_artifact(
+				on_handoff: function (): void {
+					$this->active_token = '1700009999';
+				}
+			)
 		);
-
-		$facade   = $this->facade( $plugins, $executor, $provider, $lock );
-		$replaced = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$replaced              = $this->install_default_plugin( $this->facade( lock: $this->updater_lock( strict_release_token: true ) ) );
 		self::assertFalse( $replaced->successful() );
 		self::assertSame( 'installation_cleanup_failed', $replaced->code() );
-		self::assertSame( 0, $executor->install_calls );
+		self::assertSame( 0, $this->install_calls );
 		self::assertSame( array(), Recorder::fired() );
 		self::assertFileDoesNotExist( (string) $this->artifact_path );
 
 		// Lock release failure after install converts outcome to installation_cleanup_failed and withholds announcement.
-		$plugins                   = new OneShotPluginRepository();
-		$executor                  = new OneShotExecutor( $plugins );
-		$lock                      = new OneShotUpdaterLock();
-		$lock->release_result      = false;
-		$provider->one_shot_result = new RepositoryReleaseOneShotAcquisition(
-			$this->inspection( '42', 'v1.2.3', '1.2.3', 'example', 'example.php', self::FINGERPRINT ),
-			$this->create_artifact( 'example', 'example.php', '1.2.3' )
-		);
-		$facade                    = $this->facade( $plugins, $executor, $provider, $lock );
-		$release_failed            = $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
+		$this->one_shot_result = new RepositoryReleaseOneShotAcquisition( $this->inspection(), $this->create_artifact() );
+		$release_failed        = $this->install_default_plugin( $this->facade( lock: $this->updater_lock( release_result: false ) ) );
 		self::assertFalse( $release_failed->successful() );
 		self::assertSame( 'installation_cleanup_failed', $release_failed->code() );
 		self::assertSame( self::FINGERPRINT, $release_failed->data()['fingerprint'] ?? null );
@@ -671,138 +619,391 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 	}
 
 	private function facade(
-		OneShotPluginRepository $plugins,
-		OneShotExecutor $executor,
-		RepositoryProvider $provider,
-		?OneShotUpdaterLock $lock = null,
+		?PluginRepository $plugins = null,
+		?WordPressCorePackageExecutor $executor = null,
+		?RepositoryProvider $provider = null,
+		?WordPressUpdaterLock $lock = null,
 		?RepositorySourceGuard $source_guard = null,
 		?ThemeRepository $themes = null
 	): NativeProspectiveReleaseFacade {
-		$registry         = new ProviderRegistry( array( $provider ) );
-		$this->guard_db ??= new OneShotSourceGuardDatabase();
-		$release_bridge   = ( new FakeProtocol13ReleaseBridge(
-			inspect_override: static function (
-				string $provider_code,
-				string $target_type,
-				string $locator,
-				string $release_id,
-				string $tag,
-				string $channel,
-				array $context
-			) use ( $provider ): array {
-				unset( $provider_code );
-				if ( ! $provider instanceof OneShotReleaseProvider ) {
+		$provider     ??= $this->release_provider();
+		$registry       = new ProviderRegistry( array( $provider ) );
+		$release_bridge = ( new FakeProtocol13ReleaseBridge(
+			inspect_override: function ( string $provider_code, string $target_type, string $locator, string $release_id, string $tag, string $channel, array $context ) use ( $provider ): array {
+				unset( $provider_code, $target_type, $locator, $release_id, $tag, $channel );
+				if ( ! $provider instanceof RepositoryReleaseSupport ) {
 					return FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'operation_failed' ), 'complete' );
 				}
-				try {
-					$reference  = $provider->last_reference ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
-					$inspection = $provider->inspect_fixture( $target_type, $reference, $release_id, $tag, $channel );
-
-					return array(
-						'ok'             => true,
-						'code'           => 'release_inspected',
-						'value'          => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $inspection ),
-						'retry_after'    => null,
-						'cleanup_status' => 'complete',
-						'rejections'     => null,
-						'fault'          => null,
-					);
-				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
-					throw $failure;
-				} catch ( Throwable $failure ) {
-					$cleanup_status = $failure instanceof RepositoryReleaseRejected && 'cleanup_failed' === $failure->primary_reason()
-						? 'failed'
-						: 'complete';
-
-					return FakeProtocol13ReleaseBridge::failure_envelope(
-						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						$cleanup_status
-					);
+				++$this->inspection_calls;
+				if ( null === $this->inspect_result ) {
+					return self::bridge_failure_envelope( RepositoryReleaseRejected::for_reason( 'package_header_missing' ) );
 				}
+
+				return self::bridge_ok_envelope(
+					'release_inspected',
+					FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $this->inspect_result ),
+					'complete'
+				);
 			},
-			acquire_override: static function (
-				string $provider_code,
-				string $target_type,
-				string $locator,
-				string $release_id,
-				string $tag,
-				string $channel,
-				?string $expected_fingerprint,
-				array $context
-			) use ( $provider ): array {
+			acquire_override: function ( string $provider_code, string $target_type, string $locator, string $release_id, string $tag, string $channel, ?string $expected_fingerprint, array $context ) use ( $provider ): array {
 				unset( $provider_code );
-				if ( ! $provider instanceof OneShotReleaseProvider ) {
+				if ( ! $provider instanceof RepositoryReleaseSupport ) {
 					return FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'operation_failed' ), 'complete' );
 				}
 				try {
-					$reference = $provider->last_reference ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
+					$reference = $this->last_reference ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
 					if ( null !== $expected_fingerprint ) {
-						$provider->acquire_reviewed_fixture( $target_type, $reference, $release_id, $tag, $expected_fingerprint, $channel );
+						++$this->reviewed_acquire_calls;
+						throw new RuntimeException( 'Reviewed acquire should not be called by one-shot.' );
 					}
-					$acquired      = $provider->acquire_one_shot_fixture( $target_type, $reference, $release_id, $tag, $channel );
-					$artifact_path = $acquired->artifact instanceof OneShotReleaseArtifact ? $acquired->artifact->path() : null;
+					++$this->one_shot_acquire_calls;
+					$this->one_shot_input = array(
+						'package_type' => $target_type,
+						'repository'   => $reference,
+						'release_id'   => $release_id,
+						'tag'          => $tag,
+						'channel'      => $channel,
+					);
+					if ( $this->one_shot_result instanceof Throwable ) {
+						throw $this->one_shot_result;
+					}
+					if ( ! $this->one_shot_result instanceof RepositoryReleaseOneShotAcquisition ) {
+						throw new RuntimeException( 'One-shot acquisition fixture is unavailable.' );
+					}
+					$acquired = $this->one_shot_result;
 
-					return array(
-						'ok'             => true,
-						'code'           => 'release_acquired',
-						'value'          => array(
-							'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $acquired->inspection, $acquired->artifact, $artifact_path ),
+					return self::bridge_ok_envelope(
+						'release_acquired',
+						array(
+							'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $acquired->inspection, $acquired->artifact, $this->artifact_path ),
 							'artifact'   => FakeProtocol13ReleaseBridge::wrap_artifact( $acquired->artifact ),
 						),
-						'retry_after'    => null,
-						'cleanup_status' => 'retained',
-						'rejections'     => null,
-						'fault'          => null,
+						'retained'
 					);
-				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
+				} catch ( ProviderRequestFailed $failure ) {
 					throw $failure;
 				} catch ( Throwable $failure ) {
-					$cleanup_status = $failure instanceof RepositoryReleaseRejected && 'cleanup_failed' === $failure->primary_reason()
-						? 'failed'
-						: 'complete';
-
-					return FakeProtocol13ReleaseBridge::failure_envelope(
-						ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						$cleanup_status
-					);
+					return self::bridge_failure_envelope( $failure );
 				}
 			}
 		) )->bridge();
 
 		return new NativeProspectiveReleaseFacade(
 			new PackageRepositoryRequestResolver( $registry ),
-			$executor,
-			$plugins,
-			$themes ?? new OneShotThemeRepository(),
-			$lock ?? new OneShotUpdaterLock(),
+			$executor ?? $this->executor(),
+			$plugins ?? $this->plugin_repository(),
+			$themes ?? $this->createStub( ThemeRepository::class ),
+			$lock ?? $this->updater_lock(),
 			$registry,
 			can_manage: static fn (): bool => true,
 			current_user_id: static fn (): int => 7,
-			source_guard: $source_guard ?? new RepositorySourceGuard( $this->guard_db, $this->createStub( Database::class ) ),
+			source_guard: $source_guard ?? $this->source_guard(),
 			unresolved_attempt: static fn (): bool => false,
 			destination_exists: static fn (): bool => false,
 			release_bridge: $release_bridge
 		);
 	}
 
-	private function create_artifact( string $root, string $main_file, string $version ): OneShotReleaseArtifact {
+	/**
+	 * @param array<string, mixed> $value
+	 * @return array<string, mixed>
+	 */
+	private static function bridge_ok_envelope( string $code, array $value, string $cleanup_status ): array {
+		return array(
+			'ok'             => true,
+			'code'           => $code,
+			'value'          => $value,
+			'retry_after'    => null,
+			'cleanup_status' => $cleanup_status,
+			'rejections'     => null,
+			'fault'          => null,
+		);
+	}
+
+	/** @return array<string, mixed> */
+	private static function bridge_failure_envelope( Throwable $failure ): array {
+		$cleanup_status = $failure instanceof RepositoryReleaseRejected && 'cleanup_failed' === $failure->primary_reason()
+			? 'failed'
+			: 'complete';
+
+		return FakeProtocol13ReleaseBridge::failure_envelope(
+			ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
+			$cleanup_status
+		);
+	}
+
+	private function release_provider( string $repository_id = '123456789' ): RepositoryProvider {
+		$on_resolve = function (): void {
+			++$this->resolve_calls;
+		};
+		$on_ref     = function ( RepositoryReference $reference ): void {
+			$this->last_reference = $reference;
+		};
+
+		return new class( $repository_id, $on_resolve, $on_ref ) implements RepositoryProvider, RepositoryReleaseSupport {
+			use SuppliesProviderDiagnostics;
+
+			/**
+			 * @param Closure(): void                    $on_resolve
+			 * @param Closure(RepositoryReference): void $on_ref
+			 */
+			public function __construct(
+				private readonly string $repository_id,
+				private readonly Closure $on_resolve,
+				private readonly Closure $on_ref
+			) {
+			}
+
+			public function get_metadata(): ProviderMetadata {
+				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'One-shot provider', 'https://github.com/', 'Owner' );
+			}
+
+			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
+				( $this->on_resolve )();
+				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, 'example', $this->repository_id, false, 'main', null );
+			}
+
+			public function expected_update_uri( RepositoryReference $repository ): string {
+				( $this->on_ref )( $repository );
+				return 'https://github.com/' . $repository->locator;
+			}
+
+			public function release_details_url( RepositoryReference $repository, string $tag ): string {
+				return 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $tag );
+			}
+
+			public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
+				( $this->on_ref )( $repository );
+				unset( $conditional, $asset_binding );
+				return array(
+					'ok'         => true,
+					'candidates' => array(),
+				);
+			}
+
+			public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
+				unset( $repository, $provider_release_id, $expected_tag );
+				throw new RuntimeException( 'Unused in one-shot test.' );
+			}
+		};
+	}
+
+	/** @param (Closure(): void)|null $on_handoff */
+	private function create_artifact(
+		string $root = 'example',
+		string $main_file = 'example.php',
+		string $version = '1.2.3',
+		bool $discard_result = true,
+		?Closure $on_handoff = null
+	): RepositoryReleaseArtifact {
 		$path = tempnam( sys_get_temp_dir(), 'ran-one-shot-' );
 		self::assertIsString( $path );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only temporary archive payload.
 		file_put_contents( $path, 'verified-one-shot-release-archive' );
-		$this->artifact_path = $path;
-		$this->artifact      = new OneShotReleaseArtifact( $path, $version, str_repeat( 'a', 40 ), $root, $main_file );
+		$this->artifact_path    = $path;
+		$this->artifact_paths[] = $path;
+		$on_discard             = function ( bool $already_closed ) use ( $path, $discard_result ): bool {
+			++$this->discard_calls;
+			return $already_closed || ( $discard_result && self::remove_artifact_file( $path ) );
+		};
+		$on_handoff_call        = function () use ( $on_handoff ): void {
+			++$this->handoff_calls;
+			if ( null !== $on_handoff ) {
+				$on_handoff();
+			}
+		};
 
-		return $this->artifact;
+		return new class( $path, $version, str_repeat( 'a', 40 ), $root, $main_file, $on_discard, $on_handoff_call ) implements RepositoryReleaseArtifact {
+			private bool $handed_off = false;
+			private bool $discarded  = false;
+
+			/**
+			 * @param Closure(bool): bool $on_discard
+			 * @param Closure(): void     $on_handoff_call
+			 */
+			public function __construct(
+				private readonly string $path,
+				private readonly string $release_version,
+				private readonly string $commit,
+				private readonly string $root,
+				private readonly string $metadata_file,
+				private readonly Closure $on_discard,
+				private readonly Closure $on_handoff_call
+			) {
+			}
+
+			public function discard(): bool {
+				$this->discarded = ( $this->on_discard )( $this->handed_off || $this->discarded );
+				return $this->discarded;
+			}
+
+			public function handoff_to_core(): RepositoryReleaseArtifactCustody {
+				if ( $this->handed_off || $this->discarded ) {
+					throw new RuntimeException( 'The release artifact is unavailable.' );
+				}
+				( $this->on_handoff_call )();
+				$this->handed_off = true;
+				return TestReleaseArtifactCustody::from_path( $this->path, $this->commit, $this->release_version );
+			}
+
+			public function version(): string {
+				return $this->release_version;
+			}
+
+			public function package_root(): string {
+				return $this->root;
+			}
+
+			public function main_file(): string {
+				return $this->metadata_file;
+			}
+
+			public function identifier( string $package_type ): string {
+				return match ( $package_type ) {
+					'plugin' => $this->root . '/' . $this->metadata_file,
+					'theme'  => $this->root,
+					default  => throw new RuntimeException( 'The package type is invalid.' ),
+				};
+			}
+		};
+	}
+
+	private function plugin_repository( bool $installed_package_available = true ): PluginRepository {
+		$this->plugin_installed = false;
+		$this->adoption_calls   = 0;
+		$this->adopted_package  = null;
+		$plugins                = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback( fn (): bool => $this->plugin_installed );
+		$plugins->method( 'has_management_record' )->willReturn( false );
+		$plugins->method( 'installed_plugin_from_file' )->willReturnCallback(
+			static function ( string $file ) use ( $installed_package_available ): Plugin {
+				if ( ! $installed_package_available ) {
+					throw new RuntimeException( 'Installed plugin unavailable.' );
+				}
+				return new class( $file ) extends Plugin {
+					public function __construct( string $file = '' ) {
+						$this->file    = $file;
+						$this->name    = 'Example';
+						$this->version = '1.2.3';
+					}
+				};
+			}
+		);
+		$plugins->method( 'adopt_release' )->willReturnCallback(
+			function ( Plugin $plugin ): PackageMutationResult {
+				++$this->adoption_calls;
+				$this->adopted_package = $plugin;
+				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
+			}
+		);
+
+		return $plugins;
+	}
+
+	/** @param (Closure(): void)|null $on_install */
+	private function executor(
+		?CorePackageExecutionResult $result = null,
+		?Closure $on_install = null
+	): WordPressCorePackageExecutor {
+		$this->install_calls = 0;
+		$executor            = $this->createStub( WordPressCorePackageExecutor::class );
+		$install             = function () use ( $result, $on_install ): CorePackageExecutionResult {
+			++$this->install_calls;
+			$this->plugin_installed = true;
+			if ( null !== $on_install ) {
+				$on_install();
+			}
+			return $result ?? CorePackageExecutionResult::succeeded();
+		};
+		$executor->method( 'install_plugin' )->willReturnCallback( $install );
+		$executor->method( 'install_theme' )->willReturnCallback( $install );
+
+		return $executor;
+	}
+
+	private function updater_lock(
+		bool $lock_held = false,
+		bool $release_result = true,
+		bool $strict_release_token = false
+	): WordPressUpdaterLock {
+		$this->lock_held          = $lock_held;
+		$this->lock_acquire_calls = 0;
+		$this->lock_release_calls = 0;
+		$this->active_token       = null;
+		$lock                     = $this->createStub( WordPressUpdaterLock::class );
+		$lock->method( 'current_token' )->willReturnCallback(
+			fn (): ?string => $this->active_token ?? ( ! $this->lock_held && $this->lock_acquire_calls > $this->lock_release_calls ? '1700000004' : null )
+		);
+		$lock->method( 'acquire' )->willReturnCallback(
+			function (): string {
+				++$this->lock_acquire_calls;
+				if ( $this->lock_held ) {
+					throw new RuntimeException( 'Lock held.' );
+				}
+				$this->active_token = '1700000004';
+				return '1700000004';
+			}
+		);
+		$lock->method( 'release' )->willReturnCallback(
+			function ( string $token ) use ( $release_result, $strict_release_token ): bool {
+				++$this->lock_release_calls;
+				if ( $strict_release_token && $this->active_token !== $token ) {
+					return false;
+				}
+				if ( $this->active_token === $token ) {
+					$this->active_token = null;
+				}
+				return $release_result;
+			}
+		);
+
+		return $lock;
+	}
+
+	/** @param list<object> $rows */
+	private function source_guard( array $rows = array() ): RepositorySourceGuard {
+		$database = new class( $rows ) {
+			public string $last_error = '';
+
+			/** @param list<object> $rows */
+			public function __construct( private readonly array $rows ) {
+			}
+
+			public function prepare( string $query, mixed ...$arguments ): string {
+				unset( $arguments );
+				return $query;
+			}
+
+			/** @return list<object> */
+			public function get_results( string $query ): array {
+				unset( $query );
+				return $this->rows;
+			}
+		};
+
+		return new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
+	}
+
+	private static function remove_artifact_file( string $path ): bool {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only temporary artifact cleanup.
+			return unlink( $path );
+		}
+
+		return true;
+	}
+
+	private function install_default_plugin( NativeProspectiveReleaseFacade $facade ): ProspectiveReleaseResult {
+		return $facade->install_one_shot( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 	}
 
 	private function inspection(
-		string $release_id,
-		string $tag,
-		string $version,
-		string $root,
-		string $main_file,
-		string $fingerprint
+		string $release_id = '42',
+		string $tag = 'v1.2.3',
+		string $version = '1.2.3',
+		string $root = 'example',
+		string $main_file = 'example.php',
+		string $fingerprint = self::FINGERPRINT
 	): RepositoryReleaseInspection {
 		return new RepositoryReleaseInspection(
 			$release_id,
@@ -832,375 +1033,5 @@ final class ProspectiveReleaseOneShotInstallTest extends TestCase {
 		}
 
 		return $request;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotReleaseProvider implements RepositoryProvider, RepositoryReleaseSupport {
-	public int $resolve_calls          = 0;
-	public int $inspection_calls       = 0;
-	public int $reviewed_acquire_calls = 0;
-	public int $one_shot_acquire_calls = 0;
-	public RepositoryReleaseOneShotAcquisition|Throwable|null $one_shot_result = null;
-	public RepositoryReleaseInspection|Throwable|null $inspect_result          = null;
-
-	public ?RepositoryReference $last_reference = null;
-
-	/** @var array{package_type?: string, repository?: RepositoryReference, release_id?: string, tag?: string, channel?: string} */
-	public array $one_shot_input = array();
-
-	public function __construct( private readonly string $repository_id = '123456789' ) {
-	}
-
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'One-shot provider', 'https://github.com/', 'Owner' );
-	}
-
-	public function get_provider_diagnostics(): ProviderDiagnostics {
-		return new class() implements ProviderDiagnostics {
-			public function diagnose( ProviderDiagnosticRequest $request ): array {
-				unset( $request );
-				return array();
-			}
-		};
-	}
-
-	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-		++$this->resolve_calls;
-		return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, 'example', $this->repository_id, false, 'main', null );
-	}
-
-	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-		unset( $request );
-		throw new RuntimeException( 'Unused in one-shot test.' );
-	}
-
-	public function expected_update_uri( RepositoryReference $repository ): string {
-		$this->last_reference = $repository;
-
-		return 'https://github.com/' . $repository->locator;
-	}
-
-	public function release_details_url( RepositoryReference $repository, string $tag ): string {
-		return 'https://github.com/' . $repository->locator . '/releases/tag/' . rawurlencode( $tag );
-	}
-
-	public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
-		$this->last_reference = $repository;
-		unset( $conditional, $asset_binding );
-
-		return array(
-			'ok'         => true,
-			'candidates' => array(),
-		);
-	}
-
-	public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
-		$this->last_reference = $repository;
-		$tag                  = $expected_tag ?? 'v1.2.3';
-
-		return array(
-			'repository_identity' => (string) ( $repository->provider_repository_id ?? '101' ),
-			'release_identity'    => $provider_release_id,
-			'tag'                 => $tag,
-			'draft'               => false,
-			'prerelease'          => str_contains( $tag, '-' ),
-			'details_url'         => $this->release_details_url( $repository, $tag ),
-			'commit_identity'     => str_repeat( 'a', 40 ),
-			'artifact_filename'   => 'example.zip',
-			'artifact_identity'   => '101',
-			'artifact_size'       => 1024,
-			'artifact_sha256'     => str_repeat( 'b', 64 ),
-			'assurance_facts'     => array(
-				'provenance_verified'   => true,
-				'publication_immutable' => true,
-			),
-			'download'            => array(
-				'url'             => 'https://github.com/' . $repository->locator . '/releases/download/' . rawurlencode( $tag ) . '/example.zip',
-				'allowed_origins' => array( 'https://github.com' ),
-			),
-		);
-	}
-
-	public function inspect_fixture( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection {
-		++$this->inspection_calls;
-		unset( $package_type, $repository, $provider_release_id, $tag, $channel );
-		if ( $this->inspect_result instanceof Throwable ) {
-			throw $this->inspect_result;
-		}
-		if ( $this->inspect_result instanceof RepositoryReleaseInspection ) {
-			return $this->inspect_result;
-		}
-		throw RepositoryReleaseRejected::for_reason( 'package_header_missing' );
-	}
-
-	public function acquire_reviewed_fixture( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $expected_fingerprint, string $channel ): RepositoryReleaseArtifact {
-		++$this->reviewed_acquire_calls;
-		unset( $package_type, $repository, $provider_release_id, $tag, $expected_fingerprint, $channel );
-		throw new RuntimeException( 'Reviewed acquire should not be called by one-shot.' );
-	}
-
-	public function acquire_one_shot_fixture( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseOneShotAcquisition {
-		++$this->one_shot_acquire_calls;
-		$this->one_shot_input = array(
-			'package_type' => $package_type,
-			'repository'   => $repository,
-			'release_id'   => $provider_release_id,
-			'tag'          => $tag,
-			'channel'      => $channel,
-		);
-		if ( $this->one_shot_result instanceof Throwable ) {
-			throw $this->one_shot_result;
-		}
-		if ( ! $this->one_shot_result instanceof RepositoryReleaseOneShotAcquisition ) {
-			throw new RuntimeException( 'One-shot acquisition fixture is unavailable.' );
-		}
-		return $this->one_shot_result;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class NonReleaseProvider implements RepositoryProvider {
-	public int $resolve_calls = 0;
-
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'Non-release provider', 'https://github.com/', 'Owner' );
-	}
-
-	public function get_provider_diagnostics(): ProviderDiagnostics {
-		return new class() implements ProviderDiagnostics {
-			public function diagnose( ProviderDiagnosticRequest $request ): array {
-				unset( $request );
-				return array();
-			}
-		};
-	}
-
-	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-		++$this->resolve_calls;
-		return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), $request->locator, 'example', '123456789', false, 'main', null );
-	}
-
-	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-		unset( $request );
-		throw new RuntimeException( 'Unused.' );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotReleaseArtifact implements RepositoryReleaseArtifact {
-	public int $handoff_calls    = 0;
-	public int $discard_calls    = 0;
-	public bool $discard_result  = true;
-	public ?\Closure $on_handoff = null;
-	private bool $handed_off     = false;
-	private bool $discarded      = false;
-
-	public function __construct(
-		private string $path,
-		private string $release_version,
-		private string $commit,
-		private string $root,
-		private string $metadata_file
-	) {
-	}
-
-	public function discard(): bool {
-		++$this->discard_calls;
-		if ( $this->handed_off || $this->discarded ) {
-			return true;
-		}
-		if ( ! $this->discard_result ) {
-			return false;
-		}
-		if ( file_exists( $this->path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only temporary artifact cleanup.
-			$this->discarded = unlink( $this->path );
-		} else {
-			$this->discarded = true;
-		}
-		return $this->discarded;
-	}
-
-	public function handoff_to_core(): RepositoryReleaseArtifactCustody {
-		if ( $this->handed_off || $this->discarded ) {
-			throw new RuntimeException( 'The release artifact is unavailable.' );
-		}
-		++$this->handoff_calls;
-		if ( null !== $this->on_handoff ) {
-			( $this->on_handoff )();
-		}
-		$custody          = TestReleaseArtifactCustody::from_path( $this->path, $this->commit, $this->release_version );
-		$this->handed_off = true;
-		return $custody;
-	}
-
-	public function path(): string {
-		return $this->path;
-	}
-
-	public function provider_commit_id(): string {
-		return $this->commit;
-	}
-
-	public function version(): string {
-		return $this->release_version;
-	}
-
-	public function package_root(): string {
-		return $this->root;
-	}
-
-	public function main_file(): string {
-		return $this->metadata_file;
-	}
-
-	public function identifier( string $package_type ): string {
-		return match ( $package_type ) {
-			'plugin' => $this->root . '/' . $this->metadata_file,
-			'theme' => $this->root,
-			default => throw new RuntimeException( 'The package type is invalid.' ),
-		};
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotExecutor extends WordPressCorePackageExecutor {
-	public int $install_calls = 0;
-	public CorePackageExecutionResult $result;
-	public ?\Closure $on_install = null;
-
-	public function __construct( private ?OneShotPluginRepository $plugins = null ) {
-		parent::__construct();
-		$this->result = CorePackageExecutionResult::succeeded();
-	}
-
-	public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
-		unset( $target, $artifact );
-	}
-
-	public function install_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory ): CorePackageExecutionResult {
-		unset( $artifact, $package_slug, $subdirectory );
-		++$this->install_calls;
-		if ( null !== $this->plugins ) {
-			$this->plugins->installed = true;
-		}
-		if ( null !== $this->on_install ) {
-			( $this->on_install )();
-		}
-		return $this->result;
-	}
-
-	public function install_theme( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory ): CorePackageExecutionResult {
-		return $this->install_plugin( $artifact, $package_slug, $subdirectory );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotPluginRepository extends PluginRepository {
-	public int $adoption_calls               = 0;
-	public ?Plugin $adopted_package          = null;
-	public bool $installed                   = false;
-	public bool $installed_package_available = true;
-	public string $installed_version         = '1.2.3';
-
-	public function __construct() {
-	}
-
-	public function is_installed( string $identifier ): bool {
-		unset( $identifier );
-		return $this->installed;
-	}
-
-	/** @phpstan-pure */
-	public function has_management_record( mixed $identifier ): bool {
-		unset( $identifier );
-		return false;
-	}
-
-	public function installed_plugin_from_file( string $file ): Plugin {
-		if ( ! $this->installed_package_available ) {
-			throw new RuntimeException( 'Installed plugin unavailable.' );
-		}
-		return new OneShotInstalledPlugin( $file, $this->installed_version );
-	}
-
-	public function adopt_release( Plugin $plugin, ManagedReleaseConfiguration $configuration, int $user_id ): PackageMutationResult {
-		unset( $configuration, $user_id );
-		++$this->adoption_calls;
-		$this->adopted_package = $plugin;
-		return PackageMutationResult::changed( PackageStorageOperation::INSERT );
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotThemeRepository extends ThemeRepository {
-	public function __construct() {
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotInstalledPlugin extends Plugin {
-	public function __construct( string $file = '', string $version = '' ) {
-		$this->file    = $file;
-		$this->name    = 'Example';
-		$this->version = $version;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotUpdaterLock extends WordPressUpdaterLock {
-	public int $acquire_calls         = 0;
-	public int $release_calls         = 0;
-	public bool $release_result       = true;
-	public bool $lock_held            = false;
-	public bool $strict_release_token = false;
-	public ?string $active_token      = null;
-
-	public function current_token(): ?string {
-		if ( null !== $this->active_token ) {
-			return $this->active_token;
-		}
-		return ! $this->lock_held && $this->acquire_calls > $this->release_calls ? '1700000004' : null;
-	}
-
-	public function acquire( string $owner_operation = WordPressUpdaterLock::DEFAULT_OPERATION ): string {
-		unset( $owner_operation );
-		++$this->acquire_calls;
-		if ( $this->lock_held ) {
-			throw new RuntimeException( 'Lock held.' );
-		}
-		$this->active_token = '1700000004';
-		return '1700000004';
-	}
-
-	public function release( string $token ): bool {
-		++$this->release_calls;
-		if ( $this->strict_release_token && $this->active_token !== $token ) {
-			return false;
-		}
-		if ( $this->active_token === $token ) {
-			$this->active_token = null;
-		}
-		return $this->release_result;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test collaborator stays beside the contract it exercises.
-final class OneShotSourceGuardDatabase {
-	public string $last_error = '';
-
-	/** @var list<object> */
-	public array $rows = array();
-
-	public function prepare( string $query, mixed ...$arguments ): string {
-		unset( $arguments );
-		return $query;
-	}
-
-	/** @return list<object> */
-	public function get_results( string $query ): array {
-		unset( $query );
-		return $this->rows;
 	}
 }

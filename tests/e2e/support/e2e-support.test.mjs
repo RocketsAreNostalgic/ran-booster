@@ -689,7 +689,44 @@ test('journey-fixtures enforces scratch/fixture containment, symlink refusal, ma
 		fs.symlinkSync(outsideFile, symlinkTarget);
 		assert.throws(
 			() => assertOwnedFixtureFilePath(runtime, symlinkTarget),
-			/is a symlink/
+			/symlink detected/
+		);
+		// Intermediate symlinked subdirectories inside scratchDir and fixturesDir must also be refused.
+		const outsideDir = path.join(root, 'outside-dir');
+		fs.mkdirSync(outsideDir, { recursive: true });
+		const symlinkedScratchSubdir = path.join(scratchDir, 'sub-link');
+		fs.symlinkSync(outsideDir, symlinkedScratchSubdir);
+		assert.throws(
+			() =>
+				assertOwnedScratchFilePath(
+					runtime,
+					path.join(symlinkedScratchSubdir, 'nested.json'),
+					'nested scratch'
+				),
+			/symlink detected/
+		);
+		const symlinkedFixturesSubdir = path.join(fixturesDir, 'sub-link');
+		fs.symlinkSync(outsideDir, symlinkedFixturesSubdir);
+		assert.throws(
+			() =>
+				assertOwnedFixtureFilePath(
+					runtime,
+					path.join(symlinkedFixturesSubdir, 'nested.zip'),
+					'nested fixture'
+				),
+			/symlink detected/
+		);
+		// Symlinked scratchDir root itself must be refused.
+		const symlinkedScratchRoot = path.join(root, 'scratch-link');
+		fs.symlinkSync(scratchDir, symlinkedScratchRoot);
+		assert.throws(
+			() =>
+				assertOwnedScratchFilePath(
+					{ ...runtime, scratchDir: symlinkedScratchRoot },
+					path.join(symlinkedScratchRoot, 'ok.json'),
+					'symlinked scratch root'
+				),
+			/missing, symlinked, or not a directory/
 		);
 		assert.throws(
 			() =>
@@ -812,11 +849,25 @@ test('e2e-seed-helpers.php enforces slug/protected-slug/symlink tree guards, ZIP
 			$where = RAN\\Tests\\E2E\\Support\\build_activity_rule_where( 10, array( 'provider' => 'gh', 'operations' => array( 'update' ), 'subjects' => array( 'a/a.php' ) ) );
 			$results['scopedWhere'] = $where;
 
+			// 6. SensitiveParameter redacts secret payloads from stack traces even when zend.exception_ignore_args=0.
+			$canary = 'canary_secret_must_never_appear_in_trace_9988';
+			try {
+				RAN\\Tests\\E2E\\Support\\execute_seed_action(
+					'verify_stored_secret',
+					array( 'kind' => 'credential', 'profileId' => '', 'expectedSecret' => $canary )
+				);
+				$results['traceRedacted'] = false;
+			} catch ( RuntimeException $e ) {
+				$results['traceRedacted'] = ! str_contains( $e->getTraceAsString(), $canary );
+			}
+
 			echo json_encode( $results );
 		`;
-		const stdout = execFileSync(resolvePhpBin(), ['-r', script], {
-			encoding: 'utf8',
-		});
+		const stdout = execFileSync(
+			resolvePhpBin(),
+			['-d', 'zend.exception_ignore_args=0', '-r', script],
+			{ encoding: 'utf8' }
+		);
 		const res = JSON.parse(stdout);
 		assert.match(res.disallowedSlug, /disallowed slug/);
 		assert.match(res.protectedSlug, /protected slug/);
@@ -829,6 +880,7 @@ test('e2e-seed-helpers.php enforces slug/protected-slug/symlink tree guards, ZIP
 			'id > %d AND provider = %s AND operation IN (%s) AND subject_identity IN (%s)'
 		);
 		assert.deepEqual(res.scopedWhere.args, [10, 'gh', 'update', 'a/a.php']);
+		assert.equal(res.traceRedacted, true);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

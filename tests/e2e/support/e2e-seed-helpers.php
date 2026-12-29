@@ -76,7 +76,7 @@ function read_stdin_payload(): array {
  *
  * @param array<string, mixed> $payload Input payload.
  */
-function require_string_field( array $payload, string $key, string $context ): string {
+function require_string_field( #[\SensitiveParameter] array $payload, string $key, string $context ): string {
 	$value = $payload[ $key ] ?? null;
 	if ( ! is_string( $value ) || '' === $value ) {
 		throw new RuntimeException( $context . ': missing or empty string field "' . $key . '".' );
@@ -89,7 +89,7 @@ function require_string_field( array $payload, string $key, string $context ): s
  *
  * @param array<string, mixed> $payload Input payload.
  */
-function optional_string_field( array $payload, string $key, string $default_value = '' ): string {
+function optional_string_field( #[\SensitiveParameter] array $payload, string $key, string $default_value = '' ): string {
 	return is_string( $payload[ $key ] ?? null ) ? $payload[ $key ] : $default_value;
 }
 
@@ -98,7 +98,7 @@ function optional_string_field( array $payload, string $key, string $default_val
  *
  * @param array<string, mixed> $payload Input payload.
  */
-function require_non_negative_int_field( array $payload, string $key, string $context ): int {
+function require_non_negative_int_field( #[\SensitiveParameter] array $payload, string $key, string $context ): int {
 	$value = $payload[ $key ] ?? null;
 	if ( is_int( $value ) && $value >= 0 ) {
 		return $value;
@@ -118,7 +118,7 @@ function require_non_negative_int_field( array $payload, string $key, string $co
  * @param array<string, mixed> $payload Input payload.
  * @return list<string>
  */
-function read_string_list_field( array $payload, string $key ): array {
+function read_string_list_field( #[\SensitiveParameter] array $payload, string $key ): array {
 	$raw = $payload[ $key ] ?? null;
 	if ( ! is_array( $raw ) ) {
 		return array();
@@ -214,17 +214,26 @@ function active_theme_slugs(): array {
 }
 
 /**
- * Verify a fixture directory under a canonical root contains zero symlinks or escaped entries.
+ * Validate a fixture slug against an explicit allowlist regex and forbidden-slug set.
  *
  * @param list<string> $forbidden_slugs Slugs that must never be mutated (e.g. active themes).
  */
-function assert_fixture_tree_safe( string $root, string $slug, string $slug_pattern, array $forbidden_slugs = array() ): ?string {
+function assert_slug_allowed( string $slug, string $slug_pattern, array $forbidden_slugs = array() ): void {
 	if ( 1 !== preg_match( $slug_pattern, $slug ) ) {
 		throw new RuntimeException( 'Refusing fixture mutation for disallowed slug: ' . $slug );
 	}
 	if ( in_array( $slug, $forbidden_slugs, true ) ) {
 		throw new RuntimeException( 'Refusing fixture mutation targeting protected slug: ' . $slug );
 	}
+}
+
+/**
+ * Verify a fixture directory under a canonical root contains zero symlinks or escaped entries.
+ *
+ * @param list<string> $forbidden_slugs Slugs that must never be mutated (e.g. active themes).
+ */
+function assert_fixture_tree_safe( string $root, string $slug, string $slug_pattern, array $forbidden_slugs = array() ): ?string {
+	assert_slug_allowed( $slug, $slug_pattern, $forbidden_slugs );
 	$expected_dir = $root . DIRECTORY_SEPARATOR . $slug;
 	if ( ! file_exists( $expected_dir ) && ! is_link( $expected_dir ) ) {
 		return null;
@@ -262,12 +271,7 @@ function assert_fixture_tree_safe( string $root, string $slug, string $slug_patt
  * @param list<string> $forbidden_slugs Slugs that must never be targeted.
  */
 function assert_fixture_absent( string $root, string $slug, string $slug_pattern, array $forbidden_slugs = array() ): void {
-	if ( 1 !== preg_match( $slug_pattern, $slug ) ) {
-		throw new RuntimeException( 'Refusing fixture check for disallowed slug: ' . $slug );
-	}
-	if ( in_array( $slug, $forbidden_slugs, true ) ) {
-		throw new RuntimeException( 'Refusing fixture setup targeting protected slug: ' . $slug );
-	}
+	assert_slug_allowed( $slug, $slug_pattern, $forbidden_slugs );
 	$dir = $root . DIRECTORY_SEPARATOR . $slug;
 	if ( file_exists( $dir ) || is_link( $dir ) ) {
 		throw new RuntimeException( 'Refusing fixture setup: pre-existing path already exists on disk for slug: ' . $slug );
@@ -314,6 +318,7 @@ function remove_verified_fixture_dir( string $root, string $slug, string $slug_p
  * @param list<string>          $forbidden_slugs Slugs that must never be targeted.
  */
 function write_verified_fixture_dir( string $root, string $slug, string $slug_pattern, array $files, string $git_head = '', array $forbidden_slugs = array() ): void {
+	assert_fixture_tree_safe( $root, $slug, $slug_pattern, $forbidden_slugs );
 	wp_mkdir_p( $root . DIRECTORY_SEPARATOR . $slug );
 	$real_dir = assert_fixture_tree_safe( $root, $slug, $slug_pattern, $forbidden_slugs );
 	if ( null === $real_dir ) {
@@ -555,18 +560,12 @@ function write_zip_files( string $zip_path, array $entries ): void {
 }
 
 /**
- * Construct a GitHub-policy-registered SecretsFile instance for E2E verification.
+ * Construct a SecretsFile instance wired through the shared shipped-provider secret policy catalog.
  */
-function build_github_secrets_file( bool $include_webhook_policy ): \RAN\Secrets\SecretsFile {
-	$gh_code  = \RAN\RepositoryProvider\ProviderCode::parse( 'gh' );
-	$policies = new \RAN\RepositoryProvider\ProviderSecretPolicyCatalog();
-	$policies->register(
-		$gh_code,
-		new \RAN\BoosterGitHubProvider\V1\CredentialPolicy(),
-		$include_webhook_policy ? new \RAN\BoosterGitHubProvider\V1\WebhookPolicy() : null
-	);
+function build_shipped_secrets_file(): \RAN\Secrets\SecretsFile {
+	require_once dirname( __DIR__, 2 ) . '/RepositoryProvider/Support/ShippedSecretPolicyCatalog.php';
 	return new \RAN\Secrets\SecretsFile(
-		provider_policies: $policies,
+		provider_policies: \RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog::create(),
 		availability: new \RAN\Secrets\SecretsRuntimeAvailability()
 	);
 }
@@ -721,6 +720,7 @@ function seed_plugins_under_root( string $plugin_root, array $payload ): void {
 	delete_activity_by_subjects( read_string_list_field( $payload, 'cleanActivitySubjects' ) );
 
 	foreach ( read_string_list_field( $payload, 'removeOnlySlugs' ) as $slug ) {
+		assert_fixture_tree_safe( $plugin_root, $slug, $slug_pattern );
 		wpdb_delete_rows( $table, array( 'package' => $slug . '/' . $slug . '.php' ), 'seed_plugins remove row' );
 		remove_verified_fixture_dir( $plugin_root, $slug, $slug_pattern );
 	}
@@ -831,7 +831,11 @@ function action_cleanup_disposable_plugins( array $payload ): array {
 	$roots        = verify_disposable_site_roots();
 	$table        = ran_booster_table_name();
 	$slug_pattern = require_string_field( $payload, 'slugPattern', 'cleanup_disposable_plugins' );
-	foreach ( read_string_list_field( $payload, 'slugs' ) as $slug ) {
+	$slugs        = read_string_list_field( $payload, 'slugs' );
+	foreach ( $slugs as $slug ) {
+		assert_fixture_tree_safe( $roots['plugin_root'], $slug, $slug_pattern );
+	}
+	foreach ( $slugs as $slug ) {
 		wpdb_delete_rows( $table, array( 'package' => $slug . '/' . $slug . '.php' ), 'cleanup_disposable_plugins delete row' );
 		remove_verified_fixture_dir( $roots['plugin_root'], $slug, $slug_pattern );
 	}
@@ -861,6 +865,13 @@ function action_cleanup_owned_plugins( array $payload ): array {
 	$remaining_packages = array();
 	$has_min_pkg_id     = array_key_exists( 'minPackageId', $payload ) && null !== $payload['minPackageId'];
 	$min_pkg_id         = $has_min_pkg_id ? require_non_negative_int_field( $payload, 'minPackageId', 'cleanup_owned_plugins' ) : 0;
+
+	foreach ( $slugs as $slug ) {
+		assert_fixture_tree_safe( $roots['plugin_root'], $slug, $slug_pattern );
+	}
+	foreach ( read_string_list_field( $payload, 'attemptSlugs' ) as $attempt_slug ) {
+		assert_slug_allowed( $attempt_slug, $slug_pattern );
+	}
 
 	foreach ( $slugs as $slug ) {
 		$pkg_file = $slug . '/' . $slug . '.php';
@@ -976,6 +987,9 @@ function action_cleanup_owned_themes( array $payload ): array {
 	$remaining_attempts = array();
 
 	if ( array() !== $slugs ) {
+		foreach ( $slugs as $slug ) {
+			assert_fixture_tree_safe( $theme_root, $slug, $slug_pattern, $forbidden );
+		}
 		$placeholders = implode( ', ', array_fill( 0, count( $slugs ), '%s' ) );
 		$pkg_args     = array_merge( array( $min_pkg_id, $provider ), $slugs );
 		wpdb_exec_mutation( "DELETE FROM {$table} WHERE id > %d AND provider = %s AND package_type = 2 AND package IN ({$placeholders})", $pkg_args, 'cleanup_owned_themes delete rows' );
@@ -1058,7 +1072,7 @@ function action_cleanup_owned_activity( array $payload ): array {
 	if ( '' !== $cred_label ) {
 		$gh_code  = \RAN\RepositoryProvider\ProviderCode::parse( 'gh' );
 		$evidence = new \RAN\Deployment\RepositoryBranchCheckEvidenceStore();
-		foreach ( build_github_secrets_file( true )->credential_profiles( $gh_code ) as $profile_id => $profile ) {
+		foreach ( build_shipped_secrets_file()->credential_profiles( $gh_code ) as $profile_id => $profile ) {
 			if ( is_array( $profile ) && (string) ( $profile['label'] ?? '' ) === $cred_label ) {
 				$cred_contexts[] = $evidence->credential_context( 'gh', (string) $profile_id );
 			}
@@ -1286,7 +1300,7 @@ function action_mutate_owned_state( array $payload ): array {
  * @param array<string, mixed> $payload Action payload.
  * @return array<string, mixed>
  */
-function action_inspect_encrypted_store_posture( array $payload ): array {
+function action_inspect_encrypted_store_posture( #[\SensitiveParameter] array $payload ): array {
 	$scratch_dir = require_string_field( $payload, 'scratchDir', 'inspect_encrypted_store_posture' );
 	$raw_tokens  = $payload['forbiddenTokens'] ?? null;
 	if ( ! is_array( $raw_tokens ) || ! array_is_list( $raw_tokens ) || array() === $raw_tokens ) {
@@ -1323,7 +1337,7 @@ function action_inspect_encrypted_store_posture( array $payload ): array {
 	}
 
 	$gh_code         = \RAN\RepositoryProvider\ProviderCode::parse( 'gh' );
-	$secrets         = build_github_secrets_file( true );
+	$secrets         = build_shipped_secrets_file();
 	$cred_summary    = array();
 	$webhook_summary = array();
 	foreach ( $secrets->credential_profiles( $gh_code ) as $profile_id => $profile ) {
@@ -1372,7 +1386,7 @@ function action_inspect_encrypted_store_posture( array $payload ): array {
  * @param array<string, mixed> $payload Action payload.
  * @return array{matchesExpected: bool, matchesPrevious: bool}
  */
-function action_verify_stored_secret( array $payload ): array {
+function action_verify_stored_secret( #[\SensitiveParameter] array $payload ): array {
 	$kind       = require_string_field( $payload, 'kind', 'verify_stored_secret' );
 	$profile_id = require_string_field( $payload, 'profileId', 'verify_stored_secret' );
 	$expected   = require_string_field( $payload, 'expectedSecret', 'verify_stored_secret' );
@@ -1383,9 +1397,9 @@ function action_verify_stored_secret( array $payload ): array {
 		if ( '' === $previous ) {
 			throw new RuntimeException( 'Missing previousSecret for credential secret verification.' );
 		}
-		$material = build_github_secrets_file( false )->credential_material( $gh_code, $profile_id );
+		$material = build_shipped_secrets_file()->credential_material( $gh_code, $profile_id );
 	} elseif ( 'webhook' === $kind ) {
-		$materials = build_github_secrets_file( true )->webhook_materials( $gh_code );
+		$materials = build_shipped_secrets_file()->webhook_materials( $gh_code );
 		$material  = $materials[ $profile_id ] ?? null;
 	} else {
 		throw new RuntimeException( 'Unsupported stored secret verification kind: ' . $kind );
@@ -1399,23 +1413,24 @@ function action_verify_stored_secret( array $payload ): array {
 }
 
 /**
- * Dispatch an E2E seed/readback/cleanup action reading JSON arguments from php://stdin.
+ * Execute a named E2E seed/readback/cleanup action against a decoded stdin payload.
+ *
+ * @param array<string, mixed> $payload Decoded stdin JSON payload.
  */
-function dispatch_seed_action( string $action ): void {
-	$payload = read_stdin_payload();
-	$result  = match ( $action ) {
+function execute_seed_action( string $action, #[\SensitiveParameter] array $payload ): mixed {
+	return match ( $action ) {
 		'read_max_id'                     => action_read_max_id( $payload ),
-		'seed_disposable_plugins'         => ( static function ( array $p ): array {
+		'seed_disposable_plugins'         => ( static function ( #[\SensitiveParameter] array $p ): array {
 			seed_plugins_under_root( verify_disposable_site_roots()['plugin_root'], $p );
 			return array( 'ok' => true );
 		} )( $payload ),
 		'cleanup_disposable_plugins'      => action_cleanup_disposable_plugins( $payload ),
-		'seed_owned_plugins'              => ( static function ( array $p ): array {
+		'seed_owned_plugins'              => ( static function ( #[\SensitiveParameter] array $p ): array {
 			seed_plugins_under_root( verify_owned_site_custody()['plugin_root'], $p );
 			return array( 'ok' => true );
 		} )( $payload ),
 		'cleanup_owned_plugins'           => action_cleanup_owned_plugins( $payload ),
-		'assert_no_theme_collisions'      => ( static function ( array $p ): array {
+		'assert_no_theme_collisions'      => ( static function ( #[\SensitiveParameter] array $p ): array {
 			$theme_root = verify_theme_root( verify_owned_site_custody()['content_root'] );
 			assert_no_theme_collisions_under_root( $theme_root, require_string_field( $p, 'slugPattern', 'assert_no_theme_collisions' ), read_string_list_field( $p, 'slugs' ) );
 			return array( 'ok' => true );
@@ -1429,12 +1444,20 @@ function dispatch_seed_action( string $action ): void {
 		'mutate_owned_state'              => action_mutate_owned_state( $payload ),
 		'inspect_encrypted_store_posture' => action_inspect_encrypted_store_posture( $payload ),
 		'verify_stored_secret'            => action_verify_stored_secret( $payload ),
-		'restore_option_snapshot'         => ( static function ( array $p ): array {
+		'restore_option_snapshot'         => ( static function ( #[\SensitiveParameter] array $p ): array {
+			verify_disposable_site_roots();
 			restore_option_entries( array( $p ) );
 			return array( 'ok' => true );
 		} )( $payload ),
 		default                           => throw new RuntimeException( 'Unknown E2E seed helper action: ' . $action ),
 	};
+}
+
+/**
+ * Dispatch an E2E seed/readback/cleanup action reading JSON arguments from php://stdin.
+ */
+function dispatch_seed_action( string $action ): void {
+	$result  = execute_seed_action( $action, read_stdin_payload() );
 	$encoded = wp_json_encode( $result );
 	if ( ! is_string( $encoded ) ) {
 		throw new RuntimeException( 'Failed to encode E2E helper JSON payload.' );

@@ -85,18 +85,89 @@ export function switchCheckTransients(packageType, identifier) {
 	];
 }
 
-function assertNotSymlink(filePath, label) {
+function lstatIfExists(filePath) {
 	try {
-		if (fs.lstatSync(filePath).isSymbolicLink()) {
+		return fs.lstatSync(filePath);
+	} catch (error) {
+		if (error && error.code === 'ENOENT') {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function normalizePath(targetPath) {
+	return process.platform === 'darwin' || process.platform === 'win32'
+		? targetPath.toLowerCase()
+		: targetPath;
+}
+
+function isSamePath(left, right) {
+	return normalizePath(left) === normalizePath(right);
+}
+
+function isStrictlyWithin(candidate, container) {
+	const rel = path.relative(
+		normalizePath(container),
+		normalizePath(candidate)
+	);
+	return (
+		rel !== '' &&
+		rel !== '..' &&
+		!rel.startsWith(`..${path.sep}`) &&
+		!path.isAbsolute(rel)
+	);
+}
+
+function assertOwnedChildPath(rootDir, filePath, rootLabel, label) {
+	const rootStat = lstatIfExists(rootDir);
+	if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+		throw new Error(
+			`Refusing ${label}: ${rootLabel} is missing, symlinked, or not a directory.`
+		);
+	}
+	const canonicalRoot = fs.realpathSync(rootDir);
+	const resolvedFile = path.resolve(filePath);
+	if (!isStrictlyWithin(resolvedFile, canonicalRoot)) {
+		throw new Error(
+			`Refusing ${label}: target path escaped verified ${rootLabel}.`
+		);
+	}
+	let cursor = resolvedFile;
+	let nearestExisting = null;
+	for (;;) {
+		const stat = lstatIfExists(cursor);
+		if (stat) {
+			if (stat.isSymbolicLink()) {
+				throw new Error(
+					`Refusing ${label}: symlink detected in target path.`
+				);
+			}
+			if (nearestExisting === null) {
+				nearestExisting = cursor;
+			}
+			if (isSamePath(cursor, canonicalRoot)) {
+				break;
+			}
+		}
+		const parent = path.dirname(cursor);
+		if (parent === cursor) {
 			throw new Error(
-				`Refusing ${label}: target file path is a symlink.`
+				`Refusing ${label}: path does not descend from verified ${rootLabel}.`
 			);
 		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
+		cursor = parent;
 	}
+	const canonicalNearest = fs.realpathSync(nearestExisting);
+	if (
+		!isSamePath(canonicalNearest, canonicalRoot) &&
+		!isStrictlyWithin(canonicalNearest, canonicalRoot)
+	) {
+		throw new Error(
+			`Refusing ${label}: target path escaped verified ${rootLabel}.`
+		);
+	}
+	return resolvedFile;
 }
 
 export function assertOwnedScratchFilePath(
@@ -104,15 +175,12 @@ export function assertOwnedScratchFilePath(
 	filePath,
 	label = 'scratch write'
 ) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalScratch}${path.sep}`)) {
-		throw new Error(
-			`Refusing ${label}: target path escaped verified scratchDir.`
-		);
-	}
-	assertNotSymlink(resolvedFile, label);
-	return resolvedFile;
+	return assertOwnedChildPath(
+		runtime.scratchDir,
+		filePath,
+		'scratchDir',
+		label
+	);
 }
 
 export function assertOwnedFixtureFilePath(
@@ -120,24 +188,18 @@ export function assertOwnedFixtureFilePath(
 	filePath,
 	label = 'fixture write'
 ) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const canonicalFixtures = fs.realpathSync(runtime.fixturesDir);
-	if (
-		!canonicalFixtures.startsWith(`${canonicalScratch}${path.sep}`) ||
-		fs.lstatSync(runtime.fixturesDir).isSymbolicLink()
-	) {
-		throw new Error(
-			`Refusing ${label}: fixturesDir escaped verified scratchDir.`
-		);
-	}
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalFixtures}${path.sep}`)) {
-		throw new Error(
-			`Refusing ${label}: target path escaped verified fixturesDir.`
-		);
-	}
-	assertNotSymlink(resolvedFile, label);
-	return resolvedFile;
+	assertOwnedChildPath(
+		runtime.scratchDir,
+		runtime.fixturesDir,
+		'scratchDir',
+		label
+	);
+	return assertOwnedChildPath(
+		runtime.fixturesDir,
+		filePath,
+		'fixturesDir',
+		label
+	);
 }
 
 export function snapshotStubManifest(runtime) {

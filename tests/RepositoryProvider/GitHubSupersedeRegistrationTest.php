@@ -18,12 +18,12 @@ use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialStore;
-use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\StubRepositoryProvider;
 
 /** A plugin supersedes the bundled GitHub module for the request; a failed or conflicting claim leaves GitHub unavailable. */
 final class GitHubSupersedeRegistrationTest extends TestCase {
@@ -404,34 +404,12 @@ PHP;
 <?php
 declare(strict_types=1);
 namespace {$provider_namespace};
-use RAN\\RepositoryProvider\\ArchiveRequest;
-use RAN\\RepositoryProvider\\PreparedArchive;
 use RAN\\RepositoryProvider\\ProviderCode;
-use RAN\\RepositoryProvider\\ProviderDiagnosticRequest;
-use RAN\\RepositoryProvider\\ProviderDiagnostics;
 use RAN\\RepositoryProvider\\ProviderMetadata;
-use RAN\\RepositoryProvider\\RepositoryDescriptor;
-use RAN\\RepositoryProvider\\RepositoryLookupRequest;
-use RAN\\RepositoryProvider\\RepositoryProvider;
-final class {$class_base} implements RepositoryProvider {
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-	}
-	public function get_provider_diagnostics(): ProviderDiagnostics {
-		return new class() implements ProviderDiagnostics {
-			public function diagnose( ProviderDiagnosticRequest \$request ): array {
-				unset( \$request );
-				return array();
-			}
-		};
-	}
-	public function resolve_repository( RepositoryLookupRequest \$request ): RepositoryDescriptor {
-		unset( \$request );
-		throw new \\RuntimeException( 'Unused in registration test.' );
-	}
-	public function prepare_archive( ArchiveRequest \$request ): PreparedArchive {
-		unset( \$request );
-		throw new \\RuntimeException( 'Unused in registration test.' );
+use RAN\\Tests\\Support\\StubRepositoryProvider;
+final class {$class_base} extends StubRepositoryProvider {
+	public function __construct() {
+		parent::__construct( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 	}
 }
 PHP;
@@ -490,10 +468,7 @@ PHP;
 	}
 
 	private function provider( string $url_base = 'https://github.com/', string $code = 'gh', string $label = 'GitHub' ): RepositoryProvider {
-		$provider = $this->createStub( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( $code ), $label, $url_base, 'Owner' ) );
-		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( ProviderDiagnostics::class ) );
-		return $provider;
+		return new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( $code ), $label, $url_base, 'Owner' ) );
 	}
 
 	private function make_dir( string $dir ): void {

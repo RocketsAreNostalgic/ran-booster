@@ -1,12 +1,15 @@
 <?php
 /**
  * Exercise uninstall custody and native storage boundaries in isolated WordPress environments.
+ *
+ * @package RAN\Booster
  */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Uninstall;
 
+use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -37,6 +40,7 @@ use RAN\Storage\AtomicStorage;
 use RAN\Storage\Database;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Uninstall\LocalDataRemover;
 use RAN\Webhook\WebhookStateStore;
 use RAN\WordPress\CoreSelfUpdateCheck;
@@ -53,15 +57,23 @@ use RuntimeException;
 #[CoversClass( LocalDataRemover::class )]
 final class LocalDataRemoverTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const DEFAULT_LAST_CHECKED = 1770000000;
-	private const PRESERVED_TABLES     = array(
-		'wp_ran_booster_rejected_admission_audit',
-		'wp_ran_booster_native_update_activity',
-		'wp_unrelated',
+	private const PRESERVED_TABLES     = array( 'wp_ran_booster_rejected_admission_audit', 'wp_ran_booster_native_update_activity', 'wp_unrelated' );
+	private const USER_META_KEYS       = array(
+		DevelopmentSafetyNoticeController::USER_META_KEY,
+		CoreSelfUpdateDevelopmentNotice::USER_META_KEY,
+		CredentialExpiryNotice::USER_META_KEY,
+		DeploymentAdminPresenter::USER_META_KEY,
+		FeedbackFlash::USER_META_KEY,
+		SignedAdminInteractionFlow::MESSAGE_META_KEY,
 	);
 
 	private UninstallDatabase $database;
+
+	/** @var list<string> */
+	private array $tracked_key_stores = array();
 
 	/** Load lifecycle doubles only inside the child, never during suite discovery. */
 	#[Before]
@@ -71,6 +83,14 @@ final class LocalDataRemoverTest extends TestCase {
 		self::assertFalse( defined( 'ABSPATH' ) );
 		self::assertFalse( defined( 'WP_CLI' ) );
 		self::assertFalse( function_exists( 'RAN\Secrets\lstat' ) );
+	}
+
+	#[After]
+	protected function reset_tracked_key_stores(): void {
+		foreach ( $this->tracked_key_stores as $path ) {
+			InMemorySiteKeyStore::reset( $path );
+		}
+		$this->tracked_key_stores = array();
 	}
 
 	private function reset_case(): void {
@@ -137,11 +157,7 @@ final class LocalDataRemoverTest extends TestCase {
 			$GLOBALS[ 'ran_booster_uninstall_' . $key ] = $value;
 		}
 		$this->database->tables    = array_merge(
-			array(
-				'wp_ran_booster_packages',
-				'wp_ran_booster_deployment_attempts',
-				'wp_ran_booster_activity',
-			),
+			array( 'wp_ran_booster_packages', 'wp_ran_booster_deployment_attempts', 'wp_ran_booster_activity' ),
 			self::PRESERVED_TABLES
 		);
 		$this->database->user_meta = array(
@@ -217,7 +233,7 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->reset_case();
 		self::assertFalse( defined( 'ABSPATH' ) );
 		self::assertFalse( defined( 'WP_CLI' ) );
-		$root   = $this->make_temp_root( 'config' );
+		$root   = $this->make_temp_dir( 'ran-booster-uninstall-config-' );
 		$config = $root . '/wp-config.php';
 		$this->write_fixture_file( $config, "<?php\n" );
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
@@ -236,12 +252,7 @@ final class LocalDataRemoverTest extends TestCase {
 			}
 		};
 
-		try {
-			self::assertSame( $config, $remover->discovered_config_path() );
-		} finally {
-			$cleaned = $this->cleanup_temp_tree( $root );
-		}
-		self::assertTrue( $cleaned );
+		self::assertSame( $config, $remover->discovered_config_path() );
 	}
 
 	private function assert_core_inventory_deleted_and_repeatable(): void {
@@ -257,24 +268,18 @@ final class LocalDataRemoverTest extends TestCase {
 					unset( $GLOBALS['ran_booster_uninstall_options'][ SiteKeyStore::OPTION_NAME ] );
 				}
 			);
-		$writer = $this->createMock( WpConfigSecretsPathWriter::class );
-		$writer->expects( self::never() )->method( 'remove_owned_definition' );
-		$remover = $this->remover( $secrets, $writer );
+		$remover = $this->remover( $secrets, $this->writer_never_removes() );
 
 		$remover->remove();
-		self::assertArrayNotHasKey( OnboardingPresenter::PRESENTATION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+		$this->assert_options_absent( OnboardingPresenter::PRESENTATION_OPTION );
 		$remover->remove();
 
 		self::assertSame( self::PRESERVED_TABLES, $this->database->tables );
 		self::assertSame( array( 'unrelated_meta' => array( 4 ) ), $this->database->user_meta );
 		self::assertSame(
 			array(
-				'ran_booster_release_deployments_assessment_observations' => array(
-					array( 'kind' => 'existing_automation_detected' ),
-				),
-				'ran_booster_release_deployments_failure_history' => array(
-					array( 'correlation_reference' => str_repeat( 'a', 32 ) ),
-				),
+				'ran_booster_release_deployments_assessment_observations' => array( array( 'kind' => 'existing_automation_detected' ) ),
+				'ran_booster_release_deployments_failure_history' => array( array( 'correlation_reference' => str_repeat( 'a', 32 ) ) ),
 				'unrelated_option' => 'preserved',
 				'ran_booster_release_deployments_setup_records' => array( 'obsolete-provider-state' ),
 			),
@@ -287,12 +292,9 @@ final class LocalDataRemoverTest extends TestCase {
 			),
 			$GLOBALS['ran_booster_uninstall_transients']
 		);
-		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+		$this->assert_uninstall_logs_empty( array( 'deleted_transients' ) );
 		self::assertSame( array( 'unrelated_cron_hook' => true ), $GLOBALS['ran_booster_uninstall_cron'] );
-		self::assertSame(
-			array( WordPressWorkerWakeup::HOOK, WordPressWorkerWakeup::HOOK ),
-			$GLOBALS['ran_booster_uninstall_cron_calls']
-		);
+		self::assertSame( array( WordPressWorkerWakeup::HOOK, WordPressWorkerWakeup::HOOK ), $GLOBALS['ran_booster_uninstall_cron_calls'] );
 	}
 
 	private function assert_unfinished_attempts_refuse_before_destructive_step(): void {
@@ -311,9 +313,7 @@ final class LocalDataRemoverTest extends TestCase {
 
 		foreach ( $cases as [ $provider, $state, $resolved_at, $resolved_by ] ) {
 			$this->reset_case();
-			$this->database->attempts = array(
-				$this->attempt_row( $provider, $state, $resolved_at, $resolved_by ),
-			);
+			$this->database->attempts = array( $this->attempt_row( $provider, $state, $resolved_at, $resolved_by ) );
 			$this->assert_preflight_refuses_without_mutation();
 		}
 	}
@@ -326,7 +326,7 @@ final class LocalDataRemoverTest extends TestCase {
 			$this->attempt_row( 'bb', 'needs_attention', '2026-01-01 00:00:00', 7 ),
 		);
 		$this->default_remover()->remove();
-		self::assertArrayNotHasKey( GitHubSupplierNotice::OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+		$this->assert_options_absent( GitHubSupplierNotice::OPTION );
 	}
 
 	private function assert_read_errors_and_missing_journal_refuse_before_cleanup(): void {
@@ -376,10 +376,8 @@ final class LocalDataRemoverTest extends TestCase {
 
 			$this->database->attempts = array();
 			$this->default_remover()->remove();
-			self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertNotContains( 'wp_ran_booster_activity', $this->database->tables );
+			$this->assert_options_absent( Database::VERSION_OPTION );
+			$this->assert_tables_absent( 'wp_ran_booster_deployment_attempts', 'wp_ran_booster_packages', 'wp_ran_booster_activity' );
 		}
 	}
 
@@ -418,14 +416,10 @@ final class LocalDataRemoverTest extends TestCase {
 	private function assert_mode_two_accepts_preserved_mixed_case_journal_table(): void {
 		$this->reset_case();
 		$this->database->lower_case_table_names = 2;
-		$this->database->tables                 = array(
-			'WP_ran_booster_packages',
-			'WP_ran_booster_deployment_attempts',
-			'WP_ran_booster_activity',
-		);
+		$this->database->tables                 = array( 'WP_ran_booster_packages', 'WP_ran_booster_deployment_attempts', 'WP_ran_booster_activity' );
 
 		$this->default_remover()->remove();
-		self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+		$this->assert_options_absent( Database::VERSION_OPTION );
 		self::assertSame( array(), $this->database->tables );
 	}
 
@@ -441,20 +435,20 @@ final class LocalDataRemoverTest extends TestCase {
 			$GLOBALS['ran_booster_uninstall_simulate_negative_cache'] = true;
 
 			$this->assert_remove_throws( $this->default_remover(), expected_message: $expected_message );
-			self::assertArrayHasKey( $option, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+			$this->assert_options_present( $option );
+			$this->assert_tables_present( 'wp_ran_booster_deployment_attempts' );
 
 			$this->reset_case();
 			$this->database->read_failure_contains = "CAST('" . $option . "' AS BINARY) LIMIT 1";
 			$remover                               = $this->default_remover();
 
 			$this->assert_remove_throws( $remover, expected_message: $expected_message );
-			self::assertArrayNotHasKey( $option, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+			$this->assert_options_absent( $option );
+			$this->assert_tables_present( 'wp_ran_booster_deployment_attempts' );
 
 			$this->database->read_failure_contains = null;
 			$remover->remove();
-			self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+			$this->assert_tables_absent( 'wp_ran_booster_deployment_attempts' );
 			self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
 		}
 	}
@@ -471,14 +465,14 @@ final class LocalDataRemoverTest extends TestCase {
 			$remover = $this->default_remover();
 
 			$this->assert_remove_throws( $remover, expected_message: 'Booster options could not be removed.' );
-			self::assertArrayHasKey( $undeletable_option, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertArrayNotHasKey( $earlier_option, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+			$this->assert_options_present( $undeletable_option );
+			$this->assert_options_absent( $earlier_option );
+			$this->assert_tables_present( 'wp_ran_booster_deployment_attempts' );
 
 			$GLOBALS['ran_booster_uninstall_undeletable_option'] = null;
 			$remover->remove();
-			self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
-			self::assertArrayNotHasKey( $undeletable_option, $GLOBALS['ran_booster_uninstall_options'] );
+			$this->assert_tables_absent( 'wp_ran_booster_deployment_attempts' );
+			$this->assert_options_absent( $undeletable_option );
 			self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
 		}
 	}
@@ -502,41 +496,25 @@ final class LocalDataRemoverTest extends TestCase {
 	}
 
 	private function assert_unsafe_secrets_and_ambiguous_config_ownership_abort_before_cleanup(): void {
-		$this->reset_case();
-		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->method( 'path' )->willReturn( '/private/secrets.json' );
-		$secrets->method( 'assert_managed_storage_deletable' )
-			->willThrowException( new RuntimeException( 'sensitive path must not escape' ) );
-		$secrets->expects( self::never() )->method( 'delete_managed_storage' );
-		$writer = $this->createMock( WpConfigSecretsPathWriter::class );
-		$writer->expects( self::never() )->method( 'remove_owned_definition' );
-
-		$this->assert_remove_throws(
-			$this->remover( $secrets, $writer, '/site/wp-config.php' ),
-			message_contains: 'sensitive path must not escape'
-		);
-		self::assertArrayHasKey( SiteKeyStore::OPTION_NAME, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-		self::assertArrayHasKey( WordPressWorkerWakeup::HOOK, $GLOBALS['ran_booster_uninstall_cron'] );
-
-		$this->reset_case();
 		$sidecar = '/private/secrets.json';
 		$config  = '/site/wp-config.php';
-		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->method( 'path' )->willReturn( $sidecar );
+
+		$this->reset_case();
+		$secrets = $this->secrets_never_deleted( $sidecar );
+		$secrets->method( 'assert_managed_storage_deletable' )->willThrowException( new RuntimeException( 'sensitive path must not escape' ) );
+		$this->assert_remove_throws( $this->remover( $secrets, $this->writer_never_removes(), $config ), message_contains: 'sensitive path must not escape' );
+		$this->assert_state_untouched_before_cleanup();
+
+		$this->reset_case();
+		$secrets = $this->secrets_never_deleted( $sidecar );
 		$secrets->expects( self::never() )->method( 'assert_managed_storage_deletable' );
-		$secrets->expects( self::never() )->method( 'delete_managed_storage' );
-		$writer = $this->createMock( WpConfigSecretsPathWriter::class );
+		$writer = $this->writer_never_removes();
 		$writer->expects( self::once() )
 			->method( 'assert_owned_definition_removable' )
 			->with( $config, $sidecar )
 			->willThrowException( new RuntimeException( 'owned definition is ambiguous' ) );
-		$writer->expects( self::never() )->method( 'remove_owned_definition' );
-
 		$this->assert_remove_throws( $this->remover( $secrets, $writer, $config ), message_contains: 'ambiguous' );
-		self::assertArrayHasKey( SiteKeyStore::OPTION_NAME, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-		self::assertArrayHasKey( WordPressWorkerWakeup::HOOK, $GLOBALS['ran_booster_uninstall_cron'] );
+		$this->assert_state_untouched_before_cleanup();
 	}
 
 	private function assert_database_drop_failure_leaves_repeatable_partial_cleanup(): void {
@@ -544,22 +522,18 @@ final class LocalDataRemoverTest extends TestCase {
 			$this->reset_case();
 			$this->database->failure_contains = $failed_table;
 			$secrets                          = $this->secrets( null );
-			$secrets->method( 'delete_managed_storage' )
-				->willReturnCallback(
-					static function (): void {
-						unset( $GLOBALS['ran_booster_uninstall_options'][ SiteKeyStore::OPTION_NAME ] );
-					}
-				);
-			$writer = $this->createMock( WpConfigSecretsPathWriter::class );
-			$writer->expects( self::never() )->method( 'remove_owned_definition' );
-			$remover = $this->remover( $secrets, $writer );
+			$secrets->method( 'delete_managed_storage' )->willReturnCallback(
+				static function (): void {
+					unset( $GLOBALS['ran_booster_uninstall_options'][ SiteKeyStore::OPTION_NAME ] );
+				}
+			);
+			$remover = $this->remover( $secrets, $this->writer_never_removes() );
 
 			$this->assert_remove_throws( $remover, expected_message: 'Booster tables could not be removed.' );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertContains( $failed_table, $this->database->tables );
+			$this->assert_tables_absent( 'wp_ran_booster_packages' );
+			$this->assert_tables_present( $failed_table );
 			self::assertSame( 'wp_ran_booster_deployment_attempts' === $failed_table, in_array( 'wp_ran_booster_deployment_attempts', $this->database->tables, true ) );
-			self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertArrayNotHasKey( GitHubSupplierNotice::OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+			$this->assert_options_absent( Database::VERSION_OPTION, GitHubSupplierNotice::OPTION );
 
 			$this->database->failure_contains = null;
 			$remover->remove();
@@ -574,9 +548,8 @@ final class LocalDataRemoverTest extends TestCase {
 		$config  = '/site/wp-config.php';
 		$secrets = $this->secrets( $sidecar );
 		$secrets->method( 'delete_managed_storage' );
-		$writer = $this->createMock( WpConfigSecretsPathWriter::class );
+		$writer = $this->writer_never_removes();
 		$writer->expects( self::once() )->method( 'assert_owned_definition_removable' )->with( $config, $sidecar )->willReturn( false );
-		$writer->expects( self::never() )->method( 'remove_owned_definition' );
 
 		$this->remover( $secrets, $writer, $config )->remove();
 		self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
@@ -586,14 +559,6 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->reset_case();
 		$this->default_remover()->remove();
 
-		$expected_keys  = array(
-			DevelopmentSafetyNoticeController::USER_META_KEY,
-			CoreSelfUpdateDevelopmentNotice::USER_META_KEY,
-			CredentialExpiryNotice::USER_META_KEY,
-			DeploymentAdminPresenter::USER_META_KEY,
-			FeedbackFlash::USER_META_KEY,
-			SignedAdminInteractionFlow::MESSAGE_META_KEY,
-		);
 		$expected_calls = array_map(
 			static fn ( string $key ): array => array(
 				'meta_type'  => 'user',
@@ -602,7 +567,7 @@ final class LocalDataRemoverTest extends TestCase {
 				'meta_value' => '',
 				'delete_all' => true,
 			),
-			$expected_keys
+			self::USER_META_KEYS
 		);
 
 		self::assertSame( $expected_calls, $GLOBALS['ran_booster_uninstall_deleted_metadata'] );
@@ -621,17 +586,17 @@ final class LocalDataRemoverTest extends TestCase {
 
 		$this->assert_remove_throws( $remover, expected_message: 'Booster user notices could not be removed.' );
 		self::assertArrayHasKey( CredentialExpiryNotice::USER_META_KEY, $this->database->user_meta );
-		self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+		$this->assert_tables_present( 'wp_ran_booster_deployment_attempts' );
 
 		$GLOBALS['ran_booster_uninstall_undeletable_user_meta'] = null;
 		$this->database->read_failure_contains                  = "CAST('" . DeploymentAdminPresenter::USER_META_KEY . "' AS BINARY)";
 		$this->assert_remove_throws( $remover, expected_message: 'Booster user notices could not be removed.' );
-		self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+		$this->assert_tables_present( 'wp_ran_booster_deployment_attempts' );
 
 		$this->database->read_failure_contains = null;
 		$remover->remove();
 		self::assertSame( array( 'unrelated_meta' => array( 4 ) ), $this->database->user_meta );
-		self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+		$this->assert_tables_absent( 'wp_ran_booster_deployment_attempts' );
 	}
 
 	private function assert_option_lookups_pair_sargable_and_binary_predicates_case_sensitively(): void {
@@ -644,20 +609,12 @@ final class LocalDataRemoverTest extends TestCase {
 		$remover = $this->default_remover();
 		$remover->remove();
 
-		self::assertContains(
-			"SELECT option_name FROM `wp_options` WHERE option_name = '" . Database::VERSION_OPTION . "' AND CAST(option_name AS BINARY) = CAST('" . Database::VERSION_OPTION . "' AS BINARY)",
-			$this->database->reads
-		);
-		self::assertContains(
-			"SELECT option_name FROM `wp_options` WHERE option_name = '" . Database::VERSION_OPTION . "' AND CAST(option_name AS BINARY) = CAST('" . Database::VERSION_OPTION . "' AS BINARY) LIMIT 1",
-			$this->database->reads
-		);
-		self::assertContains(
-			"SELECT option_name FROM `wp_options` WHERE option_name = '" . $this->updater_authority_option() . "' AND CAST(option_name AS BINARY) = CAST('" . $this->updater_authority_option() . "' AS BINARY) LIMIT 1",
-			$this->database->reads
-		);
-		self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( GitHubSupplierNotice::OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+		$option_select = static fn ( string $name, string $suffix = '' ): string =>
+			"SELECT option_name FROM `wp_options` WHERE option_name = '{$name}' AND CAST(option_name AS BINARY) = CAST('{$name}' AS BINARY){$suffix}";
+		self::assertContains( $option_select( Database::VERSION_OPTION ), $this->database->reads );
+		self::assertContains( $option_select( Database::VERSION_OPTION, ' LIMIT 1' ), $this->database->reads );
+		self::assertContains( $option_select( $this->updater_authority_option(), ' LIMIT 1' ), $this->database->reads );
+		$this->assert_options_absent( Database::VERSION_OPTION, GitHubSupplierNotice::OPTION );
 		self::assertSame( 'unrelated-version-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_version ] );
 		self::assertSame( 'unrelated-notice-case', $GLOBALS['ran_booster_uninstall_options'][ $uppercase_notice ] );
 
@@ -669,36 +626,24 @@ final class LocalDataRemoverTest extends TestCase {
 
 	private function assert_ephemeral_cas_lease_options_cleaned_byte_exact_with_cache_eviction(): void {
 		$this->reset_case();
-		$webhook_lock   = AtomicStorage::WEBHOOK_LOCK_PREFIX . str_repeat( 'a', 32 );
-		$notice_lock    = AtomicStorage::NOTICE_LOCK_PREFIX . str_repeat( 'b', 32 );
-		$webhook_replay = AtomicStorage::WEBHOOK_REPLAY_PREFIX . str_repeat( 'e', 40 );
-		$upper_webhook  = strtoupper( AtomicStorage::WEBHOOK_LOCK_PREFIX ) . 'other';
-		$upper_notice   = strtoupper( AtomicStorage::NOTICE_LOCK_PREFIX ) . 'other';
-		$upper_replay   = strtoupper( AtomicStorage::WEBHOOK_REPLAY_PREFIX ) . 'other';
-		$GLOBALS['ran_booster_uninstall_options'][ $webhook_lock ]   = '1796212920|' . str_repeat( 'c', 32 );
-		$GLOBALS['ran_booster_uninstall_options'][ $notice_lock ]    = '1796212920|' . str_repeat( 'd', 32 );
-		$GLOBALS['ran_booster_uninstall_options'][ $webhook_replay ] = '1796212920|' . str_repeat( 'f', 32 );
-		$GLOBALS['ran_booster_uninstall_options'][ $upper_webhook ]  = 'keep-upper-webhook';
-		$GLOBALS['ran_booster_uninstall_options'][ $upper_notice ]   = 'keep-upper-notice';
-		$GLOBALS['ran_booster_uninstall_options'][ $upper_replay ]   = 'keep-upper-replay';
-		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt']   = 'keep';
-		$GLOBALS['ran_booster_uninstall_cache_deletes']              = array();
-
-		$remover = new TestableLocalDataRemover(
-			$this->secrets( null ),
-			new TemporaryDebugCapture( null ),
-			$this->createStub( WpConfigSecretsPathWriter::class ),
-			$this->database,
-			null
+		$cases = array(
+			array( AtomicStorage::WEBHOOK_LOCK_PREFIX, str_repeat( 'a', 32 ), '1796212920|' . str_repeat( 'c', 32 ), 'keep-upper-webhook' ),
+			array( AtomicStorage::NOTICE_LOCK_PREFIX, str_repeat( 'b', 32 ), '1796212920|' . str_repeat( 'd', 32 ), 'keep-upper-notice' ),
+			array( AtomicStorage::WEBHOOK_REPLAY_PREFIX, str_repeat( 'e', 40 ), '1796212920|' . str_repeat( 'f', 32 ), 'keep-upper-replay' ),
 		);
+		foreach ( $cases as [ $prefix, $suffix, $lease, $upper_value ] ) {
+			$GLOBALS['ran_booster_uninstall_options'][ $prefix . $suffix ]               = $lease;
+			$GLOBALS['ran_booster_uninstall_options'][ strtoupper( $prefix ) . 'other' ] = $upper_value;
+		}
+		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt'] = 'keep';
+
+		$remover = $this->default_remover();
 		$remover->remove();
 
-		self::assertArrayNotHasKey( $webhook_lock, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( $notice_lock, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( $webhook_replay, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertSame( 'keep-upper-webhook', $GLOBALS['ran_booster_uninstall_options'][ $upper_webhook ] );
-		self::assertSame( 'keep-upper-notice', $GLOBALS['ran_booster_uninstall_options'][ $upper_notice ] );
-		self::assertSame( 'keep-upper-replay', $GLOBALS['ran_booster_uninstall_options'][ $upper_replay ] );
+		foreach ( $cases as [ $prefix, $suffix, , $upper_value ] ) {
+			$this->assert_options_absent( $prefix . $suffix );
+			self::assertSame( $upper_value, $GLOBALS['ran_booster_uninstall_options'][ strtoupper( $prefix ) . 'other' ] );
+		}
 		self::assertSame( 'keep', $GLOBALS['ran_booster_uninstall_options']['unrelated_opt'] );
 		$this->assert_cache_keys_deleted(
 			array(
@@ -742,7 +687,7 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->default_remover()->remove();
 
 		foreach ( $removed_options as $removed ) {
-			self::assertArrayNotHasKey( $removed, $GLOBALS['ran_booster_uninstall_options'] );
+			$this->assert_options_absent( $removed );
 			self::assertContains( $removed, $GLOBALS['ran_booster_uninstall_deleted_options'] );
 		}
 		foreach ( $preserved_options as $option => $value ) {
@@ -782,19 +727,17 @@ final class LocalDataRemoverTest extends TestCase {
 				if ( $cancelled ) {
 					self::assertSame( '', $this->database->last_error );
 				}
-				self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-				self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
-				self::assertArrayHasKey( $managed_option, $GLOBALS['ran_booster_uninstall_options'] );
+				$this->assert_tables_present( 'wp_ran_booster_packages', 'wp_ran_booster_deployment_attempts' );
+				$this->assert_options_present( $managed_option );
 				self::assertArrayHasKey( 'acme-plugin/acme-plugin.php', $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response );
-				self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+				$this->assert_uninstall_logs_empty( array( 'deleted_transients' ) );
 
 				$this->database->read_failure_contains    = null;
 				$this->database->cancelled_query_contains = null;
 				$remover->remove();
-				self::assertArrayNotHasKey( $managed_option, $GLOBALS['ran_booster_uninstall_options'] );
-				self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response ) );
-				self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-				self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+				$this->assert_options_absent( $managed_option );
+				$this->assert_transient_keys( 'update_plugins', array( 'standalone/standalone.php' ) );
+				$this->assert_tables_absent( 'wp_ran_booster_packages', 'wp_ran_booster_deployment_attempts' );
 			}
 		}
 	}
@@ -858,17 +801,10 @@ final class LocalDataRemoverTest extends TestCase {
 
 			$this->default_remover()->remove();
 
-			$plugins = $GLOBALS['ran_booster_uninstall_transients']['update_plugins'];
-			self::assertSame( self::DEFAULT_LAST_CHECKED, $plugins->last_checked );
-			self::assertSame( array( 'branch-plugin/branch-plugin.php', 'standalone/standalone.php' ), array_keys( $plugins->response ) );
-			self::assertSame( array( 'standalone/standalone.php' ), array_keys( $plugins->no_update ) );
-			self::assertSame( array( 'standalone/standalone.php' ), array_keys( $plugins->ran_wp_release_updater_metadata_offers ) );
-
-			$themes = $GLOBALS['ran_booster_uninstall_transients']['update_themes'];
-			self::assertSame( self::DEFAULT_LAST_CHECKED, $themes->last_checked );
-			self::assertSame( array( 'branch-theme', 'standalone-theme' ), array_keys( $themes->response ) );
-			self::assertSame( array( 'standalone-theme' ), array_keys( $themes->no_update ) );
-			self::assertSame( array( 'standalone-theme' ), array_keys( $themes->ran_wp_release_updater_metadata_offers ) );
+			self::assertSame( self::DEFAULT_LAST_CHECKED, $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->last_checked );
+			$this->assert_transient_keys( 'update_plugins', array( 'branch-plugin/branch-plugin.php', 'standalone/standalone.php' ), array( 'standalone/standalone.php' ), array( 'standalone/standalone.php' ) );
+			self::assertSame( self::DEFAULT_LAST_CHECKED, $GLOBALS['ran_booster_uninstall_transients']['update_themes']->last_checked );
+			$this->assert_transient_keys( 'update_themes', array( 'branch-theme', 'standalone-theme' ), array( 'standalone-theme' ), array( 'standalone-theme' ) );
 			$this->assert_uninstall_logs_empty( array( 'deleted_transients', 'deleted_site_options', 'filtered_transient_calls' ) );
 			$this->assert_cache_keys_deleted(
 				$multisite
@@ -904,9 +840,9 @@ final class LocalDataRemoverTest extends TestCase {
 
 		$this->default_remover()->remove();
 
-		self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response ) );
-		self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->response ) );
-		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
+		$this->assert_transient_keys( 'update_plugins', array( 'standalone/standalone.php' ) );
+		$this->assert_transient_keys( 'update_themes', array( 'standalone-theme' ) );
+		$this->assert_uninstall_logs_empty( array( 'deleted_transients' ) );
 	}
 
 	private function assert_transient_write_failure_never_deletes_shared_transient_and_aborts(): void {
@@ -918,22 +854,20 @@ final class LocalDataRemoverTest extends TestCase {
 
 			$this->assert_remove_throws( $remover, expected_message: 'Booster updater state could not be removed.' );
 
-			self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
-			self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
-			self::assertSame( self::DEFAULT_LAST_CHECKED, $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ]->last_checked );
+			$this->assert_uninstall_logs_empty( array( 'deleted_transients' ) );
+			$this->assert_tables_present( 'wp_ran_booster_packages', 'wp_ran_booster_deployment_attempts' );
+			$stored         = $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ];
 			$standalone_key = 'update_plugins' === $transient_name ? 'standalone/standalone.php' : 'standalone-theme';
-			self::assertArrayHasKey( $standalone_key, $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ]->response );
-			self::assertArrayHasKey( $standalone_key, $GLOBALS['ran_booster_uninstall_transients'][ $transient_name ]->ran_wp_release_updater_metadata_offers );
+			self::assertSame( self::DEFAULT_LAST_CHECKED, $stored->last_checked );
+			self::assertArrayHasKey( $standalone_key, $stored->response );
+			self::assertArrayHasKey( $standalone_key, $stored->ran_wp_release_updater_metadata_offers );
 
 			$GLOBALS['ran_booster_uninstall_unwritable_transient'] = null;
 			$remover->remove();
-			self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_transients'] );
-			self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response ) );
-			self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->ran_wp_release_updater_metadata_offers ) );
-			self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->response ) );
-			self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->ran_wp_release_updater_metadata_offers ) );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+			$this->assert_uninstall_logs_empty( array( 'deleted_transients' ) );
+			$this->assert_transient_keys( 'update_plugins', array( 'standalone/standalone.php' ), array( 'standalone/standalone.php' ) );
+			$this->assert_transient_keys( 'update_themes', array( 'standalone-theme' ), array( 'standalone-theme' ) );
+			$this->assert_tables_absent( 'wp_ran_booster_packages' );
 		}
 	}
 
@@ -971,19 +905,17 @@ final class LocalDataRemoverTest extends TestCase {
 		$remover = $this->default_remover();
 
 		$this->assert_remove_throws( $remover, expected_message: 'Booster updater state could not be removed.' );
-
 		$this->assert_uninstall_logs_empty( array( 'filtered_transient_calls', 'deleted_transients', 'deleted_site_options' ) );
-		self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
+		$this->assert_tables_present( 'wp_ran_booster_packages' );
 		self::assertArrayHasKey( 'standalone/standalone.php', $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response );
 
 		$GLOBALS['ran_booster_uninstall_transient_persist_noop'] = null;
 		$remover->remove();
 
 		$this->assert_uninstall_logs_empty( array( 'filtered_transient_calls', 'deleted_transients', 'deleted_site_options' ) );
-		self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response ) );
-		self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->ran_wp_release_updater_metadata_offers ) );
-		self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->response ) );
-		self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+		$this->assert_transient_keys( 'update_plugins', array( 'standalone/standalone.php' ), array( 'standalone/standalone.php' ) );
+		$this->assert_transient_keys( 'update_themes', array( 'standalone-theme' ) );
+		$this->assert_tables_absent( 'wp_ran_booster_packages' );
 	}
 
 	private function assert_configured_package_root_and_divergent_alias_option_derivation(): void {
@@ -1026,21 +958,15 @@ final class LocalDataRemoverTest extends TestCase {
 
 		$this->default_remover()->remove();
 
-		self::assertArrayNotHasKey( $canonical_plugin_option, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( $installed_plugin_option, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( $canonical_theme_option, $GLOBALS['ran_booster_uninstall_options'] );
+		$this->assert_options_absent( $canonical_plugin_option, $installed_plugin_option, $canonical_theme_option );
 		self::assertSame( 'standalone-state', $GLOBALS['ran_booster_uninstall_options'][ $standalone_option ] );
 		self::assertNotContains( $standalone_option, $GLOBALS['ran_booster_uninstall_deleted_options'] );
-		self::assertSame( array( 'standalone-consumer/standalone-consumer.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response ) );
-		self::assertSame( array( 'standalone-consumer/standalone-consumer.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->ran_wp_release_updater_metadata_offers ) );
-		self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->response ) );
-		self::assertSame( array( 'standalone-theme' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_themes']->ran_wp_release_updater_metadata_offers ) );
+		$this->assert_transient_keys( 'update_plugins', array( 'standalone-consumer/standalone-consumer.php' ), array( 'standalone-consumer/standalone-consumer.php' ) );
+		$this->assert_transient_keys( 'update_themes', array( 'standalone-theme' ), array( 'standalone-theme' ) );
 
 		$this->reset_case();
 		$divergent_config         = ( new ManagedReleaseConfiguration( 'canonical-example', 'divergent-header.php' ) )->to_json();
-		$this->database->packages = array(
-			$this->package_row( 1, 'installed-example/installed-entry.php', release_configuration: $divergent_config ),
-		);
+		$this->database->packages = array( $this->package_row( 1, 'installed-example/installed-entry.php', release_configuration: $divergent_config ) );
 		$installed_option         = $this->updater_authority_option( 'plugin', 'installed-example', 'installed-entry.php' );
 		$canonical_option         = $this->updater_authority_option( 'plugin', 'canonical-example', 'installed-entry.php' );
 		$divergent_option         = $this->updater_authority_option( 'plugin', 'canonical-example', 'divergent-header.php' );
@@ -1050,20 +976,13 @@ final class LocalDataRemoverTest extends TestCase {
 
 		$this->default_remover()->remove();
 
-		self::assertArrayNotHasKey( $installed_option, $GLOBALS['ran_booster_uninstall_options'] );
-		self::assertArrayNotHasKey( $canonical_option, $GLOBALS['ran_booster_uninstall_options'] );
+		$this->assert_options_absent( $installed_option, $canonical_option );
 		self::assertSame( 'independent-state', $GLOBALS['ran_booster_uninstall_options'][ $divergent_option ] );
 		self::assertNotContains( $divergent_option, $GLOBALS['ran_booster_uninstall_deleted_options'] );
 	}
 
 	private function assert_authoritative_transient_read_anomalies_abort_before_dropping_tables(): void {
-		$cases = array(
-			array( false, false ),
-			array( true, false ),
-			array( true, true ),
-		);
-
-		foreach ( $cases as [ $multisite, $duplicate_sitemeta ] ) {
+		foreach ( array( array( false, false ), array( true, false ), array( true, true ) ) as [ $multisite, $duplicate_sitemeta ] ) {
 			$this->reset_case();
 			$GLOBALS['ran_booster_uninstall_multisite']                    = $multisite;
 			$GLOBALS['ran_booster_uninstall_transients']['update_plugins'] = $this->update_transient(
@@ -1081,19 +1000,15 @@ final class LocalDataRemoverTest extends TestCase {
 
 			$this->assert_remove_throws( $remover, expected_message: 'Booster updater state could not be removed.' );
 
-			self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+			$this->assert_tables_present( 'wp_ran_booster_packages', 'wp_ran_booster_deployment_attempts' );
 			$this->assert_uninstall_logs_empty( array( 'written_transients', 'filtered_transient_calls', 'deleted_transients', 'deleted_site_options' ) );
-			self::assertSame(
-				array( 'renamed-booster/ran-booster.php', 'standalone/standalone.php' ),
-				array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response )
-			);
+			$this->assert_transient_keys( 'update_plugins', array( 'renamed-booster/ran-booster.php', 'standalone/standalone.php' ) );
 
 			$this->database->duplicate_sitemeta_transient = false;
 			$this->database->read_failure_contains        = null;
 			$remover->remove();
-			self::assertSame( array( 'standalone/standalone.php' ), array_keys( $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response ) );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+			$this->assert_transient_keys( 'update_plugins', array( 'standalone/standalone.php' ) );
+			$this->assert_tables_absent( 'wp_ran_booster_packages' );
 		}
 	}
 
@@ -1129,9 +1044,7 @@ final class LocalDataRemoverTest extends TestCase {
 			$this->default_remover()->remove();
 
 			// External object cache lacks an atomic CAS primitive, so shared update transients remain untouched.
-			$this->assert_uninstall_logs_empty(
-				array( 'cache_gets', 'written_transients', 'deleted_transients', 'deleted_site_options', 'cache_deletes', 'filtered_transient_calls' )
-			);
+			$this->assert_uninstall_logs_empty( array( 'cache_gets', 'written_transients', 'deleted_transients', 'deleted_site_options', 'cache_deletes', 'filtered_transient_calls' ) );
 			self::assertSame(
 				array( 'acme-plugin/acme-plugin.php', 'standalone/standalone.php' ),
 				array_keys( $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_plugins']->response )
@@ -1140,9 +1053,7 @@ final class LocalDataRemoverTest extends TestCase {
 				array( 'acme-theme', 'standalone-theme' ),
 				array_keys( $GLOBALS['ran_booster_uninstall_ext_cache_backend']['site-transient']['update_themes']->response )
 			);
-			$stored_rows = $multisite
-				? $GLOBALS['ran_booster_uninstall_sitemeta'][1]
-				: $GLOBALS['ran_booster_uninstall_options'];
+			$stored_rows = $multisite ? $GLOBALS['ran_booster_uninstall_sitemeta'][1] : $GLOBALS['ran_booster_uninstall_options'];
 			self::assertSame( $db_plugin_raw, $stored_rows['_site_transient_update_plugins'] );
 			self::assertSame( $db_theme_raw, $stored_rows['_site_transient_update_themes'] );
 			foreach ( array_merge( $this->database->reads, $this->database->writes ) as $sql ) {
@@ -1151,16 +1062,12 @@ final class LocalDataRemoverTest extends TestCase {
 			}
 
 			// All other Booster cleanup still completes.
-			self::assertArrayNotHasKey( $plugin_authority_option, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertArrayNotHasKey( $theme_authority_option, $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertArrayNotHasKey( $this->updater_authority_option(), $GLOBALS['ran_booster_uninstall_options'] );
-			self::assertArrayNotHasKey( Database::VERSION_OPTION, $GLOBALS['ran_booster_uninstall_options'] );
+			$this->assert_options_absent( $plugin_authority_option, $theme_authority_option, $this->updater_authority_option(), Database::VERSION_OPTION );
 			self::assertSame( 'standalone-state', $GLOBALS['ran_booster_uninstall_options'][ $standalone_option ] );
 			self::assertSame( array( 'unrelated_meta' => array( 4 ) ), $this->database->user_meta );
 			self::assertArrayNotHasKey( WordPressWorkerWakeup::HOOK, $GLOBALS['ran_booster_uninstall_cron'] );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertNotContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
-			self::assertContains( 'wp_unrelated', $this->database->tables );
+			$this->assert_tables_absent( 'wp_ran_booster_packages', 'wp_ran_booster_deployment_attempts' );
+			$this->assert_tables_present( 'wp_unrelated' );
 		}
 	}
 
@@ -1195,10 +1102,10 @@ final class LocalDataRemoverTest extends TestCase {
 
 			self::assertSame( array( 'update_plugins', 'update_plugins' ), $GLOBALS['ran_booster_uninstall_written_transients'] );
 			$stored = $GLOBALS['ran_booster_uninstall_transients']['update_plugins'];
-			self::assertSame( array( 'standalone/standalone.php' ), array_keys( $stored->response ) );
+			$this->assert_transient_keys( 'update_plugins', array( 'standalone/standalone.php' ) );
 			self::assertSame( '3.1', $stored->response['standalone/standalone.php']->new_version );
 			self::assertSame( 1770000005, $stored->last_checked );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
+			$this->assert_tables_absent( 'wp_ran_booster_packages' );
 
 			// Persistent contention across all bounded CAS attempts must abort before dropping tables and preserve latest concurrent offer.
 			$this->reset_case();
@@ -1214,8 +1121,7 @@ final class LocalDataRemoverTest extends TestCase {
 			$this->assert_remove_throws( $this->default_remover(), expected_message: 'Booster updater state could not be removed.' );
 
 			self::assertCount( 3, $GLOBALS['ran_booster_uninstall_written_transients'] );
-			self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertContains( 'wp_ran_booster_deployment_attempts', $this->database->tables );
+			$this->assert_tables_present( 'wp_ran_booster_packages', 'wp_ran_booster_deployment_attempts' );
 			self::assertSame( '3.3', $GLOBALS['ran_booster_uninstall_transients']['update_plugins']->response['standalone/standalone.php']->new_version );
 		}
 	}
@@ -1223,7 +1129,7 @@ final class LocalDataRemoverTest extends TestCase {
 	private function assert_private_directories_preserved_and_only_owned_config_retired(): void {
 		foreach ( array( 'automatic', 'manual', 'recovered' ) as $source ) {
 			$this->reset_case();
-			$root    = $this->make_temp_root( 'directories' );
+			$root    = $this->make_temp_dir( 'ran-booster-uninstall-directories-' );
 			$base    = $root . '/.ran-booster';
 			$site    = $base . '/0123456789abcdef0123456789abcdef';
 			$sidecar = $site . '/ran-booster-store.json';
@@ -1233,45 +1139,41 @@ final class LocalDataRemoverTest extends TestCase {
 			$writer  = new WpConfigSecretsPathWriter();
 			$owned   = 'manual' !== $source;
 
-			try {
-				$this->make_dir( $site );
-				$this->write_fixture_file( $config, $this->wp_config_stub( $owned ? '' : $this->manual_secrets_define( $site ) ) );
-				$this->write_fixture_file( $stub, "Require all denied\n" );
-				if ( 'recovered' === $source ) {
-					$original = $base . '/fedcba9876543210/ran-booster-store.json';
-					$writer->write( $config, $original );
-					self::assertTrue( $writer->retarget_owned_definition( $config, $original, $sidecar ) );
-					self::assertTrue( $writer->has_owned_definition( $config, $sidecar ) );
-				} elseif ( $owned ) {
-					$writer->write( $config, $sidecar );
-				}
-				// Seed a removable 0600 0-byte wp-config lock so uninstall must clean it up even when no owned definition is edited.
+			self::make_dir( $site );
+			$this->write_fixture_file( $config, $this->wp_config_stub( $owned ? '' : $this->manual_secrets_define( $site ) ) );
+			$this->write_fixture_file( $stub, "Require all denied\n" );
+			if ( 'recovered' === $source ) {
+				$original = $base . '/fedcba9876543210/ran-booster-store.json';
+				$writer->write( $config, $original );
+				self::assertTrue( $writer->retarget_owned_definition( $config, $original, $sidecar ) );
+				self::assertTrue( $writer->has_owned_definition( $config, $sidecar ) );
+			} elseif ( $owned ) {
+				$writer->write( $config, $sidecar );
+			}
+			// Seed a removable 0600 0-byte wp-config lock so uninstall must clean it up even when no owned definition is edited.
+			$this->write_fixture_file( $lock, '', 0600 );
+			self::assertFileExists( $lock );
+
+			$this->remover( $this->secrets( $sidecar ), $writer, $config )->remove();
+			self::assertDirectoryExists( $site );
+			self::assertFileExists( $stub );
+			self::assertFileDoesNotExist( $lock );
+			self::assertSame( ! $owned, str_contains( $this->read_fixture_file( $config ), 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) );
+			if ( $owned ) {
+				// A repeat cleanup after the owned definition is already gone must still remove a leftover 0600 0-byte lock.
 				$this->write_fixture_file( $lock, '', 0600 );
 				self::assertFileExists( $lock );
-				$this->remover( $this->secrets( $sidecar ), $writer, $config )->remove();
+				$this->remover( $this->secrets( null ), $writer, $config )->remove();
 				self::assertDirectoryExists( $site );
 				self::assertFileExists( $stub );
 				self::assertFileDoesNotExist( $lock );
-				self::assertSame( ! $owned, str_contains( $this->read_fixture_file( $config ), 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) );
-				if ( $owned ) {
-					// A repeat cleanup after the owned definition is already gone must still remove a leftover 0600 0-byte lock.
-					$this->write_fixture_file( $lock, '', 0600 );
-					self::assertFileExists( $lock );
-					$this->remover( $this->secrets( null ), $writer, $config )->remove();
-					self::assertDirectoryExists( $site );
-					self::assertFileExists( $stub );
-					self::assertFileDoesNotExist( $lock );
-				}
-			} finally {
-				$cleaned = $this->cleanup_temp_tree( $root );
 			}
-			self::assertTrue( $cleaned );
 		}
 	}
 
 	private function assert_automatic_storage_sets_cleaned_and_custom_operator_dirs_preserved(): void {
 		$this->reset_case();
-		$root      = $this->make_temp_root( 'auto-vs-custom' );
+		$root      = $this->make_temp_dir( 'ran-booster-uninstall-auto-vs-custom-' );
 		$base      = $root . '/.ran-booster';
 		$active    = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
 		$cloned    = $base . '/fedcba9876543210fedcba9876543210/ran-booster-store.json';
@@ -1286,78 +1188,68 @@ final class LocalDataRemoverTest extends TestCase {
 		$c_cfg     = $root . '/wp-config-custom.php';
 		$writer    = new WpConfigSecretsPathWriter();
 
-		$auto_key   = new InMemorySiteKeyStore( $active );
-		$cloned_key = new InMemorySiteKeyStore( $cloned );
-		$custom_key = new InMemorySiteKeyStore( $c_sidecar );
+		$auto_key   = $this->track_key_store( $active );
+		$cloned_key = $this->track_key_store( $cloned );
+		$custom_key = $this->track_key_store( $c_sidecar );
 
-		try {
-			$this->make_dir( dirname( $active ) );
-			$this->make_dir( dirname( $cloned ) );
-			$this->make_dir( $custom );
-			$this->write_fixture_file( $htaccess, "Require all denied\n" );
-			$this->write_fixture_file( $index_php, "<?php\n// Silence is golden.\n" );
-			$this->write_fixture_file( $auto_cfg, $this->wp_config_stub() );
-			$this->write_fixture_file( $clone_cfg, $this->wp_config_stub() );
-			$this->write_fixture_file( $c_cfg, $this->wp_config_stub( $this->manual_secrets_define( $custom ) ) );
-			$this->write_fixture_file( $c_temp, 'crashed-custom-write', 0600 );
-			$this->write_fixture_file( $c_note, 'keep-operator-note' );
+		self::make_dir( dirname( $active ) );
+		self::make_dir( dirname( $cloned ) );
+		self::make_dir( $custom );
+		$this->write_fixture_file( $htaccess, "Require all denied\n" );
+		$this->write_fixture_file( $index_php, "<?php\n// Silence is golden.\n" );
+		$this->write_fixture_file( $auto_cfg, $this->wp_config_stub() );
+		$this->write_fixture_file( $clone_cfg, $this->wp_config_stub() );
+		$this->write_fixture_file( $c_cfg, $this->wp_config_stub( $this->manual_secrets_define( $custom ) ) );
+		$this->write_fixture_file( $c_temp, 'crashed-custom-write', 0600 );
+		$this->write_fixture_file( $c_note, 'keep-operator-note' );
 
-			$writer->write( $auto_cfg, $active );
-			$writer->write( $clone_cfg, $cloned );
-			$active_secrets = new SecretsFile( $active, array(), null, $auto_key );
-			$this->save_test_credential( $active_secrets, 'auto_active', 'auto-active-secret' );
-			$shared_key = $auto_key->load( false );
-			self::assertIsString( $shared_key );
-			self::assertTrue( copy( $active, $cloned ) );
-			self::assertTrue( copy( $active . '.lock', $cloned . '.lock' ) );
-			$this->chmod_fixture_path( $cloned, 0600 );
-			$this->chmod_fixture_path( $cloned . '.lock', 0600 );
-			$cloned_key->seed( $shared_key );
-			$active_temp = dirname( $active ) . '/.ran-booster-abcdef0123456789abcdef01';
-			$this->write_fixture_file( $active_temp, 'crashed-auto-write', 0600 );
+		$writer->write( $auto_cfg, $active );
+		$writer->write( $clone_cfg, $cloned );
+		$active_secrets = new SecretsFile( $active, array(), null, $auto_key );
+		$this->save_test_credential( $active_secrets, 'auto_active', 'auto-active-secret' );
+		$shared_key = $auto_key->load( false );
+		self::assertIsString( $shared_key );
+		self::assertTrue( copy( $active, $cloned ) );
+		self::assertTrue( copy( $active . '.lock', $cloned . '.lock' ) );
+		$this->chmod_fixture_path( $cloned, 0600 );
+		$this->chmod_fixture_path( $cloned . '.lock', 0600 );
+		$cloned_key->seed( $shared_key );
+		$this->write_fixture_file( dirname( $active ) . '/.ran-booster-abcdef0123456789abcdef01', 'crashed-auto-write', 0600 );
 
-			// Uninstalling this site removes ONLY its active leaf and preserves the same-key cloned sibling, deny stubs and .ran-booster root.
-			$this->remover( $active_secrets, $writer, $auto_cfg )->remove();
+		// Uninstalling this site removes ONLY its active leaf and preserves the same-key cloned sibling, deny stubs and .ran-booster root.
+		$this->remover( $active_secrets, $writer, $auto_cfg )->remove();
 
-			self::assertDirectoryDoesNotExist( dirname( $active ) );
-			self::assertFileExists( $cloned );
-			self::assertFileExists( $cloned . '.lock' );
-			self::assertFileExists( $htaccess );
-			self::assertFileExists( $index_php );
-			self::assertDirectoryExists( $base );
-			self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $this->read_fixture_file( $auto_cfg ) );
+		self::assertDirectoryDoesNotExist( dirname( $active ) );
+		self::assertFileExists( $cloned );
+		self::assertFileExists( $cloned . '.lock' );
+		self::assertFileExists( $htaccess );
+		self::assertFileExists( $index_php );
+		self::assertDirectoryExists( $base );
+		self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $this->read_fixture_file( $auto_cfg ) );
 
-			// Uninstalling the last remaining site in .ran-booster/ removes its active leaf, unmodified deny stubs and empty root.
-			$this->reset_case();
-			$cloned_secrets = new SecretsFile( $cloned, array(), null, $cloned_key );
-			$this->remover( $cloned_secrets, $writer, $clone_cfg )->remove();
+		// Uninstalling the last remaining site in .ran-booster/ removes its active leaf, unmodified deny stubs and empty root.
+		$this->reset_case();
+		$this->remover( new SecretsFile( $cloned, array(), null, $cloned_key ), $writer, $clone_cfg )->remove();
 
-			self::assertDirectoryDoesNotExist( dirname( $cloned ) );
-			self::assertFileDoesNotExist( $htaccess );
-			self::assertFileDoesNotExist( $index_php );
-			self::assertDirectoryDoesNotExist( $base );
-			self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $this->read_fixture_file( $clone_cfg ) );
+		self::assertDirectoryDoesNotExist( dirname( $cloned ) );
+		self::assertFileDoesNotExist( $htaccess );
+		self::assertFileDoesNotExist( $index_php );
+		self::assertDirectoryDoesNotExist( $base );
+		self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $this->read_fixture_file( $clone_cfg ) );
 
-			// Reset DB fixture and uninstall an operator-configured custom storage directory.
-			$this->reset_case();
-			$custom_secrets = new SecretsFile( $c_sidecar, array(), null, $custom_key );
-			$this->save_test_credential( $custom_secrets, 'custom_cred', 'custom-secret', label: 'Custom' );
+		// Reset DB fixture and uninstall an operator-configured custom storage directory.
+		$this->reset_case();
+		$custom_secrets = new SecretsFile( $c_sidecar, array(), null, $custom_key );
+		$this->save_test_credential( $custom_secrets, 'custom_cred', 'custom-secret', label: 'Custom' );
 
-			$this->remover( $custom_secrets, $writer, $c_cfg )->remove();
+		$this->remover( $custom_secrets, $writer, $c_cfg )->remove();
 
-			self::assertFileDoesNotExist( $c_sidecar );
-			self::assertFileDoesNotExist( $c_sidecar . '.lock' );
-			self::assertFileDoesNotExist( $c_temp );
-			self::assertFileExists( $c_note );
-			self::assertDirectoryExists( $custom );
-			self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $this->read_fixture_file( $c_cfg ) );
-		} finally {
-			InMemorySiteKeyStore::reset( $active );
-			InMemorySiteKeyStore::reset( $cloned );
-			InMemorySiteKeyStore::reset( $c_sidecar );
-			$cleaned = $this->cleanup_temp_tree( $root );
-		}
-		self::assertTrue( $cleaned );
+		self::assertFileDoesNotExist( $c_sidecar );
+		self::assertFileDoesNotExist( $c_sidecar . '.lock' );
+		self::assertFileDoesNotExist( $c_temp );
+		self::assertFileExists( $c_note );
+		self::assertDirectoryExists( $custom );
+		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $this->read_fixture_file( $c_cfg ) );
 	}
 
 	private function assert_failed_managed_file_removal_preserves_state_for_retry(): void {
@@ -1368,141 +1260,106 @@ final class LocalDataRemoverTest extends TestCase {
 
 		foreach ( $cases as [ $block_temp_file, $secret_canary, $expected_error_substring ] ) {
 			$this->reset_case();
-			$root      = $this->make_temp_root( $block_temp_file ? 'fail-temp' : 'fail-unlink' );
-			$base      = $root . '/.ran-booster';
-			$active    = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
-			$temp_file = dirname( $active ) . '/.ran-booster-abcdef0123456789abcdef01';
-			$htaccess  = $base . '/.htaccess';
-			$auto_cfg  = $root . '/wp-config.php';
-			$writer    = new WpConfigSecretsPathWriter();
-			$key_store = new InMemorySiteKeyStore( $active );
-
-			$fail_unlink  = true;
+			$root         = $this->make_temp_dir( 'ran-booster-uninstall-' . ( $block_temp_file ? 'fail-temp' : 'fail-unlink' ) . '-' );
+			$base         = $root . '/.ran-booster';
+			$active       = $base . '/0123456789abcdef0123456789abcdef/ran-booster-store.json';
+			$temp_file    = dirname( $active ) . '/.ran-booster-abcdef0123456789abcdef01';
+			$htaccess     = $base . '/.htaccess';
+			$auto_cfg     = $root . '/wp-config.php';
+			$writer       = new WpConfigSecretsPathWriter();
+			$key_store    = $this->track_key_store( $active );
 			$blocked_path = $block_temp_file ? $temp_file : $active;
-			$secrets      = new class( $active, $key_store, $blocked_path, $fail_unlink ) extends SecretsFile {
-				private bool $fail_unlink;
+			$secrets      = new class( $active, $key_store, $blocked_path ) extends SecretsFile {
+				public bool $fail_unlink = true;
 
-				public function __construct(
-					string $path,
-					SiteKeyStore $key_store,
-					private readonly string $blocked_path,
-					bool &$fail_unlink
-				) {
-					$this->fail_unlink = &$fail_unlink;
+				public function __construct( string $path, SiteKeyStore $key_store, private readonly string $blocked_path ) {
 					parent::__construct( $path, array(), null, $key_store );
 				}
 
 				protected function remove_file( string $path ): bool {
-					if ( $this->fail_unlink && $path === $this->blocked_path ) {
-						return false;
-					}
-
-					return parent::remove_file( $path );
+					return $this->fail_unlink && $path === $this->blocked_path ? false : parent::remove_file( $path );
 				}
 			};
 
-			try {
-				$this->make_dir( dirname( $active ) );
-				$this->write_fixture_file( $auto_cfg, $this->wp_config_stub() );
-				$this->write_fixture_file( $htaccess, "Require all denied\n" );
-				$writer->write( $auto_cfg, $active );
-				$this->save_test_credential( $secrets, 'active_cred', $secret_canary );
-				if ( $block_temp_file ) {
-					$this->write_fixture_file( $temp_file, 'crashed-temp', 0600 );
-				}
-
-				$remover = $this->remover( $secrets, $writer, $auto_cfg );
-				$this->assert_remove_throws( $remover, SecretsStorageUnavailable::class, message_contains: $expected_error_substring );
-
-				if ( $block_temp_file ) {
-					self::assertFileExists( $temp_file );
-				}
-				self::assertFileExists( $active );
-				self::assertFileExists( $active . '.lock' );
-				self::assertNotNull( $key_store->load( false ) );
-				self::assertSame( $secret_canary, $secrets->credential_material( 'gh', 'active_cred' )['secret'] ?? null );
-				self::assertTrue( $writer->has_owned_definition( $auto_cfg, $active ) );
-				self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-				self::assertFileExists( $htaccess );
-				self::assertDirectoryExists( $base );
-
-				$fail_unlink = false;
-				$remover->remove();
-
-				if ( $block_temp_file ) {
-					self::assertFileDoesNotExist( $temp_file );
-				}
-				self::assertFileDoesNotExist( $active );
-				self::assertFileDoesNotExist( $active . '.lock' );
-				self::assertNull( $key_store->load( false ) );
-				self::assertDirectoryDoesNotExist( dirname( $active ) );
-				self::assertFileDoesNotExist( $htaccess );
-				self::assertDirectoryDoesNotExist( $base );
-				self::assertFalse( $writer->has_owned_definition( $auto_cfg, $active ) );
-				self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-			} finally {
-				InMemorySiteKeyStore::reset( $active );
-				$cleaned = $this->cleanup_temp_tree( $root );
+			self::make_dir( dirname( $active ) );
+			$this->write_fixture_file( $auto_cfg, $this->wp_config_stub() );
+			$this->write_fixture_file( $htaccess, "Require all denied\n" );
+			$writer->write( $auto_cfg, $active );
+			$this->save_test_credential( $secrets, 'active_cred', $secret_canary );
+			if ( $block_temp_file ) {
+				$this->write_fixture_file( $temp_file, 'crashed-temp', 0600 );
 			}
-			self::assertTrue( $cleaned );
+
+			$remover = $this->remover( $secrets, $writer, $auto_cfg );
+			$this->assert_remove_throws( $remover, SecretsStorageUnavailable::class, message_contains: $expected_error_substring );
+
+			if ( $block_temp_file ) {
+				self::assertFileExists( $temp_file );
+			}
+			self::assertFileExists( $active );
+			self::assertFileExists( $active . '.lock' );
+			self::assertNotNull( $key_store->load( false ) );
+			self::assertSame( $secret_canary, $secrets->credential_material( 'gh', 'active_cred' )['secret'] ?? null );
+			self::assertTrue( $writer->has_owned_definition( $auto_cfg, $active ) );
+			$this->assert_tables_present( 'wp_ran_booster_packages' );
+			self::assertFileExists( $htaccess );
+			self::assertDirectoryExists( $base );
+
+			$secrets->fail_unlink = false;
+			$remover->remove();
+
+			if ( $block_temp_file ) {
+				self::assertFileDoesNotExist( $temp_file );
+			}
+			self::assertFileDoesNotExist( $active );
+			self::assertFileDoesNotExist( $active . '.lock' );
+			self::assertNull( $key_store->load( false ) );
+			self::assertDirectoryDoesNotExist( dirname( $active ) );
+			self::assertFileDoesNotExist( $htaccess );
+			self::assertDirectoryDoesNotExist( $base );
+			self::assertFalse( $writer->has_owned_definition( $auto_cfg, $active ) );
+			$this->assert_tables_absent( 'wp_ran_booster_packages' );
 		}
 	}
 
 	private function assert_unverifiable_managed_storage_keeps_owned_config_for_retry(): void {
 		$cases = array(
-			array(
-				'safety',
-				'private-storage',
-				null,
-				0300,
-				'The encrypted Booster secrets directory is not secure and writable.',
-			),
-			array(
-				'absence',
-				'private-account',
-				'absent-leaf',
-				0600,
-				'The encrypted Booster secrets files could not be verified.',
-			),
+			array( 'safety', 'private-storage', null, 0300, 'The encrypted Booster secrets directory is not secure and writable.' ),
+			array( 'absence', 'private-account', 'absent-leaf', 0600, 'The encrypted Booster secrets files could not be verified.' ),
 		);
 
 		foreach ( $cases as [ $slug, $restricted_segment, $absent_leaf_segment, $restricted_mode, $expected_message ] ) {
 			$this->reset_case();
 			unset( $GLOBALS['ran_booster_uninstall_options'][ SiteKeyStore::OPTION_NAME ] );
-			$root       = $this->make_temp_root( $slug );
+			$root       = $this->make_temp_dir( 'ran-booster-uninstall-' . $slug . '-' );
 			$restricted = $root . '/' . $restricted_segment;
 			$leaf       = null === $absent_leaf_segment ? $restricted : $restricted . '/' . $absent_leaf_segment;
 			$sidecar    = $leaf . '/ran-booster-store.json';
 			$config     = $root . '/wp-config.php';
 			$writer     = new WpConfigSecretsPathWriter();
 
-			try {
-				$this->make_dir( $restricted );
-				$this->write_fixture_file( $config, $this->wp_config_stub() );
-				$writer->write( $config, $sidecar );
-				$remover = $this->remover( new SecretsFile( $sidecar ), $writer, $config );
+			self::make_dir( $restricted );
+			$this->write_fixture_file( $config, $this->wp_config_stub() );
+			$writer->write( $config, $sidecar );
+			$remover = $this->remover( new SecretsFile( $sidecar ), $writer, $config );
 
-				$this->chmod_fixture_path( $restricted, $restricted_mode );
-				clearstatcache( true );
-				$this->assert_remove_throws( $remover, SecretsStorageUnavailable::class, $expected_message );
+			$this->chmod_fixture_path( $restricted, $restricted_mode );
+			clearstatcache( true );
+			$this->assert_remove_throws( $remover, SecretsStorageUnavailable::class, $expected_message );
 
-				self::assertTrue( $writer->has_owned_definition( $config, $sidecar ) );
-				self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
+			self::assertTrue( $writer->has_owned_definition( $config, $sidecar ) );
+			$this->assert_tables_present( 'wp_ran_booster_packages' );
 
-				$this->chmod_fixture_path( $restricted, 0700 );
-				clearstatcache( true );
-				$remover->remove();
-				self::assertFalse( $writer->has_owned_definition( $config, $sidecar ) );
-				self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-				if ( null !== $absent_leaf_segment ) {
-					self::assertDirectoryDoesNotExist( $leaf );
-					$this->remover( $this->secrets( null ), $writer, $config )->remove();
-				}
-				self::assertDirectoryExists( $restricted );
-			} finally {
-				$cleaned = $this->cleanup_temp_tree( $root );
+			$this->chmod_fixture_path( $restricted, 0700 );
+			clearstatcache( true );
+			$remover->remove();
+			self::assertFalse( $writer->has_owned_definition( $config, $sidecar ) );
+			$this->assert_tables_absent( 'wp_ran_booster_packages' );
+			if ( null !== $absent_leaf_segment ) {
+				self::assertDirectoryDoesNotExist( $leaf );
+				$this->remover( $this->secrets( null ), $writer, $config )->remove();
 			}
-			self::assertTrue( $cleaned );
+			self::assertDirectoryExists( $restricted );
 		}
 	}
 
@@ -1510,52 +1367,41 @@ final class LocalDataRemoverTest extends TestCase {
 		$this->reset_case();
 		$fixture = $this->create_deploy_owned_config_fixture( 'deploy-manual', with_operator_note: true );
 
-		try {
-			$secrets = $this->createMock( SecretsFile::class );
-			$secrets->method( 'path' )->willReturn( $fixture['sidecar'] );
-			$secrets->expects( self::once() )->method( 'assert_managed_storage_deletable' );
-			$secrets->expects( self::once() )->method( 'delete_managed_storage' );
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'path' )->willReturn( $fixture['sidecar'] );
+		$secrets->expects( self::once() )->method( 'assert_managed_storage_deletable' );
+		$secrets->expects( self::once() )->method( 'delete_managed_storage' );
 
-			$this->remover( $secrets, new WpConfigSecretsPathWriter(), $fixture['config'] )->remove();
+		$this->remover( $secrets, new WpConfigSecretsPathWriter(), $fixture['config'] )->remove();
 
-			self::assertSame( $fixture['contents'], $this->read_fixture_file( $fixture['config'] ) );
-			self::assertFileExists( $fixture['note'] );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
-		} finally {
-			$cleaned = $this->cleanup_temp_tree( $fixture['root'] );
-		}
-		self::assertTrue( $cleaned );
+		self::assertSame( $fixture['contents'], $this->read_fixture_file( $fixture['config'] ) );
+		self::assertFileExists( $fixture['note'] );
+		$this->assert_tables_absent( 'wp_ran_booster_packages' );
+		self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
 	}
 
 	private function assert_deploy_owned_manual_config_preserved_with_real_secrets_store(): void {
 		$this->reset_case();
 		$fixture   = $this->create_deploy_owned_config_fixture( 'deploy-real', with_operator_note: true );
 		$lock      = $fixture['sidecar'] . '.lock';
-		$key_store = new InMemorySiteKeyStore( $fixture['root'] );
+		$key_store = $this->track_key_store( $fixture['root'] );
 
-		try {
-			$secrets = new SecretsFile( $fixture['sidecar'], array(), null, $key_store );
-			$this->save_test_credential( $secrets, 'cred_one', 'synthetic-token-value', 'alpha', 'Alpha', 'token' );
-			self::assertFileExists( $fixture['sidecar'] );
-			self::assertFileExists( $lock );
-			self::assertNotNull( $key_store->load( false ) );
+		$secrets = new SecretsFile( $fixture['sidecar'], array(), null, $key_store );
+		$this->save_test_credential( $secrets, 'cred_one', 'synthetic-token-value', 'alpha', 'Alpha', 'token' );
+		self::assertFileExists( $fixture['sidecar'] );
+		self::assertFileExists( $lock );
+		self::assertNotNull( $key_store->load( false ) );
 
-			$this->remover( $secrets, new WpConfigSecretsPathWriter(), $fixture['config'] )->remove();
+		$this->remover( $secrets, new WpConfigSecretsPathWriter(), $fixture['config'] )->remove();
 
-			self::assertFileDoesNotExist( $fixture['sidecar'] );
-			self::assertFileDoesNotExist( $lock );
-			self::assertNull( $key_store->load( false ) );
-			self::assertFileExists( $fixture['note'] );
-			self::assertDirectoryExists( $fixture['operator'] );
-			self::assertSame( $fixture['contents'], $this->read_fixture_file( $fixture['config'] ) );
-			self::assertNotContains( 'wp_ran_booster_packages', $this->database->tables );
-			self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
-		} finally {
-			InMemorySiteKeyStore::reset( $fixture['root'] );
-			$cleaned = $this->cleanup_temp_tree( $fixture['root'] );
-		}
-		self::assertTrue( $cleaned );
+		self::assertFileDoesNotExist( $fixture['sidecar'] );
+		self::assertFileDoesNotExist( $lock );
+		self::assertNull( $key_store->load( false ) );
+		self::assertFileExists( $fixture['note'] );
+		self::assertDirectoryExists( $fixture['operator'] );
+		self::assertSame( $fixture['contents'], $this->read_fixture_file( $fixture['config'] ) );
+		$this->assert_tables_absent( 'wp_ran_booster_packages' );
+		self::assertSame( 'preserved', $GLOBALS['ran_booster_uninstall_options']['unrelated_option'] );
 	}
 
 	private function assert_deploy_owned_automatic_or_inconclusive_config_aborts_before_cleanup(): void {
@@ -1567,42 +1413,35 @@ final class LocalDataRemoverTest extends TestCase {
 		foreach ( $bodies as $body ) {
 			$this->reset_case();
 			$fixture = $this->create_deploy_owned_config_fixture( 'deploy-refuse', $body );
+			$failure = $this->assert_remove_throws(
+				$this->remover( $this->secrets_never_deleted( $fixture['sidecar'] ), new WpConfigSecretsPathWriter(), $fixture['config'] ),
+				WpConfigPathWriteException::class
+			);
 
-			try {
-				$secrets = $this->createMock( SecretsFile::class );
-				$secrets->method( 'path' )->willReturn( $fixture['sidecar'] );
-				$secrets->expects( self::never() )->method( 'delete_managed_storage' );
-
-				$failure = $this->assert_remove_throws(
-					$this->remover( $secrets, new WpConfigSecretsPathWriter(), $fixture['config'] ),
-					WpConfigPathWriteException::class
-				);
-				self::assertSame( 'config_owner_invalid', $failure->reason() );
-				self::assertArrayHasKey( SiteKeyStore::OPTION_NAME, $GLOBALS['ran_booster_uninstall_options'] );
-				self::assertContains( 'wp_ran_booster_packages', $this->database->tables );
-				self::assertSame( $fixture['contents'], $this->read_fixture_file( $fixture['config'] ) );
-			} finally {
-				$cleaned = $this->cleanup_temp_tree( $fixture['root'] );
-			}
-			self::assertTrue( $cleaned );
+			self::assertSame( 'config_owner_invalid', $failure->reason() );
+			$this->assert_options_present( SiteKeyStore::OPTION_NAME );
+			$this->assert_tables_present( 'wp_ran_booster_packages' );
+			self::assertSame( $fixture['contents'], $this->read_fixture_file( $fixture['config'] ) );
 		}
 	}
 
 	private function assert_preflight_refuses_without_mutation( string $message = 'before cleanup' ): void {
 		$options = $GLOBALS['ran_booster_uninstall_options'];
 		$tables  = $this->database->tables;
-		$secrets = $this->createMock( SecretsFile::class );
-		$secrets->method( 'path' )->willReturn( null );
-		$secrets->expects( self::never() )->method( 'delete_managed_storage' );
 
 		$this->assert_remove_throws(
-			$this->remover( $secrets, $this->createStub( WpConfigSecretsPathWriter::class ) ),
+			$this->remover( $this->secrets_never_deleted( null ), $this->createStub( WpConfigSecretsPathWriter::class ) ),
 			message_contains: $message
 		);
 		self::assertSame( $options, $GLOBALS['ran_booster_uninstall_options'] );
 		self::assertSame( $tables, $this->database->tables );
-		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_deleted_options'] );
-		self::assertSame( array(), $GLOBALS['ran_booster_uninstall_cron_calls'] );
+		$this->assert_uninstall_logs_empty( array( 'deleted_options', 'cron_calls' ) );
+	}
+
+	private function assert_state_untouched_before_cleanup(): void {
+		$this->assert_options_present( SiteKeyStore::OPTION_NAME );
+		$this->assert_tables_present( 'wp_ran_booster_packages' );
+		self::assertArrayHasKey( WordPressWorkerWakeup::HOOK, $GLOBALS['ran_booster_uninstall_cron'] );
 	}
 
 	/**
@@ -1612,22 +1451,53 @@ final class LocalDataRemoverTest extends TestCase {
 	 * @param class-string<T> $expected_class
 	 * @return T
 	 */
-	private function assert_remove_throws(
-		LocalDataRemover $remover,
-		string $expected_class = RuntimeException::class,
-		?string $expected_message = null,
-		?string $message_contains = null
-	): \Throwable {
-		$caught = self::assert_throws(
-			$expected_class,
-			static fn () => $remover->remove(),
-			expected_message: $expected_message
-		);
+	private function assert_remove_throws( LocalDataRemover $remover, string $expected_class = RuntimeException::class, ?string $expected_message = null, ?string $message_contains = null ): \Throwable {
+		$caught = self::assert_throws( $expected_class, static fn () => $remover->remove(), expected_message: $expected_message );
 		if ( null !== $message_contains ) {
 			self::assertStringContainsString( $message_contains, $caught->getMessage() );
 		}
 
 		return $caught;
+	}
+
+	/**
+	 * @param list<string>      $response
+	 * @param list<string>|null $offers
+	 * @param list<string>|null $no_update
+	 */
+	private function assert_transient_keys( string $name, array $response, ?array $offers = null, ?array $no_update = null ): void {
+		$transient = $GLOBALS['ran_booster_uninstall_transients'][ $name ];
+		self::assertSame( $response, array_keys( $transient->response ) );
+		if ( null !== $no_update ) {
+			self::assertSame( $no_update, array_keys( $transient->no_update ) );
+		}
+		if ( null !== $offers ) {
+			self::assertSame( $offers, array_keys( $transient->ran_wp_release_updater_metadata_offers ) );
+		}
+	}
+
+	private function assert_options_absent( string ...$options ): void {
+		foreach ( $options as $option ) {
+			self::assertArrayNotHasKey( $option, $GLOBALS['ran_booster_uninstall_options'] );
+		}
+	}
+
+	private function assert_options_present( string ...$options ): void {
+		foreach ( $options as $option ) {
+			self::assertArrayHasKey( $option, $GLOBALS['ran_booster_uninstall_options'] );
+		}
+	}
+
+	private function assert_tables_absent( string ...$tables ): void {
+		foreach ( $tables as $table ) {
+			self::assertNotContains( $table, $this->database->tables );
+		}
+	}
+
+	private function assert_tables_present( string ...$tables ): void {
+		foreach ( $tables as $table ) {
+			self::assertContains( $table, $this->database->tables );
+		}
 	}
 
 	/** @param list<array{string, string}> $entries */
@@ -1640,6 +1510,13 @@ final class LocalDataRemoverTest extends TestCase {
 				),
 				$GLOBALS['ran_booster_uninstall_cache_deletes']
 			);
+		}
+	}
+
+	/** @param list<string> $logs */
+	private function assert_uninstall_logs_empty( array $logs ): void {
+		foreach ( $logs as $log ) {
+			self::assertSame( array(), $GLOBALS[ 'ran_booster_uninstall_' . $log ] );
 		}
 	}
 
@@ -1670,12 +1547,7 @@ final class LocalDataRemoverTest extends TestCase {
 	}
 
 	/** @return array{package_type: int, package: string, source: string, release_configuration?: ?string} */
-	private function package_row(
-		int $type,
-		string $package,
-		PackageSource $source = PackageSource::RELEASE_ASSET,
-		?string $release_configuration = null
-	): array {
+	private function package_row( int $type, string $package, PackageSource $source = PackageSource::RELEASE_ASSET, ?string $release_configuration = null ): array {
 		$row = array(
 			'package_type' => $type,
 			'package'      => $package,
@@ -1694,14 +1566,7 @@ final class LocalDataRemoverTest extends TestCase {
 	 * @param array<string, string>|null $offers
 	 * @param array<string, string>|null $checked
 	 */
-	private function update_transient(
-		array $response,
-		bool $theme = false,
-		?array $no_update = null,
-		?array $offers = null,
-		?array $checked = null,
-		int $last_checked = self::DEFAULT_LAST_CHECKED
-	): \stdClass {
+	private function update_transient( array $response, bool $theme = false, ?array $no_update = null, ?array $offers = null, ?array $checked = null, int $last_checked = self::DEFAULT_LAST_CHECKED ): \stdClass {
 		$offer     = static fn ( string $version ): array|object => $theme
 			? array( 'new_version' => $version )
 			: (object) array( 'new_version' => $version );
@@ -1721,13 +1586,6 @@ final class LocalDataRemoverTest extends TestCase {
 		}
 
 		return (object) $transient;
-	}
-
-	/** @param list<string> $logs */
-	private function assert_uninstall_logs_empty( array $logs ): void {
-		foreach ( $logs as $log ) {
-			self::assertSame( array(), $GLOBALS[ 'ran_booster_uninstall_' . $log ] );
-		}
 	}
 
 	/** @return array{update_plugins: \stdClass, update_themes: \stdClass} */
@@ -1774,12 +1632,8 @@ final class LocalDataRemoverTest extends TestCase {
 	 *
 	 * @return array{root: string, operator: string, sidecar: string, config: string, contents: string, note: string}
 	 */
-	private function create_deploy_owned_config_fixture(
-		string $slug,
-		?string $body_template = null,
-		bool $with_operator_note = false
-	): array {
-		$root     = $this->make_temp_root( $slug );
+	private function create_deploy_owned_config_fixture( string $slug, ?string $body_template = null, bool $with_operator_note = false ): array {
+		$root     = $this->make_temp_dir( 'ran-booster-uninstall-' . $slug . '-' );
 		$operator = $root . '/operator-storage';
 		$sidecar  = $operator . '/ran-booster-store.json';
 		$note     = $operator . '/operator-note.txt';
@@ -1789,7 +1643,7 @@ final class LocalDataRemoverTest extends TestCase {
 			: str_replace( '@dir', addcslashes( $operator, "\\'" ), $body_template );
 		$contents = $this->wp_config_stub( $body );
 
-		$this->make_dir( $operator );
+		self::make_dir( $operator );
 		$this->write_fixture_file( $config, $contents );
 		if ( $with_operator_note ) {
 			$this->write_fixture_file( $note, 'keep' );
@@ -1811,14 +1665,7 @@ final class LocalDataRemoverTest extends TestCase {
 		);
 	}
 
-	private function save_test_credential(
-		SecretsFile $secrets,
-		string $id,
-		string $secret,
-		string $provider = 'gh',
-		string $label = 'Active',
-		string $kind = 'classic'
-	): void {
+	private function save_test_credential( SecretsFile $secrets, string $id, string $secret, string $provider = 'gh', string $label = 'Active', string $kind = 'classic' ): void {
 		$secrets->save_credential(
 			$provider,
 			$id,
@@ -1831,24 +1678,18 @@ final class LocalDataRemoverTest extends TestCase {
 		);
 	}
 
+	private function track_key_store( string $path ): InMemorySiteKeyStore {
+		$this->tracked_key_stores[] = $path;
+
+		return new InMemorySiteKeyStore( $path );
+	}
+
 	private function wp_config_stub( string $body = '' ): string {
 		return "<?php\n" . $body . "/* That's all, stop editing! Happy publishing. */\n";
 	}
 
 	private function manual_secrets_define( string $directory ): string {
 		return sprintf( "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '%s' );\n", addcslashes( $directory, "\\'" ) );
-	}
-
-	private function make_temp_root( string $slug ): string {
-		$root = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-uninstall-' . $slug . '-' . bin2hex( random_bytes( 6 ) );
-		$this->make_dir( $root );
-
-		return $root;
-	}
-
-	private function make_dir( string $directory ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only disposable native filesystem fixtures.
-		self::assertTrue( mkdir( $directory, 0700, true ) );
 	}
 
 	private function write_fixture_file( string $path, string $contents, ?int $mode = null ): void {
@@ -1868,37 +1709,8 @@ final class LocalDataRemoverTest extends TestCase {
 	}
 
 	private function chmod_fixture_path( string $path, int $mode ): void {
-		self::assertTrue( $this->set_fixture_mode( $path, $mode ) );
-	}
-
-	private function set_fixture_mode( string $path, int $mode ): bool {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set permissions only on disposable native fixtures.
-		return ! is_link( $path ) && chmod( $path, $mode );
-	}
-
-	/** Assert the result after finally so cleanup cannot replace the original assertion failure. */
-	private function cleanup_temp_tree( string $root ): bool {
-		$temp_prefix = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-uninstall-';
-		if ( ! str_starts_with( $root, $temp_prefix ) || is_link( $root ) || ! is_dir( $root ) || ! $this->set_fixture_mode( $root, 0700 ) ) {
-			return false;
-		}
-		$entries = scandir( $root );
-		if ( false === $entries ) {
-			return false;
-		}
-		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-			$path = $root . '/' . $entry;
-			if ( is_link( $path ) ) {
-				return false;
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only non-link files in this disposable tree.
-			$removed = is_dir( $path ) ? $this->cleanup_temp_tree( $path ) : unlink( $path );
-			if ( ! $removed ) {
-				return false;
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable fixture directories.
-		return ! is_link( $root ) && rmdir( $root );
+		self::assertTrue( ! is_link( $path ) && chmod( $path, $mode ) );
 	}
 
 	/** @return SecretsFile&\PHPUnit\Framework\MockObject\Stub */
@@ -1909,26 +1721,28 @@ final class LocalDataRemoverTest extends TestCase {
 		return $secrets;
 	}
 
-	private function remover(
-		SecretsFile $secrets,
-		WpConfigSecretsPathWriter $writer,
-		?string $config_path = null
-	): LocalDataRemover {
-		return new TestableLocalDataRemover(
-			$secrets,
-			new TemporaryDebugCapture( null ),
-			$writer,
-			$this->database,
-			$config_path
-		);
+	/** @return SecretsFile&\PHPUnit\Framework\MockObject\MockObject */
+	private function secrets_never_deleted( ?string $path ): SecretsFile {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->method( 'path' )->willReturn( $path );
+		$secrets->expects( self::never() )->method( 'delete_managed_storage' );
+
+		return $secrets;
 	}
 
-	private function updater_authority_option(
-		string $type = 'plugin',
-		string $directory = 'ran-booster',
-		string $file = 'ran-booster.php'
-	): string {
-		$target = implode( "\0", array( $type, $directory, $file ) );
-		return 'ran_wp_gh_op_v1_' . substr( hash( 'sha256', $target ), 0, 32 );
+	/** @return WpConfigSecretsPathWriter&\PHPUnit\Framework\MockObject\MockObject */
+	private function writer_never_removes(): WpConfigSecretsPathWriter {
+		$writer = $this->createMock( WpConfigSecretsPathWriter::class );
+		$writer->expects( self::never() )->method( 'remove_owned_definition' );
+
+		return $writer;
+	}
+
+	private function remover( SecretsFile $secrets, WpConfigSecretsPathWriter $writer, ?string $config_path = null ): LocalDataRemover {
+		return new TestableLocalDataRemover( $secrets, new TemporaryDebugCapture( null ), $writer, $this->database, $config_path );
+	}
+
+	private function updater_authority_option( string $type = 'plugin', string $directory = 'ran-booster', string $file = 'ran-booster.php' ): string {
+		return 'ran_wp_gh_op_v1_' . substr( hash( 'sha256', implode( "\0", array( $type, $directory, $file ) ) ), 0, 32 );
 	}
 }

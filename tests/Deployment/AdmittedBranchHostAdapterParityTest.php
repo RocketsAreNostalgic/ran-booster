@@ -22,16 +22,16 @@ require_once __DIR__ . '/../Support/PackageInstalledActionRecorder.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once dirname( __DIR__ ) . '/Support/WpThemeStub.php';
 
-use ArrayAccess;
+use ArrayObject;
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\{DataProvider, TestWith};
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\{ManagedRepository, PackageOperation, PackageSource, Plugin, Theme};
 use RAN\Activity\ActivityStore;
 use RAN\Admin\DeploymentOutcomeMessage;
 use RAN\BoosterGitHubProvider\V1\{GitHubProvider, RepositoryResolverWpError};
 use RAN\Deployment\{AdmittedBranchHostAdapter, BranchArchiveTransfer, DeploymentActivityJournal, DeploymentAttempt, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentFailureNotifier, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState, DeploymentStorageFailure, DeploymentWorker, WordPressWorkerWakeup};
-use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive as ProviderPreparedArchive, ProviderCode, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderRequestFailed, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider, StaleDeployment};
+use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive as ProviderPreparedArchive, ProviderCode, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderRequestFailed, RepositoryDescriptor, RepositoryProvider, StaleDeployment};
 use RAN\Storage\{Database, PackageMutationResult, PackageStorageOperation, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\{EmptyAuthenticatedWebhookDeliveryEvidenceReader, RepositoryResolverSecretsStub};
 use RAN\Tests\Storage\StorageTestWpdb;
@@ -74,8 +74,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	private mixed $previous_activity_options;
 	private bool $had_activity_options;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up_fixture(): void {
 		$this->had_activity_options                              = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
 		$this->previous_activity_options                         = $GLOBALS['ran_booster_activity_options'] ?? null;
 		$GLOBALS['ran_booster_storage_test_options']             = array();
@@ -89,9 +89,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$GLOBALS['ran_booster_admitted_temp_root']               = sys_get_temp_dir() . '/ran-booster-admitted-parity-temp';
 		unset( $GLOBALS['ran_booster_admitted_http_request_args'], $GLOBALS['ran_booster_admitted_http_guards'] );
 		\RAN\RepositoryProvider\authenticated_archive_hooks_reset();
-		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, \get_theme_root(), (string) $GLOBALS['ran_booster_admitted_temp_root'] ) as $dir ) {
-			self::make_dir( $dir );
-		}
+		array_map( self::make_dir( ... ), array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, \get_theme_root(), (string) $GLOBALS['ran_booster_admitted_temp_root'] ) );
 		if ( ! file_exists( ABSPATH . 'wp-admin/includes/file.php' ) ) {
 			$this->write_file( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
 		}
@@ -106,8 +104,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		Recorder::reset();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down_fixture(): void {
 		if ( $this->had_activity_options ) {
 			$GLOBALS['ran_booster_activity_options'] = $this->previous_activity_options;
 		} else {
@@ -136,12 +134,12 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		}
 	}
 
-	#[TestWith( array( 'plugin', 'example/example.php' ) )]
-	#[TestWith( array( 'theme', 'example' ) )]
+	#[TestWith( array( 'plugin', 'example/example.php' ), 'plugin' )]
+	#[TestWith( array( 'theme', 'example' ), 'theme' )]
 	public function test_an_update_reads_its_exact_installed_target_and_never_its_folder( string $type, string $identifier ): void {
 		$adapter = $this->adapter( 'plugin' === $type ? $this->running_update() : $this->running_theme_update() );
 		$adapter->target();
-		self::assertSame( $identifier, $adapter->read_target( 'installed' )['identifier'] ?? null );
+		self::assert_map( $adapter->read_target( 'installed' ), array( 'identifier' => $identifier ), false );
 		self::assertSame( 0, $this->plugins->folder_lookups + $this->themes->folder_lookups );
 	}
 
@@ -153,14 +151,14 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$adapter->read_target( 'installed' );
 	}
 
-	#[TestWith( array( 'lock_storage' ) )]
-	#[TestWith( array( 'lock_release' ) )]
-	#[TestWith( array( 'commit_failure' ) )]
-	#[TestWith( array( 'journal_valid' ) )]
-	#[TestWith( array( 'journal_cleanup' ) )]
-	#[TestWith( array( 'journal_other' ) )]
-	#[TestWith( array( 'journal_success' ) )]
-	#[TestWith( array( 'journal_fenced' ) )]
+	#[TestWith( array( 'lock_storage' ), 'lock storage failure' )]
+	#[TestWith( array( 'lock_release' ), 'lock release mismatch' )]
+	#[TestWith( array( 'commit_failure' ), 'commit failure' )]
+	#[TestWith( array( 'journal_valid' ), 'journal records refusal' )]
+	#[TestWith( array( 'journal_cleanup' ), 'journal omits refusal on cleanup failure' )]
+	#[TestWith( array( 'journal_other' ), 'journal omits refusal for other reason' )]
+	#[TestWith( array( 'journal_success' ), 'journal omits refusal on success' )]
+	#[TestWith( array( 'journal_fenced' ), 'journal omits refusal after mutation start' )]
 	public function test_working_copy_refusal_lock_commit_and_journal_boundaries( string $scenario ): void {
 		$this->enable_activity();
 		if ( 'lock_storage' === $scenario || 'lock_release' === $scenario ) {
@@ -170,7 +168,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			$this->database->fail_query_contains = $is_storage ? 'DELETE FROM `wp_options`' : null;
 			$this->database->zero_query_contains = $is_storage ? null : 'DELETE FROM `wp_options`';
 			$caught                              = self::assert_throws( BranchFailure::class, fn (): string => $this->deploy( $adapter ), 'Ambiguous ownership cannot commit working-copy refusal.' );
-			self::assertTrue( $caught->ambiguous && ( $is_storage ? FailureReason::LOCK_STORAGE : FailureReason::LOCK_RELEASE ) === $caught->reason );
+			$this->assert_ambiguous_failure( $caught, $is_storage ? FailureReason::LOCK_STORAGE : FailureReason::LOCK_RELEASE );
 			self::assertSame( 'running', $this->database->rows[0]['state'] );
 			self::assertArrayNotHasKey( 'branch_refusal', $this->activity_facts() );
 			self::assertNull( $this->database->rows[0]['mutation_started_at'] );
@@ -180,9 +178,9 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			$adapter                     = $this->update_adapter();
 			$this->database->fail_commit = true;
 			$lines                       = $this->capture_with_logs(
-				static function () use ( $adapter ): void {
+				function () use ( $adapter ): void {
 					$caught = self::assert_throws( BranchFailure::class, static fn () => $adapter->finish( Outcome::POLICY_BLOCKED, FailureReason::TARGET_IS_WORKING_COPY ), 'Expected commit failure.' );
-					self::assertTrue( $caught->ambiguous && FailureReason::DURABILITY_UNCERTAIN === $caught->reason );
+					$this->assert_ambiguous_failure( $caught, FailureReason::DURABILITY_UNCERTAIN );
 				}
 			)[1];
 			self::assertSame( 'running', $this->database->rows[0]['state'] );
@@ -195,16 +193,14 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$adapter = $this->adapter( $attempt );
 		$reason  = 'journal_other' === $scenario ? FailureReason::LOCK_HELD : FailureReason::TARGET_IS_WORKING_COPY;
 		$lines   = $this->capture_with_logs( static fn () => $adapter->finish( 'journal_success' === $scenario ? Outcome::DEPLOYED : Outcome::POLICY_BLOCKED, $reason, 'Authorization: Bearer secret-canary', 'journal_cleanup' === $scenario ) )[1];
-		$facts   = $this->activity_facts();
-		self::assertSame( 'journal_valid' === $scenario ? 'target_is_working_copy' : null, $facts['branch_refusal'] ?? null );
+		self::assert_map( $this->activity_facts(), self::pairs( 'branch_refusal', 'journal_valid' === $scenario ? 'target_is_working_copy' : null, 'branch_detail', null ) );
 		self::assertSame( 'journal_valid' === $scenario ? 1 : 0, substr_count( $lines, '"branch_refusal":"target_is_working_copy"' ) );
-		self::assertArrayNotHasKey( 'branch_detail', $facts );
 		self::assert_omits_all( $lines, array( 'secret-canary', 'branch_detail' ) );
 	}
 
-	#[TestWith( array( 'manual_recovers' ) )]
-	#[TestWith( array( 'manual_settlement_fails' ) )]
-	#[TestWith( array( 'cron_webhook' ) )]
+	#[TestWith( array( 'manual_recovers' ), 'manual deadlock recovers' )]
+	#[TestWith( array( 'manual_settlement_fails' ), 'manual settlement failure' )]
+	#[TestWith( array( 'cron_webhook' ), 'cron webhook refusal' )]
 	public function test_working_copy_refusal_manual_deadlock_rollback_and_cron_settlement( string $mode ): void {
 		$this->enable_activity();
 		self::make_dir( WP_PLUGIN_DIR . '/example/.git' );
@@ -216,7 +212,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			$this->database->rows[0]['state'] = 'queued';
 			$worker                           = new DeploymentWorker( $this->attempts, $this->coordinator( $this->archive_provider(), executor: $executor ), new WordPressWorkerWakeup( $this->attempts ) );
 			[ $res, $lines ]                  = $this->capture_with_logs( static fn (): array => $worker->run_once() );
-			self::assertSame( array( 'processed', 'target_is_working_copy', $attempt->get_id(), 0 ), array( $res['status'], $this->activity_facts()['branch_refusal'] ?? null, $this->activity_facts()['deployment_attempt_id'] ?? null, $executor->calls ) );
+			self::assertSame( array( 'processed', 0 ), array( $res['status'], $executor->calls ) );
+			self::assert_map( $this->activity_facts(), self::pairs( 'branch_refusal', 'target_is_working_copy', 'deployment_attempt_id', $attempt->get_id() ) );
 			self::assertSame( 1, substr_count( $lines, '"branch_refusal":"target_is_working_copy"' ) );
 			self::assertSame( array(), Recorder::fired() );
 			return;
@@ -255,16 +252,19 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assert_contains_all( $lines, array( '"exception_class":"RAN\\\\WPBranchUpdater\\\\V1\\\\Runtime\\\\BranchFailure"', '"exception_code":"0"', $this->database->rows[0]['correlation_id'] ) );
 		self::assert_omits_all( $lines, array( 'target_is_working_copy', 'Deadlock', 'attempt finished' ) );
 		if ( $settlement_fails ) {
-			self::assertTrue( $caught instanceof DeploymentStorageFailure && $caught->is_left_running() );
+			self::assertInstanceOf( DeploymentStorageFailure::class, $caught );
+			self::assertTrue( $caught->is_left_running() );
 			self::assertSame( 'running', $this->database->rows[0]['state'] );
 			self::assertArrayNotHasKey( 'deployment_settled_by', $this->activity_facts() );
 		} else {
-			self::assertSame( array( 'worker_stopped', 'runner_throw', 1 ), array( $result['outcome_code'] ?? null, $this->activity_facts()['deployment_settled_by'] ?? null, substr_count( $lines, 'attempt reconciled as stopped' ) ) );
+			self::assert_map( $result, array( 'outcome_code' => 'worker_stopped' ), false );
+			self::assertSame( 1, substr_count( $lines, 'attempt reconciled as stopped' ) );
+			self::assert_map( $this->activity_facts(), array( 'deployment_settled_by' => 'runner_throw' ) );
 			$this->database->on_lock_release = null;
 			[ $healthy, $healthy_lines ]     = $this->capture_with_logs( static fn (): array => $coordinator->execute_manual( $command ) );
 			self::assertSame( 'policy_blocked', $healthy['outcome_code'] );
 			self::assertSame( 1, preg_match( '/attempt finished \{[^\n]*"outcome_code":"policy_blocked"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $healthy_lines ) );
-			self::assertSame( 'target_is_working_copy', json_decode( (string) $this->database->activity_rows[1]['facts'], true )['branch_refusal'] ?? null );
+			self::assert_map( $this->activity_facts( 1 ), array( 'branch_refusal' => 'target_is_working_copy' ) );
 		}
 	}
 
@@ -295,11 +295,11 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertCount( $allowed ? 2 : 1, $this->http_calls() );
 	}
 
-	#[TestWith( array( 'stream', false ) )]
-	#[TestWith( array( 'filename', 'other-fixture' ) )]
-	#[TestWith( array( 'redirection', 1 ) )]
-	#[TestWith( array( 'ran_booster_stream', null ) )]
-	#[TestWith( array( 'limit_response_size', 1 ) )]
+	#[TestWith( array( 'stream', false ), 'stream disabled' )]
+	#[TestWith( array( 'filename', 'other-fixture' ), 'filename changed' )]
+	#[TestWith( array( 'redirection', 1 ), 'redirection enabled' )]
+	#[TestWith( array( 'ran_booster_stream', null ), 'marker cleared' )]
+	#[TestWith( array( 'limit_response_size', 1 ), 'size limit lowered' )]
 	public function test_changed_retry_stream_preserves_the_transient_before_transport( string $field, mixed $value ): void {
 		$archive = new ParityProviderArchive( self::COMMIT_A );
 		$adapter = $this->update_adapter( new ParityRepositoryProvider( $archive ), with_fixture: true );
@@ -338,7 +338,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertFalse( $adapter->adopt_managed( 'example/example.php' ) );
 
 		$this->plugins->installed = $this->plugin( identifier: 'example/Main.php' );
-		self::assertSame( 'example/Main.php', $adapter->read_target( 'installed' )['identifier'] ?? null );
+		self::assert_map( $adapter->read_target( 'installed' ), array( 'identifier' => 'example/Main.php' ), false );
 		$this->plugins->installed = $this->plugin( identifier: 'example/other.php' );
 		self::assertFalse( $adapter->adopt_managed( 'example/Main.php' ) );
 		self::assertSame( 0, $this->plugins->adopt_calls );
@@ -380,8 +380,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( array( self::MAXIMUM_ARTIFACT_BYTES + 1, 1 ), array( $args['limit_response_size'], $archive->cleanup_calls ) );
 	}
 
-	#[TestWith( array( 503, '2' ) )]
-	#[TestWith( array( 429, '5' ) )]
+	#[TestWith( array( 503, '2' ), '503 service unavailable' )]
+	#[TestWith( array( 429, '5' ), '429 rate limited' )]
 	public function test_concrete_provider_download_retries_transient_status_before_success( int $status, string $retry_after ): void {
 		$archive                                        = new ParityProviderArchive( self::COMMIT_A );
 		$adapter                                        = $this->update_adapter( new ParityRepositoryProvider( $archive ), with_fixture: true );
@@ -468,30 +468,33 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	}
 
 	public function test_post_mutation_managed_snapshot_drift_finishes_interrupted(): void {
-		$executor                  = new ParityCoreExecutor();
-		$adapter                   = $this->update_adapter( $this->archive_provider(), $executor, with_fixture: true );
-		$this->plugins->installed  = $this->plugin( version: '2.0.0' );
-		$executor->after_execution = function (): void {
-			$this->plugins->managed = array( 'fixture' => $this->plugin( repository: 'other/example' ) );
-		};
+		$executor                 = new ParityCoreExecutor(
+			function (): void {
+				$this->plugins->managed = array( 'fixture' => $this->plugin( repository: 'other/example' ) );
+			}
+		);
+		$adapter                  = $this->update_adapter( $this->archive_provider(), $executor, with_fixture: true );
+		$this->plugins->installed = $this->plugin( version: '2.0.0' );
 		self::assertSame( DeploymentOutcome::CODE_INTERRUPTED, $this->deploy( $adapter ) );
 		self::assertSame( array( 1, DeploymentState::NEEDS_ATTENTION->value, DeploymentOutcome::CODE_INTERRUPTED ), array( $executor->calls, $this->database->rows[0]['state'], $this->database->rows[0]['outcome_code'] ) );
 	}
 
 	public function test_repository_source_owner_appearing_after_preparation_blocks_mutation(): void {
-		$archive  = new ParityProviderArchive( self::COMMIT_A );
+		$archive  = new ParityProviderArchive(
+			self::COMMIT_A,
+			on_cleanup: function (): void {
+				$this->source_database->rows[] = (object) array(
+					'type'                   => '2',
+					'package'                => 'release-theme',
+					'source'                 => PackageSource::RELEASE_ASSET->value,
+					'provider'               => 'gh',
+					'provider_repository_id' => 'R_install_plugin',
+				);
+			}
+		);
 		$executor = new ParityCoreExecutor();
 		$adapter  = $this->adapter( $this->running_install( 'new-branch' ), new ParityRepositoryProvider( $archive ), $executor );
 		$this->download_fixture( 'new-branch' );
-		$archive->on_cleanup = function (): void {
-			$this->source_database->rows[] = (object) array(
-				'type'                   => '2',
-				'package'                => 'release-theme',
-				'source'                 => PackageSource::RELEASE_ASSET->value,
-				'provider'               => 'gh',
-				'provider_repository_id' => 'R_install_plugin',
-			);
-		};
 		self::assertSame( DeploymentOutcome::CODE_REPOSITORY_SOURCE_CONFLICT, $this->deploy( $adapter ) );
 		self::assertSame( array( 0, null, 1 ), array( $executor->calls, $this->database->rows[0]['mutation_started_at'], $archive->cleanup_calls ) );
 	}
@@ -515,9 +518,12 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			),
 			'Ambiguous lock release must fail closed.'
 		);
-		self::assertTrue( $caught->ambiguous && ( $storage_failure ? FailureReason::LOCK_STORAGE : FailureReason::LOCK_RELEASE ) === $caught->reason );
+		$this->assert_ambiguous_failure( $caught, $storage_failure ? FailureReason::LOCK_STORAGE : FailureReason::LOCK_RELEASE );
 		self::assertSame( DeploymentState::RUNNING->value, $this->database->rows[0]['state'] );
-		self::assertSame( $storage_failure ? true : '1777777777', $storage_failure ? array_key_exists( 'auto_updater.lock', $this->database->option_rows ) : ( $this->database->option_rows['auto_updater.lock'] ?? null ) );
+		self::assertArrayHasKey( 'auto_updater.lock', $this->database->option_rows );
+		if ( ! $storage_failure ) {
+			self::assertSame( '1777777777', $this->database->option_rows['auto_updater.lock'] );
+		}
 	}
 
 	public function test_deployed_branch_announces_package_installed_after_lock_release(): void {
@@ -529,8 +535,10 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		);
 		$this->download_fixture( 'example' );
 		$result = $this->coordinator( $this->archive_provider(), executor: $this->upgrading_plugin_executor() )->execute_manual( $this->manual_install_command( 'R_install_plugin', 'owner/install-plugin', 'example/example.php', 'credential-token-sentinel' ) );
-		self::assertSame( array( DeploymentOutcome::CODE_DEPLOYED, array( false ), 1, 'example/example.php' ), array( $result['outcome_code'], $lock_held, count( Recorder::fired() ), Recorder::fired()[0]['identifier'] ?? null ) );
-		self::assertStringNotContainsString( 'credential-token-sentinel', (string) wp_json_encode( Recorder::fired() ) );
+		$fired  = Recorder::fired();
+		self::assertSame( array( DeploymentOutcome::CODE_DEPLOYED, array( false ), 1 ), array( $result['outcome_code'], $lock_held, count( $fired ) ) );
+		self::assert_map( $fired[0], array( 'identifier' => 'example/example.php' ), false );
+		self::assertStringNotContainsString( 'credential-token-sentinel', (string) wp_json_encode( $fired ) );
 	}
 
 	/** @return iterable<string, array{string, string, DeploymentState, bool, ?Throwable, ?string, bool}> */
@@ -551,12 +559,14 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$this->database->query_failure       = $failure;
 		if ( $manual_install ) {
 			$result = $this->coordinator( $this->archive_provider() )->execute_manual( $this->manual_install_command() );
-			self::assertSame( array( $expected_outcome, 'runner_throw' ), array( $result['outcome_code'], $this->activity_facts()['deployment_settled_by'] ?? null ) );
+			self::assertSame( $expected_outcome, $result['outcome_code'] );
+			self::assert_map( $this->activity_facts(), array( 'deployment_settled_by' => 'runner_throw' ) );
 			self::assertStringNotContainsString( 'secret-shaped-private-value', implode( ' ', $result ) );
 			return;
 		}
 		[ $outcome, $lines ] = $this->capture_with_logs( fn (): DeploymentOutcome => $this->execute_claimed_update( executor: null !== $failure ? $this->upgrading_plugin_executor() : null, with_fixture: false ) );
-		self::assertSame( array( $expected_outcome, $expected_state->value, $expected_outcome, 'runner_throw' ), array( $outcome->get_code(), $this->database->rows[0]['state'], $this->database->rows[0]['outcome_code'], $this->activity_facts()['deployment_settled_by'] ?? null ) );
+		self::assertSame( array( $expected_outcome, $expected_state->value, $expected_outcome ), array( $outcome->get_code(), $this->database->rows[0]['state'], $this->database->rows[0]['outcome_code'] ) );
+		self::assert_map( $this->activity_facts(), array( 'deployment_settled_by' => 'runner_throw' ) );
 		self::assertStringContainsString( 'deployment execution threw', $lines );
 		if ( ! $mutation_started ) {
 			self::assertNull( $this->database->rows[0]['mutation_started_at'] );
@@ -570,9 +580,9 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assert_omits_all( $lines . $this->recorded_facts_json(), array( 'database details must not escape', 'secret-shaped-private-value' ) );
 	}
 
-	#[TestWith( array( 'webhook_provider', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED ) )]
-	#[TestWith( array( 'webhook_throw', DeploymentOutcome::CODE_INTERRUPTED, DeploymentState::NEEDS_ATTENTION ) )]
-	#[TestWith( array( 'cron_bulk_manual', DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, DeploymentState::FAILED ) )]
+	#[TestWith( array( 'webhook_provider', DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED ), 'webhook provider failure' )]
+	#[TestWith( array( 'webhook_throw', DeploymentOutcome::CODE_INTERRUPTED, DeploymentState::NEEDS_ATTENTION ), 'webhook runner throw' )]
+	#[TestWith( array( 'cron_bulk_manual', DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, DeploymentState::FAILED ), 'cron notifies while manual stays silent' )]
 	public function test_unattended_failure_notifies_once_after_durable_finish_while_interactive_manual_does_not( string $mode, string $expected_code, DeploymentState $expected_state ): void {
 		$this->enable_activity();
 		$notifier = new ParityFailureNotifier( $this->database );
@@ -597,14 +607,15 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	public function test_already_settled_and_unwritable_attempt_rows_fail_closed(): void {
 		$this->database->fail_query_contains = 'DELETE FROM `wp_options`';
-		$executor                            = new ParityCoreExecutor();
-		$executor->after_execution           = function (): void {
-			$this->database->rows[0]['state']        = DeploymentState::FAILED->value;
-			$this->database->rows[0]['outcome_code'] = DeploymentOutcome::CODE_WORKER_STOPPED;
-			$this->database->rows[0]['finished_at']  = '2026-09-14 00:00:00';
-		};
+		$executor                            = new ParityCoreExecutor(
+			function (): void {
+				$this->database->rows[0]['state']        = DeploymentState::FAILED->value;
+				$this->database->rows[0]['outcome_code'] = DeploymentOutcome::CODE_WORKER_STOPPED;
+				$this->database->rows[0]['finished_at']  = '2026-09-14 00:00:00';
+			}
+		);
 		$caught                              = self::assert_throws( BranchFailure::class, fn () => $this->execute_claimed_update( executor: $executor ), 'Already-settled row must rethrow lock failure.' );
-		self::assertTrue( $caught->ambiguous && FailureReason::LOCK_STORAGE === $caught->reason );
+		$this->assert_ambiguous_failure( $caught, FailureReason::LOCK_STORAGE );
 		self::assertSame( DeploymentOutcome::CODE_WORKER_STOPPED, $this->database->rows[0]['outcome_code'] );
 
 		$this->reset_attempt_rows();
@@ -613,7 +624,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$coordinator                         = $this->coordinator( $this->archive_provider() );
 		[ $storage_failure, $lines ]         = $this->capture_with_logs( static fn (): DeploymentStorageFailure => self::assert_throws( DeploymentStorageFailure::class, static fn () => $coordinator->execute_claimed( $attempt ), 'Unwritable attempt must throw.' ) );
 		self::assertTrue( $storage_failure->is_left_running() );
-		self::assertSame( array( $attempt->get_correlation_id(), DeploymentState::RUNNING->value ), array( $storage_failure->get_active_correlation_id(), $this->attempt_row()['state'] ) );
+		self::assertSame( array( $attempt->get_correlation_id(), DeploymentState::RUNNING->value ), array( $storage_failure->get_active_correlation_id(), $this->database->rows[0]['state'] ) );
 		self::assertStringContainsString( 'deployment attempt left running', $lines );
 		self::assertStringNotContainsString( 'database details must not escape', $lines );
 	}
@@ -661,14 +672,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			self::assertSame( 'Bearer ' . self::TOKEN_SENTINEL, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests()[0]['arguments']['headers']['Authorization'] );
 		} else {
 			self::assertInstanceOf( RuntimeException::class, $input );
-			$at_verification = 'verify' === $mode;
-			if ( $at_verification ) {
-				$archive            = new ParityProviderArchive( self::COMMIT_A );
-				$archive->on_verify = static fn () => throw $input;
-				$provider           = new ParityRepositoryProvider( $archive );
-			} else {
-				$provider = $this->failing_provider( $input );
-			}
+			$at_verification     = 'verify' === $mode;
+			$provider            = $at_verification ? $this->archive_provider( on_verify: static fn () => throw $input ) : $this->failing_provider( $input );
 			[ $outcome, $lines ] = $this->capture_with_logs( fn (): DeploymentOutcome => $this->execute_claimed_update( $provider, $notifier, with_fixture: $at_verification ) );
 		}
 		self::assertSame( $expected_outcome, $outcome->get_code() );
@@ -679,15 +684,16 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		}
 	}
 
-	#[TestWith( array( 'abuse_detected', 'abuse_detected' ) )]
-	#[TestWith( array( 'secret_orchid', null ) )]
-	#[TestWith( array( "api.error\n", null ) )]
-	#[TestWith( array( 'api%2eerror', null ) )]
-	#[TestWith( array( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_secret', null ) )]
+	#[TestWith( array( 'abuse_detected', 'abuse_detected' ), 'allowed token' )]
+	#[TestWith( array( 'secret_orchid', null ), 'secret-like token rejected' )]
+	#[TestWith( array( "api.error\n", null ), 'newline rejected' )]
+	#[TestWith( array( 'api%2eerror', null ), 'percent-encoded rejected' )]
+	#[TestWith( array( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_secret', null ), 'overlong token rejected' )]
 	public function test_provider_source_code_screening_isolation_and_cleanup_supersession( string $source, ?string $expected ): void {
 		$this->enable_activity();
 		$provider = $this->failing_provider( new ProviderRequestFailed( new ProviderFailure( 'http_4xx_other', source_code: $source ) ) );
-		self::assertSame( array( DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, $expected ), array( $this->execute_claimed_update( $provider, with_fixture: false )->get_code(), $this->activity_facts()['source_code'] ?? null ) );
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, $this->execute_claimed_update( $provider, with_fixture: false )->get_code() );
+		self::assert_map( $this->activity_facts(), array( 'source_code' => $expected ) );
 		self::assertStringNotContainsString( $source, (string) $this->database->rows[0]['request_json'] );
 		if ( 'abuse_detected' !== $source ) {
 			return;
@@ -705,16 +711,17 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 				$this->database->abort_authority_read = $this->database->authority_reads + 1;
 			}
 		);
-		self::assertSame( array( DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, 'abuse_detected', 0 ), array( $this->execute_claimed_update( $armed, with_fixture: false )->get_code(), $this->activity_facts()['source_code'] ?? null, $this->database->automatic_rollbacks ) );
+		self::assertSame( array( DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, 0 ), array( $this->execute_claimed_update( $armed, with_fixture: false )->get_code(), $this->database->automatic_rollbacks ) );
+		self::assert_map( $this->activity_facts(), array( 'source_code' => 'abuse_detected' ) );
 
 		foreach ( array( false, true ) as $cleanup_fails ) {
 			$this->reset_attempt_rows();
-			$archive            = new ParityProviderArchive( self::COMMIT_A );
-			$archive->on_verify = static fn () => throw new ProviderRequestFailed( new ProviderFailure( 'http_4xx_other', source_code: 'abuse_detected' ) );
-			if ( $cleanup_fails ) {
-				$archive->on_cleanup = static fn () => throw new RuntimeException( 'cleanup failed' );
-			}
-			self::assertSame( array( $cleanup_fails ? DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED : DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, $cleanup_fails ? null : 'abuse_detected' ), array( $this->execute_claimed_update( new ParityRepositoryProvider( $archive ) )->get_code(), $this->activity_facts()['source_code'] ?? null ) );
+			$provider = $this->archive_provider(
+				on_verify: static fn () => throw new ProviderRequestFailed( new ProviderFailure( 'http_4xx_other', source_code: 'abuse_detected' ) ),
+				on_cleanup: $cleanup_fails ? static fn () => throw new RuntimeException( 'cleanup failed' ) : null
+			);
+			self::assertSame( $cleanup_fails ? DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED : DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, $this->execute_claimed_update( $provider )->get_code() );
+			self::assert_map( $this->activity_facts(), array( 'source_code' => $cleanup_fails ? null : 'abuse_detected' ) );
 		}
 	}
 
@@ -729,11 +736,11 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		yield '403 x-ratelimit-reset' => array( self::http_response( 403, self::pairs( 'x-ratelimit-remaining', '0', 'x-ratelimit-reset', $reset ) ), $now + 900, '"http_status":403' );
 		yield '403 HTTP-date Retry-After' => array( self::http_response( 403, array( 'retry-after' => gmdate( 'D, d M Y H:i:s', $now + 300 ) . ' GMT' ) ), $now + 300, '"http_status":403' );
 		yield '429 without delay headers' => array( self::http_response( 429, array() ), null, '"http_status":429' );
-		yield 'leading-zero Retry-After via Requests' => array( self::http_response( 429, new ParityRequestsHeaders( array( 'Retry-After' => array( '00120' ) ) ) ), $now + 120 );
-		yield 'duplicate Retry-After via Requests' => array( self::http_response( 429, new ParityRequestsHeaders( array( 'Retry-After' => array( '120', '120' ) ) ) ), $now + 120 );
+		yield 'leading-zero Retry-After via Requests' => array( self::http_response( 429, self::requests_headers( 'Retry-After', array( '00120' ) ) ), $now + 120 );
+		yield 'duplicate Retry-After via Requests' => array( self::http_response( 429, self::requests_headers( 'Retry-After', array( '120', '120' ) ) ), $now + 120 );
 		yield 'comma-joined duplicate Retry-After' => array( self::http_response( 429, array( 'retry-after' => '120, 120' ) ), $now + 120 );
-		yield 'duplicate X-RateLimit-Reset and Remaining' => array( self::http_response( 403, new ParityRequestsHeaders( self::list_pairs( 'X-RateLimit-Remaining', array( '0', '0' ), 'X-RateLimit-Reset', array( $reset, $reset ) ) ) ), $now + 900 );
-		yield 'elapsed reset + future HTTP-date via Requests' => array( self::http_response( 429, new ParityRequestsHeaders( self::list_pairs( 'X-RateLimit-Reset', array( $past ), 'Retry-After', array( $date, $date ) ) ) ), $now + 420 );
+		yield 'duplicate X-RateLimit-Reset and Remaining' => array( self::http_response( 403, self::requests_headers( 'X-RateLimit-Remaining', array( '0', '0' ), 'X-RateLimit-Reset', array( $reset, $reset ) ) ), $now + 900 );
+		yield 'elapsed reset + future HTTP-date via Requests' => array( self::http_response( 429, self::requests_headers( 'X-RateLimit-Reset', array( $past ), 'Retry-After', array( $date, $date ) ) ), $now + 420 );
 		yield 'elapsed reset + comma-joined HTTP-dates' => array( self::http_response( 429, self::pairs( 'x-ratelimit-reset', $past, 'retry-after', $date . ', ' . $date ) ), $now + 420 );
 		yield 'elapsed reset + future HTTP-date on wall clock' => array( array(), null, null, true );
 	}
@@ -744,14 +751,15 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		if ( $use_wall_clock ) {
 			$wall_now          = time();
 			$expected_retry_at = $wall_now + 600;
-			$response          = self::http_response( 429, new ParityRequestsHeaders( self::list_pairs( 'X-RateLimit-Reset', array( (string) ( $wall_now - 120 ) ), 'Retry-After', array( gmdate( 'D, d M Y H:i:s', $expected_retry_at ) . ' GMT' ) ) ) );
+			$response          = self::http_response( 429, self::requests_headers( 'X-RateLimit-Reset', array( (string) ( $wall_now - 120 ) ), 'Retry-After', array( gmdate( 'D, d M Y H:i:s', $expected_retry_at ) . ' GMT' ) ) );
 			$this->enable_activity( new DateTimeImmutable( '@' . $wall_now ) );
 		} else {
 			$this->enable_activity();
 		}
 		$GLOBALS['ran_booster_admitted_http_responses'] = array( $response );
 		[ $outcome, $lines ]                            = $this->capture_with_logs( fn (): DeploymentOutcome => $this->execute_claimed_update() );
-		self::assertSame( array( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $expected_retry_at ), array( $outcome->get_code(), $this->activity_facts()['retry_at'] ?? null ) );
+		self::assertSame( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, $outcome->get_code() );
+		self::assert_map( $this->activity_facts(), array( 'retry_at' => $expected_retry_at ) );
 		self::assertStringContainsString( '"reason":"rate_limited"', $lines );
 		if ( null !== $expected_log ) {
 			self::assertStringContainsString( $expected_log, $lines );
@@ -759,12 +767,17 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertStringNotContainsString( 'secret-token-canary', $lines . $this->recorded_facts_json() );
 	}
 
-	#[TestWith( array( DeploymentOutcome::CODE_UPGRADER_FAILED, FailureReason::CORE_WORDPRESS_FAILED, 'secret_detail_canary', false, false, 'core_wordpress_failed', null, null ) )]
-	#[TestWith( array( DeploymentOutcome::CODE_UPGRADER_FAILED, FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed', false, true, 'core_wordpress_failed', 'copy_failed', 'branch update file-swap failed' ) )]
-	#[TestWith( array( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed', true, false, 'core_wordpress_failed', 'copy_failed', null ) )]
-	#[TestWith( array( DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN, FailureReason::ADOPT_FAILED, 'temp_backup_restore_failed', false, false, 'adopt_failed', 'temp_backup_restore_failed', null ) )]
-	#[TestWith( array( DeploymentOutcome::CODE_DEPLOYED, FailureReason::ADOPT_FAILED, 'success_detail_canary', true, false, null, null, null ) )]
-	#[TestWith( array( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, FailureReason::CLEANUP_ALSO_FAILED, 'detail_canary_value', true, false, 'cleanup_also_failed', 'detail_canary_value', null, true ) )]
+	/** @return iterable<string, array{0: string, 1: FailureReason, 2: ?string, 3: bool, 4: bool, 5: ?string, 6: ?string, 7: ?string, 8?: bool}> */
+	public static function finish_reason_cases(): iterable {
+		yield 'secret-like detail dropped' => array( DeploymentOutcome::CODE_UPGRADER_FAILED, FailureReason::CORE_WORDPRESS_FAILED, 'secret_detail_canary', false, false, 'core_wordpress_failed', null, null );
+		yield 'allowed detail logged at file-swap boundary' => array( DeploymentOutcome::CODE_UPGRADER_FAILED, FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed', false, true, 'core_wordpress_failed', 'copy_failed', 'branch update file-swap failed' );
+		yield 'cleanup failure keeps allowed detail' => array( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed', true, false, 'core_wordpress_failed', 'copy_failed', null );
+		yield 'persistence uncertain records adopt_failed' => array( DeploymentOutcome::CODE_PERSISTENCE_UNCERTAIN, FailureReason::ADOPT_FAILED, 'temp_backup_restore_failed', false, false, 'adopt_failed', 'temp_backup_restore_failed', null );
+		yield 'deployed omits failure facts' => array( DeploymentOutcome::CODE_DEPLOYED, FailureReason::ADOPT_FAILED, 'success_detail_canary', true, false, null, null, null );
+		yield 'carried provider facts preserved with cleanup detail' => array( DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, FailureReason::CLEANUP_ALSO_FAILED, 'detail_canary_value', true, false, 'cleanup_also_failed', 'detail_canary_value', null, true );
+	}
+
+	#[DataProvider( 'finish_reason_cases' )]
 	public function test_finish_with_reason_preserves_provider_facts_and_screens_branch_detail( string $outcome_code, FailureReason $reason, ?string $detail, bool $cleanup_failed, bool $mutation_started, ?string $expected_reason, ?string $expected_detail, ?string $expected_boundary, bool $carried_provider = false ): void {
 		$this->enable_activity();
 		$attempt = $mutation_started ? $this->attempts->mark_mutation_started( $this->running_update()->get_id() ) : $this->running_update();
@@ -776,21 +789,18 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$lines = $this->capture_with_logs( static fn () => $adapter->finish( $outcome_code, $reason, $detail, $cleanup_failed ) )[1];
 		$facts = $this->activity_facts();
 		if ( $carried_provider ) {
-			self::assertSame( array( 'api.secondary_limit', ( new DateTimeImmutable( self::FIXED_NOW ) )->getTimestamp() + 600 ), array( $facts['source_code'] ?? null, $facts['retry_at'] ?? null ) );
-			self::assertArrayNotHasKey( 'replaced_outcome', $facts );
+			self::assert_map( $facts, self::pairs( 'source_code', 'api.secondary_limit', 'retry_at', ( new DateTimeImmutable( self::FIXED_NOW ) )->getTimestamp() + 600, 'replaced_outcome', null ) );
 		}
+		self::assert_map( $facts, self::pairs( 'branch_reason', $expected_reason, 'branch_detail', $expected_detail ) );
 		if ( null === $expected_reason ) {
-			self::assertSame( array(), array_intersect( array( 'branch_reason', 'branch_detail', 'replaced_outcome', 'retry_at' ), array_keys( $facts ) ) );
+			self::assert_map( $facts, self::pairs( 'replaced_outcome', null, 'retry_at', null ) );
 			self::assert_omits_all( $lines, array( 'branch_reason', 'branch_detail' ) );
 		} else {
-			self::assertSame( $expected_reason, $facts['branch_reason'] ?? null );
 			self::assertStringContainsString( '"branch_reason":"' . $expected_reason . '"', $lines );
 		}
 		if ( null === $expected_detail ) {
-			self::assertArrayNotHasKey( 'branch_detail', $facts );
 			self::assert_omits_all( $lines . $this->recorded_facts_json(), is_string( $detail ) ? array( 'branch_detail', $detail ) : array( 'branch_detail' ) );
 		} else {
-			self::assertSame( $expected_detail, $facts['branch_detail'] ?? null );
 			self::assertStringContainsString( '"branch_detail":"' . $expected_detail . '"', $lines );
 		}
 		if ( null !== $expected_boundary ) {
@@ -800,29 +810,26 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		}
 	}
 
-	#[TestWith( array( 'validator_version_missing' ) )]
-	#[TestWith( array( 'validator_corrupt_zip' ) )]
-	#[TestWith( array( 'cleanup_displaces_detail' ) )]
-	#[TestWith( array( 'cleanup_displaces_rate_limit' ) )]
+	#[TestWith( array( 'validator_version_missing' ), 'missing plugin Version header' )]
+	#[TestWith( array( 'validator_corrupt_zip' ), 'corrupt zip archive' )]
+	#[TestWith( array( 'cleanup_displaces_detail' ), 'cleanup failure displaces branch_detail' )]
+	#[TestWith( array( 'cleanup_displaces_rate_limit' ), 'cleanup failure displaces rate limit' )]
 	public function test_validator_and_cleanup_failures_propagate_or_displace_branch_detail_and_cause( string $scenario ): void {
 		$this->enable_activity();
 		if ( 'cleanup_displaces_rate_limit' === $scenario ) {
-			$archive                                        = new ParityProviderArchive( self::COMMIT_A );
-			$archive->on_cleanup                            = static fn () => throw new RuntimeException( 'cleanup failed: secret-token-canary' );
+			$provider                                       = $this->archive_provider( on_cleanup: static fn () => throw new RuntimeException( 'cleanup failed: secret-token-canary' ) );
 			$GLOBALS['ran_booster_admitted_http_responses'] = array( self::http_response( 429, self::pairs( 'retry-after', '120', 'authorization', 'Bearer secret-header-canary' ) ) );
-			self::assertSame( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, $this->execute_claimed_update( new ParityRepositoryProvider( $archive ) )->get_code() );
-			$facts = $this->activity_facts();
-			self::assertSame( array( 'cleanup_also_failed', DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED ), array( $facts['branch_reason'] ?? null, $facts['replaced_outcome'] ?? null ) );
-			self::assertSame( array(), array_intersect( array( 'retry_at', 'source_code' ), array_keys( $facts ) ) );
+			self::assertSame( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, $this->execute_claimed_update( $provider )->get_code() );
+			self::assert_map( $this->activity_facts(), self::pairs( 'branch_reason', 'cleanup_also_failed', 'replaced_outcome', DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED, 'retry_at', null, 'source_code', null ) );
 			self::assert_omits_all( $this->recorded_facts_json(), array( 'secret-token-canary', 'secret-header-canary' ) );
 			$cause = ActivityStore::branch_cause( $this->database->activity_rows[0] );
-			self::assertSame( array( 'outcome', DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED ), array( $cause['kind'] ?? null, $cause['code'] ?? null ) );
+			self::assert_map( $cause, self::pairs( 'kind', 'outcome', 'code', DeploymentOutcome::CODE_PROVIDER_RATE_LIMITED ), false );
 			self::assertStringContainsString( 'rate limit', DeploymentOutcomeMessage::for_code_html( (string) ( $cause['code'] ?? '' ) ) );
 			return;
 		}
 		$replaced_path = null;
 		if ( 'validator_version_missing' === $scenario ) {
-			$this->write_zip_fixture( array( 'example/example.php' => "<?php\n/*\nPlugin Name: Example\n*/\n" ) );
+			$this->write_zip_fixture( array( 'example/example.php' => self::plugin_header( null ) ) );
 		} elseif ( 'validator_corrupt_zip' === $scenario ) {
 			$this->write_file( $this->download_fixture( 'example' ), "not a zip /private/path token=abc\n" );
 		} else {
@@ -846,16 +853,18 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$facts   = $this->activity_facts();
 		$outcome = $adapter->terminal_attempt()->get_outcome()?->get_code();
 		if ( 'validator_version_missing' === $scenario ) {
-			self::assertSame( array( DeploymentOutcome::CODE_PACKAGE_VERSION_MISSING, FailureReason::VERSION_MISSING->value, 'Version' ), array( $outcome, $facts['branch_reason'] ?? null, $facts['branch_detail'] ?? null ) );
+			self::assertSame( DeploymentOutcome::CODE_PACKAGE_VERSION_MISSING, $outcome );
+			self::assert_map( $facts, self::pairs( 'branch_reason', FailureReason::VERSION_MISSING->value, 'branch_detail', 'Version' ) );
 			self::assertSame( array( 'Branch detail' => 'Version' ), DeploymentOutcomeMessage::activity_facts( $this->recorded_facts_json() ) );
 			self::assert_contains_all( $lines, array( '"branch_reason":"version_missing"', '"branch_detail":"Version"' ) );
 		} elseif ( 'validator_corrupt_zip' === $scenario ) {
-			self::assertSame( array( DeploymentOutcome::CODE_ARCHIVE_ZIP_INVALID, FailureReason::ZIP_INVALID->value ), array( $outcome, $facts['branch_reason'] ?? null ) );
+			self::assertSame( DeploymentOutcome::CODE_ARCHIVE_ZIP_INVALID, $outcome );
+			self::assert_map( $facts, array( 'branch_reason' => FailureReason::ZIP_INVALID->value ) );
 			self::assert_contains_all( $lines, array( '"branch_reason":"zip_invalid"', '"exception_class":"RAN\\\\WPBranchUpdater\\\\V1\\\\Runtime\\\\BranchFailure","exception_code":"0"' ) );
 			self::assert_omits_all( $lines, array( 'private', 'token=abc', 'not a readable' ) );
 		} else {
-			self::assertSame( array( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, FailureReason::CLEANUP_ALSO_FAILED->value, DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED ), array( $outcome, $facts['branch_reason'] ?? null, $facts['replaced_outcome'] ?? null ) );
-			self::assertArrayNotHasKey( 'branch_detail', $facts );
+			self::assertSame( DeploymentOutcome::CODE_ARCHIVE_CLEANUP_FAILED, $outcome );
+			self::assert_map( $facts, self::pairs( 'branch_reason', FailureReason::CLEANUP_ALSO_FAILED->value, 'replaced_outcome', DeploymentOutcome::CODE_ARCHIVE_INTEGRITY_FAILED, 'branch_detail', null ) );
 			self::assertStringNotContainsString( 'branch_detail', $this->recorded_facts_json() );
 			self::assertStringNotContainsString( '"branch_detail":"identity"', $lines );
 		}
@@ -923,9 +932,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	}
 
 	public function test_webhook_noop_head_skip_stale_manual_bypass_and_policy_save(): void {
-		$this->seed_intact_plugin_file();
-		$this->download_fixture( 'example' );
-		$this->seed_prior_webhook_deploy( self::COMMIT_A, 'delivery-prior-noop' );
+		$this->seed_webhook_noop_baseline( 'delivery-prior-noop' );
 
 		// 1. Unchanged HEAD + intact package skips download, disk writes, and package_installed action.
 		$archive  = new ParityProviderArchive( self::COMMIT_A );
@@ -935,7 +942,9 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		Recorder::reset();
 		$outcome = $this->coordinator( $provider, executor: $executor )->execute_claimed( $attempt );
 		$stored  = $this->attempts->find_exact( $attempt->get_id() );
-		self::assertSame( array( DeploymentOutcome::CODE_NO_CHANGE, DeploymentState::SUCCEEDED, 1, 1, 0, self::COMMIT_A, null ), array( $outcome->get_code(), $outcome->get_state(), $provider->prepare_calls, $archive->cleanup_calls, $executor->calls, $stored?->safe_data()['resolved_ref'], $stored?->safe_data()['mutation_started_at'] ) );
+		self::assertInstanceOf( DeploymentAttempt::class, $stored );
+		self::assertSame( array( DeploymentOutcome::CODE_NO_CHANGE, DeploymentState::SUCCEEDED, 1, 1, 0 ), array( $outcome->get_code(), $outcome->get_state(), $provider->prepare_calls, $archive->cleanup_calls, $executor->calls ) );
+		self::assert_map( $stored->safe_data(), self::pairs( 'resolved_ref', self::COMMIT_A, 'mutation_started_at', null ), false );
 		self::assertSame( array(), $this->http_calls() );
 		self::assertSame( array(), Recorder::fired() );
 
@@ -973,18 +982,16 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( array( 1, 2 ), array( count( $this->http_calls() ), $upgrader->calls ) );
 	}
 
-	#[TestWith( array( 'missing_disk' ) )]
-	#[TestWith( array( 'broken_disk' ) )]
-	#[TestWith( array( 'new_commit' ) )]
-	#[TestWith( array( 'after_needs_attention' ) )]
-	#[TestWith( array( 'source_revision_drift' ) )]
-	#[TestWith( array( 'branch_drift' ) )]
-	#[TestWith( array( 'subdirectory_drift' ) )]
+	#[TestWith( array( 'missing_disk' ), 'missing installed directory' )]
+	#[TestWith( array( 'broken_disk' ), 'corrupted main plugin file' )]
+	#[TestWith( array( 'new_commit' ), 'new remote commit' )]
+	#[TestWith( array( 'after_needs_attention' ), 'resolved needs_attention attempt' )]
+	#[TestWith( array( 'source_revision_drift' ), 'source revision drift' )]
+	#[TestWith( array( 'branch_drift' ), 'branch drift' )]
+	#[TestWith( array( 'subdirectory_drift' ), 'subdirectory drift' )]
 	public function test_webhook_noop_head_skip_reinstalls_on_disk_sha_mutation_or_config_drift( string $trigger ): void {
 		$plugin_dir = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
-		$this->seed_intact_plugin_file();
-		$this->download_fixture( 'example' );
-		$this->seed_prior_webhook_deploy( self::COMMIT_A, 'delivery-prior-' . $trigger, mark_mutation: 'after_needs_attention' === $trigger );
+		$this->seed_webhook_noop_baseline( 'delivery-prior-' . $trigger, mark_mutation: 'after_needs_attention' === $trigger );
 		$executor        = $this->upgrading_plugin_executor();
 		$commit          = self::COMMIT_A;
 		$branch          = 'main';
@@ -1010,7 +1017,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			$this->plugins->managed['fixture']->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'release-1' ) );
 		} else {
 			$subdirectory = 'packages/example';
-			$this->write_zip_fixture( array( 'repo-root/packages/example/example.php' => "<?php\n/*\nPlugin Name: Example\nVersion: 2.0.0\n*/\n" ) );
+			$this->write_zip_fixture( array( 'repo-root/packages/example/example.php' => self::plugin_header() ) );
 			$this->plugins->managed['fixture']->set_subdirectory( 'packages/example' );
 		}
 		$GLOBALS['ran_booster_admitted_http_calls'] = array();
@@ -1019,8 +1026,8 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		self::assertSame( array( DeploymentOutcome::CODE_DEPLOYED, 1, 1, 1 ), array( $outcome->get_code(), $provider->prepare_calls, count( $this->http_calls() ), $executor->calls ) );
 	}
 
-	#[TestWith( array( 'install-plugin' ) )]
-	#[TestWith( array( 'Install-Plugin' ) )]
+	#[TestWith( array( 'install-plugin' ), 'exact folder match' )]
+	#[TestWith( array( 'Install-Plugin' ), 'case-variant folder match' )]
 	public function test_admission_refuses_an_install_into_a_managed_folder_with_its_own_signal( string $folder ): void {
 		$this->seed_management_row( $folder . '/install-plugin.php', 'R_install_plugin', 'owner/install-plugin', seed_token: false );
 		$failure = self::assert_throws( DeploymentStorageFailure::class, fn () => $this->running_install( 'install-plugin' ), 'Admission must refuse install into managed folder.', DeploymentStorageFailure::inconsistent()->getMessage() );
@@ -1047,14 +1054,30 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		return $GLOBALS['ran_booster_admitted_http_calls'] ?? array();
 	}
 
-	/** @return array<string, mixed> */
-	private function attempt_row(): array {
-		return $this->database->rows[0];
-	}
-
 	private function reset_attempt_rows(): void {
 		$this->database->rows          = array();
 		$this->database->activity_rows = array();
+	}
+
+	private function assert_ambiguous_failure( BranchFailure $failure, FailureReason $expected_reason ): void {
+		self::assertTrue( $failure->ambiguous );
+		self::assertSame( $expected_reason, $failure->reason );
+	}
+
+	/**
+	 * @param array<string, mixed>|null $actual
+	 * @param array<string, mixed>      $expected
+	 */
+	private static function assert_map( ?array $actual, array $expected, bool $null_means_absent = true ): void {
+		self::assertIsArray( $actual );
+		foreach ( $expected as $key => $value ) {
+			if ( $null_means_absent && null === $value ) {
+				self::assertArrayNotHasKey( $key, $actual );
+				continue;
+			}
+			self::assertArrayHasKey( $key, $actual );
+			self::assertSame( $value, $actual[ $key ] );
+		}
 	}
 
 	private function assert_prepare_fails( AdmittedBranchHostAdapter $adapter, string $expected_outcome, string $message ): BranchFailure {
@@ -1084,13 +1107,13 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	}
 
 	/** @phpstan-impure */
-	private function recorded_facts_json(): string {
-		return (string) $this->database->activity_rows[0]['facts'];
+	private function recorded_facts_json( int $index = 0 ): string {
+		return (string) $this->database->activity_rows[ $index ]['facts'];
 	}
 
 	/** @return array<string,mixed> */
-	private function activity_facts(): array {
-		$facts = json_decode( $this->recorded_facts_json(), true );
+	private function activity_facts( int $index = 0 ): array {
+		$facts = json_decode( $this->recorded_facts_json( $index ), true );
 		self::assertIsArray( $facts );
 		return $facts;
 	}
@@ -1119,11 +1142,11 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	}
 
 	private function upgrading_plugin_executor(): ParityCoreExecutor {
-		$executor                  = new ParityCoreExecutor();
-		$executor->after_execution = function (): void {
-			$this->plugins->installed = $this->plugin( version: '2.0.0' );
-		};
-		return $executor;
+		return new ParityCoreExecutor(
+			function (): void {
+				$this->plugins->installed = $this->plugin( version: '2.0.0' );
+			}
+		);
 	}
 
 	/**
@@ -1146,29 +1169,40 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	/**
 	 * @param string|list<string> ...$items
-	 * @return array<string, list<string>>
+	 * @return ArrayObject<string, string>
 	 */
-	private static function list_pairs( string|array ...$items ): array {
-		$map   = array();
-		$count = count( $items );
+	private static function requests_headers( string|array ...$items ): ArrayObject {
+		$values = array();
+		$count  = count( $items );
 		for ( $i = 0; $i + 1 < $count; $i += 2 ) {
 			if ( is_string( $items[ $i ] ) && is_array( $items[ $i + 1 ] ) ) {
-				$map[ $items[ $i ] ] = $items[ $i + 1 ];
+				$values[ strtolower( $items[ $i ] ) ] = $items[ $i + 1 ];
 			}
 		}
-		return $map;
+		return new class( $values ) extends ArrayObject {
+			/** @param array<string, list<string>> $values */
+			public function __construct( private array $values ) {
+				parent::__construct( array_map( static fn ( array $header_values ): string => implode( ',', $header_values ), $values ) );
+			}
+			/** @return list<string>|null */
+			// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Matches WpOrg\Requests\Utility\CaseInsensitiveDictionary::getValues().
+			public function getValues( string $key ): ?array {
+				return $this->values[ strtolower( $key ) ] ?? null;
+			}
+		};
 	}
 
-	private function archive_provider( string $commit = self::COMMIT_A ): ParityRepositoryProvider {
-		return new ParityRepositoryProvider( new ParityProviderArchive( $commit ) );
+	/**
+	 * @param null|callable(): void $on_cleanup
+	 * @param null|callable(): void $on_verify
+	 */
+	private function archive_provider( string $commit = self::COMMIT_A, ?callable $on_cleanup = null, ?callable $on_verify = null ): ParityRepositoryProvider {
+		return new ParityRepositoryProvider( new ParityProviderArchive( $commit, $on_cleanup, $on_verify ) );
 	}
 
 	/** @param null|callable(): void $on_prepare */
 	private function failing_provider( RuntimeException $failure, ?callable $on_prepare = null ): ParityRepositoryProvider {
-		$provider                  = new ParityRepositoryProvider( null );
-		$provider->prepare_failure = $failure;
-		$provider->on_prepare      = $on_prepare;
-		return $provider;
+		return new ParityRepositoryProvider( null, prepare_failure: $failure, on_prepare: $on_prepare );
 	}
 
 	private function seed_management_row( string $identifier, string $provider_repository_id = 'R_example', string $repository = 'owner/example', string $branch = 'main', ?string $subdirectory = null, int $source_revision = 1, bool $seed_token = true ): void {
@@ -1191,15 +1225,18 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		return PackageOperation::from_input( 'install-plugin', $input );
 	}
 
-	private function seed_intact_plugin_file(): void {
-		$dir = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
-		self::make_dir( $dir );
-		$this->write_file( $dir . '/example.php', "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\n*/\n" );
+	private static function plugin_header( ?string $version = '2.0.0' ): string {
+		$version_line = null === $version ? '' : "Version: {$version}\n";
+		return "<?php\n/*\nPlugin Name: Example\n{$version_line}*/\n";
 	}
 
-	private function seed_prior_webhook_deploy( string $commit, string $delivery_id, bool $mark_mutation = false ): void {
-		$prior = $this->running_webhook_update( $commit, $delivery_id );
-		$this->attempts->record_resolved_ref( $prior->get_id(), $commit );
+	private function seed_webhook_noop_baseline( string $delivery_id, bool $mark_mutation = false ): void {
+		$dir = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
+		self::make_dir( $dir );
+		$this->write_file( $dir . '/example.php', self::plugin_header( '1.0.0' ) );
+		$this->download_fixture( 'example' );
+		$prior = $this->running_webhook_update( self::COMMIT_A, $delivery_id );
+		$this->attempts->record_resolved_ref( $prior->get_id(), self::COMMIT_A );
 		if ( $mark_mutation ) {
 			$this->attempts->mark_mutation_started( $prior->get_id() );
 		}
@@ -1262,7 +1299,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	}
 
 	private function download_fixture( string $slug ): string {
-		return $this->write_zip_fixture( array( $slug . '/' . $slug . '.php' => "<?php\n/*\nPlugin Name: Example\nVersion: 2.0.0\n*/\n" ) );
+		return $this->write_zip_fixture( array( $slug . '/' . $slug . '.php' => self::plugin_header() ) );
 	}
 
 	private function plugin( string $identifier = 'example/example.php', string $version = '1.0.0', string $repository = 'owner/example' ): Plugin {
@@ -1293,40 +1330,6 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	}
 }
 
-/** @implements ArrayAccess<string, string> */
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Concrete test double stays beside the only test that uses it.
-final class ParityRequestsHeaders implements ArrayAccess {
-	/** @var array<string, list<string>> */
-	private array $values = array();
-	/** @param array<string, list<string>> $map */
-	public function __construct( array $map ) {
-		foreach ( $map as $key => $list ) {
-			$this->values[ strtolower( $key ) ] = $list;
-		}
-	}
-	/** @return list<string>|null */
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Matches WpOrg\Requests\Utility\CaseInsensitiveDictionary::getValues().
-	public function getValues( string $key ): ?array {
-		return $this->values[ strtolower( $key ) ] ?? null;
-	}
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
-	public function offsetExists( mixed $offset ): bool {
-		return is_string( $offset ) && isset( $this->values[ strtolower( $offset ) ] );
-	}
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
-	public function offsetGet( mixed $offset ): mixed {
-		return is_string( $offset ) && isset( $this->values[ strtolower( $offset ) ] ) ? implode( ',', $this->values[ strtolower( $offset ) ] ) : null;
-	}
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
-	public function offsetSet( mixed $offset, mixed $value ): void {
-		unset( $offset, $value );
-	}
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHP ArrayAccess interface method name.
-	public function offsetUnset( mixed $offset ): void {
-		unset( $offset );
-	}
-}
-
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Concrete test double stays beside the only test that uses it.
 final class ParityPluginRepository extends PluginRepository {
 	/** @var array<string, Plugin> */
@@ -1347,7 +1350,7 @@ final class ParityPluginRepository extends PluginRepository {
 		return $this->find_managed( static fn ( Plugin $p ): bool => (string) $p->get_identifier() === (string) $file );
 	}
 	public function installed_plugin_from_file( string $file ): Plugin {
-		return null !== $this->installed && (string) $this->installed->get_identifier() === $file ? $this->installed : $this->find_managed( static fn ( Plugin $p ): bool => (string) $p->get_identifier() === $file );
+		return null !== $this->installed && (string) $this->installed->get_identifier() === $file ? $this->installed : $this->booster_plugin_from_file( $file );
 	}
 	public function adopt( Plugin $plugin ): PackageMutationResult {
 		unset( $plugin );
@@ -1394,11 +1397,11 @@ final class ParityThemeRepository extends ThemeRepository {
 final class ParityProviderArchive implements ProviderPreparedArchive {
 	public string $url        = 'https://example.test/archive.zip';
 	public int $cleanup_calls = 0;
-	/** @var null|callable(): void */
-	public $on_cleanup = null;
-	/** @var null|callable(): void */
-	public $on_verify = null;
-	public function __construct( private string $resolved_ref ) {}
+	/**
+	 * @param null|callable(): void $on_cleanup
+	 * @param null|callable(): void $on_verify
+	 */
+	public function __construct( private string $resolved_ref, public $on_cleanup = null, public $on_verify = null ) {}
 	public function get_url(): string {
 		return $this->url;
 	}
@@ -1420,12 +1423,10 @@ final class ParityProviderArchive implements ProviderPreparedArchive {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Concrete test double stays beside the only test that uses it.
 final class ParityRepositoryProvider extends StubRepositoryProvider {
-	public int $prepare_calls                 = 0;
-	public ?RuntimeException $prepare_failure = null;
-	/** @var null|callable(): void */
-	public $on_prepare                   = null;
+	public int $prepare_calls            = 0;
 	public ?ArchiveRequest $last_request = null;
-	public function __construct( private ?ParityProviderArchive $archive, int $archive_api_version = 1 ) {
+	/** @param null|callable(): void $on_prepare */
+	public function __construct( private ?ParityProviderArchive $archive = null, int $archive_api_version = 1, public ?RuntimeException $prepare_failure = null, public $on_prepare = null ) {
 		parent::__construct(
 			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: $archive_api_version ),
 			resolve_repository: static fn (): RepositoryDescriptor => throw new RuntimeException( 'Repository resolution is not part of admitted parity coverage.' )
@@ -1447,8 +1448,8 @@ final class ParityRepositoryProvider extends StubRepositoryProvider {
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Concrete test double stays beside the only test that uses it.
 final class ParityCoreExecutor extends WordPressCorePackageExecutor {
 	public int $calls = 0;
-	/** @var null|callable(): void */
-	public $after_execution = null;
+	/** @param null|callable(): void $after_execution */
+	public function __construct( public $after_execution = null ) {}
 	public function preflight( BranchTarget $target, PreparedPackageArtifact $artifact ): void {
 		unset( $target, $artifact );
 	}

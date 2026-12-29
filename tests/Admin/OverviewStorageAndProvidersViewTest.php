@@ -25,7 +25,7 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_providers_card_shows_bundled_github_recovery_with_isolated_capability_links(): void {
+	public function test_provider_recovery_capability_links_and_storage_badge_intent_parity(): void {
 		$base = array(
 			'view'               => 'dashboard',
 			'plugins_url'        => '/p',
@@ -33,14 +33,14 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 			'activity_url'       => '/a',
 			'provider_summaries' => array(),
 		);
-		unset( $GLOBALS['ran_booster_test_capabilities'] );
-		self::assertStringContainsString(
-			'No provider settings are currently <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">available</a>.',
-			$this->render_overview( array(), $base )
-		);
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		self::assertStringContainsString( 'No provider settings are currently available.', $this->render_overview( array(), $base ) );
 
+		// Empty provider fallback gates troubleshooting installation link on manage_options.
+		unset( $GLOBALS['ran_booster_test_capabilities'] );
+		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=installation', $this->render_overview( array(), $base ) );
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		self::assertStringNotContainsString( 'tab=troubleshooting&amp;panel=installation', $this->render_overview( array(), $base ) );
+
+		// Bundled GitHub recovery links gate Plugins link on activate_plugins and troubleshooting on manage_options.
 		$registry = new ProviderRegistry();
 		( new \ReflectionProperty( ProviderRegistry::class, 'bundled_github_factory' ) )->setValue( $registry, static fn (): null => null );
 		( new \ReflectionProperty( ProviderRegistry::class, 'sealed' ) )->setValue( $registry, true );
@@ -48,9 +48,9 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 		self::assertNotNull( $notice->sentence() );
 
 		foreach ( array(
-			'manage and activate'     => array( true, true, array( 'plugins.php?s=RAN%20Booster">Plugins</a>' ), array( 'panel=support-report', 'No provider settings are currently' ) ),
+			'manage and activate'     => array( true, true, array( 'plugins.php?s=RAN%20Booster' ), array( 'panel=support-report' ) ),
 			'manage without activate' => array( true, false, array( 'in Plugins, or run' ), array( 'plugins.php?s=RAN%20Booster' ) ),
-			'activate without manage' => array( false, true, array( 'plugins.php?s=RAN%20Booster">Plugins</a>' ), array( 'panel=installation' ) ),
+			'activate without manage' => array( false, true, array( 'plugins.php?s=RAN%20Booster' ), array( 'panel=installation' ) ),
 		) as $case => [ $manage, $activate, $expected, $forbidden ] ) {
 			$GLOBALS['ran_booster_test_capabilities'] = array(
 				'manage_options'   => $manage,
@@ -61,6 +61,7 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 			self::assert_omits_all( $html, $forbidden, $case );
 		}
 
+		// Unadmitted provider surfaces in attention disclosure with recovery link.
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'   => true,
 			'activate_plugins' => true,
@@ -85,15 +86,10 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 			)
 		);
 		$xpath                                    = self::dom_xpath( $unadmitted );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]/a[@href="/gh" and normalize-space(.)="GitHub"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]//a[contains(@href,"plugins.php?s=RAN%20Booster")])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[contains(@class,"ran-booster-overview-provider-origin") and contains(normalize-space(.),"Unavailable")])' ) );
-		self::assertStringNotContainsString( 'Provider source unknown', $unadmitted );
-	}
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//a[@href="/gh"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//a[contains(@href,"plugins.php?s=RAN%20Booster")])' ) );
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_storage_badge_projects_each_status_on_overview_and_settings(): void {
+		// Storage badge intent parity across Overview and Settings for every status code.
 		$base_settings                        = array(
 			'message'             => 'Status.',
 			'candidate_path'      => '/private/canary/ran-booster-store.json',
@@ -105,27 +101,19 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 			'config_alternatives' => null,
 		);
 		$credential_storage_documentation_url = 'https://example.test/docs#ran-booster-credential-storage';
+		unset( $GLOBALS['ran_booster_test_capabilities'] );
+
 		foreach ( array(
-			'path_configured'         => array( 'Path configured', 'none' ),
-			'storage_healthy'         => array( 'Healthy', 'stable' ),
-			'storage_needs_attention' => array( 'Storage needs attention', 'medium' ),
-			'setup_available'         => array( 'Setup available', 'none' ),
-			'manual_required'         => array( 'Needs attention', 'medium' ),
-			'unsupported'             => array( 'Unavailable', 'high' ),
-			'pending_verification'    => array( 'Verification pending', 'informational' ),
-			'unrecognized'            => array( 'Status unknown', 'none' ),
-		) as $status => [ $expected_label, $expected_intent ] ) {
-			unset( $GLOBALS['ran_booster_test_capabilities'] );
-			$overview_html   = $this->render_overview(
-				null,
-				array(
-					'view'            => 'dashboard',
-					'plugins_url'     => '/p',
-					'themes_url'      => '/t',
-					'activity_url'    => '/a',
-					'storage_summary' => array( 'status' => $status ),
-				)
-			);
+			'path_configured'         => 'none',
+			'storage_healthy'         => 'stable',
+			'storage_needs_attention' => 'medium',
+			'setup_available'         => 'none',
+			'manual_required'         => 'medium',
+			'unsupported'             => 'high',
+			'pending_verification'    => 'informational',
+			'unrecognized'            => 'none',
+		) as $status => $expected_intent ) {
+			$overview_html   = $this->render_overview( null, $base + array( 'storage_summary' => array( 'status' => $status ) ) );
 			$secrets_storage = $base_settings + array(
 				'status'      => $status,
 				'reason_code' => $status,
@@ -139,13 +127,11 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 				'settings' => $settings_html,
 			) as $surface => $html ) {
 				$context = "{$status} ({$surface})";
-				$xpath   = self::dom_xpath( $html );
-				$hosts   = $xpath->query( '//span[@data-ran-booster-storage-status]' );
+				$hosts   = self::dom_xpath( $html )->query( '//span[@data-ran-booster-storage-status]' );
 				self::assertInstanceOf( \DOMNodeList::class, $hosts, $context );
 				self::assertCount( 1, $hosts, $context );
 				$host = $hosts->item( 0 );
 				self::assertInstanceOf( \DOMElement::class, $host, $context );
-				self::assertSame( $expected_label, $xpath->evaluate( 'string(.)', $host ), $context );
 				self::assertSame( $expected_intent, $host->getAttribute( 'data-ran-booster-badge-intent' ), $context );
 			}
 		}

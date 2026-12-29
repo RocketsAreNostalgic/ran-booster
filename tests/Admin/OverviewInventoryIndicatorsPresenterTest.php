@@ -37,7 +37,6 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_automatic_unavailable_and_repository_identity_conflicts_sort_critical_first(): void {
-		// Automatic, unavailable applies only to Branch + Automatic and fails closed on missing or throwing readiness.
 		$plugins = $this->plugins(
 			array(
 				$this->package_stub( Plugin::class, 'gh', 'owner/rel', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, 'rel-plugin/rel-plugin.php' ),
@@ -61,13 +60,7 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 				$both,
 			),
 			'throwing readiness'  => array(
-				$this->readiness(
-					$plugins,
-					$themes,
-					static function (): bool {
-						throw new RuntimeException( 'Readiness exploded' );
-					}
-				),
+				$this->readiness( $plugins, $themes, static fn (): bool => throw new RuntimeException( 'Readiness exploded' ) ),
 				array(),
 				$both,
 			),
@@ -77,11 +70,9 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 				array( 'automatic' => 2 ),
 			),
 		) as $case => list( $readiness, $provider_facts, $expected ) ) {
-			$overview = $this->overview( array( 'gh' ), $plugins, $themes, $readiness, $provider_facts );
-			self::assertSame( $expected, $this->segment_counts( $overview, 1 ), $case );
+			self::assertSame( $expected, $this->segment_counts( $this->overview( array( 'gh' ), $plugins, $themes, $readiness, $provider_facts ), 1 ), $case );
 		}
 
-		// Repository identity conflicts and missing repository IDs sort critical first.
 		$pkg = fn ( string $provider, string $repo, string $id, PackageSource $source, DeploymentPolicy $policy ): Package => $this->package_stub( Package::class, $provider, $repo, $id, $source, $policy );
 		$run = function ( array $packages ): array {
 			$repo = $this->createStub( PluginRepository::class );
@@ -119,16 +110,15 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 		define( 'WP_PLUGIN_DIR', $root );
 		$GLOBALS['ran_booster_bulk_active_plugins'] = array( 'rel-plugin/rel-plugin.php' );
 		try {
-			$plugins   = $this->plugins(
+			$plugins  = $this->plugins(
 				array(
 					$this->package_stub( Plugin::class, 'gh', 'owner/rel', '1', PackageSource::RELEASE_ASSET, DeploymentPolicy::AUTOMATIC, 'rel-plugin/rel-plugin.php' ),
 					$this->package_stub( Plugin::class, 'gh', 'owner/branch', '2', PackageSource::BRANCH, DeploymentPolicy::AUTOMATIC, 'branch-plugin/branch-plugin.php' ),
 					$this->package_stub( Plugin::class, 'gh', 'owner/wc', '3', PackageSource::BRANCH, DeploymentPolicy::MANUAL, 'wc-plugin/wc-plugin.php' ),
 				)
 			);
-			$themes    = $this->themes( array( $this->package_stub( Theme::class, 'gh', 'owner/disabled', '4', PackageSource::BRANCH, DeploymentPolicy::DISABLED, 'disabled-theme' ) ) );
-			$readiness = $this->readiness( $plugins, $themes, static fn (): bool => true, 'http://localhost/wp-json/ran-booster/v1/webhooks/gh' );
-			$overview  = $this->overview( array( 'gh' ), $plugins, $themes, $readiness );
+			$themes   = $this->themes( array( $this->package_stub( Theme::class, 'gh', 'owner/disabled', '4', PackageSource::BRANCH, DeploymentPolicy::DISABLED, 'disabled-theme' ) ) );
+			$overview = $this->overview( array( 'gh' ), $plugins, $themes, $this->readiness( $plugins, $themes, static fn (): bool => true, 'http://localhost/wp-json/ran-booster/v1/webhooks/gh' ) );
 
 			self::assertSame(
 				array(
@@ -213,30 +203,18 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 
 	/** @param list<Plugin> $packages */
 	private function plugins( array $packages ): PluginRepository {
-		return new class( $packages ) extends PluginRepository {
-			/** @param list<Plugin> $packages */
-			public function __construct( private array $packages ) {}
-			public function all_booster_plugins(): array {
-				return $this->packages;
-			}
-			public function all_deployment_plugins( ?PackageSource $source = null ): array {
-				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'plugin-', $source );
-			}
-		};
+		$repo = $this->createStub( PluginRepository::class );
+		$repo->method( 'all_booster_plugins' )->willReturn( $packages );
+		$repo->method( 'all_deployment_plugins' )->willReturnCallback( static fn ( ?PackageSource $source = null ): array => self::indexed( $packages, 'plugin-', $source ) );
+		return $repo;
 	}
 
 	/** @param list<Theme> $packages */
 	private function themes( array $packages ): ThemeRepository {
-		return new class( $packages ) extends ThemeRepository {
-			/** @param list<Theme> $packages */
-			public function __construct( private array $packages ) {}
-			public function all_booster_themes(): array {
-				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'theme-', null );
-			}
-			public function all_deployment_themes( ?PackageSource $source = null ): array {
-				return OverviewInventoryIndicatorsPresenterTest::indexed( $this->packages, 'theme-', $source );
-			}
-		};
+		$repo = $this->createStub( ThemeRepository::class );
+		$repo->method( 'all_booster_themes' )->willReturn( self::indexed( $packages, 'theme-', null ) );
+		$repo->method( 'all_deployment_themes' )->willReturnCallback( static fn ( ?PackageSource $source = null ): array => self::indexed( $packages, 'theme-', $source ) );
+		return $repo;
 	}
 
 	/**
@@ -244,7 +222,7 @@ final class OverviewInventoryIndicatorsPresenterTest extends TestCase {
 	 * @param list<T> $packages
 	 * @return array<string, T>
 	 */
-	public static function indexed( array $packages, string $prefix, ?PackageSource $source ): array {
+	private static function indexed( array $packages, string $prefix, ?PackageSource $source ): array {
 		$result = array();
 		foreach ( $packages as $i => $pkg ) {
 			if ( null === $source || $pkg->get_source() === $source ) {

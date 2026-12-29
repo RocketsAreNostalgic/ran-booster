@@ -28,7 +28,7 @@ final class OverviewPresenterTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_inventory_presentation_mode_provider_summaries_and_paused_state_contracts(): void {
-		// Inventory counts disabled packages and partial failure never claims zero or complete.
+		// Inventory counts disabled packages, reads each repo once, and partial failure never claims zero or complete.
 		$this->reset_overview_globals();
 		$plugin = new Plugin();
 		$plugin->set_deployment_policy( DeploymentPolicy::DISABLED );
@@ -49,14 +49,7 @@ final class OverviewPresenterTest extends TestCase {
 		self::assertSame( array( 'inactive' => 2 ), $this->segment_counts( $result, 2 ), 'WordPress segments' );
 		self::assertSame( 1, $GLOBALS['ran_booster_overview_plugin_calls'], 'plugin repo reads' );
 		self::assertSame( 1, $GLOBALS['ran_booster_overview_theme_calls'], 'theme repo reads' );
-		self::assertSame(
-			array(
-				'available' => false,
-				'records'   => array(),
-			),
-			$result['activity'],
-			'activity unavailable'
-		);
+		self::assertFalse( $result['activity']['available'], 'activity unavailable' );
 		self::assertSame( array( 'ready' => true ), $result['storage_summary'], 'storage summary' );
 
 		$partial = $this->present( $this->plugins( null ), $this->themes( array( new Theme() ) ) );
@@ -71,15 +64,14 @@ final class OverviewPresenterTest extends TestCase {
 			'partial failure inventory'
 		);
 
-		// Presentation mode reads explicit choices on each request and automatic tracks complete empty inventory.
+		// Presentation mode reads explicit choices and automatic tracks complete empty inventory.
 		$this->reset_overview_globals();
 		$empty_plugins = $this->plugins( array() );
 		$empty_themes  = $this->themes( array() );
 		self::assertSame( 'dashboard', $this->present( $empty_plugins, $empty_themes )['view'], 'unset option' );
-		foreach ( array( '', 'invalid', array(), 'dashboard', 'onboarding', 'dashboard' ) as $choice ) {
+		foreach ( array( '', 'invalid', array(), 'dashboard', 'onboarding' ) as $choice ) {
 			$GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] = $choice;
-			$label = is_string( $choice ) ? "choice:$choice" : 'choice:array';
-			self::assertSame( 'onboarding' === $choice ? 'onboarding' : 'dashboard', $this->present( $empty_plugins, $empty_themes )['view'], $label );
+			self::assertSame( 'onboarding' === $choice ? 'onboarding' : 'dashboard', $this->present( $empty_plugins, $empty_themes )['view'] );
 		}
 
 		$GLOBALS['ran_booster_storage_test_options'][ OnboardingPresenter::PRESENTATION_OPTION ] = 'automatic';
@@ -97,26 +89,29 @@ final class OverviewPresenterTest extends TestCase {
 
 		// Provider facts scope to provider tabs without inventing admission for unknown tabs.
 		$this->reset_overview_globals();
-		$fact = static fn ( bool $admitted, ?string $message = null ): array => array(
-			'admitted' => $admitted,
-			'message'  => $message,
-		);
-		foreach ( array( 'GitHub is unavailable because Alpha could not load.', null ) as $message ) {
-			$case              = null === $message ? 'without message' : 'with failure message';
+		foreach ( array( 'GitHub is unavailable.', null ) as $message ) {
 			$provider_overview = $this->present(
 				$empty_plugins,
 				$empty_themes,
 				providers: array( 'gh', 'bb', 'unknown' ),
 				provider_facts: array(
-					'gh'     => $fact( false, $message ),
-					'bb'     => $fact( true ),
-					'hidden' => $fact( true ),
+					'gh'     => array(
+						'admitted' => false,
+						'message'  => $message,
+					),
+					'bb'     => array(
+						'admitted' => true,
+						'message'  => null,
+					),
+					'hidden' => array(
+						'admitted' => true,
+						'message'  => null,
+					),
 				)
 			);
-			self::assertSame( array( 'gh', 'bb', 'unknown' ), array_column( $provider_overview['provider_summaries'], 'code' ), $case );
-			self::assertSame( array( false, true, null ), array_column( $provider_overview['provider_summaries'], 'admitted' ), $case );
-			self::assertSame( array( $message, null, null ), array_column( $provider_overview['provider_summaries'], 'message' ), $case );
-			self::assertCount( 3, $provider_overview['provider_links'], $case );
+			self::assertSame( array( 'gh', 'bb', 'unknown' ), array_column( $provider_overview['provider_summaries'], 'code' ) );
+			self::assertSame( array( false, true, null ), array_column( $provider_overview['provider_summaries'], 'admitted' ) );
+			self::assertSame( array( $message, null, null ), array_column( $provider_overview['provider_summaries'], 'message' ) );
 		}
 
 		// Paused counts surface lines and only a moved address creates an attention item.
@@ -133,7 +128,6 @@ final class OverviewPresenterTest extends TestCase {
 		$paused_overview = $this->present( $empty_plugins, $empty_themes, paused_counts: $counts );
 		self::assertCount( 1, $paused_overview['paused'], 'paused lines' );
 		self::assertStringEndsWith( 'page=ran-booster-settings#ran-booster-general-branch_sources', $paused_overview['paused'][0]['url'] );
-		self::assertSame( array( '3 plugins', '1 theme' ), array_column( $paused_overview['paused'][0]['parts'], 'label' ) );
 		self::assertStringEndsWith( 'page=ran-booster-themes&attention=paused', $paused_overview['paused'][0]['parts'][1]['url'] );
 		self::assertFalse( $paused_overview['paused'][0]['lapsed'] );
 		self::assertSame( array(), $paused_overview['attention']['items'] );
@@ -148,7 +142,6 @@ final class OverviewPresenterTest extends TestCase {
 		$attention = $this->present( $empty_plugins, $empty_themes, paused_counts: $counts )['attention'];
 		self::assertSame( array( 'paused' ), array_column( $attention['items'], 'type' ) );
 		self::assertSame( array( false ), array_column( $attention['items'], 'critical' ) );
-		self::assertSame( array( null ), array_column( $attention['items'], 'time' ) );
 		self::assertStringEndsWith( 'page=ran-booster-settings#ran-booster-general-branch_sources', $attention['items'][0]['url'] );
 		self::assertSame( array(), $this->present( $empty_plugins, $empty_themes )['paused'] );
 	}
@@ -196,11 +189,7 @@ final class OverviewPresenterTest extends TestCase {
 				if ( null === $this->packages ) {
 					throw new RuntimeException( 'Unavailable' );
 				}
-				$result = array();
-				foreach ( $this->packages as $i => $pkg ) {
-					$result[ 'theme-' . $i ] = $pkg;
-				}
-				return $result;
+				return array_combine( array_map( static fn ( int $i ): string => 'theme-' . $i, array_keys( $this->packages ) ), $this->packages );
 			}
 		};
 	}

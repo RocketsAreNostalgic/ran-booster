@@ -68,6 +68,10 @@
             "Composer\\Config::disableProcessTimeout",
             "@php -d memory_limit=-1 vendor/bin/phpunit --configuration phpunit.xml --fail-on-phpunit-deprecation"
         ],
+        "test:unit:remaining": [
+            "Composer\\Config::disableProcessTimeout",
+            "@php -d memory_limit=-1 vendor/bin/phpunit --configuration phpunit.xml --testsuite \"Unit Tests\" --fail-on-phpunit-deprecation"
+        ],
         "analyze": [
             "@analyze:production",
             "@analyze:development"
@@ -100,7 +104,7 @@
             "@test:release-candidate-contract",
             "@test:installed-runtime-expectations",
             "@test:smoke",
-            "@test:unit"
+            "@test:unit:remaining"
         ],
         "test:installed-runtime-expectations": "bash tests/installed-runtime-expectations-contract.sh",
         "test:release-candidate-contract": "bash tests/release-candidate-contract.sh",

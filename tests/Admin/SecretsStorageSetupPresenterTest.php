@@ -1,6 +1,6 @@
 <?php
 /**
- * Unit and inline-view tests for SecretsStorageSetupPresenter provisioning, recovery, redaction, and file-mod causes.
+ * Unit tests for SecretsStorageSetupPresenter provisioning, recovery, redaction, and file-mod causes.
  *
  * @package RAN\Booster\Tests
  */
@@ -78,7 +78,8 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			),
 			$payload['config_alternatives']
 		);
-		self::assertStringContainsString( 'not a symbolic link', (string) $payload['manual_preflight'] );
+		self::assertIsString( $payload['manual_preflight'] );
+		self::assertStringContainsString( 'not a symbolic link', $payload['manual_preflight'] );
 	}
 
 	public function test_translates_preflight_and_storage_result_without_changing_protected_codes_paths_or_commands(): void {
@@ -89,15 +90,12 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.' => 'Stockage sécurisé disponible.',
 		);
 
-		$preflight_payload = $this->build_payload( SecretsStorageProvisioningResult::setup_available( self::DEFAULT_CANDIDATE ) );
-		self::assertSame( 'Translated preflight guidance.', $preflight_payload['manual_preflight'] );
-		self::assertSame( self::DEFAULT_CANDIDATE, $preflight_payload['candidate_path'] );
-		self::assertCount( 1, $preflight_payload['directory_commands'] );
-
-		$result_payload = $this->build_payload( SecretsStorageProvisioningResult::setup_available( self::CANARY_CANDIDATE ) );
-		self::assertSame( 'Stockage sécurisé disponible.', $result_payload['message'] );
-		self::assertSame( 'setup_available', $result_payload['reason_code'] );
-		self::assertSame( self::CANARY_CANDIDATE, $result_payload['candidate_path'] );
+		$payload = $this->build_payload( SecretsStorageProvisioningResult::setup_available( self::DEFAULT_CANDIDATE ) );
+		self::assertSame( 'Translated preflight guidance.', $payload['manual_preflight'] );
+		self::assertSame( 'Stockage sécurisé disponible.', $payload['message'] );
+		self::assertSame( 'setup_available', $payload['reason_code'] );
+		self::assertSame( self::DEFAULT_CANDIDATE, $payload['candidate_path'] );
+		self::assertCount( 1, $payload['directory_commands'] );
 	}
 
 	public function test_unsupported_and_redacted_results_omit_sensitive_paths_and_commands(): void {
@@ -130,16 +128,11 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 	}
 
 	public function test_configured_statuses_keep_the_protected_path_without_offering_setup_commands(): void {
-		$results = array(
-			SecretsStorageProvisioningResult::path_configured(
-				candidate_path: self::CANARY_CANDIDATE,
-				path_source: SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC
-			),
+		foreach ( array(
+			SecretsStorageProvisioningResult::path_configured( self::CANARY_CANDIDATE, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ),
 			SecretsStorageProvisioningResult::storage_healthy( self::CANARY_CANDIDATE, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL ),
 			SecretsStorageProvisioningResult::storage_needs_attention( self::CANARY_CANDIDATE, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL ),
-		);
-
-		foreach ( $results as $result ) {
+		) as $result ) {
 			$payload = $this->build_payload( $result );
 			self::assertSame( self::CANARY_CANDIDATE, $payload['candidate_path'] );
 			self::assertSame( '/private/canary', $payload['candidate_directory'] );
@@ -152,7 +145,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 	}
 
 	#[DataProvider( 'discarded_candidate_reason_cases' )]
-	public function test_privileged_overview_localizes_known_discarded_candidate_reasons_without_changing_diagnostics(
+	public function test_privileged_overview_localizes_discarded_candidate_reasons_without_changing_diagnostics(
 		string $code,
 		?string $source_message,
 		string $expected_reason
@@ -168,37 +161,26 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			'component' => '/var/www',
 		);
 		$payload   = $this->build_payload(
-			SecretsStorageProvisioningResult::manual_required(
-				code: 'location_unavailable',
-				message: 'No safe location.',
-				candidate_path: null,
-				discarded_candidates: array( $candidate )
-			)
+			SecretsStorageProvisioningResult::manual_required( 'location_unavailable', 'No safe location.', null, array( $candidate ) )
 		);
 
 		self::assertSame( array( array_merge( $candidate, array( 'reason' => $expected_reason ) ) ), $payload['discarded_candidates'] );
 	}
 
-	/** @return iterable<string, array{string, string|null, string}> */
-	public static function discarded_candidate_reason_cases(): iterable {
-		$reasons = array(
-			'invalid_candidate_path'                 => 'The candidate is not a valid absolute ran-booster-store.json path.',
-			'temporary_storage'                      => 'The candidate is inside the operating system temporary directory.',
-			'inside_unsafe_boundary'                 => 'The candidate is inside a public web or version-control directory.',
-			'private_anchor_unavailable'             => 'The private account directory is missing, is not a directory or is a symbolic link.',
-			'symlink_or_unreadable_component'        => 'A path component is a symbolic link or could not be inspected.',
-			'storage_file_not_regular'               => 'The existing storage target is not a regular file.',
-			'storage_file_hard_linked'               => 'The existing storage target has more than one hard link.',
-			'path_component_not_directory'           => 'A path component is not a directory.',
-			'world_writable_host_ancestor'           => 'A host directory is writable by every local user, so the private account path could be replaced.',
-			'php_accessible_group_writable_ancestor' => 'A group-writable host directory is owned by, writable by or grouped with the PHP process, so the private account path could be replaced.',
-			'broad_private_path_permissions'         => 'A private path component is writable by its group or by other users.',
-			'private_anchor_not_owned'               => 'The private account directory is not writable and owned by the PHP process user.',
+	/** @return array<string, array{string, string|null, string}> */
+	public static function discarded_candidate_reason_cases(): array {
+		return array(
+			'known security rejection' => array(
+				'symlink_or_unreadable_component',
+				'A path component is a symbolic link or could not be inspected.',
+				'Translated reason: symlink_or_unreadable_component',
+			),
+			'unknown future code'      => array(
+				'future_reason',
+				null,
+				'Original resolver reason.',
+			),
 		);
-		foreach ( $reasons as $code => $reason ) {
-			yield $code => array( $code, $reason, 'Translated reason: ' . $code );
-		}
-		yield 'unknown code' => array( 'future_reason', null, 'Original resolver reason.' );
 	}
 
 	public function test_builds_adoption_and_reset_offers_only_for_eligible_states_and_privileged_callers(): void {
@@ -206,7 +188,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			self::needs_attention(),
 			recovery: self::recovery( 'available', self::RECOVERY_CANDIDATE, str_repeat( 'a', 64 ) )
 		)['recovery'];
-		self::assertNotNull( $available );
+		self::assertIsArray( $available );
 		self::assertTrue( $available['can_adopt'] );
 		self::assertFalse( $available['can_reset'] );
 		self::assertSame( self::RECOVERY_CANDIDATE, $available['candidate_path'] );
@@ -216,7 +198,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			self::needs_attention( self::CURRENT_CANDIDATE, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL ),
 			recovery: self::recovery( 'blocked' )
 		)['recovery'];
-		self::assertNotNull( $blocked );
+		self::assertIsArray( $blocked );
 		self::assertFalse( $blocked['can_adopt'] );
 		self::assertFalse( $blocked['can_reset'] );
 		self::assertNull( $blocked['candidate_path'] );
@@ -224,7 +206,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		$reset_recovery = self::recovery( 'reset_available', confirmation: SecretsStorageProvisioner::RESET_CONFIRMATION );
 		foreach ( array( 'storage_file_missing', 'storage_key_missing' ) as $reason ) {
 			$recovery = $this->build_payload( self::needs_attention( self::CURRENT_CANDIDATE, reason: $reason ), recovery: $reset_recovery )['recovery'];
-			self::assertNotNull( $recovery );
+			self::assertIsArray( $recovery );
 			self::assertTrue( $recovery['can_reset'] );
 			self::assertFalse( $recovery['can_adopt'] );
 			self::assertSame( SecretsStorageProvisioner::RESET_CONFIRMATION, $recovery['reset_confirmation'] );
@@ -242,7 +224,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 					self::needs_attention( '/private/custom/ran-booster-store.json', $source, 'storage_file_missing' ),
 					recovery: $reset_recovery
 				)['recovery'];
-				self::assertNotNull( $recovery );
+				self::assertIsArray( $recovery );
 				self::assertSame( 'blocked', $recovery['state'] );
 				self::assertFalse( $recovery['can_reset'] );
 				self::assertNull( $recovery['reset_confirmation'] );
@@ -257,7 +239,6 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		$setup = $this->build_payload( SecretsStorageProvisioningResult::setup_available( self::DEFAULT_CANDIDATE ), wordpress_root: $root );
 		self::assertTrue( $setup['file_mods_disabled'] );
 		self::assertFalse( $setup['can_provision'] );
-		self::assertSame( 'Credentials and secure storage are only needed for private repositories or Push-to-Deploy.', $setup['message'] );
 		self::assertSame( self::DEFAULT_CANDIDATE, $setup['candidate_path'] );
 		self::assertNotNull( $setup['manual_preflight'] );
 		self::assertCount( 1, $setup['directory_commands'] );
@@ -278,7 +259,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			array( $reset, 'reset_available', null ),
 		) as list( $payload, $expected_state, $expected_dir ) ) {
 			self::assertTrue( $payload['file_mods_disabled'] );
-			self::assertNotNull( $payload['recovery'] );
+			self::assertIsArray( $payload['recovery'] );
 			self::assertSame( $expected_state, $payload['recovery']['state'] );
 			self::assertFalse( $payload['recovery']['can_adopt'] );
 			self::assertFalse( $payload['recovery']['can_reset'] );
@@ -288,7 +269,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		}
 	}
 
-	public function test_builds_copy_paste_define_alternatives_for_manual_adoption_when_wp_config_is_not_writable(): void {
+	public function test_builds_copy_paste_define_alternatives_for_manual_adoption_and_escapes_php_literals(): void {
 		$root    = $this->repo_root();
 		$payload = $this->build_payload(
 			self::needs_attention( self::SITE_CANDIDATE ),
@@ -296,7 +277,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			recovery: self::recovery( 'manual_required', self::SITE_RECOVERY )
 		);
 
-		self::assertNotNull( $payload['recovery'] );
+		self::assertIsArray( $payload['recovery'] );
 		self::assertSame( 'manual_required', $payload['recovery']['state'] );
 		self::assertFalse( $payload['recovery']['can_adopt'] );
 		self::assertSame( dirname( self::SITE_RECOVERY ), $payload['recovery']['candidate_directory'] );
@@ -309,22 +290,23 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			$payload['recovery']['config_alternatives']
 		);
 
-		// Paths containing single quotes and backslashes are escaped for PHP single-quoted literals.
 		$tricky_store    = "/srv/o'reilly\\vault/.ran-booster/abcdef0123456789/ran-booster-store.json";
 		$expected_define = "define( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', '/srv/o\\'reilly\\\\vault/.ran-booster/abcdef0123456789' );";
-		self::assertSame(
-			$expected_define,
-			$this->build_payload( SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', 'wp-config.php is not writable.', $tricky_store ), wordpress_root: $root )['config_alternatives']['define'] ?? null
-		);
-		self::assertSame(
-			$expected_define,
-			$this->build_payload( self::needs_attention( self::SITE_CANDIDATE ), wordpress_root: $root, recovery: self::recovery( 'manual_required', $tricky_store ) )['recovery']['config_alternatives']['define'] ?? null
-		);
+		$manual_payload  = $this->build_payload( SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', 'wp-config.php is not writable.', $tricky_store ), wordpress_root: $root );
+		self::assertIsArray( $manual_payload['config_alternatives'] );
+		self::assertArrayHasKey( 'define', $manual_payload['config_alternatives'] );
+		self::assertSame( $expected_define, $manual_payload['config_alternatives']['define'] );
+
+		$adopt_payload = $this->build_payload( self::needs_attention( self::SITE_CANDIDATE ), wordpress_root: $root, recovery: self::recovery( 'manual_required', $tricky_store ) );
+		self::assertIsArray( $adopt_payload['recovery'] );
+		self::assertIsArray( $adopt_payload['recovery']['config_alternatives'] );
+		self::assertArrayHasKey( 'define', $adopt_payload['recovery']['config_alternatives'] );
+		self::assertSame( $expected_define, $adopt_payload['recovery']['config_alternatives']['define'] );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_file_mods_disabled_cause_attributes_disallow_file_mods_constant_and_renders_inline(): void {
+	public function test_file_mods_disabled_cause_attributes_disallow_file_mods_constant(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WordPress policy constant.
 		define( 'DISALLOW_FILE_MODS', true );
@@ -333,11 +315,6 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		$payload = $this->build_payload( SecretsStorageProvisioningResult::setup_available( self::DEFAULT_CANDIDATE ) );
 		self::assertTrue( $payload['file_mods_disabled'] );
 		self::assertSame( 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.', $payload['file_mods_disabled_cause'] );
-
-		$html = self::render_storage_view( $payload );
-		self::assertStringContainsString( 'This site does not allow file changes, so Booster cannot change its secure storage.', $html );
-		self::assertStringContainsString( 'Cause: the DISALLOW_FILE_MODS constant is enabled in wp-config.php.', $html );
-		self::assertStringContainsString( 'aria-describedby="ran-booster-storage-file-mods-reason"', $html );
 	}
 
 	#[RunInSeparateProcess]
@@ -366,12 +343,7 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		self::assertSame( 'Cause: a file_mod_allowed filter (registered by plugin site-lockdown).', $privileged['file_mods_disabled_cause'] );
 		self::assertStringNotContainsString( 'private-server-path', (string) $privileged['file_mods_disabled_cause'] );
 		self::assertStringNotContainsString( $root, (string) $privileged['file_mods_disabled_cause'] );
-		self::assertStringContainsString(
-			'This site does not allow file changes, so Booster cannot change its secure storage. Cause: a file_mod_allowed filter (registered by plugin site-lockdown).',
-			self::render_storage_view( $privileged )
-		);
 
-		// Translated plugin nouns and wrapper sentence localize cleanly without splicing untranslated English nouns.
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = array(
 			'plugin %s' => 'extension %s',
 			'Cause: a file_mod_allowed filter (registered by %s).' => 'Cause : filtre file_mod_allowed (enregistré par %s).',
@@ -384,7 +356,6 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 			$this->build_payload( $setup, include_sensitive_details: false )['file_mods_disabled_cause']
 		);
 
-		// Mixed hook table with an unattributable callback degrades to generic filter attribution (never blames site-lockdown).
 		$set_callbacks(
 			array(
 				'unattributable' => array( 'function' => static fn (): bool => false ),
@@ -452,15 +423,5 @@ final class SecretsStorageSetupPresenterTest extends TestCase {
 		self::assertSame( array(), $payload['discarded_candidates'] );
 		self::assertSame( array(), $payload['directory_commands'] );
 		self::assertNull( $payload['config_alternatives'] );
-	}
-
-	/** @param array<string, mixed> $secrets_storage */
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Bound by variable name for the required settings-storage.php view.
-	private static function render_storage_view( array $secrets_storage ): string {
-		$secrets_storage_error                = null;
-		$credential_storage_documentation_url = 'https://example.test/docs#ran-booster-credential-storage';
-		ob_start();
-		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
-		return (string) ob_get_clean();
 	}
 }

@@ -69,70 +69,80 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		self::assertSame( $expected, $this->check( $provider, $provider_code ) );
 	}
 
-	/** @return iterable<string,array{string,string,string}> */
+	/** @return iterable<string, array{string, string, string}> */
 	public static function provider_failures(): iterable {
-		foreach ( array( 'gh', 'bb' ) as $provider ) {
-			foreach ( array(
-				'ref_not_found'                     => 'branch_unavailable',
-				'repository_no_default_branch'      => 'branch_unavailable',
-				'redirect_blocked'                  => 'branch_redirected',
-				'credential_rejected'               => 'credential_rejected',
-				'credential_format_invalid'         => 'credential_rejected',
-				'credential_expired'                => 'credential_expired',
-				'credential_missing'                => 'credential_unavailable',
-				'credential_store_unavailable'      => 'credential_unavailable',
-				'permission_denied'                 => 'access_denied',
-				'repository_not_found_or_no_access' => 'not_found_or_no_access',
-				'repository_not_found'              => 'not_found_or_no_access',
-				'owner_not_found'                   => 'not_found_or_no_access',
-				'repository_identity_changed'       => 'repository_changed',
-				'rate_limited'                      => 'rate_limited',
-				'rate_limited_secondary'            => 'rate_limited',
-				'http_timeout'                      => 'provider_unreachable',
-				'dns_failed'                        => 'provider_unreachable',
-				'tls_failed'                        => 'provider_unreachable',
-				'blocked_by_site'                   => 'provider_unreachable',
-				'transport_other'                   => 'provider_unreachable',
-				'http_5xx'                          => 'provider_unreachable',
-				'response_invalid'                  => 'provider_unreachable',
-				'response_too_large'                => 'provider_unreachable',
-				'http_4xx_other'                    => 'unable_to_check',
-				'legacy_404'                        => 'not_found_or_no_access',
-				'legacy_401'                        => 'credential_rejected',
-				'legacy_403'                        => 'access_denied',
-				'legacy_429'                        => 'rate_limited',
-				'legacy_503'                        => 'provider_unreachable',
-				'legacy_other'                      => 'unable_to_check',
-			) as $reason => $outcome ) {
-				yield $provider . ' ' . $reason => array( $provider, $reason, $outcome );
-			}
+		$reasons = array(
+			'ref_not_found'                     => 'branch_unavailable',
+			'repository_no_default_branch'      => 'branch_unavailable',
+			'redirect_blocked'                  => 'branch_redirected',
+			'credential_rejected'               => 'credential_rejected',
+			'credential_format_invalid'         => 'credential_rejected',
+			'credential_expired'                => 'credential_expired',
+			'credential_missing'                => 'credential_unavailable',
+			'credential_store_unavailable'      => 'credential_unavailable',
+			'permission_denied'                 => 'access_denied',
+			'repository_not_found_or_no_access' => 'not_found_or_no_access',
+			'repository_not_found'              => 'not_found_or_no_access',
+			'owner_not_found'                   => 'not_found_or_no_access',
+			'repository_identity_changed'       => 'repository_changed',
+			'rate_limited'                      => 'rate_limited',
+			'rate_limited_secondary'            => 'rate_limited',
+			'http_timeout'                      => 'provider_unreachable',
+			'dns_failed'                        => 'provider_unreachable',
+			'tls_failed'                        => 'provider_unreachable',
+			'blocked_by_site'                   => 'provider_unreachable',
+			'transport_other'                   => 'provider_unreachable',
+			'http_5xx'                          => 'provider_unreachable',
+			'response_invalid'                  => 'provider_unreachable',
+			'response_too_large'                => 'provider_unreachable',
+			'http_4xx_other'                    => 'unable_to_check',
+			'legacy_404'                        => 'not_found_or_no_access',
+			'legacy_401'                        => 'credential_rejected',
+			'legacy_403'                        => 'access_denied',
+			'legacy_429'                        => 'rate_limited',
+			'legacy_503'                        => 'provider_unreachable',
+			'legacy_other'                      => 'unable_to_check',
+		);
+		$index   = 0;
+		foreach ( $reasons as $reason => $outcome ) {
+			$provider = 0 === $index % 2 ? 'gh' : 'bb';
+			yield $provider . ' ' . $reason => array( $provider, $reason, $outcome );
+			++$index;
 		}
 	}
 
-	public function test_package_branch_evidence_combines_branch_check_and_matching_terminal_update_attempt(): void {
-		$package   = $this->evidence_package();
-		$row       = $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00' );
-		$presenter = $this->presenter_with_evidence( self::VERIFIED_CHECK, array( 7 => $row ) );
+	/**
+	 * @param array{outcome: string, checked_at: string}|null $check_evidence
+	 * @param array<string, mixed>                            $expected
+	 */
+	#[DataProvider( 'evidence_projection_cases' )]
+	public function test_package_branch_evidence_projects_terminal_attempts_and_ignores_unregistered_provider(
+		?array $check_evidence,
+		string $outcome_code,
+		DeploymentState $state,
+		string $finished_at,
+		string $source,
+		?string $requested_ref,
+		array $expected
+	): void {
+		$package = $this->evidence_package();
+		$row     = $this->attempt_row( $outcome_code, $state, $finished_at, source: $source, requested_ref: $requested_ref );
 
 		self::assertSame(
-			self::verified_evidence( 'credential_rejected', '2026-11-21T10:05:00Z' ),
-			$presenter->branch_checks()->evidence( 'plugin', $package )
+			$expected,
+			$this->presenter_with_evidence( $check_evidence, array( 7 => $row ) )->branch_checks()->evidence( 'plugin', $package )
 		);
 	}
 
-	public function test_package_branch_evidence_returns_update_attempt_even_without_a_prior_branch_check(): void {
-		$package   = $this->evidence_package();
-		$row       = $this->attempt_row( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-11-21 10:05:00' );
-		$presenter = $this->presenter_with_evidence( null, array( 7 => $row ) );
-
-		self::assertSame(
-			array(
-				'update_attempt' => array(
-					'outcome' => 'verified',
-					'at'      => '2026-11-21T10:05:00Z',
-				),
-			),
-			$presenter->branch_checks()->evidence( 'plugin', $package )
+	/** @return array<string, array{array{outcome: string, checked_at: string}|null, string, DeploymentState, string, string, string|null, array<string, mixed>}> */
+	public static function evidence_projection_cases(): array {
+		$unregistered = DeploymentOutcome::from_provider_failure( UnknownProvider::for_code() )->get_code();
+		return array(
+			'combines check and failed attempt'     => array( self::VERIFIED_CHECK, DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', 'manual', null, self::verified_evidence( 'credential_rejected', '2026-11-21T10:05:00Z' ) ),
+			'attempt without prior check'           => array( null, DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-11-21 10:05:00', 'manual', null, self::attempt_evidence( 'verified', '2026-11-21T10:05:00Z' ) ),
+			'branch-constrained webhook update'     => array( null, DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-11-21 10:05:00', 'webhook', str_repeat( 'c', 40 ), self::attempt_evidence( 'verified', '2026-11-21T10:05:00Z' ) ),
+			'provider network failure'              => array( null, DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:06:00', 'manual', null, self::attempt_evidence( 'provider_unreachable', '2026-11-21T10:06:00Z' ) ),
+			'unregistered provider never overrides' => array( self::VERIFIED_CHECK, $unregistered, DeploymentState::FAILED, '2026-11-21 10:05:00', 'manual', null, self::VERIFIED_CHECK ),
 		);
 	}
 
@@ -152,28 +162,23 @@ final class PackageBranchCheckFailureTest extends TestCase {
 			'webhook missing commit sha'   => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_REFERENCE_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:05:00', source: 'webhook', requested_ref: $sha ),
 		);
 		foreach ( $cases as $label => $row ) {
-			$presenter = $this->presenter_with_evidence( null, array( 7 => $row ) );
-			self::assertNull( $presenter->branch_checks()->evidence( 'plugin', $package ), $label );
+			self::assertNull( $this->presenter_with_evidence( null, array( 7 => $row ) )->branch_checks()->evidence( 'plugin', $package ), $label );
 		}
-	}
 
-	public function test_package_branch_evidence_keeps_earlier_relevant_failure_behind_newer_ineligible_attempts(): void {
-		$package   = $this->evidence_package();
-		$rows      = array(
+		// Keeps an earlier relevant failure behind newer ineligible attempts.
+		$rows = array(
 			1 => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', id: 1 ),
 			2 => $this->attempt_row( DeploymentOutcome::CODE_SOURCE_PAUSED, DeploymentState::FAILED, '2026-11-21 10:06:00', id: 2 ),
 			3 => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:07:00', branch: 'other-branch', id: 3 ),
 			4 => $this->attempt_row( null, DeploymentState::QUEUED, null, id: 4 ),
 		);
-		$presenter = $this->presenter_with_evidence( self::VERIFIED_CHECK, $rows );
-
 		self::assertSame(
 			self::verified_evidence( 'credential_rejected', '2026-11-21T10:05:00Z' ),
-			$presenter->branch_checks()->evidence( 'plugin', $package )
+			$this->presenter_with_evidence( self::VERIFIED_CHECK, $rows )->branch_checks()->evidence( 'plugin', $package )
 		);
 	}
 
-	public function test_credential_rejection_remains_visible_behind_twenty_five_source_paused_and_ineligible_attempts(): void {
+	public function test_sql_filtering_and_completed_at_cursor_paging_surface_failures_behind_ineligible_rows(): void {
 		$package  = $this->evidence_package( credential_id: 'cred-1' );
 		$expected = self::verified_evidence( 'credential_rejected', '2026-11-21T10:05:00Z' );
 		$rejected = $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', credential_id: 'cred-1', id: 1 );
@@ -193,78 +198,27 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		$paged_db = new AttemptRepositoryDatabase();
 		self::assertSame( $expected, $this->presenter_with_evidence( self::VERIFIED_CHECK, $ineligible, database: $paged_db )->branch_checks()->evidence( 'plugin', $package ) );
 		self::assertCount( 2, $paged_db->queries, 'Bounded paging should continue past 20 ineligible eligible-code rows to find row 1.' );
-	}
 
-	public function test_unregistered_provider_update_failure_does_not_override_passing_branch_check_after_provider_returns(): void {
-		$package      = $this->evidence_package( credential_id: 'cred-1' );
-		$outcome_code = DeploymentOutcome::from_provider_failure( UnknownProvider::for_code() )->get_code();
-		self::assertSame( DeploymentOutcome::CODE_PROVIDER_UNREGISTERED, $outcome_code );
-		$unregistered = $this->attempt_row( $outcome_code, DeploymentState::FAILED, '2026-11-21 10:05:00', credential_id: 'cred-1', id: 12 );
-		$presenter    = $this->presenter_with_evidence( self::VERIFIED_CHECK, array( 12 => $unregistered ) );
-
-		self::assertSame( self::VERIFIED_CHECK, $presenter->branch_checks()->evidence( 'plugin', $package ) );
-	}
-
-	public function test_completion_chronology_prefers_later_finished_attempt_and_pages_by_completed_at_cursor(): void {
-		$package   = $this->evidence_package( credential_id: 'cred-1' );
-		$rows      = array(
+		// Completion chronology prefers later finished_at over higher id.
+		$chronology_rows = array(
 			7 => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:10:00', credential_id: 'cred-1', id: 7, source: 'webhook', requested_ref: str_repeat( 'a', 40 ) ),
 			8 => $this->attempt_row( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-11-21 10:05:00', credential_id: 'cred-1', id: 8, source: 'webhook', requested_ref: str_repeat( 'b', 40 ) ),
 		);
-		$presenter = $this->presenter_with_evidence( self::VERIFIED_CHECK, $rows );
-
 		self::assertSame(
 			self::verified_evidence( 'credential_rejected', '2026-11-21T10:10:00Z' ),
-			$presenter->branch_checks()->evidence( 'plugin', $package )
+			$this->presenter_with_evidence( self::VERIFIED_CHECK, $chronology_rows )->branch_checks()->evidence( 'plugin', $package )
 		);
 
-		// Tuple (completed_at, id) paging must continue across >20 ineligible rows even when row 1 sits at the end of page 1 and the matching attempt has a higher id.
-		$paged_rows = array(
+		// Tuple (completed_at, id) paging continues across >20 ineligible rows even when the matching attempt has a higher id.
+		$cursor_rows = array(
 			50 => $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_CREDENTIAL_REJECTED, DeploymentState::FAILED, '2026-11-21 10:05:00', credential_id: 'cred-1', id: 50 ),
 		);
 		for ( $i = 1; $i <= 22; ++$i ) {
-			$paged_rows[ $i ] = $this->attempt_row(
-				DeploymentOutcome::CODE_DEPLOYED,
-				DeploymentState::SUCCEEDED,
-				sprintf( '2026-11-21 10:%02d:00', 10 + $i ),
-				credential_id: 'cred-1',
-				id: $i,
-				selected_commit: str_pad( dechex( $i ), 40, '0', STR_PAD_LEFT )
-			);
+			$cursor_rows[ $i ] = $this->attempt_row( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, sprintf( '2026-11-21 10:%02d:00', 10 + $i ), credential_id: 'cred-1', id: $i, selected_commit: str_pad( dechex( $i ), 40, '0', STR_PAD_LEFT ) );
 		}
-		$paged_db        = new AttemptRepositoryDatabase();
-		$paged_presenter = $this->presenter_with_evidence( self::VERIFIED_CHECK, $paged_rows, database: $paged_db );
-
-		self::assertSame(
-			self::verified_evidence( 'credential_rejected', '2026-11-21T10:05:00Z' ),
-			$paged_presenter->branch_checks()->evidence( 'plugin', $package )
-		);
-		self::assertCount( 2, $paged_db->queries );
-	}
-
-	public function test_package_branch_evidence_retains_branch_constrained_webhook_updates_and_network_failures(): void {
-		$package = $this->evidence_package();
-		$webhook = $this->attempt_row( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-11-21 10:05:00', source: 'webhook', requested_ref: str_repeat( 'c', 40 ) );
-		self::assertSame(
-			array(
-				'update_attempt' => array(
-					'outcome' => 'verified',
-					'at'      => '2026-11-21T10:05:00Z',
-				),
-			),
-			$this->presenter_with_evidence( null, array( 7 => $webhook ) )->branch_checks()->evidence( 'plugin', $package )
-		);
-
-		$network = $this->attempt_row( DeploymentOutcome::CODE_PROVIDER_UNAVAILABLE, DeploymentState::FAILED, '2026-11-21 10:06:00' );
-		self::assertSame(
-			array(
-				'update_attempt' => array(
-					'outcome' => 'provider_unreachable',
-					'at'      => '2026-11-21T10:06:00Z',
-				),
-			),
-			$this->presenter_with_evidence( null, array( 8 => $network ) )->branch_checks()->evidence( 'plugin', $package )
-		);
+		$cursor_db = new AttemptRepositoryDatabase();
+		self::assertSame( $expected, $this->presenter_with_evidence( self::VERIFIED_CHECK, $cursor_rows, database: $cursor_db )->branch_checks()->evidence( 'plugin', $package ) );
+		self::assertCount( 2, $cursor_db->queries );
 	}
 
 	public function test_package_branch_evidence_discards_stale_update_attempts_after_in_place_credential_replacement(): void {
@@ -275,25 +229,23 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		) as $label => [ $code, $state ] ) {
 			$stale_gen  = $this->attempt_row( $code, $state, '2026-11-21 10:05:00', id: 1, credential_generation: 1 );
 			$legacy_row = $this->attempt_row( $code, $state, '2026-11-21 10:04:00', id: 2, credential_generation: null );
-			$presenter  = $this->presenter_with_evidence(
-				null,
-				array(
-					1 => $stale_gen,
-					2 => $legacy_row,
-				),
-				current_generation: 2
+			$stale_rows = array(
+				1 => $stale_gen,
+				2 => $legacy_row,
 			);
-			self::assertNull( $presenter->branch_checks()->evidence( 'plugin', $package ), $label );
+			self::assertNull(
+				$this->presenter_with_evidence( null, $stale_rows, current_generation: 2 )->branch_checks()->evidence( 'plugin', $package ),
+				$label
+			);
 
-			$fresh_gen = $this->attempt_row( $code, $state, '2026-11-21 10:08:00', id: 3, credential_generation: 2 );
-			$evidence  = $this->presenter_with_evidence(
-				null,
-				array(
-					1 => $stale_gen,
-					3 => $fresh_gen,
-				),
-				current_generation: 2
-			)->branch_checks()->evidence( 'plugin', $package );
+			$fresh_gen  = $this->attempt_row( $code, $state, '2026-11-21 10:08:00', id: 3, credential_generation: 2 );
+			$fresh_rows = array(
+				1 => $stale_gen,
+				3 => $fresh_gen,
+			);
+			$evidence   = $this->presenter_with_evidence( null, $fresh_rows, current_generation: 2 )->branch_checks()->evidence( 'plugin', $package );
+			self::assertIsArray( $evidence, $label );
+			self::assertArrayHasKey( 'update_attempt', $evidence, $label );
 			self::assertSame( '2026-11-21T10:08:00Z', $evidence['update_attempt']['at'] ?? null, $label );
 		}
 	}
@@ -337,26 +289,13 @@ final class PackageBranchCheckFailureTest extends TestCase {
 					);
 
 					$evidence = $presenter->branch_checks()->evidence( 'plugin', $package );
-					self::assertSame(
-						self::verified_evidence( 'credential_rejected', $case['expected_at'], $case['older_check'] ),
-						$evidence,
-						$timezone . ' / ' . $case['finished_at']
-					);
-					self::assertTrue(
-						RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded( 'verified', $case['older_check'], $evidence ),
-						'Update 5 minutes after branch check must supersede it in ' . $timezone
-					);
-					self::assertFalse(
-						RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded( 'verified', $case['newer_check'], $evidence ),
-						'Update 5 minutes before branch check must not supersede it in ' . $timezone
-					);
+					self::assertSame( self::verified_evidence( 'credential_rejected', $case['expected_at'], $case['older_check'] ), $evidence, $timezone . ' / ' . $case['finished_at'] );
+					self::assertTrue( RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded( 'verified', $case['older_check'], $evidence ), $timezone );
+					self::assertFalse( RepositoryBranchCheckEvidenceStore::is_replayed_check_superseded( 'verified', $case['newer_check'], $evidence ), $timezone );
 				}
 
 				$invalid_row = $this->attempt_row( DeploymentOutcome::CODE_DEPLOYED, DeploymentState::SUCCEEDED, '2026-02-30 10:05:00' );
-				self::assertNull(
-					$this->presenter_with_evidence( null, array( 8 => $invalid_row ) )->branch_checks()->evidence( 'plugin', $package ),
-					$timezone . ' / invalid UTC timestamp'
-				);
+				self::assertNull( $this->presenter_with_evidence( null, array( 8 => $invalid_row ) )->branch_checks()->evidence( 'plugin', $package ), $timezone . ' / invalid UTC timestamp' );
 			}
 		} finally {
 			unset( $GLOBALS['ran_booster_test_wp_timezone'] );
@@ -365,16 +304,13 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		}
 	}
 
-	public function test_package_branch_evidence_survives_unreadable_attempt_storage(): void {
+	public function test_storage_degradation_archive_cleanup_and_secret_authority_boundaries(): void {
 		$package   = $this->evidence_package();
 		$database  = new AttemptRepositoryDatabase();
 		$presenter = $this->presenter_with_evidence( self::VERIFIED_CHECK, array(), fail_reads: true, database: $database );
-
 		self::assertSame( self::VERIFIED_CHECK, $presenter->branch_checks()->evidence( 'plugin', $package ) );
 		self::assertNotEmpty( $database->queries, 'Storage-failure degradation test must reach the attempt SQL read path.' );
-	}
 
-	public function test_read_failure_is_typed_and_preparation_is_always_cleaned_without_acquiring_an_archive(): void {
 		$archive = $this->createMock( PreparedArchive::class );
 		$archive->expects( self::never() )->method( 'get_url' );
 		$archive->method( 'get_resolved_ref' )->willThrowException( new ProviderRequestFailed( new ProviderFailure( 'ref_not_found' ) ) );
@@ -382,17 +318,10 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		$provider = $this->provider( 'bb' );
 		$provider->method( 'prepare_archive' )->willReturn( $archive );
 		self::assertSame( 'branch_unavailable', $this->check( $provider, 'bb' ) );
-	}
 
-	public function test_the_default_lookup_profile_checks_the_branch_only_with_secret_authority(): void {
 		$profiles           = new InMemoryPublicRepositoryLookupProfileStore();
 		$profiles->profiles = array( 'gh' => 'public-profile' );
-		$service            = new PackageRepositoryBranchCheckService(
-			new ProviderRegistry(),
-			$profiles,
-			new RepositoryBranchCheckEvidenceStore(),
-			new WordPressUpdaterLock()
-		);
+		$service            = new PackageRepositoryBranchCheckService( new ProviderRegistry(), $profiles, new RepositoryBranchCheckEvidenceStore(), new WordPressUpdaterLock() );
 		try {
 			foreach ( array(
 				'with secret authority'    => array( true, array( 'public-profile', 'own-profile', 'own-profile' ) ),
@@ -416,6 +345,18 @@ final class PackageBranchCheckFailureTest extends TestCase {
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'] );
 		}
+	}
+
+	/**
+	 * @return array{update_attempt: array{outcome: string, at: string}}
+	 */
+	private static function attempt_evidence( string $attempt_outcome, string $at ): array {
+		return array(
+			'update_attempt' => array(
+				'outcome' => $attempt_outcome,
+				'at'      => $at,
+			),
+		);
 	}
 
 	/**

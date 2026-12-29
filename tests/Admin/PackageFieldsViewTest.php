@@ -21,9 +21,9 @@ use RAN\RepositoryProvider\Admin\ProviderSetupMetadata;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
+use RAN\Tests\Support\StubRepositoryProvider;
 
 final class PackageFieldsViewTest extends TestCase {
 	/** @return array<string, array{string, bool, bool, string, bool, bool, bool}> */
@@ -144,23 +144,16 @@ final class PackageFieldsViewTest extends TestCase {
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'credential_profiles' )->willReturn( array() );
 		$build = static function ( string $code, ?string $example, ?string $hint ) use ( $secrets ): array {
-			$provider = new class( $code, $example, $hint ) implements RepositoryProvider {
-				use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-				public function __construct( private readonly string $code, private readonly ?string $example, private readonly ?string $hint ) {}
-				public function get_metadata(): ProviderMetadata {
-					$links = array(
-						array(
-							'label' => 'Docs',
-							'url'   => 'https://example.test/tokens',
-						),
-					);
-					$setup = null === $this->example
-						? new ProviderSetupMetadata( 'Summary.', $links, 'Settings', 'Push', 'https://example.test/h', 'https://example.test/d' )
-						: new ProviderSetupMetadata( 'Summary.', $links, 'Settings', 'Push', 'https://example.test/h', 'https://example.test/d', $this->example, (string) $this->hint );
-					return new ProviderMetadata( ProviderCode::parse( $this->code ), 'Provider', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array(), $setup ) );
-				}
-			};
+			$links    = array(
+				array(
+					'label' => 'Docs',
+					'url'   => 'https://example.test/tokens',
+				),
+			);
+			$setup    = null === $example
+				? new ProviderSetupMetadata( 'Summary.', $links, 'Settings', 'Push', 'https://example.test/h', 'https://example.test/d' )
+				: new ProviderSetupMetadata( 'Summary.', $links, 'Settings', 'Push', 'https://example.test/h', 'https://example.test/d', $example, (string) $hint );
+			$provider = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( $code ), 'Provider', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array(), $setup ) ) );
 			return ( new ProviderSettingsPresenter( new ProviderRegistry( array( $provider ) ), $secrets, new CredentialUsageReader( new \RAN\Tests\Support\CredentialUsageDatabase(), 'wp_ran_booster_packages' ), new \RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore(), new \RAN\Tests\Support\InMemoryCredentialExpiryObservationStore() ) )->build_package_form( $code )['providers'][0];
 		};
 

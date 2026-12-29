@@ -23,12 +23,15 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\Tests\Activity\ActivityConnection;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Theme;
 use ReflectionProperty;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class PackagePagePresenterTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private const array CONTEXTUAL_TRANSLATIONS = array(
 		"Managed package type singular label\004Plugin" => 'Extension',
 		"Managed package type plural label\004Plugins"  => 'Extensions',
@@ -214,7 +217,7 @@ final class PackagePagePresenterTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_index_lists_working_copy_packages_from_the_updater_target_folders(): void {
-		$base          = sys_get_temp_dir() . '/ran-working-copy-presenter-' . bin2hex( random_bytes( 6 ) );
+		$base          = $this->make_temp_dir( 'ran-working-copy-presenter-' );
 		$plugin_root   = $base . '/plugins';
 		$theme_root    = $base . '/themes';
 		$alt_theme_dir = $base . '/alt-themes';
@@ -225,8 +228,7 @@ final class PackagePagePresenterTest extends TestCase {
 			'bzr-theme' => $alt_theme_dir,
 		);
 		foreach ( array( $plugin_root . '/git-plugin/.git', $plugin_root . '/svn-plugin/.svn', $plugin_root . '/hello/.git', $plugin_root . '/nested/.git', $plugin_root . '/clean-plugin', $theme_root . '/hg-theme/.hg', $theme_root . '/group/child/.git', $alt_theme_dir . '/bzr-theme/.bzr', $theme_root . '/clean-theme' ) as $dir ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable test directory tree.
-			mkdir( $dir, 0700, true );
+			self::make_dir( $dir );
 		}
 		$theme = static function ( string $slug ): Theme {
 			$item = new Theme();
@@ -252,12 +254,6 @@ final class PackagePagePresenterTest extends TestCase {
 			self::assertFalse( PackagePagePresenter::theme()->edit( $theme( 'clean-theme' ), array(), null, 'branch' )['package_working_copy'] );
 		} finally {
 			unset( $GLOBALS['ran_booster_credential_usage_theme_roots'] );
-			foreach ( array( $plugin_root . '/git-plugin/.git', $plugin_root . '/git-plugin', $plugin_root . '/svn-plugin/.svn', $plugin_root . '/svn-plugin', $plugin_root . '/hello/.git', $plugin_root . '/hello', $plugin_root . '/nested/.git', $plugin_root . '/nested', $plugin_root . '/clean-plugin', $plugin_root, $theme_root . '/hg-theme/.hg', $theme_root . '/hg-theme', $theme_root . '/group/child/.git', $theme_root . '/group/child', $theme_root . '/group', $theme_root . '/clean-theme', $theme_root, $alt_theme_dir . '/bzr-theme/.bzr', $alt_theme_dir . '/bzr-theme', $alt_theme_dir, $base ) as $dir ) {
-				if ( is_dir( $dir ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable test directory cleanup.
-					rmdir( $dir );
-				}
-			}
 		}
 	}
 

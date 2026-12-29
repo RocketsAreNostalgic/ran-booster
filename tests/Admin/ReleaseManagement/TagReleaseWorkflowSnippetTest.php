@@ -21,9 +21,11 @@ use RAN\Admin\Component\ExternalLinkMarker;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\Admin\ReleaseManagement\TagReleaseWorkflowSnippet;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 final class TagReleaseWorkflowSnippetTest extends TestCase {
 	use AssertsMarkupStrings;
+	use TempDirectoryTrait;
 
 	public function test_builds_pinned_standalone_plugin_yaml_and_github_new_file_link(): void {
 		$built = TagReleaseWorkflowSnippet::build(
@@ -233,81 +235,72 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 
 	public function test_generated_build_and_verify_script_validates_headers_and_rejects_mismatches(): void {
 		$script = self::extract_workflow_script( '/- name: Build and verify package ZIP\n\s+run: \|\n((?: {10}.*\n)+)/' );
-		$root   = sys_get_temp_dir() . '/ran-tag-yaml-proof-' . bin2hex( random_bytes( 6 ) );
-		self::make_dir( $root );
+		$root   = $this->make_temp_dir( 'ran-tag-yaml-proof-' );
 
-		try {
-			$this->run_process( array( 'git', 'init', '--quiet' ), $root );
+		$this->run_process( array( 'git', 'init', '--quiet' ), $root );
 
-			$this->commit_plugin(
-				$root,
-				"<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.3\n * Update URI: https://github.com/acme-org/demo-plugin\n */\n",
-				'Initial release',
-				true
-			);
-			$ok = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v1.2.3' ) );
-			self::assertSame( 0, $ok['code'], $ok['stderr'] );
-			self::assertFileExists( $root . '/demo-plugin-1.2.3.zip' );
+		$this->commit_plugin(
+			$root,
+			"<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.3\n * Update URI: https://github.com/acme-org/demo-plugin\n */\n",
+			'Initial release',
+			true
+		);
+		$ok = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v1.2.3' ) );
+		self::assertSame( 0, $ok['code'], $ok['stderr'] );
+		self::assertFileExists( $root . '/demo-plugin-1.2.3.zip' );
 
-			$mismatch = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v9.9.9' ) );
-			self::assertNotSame( 0, $mismatch['code'] );
-			self::assertStringContainsString( '::error::Header Version mismatch', $mismatch['stdout'] );
+		$mismatch = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v9.9.9' ) );
+		self::assertNotSame( 0, $mismatch['code'] );
+		self::assertStringContainsString( '::error::Header Version mismatch', $mismatch['stdout'] );
 
-			$this->commit_plugin(
-				$root,
-				"<?php\n/*\n * plugin name: Demo\n * version: 2.0.0-beta.1\n * update uri: https://github.com/acme-org/demo-plugin */\n",
-				'Lowercase headers and inline comment close'
-			);
-			$variant_ok = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v2.0.0-beta.1' ) );
-			self::assertSame( 0, $variant_ok['code'], $variant_ok['stderr'] );
-			self::assertFileExists( $root . '/demo-plugin-2.0.0-beta.1.zip' );
+		$this->commit_plugin(
+			$root,
+			"<?php\n/*\n * plugin name: Demo\n * version: 2.0.0-beta.1\n * update uri: https://github.com/acme-org/demo-plugin */\n",
+			'Lowercase headers and inline comment close'
+		);
+		$variant_ok = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v2.0.0-beta.1' ) );
+		self::assertSame( 0, $variant_ok['code'], $variant_ok['stderr'] );
+		self::assertFileExists( $root . '/demo-plugin-2.0.0-beta.1.zip' );
 
-			$this->commit_plugin(
-				$root,
-				"<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.4\n * Update URI: https://github.com/acme-org/demo-plugin\n */\nfunction broken( {\n",
-				'Syntax error'
-			);
-			$syntax_fail = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v1.2.4' ) );
-			self::assertNotSame( 0, $syntax_fail['code'] );
-		} finally {
-			$this->remove_tree( $root );
-		}
+		$this->commit_plugin(
+			$root,
+			"<?php\n/**\n * Plugin Name: Demo\n * Version: 1.2.4\n * Update URI: https://github.com/acme-org/demo-plugin\n */\nfunction broken( {\n",
+			'Syntax error'
+		);
+		$syntax_fail = $this->run_process( array( '/bin/bash', '-c', $script ), $root, array( 'GITHUB_REF_NAME' => 'v1.2.4' ) );
+		self::assertNotSame( 0, $syntax_fail['code'] );
 	}
 
 	public function test_generated_publish_script_marks_prerelease_tags_and_keeps_stable_tags_regular(): void {
 		$script = self::extract_workflow_script( '/- name: Publish GitHub Release\n\s+env:\n\s+GH_TOKEN: [^\n]+\n\s+run: \|\n((?: {10}.*\n)+)/' );
-		$root   = sys_get_temp_dir() . '/ran-tag-yaml-publish-' . bin2hex( random_bytes( 6 ) );
+		$root   = $this->make_temp_dir( 'ran-tag-yaml-publish-' );
 		self::make_dir( $root . '/bin' );
 
-		try {
-			$log_file = $root . '/gh.log';
-			self::write_file( $root . '/bin/gh', "#!/bin/sh\n" . 'printf \'%s\n\' "$*" >> ' . escapeshellarg( $log_file ) . "\n" );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make temporary gh stub executable.
-			self::assertTrue( chmod( $root . '/bin/gh', 0700 ) );
+		$log_file = $root . '/gh.log';
+		self::write_file( $root . '/bin/gh', "#!/bin/sh\n" . 'printf \'%s\n\' "$*" >> ' . escapeshellarg( $log_file ) . "\n" );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make temporary gh stub executable.
+		self::assertTrue( chmod( $root . '/bin/gh', 0700 ) );
 
-			$path = getenv( 'PATH' );
-			$env  = array( 'PATH' => $root . '/bin:' . ( is_string( $path ) && '' !== $path ? $path : '/usr/bin:/bin' ) );
+		$path = getenv( 'PATH' );
+		$env  = array( 'PATH' => $root . '/bin:' . ( is_string( $path ) && '' !== $path ? $path : '/usr/bin:/bin' ) );
 
-			foreach ( array( 'v1.2.3', 'v2.0.0-beta.1', 'v1.2.3+build-1' ) as $tag ) {
-				$result = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => $tag ) );
-				self::assertSame( 0, $result['code'], $tag . ': ' . $result['stderr'] );
-			}
-
-			$lines = array_values( array_filter( explode( "\n", trim( self::read_file( $log_file ) ) ), static fn ( string $line ): bool => '' !== $line ) );
-			self::assertSame(
-				array(
-					'release create v1.2.3 demo-plugin-1.2.3.zip --draft --verify-tag --generate-notes',
-					'release edit v1.2.3 --draft=false',
-					'release create v2.0.0-beta.1 demo-plugin-2.0.0-beta.1.zip --draft --verify-tag --generate-notes --prerelease',
-					'release edit v2.0.0-beta.1 --draft=false',
-					'release create v1.2.3+build-1 demo-plugin-1.2.3+build-1.zip --draft --verify-tag --generate-notes',
-					'release edit v1.2.3+build-1 --draft=false',
-				),
-				$lines
-			);
-		} finally {
-			$this->remove_tree( $root );
+		foreach ( array( 'v1.2.3', 'v2.0.0-beta.1', 'v1.2.3+build-1' ) as $tag ) {
+			$result = $this->run_process( array( '/bin/bash', '-c', $script ), $root, $env + array( 'GITHUB_REF_NAME' => $tag ) );
+			self::assertSame( 0, $result['code'], $tag . ': ' . $result['stderr'] );
 		}
+
+		$lines = array_values( array_filter( explode( "\n", trim( self::read_file( $log_file ) ) ), static fn ( string $line ): bool => '' !== $line ) );
+		self::assertSame(
+			array(
+				'release create v1.2.3 demo-plugin-1.2.3.zip --draft --verify-tag --generate-notes',
+				'release edit v1.2.3 --draft=false',
+				'release create v2.0.0-beta.1 demo-plugin-2.0.0-beta.1.zip --draft --verify-tag --generate-notes --prerelease',
+				'release edit v2.0.0-beta.1 --draft=false',
+				'release create v1.2.3+build-1 demo-plugin-1.2.3+build-1.zip --draft --verify-tag --generate-notes',
+				'release edit v1.2.3+build-1 --draft=false',
+			),
+			$lines
+		);
 	}
 
 	private static function package(
@@ -399,11 +392,6 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 		);
 	}
 
-	private static function make_dir( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary workflow fixture directory.
-		self::assertTrue( mkdir( $path, 0700, true ) );
-	}
-
 	private static function write_file( string $path, string $contents ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated temporary workflow fixture file.
 		self::assertNotFalse( file_put_contents( $path, $contents ) );
@@ -452,21 +440,5 @@ final class TagReleaseWorkflowSnippetTest extends TestCase {
 			'stdout' => $stdout,
 			'stderr' => $stderr,
 		);
-	}
-
-	private function remove_tree( string $root ): void {
-		if ( ! is_dir( $root ) ) {
-			return;
-		}
-		$iterator = new \RecursiveIteratorIterator(
-			new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ),
-			\RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $iterator as $item ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary Git fixture.
-			$item->isDir() ? rmdir( $item->getPathname() ) : unlink( $item->getPathname() );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary Git fixture root.
-		rmdir( $root );
 	}
 }

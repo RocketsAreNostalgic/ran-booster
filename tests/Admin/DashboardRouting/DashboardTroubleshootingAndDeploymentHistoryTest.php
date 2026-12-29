@@ -37,12 +37,14 @@ use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 use RuntimeException;
 
 final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIndexRoutingTestCase {
 	use AssertsNoPhpWarnings;
+	use TempDirectoryTrait;
 
 	public function test_troubleshooting_results_render_only_in_the_same_dashboard_request(): void {
 		$_GET['tab'] = 'troubleshooting';
@@ -638,23 +640,13 @@ final class DashboardTroubleshootingAndDeploymentHistoryTest extends DashboardIn
 
 	/** @param callable(string, TemporaryDebugCapture): void $callback */
 	private function with_temp_debug_capture( callable $callback ): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-dashboard-capture-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		$directory = $this->make_temp_dir( 'ran-booster-dashboard-capture-' );
+		$capture   = new TemporaryDebugCapture( $directory . '/secrets.json' );
 		try {
 			$capture->start();
 			$callback( $directory, $capture );
 		} finally {
 			$capture->delete();
-			foreach ( array( $directory . '/ran-booster-debug.php.lock', $directory . '/ran-booster-debug.php' ) as $path ) {
-				if ( is_file( $path ) || is_link( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable capture fixture cleanup.
-					unlink( $path );
-				}
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable capture fixture cleanup.
-			rmdir( $directory );
 		}
 	}
 }

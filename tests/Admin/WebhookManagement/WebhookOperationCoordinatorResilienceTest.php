@@ -45,6 +45,7 @@ use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookStateStore;
 
@@ -52,9 +53,7 @@ use RAN\Webhook\WebhookStateStore;
 final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementControllerTestCase {
 	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
-
-	/** @var list<string> */
-	private array $temp_directories = array();
+	use TempDirectoryTrait;
 
 	/** @var list<string> */
 	private array $temp_secrets_paths = array();
@@ -70,22 +69,8 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 
 		foreach ( $this->temp_secrets_paths as $path ) {
 			InMemorySiteKeyStore::reset( $path );
-			foreach ( array( $path, $path . '.lock' ) as $entry ) {
-				if ( is_file( $entry ) || is_link( $entry ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temporary storage fixture.
-					unlink( $entry );
-				}
-			}
 		}
 		$this->temp_secrets_paths = array();
-
-		foreach ( array_reverse( $this->temp_directories ) as $directory ) {
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temporary storage fixture.
-				rmdir( $directory );
-			}
-		}
-		$this->temp_directories = array();
 
 		parent::tearDown();
 	}
@@ -627,11 +612,7 @@ final class WebhookOperationCoordinatorResilienceTest extends WebhookManagementC
 	}
 
 	private function temp_secrets_path( string $prefix ): string {
-		$directory = sys_get_temp_dir() . '/ran-booster-webhook-' . $prefix . '-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary storage fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$this->temp_directories[]   = $directory;
-		$path                       = $directory . '/ran-booster-store.json';
+		$path                       = $this->make_temp_dir( 'ran-booster-webhook-' . $prefix . '-' ) . '/ran-booster-store.json';
 		$this->temp_secrets_paths[] = $path;
 
 		return $path;

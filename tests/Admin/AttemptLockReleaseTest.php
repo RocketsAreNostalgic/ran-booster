@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for Activity page attempt-bound updater-lock release authorization and logging.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -18,6 +23,7 @@ use RAN\Logging\TemporaryDebugCapture;
 use RAN\Storage\Database;
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Support/WPError.php';
@@ -28,6 +34,8 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 
 /** An attempt's Activity page offers Release only for a lock whose owner record names that attempt (#1333). */
 final class AttemptLockReleaseTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private const ATTEMPT   = 17;
 	private const REFERENCE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -232,10 +240,8 @@ final class AttemptLockReleaseTest extends TestCase {
 	 * @return list<string>
 	 */
 	private function logged_lines( callable $action ): array {
-		$directory = sys_get_temp_dir() . '/ran-attempt-lock-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		$directory = $this->make_temp_dir( 'ran-attempt-lock-log-' );
+		$capture   = new TemporaryDebugCapture( $directory . '/secrets.json' );
 		BoosterLogger::configure_capture( $capture );
 		try {
 			$capture->start();
@@ -243,12 +249,6 @@ final class AttemptLockReleaseTest extends TestCase {
 			return array_values( array_map( 'strval', array_column( $capture->snapshot()['entries'], 'line' ) ) );
 		} finally {
 			BoosterLogger::configure_capture( null );
-			foreach ( (array) glob( $directory . '/*' ) as $file ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
-				unlink( (string) $file );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
-			rmdir( $directory );
 		}
 	}
 

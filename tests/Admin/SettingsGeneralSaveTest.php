@@ -18,6 +18,7 @@ use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\{Database, PluginRepository};
+use RAN\Tests\Support\TempDirectoryTrait;
 use ReflectionProperty;
 
 require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.php';
@@ -25,6 +26,7 @@ require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunc
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class SettingsGeneralSaveTest extends TestCase {
+	use TempDirectoryTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function setUp(): void {
@@ -75,9 +77,8 @@ final class SettingsGeneralSaveTest extends TestCase {
 			self::assertSame( $expected, $this->capture_response( $mock ) );
 		}
 
-		$directory = sys_get_temp_dir() . '/ran-booster-settings-log-' . bin2hex( random_bytes( 8 ) );
-		self::assertTrue( mkdir( $directory, 0700 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => strtotime( '2026-11-19T12:00:00Z' ) );
+		$directory = $this->make_temp_dir( 'ran-booster-settings-log-' );
+		$capture   = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => strtotime( '2026-11-19T12:00:00Z' ) );
 		$capture->start();
 		BoosterLogger::configure_capture( $capture );
 		try {
@@ -176,10 +177,6 @@ final class SettingsGeneralSaveTest extends TestCase {
 			self::assertStringContainsString( '"step":"clear_update_offers"', $entries[5] );
 		} finally {
 			BoosterLogger::configure_capture( null );
-			foreach ( (array) glob( $directory . '/*' ) as $path ) {
-				unlink( (string) $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated fixture cleanup.
-			}
-			rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated fixture cleanup.
 		}
 	}
 

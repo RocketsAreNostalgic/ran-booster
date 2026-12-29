@@ -20,6 +20,7 @@ use RAN\Admin\PackageUpdateProgressController;
 use RAN\Booster;
 use RAN\Internal\CoreContainer;
 use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 require_once __DIR__ . '/BoosterAssetsWordPressFunctions.php';
@@ -28,6 +29,7 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Contracts for Booster route asset enqueuing, stylesheet cascade, versions, manifest safety, and picker redaction. */
 final class BoosterAssetsTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private const array ASSET_TEST_GLOBALS = array( 'registered_styles', 'enqueued_styles', 'registered_scripts', 'enqueued_scripts', 'enqueued_modules', 'localized_scripts', 'script_events', 'script_translations' );
 
@@ -84,36 +86,22 @@ final class BoosterAssetsTest extends TestCase {
 	}
 
 	public function test_invalid_ui_manifest_menu_capability_and_unrelated_hooks_fail_closed(): void {
-		$root     = sys_get_temp_dir() . '/booster-ui-manifest-' . bin2hex( random_bytes( 8 ) );
+		$root     = $this->make_temp_dir( 'booster-ui-manifest-' );
 		$dir      = $root . '/assets/lib';
 		$manifest = $dir . '/ran-booster-ui-manifest.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated local test fixture.
-		self::assertTrue( mkdir( $dir, 0700, true ) );
-		try {
-			foreach ( array( null, '{invalid', '{"foundation":"../bad.js","overlay":"ran-booster-ui-overlay-valid.js"}', '{"foundation":"ran-booster-ui-foundation-valid.js"}' ) as $contents ) {
-				$this->set_up();
-				if ( null !== $contents ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated local test fixture.
-					file_put_contents( $manifest, $contents );
-				}
-				$booster               = $this->booster();
-				$booster->booster_path = $root;
-				$booster->load_scripts( 'booster_page_ran-booster-plugins' );
-				self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_modules'] );
-				self::assertNotContains( 'wp-element', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
-				self::assertNotContains( 'react-jsx-runtime', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+		self::make_dir( $dir );
+		foreach ( array( null, '{invalid', '{"foundation":"../bad.js","overlay":"ran-booster-ui-overlay-valid.js"}', '{"foundation":"ran-booster-ui-foundation-valid.js"}' ) as $contents ) {
+			$this->set_up();
+			if ( null !== $contents ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated local test fixture.
+				file_put_contents( $manifest, $contents );
 			}
-		} finally {
-			if ( is_file( $manifest ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated fixture.
-				unlink( $manifest );
-			}
-			foreach ( array( $dir, $root . '/assets', $root ) as $path ) {
-				if ( is_dir( $path ) && ! is_link( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated fixture.
-					rmdir( $path );
-				}
-			}
+			$booster               = $this->booster();
+			$booster->booster_path = $root;
+			$booster->load_scripts( 'booster_page_ran-booster-plugins' );
+			self::assertSame( array(), $GLOBALS['ran_booster_asset_test_enqueued_modules'] );
+			self::assertNotContains( 'wp-element', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
+			self::assertNotContains( 'react-jsx-runtime', $GLOBALS['ran_booster_asset_test_enqueued_scripts'] );
 		}
 
 		$this->set_up();

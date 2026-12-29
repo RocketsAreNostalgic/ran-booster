@@ -17,9 +17,11 @@ use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvision
 use RAN\Tests\Admin\DashboardRouting\DashboardIndexRoutingTestCase;
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixtureProvider, ShippedSecretPolicyCatalog};
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 use ReflectionMethod;
 
 final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
+	use TempDirectoryTrait;
 
 	public function test_development_safety_notice_dismissal_legacy_acks_and_canonical_predicates(): void {
 		$dashboard = $this->dashboard( $this->throwing_secrets() );
@@ -191,26 +193,18 @@ final class DashboardIndexRoutingTest extends DashboardIndexRoutingTestCase {
 			)
 		);
 		$colliding->seal();
-		$directory = sys_get_temp_dir() . '/ran-booster-gh-collision-' . bin2hex( random_bytes( 8 ) );
-		mkdir( $directory, 0700 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable sidecar fixture.
+		$directory = $this->make_temp_dir( 'ran-booster-gh-collision-' );
 		$dashboard = $this->dashboard( new SecretsFile( $directory . '/secrets', array(), ShippedSecretPolicyCatalog::create() ), admin_add_ons: $colliding, provider_credentials: true, providers: $this->providers( true ) );
-		try {
-			foreach ( array( 'gh', ' GH ' ) as $tab ) {
-				$_GET = array( 'tab' => $tab );
-				$data = $dashboard->get_index()['data'];
-				self::assertArrayNotHasKey( 'route_not_found', $data, $tab );
-				self::assertArrayNotHasKey( 'add_on_tab', $data, $tab );
-				self::assertSame( 'gh', $data['tab'], $tab );
-				self::assertSame( 'provider.php', $data['tab_view'], $tab );
-				$gh_tabs = array_values( array_filter( $data['tabs'], static fn ( array $entry ): bool => 'gh' === $entry['key'] ) );
-				self::assertCount( 1, $gh_tabs, $tab );
-				self::assertTrue( $gh_tabs[0]['provider'], $tab );
-			}
-		} finally {
-			if ( is_file( $directory . '/secrets.lock' ) ) {
-				unlink( $directory . '/secrets.lock' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable lock cleanup.
-			}
-			rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable fixture cleanup.
+		foreach ( array( 'gh', ' GH ' ) as $tab ) {
+			$_GET = array( 'tab' => $tab );
+			$data = $dashboard->get_index()['data'];
+			self::assertArrayNotHasKey( 'route_not_found', $data, $tab );
+			self::assertArrayNotHasKey( 'add_on_tab', $data, $tab );
+			self::assertSame( 'gh', $data['tab'], $tab );
+			self::assertSame( 'provider.php', $data['tab_view'], $tab );
+			$gh_tabs = array_values( array_filter( $data['tabs'], static fn ( array $entry ): bool => 'gh' === $entry['key'] ) );
+			self::assertCount( 1, $gh_tabs, $tab );
+			self::assertTrue( $gh_tabs[0]['provider'], $tab );
 		}
 	}
 

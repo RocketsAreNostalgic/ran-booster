@@ -26,7 +26,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\{CredentialUsageReader, Database, PluginNotFound, PluginRepository, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, InertWebhookPolicy, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, BuildsStubDashboard};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, AssertsNoPhpWarnings, BuildsStubDashboard, StubRepositoryProvider};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RuntimeException;
 
@@ -224,26 +224,11 @@ final class PackageAdminControllerBranchToolsTest extends TestCase {
 
 	private function make_basic_provider(): RepositoryProvider {
 		$descriptor = new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'repo', 'repo-101', false, 'main', null );
-		return new class( $descriptor ) implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function __construct( private RepositoryDescriptor $descriptor ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				unset( $request );
-				return $this->descriptor;
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				unset( $request );
-				return new ExternalFixturePreparedArchive( 'https://example.test/archive.zip', 'abcdef1234567890abcdef1234567890abcdef12' );
-			}
-		};
+		return new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ),
+			resolve_repository: static fn (): RepositoryDescriptor => $descriptor,
+			prepare_archive: new ExternalFixturePreparedArchive( 'https://example.test/archive.zip', 'abcdef1234567890abcdef1234567890abcdef12' )
+		);
 	}
 
 	private function controller_for(

@@ -2,7 +2,7 @@
 /**
  * Unit and process-isolated tests for credential expiry reminders, notices, and notice-preference CAS leases.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -46,6 +46,8 @@ use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
+use RAN\Tests\Support\StubRepositoryProvider;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /**
  * Verifies credential expiry boundary classification, notice rendering, escaping, redaction, and CAS-leased preferences.
@@ -53,6 +55,7 @@ use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 final class CredentialExpiryReminderTest extends TestCase {
 
 	use AssertsMarkupStrings;
+	use TempDirectoryTrait;
 
 	private const UNSAVED_TAG  = 'fedcba9876543210fedcba9876543210';
 	private const KNOWN_EVENTS = array(
@@ -81,15 +84,13 @@ final class CredentialExpiryReminderTest extends TestCase {
 		$_GET['tab']                                    = 'gh';
 		$GLOBALS['ran_booster_repository_admin_translations'] = array();
 
-		$this->directory    = sys_get_temp_dir() . '/ran-booster-expiry-reminder-' . bin2hex( random_bytes( 8 ) );
+		$this->directory    = $this->make_temp_dir( 'ran-booster-expiry-reminder-' );
 		$this->path         = $this->directory . '/secrets.php';
 		$this->now          = new DateTimeImmutable( '2026-07-23T12:00:00Z', new DateTimeZone( 'UTC' ) );
 		$this->observations = new InMemoryCredentialExpiryObservationStore();
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native filesystem calls exercise the encrypted sidecar fixture.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-		$policies        = new ProviderSecretPolicyCatalog();
-		$this->secrets   = SecretsFileTestFactory::create( $this->path, array(), $policies );
-		$this->providers = new ProviderRegistry( array( new ExpiryReminderProvider() ), $policies );
+		$policies           = new ProviderSecretPolicyCatalog();
+		$this->secrets      = SecretsFileTestFactory::create( $this->path, array(), $policies );
+		$this->providers    = new ProviderRegistry( array( new ExpiryReminderProvider() ), $policies );
 		// Some cases observe credentials that only a mocked secrets file lists; they share one fixture tag.
 		$this->observations->read_material_tags_with( fn ( string $provider, string $id ): string => $this->secrets->credential_material_tag( $provider, $id ) ?? self::UNSAVED_TAG );
 
@@ -103,16 +104,6 @@ final class CredentialExpiryReminderTest extends TestCase {
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
 		InMemorySiteKeyStore::reset( $this->path );
-		foreach ( array( $this->path, $this->path . '.lock' ) as $path ) {
-			if ( is_file( $path ) || is_link( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native filesystem calls exercise the encrypted sidecar fixture.
-				unlink( $path );
-			}
-		}
-		if ( is_dir( $this->directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native filesystem calls exercise the encrypted sidecar fixture.
-			rmdir( $this->directory );
-		}
 		unset(
 			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
 			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
@@ -145,13 +136,9 @@ final class CredentialExpiryReminderTest extends TestCase {
 		self::assertSame( $has_expiring_credential, $before->should_load_dismissal_script() );
 		$summary = $before->overview_summary();
 		$this->providers->register(
-			new class() implements RepositoryProvider {
-				use SuppliesProviderDiagnostics;
-
-				public function get_metadata(): ProviderMetadata {
-					return new ProviderMetadata( ProviderCode::parse( 'public-only' ), 'Public-only provider', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array() ) );
-				}
-			}
+			new StubRepositoryProvider(
+				new ProviderMetadata( ProviderCode::parse( 'public-only' ), 'Public-only provider', 'https://example.test/', 'Owner', new ProviderAdminMetadata( array(), array() ) )
+			)
 		);
 
 		$after = new CredentialExpiryNotice( $this->reminders() );

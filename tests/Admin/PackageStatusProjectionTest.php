@@ -252,10 +252,9 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 		$providers = new ProviderRegistry( array( $provider ) );
 		$policies  = new ProviderSecretPolicyCatalog();
 		$policies->register( ProviderCode::parse( 'gh' ), $provider->get_credential_policy(), null );
-		mkdir( $this->temp_dir, 0700, true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Temp fixture.
-		chmod( $this->temp_dir, 0700 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Temp fixture.
-		$secrets = new SecretsFile( $this->temp_dir . '/secrets.json', array(), $policies, new InMemorySiteKeyStore( random_bytes( SODIUM_CRYPTO_SECRETBOX_KEYBYTES ) ), new EncryptedSecretsEnvelopeCodec() );
-		$lock    = $this->createStub( WordPressUpdaterLock::class );
+		$temp_dir = $this->make_temp_dir( 'ran-booster-projection-test-' );
+		$secrets  = new SecretsFile( $temp_dir . '/secrets.json', array(), $policies, new InMemorySiteKeyStore( random_bytes( SODIUM_CRYPTO_SECRETBOX_KEYBYTES ) ), new EncryptedSecretsEnvelopeCodec() );
+		$lock     = $this->createStub( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willReturn( 'bulk-lock' );
 		$lock->method( 'release' )->willReturn( true );
 		return new BulkPackageActionService( $plugins, $themes, $providers, $secrets, $this->createStub( DeploymentCoordinator::class ), $lock );

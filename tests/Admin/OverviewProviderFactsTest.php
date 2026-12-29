@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for passive overview provider facts and extension-origin verification.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -12,18 +17,19 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class OverviewProviderFactsTest extends TestCase {
+	use TempDirectoryTrait;
+
 	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
 	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
 	public function test_extension_origin_requires_matching_active_registered_implementation(): void {
 		require_once dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php';
-		$root = sys_get_temp_dir() . '/ran-overview-provider-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated plugin fixture.
-		mkdir( $root . '/ran-booster-bitbucket', 0700, true );
+		$root = $this->make_temp_dir( 'ran-overview-provider-' );
+		self::make_dir( $root . '/ran-booster-bitbucket' );
 		$file = $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated catalogue file fixture.
 		file_put_contents( $file, '<?php' );
@@ -41,12 +47,6 @@ final class OverviewProviderFactsTest extends TestCase {
 			self::assertNull( $wrong->overview_provider_facts()['bb']['source_name'] );
 		} finally {
 			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated plugin fixture cleanup.
-			unlink( $file );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated plugin fixture cleanup.
-			rmdir( dirname( $file ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated plugin fixture cleanup.
-			rmdir( $root );
 		}
 	}
 

@@ -14,11 +14,13 @@ use RAN\Admin\PackageAdminController;
 use RAN\Dashboard;
 use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\Package;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry};
+use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
+use RAN\Tests\Support\{InMemoryPublicRepositoryLookupProfileStore, StubRepositoryProvider, TempDirectoryTrait};
 use ReflectionMethod;
 
 final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCase {
+	use TempDirectoryTrait;
 
 	public function test_branch_check_gates_nonce_value_capability_and_lock_without_corrupting_evidence(): void {
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
@@ -95,9 +97,8 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 		}
 
 		// Sanitized operational debug capture omits repository locator.
-		$directory = sys_get_temp_dir() . '/ran-booster-branch-check-' . bin2hex( random_bytes( 6 ) );
-		self::assertTrue( mkdir( $directory, 0700 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		$directory = $this->make_temp_dir( 'ran-booster-branch-check-' );
+		$capture   = new TemporaryDebugCapture( $directory . '/secrets.json' );
 		$capture->start();
 		BoosterLogger::configure_capture( $capture );
 		try {
@@ -110,10 +111,6 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 			self::assertStringNotContainsString( 'owner/repository', $line );
 		} finally {
 			BoosterLogger::configure_capture( null );
-			foreach ( (array) glob( $directory . '/*' ) as $path ) {
-				unlink( (string) $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Fixture cleanup.
-			}
-			rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Fixture cleanup.
 		}
 	}
 
@@ -175,11 +172,19 @@ final class DashboardBranchCheckRoutingTest extends DashboardIndexRoutingTestCas
 			self::assertSame( $expected_cred, $provider->request->repository->credential_id );
 		}
 
-		$uncred = new DashboardUncredentialedBranchCheckProvider();
-		$pkg_nc = $this->managed_package( 'no-cap/example.php', 'Example', 'repo-42' );
-		$_GET   = $this->valid_check_query( $pkg_nc );
+		$uncred_request = null;
+		$uncred         = new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://example.test/', 'Owner' ),
+			prepare_archive: static function ( ArchiveRequest $request ) use ( &$uncred_request ): PreparedArchive {
+				$uncred_request = $request;
+
+				return new ExternalFixturePreparedArchive( 'https://example.test/archive.zip', str_repeat( 'a', 40 ) );
+			}
+		);
+		$pkg_nc         = $this->managed_package( 'no-cap/example.php', 'Example', 'repo-42' );
+		$_GET           = $this->valid_check_query( $pkg_nc );
 		self::assertSame( 'verified', $this->invoke_check( $this->dashboard( $this->throwing_secrets(), providers: new ProviderRegistry( array( $uncred ) ), public_lookup_profiles: $lookup ), $pkg_nc ) );
-		self::assertNull( $uncred->request?->repository->credential_id );
+		self::assertNull( $uncred_request?->repository->credential_id );
 
 		// Unavailable provider overwrites earlier verified evidence.
 		$evidence = new DashboardBranchCheckEvidenceStore();

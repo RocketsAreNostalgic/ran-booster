@@ -35,6 +35,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Admin\Support\GitHubSupplierState;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.php';
@@ -42,6 +43,8 @@ require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.
 
 /** Contracts for provider trust notices on bundled, replacement, and external provider surfaces. */
 final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
+	use TempDirectoryTrait;
+
 	private const BITBUCKET_NOTICE = 'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
 
 	public function test_provider_trust_notice_omits_bundled_github_and_names_non_bundled_suppliers(): void {
@@ -103,9 +106,8 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 	#[PreserveGlobalState( false )]
 	public function test_active_declared_extension_names_the_extension_plugin_in_its_trust_notice(): void {
 		require_once dirname( __DIR__ ) . '/Troubleshooting/OfficialBitbucketProviderFixture.php';
-		$root = sys_get_temp_dir() . '/ran-trust-notice-provider-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated plugin fixture.
-		mkdir( $root . '/ran-booster-bitbucket', 0700, true );
+		$root = $this->make_temp_dir( 'ran-trust-notice-provider-' );
+		self::make_dir( $root . '/ran-booster-bitbucket' );
 		$file = $root . '/ran-booster-bitbucket/ran-booster-bitbucket.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated catalogue file fixture.
 		file_put_contents( $file, '<?php' );
@@ -126,12 +128,6 @@ final class ProviderTrustNoticeTest extends TroubleshootingViewTestCase {
 			);
 		} finally {
 			unset( $GLOBALS['ran_booster_bulk_active_plugins'] );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated plugin fixture cleanup.
-			unlink( $file );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated plugin fixture cleanup.
-			rmdir( dirname( $file ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated plugin fixture cleanup.
-			rmdir( $root );
 		}
 	}
 

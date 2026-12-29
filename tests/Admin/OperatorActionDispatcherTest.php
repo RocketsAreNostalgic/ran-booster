@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for Dispatcher capability, nonce, redirect, flash, logging, and HTMX boundaries.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -43,6 +48,7 @@ use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\HtmxResponseCapture;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WordPress\WordPressUpdaterLock;
@@ -56,6 +62,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 	use AssertsMarkupStrings;
 	use AssertsNoPhpWarnings;
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private const SUPPORT_REPORT_ROUTE    = array(
 		'page'  => 'ran-booster',
@@ -67,9 +74,6 @@ final class OperatorActionDispatcherTest extends TestCase {
 	private const EXPIRED_SESSION_MESSAGE = 'Your session expired. Reload the page and try again.';
 
 	private OperatorDispatcherCoordinator $coordinator;
-
-	/** @var list<string> */
-	private array $capture_directories = array();
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -94,18 +98,6 @@ final class OperatorActionDispatcherTest extends TestCase {
 	protected function tearDown(): void {
 		$this->stop_log_capture();
 		$_POST = array();
-		foreach ( $this->capture_directories as $directory ) {
-			foreach ( array( $directory . '/ran-booster-debug.php', $directory . '/ran-booster-debug.php.lock' ) as $path ) {
-				if ( is_file( $path ) || is_link( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable focused fixture cleanup.
-					unlink( $path );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable focused fixture cleanup.
-				rmdir( $directory );
-			}
-		}
 		unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'], $GLOBALS['ran_booster_test_capability_checks'], $GLOBALS['ran_booster_test_nonce_checks'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_nonce_valid'], $GLOBALS['ran_booster_feedback_test'] );
 	}
 
@@ -942,12 +934,7 @@ final class OperatorActionDispatcherTest extends TestCase {
 	}
 
 	private function capture(): TemporaryDebugCapture {
-		$directory = sys_get_temp_dir() . '/ran-booster-dispatcher-capture-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable focused fixture setup.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$this->capture_directories[] = $directory;
-
-		return new TemporaryDebugCapture( $directory . '/secrets.json' );
+		return new TemporaryDebugCapture( $this->make_temp_dir( 'ran-booster-dispatcher-capture-' ) . '/secrets.json' );
 	}
 }
 

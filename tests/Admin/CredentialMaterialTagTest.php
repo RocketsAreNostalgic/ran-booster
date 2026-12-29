@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for credential material-tag scoping of expiry observations and self-destruct purges.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -17,26 +22,24 @@ use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once dirname( __DIR__ ) . '/Secrets/MaterialTagWordPressFunctions.php';
 
 /** A validation result is recorded only for the credential material that was checked. */
 final class CredentialMaterialTagTest extends TestCase {
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private const UNAVAILABLE = '[ran-booster] Credential expiry observation unavailable. {"operation":"credential_expiry_observation","outcome_code":"material_tag_unavailable"}';
 
-	private string $directory;
 	private string $path;
 	private SecretsFile $secrets;
 	private InMemoryCredentialExpiryObservationStore $observations;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
-		$this->directory = sys_get_temp_dir() . '/ran-booster-material-tag-' . bin2hex( random_bytes( 8 ) );
-		$this->path      = $this->directory . '/secrets.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable native directory for the encrypted sidecar fixture.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
+		$this->path         = $this->make_temp_dir( 'ran-booster-material-tag-' ) . '/secrets.php';
 		$this->secrets      = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
 		$this->observations = new InMemoryCredentialExpiryObservationStore();
 		$this->observations->read_material_tags_with( $this->secrets->credential_material_tag( ... ) );
@@ -46,14 +49,6 @@ final class CredentialMaterialTagTest extends TestCase {
 	protected function tearDown(): void {
 		$this->stop_log_capture();
 		InMemorySiteKeyStore::reset( $this->path );
-		foreach ( array( $this->path, $this->path . '.lock' ) as $file ) {
-			if ( is_file( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Removes only this fixture's disposable files.
-				unlink( $file );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Removes only this fixture's disposable directory.
-		rmdir( $this->directory );
 	}
 
 	/** @return iterable<string, array{string, array{bool, bool}}> */

@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace RAN\Tests\PackageRemoval;
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\AdoptionIdentity;
 use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
+use RAN\Package;
 use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\Storage\AbstractPackageRepository;
@@ -27,33 +31,32 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
  * Refs #1181. Unregistered (damaged or deleted) managed package discovery and State B unlink recovery.
  */
 final class UnregisteredManagedPackageRecoveryTest extends TestCase {
+	private bool $had_wpdb = false;
 	private mixed $previous_database;
 	private AttemptRepositoryDatabase $db;
 	private DeploymentAttemptRepository $attempts;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
-		$this->previous_database = $GLOBALS['wpdb'] ?? null;
+	#[Before]
+	protected function set_up(): void {
+		$this->had_wpdb          = array_key_exists( 'wpdb', $GLOBALS );
+		$this->previous_database = $this->had_wpdb ? $GLOBALS['wpdb'] : null;
 		$this->db                = new AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test database for lock and attempts.
 		$GLOBALS['wpdb'] = $this->db;
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
-		$this->attempts = new DeploymentAttemptRepository(
-			$this->db,
-			'wp_ran_booster_attempts',
-			database_lifecycle: $this->createStub( Database::class )
-		);
+		$this->attempts = new DeploymentAttemptRepository( $this->db, 'wp_ran_booster_attempts', database_lifecycle: $this->createStub( Database::class ) );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior test database global.
-		$GLOBALS['wpdb'] = $this->previous_database;
-		unset(
-			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
-			$GLOBALS['ran_booster_package_mutation_guard_multisite']
-		);
+	#[After]
+	protected function tear_down(): void {
+		if ( $this->had_wpdb ) {
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior test database global.
+			$GLOBALS['wpdb'] = $this->previous_database;
+		} else {
+			unset( $GLOBALS['wpdb'] );
+		}
+		unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'], $GLOBALS['ran_booster_package_mutation_guard_multisite'] );
 	}
 
 	/** @return iterable<string, array{string, string, int}> */
@@ -66,9 +69,9 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 	public function test_unavailable_managed_records_returns_only_unregistered_rows_across_providers_and_sources( string $type, string $unregistered_id, int $package_type ): void {
 		$healthy_id      = 'plugin' === $type ? 'healthy-plugin/healthy-plugin.php' : 'healthy-theme';
 		$second_id       = 'plugin' === $type ? 'deleted-bb/deleted-bb.php' : 'deleted-bb-theme';
-		$broken_token    = \RAN\AdoptionIdentity::create( 'gh', 'R_broken' );
-		$duplicate_token = \RAN\AdoptionIdentity::create( 'gh', 'R_broken_dup' );
-		$deleted_token   = \RAN\AdoptionIdentity::create( 'bb', 'R_deleted' );
+		$broken_token    = AdoptionIdentity::create( 'gh', 'R_broken' );
+		$duplicate_token = AdoptionIdentity::create( 'gh', 'R_broken_dup' );
+		$deleted_token   = AdoptionIdentity::create( 'bb', 'R_deleted' );
 		$fake_wpdb       = new class( array(
 			(object) array(
 				'package'    => $healthy_id,
@@ -101,9 +104,7 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				'adoption_token' => $deleted_token,
 			),
 		) ) extends \wpdb {
-			public string $prefix   = 'wp_';
 			public int $write_calls = 0;
-			public int $read_calls  = 0;
 
 			/** @param list<object> $fixture_rows */
 			public function __construct( private array $fixture_rows ) {
@@ -114,45 +115,6 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				unset( $query );
 				++$this->write_calls;
 				return 0;
-			}
-
-			public function get_charset_collate(): string {
-				return '';
-			}
-
-			/** @param string $text */
-			public function esc_like( $text ): string {
-				return (string) $text;
-			}
-
-			/**
-			 * @param string $query
-			 * @param mixed  ...$args
-			 */
-			public function prepare( $query, ...$args ): string {
-				unset( $args );
-				return (string) $query;
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param int         $x
-			 * @param int         $y
-			 */
-			public function get_var( $query = null, $x = 0, $y = 0 ): mixed {
-				unset( $query, $x, $y );
-				++$this->read_calls;
-				return null;
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param string      $output
-			 * @param int         $y
-			 */
-			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
-				unset( $query, $output, $y );
-				return null;
 			}
 
 			/**
@@ -167,13 +129,8 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 		};
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled storage fixture for unavailable_managed_records().
 		$GLOBALS['wpdb'] = $fake_wpdb;
-		$database        = $this->createStub( Database::class );
-		$repository      = new class( $database, $package_type, $healthy_id ) extends AbstractPackageRepository {
-			public function __construct(
-				Database $database,
-				private int $type_code,
-				private string $registered_identifier
-			) {
+		$repository      = new class( $this->createStub( Database::class ), $package_type, $healthy_id ) extends AbstractPackageRepository {
+			public function __construct( Database $database, private int $type_code, private string $registered_identifier ) {
 				parent::__construct( $database );
 			}
 
@@ -185,7 +142,7 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				return $identifier === $this->registered_identifier;
 			}
 
-			protected function package_from_installation( string $identifier ): \RAN\Package {
+			protected function package_from_installation( string $identifier ): Package {
 				unset( $identifier );
 				throw new \LogicException( 'Unavailable discovery must never hydrate packages.' );
 			}
@@ -194,8 +151,6 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				return new \RuntimeException( 'Not found.' );
 			}
 		};
-
-		$records = $repository->unavailable_managed_records();
 
 		self::assertSame(
 			array(
@@ -212,7 +167,7 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 					'source'     => 'branch',
 				),
 			),
-			$records
+			$repository->unavailable_managed_records()
 		);
 		self::assertSame(
 			array(
@@ -249,12 +204,7 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 	}
 
 	#[DataProvider( 'disk_state_provider' )]
-	public function test_unregistered_confirmation_and_unlink_never_delete_files_and_report_disk_state(
-		string $type,
-		string $identifier,
-		bool $absent_on_disk,
-		bool $postcondition_throws
-	): void {
+	public function test_unregistered_confirmation_and_unlink_never_delete_files_and_report_disk_state( string $type, string $identifier, bool $absent_on_disk, bool $postcondition_throws ): void {
 		$record  = $this->recovery_record( $type, $identifier );
 		$tracker = new class() {
 			public bool $unlinked = false;
@@ -346,23 +296,21 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 				'resolved_by'             => null,
 			),
 		);
-		try {
-			$service->unregistered_recovery_confirmation( $type, $identifier );
-			self::fail( 'Active deployment attempt must refuse confirmation.' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 'Unresolved deployment work prevents recovery.', $failure->getMessage() );
-		}
+		self::assert_runtime_refusal(
+			static fn (): array => $service->unregistered_recovery_confirmation( $type, $identifier ),
+			'Unresolved deployment work prevents recovery.',
+			'Active deployment attempt must refuse confirmation.'
+		);
 		$this->db->rows = array();
 
 		// 2. Live or malformed auto_updater.lock refuses unlink without reclaiming it.
 		foreach ( array( 'malformed', (string) ( time() + 600 ) ) as $held ) {
 			$this->db->option_rows['auto_updater.lock'] = $held;
-			try {
-				$service->recover_unregistered( $type, $identifier, $record['adoption_token'], $record['digest'] );
-				self::fail( 'Live or malformed updater lock must refuse unregistered unlink without reclaiming.' );
-			} catch ( \RuntimeException $failure ) {
-				self::assertSame( 'The updater lock requires recovery before continuing.', $failure->getMessage() );
-			}
+			self::assert_runtime_refusal(
+				static fn (): bool => $service->recover_unregistered( $type, $identifier, $record['adoption_token'], $record['digest'] ),
+				'The updater lock requires recovery before continuing.',
+				'Live or malformed updater lock must refuse unregistered unlink without reclaiming.'
+			);
 			self::assertSame( $held, $this->db->option_rows['auto_updater.lock'] );
 		}
 		unset( $this->db->option_rows['auto_updater.lock'] );
@@ -371,11 +319,20 @@ final class UnregisteredManagedPackageRecoveryTest extends TestCase {
 		$registered_gateway = $this->createStub( PackageRemovalGateway::class );
 		$registered_gateway->method( 'installed_targets' )->willReturn( array( $identifier => 'Healthy Now' ) );
 		$registered_service = new PackageRemovalService( $plugins, $themes, $registered_gateway, $this->attempts, new WordPressUpdaterLock() );
+		self::assert_runtime_refusal(
+			static fn (): array => $registered_service->unregistered_recovery_confirmation( $type, $identifier ),
+			'The package is registered in WordPress.',
+			'Registered package must not use unregistered recovery.'
+		);
+	}
+
+	/** @param callable(): mixed $action */
+	private static function assert_runtime_refusal( callable $action, string $expected_message, string $failure_message ): void {
 		try {
-			$registered_service->unregistered_recovery_confirmation( $type, $identifier );
-			self::fail( 'Registered package must not use unregistered recovery.' );
+			$action();
+			self::fail( $failure_message );
 		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 'The package is registered in WordPress.', $failure->getMessage() );
+			self::assertSame( $expected_message, $failure->getMessage() );
 		}
 	}
 

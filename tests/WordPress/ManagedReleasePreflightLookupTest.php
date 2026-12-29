@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
@@ -40,23 +41,21 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		);
 		$current    = 'public';
 		$references = array();
+		$record     = static function ( RepositoryReference $repository ) use ( &$references ): void {
+			$references[] = $repository->credential_id;
+			if ( 'package-profile' === $repository->credential_id ) {
+				throw self::request_failed( 'http_5xx', 503 );
+			}
+		};
 		$providers  = $this->release_metadata_registry(
-			list_releases: static function ( string $type, RepositoryReference $repository ) use ( &$references ): RepositoryReleaseCandidateList {
+			list_releases: static function ( string $type, RepositoryReference $repository ) use ( $record ): RepositoryReleaseCandidateList {
 				unset( $type );
-				$references[] = $repository->credential_id;
-				if ( 'package-profile' === $repository->credential_id ) {
-					throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
-				}
-
-				return new RepositoryReleaseCandidateList( array() );
+				$record( $repository );
+				return self::candidate_list();
 			},
-			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( &$references ): RepositoryReleaseInspection {
+			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $record ): RepositoryReleaseInspection {
 				unset( $type );
-				$references[] = $repository->credential_id;
-				if ( 'package-profile' === $repository->credential_id ) {
-					throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
-				}
-
+				$record( $repository );
 				return self::inspection( $release_id, $tag );
 			}
 		);
@@ -74,13 +73,13 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			'activate_plugins' => false,
 		);
 		try {
-			self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
-			self::assertTrue( $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '101', 'v2.0.0', 'stable' )?->ready() );
+			self::assertInstanceOf( RepositoryReleaseCandidateList::class, self::list_candidates( $facade ) );
+			self::assertTrue( self::inspect_candidate( $facade )?->ready() );
 
 			// A failed read under the package's own credential never falls back to the default lookup profile.
 			$current = 'explicit';
-			self::assertNull( $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
-			self::assertNull( $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '101', 'v2.0.0', 'stable' ) );
+			self::assertNull( self::list_candidates( $facade ) );
+			self::assertNull( self::inspect_candidate( $facade ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'] );
 		}
@@ -90,10 +89,12 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 
 	public function test_managed_release_reads_use_the_configured_public_lookup_profile_without_replacing_package_credentials(): void {
 		$packages           = array(
-			'public'         => $this->plugin_package(),
-			'explicit'       => $this->plugin_package( credential_id: 'package-profile' ),
-			'private'        => $this->plugin_package( is_private: true, credential_id: 'private-profile' ),
-			'private_lookup' => $this->plugin_package( is_private: true ),
+			'public'          => $this->plugin_package(),
+			'explicit'        => $this->plugin_package( credential_id: 'package-profile' ),
+			'private'         => $this->plugin_package( is_private: true, credential_id: 'private-profile' ),
+			'private_lookup'  => $this->plugin_package( is_private: true ),
+			'branch_public'   => $this->plugin_package( source: PackageSource::BRANCH ),
+			'branch_explicit' => $this->plugin_package( credential_id: 'package-profile', source: PackageSource::BRANCH ),
 		);
 		$current            = 'public';
 		$profiles           = new InMemoryPublicRepositoryLookupProfileStore();
@@ -107,7 +108,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				return;
 			}
 			if ( 'typed' === $failure_mode->value ) {
-				throw new ProviderRequestFailed( new ProviderFailure( 'http_5xx', 503 ) );
+				throw self::request_failed( 'http_5xx', 503 );
 			}
 			if ( 'domain' === $failure_mode->value ) {
 				throw new \RuntimeException( 'Fixture domain failure.' );
@@ -118,8 +119,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				unset( $type );
 				$references[] = $repository;
 				$maybe_fail( $repository );
-
-				return new RepositoryReleaseCandidateList( array() );
+				return self::candidate_list();
 			},
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( &$references, $failure_mode, $maybe_fail ): RepositoryReleaseInspection {
 				unset( $type );
@@ -128,7 +128,6 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 					throw RepositoryReleaseRejected::for_reason( $failure_mode->value );
 				}
 				$maybe_fail( $repository );
-
 				return self::inspection( $release_id, $tag );
 			}
 		);
@@ -140,32 +139,31 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			configured: true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
+		$switch             = static function ( string $pkg, ?string $mode = null ) use ( &$current, $failure_mode, &$references ): void {
+			$current    = $pkg;
+			$references = array();
+			if ( null !== $mode ) {
+				$failure_mode->value = $mode;
+			}
+		};
 
 		foreach ( array( 'public', 'explicit' ) as $current ) {
-			self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
-			self::assertTrue( $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '101', 'v2.0.0', 'stable' )?->ready() );
+			self::assertInstanceOf( RepositoryReleaseCandidateList::class, self::list_candidates( $facade ) );
+			self::assertTrue( self::inspect_candidate( $facade )?->ready() );
 		}
-
 		self::assertSame( array( 'public-profile', 'public-profile', 'package-profile', 'public-profile', 'package-profile', 'public-profile' ), self::credential_ids( $references ) );
 		self::assertSame( array_fill( 0, 6, false ), array_map( static fn ( RepositoryReference $reference ): bool => $reference->private, $references ) );
 
-		foreach ( array( 'digest_missing', 'release_incompatible' ) as $mode ) {
-			$failure_mode->value = $mode;
-			$inspection          = $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '102', 'v2.0.0', 'stable' );
-			if ( 'digest_missing' === $mode ) {
-				self::assertInstanceOf( ReleaseTrackingPreflight::class, $inspection );
-				self::assertSame( 'digest_missing', $inspection->reason_code() );
-				self::assertFalse( $inspection->ready() );
-			} else {
-				self::assertNull( $inspection );
-			}
-		}
-		$failure_mode->value = 'typed';
+		$failure_mode->value = 'digest_missing';
+		$inspection          = self::inspect_candidate( $facade, '102' );
+		self::assertInstanceOf( ReleaseTrackingPreflight::class, $inspection );
+		self::assertSame( array( 'digest_missing', false ), array( $inspection->reason_code(), $inspection->ready() ) );
+		$failure_mode->value = 'release_incompatible';
+		self::assertNull( self::inspect_candidate( $facade, '102' ) );
 
-		$current    = 'private';
-		$references = array();
-		self::assertNull( $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
-		self::assertNull( $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '101', 'v2.0.0', 'stable' ) );
+		$switch( 'private', 'typed' );
+		self::assertNull( self::list_candidates( $facade ) );
+		self::assertNull( self::inspect_candidate( $facade ) );
 		self::assertSame( array( 'private-profile', 'private-profile' ), self::credential_ids( $references ) );
 		self::assertSame( array( true, true ), array_map( static fn ( RepositoryReference $reference ): bool => $reference->private, $references ) );
 
@@ -181,50 +179,35 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		}
 		self::assertSame( array( 'list_release_candidates', 'inspect_release' ), array_slice( array_map( static fn ( string $line ): string => (string) preg_replace( '/\A.*"operation":"([a-z_]+)".*\z/', '$1', $line ), $lines ), -2 ) );
 
-		$failure_mode->value = 'none';
-		$current             = 'explicit';
-		$references          = array();
-		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
-		self::assertTrue( $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '103', 'v2.0.0', 'stable' )?->ready() );
+		$switch( 'explicit', 'none' );
+		self::assertInstanceOf( RepositoryReleaseCandidateList::class, self::list_candidates( $facade ) );
+		self::assertTrue( self::inspect_candidate( $facade, '103' )?->ready() );
 		self::assertSame( array( 'package-profile', 'package-profile' ), self::credential_ids( $references ) );
 
-		$failure_mode->value = 'domain';
-		$references          = array();
-		self::assertNull( $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
+		$switch( 'explicit', 'domain' );
+		self::assertNull( self::list_candidates( $facade ) );
 		self::assertSame( array( 'package-profile' ), self::credential_ids( $references ) );
 
-		$failure_mode->value = 'none';
-		$current             = 'private_lookup';
-		$references          = array();
-		self::assertNull( $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
-		self::assertNull( $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '101', 'v2.0.0', 'stable' ) );
+		$switch( 'private_lookup', 'none' );
+		self::assertNull( self::list_candidates( $facade ) );
+		self::assertNull( self::inspect_candidate( $facade ) );
 		self::assertSame( array(), $references );
 		self::assertNull( $packages['private_lookup']->get_repository()->reference->credential_id );
 
-		$packages['branch_public'] = $this->plugin_package( source: PackageSource::BRANCH );
-		$current                   = 'branch_public';
-		$profiles->profiles        = array( 'gh' => 'public-profile' );
-		$references                = array();
-		$preflight                 = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertNotNull( $preflight );
-		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code() );
+		$switch( 'branch_public' );
+		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, self::preflight( $facade )->code() );
 		self::assertSame( array( 'public-profile' ), self::credential_ids( $references ) );
 		self::assertNull( $packages['branch_public']->get_repository()->reference->credential_id );
 
-		$packages['branch_explicit'] = $this->plugin_package( credential_id: 'package-profile', source: PackageSource::BRANCH );
-		$current                     = 'branch_explicit';
-		$references                  = array();
-		$failure_mode->value         = 'typed';
-		$preflight                   = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertNotNull( $preflight );
-		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $preflight->code() );
+		$switch( 'branch_explicit', 'typed' );
+		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, self::preflight( $facade )->code() );
 		self::assertSame( array( 'package-profile', 'public-profile' ), self::credential_ids( $references ) );
 		self::assertSame( 'package-profile', $packages['branch_explicit']->get_repository()->reference->credential_id );
 
 		$references = array();
-		self::assertNull( $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 2, 'stable' ) );
+		self::assertNull( self::list_candidates( $facade, 2 ) );
 		self::assertSame( array(), $references );
-		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
+		self::assertInstanceOf( RepositoryReleaseCandidateList::class, self::list_candidates( $facade ) );
 		self::assertSame( array( 'package-profile', 'public-profile' ), self::credential_ids( $references ) );
 		self::assertSame( PackageSource::BRANCH, $packages['branch_explicit']->get_source() );
 	}
@@ -244,22 +227,15 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		$providers  = $this->release_metadata_registry(
 			list_releases: static function () use ( $reason ): RepositoryReleaseCandidateList {
 				if ( 'none' === $reason->value ) {
-					return new RepositoryReleaseCandidateList( array() );
+					return self::candidate_list();
 				}
-				if ( 'status_only' === $reason->value ) {
-					throw new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429 ) );
-				}
-
-				throw new ProviderRequestFailed( new ProviderFailure( $reason->value, 'http_5xx' === $reason->value ? 502 : 429 ) );
+				$code = 'status_only' === $reason->value ? 'rate_limited' : $reason->value;
+				throw self::request_failed( $code, 'http_5xx' === $code ? 502 : 429 );
 			},
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $reason ): RepositoryReleaseInspection {
 				++$reason->inspections;
 				$failure = 'public-profile' === $repository->credential_id ? ( $reason->fallback ?? $reason->value ) : $reason->value;
-				if ( 'none' === $failure && 'plugin' === $type ) {
-					return self::inspection( $release_id, $tag );
-				}
-
-				throw new ProviderRequestFailed( new ProviderFailure( $failure, 'http_5xx' === $failure ? 502 : 429 ) );
+				return 'none' === $failure && 'plugin' === $type ? self::inspection( $release_id, $tag ) : throw self::request_failed( $failure, 'http_5xx' === $failure ? 502 : 429 );
 			}
 		);
 		[ $facade ] = $this->lookup_facade(
@@ -270,11 +246,10 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			configured: true,
 			public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
 		);
-		$list       = static fn (): ?RepositoryReleaseCandidateList => $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
 
 		// Anonymous public lookup that was rate-limited: the provider is reported, secondary throttling included.
 		foreach ( array( 'rate_limited', 'rate_limited_secondary', 'status_only' ) as $reason->value ) {
-			self::assertNull( $list(), $reason->value );
+			self::assertNull( self::list_candidates( $facade ), $reason->value );
 			self::assertSame( 'gh', $facade->anonymous_rate_limit_provider(), $reason->value );
 		}
 		// A limit reported only by its HTTP status still names the provider, with no time.
@@ -286,54 +261,49 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$facade->lookup_rate_limit()
 		);
 
-		// An unrelated outage is not helped by a lookup credential.
-		$reason->value = 'http_5xx';
-		self::assertNull( $list() );
-		self::assertNull( $facade->anonymous_rate_limit_provider() );
-
-		// A selected lookup credential, or a package credential, is already in use.
-		$reason->value      = 'rate_limited';
-		$profiles->profiles = array( 'gh' => 'public-profile' );
-		self::assertNull( $list() );
-		self::assertNull( $facade->anonymous_rate_limit_provider() );
-		$profiles->profiles = array();
-		$current            = 'explicit';
-		self::assertNull( $list() );
-		self::assertNull( $facade->anonymous_rate_limit_provider() );
-		self::assertNotNull( $facade->lookup_rate_limit() );
+		// Outages, selected lookup credentials, and package credentials do not report an anonymous hint.
+		foreach ( array(
+			array( 'http_5xx', 'public', array(), false ),
+			array( 'rate_limited', 'public', array( 'gh' => 'public-profile' ), false ),
+			array( 'rate_limited', 'explicit', array(), true ),
+		) as [ $reason->value, $current, $profiles->profiles, $expect_limit ] ) {
+			self::assertNull( self::list_candidates( $facade ) );
+			self::assertNull( $facade->anonymous_rate_limit_provider() );
+			if ( $expect_limit ) {
+				self::assertNotNull( $facade->lookup_rate_limit() );
+			}
+		}
 
 		// A successful listing clears the previous report.
 		$current = 'public';
-		self::assertNull( $list() );
+		self::assertNull( self::list_candidates( $facade ) );
 		self::assertSame( 'gh', $facade->anonymous_rate_limit_provider() );
 		$reason->value = 'none';
-		self::assertInstanceOf( RepositoryReleaseCandidateList::class, $list() );
+		self::assertInstanceOf( RepositoryReleaseCandidateList::class, self::list_candidates( $facade ) );
 		self::assertNull( $facade->anonymous_rate_limit_provider() );
 
-		$inspect = static fn (): ?ReleaseTrackingPreflight => $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, '101', 'v2.0.0', 'stable' );
 		$results = array();
 		foreach ( array( 'rate_limited', 'rate_limited_secondary' ) as $reason->value ) {
-			$results[] = $inspect()?->reason_code();
+			$results[] = self::inspect_candidate( $facade )?->reason_code();
 			self::assertSame( 'gh', $facade->anonymous_rate_limit_provider() );
 		}
 		$reason->value = 'http_5xx';
-		$results[]     = $inspect();
+		$results[]     = self::inspect_candidate( $facade );
 		self::assertNull( $facade->anonymous_rate_limit_provider() );
 		$current            = 'explicit';
 		$profiles->profiles = array( 'gh' => 'public-profile' );
 		$reason->value      = 'rate_limited';
-		$results[]          = $inspect()?->reason_code();
+		$results[]          = self::inspect_candidate( $facade )?->reason_code();
 		self::assertNull( $facade->anonymous_rate_limit_provider() );
 		self::assertSame( 5, $reason->inspections );
 
 		$reason->fallback = 'none';
-		$results[]        = $inspect()?->ready();
+		$results[]        = self::inspect_candidate( $facade )?->ready();
 		self::assertNull( $facade->lookup_rate_limit() );
 		$reason->fallback = 'http_5xx';
-		$results[]        = $inspect();
+		$results[]        = self::inspect_candidate( $facade );
 		self::assertNull( $facade->lookup_rate_limit() );
-		self::assertSame( 9, $reason->inspections );
-		self::assertSame( array( 'rate_limited', 'rate_limited', null, 'rate_limited', true, null ), $results );
+		self::assertSame( array( 9, array( 'rate_limited', 'rate_limited', null, 'rate_limited', true, null ) ), array( $reason->inspections, $results ) );
 	}
 
 	public function test_an_anonymous_rate_limit_with_a_retry_time_pauses_anonymous_lookups_only(): void {
@@ -345,36 +315,26 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				list_releases: static function ( string $type, RepositoryReference $repository ) use ( &$credentials ): RepositoryReleaseCandidateList {
 					unset( $type );
 					$credentials[] = $repository->credential_id;
-
-					throw new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3540 ) );
+					throw self::request_failed( 'rate_limited', 429, 3540 );
 				}
 			);
-			[ $facade ]  = $this->lookup_facade(
-				$this->plugin_package(),
-				$providers,
-				configured: true,
-				public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider )
-			);
-			$list        = static fn (): ?RepositoryReleaseCandidateList => $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
+			[ $facade ]  = $this->lookup_facade( $this->plugin_package(), $providers, configured: true, public_lookup_profile: static fn ( string $provider ): ?string => $profiles->get( $provider ) );
 
 			$before = time();
-			self::assertNull( $list() );
+			self::assertNull( self::list_candidates( $facade ) );
 			$retry_at = $facade->lookup_rate_limit()['retry_at'] ?? null;
 			self::assertIsInt( $retry_at );
 			self::assertGreaterThanOrEqual( $before + 3540, $retry_at );
 			self::assertSame( $retry_at, $GLOBALS['ran_booster_cooldown_transients']['ran_booster_anonymous_cooldown_gh']['value'] ?? null );
 
 			// While it lasts, an anonymous lookup is not sent and reports the same limit and retry time.
-			self::assertNull( $list() );
-			self::assertSame( array( null ), $credentials );
-			self::assertSame( 'gh', $facade->anonymous_rate_limit_provider() );
-			self::assertSame( $retry_at, $facade->lookup_rate_limit()['retry_at'] ?? null );
+			self::assertNull( self::list_candidates( $facade ) );
+			self::assertSame( array( array( null ), 'gh', $retry_at ), array( $credentials, $facade->anonymous_rate_limit_provider(), $facade->lookup_rate_limit()['retry_at'] ?? null ) );
 
 			// A lookup credential is never paused by the anonymous cooldown.
 			$profiles->profiles = array( 'gh' => 'public-profile' );
-			self::assertNull( $list() );
-			self::assertSame( array( null, 'public-profile' ), $credentials );
-			self::assertNull( $facade->anonymous_rate_limit_provider() );
+			self::assertNull( self::list_candidates( $facade ) );
+			self::assertSame( array( array( null, 'public-profile' ), null ), array( $credentials, $facade->anonymous_rate_limit_provider() ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_cooldown_transients'] );
 		}
@@ -386,30 +346,17 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			list_releases: static function ( string $type, RepositoryReference $repository ) use ( &$references ): RepositoryReleaseCandidateList {
 				unset( $type );
 				$references[] = $repository;
-				if ( 'package-profile' === $repository->credential_id ) {
-					throw new ProviderRequestFailed( new ProviderFailure( 'permission_denied', 403 ) );
-				}
-
-				return new RepositoryReleaseCandidateList( array() );
+				return 'package-profile' === $repository->credential_id ? throw self::request_failed( 'permission_denied', 403 ) : self::candidate_list();
 			}
 		);
-		[ $facade, $store ] = $this->lookup_facade(
-			$this->plugin_package( is_private: true, credential_id: 'package-profile', source: PackageSource::BRANCH ),
-			$providers,
-			public_lookup_profile: static fn (): string => 'public-profile'
-		);
+		[ $facade, $store ] = $this->lookup_facade( $this->plugin_package( is_private: true, credential_id: 'package-profile', source: PackageSource::BRANCH ), $providers, public_lookup_profile: static fn (): string => 'public-profile' );
 
-		$preflight = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertNotNull( $preflight );
-		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $preflight->code() );
+		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, self::preflight( $facade )->code() );
 		self::assertSame( array( 'package-profile' ), self::credential_ids( $references ) );
 
 		$references = array();
 		$result     = $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertFalse( $result->successful() );
-		self::assertSame( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, $result->code() );
-		self::assertSame( array( 'package-profile' ), self::credential_ids( $references ) );
-		self::assertSame( array(), $store->transitions );
+		self::assertSame( array( false, ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, array( 'package-profile' ), array() ), array( $result->successful(), $result->code(), self::credential_ids( $references ), $store->transitions ) );
 	}
 
 	public function test_provider_preflight_fails_closed_across_identity_channel_and_operational_boundaries(): void {
@@ -421,23 +368,12 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			list_releases: static function () use ( $mode ): RepositoryReleaseCandidateList {
 				return match ( $mode->value ) {
 					'operational'         => throw new \RuntimeException( 'token=must-not-escape' ),
-					'none'                => new RepositoryReleaseCandidateList( array() ),
-					'fallback'            => new RepositoryReleaseCandidateList(
-						array(
-							self::candidate( '101', 'v3.0.0', '3.0.0', '2026-08-17T12:00:00Z', array() ),
-							self::candidate( '102', 'v2.0.0', '2.0.0', '2026-08-16T12:00:00Z' ),
-						)
-					),
-					'incompatible_budget' => new RepositoryReleaseCandidateList(
-						array(
-							self::candidate( '101', 'v3.0.0', '3.0.0', '2026-08-17T12:00:00Z' ),
-							self::candidate( '102', 'v2.5.0', '2.5.0', '2026-08-16T12:00:00Z' ),
-							self::candidate( '103', 'v2.0.0', '2.0.0', '2026-08-15T12:00:00Z' ),
-						)
-					),
-					'channel'             => new RepositoryReleaseCandidateList( array( self::candidate( '101', 'v2.0.0-beta', '2.0.0-beta', '2026-08-17T12:00:00Z', prerelease: true ) ) ),
-					'hyphenated_stable'   => new RepositoryReleaseCandidateList( array( self::candidate( '101', 'v2026-08', '2026-08', '2026-08-17T12:00:00Z' ) ) ),
-					default               => new RepositoryReleaseCandidateList( array( self::candidate( '101', 'v2.0.0', '2.0.0', '2026-08-17T12:00:00Z' ) ) ),
+					'none'                => self::candidate_list(),
+					'fallback'            => self::candidate_list( self::candidate( '101', 'v3.0.0', '3.0.0', '2026-08-17T12:00:00Z', array() ), self::candidate( '102', 'v2.0.0', '2.0.0', '2026-08-16T12:00:00Z' ) ),
+					'incompatible_budget' => self::candidate_list( self::candidate( '101', 'v3.0.0', '3.0.0', '2026-08-17T12:00:00Z' ), self::candidate( '102', 'v2.5.0', '2.5.0', '2026-08-16T12:00:00Z' ), self::candidate( '103', 'v2.0.0', '2.0.0', '2026-08-15T12:00:00Z' ) ),
+					'channel'             => self::candidate_list( self::candidate( '101', 'v2.0.0-beta', '2.0.0-beta', '2026-08-17T12:00:00Z', prerelease: true ) ),
+					'hyphenated_stable'   => self::candidate_list( self::candidate( '101', 'v2026-08', '2026-08', '2026-08-17T12:00:00Z' ) ),
+					default               => self::candidate_list( self::candidate( '101', 'v2.0.0', '2.0.0', '2026-08-17T12:00:00Z' ) ),
 				};
 			},
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $mode, &$inspection_calls ): RepositoryReleaseInspection {
@@ -447,13 +383,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 					throw RepositoryReleaseRejected::for_reason( 'fallback' === $mode->value ? 'package_asset_missing' : 'release_incompatible' );
 				}
 
-				return self::inspection(
-					'release_id' === $mode->value ? '999' : $release_id,
-					'tag' === $mode->value ? 'v2.0.1' : $tag,
-					'version' === $mode->value ? '2.0.1' : ( 'hyphenated_stable' === $mode->value ? '2026-08' : '2.0.0' ),
-					'package_root' === $mode->value ? 'other' : 'example',
-					'main_file' === $mode->value ? 'other.php' : 'example.php'
-				);
+				return self::inspection( 'release_id' === $mode->value ? '999' : $release_id, 'tag' === $mode->value ? 'v2.0.1' : $tag, 'version' === $mode->value ? '2.0.1' : ( 'hyphenated_stable' === $mode->value ? '2026-08' : '2.0.0' ), 'package_root' === $mode->value ? 'other' : 'example', 'main_file' === $mode->value ? 'other.php' : 'example.php' );
 			}
 		);
 		[ $facade, $store, $lock ] = $this->lookup_facade( $this->plugin_package( source: PackageSource::BRANCH ), $providers );
@@ -465,20 +395,15 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			'package_root' => 'other/example.php',
 			'main_file'    => 'example/other.php',
 		) as $mode->value => $expected_detail ) {
-			$result = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-			self::assertNotNull( $result, $mode->value );
-			self::assertSame( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, $result->code(), $mode->value );
-			self::assertSame( 'release_identity_mismatch', $result->reason_code(), $mode->value );
+			$result = self::preflight( $facade );
 			// The ZIP's layout is named only when that is what differs.
-			self::assertSame( $expected_detail, $result->detail_text(), $mode->value );
+			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', $expected_detail ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $mode->value );
 		}
 
 		$calls_before_fallback = $inspection_calls;
 		$mode->value           = 'fallback';
-		$result                = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertNotNull( $result );
-		self::assertSame( array( ReleaseTrackingPreflight::READY, 'v2.0.0', '3.0.0', 'package_asset_missing' ), array( $result->code(), $result->release_tag(), $result->detail_text(), $result->reason_code() ) );
-		self::assertSame( 2, $inspection_calls - $calls_before_fallback );
+		$result                = self::preflight( $facade );
+		self::assertSame( array( ReleaseTrackingPreflight::READY, 'v2.0.0', '3.0.0', 'package_asset_missing', 2 ), array( $result->code(), $result->release_tag(), $result->detail_text(), $result->reason_code(), $inspection_calls - $calls_before_fallback ) );
 
 		foreach ( array(
 			'channel'           => array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'invalid_release' ),
@@ -486,8 +411,7 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			'operational'       => array( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, 'provider_unavailable' ),
 			'hyphenated_stable' => array( ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, null ),
 		) as $mode->value => [ $expected_code, $expected_reason ] ) {
-			$result = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-			self::assertNotNull( $result, $mode->value );
+			$result = self::preflight( $facade );
 			self::assertSame( $expected_code, $result->code(), $mode->value );
 			if ( null !== $expected_reason ) {
 				self::assertSame( $expected_reason, $result->reason_code(), $mode->value );
@@ -499,12 +423,8 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 
 		$calls_before_budget = $inspection_calls;
 		$mode->value         = 'incompatible_budget';
-		$result              = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertNotNull( $result );
-		self::assertSame( array( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, 'release_incompatible', 'v3.0.0' ), array( $result->code(), $result->reason_code(), $result->detail_text() ) );
-		self::assertSame( 2, $inspection_calls - $calls_before_budget );
-		self::assertSame( array(), $store->transitions );
-		self::assertSame( 0, $lock->acquires );
+		$result              = self::preflight( $facade );
+		self::assertSame( array( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, 'release_incompatible', 'v3.0.0', 2, array(), 0 ), array( $result->code(), $result->reason_code(), $result->detail_text(), $inspection_calls - $calls_before_budget, $store->transitions, $lock->acquires ) );
 	}
 
 	public function test_preflight_looks_past_one_release_built_for_another_folder_or_main_file(): void {
@@ -514,20 +434,9 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			public int $releases = 3;
 		};
 		$inspected                 = array();
+		$all_candidates            = array( self::candidate( '101', 'v3.0.0', '3.0.0', '2026-08-17T12:00:00Z' ), self::candidate( '102', 'v2.5.0', '2.5.0', '2026-08-16T12:00:00Z' ), self::candidate( '103', 'v2.0.0', '2.0.0', '2026-08-15T12:00:00Z' ) );
 		$providers                 = $this->release_metadata_registry(
-			list_releases: static function () use ( $plan ): RepositoryReleaseCandidateList {
-				return new RepositoryReleaseCandidateList(
-					array_slice(
-						array(
-							self::candidate( '101', 'v3.0.0', '3.0.0', '2026-08-17T12:00:00Z' ),
-							self::candidate( '102', 'v2.5.0', '2.5.0', '2026-08-16T12:00:00Z' ),
-							self::candidate( '103', 'v2.0.0', '2.0.0', '2026-08-15T12:00:00Z' ),
-						),
-						0,
-						$plan->releases
-					)
-				);
-			},
+			list_releases: static fn (): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList( array_slice( $all_candidates, 0, $plan->releases ) ),
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $plan, &$inspected ): RepositoryReleaseInspection {
 				unset( $type, $repository );
 				$inspected[] = $release_id;
@@ -555,203 +464,111 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 			$plan->shapes   = $case_shapes;
 			$plan->releases = $case_releases;
 			$inspected      = array();
-			$result         = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-			self::assertNotNull( $result );
 
-			return $result;
+			return self::preflight( $facade );
 		};
 
-		$directory = sys_get_temp_dir() . '/ran-booster-layout-skip-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated capture fixture.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$capture = new \RAN\Logging\TemporaryDebugCapture( $directory . '/capture.json', static fn (): int => strtotime( '2026-11-28T12:00:00Z' ) );
-		$capture->start();
-		\RAN\Logging\BoosterLogger::configure_capture( $capture );
-		try {
-			// A newest release built for another folder or main file is skipped; the next compatible release is offered.
-			foreach ( array( 'root', 'main' ) as $shape ) {
-				$result = $run( array( '101' => $shape ) );
-				self::assertSame( array( ReleaseTrackingPreflight::READY, 'v2.5.0', '102', 'release_identity_mismatch', '3.0.0' ), array( $result->code(), $result->release_tag(), $result->release_identity(), $result->reason_code(), $result->detail_text() ), $shape );
-				self::assertSame( array( '101', '102' ), $inspected, $shape );
-			}
-			$entries = array_column( $capture->snapshot()['entries'], 'line' );
-		} finally {
-			\RAN\Logging\BoosterLogger::configure_capture( null );
-			if ( ! is_link( $directory ) && is_dir( $directory ) ) {
-				$files = scandir( $directory );
-				if ( is_array( $files ) ) {
-					foreach ( $files as $entry ) {
-						if ( '.' === $entry || '..' === $entry ) {
-							continue;
-						}
-						$path = $directory . '/' . $entry;
-						if ( is_link( $path ) || is_file( $path ) ) {
-							// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated capture fixture.
-							unlink( $path );
-						}
-					}
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated capture fixture.
-				rmdir( $directory );
-			}
+		// A newest release built for another folder or main file is skipped; the next compatible release is offered.
+		foreach ( array( 'root', 'main' ) as $shape ) {
+			$result = $run( array( '101' => $shape ) );
+			self::assertSame( array( ReleaseTrackingPreflight::READY, 'v2.5.0', '102', 'release_identity_mismatch', '3.0.0', array( '101', '102' ) ), array( $result->code(), $result->release_tag(), $result->release_identity(), $result->reason_code(), $result->detail_text(), $inspected ), $shape );
 		}
 		// Each skip writes one line holding only its codes.
-		self::assertSame( array_fill( 0, 2, '[ran-booster] release layout mismatch {"event":"release_layout_mismatch","outcome_code":"release_identity_mismatch"}' ), $entries );
+		self::assertSame( array_fill( 0, 2, '[ran-booster] release layout mismatch {"event":"release_layout_mismatch","outcome_code":"release_identity_mismatch"}' ), $this->captured_log_lines() );
 
-		// After a layout skip, a listing-versus-inspection disagreement still stops the check, without naming a layout.
-		foreach ( array( 'id', 'tag', 'version' ) as $shape ) {
-			$result = $run(
-				array(
-					'101' => 'root',
-					'102' => $shape,
-				)
-			);
-			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '' ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $shape );
-		}
-
-		// Within the two-inspection bound, the newest release names the failure: its layout ...
-		foreach ( array( 'main', 'incompatible' ) as $second ) {
-			$result = $run(
-				array(
-					'101' => 'root',
-					'102' => $second,
-				)
-			);
-			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', 'other/example.php' ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $second );
-			self::assertSame( array( '101', '102' ), $inspected, $second );
-		}
-
-		// A layout too long to show is still a layout rejection, never a provider-shaped result that workflow setup accepts.
-		foreach ( array(
-			'single release'           => array( array( '101' => 'long' ), 1, array( '101' ) ),
-			'exhausted fallback'       => array(
-				array(
-					'101' => 'long',
-					'102' => 'root',
-				),
-				3,
-				array( '101', '102' ),
-			),
-			'before a provider reject' => array(
-				array(
-					'101' => 'long',
-					'102' => 'incompatible',
-				),
-				3,
-				array( '101', '102' ),
-			),
-		) as $case => [ $case_shapes, $case_releases, $expected ] ) {
-			$result = $run( $case_shapes, $case_releases );
-			self::assertSame( array( ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '' ), array( $result->code(), $result->reason_code(), $result->detail_text() ), $case );
-			self::assertSame( $expected, $inspected, $case );
-		}
-
-		// ... or the provider's rejection, as before.
-		$result = $run(
-			array(
-				'101' => 'incompatible',
-				'102' => 'root',
-			)
+		// Disagreement after skip, exhausted two-inspection budget, overly long layout, and provider rejection.
+		$pair = static fn ( string $first, string $second ): array => array(
+			'101' => $first,
+			'102' => $second,
 		);
-		self::assertSame( array( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, 'release_incompatible', 'v3.0.0' ), array( $result->code(), $result->reason_code(), $result->detail_text() ) );
-		self::assertSame( array( '101', '102' ), $inspected );
-		self::assertSame( array(), $store->transitions );
-		self::assertSame( 0, $lock->acquires );
+		foreach ( array(
+			'skip then id mismatch'      => array( $pair( 'root', 'id' ), 3, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '', array( '101', '102' ) ),
+			'skip then tag mismatch'     => array( $pair( 'root', 'tag' ), 3, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '', array( '101', '102' ) ),
+			'skip then version mismatch' => array( $pair( 'root', 'version' ), 3, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '', array( '101', '102' ) ),
+			'two layout skips'           => array( $pair( 'root', 'main' ), 3, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', 'other/example.php', array( '101', '102' ) ),
+			'layout then incompatible'   => array( $pair( 'root', 'incompatible' ), 3, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', 'other/example.php', array( '101', '102' ) ),
+			'single long layout'         => array( array( '101' => 'long' ), 1, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '', array( '101' ) ),
+			'long then layout'           => array( $pair( 'long', 'root' ), 3, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '', array( '101', '102' ) ),
+			'long then incompatible'     => array( $pair( 'long', 'incompatible' ), 3, ReleaseTrackingPreflight::INVALID_RELEASE_ASSETS, 'release_identity_mismatch', '', array( '101', '102' ) ),
+			'incompatible then layout'   => array( $pair( 'incompatible', 'root' ), 3, ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, 'release_incompatible', 'v3.0.0', array( '101', '102' ) ),
+		) as $case => [ $case_shapes, $case_releases, $expected_code, $expected_reason, $expected_detail, $expected_inspected ] ) {
+			$result = $run( $case_shapes, $case_releases );
+			self::assertSame( array( $expected_code, $expected_reason, $expected_detail, $expected_inspected ), array( $result->code(), $result->reason_code(), $result->detail_text(), $inspected ), $case );
+		}
+		self::assertSame( array( array(), 0 ), array( $store->transitions, $lock->acquires ) );
 	}
 
-	public function test_enable_reports_why_no_release_was_eligible_and_inspects_zip_less_releases(): void {
-		$package = $this->plugin_package( source: PackageSource::BRANCH );
-		$store   = new RuntimeReleaseStore();
-		$lock    = new RuntimeUpdaterLock();
-		$one     = array( 'example.zip' );
-		$two     = array( 'a.zip', 'b.zip' );
-		// Each row: [ newest_assets, second_assets, inspect_reason, expected_reason, expected_inspections, expected_detail, newest_tag ].
-		$cases = array(
-			'none'                => array( array(), array(), 'release_incompatible', 'no_releases', 0, '', 'v3.0.0' ),
+	/** @return array<string, array{0: list<string>, 1: list<string>, 2: string, 3: string, 4?: bool, 5?: int, 6?: string, 7?: string}> */
+	public static function provide_ineligible_enable_cases(): array {
+		$one = array( 'example.zip' );
+		$two = array( 'a.zip', 'b.zip' );
+
+		return array(
+			'none'                => array( array(), array(), 'release_incompatible', 'no_releases', true, 0, '' ),
 			// The listing's asset names are not trusted to be complete, so a release listed without a ZIP is still inspected.
-			// They only choose the wording after inspection has rejected the release.
-			'no_zip'              => array( array(), array(), 'package_asset_missing', 'package_asset_missing', 2, 'v3.0.0', 'v3.0.0' ),
-			'two_zips'            => array( $two, $two, 'package_asset_ambiguous', 'package_asset_ambiguous', 2, 'v3.0.0', 'v3.0.0' ),
-			'incompatible'        => array( $one, $one, 'release_incompatible', 'release_incompatible', 2, 'v3.0.0', 'v3.0.0' ),
-			// The newest release names the reason even when the one before it was rejected differently.
-			'newest_one'          => array( $one, array(), 'release_incompatible', 'release_incompatible', 2, 'v3.0.0', 'v3.0.0' ),
-			'newest_none'         => array( array(), $two, 'package_asset_missing', 'package_asset_missing', 2, 'v3.0.0', 'v3.0.0' ),
-			// A provider's own reason wins only when Core has copy for it; a known code without copy, an unknown
-			// one and a malformed one fall back to the reason the listing shows.
-			'detail_explained'    => array( $one, array(), 'package_asset_ambiguous', 'package_asset_ambiguous', 2, 'v3.0.0', 'v3.0.0' ),
-			'digest_missing'      => array( array(), array(), 'digest_missing', 'digest_missing', 2, 'v3.0.0', 'v3.0.0' ),
-			'digest_failure_wins' => array( array(), array(), 'release_incompatible', 'release_incompatible', 2, 'v3.0.0', 'v3.0.0' ),
-			'detail_known'        => array( $one, array(), 'package_header_missing', 'release_incompatible', 2, 'v3.0.0', 'v3.0.0' ),
+			'no_zip'              => array( array(), array(), 'package_asset_missing', 'package_asset_missing' ),
+			'two_zips'            => array( $two, $two, 'package_asset_ambiguous', 'package_asset_ambiguous' ),
+			'incompatible'        => array( $one, $one, 'release_incompatible', 'release_incompatible' ),
+			'newest_one'          => array( $one, array(), 'release_incompatible', 'release_incompatible' ),
+			'newest_none'         => array( array(), $two, 'package_asset_missing', 'package_asset_missing' ),
+			'detail_explained'    => array( $one, array(), 'package_asset_ambiguous', 'package_asset_ambiguous' ),
+			'digest_missing'      => array( array(), array(), 'digest_missing', 'digest_missing' ),
+			'digest_failure_wins' => array( array(), array(), 'release_incompatible', 'release_incompatible' ),
+			'detail_known'        => array( $one, array(), 'package_header_missing', 'release_incompatible' ),
 			// A tag with a character a redirect cannot carry gives no detail, so the generic copy is used.
-			'plus_tag'            => array( array(), array(), 'package_asset_missing', 'package_asset_missing', 2, '', 'v3.0.0+build.1' ),
-			'detail_other'        => array( $one, array(), 'release_incompatible', 'release_incompatible', 2, 'v3.0.0', 'v3.0.0' ),
-			'detail_bad'          => array( $two, array(), 'package_asset_ambiguous', 'package_asset_ambiguous', 2, 'v3.0.0', 'v3.0.0' ),
-			// A failure the provider carries wins over its legacy detail and over the listing's ZIP count; one Core has
-			// no wording for falls back to the listing.
-			'failure_missing'     => array( $two, array(), 'package_asset_missing', 'package_asset_missing', 2, 'v3.0.0', 'v3.0.0' ),
-			'failure_generic'     => array( $two, array(), 'release_incompatible', 'release_incompatible', 2, 'v3.0.0', 'v3.0.0' ),
-			'failure_wins'        => array( $one, array(), 'package_asset_missing', 'package_asset_missing', 2, 'v3.0.0', 'v3.0.0' ),
-			'failure_other'       => array( $two, array(), 'package_asset_ambiguous', 'package_asset_ambiguous', 2, 'v3.0.0', 'v3.0.0' ),
+			'plus_tag'            => array( array(), array(), 'package_asset_missing', 'package_asset_missing', false, 2, '', 'v3.0.0+build.1' ),
+			'detail_other'        => array( $one, array(), 'release_incompatible', 'release_incompatible' ),
+			'detail_bad'          => array( $two, array(), 'package_asset_ambiguous', 'package_asset_ambiguous' ),
+			'failure_missing'     => array( $two, array(), 'package_asset_missing', 'package_asset_missing' ),
+			'failure_generic'     => array( $two, array(), 'release_incompatible', 'release_incompatible' ),
+			'failure_wins'        => array( $one, array(), 'package_asset_missing', 'package_asset_missing' ),
+			'failure_other'       => array( $two, array(), 'package_asset_ambiguous', 'package_asset_ambiguous' ),
 		);
+	}
 
-		$mode         = new class() {
-			public string $value = 'none';
-		};
-		$inspections  = 0;
-		$providers    = $this->release_metadata_registry(
-			list_releases: static function () use ( $mode, $cases ): RepositoryReleaseCandidateList {
-				if ( 'none' === $mode->value ) {
-					return new RepositoryReleaseCandidateList( array() );
-				}
-				[ $newest_assets, $second_assets, , , , , $newest_tag ] = $cases[ $mode->value ];
-
-				return new RepositoryReleaseCandidateList(
-					array(
-						self::candidate( '101', $newest_tag, '3.0.0', '2026-08-17T12:00:00Z', $newest_assets ),
-						self::candidate( '102', 'v2.0.0', '2.0.0', '2026-08-16T12:00:00Z', $second_assets ),
-						self::candidate( '103', 'v1.0.0', '1.0.0', '2026-08-15T12:00:00Z', $newest_assets ),
-					)
-				);
-			},
-			inspect: static function () use ( &$inspections, $mode, $cases ): RepositoryReleaseInspection {
+	/**
+	 * @param list<string> $newest_assets
+	 * @param list<string> $second_assets
+	 */
+	#[DataProvider( 'provide_ineligible_enable_cases' )]
+	public function test_enable_reports_why_no_release_was_eligible_and_inspects_zip_less_releases(
+		array $newest_assets,
+		array $second_assets,
+		string $inspect_reason,
+		string $expected_reason,
+		bool $empty_list = false,
+		int $expected_inspections = 2,
+		string $expected_detail = 'v3.0.0',
+		string $newest_tag = 'v3.0.0'
+	): void {
+		$inspections        = 0;
+		$providers          = $this->release_metadata_registry(
+			list_releases: static fn (): RepositoryReleaseCandidateList => $empty_list
+				? self::candidate_list()
+				: self::candidate_list( self::candidate( '101', $newest_tag, '3.0.0', '2026-08-17T12:00:00Z', $newest_assets ), self::candidate( '102', 'v2.0.0', '2.0.0', '2026-08-16T12:00:00Z', $second_assets ), self::candidate( '103', 'v1.0.0', '1.0.0', '2026-08-15T12:00:00Z', $newest_assets ) ),
+			inspect: static function () use ( &$inspections, $inspect_reason ): never {
 				++$inspections;
-				throw RepositoryReleaseRejected::for_reason( $cases[ $mode->value ][2] );
+				throw RepositoryReleaseRejected::for_reason( $inspect_reason );
 			}
 		);
-		$build_facade = fn (): NativeReleaseTrackingFacade => $this->lookup_facade( $package, $providers, store: $store, lock: $lock )[0];
+		[ $facade, $store ] = $this->lookup_facade( $this->plugin_package( source: PackageSource::BRANCH ), $providers );
 
-		foreach ( $cases as $case => [ , , , $reason, $expected_inspections, $detail ] ) {
-			$mode->value = $case;
-			$inspections = 0;
-			$result      = $build_facade()->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
+		$result = $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
+		self::assertSame( array( false, 'release_unavailable', $expected_reason, $expected_detail, $expected_inspections, array() ), array( $result->successful(), $result->code(), $result->reason(), $result->detail(), $inspections, $store->transitions ) );
+	}
 
-			self::assertFalse( $result->successful(), $case );
-			self::assertSame( 'release_unavailable', $result->code(), $case );
-			self::assertSame( $reason, $result->reason(), $case );
-			self::assertSame( $detail, $result->detail(), $case );
-			self::assertSame( $expected_inspections, $inspections, $case );
-		}
-		self::assertSame( array(), $store->transitions );
-
+	public function test_enable_refuses_unknown_repository_source_without_reporting_a_release_reason(): void {
+		[ $facade ] = $this->lookup_facade( $this->plugin_package( source: PackageSource::BRANCH ), $this->release_metadata_registry() );
 		$this->repository_rows[ "plugin\0" . self::NATIVE_PLUGIN ]->source = 'unknown';
-		$guard = $build_facade()->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertSame( 'release_unavailable', $guard->code() );
-		self::assertSame( '', $guard->reason() );
+
+		$guard = $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
+		self::assertSame( array( 'release_unavailable', '' ), array( $guard->code(), $guard->reason() ) );
 	}
 
 	public function test_provider_preflight_requires_the_complete_read_facet_set_before_remote_work(): void {
-		[ $facade, $store, $lock ] = $this->lookup_facade(
-			$this->plugin_package( provider: 'partial', source: PackageSource::BRANCH ),
-			$this->metadata_only_registry( 'partial', 'https://partial.example/' )
-		);
+		[ $facade, $store, $lock ] = $this->lookup_facade( $this->plugin_package( provider: 'partial', source: PackageSource::BRANCH ), $this->metadata_only_registry( 'partial', 'https://partial.example/' ) );
 
-		self::assertSame(
-			ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER,
-			$facade->status( 'plugin', self::NATIVE_PLUGIN )->eligibility()->code()
-		);
-		self::assertNull( $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ) );
-		self::assertSame( array(), $store->transitions );
-		self::assertSame( 0, $lock->acquires );
+		self::assertSame( array( ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER, null, array(), 0 ), array( $facade->status( 'plugin', self::NATIVE_PLUGIN )->eligibility()->code(), $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' ), $store->transitions, $lock->acquires ) );
 	}
 
 	public function test_complete_external_provider_can_preflight_after_native_target_ownership_lands(): void {
@@ -763,39 +580,19 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 				'https://bitbucket.example/',
 				static function () use ( &$list_calls ): RepositoryReleaseCandidateList {
 					++$list_calls;
-
-					return new RepositoryReleaseCandidateList( array() );
+					return self::candidate_list();
 				}
 			),
 			registrar_providers: $this->release_metadata_registry(),
 			update_uri: 'https://bitbucket.example/owner/example'
 		);
 
-		$result = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
-		self::assertNotNull( $result );
-		self::assertSame( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, $result->code() );
-		self::assertSame( 'no_releases', $result->reason_code() );
-		self::assertSame( 1, $list_calls );
-		self::assertSame( array(), $store->transitions );
-		self::assertSame( 0, $lock->acquires );
+		$result = self::preflight( $facade );
+		self::assertSame( array( ReleaseTrackingPreflight::RELEASE_UNAVAILABLE, 'no_releases', 1, array(), 0 ), array( $result->code(), $result->reason_code(), $list_calls, $store->transitions, $lock->acquires ) );
 	}
 
-	private function plugin_package(
-		bool $is_private = false,
-		string $credential_id = '',
-		string $provider = 'gh',
-		PackageSource $source = PackageSource::RELEASE_ASSET
-	): Package {
-		return $this->package(
-			'plugin',
-			self::NATIVE_PLUGIN,
-			'example',
-			DeploymentPolicy::MANUAL,
-			is_private: $is_private,
-			credential_id: $credential_id,
-			provider: $provider,
-			source: $source
-		);
+	private function plugin_package( bool $is_private = false, string $credential_id = '', string $provider = 'gh', PackageSource $source = PackageSource::RELEASE_ASSET ): Package {
+		return $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, is_private: $is_private, credential_id: $credential_id, provider: $provider, source: $source );
 	}
 
 	/**
@@ -810,56 +607,52 @@ final class ManagedReleasePreflightLookupTest extends ManagedReleaseRuntimeTestC
 		bool $configured = false,
 		?callable $public_lookup_profile = null,
 		?ProviderRegistry $registrar_providers = null,
-		string $update_uri = 'https://github.com/owner/example',
-		?RuntimeReleaseStore $store = null,
-		?RuntimeUpdaterLock $lock = null
+		string $update_uri = 'https://github.com/owner/example'
 	): array {
 		$plugins = $this->createStub( PluginRepository::class );
-		if ( $package instanceof \Closure ) {
-			$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( $package );
-		} else {
-			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		}
-		$themes  = $this->createStub( ThemeRepository::class );
-		$store ??= new RuntimeReleaseStore(
-			$configured ? array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) : array()
-		);
-		$lock  ??= new RuntimeUpdaterLock();
+		$stub    = $plugins->method( 'booster_plugin_from_file' );
+		$package instanceof \Closure ? $stub->willReturnCallback( $package ) : $stub->willReturn( $package );
+		$themes = $this->createStub( ThemeRepository::class );
+		$store  = new RuntimeReleaseStore( $configured ? array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) : array() );
+		$lock   = new RuntimeUpdaterLock();
 		$this->install_update_uri_fixture( 'plugin', self::NATIVE_PLUGIN, $update_uri );
-		$facade = $this->facade(
-			$plugins,
-			$themes,
-			$store,
-			$this->registrar( $plugins, $themes, $store, $lock, $registrar_providers ?? $providers ),
-			$lock,
-			$providers,
-			public_lookup_profile: $public_lookup_profile
-		);
 
-		return array( $facade, $store, $lock );
+		return array(
+			$this->facade( $plugins, $themes, $store, $this->registrar( $plugins, $themes, $store, $lock, $registrar_providers ?? $providers ), $lock, $providers, public_lookup_profile: $public_lookup_profile ),
+			$store,
+			$lock,
+		);
 	}
 
-	/**
-	 * @param list<string> $assets
-	 */
-	private static function candidate(
-		string $id,
-		string $tag,
-		string $version,
-		string $published_at,
-		array $assets = array( 'example.zip' ),
-		bool $prerelease = false
-	): RepositoryReleaseCandidate {
+	private static function list_candidates( NativeReleaseTrackingFacade $facade, int $revision = 1 ): ?RepositoryReleaseCandidateList {
+		return $facade->list_candidates( 'plugin', self::NATIVE_PLUGIN, $revision, 'stable' );
+	}
+
+	private static function inspect_candidate( NativeReleaseTrackingFacade $facade, string $release_id = '101', string $tag = 'v2.0.0' ): ?ReleaseTrackingPreflight {
+		return $facade->inspect_candidate( 'plugin', self::NATIVE_PLUGIN, 1, $release_id, $tag, 'stable' );
+	}
+
+	private static function preflight( NativeReleaseTrackingFacade $facade ): ReleaseTrackingPreflight {
+		$result = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
+		self::assertNotNull( $result );
+
+		return $result;
+	}
+
+	private static function request_failed( string $reason, int $status = 429, ?int $retry_after = null ): ProviderRequestFailed {
+		return new ProviderRequestFailed( new ProviderFailure( $reason, $status, $retry_after ) );
+	}
+
+	private static function candidate_list( RepositoryReleaseCandidate ...$candidates ): RepositoryReleaseCandidateList {
+		return new RepositoryReleaseCandidateList( array_values( $candidates ) );
+	}
+
+	/** @param list<string> $assets */
+	private static function candidate( string $id, string $tag, string $version, string $published_at, array $assets = array( 'example.zip' ), bool $prerelease = false ): RepositoryReleaseCandidate {
 		return new RepositoryReleaseCandidate( $id, $tag, $version, $prerelease, $published_at, $assets );
 	}
 
-	private static function inspection(
-		string $release_id = '101',
-		string $tag = 'v2.0.0',
-		string $version = '2.0.0',
-		string $package_root = 'example',
-		string $main_file = 'example.php'
-	): RepositoryReleaseInspection {
+	private static function inspection( string $release_id = '101', string $tag = 'v2.0.0', string $version = '2.0.0', string $package_root = 'example', string $main_file = 'example.php' ): RepositoryReleaseInspection {
 		return new RepositoryReleaseInspection( $release_id, $tag, $version, str_repeat( 'a', 40 ), $package_root, $main_file, 'v2:' . str_repeat( 'b', 64 ) );
 	}
 

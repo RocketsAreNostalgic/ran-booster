@@ -127,26 +127,14 @@ final class ManagedReleaseTrackingServicesTest extends ManagedReleaseRuntimeTest
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		self::assertSame( array( 'failed', 0 ), array( $this->build_facade( $denied_plugins, store: $store, providers: $providers, lock: $denied_lock )->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ), $denied_lock->acquires ) );
 
-		$GLOBALS['ran_booster_test_capabilities'] = array(
+		$GLOBALS['ran_booster_test_capabilities']              = array(
 			'manage_options' => true,
 			'update_plugins' => true,
 		);
-		$allowed_package                          = $this->release_package( 3, DeploymentPolicy::DISABLED );
-		$saved                                    = 0;
-		$allowed_lock                             = new RuntimeUpdaterLock();
-		$allowed_facade                           = $this->build_facade(
-			$this->policy_updating_plugin_repo(
-				$allowed_package,
-				3,
-				static function () use ( &$saved ): void {
-					++$saved;
-				}
-			),
-			store: $store,
-			providers: $providers,
-			lock: $allowed_lock
-		);
-		self::assertSame( array( 'changed', 1, 1, DeploymentPolicy::MANUAL ), array( $allowed_facade->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ), $saved, $allowed_lock->acquires, $allowed_package->get_deployment_policy() ) );
+		[ $allowed_plugins, $allowed_package, $allowed_saves ] = $this->policy_updating_plugin_repo( $this->release_package( 3, DeploymentPolicy::DISABLED ) );
+		$allowed_lock   = new RuntimeUpdaterLock();
+		$allowed_facade = $this->build_facade( $allowed_plugins, store: $store, providers: $providers, lock: $allowed_lock );
+		self::assertSame( array( 'changed', 1, 1, DeploymentPolicy::MANUAL ), array( $allowed_facade->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ), count( $allowed_saves() ), $allowed_lock->acquires, $allowed_package()->get_deployment_policy() ) );
 	}
 
 	public function test_enable_without_confirmed_release_populates_exact_install_confirmation_from_preflight(): void {

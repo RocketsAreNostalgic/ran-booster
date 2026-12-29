@@ -101,14 +101,15 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 		);
 		$themes = $this->createMock( ThemeRepository::class );
 		$themes->expects( self::once() )->method( 'all_deployment_themes' )->with( PackageSource::RELEASE_ASSET )->willReturn( array( 'example-theme' => $theme ) );
-		$targets   = array();
-		$registrar = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $this->release_metadata_registry( target_factory: self::recording_target_factory( $targets ) ) );
+		[ $target_factory, $targets ] = self::recording_target_factory();
+		$registrar                    = $this->registrar( $plugins, $themes, $store, new RuntimeUpdaterLock(), $this->release_metadata_registry( target_factory: $target_factory ) );
 		$registrar->register();
+		$recorded = $targets->getArrayCopy();
 
-		self::assertCount( 3, $targets );
-		self::assertSame( array( 'plugin', rtrim( WP_PLUGIN_DIR, '/\\' ) . '/installed-example/example.php', 'installed-example', 'manual', 'stable', 'disabled', 'theme', 'example-theme', 'automatic', 'prerelease' ), array( $targets[0]['targetType'], $targets[0]['plugin_file'], $targets[0]['pluginSlug'], $targets[0]['autoUpdatePolicy'], $targets[0]['channel'], $targets[1]['autoUpdatePolicy'], $targets[2]['targetType'], $targets[2]['stylesheet'], $targets[2]['autoUpdatePolicy'], $targets[2]['channel'] ) );
-		self::assertArrayNotHasKey( 'nativeUpdateObserver', $targets[0] );
-		self::assertArrayNotHasKey( 'nativeUpdateObserver', $targets[2] );
+		self::assertCount( 3, $recorded );
+		self::assertSame( array( 'plugin', rtrim( WP_PLUGIN_DIR, '/\\' ) . '/installed-example/example.php', 'installed-example', 'manual', 'stable', 'disabled', 'theme', 'example-theme', 'automatic', 'prerelease' ), array( $recorded[0]['targetType'], $recorded[0]['plugin_file'], $recorded[0]['pluginSlug'], $recorded[0]['autoUpdatePolicy'], $recorded[0]['channel'], $recorded[1]['autoUpdatePolicy'], $recorded[2]['targetType'], $recorded[2]['stylesheet'], $recorded[2]['autoUpdatePolicy'], $recorded[2]['channel'] ) );
+		self::assertArrayNotHasKey( 'nativeUpdateObserver', $recorded[0] );
+		self::assertArrayNotHasKey( 'nativeUpdateObserver', $recorded[2] );
 		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $registrar->target( 'plugin', 'installed-example/example.php' ) );
 		self::assertInstanceOf( RepositoryReleaseNativeTarget::class, $registrar->target( 'theme', 'example-theme' ) );
 		$pre_download = array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'], static fn ( array $r ): bool => 'upgrader_pre_download' === ( $r['hook'] ?? null ) && is_array( $r['callback'] ?? null ) && 'authorize_native_download' === ( $r['callback'][1] ?? null ) ) );
@@ -126,19 +127,19 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 		$GLOBALS['ran_booster_storage_test_options']  = array();
 		try {
 			self::assertFalse( PackageSourceGate::is_development_site() );
-			$plugin    = $this->package( 'plugin', 'stable/stable.php', 'stable', DeploymentPolicy::MANUAL, repository_id: 'stable-repository' );
-			$theme     = $this->package( 'theme', 'preview-theme', 'preview-theme', DeploymentPolicy::AUTOMATIC, repository_id: 'preview-repository' );
-			$targets   = array();
-			$registrar = $this->registered_registrar(
+			$plugin                       = $this->package( 'plugin', 'stable/stable.php', 'stable', DeploymentPolicy::MANUAL, repository_id: 'stable-repository' );
+			$theme                        = $this->package( 'theme', 'preview-theme', 'preview-theme', DeploymentPolicy::AUTOMATIC, repository_id: 'preview-repository' );
+			[ $target_factory, $targets ] = self::recording_target_factory();
+			$registrar                    = $this->registered_registrar(
 				plugins: array( 'stable/stable.php' => $plugin ),
 				themes: array( 'preview-theme' => $theme ),
 				configs: array(
 					"plugin\0stable/stable.php" => self::release_config( 'stable', 'stable.php' ),
 					"theme\0preview-theme"      => self::release_config( 'preview-theme', 'style.css', 'prerelease' ),
 				),
-				providers: $this->release_metadata_registry( target_factory: self::recording_target_factory( $targets ) )
+				providers: $this->release_metadata_registry( target_factory: $target_factory )
 			);
-			self::assertSame( array( '', array( 'manual', 'automatic' ), array( 'stable', 'prerelease' ), DeploymentPolicy::AUTOMATIC ), array( $registrar->failure_code( 'theme', 'preview-theme' ), array_column( $targets, 'autoUpdatePolicy' ), array_column( $targets, 'channel' ), $theme->get_deployment_policy() ) );
+			self::assertSame( array( '', array( 'manual', 'automatic' ), array( 'stable', 'prerelease' ), DeploymentPolicy::AUTOMATIC ), array( $registrar->failure_code( 'theme', 'preview-theme' ), array_column( $targets->getArrayCopy(), 'autoUpdatePolicy' ), array_column( $targets->getArrayCopy(), 'channel' ), $theme->get_deployment_policy() ) );
 		} finally {
 			$GLOBALS['ran_booster_test_environment_type'] = $saved_env;
 			$GLOBALS['ran_booster_test_home_url']         = $saved_home;
@@ -153,17 +154,17 @@ final class ManagedReleaseRuntimeTest extends ManagedReleaseRuntimeTestCase {
 
 	public function test_registrar_quarantines_conflicts_invalid_nested_and_rejected_targets(): void {
 		// 1. Legacy release targets sharing one repository are both quarantined.
-		$targets   = array();
-		$registrar = $this->registered_registrar(
+		[ $target_factory, $targets ] = self::recording_target_factory();
+		$registrar                    = $this->registered_registrar(
 			plugins: array( self::NATIVE_PLUGIN => $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED ) ),
 			themes: array( 'example-theme' => $this->package( 'theme', 'example-theme', 'example-theme', DeploymentPolicy::DISABLED ) ),
 			configs: array(
 				"plugin\0" . self::NATIVE_PLUGIN => self::release_config(),
 				"theme\0example-theme"           => self::release_config( 'example-theme', 'style.css', 'prerelease' ),
 			),
-			providers: $this->release_metadata_registry( target_factory: self::recording_target_factory( $targets ) )
+			providers: $this->release_metadata_registry( target_factory: $target_factory )
 		);
-		self::assertSame( array( array(), null, null, 'repository_release_owner_exists', 'repository_release_owner_exists' ), array( $targets, $registrar->target( 'plugin', self::NATIVE_PLUGIN ), $registrar->target( 'theme', 'example-theme' ), $registrar->failure_code( 'plugin', self::NATIVE_PLUGIN ), $registrar->failure_code( 'theme', 'example-theme' ) ) );
+		self::assertSame( array( array(), null, null, 'repository_release_owner_exists', 'repository_release_owner_exists' ), array( $targets->getArrayCopy(), $registrar->target( 'plugin', self::NATIVE_PLUGIN ), $registrar->target( 'theme', 'example-theme' ), $registrar->failure_code( 'plugin', self::NATIVE_PLUGIN ), $registrar->failure_code( 'theme', 'example-theme' ) ) );
 
 		// 2. Quarantines only the package whose repository source read fails.
 		$this->reset_scenario_state();

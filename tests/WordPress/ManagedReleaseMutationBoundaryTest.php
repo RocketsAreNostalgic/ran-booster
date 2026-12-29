@@ -281,60 +281,53 @@ final class ManagedReleaseMutationBoundaryTest extends ManagedReleaseRuntimeTest
 
 	public function test_set_deployment_policy_manual_enforces_lock_saves_policy_and_registers_manual_target(): void {
 		$store        = self::release_store();
-		$policy_world = function ( ?callable $target_factory = null, ?RuntimeUpdaterLock $lock = null, ?callable $on_save = null ) use ( $store ): array {
-			$package   = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED, source_revision: 3 );
-			$plugins   = $this->policy_updating_plugin_repo( $package, 3, $on_save );
+		$policy_world = function ( ?callable $target_factory = null, ?RuntimeUpdaterLock $lock = null ) use ( $store ): array {
+			[ $plugins, $current_package, $saved_policies ] = $this->policy_updating_plugin_repo( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::DISABLED, source_revision: 3 ) );
 			$lock    ??= new RuntimeUpdaterLock();
 			$providers = $this->release_metadata_registry( target_factory: $target_factory );
 			$registrar = $this->registrar( $plugins, $this->stub_themes(), $store, $lock, $providers );
-			return array( $this->build_facade( $plugins, store: $store, providers: $providers, lock: $lock, registrar: $registrar ), $registrar, $lock, &$package );
+			return array( $this->build_facade( $plugins, store: $store, providers: $providers, lock: $lock, registrar: $registrar ), $registrar, $lock, $current_package, $saved_policies );
 		};
 
-		$saved_policies = array();
-		$registered     = array();
 		$this->install_update_uri_fixture( 'plugin', self::NATIVE_PLUGIN );
 		$this->seed_update_transient( 'plugin', self::NATIVE_PLUGIN );
-		[ $facade, , $lock ] = $policy_world(
-			self::recording_target_factory( $registered ),
-			on_save: static function ( array $snapshots, DeploymentPolicy $policy ) use ( &$saved_policies ): void {
-				$saved_policies[] = array( $snapshots, $policy );
-			}
-		);
+		[ $target_factory, $registered ]        = self::recording_target_factory();
+		[ $facade, , $lock, , $saved_policies ] = $policy_world( $target_factory );
 
 		// Busy updater lock refuses without saving policy or registering a target.
 		$lock->try_acquire_busy = true;
 		self::assertSame( 'lock_unavailable', $facade->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ) );
-		self::assertSame( array( array(), array() ), array( $saved_policies, $registered ) );
+		self::assertSame( array( array(), array() ), array( $saved_policies(), $registered->getArrayCopy() ) );
 
 		// Revision mismatch, channel drift, and invalid channel refuse without saving policy.
 		$lock->try_acquire_busy = false;
 		foreach ( array( array( 2, 'stable', 'source_changed' ), array( 3, 'prerelease', 'source_changed' ), array( 3, 'invalid', 'failed' ) ) as [ $revision, $channel, $expected_code ] ) {
 			self::assertSame( $expected_code, $facade->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, $revision, $channel ) );
 		}
-		self::assertSame( array(), $saved_policies );
+		self::assertSame( array(), $saved_policies() );
 
 		// Valid call saves only deployment_policy=manual under the lock, invalidates cache, and registers the manual target.
 		self::assertSame( 'changed', $facade->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ) );
-		self::assertSame( array( DeploymentPolicy::MANUAL ), array_column( $saved_policies, 1 ) );
+		self::assertSame( array( DeploymentPolicy::MANUAL ), array_column( $saved_policies(), 1 ) );
 		$this->assert_recheck_requested( 'plugin', self::NATIVE_PLUGIN );
-		self::assertSame( array( array( 'plugin' ), array( 'manual' ) ), array( array_column( $registered, 'targetType' ), array_column( $registered, 'autoUpdatePolicy' ) ) );
+		self::assertSame( array( array( 'plugin' ), array( 'manual' ) ), array( array_column( $registered->getArrayCopy(), 'targetType' ), array_column( $registered->getArrayCopy(), 'autoUpdatePolicy' ) ) );
 		self::assertSame( 'unchanged', $facade->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ) );
 		self::assertCount( 1, $registered, 'Already-registered manual target is not registered twice.' );
 
 		// If register_manual_target() fails after saving Manual, report registration_failed so callers refuse honestly.
 		$failing = $policy_world( static fn (): never => throw new \RuntimeException( 'target registration failed' ), $lock );
 		self::assertSame( 'registration_failed', $failing[0]->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ) );
-		self::assertSame( DeploymentPolicy::MANUAL, $failing[3]->get_deployment_policy() );
+		self::assertSame( DeploymentPolicy::MANUAL, $failing[3]()->get_deployment_policy() );
 
 		// If lock release returns false or throws after mutating policy, fail closed without registering a target.
 		foreach ( array( 'refused', 'thrown' ) as $release_mode ) {
 			$uncertain_lock                             = new RuntimeUpdaterLock();
 			$uncertain_lock->release_succeeds           = 'refused' !== $release_mode;
 			$uncertain_lock->on_release                 = 'thrown' === $release_mode ? static fn (): never => throw new \RuntimeException( 'lock release failed' ) : null;
-			$registered_calls                           = array();
-			[ $uncertain_facade, $uncertain_registrar ] = $policy_world( self::recording_target_factory( $registered_calls ), $uncertain_lock );
+			[ $uncertain_factory, $registered_calls ]   = self::recording_target_factory();
+			[ $uncertain_facade, $uncertain_registrar ] = $policy_world( $uncertain_factory, $uncertain_lock );
 			self::assertSame( 'management_state_uncertain', $uncertain_facade->set_deployment_policy_manual( 'plugin', self::NATIVE_PLUGIN, 3, 'stable' ), $release_mode );
-			self::assertSame( array( array(), null ), array( $registered_calls, $uncertain_registrar->target( 'plugin', self::NATIVE_PLUGIN ) ), $release_mode );
+			self::assertSame( array( array(), null ), array( $registered_calls->getArrayCopy(), $uncertain_registrar->target( 'plugin', self::NATIVE_PLUGIN ) ), $release_mode );
 		}
 	}
 

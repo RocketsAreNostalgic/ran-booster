@@ -228,7 +228,7 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 
 	/** @return list<array{hook: string, callback: callable, priority: int, acceptedArgs: int}> */
 	protected function shutdown_rechecks(): array {
-		return array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'] ?? array(), static fn ( array $action ): bool => 'shutdown' === $action['hook'] && $action['callback'] instanceof \Closure ) );
+		return array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'] ?? array(), static fn ( array $action ): bool => ( $action['callback'] instanceof \Closure ) && 'shutdown' === $action['hook'] ) );
 	}
 
 	protected function run_shutdown_rechecks(): void {
@@ -339,19 +339,22 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 		}
 	}
 
-	/** @param (callable(array<mixed>, DeploymentPolicy): void)|null $on_save */
-	protected function policy_updating_plugin_repo( Package &$package, int $source_revision = 3, ?callable $on_save = null ): PluginRepository {
+	/**
+	 * @return array{0: PluginRepository, 1: \Closure(): Package, 2: \Closure(): list<array{0: array<mixed>, 1: DeploymentPolicy}>}
+	 */
+	protected function policy_updating_plugin_repo( Package $initial, int $source_revision = 3 ): array {
+		$state   = new class( $initial ) {
+			/** @var list<array{0: array<mixed>, 1: DeploymentPolicy}> */
+			public array $saves = array();
+			public function __construct( public Package $package ) {}
+		};
 		$plugins = $this->stub_plugins(
-			single: static function () use ( &$package ): Package {
-				return $package;
-			}
+			single: static fn (): Package => $state->package
 		);
 		$plugins->method( 'set_plugin_deployment_policies' )->willReturnCallback(
-			function ( array $snapshots, DeploymentPolicy $policy ) use ( &$package, $source_revision, $on_save ): array {
-				if ( null !== $on_save ) {
-					$on_save( $snapshots, $policy );
-				}
-				$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', $policy, source_revision: $source_revision );
+			function ( array $snapshots, DeploymentPolicy $policy ) use ( $state, $source_revision ): array {
+				$state->saves[] = array( $snapshots, $policy );
+				$state->package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', $policy, source_revision: $source_revision );
 				return array(
 					'selected'  => count( $snapshots ),
 					'changed'   => 1,
@@ -359,7 +362,11 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 				);
 			}
 		);
-		return $plugins;
+		return array(
+			$plugins,
+			static fn (): Package => $state->package,
+			static fn (): array => $state->saves,
+		);
 	}
 
 	protected function runtime_plugin_facade( Package $package, ?ProviderRegistry $providers = null, ?RuntimeReleaseStore $store = null, ?callable $public_lookup_profile = null, ?ManagedReleaseSourceBridge $release_bridge = null ): NativeReleaseTrackingFacade {
@@ -522,14 +529,18 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 	}
 
 	/**
-	 * @param list<array<int|string, mixed>> $targets
-	 * @return \Closure(mixed ...): object
+	 * @return array{0: \Closure(mixed ...): object, 1: \ArrayObject<int, array<int|string, mixed>>}
 	 */
-	protected static function recording_target_factory( array &$targets ): \Closure {
-		return static function ( mixed ...$options ) use ( &$targets ): object {
-			$targets[] = $options;
-			return new RuntimeUpdaterFacade();
-		};
+	protected static function recording_target_factory(): array {
+		/** @var \ArrayObject<int, array<int|string, mixed>> $targets */
+		$targets = new \ArrayObject();
+		return array(
+			static function ( mixed ...$options ) use ( $targets ): object {
+				$targets[] = $options;
+				return new RuntimeUpdaterFacade();
+			},
+			$targets,
+		);
 	}
 
 	/**
@@ -691,7 +702,7 @@ abstract class ManagedReleaseRuntimeTestCase extends TestCase {
 				return $arguments;
 			}
 			public function get_results( mixed $arguments ): mixed {
-				return is_array( $arguments ) ? array_values( array_filter( ( $this->rows )(), static fn ( \stdClass $row ): bool => $row->provider === $arguments[1] && $row->provider_repository_id === $arguments[2] ) ) : array();
+				return is_array( $arguments ) ? array_values( array_filter( ( $this->rows )(), static fn ( \stdClass $row ): bool => array( $row->provider, $row->provider_repository_id ) === array( $arguments[1], $arguments[2] ) ) ) : array();
 			}
 		};
 		return new RepositorySourceGuard( $database, $this->createStub( Database::class ) );

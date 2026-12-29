@@ -1,54 +1,16 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-secure-inputs.js', import.meta.url),
-	'utf8'
+const source = readAsset('ran-booster-secure-inputs.js');
+const isAcceptableBlueprintPassword = loadFunction(
+	source,
+	'isAcceptableBlueprintPassword',
+	{ window: { TextEncoder } }
 );
 
-function loadBlueprintPasswordValidator() {
-	const signature = 'function isAcceptableBlueprintPassword(';
-	const start = source.indexOf(signature);
-	assert.notEqual(
-		start,
-		-1,
-		'isAcceptableBlueprintPassword helper must exist.'
-	);
-
-	let depth = 0;
-	let end = -1;
-	for (
-		let index = source.indexOf('{', start);
-		index < source.length;
-		index++
-	) {
-		if (source[index] === '{') {
-			depth += 1;
-		} else if (source[index] === '}') {
-			depth -= 1;
-			if (depth === 0) {
-				end = index + 1;
-				break;
-			}
-		}
-	}
-	assert.notEqual(
-		end,
-		-1,
-		'isAcceptableBlueprintPassword helper must be complete.'
-	);
-
-	return Function(
-		'window',
-		`"use strict"; return (${source.slice(start, end)});`
-	)({ TextEncoder });
-}
-
-const isAcceptableBlueprintPassword = loadBlueprintPasswordValidator();
-
 test('isAcceptableBlueprintPassword enforces length, UTF-8 byte ceiling, distinct character count, and control-char exclusion', () => {
-	const rejected = [
+	for (const candidate of [
 		null,
 		undefined,
 		12345678901234567890,
@@ -62,9 +24,7 @@ test('isAcceptableBlueprintPassword enforces length, UTF-8 byte ceiling, distinc
 		'correct-horse-battery\x7fstaple',
 		'abcdefghij'.repeat(26),
 		'abcdefghij' + '😀'.repeat(255),
-	];
-
-	for (const candidate of rejected) {
+	]) {
 		assert.equal(
 			isAcceptableBlueprintPassword(candidate),
 			false,
@@ -72,13 +32,11 @@ test('isAcceptableBlueprintPassword enforces length, UTF-8 byte ceiling, distinc
 		);
 	}
 
-	const accepted = [
+	for (const candidate of [
 		'correct-horse-battery-staple',
 		'0123456789abcdefghij',
 		'0123456789'.repeat(25) + 'abcdef',
-	];
-
-	for (const candidate of accepted) {
+	]) {
 		assert.equal(
 			isAcceptableBlueprintPassword(candidate),
 			true,

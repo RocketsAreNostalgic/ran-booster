@@ -1,45 +1,15 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset, sprintf } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-repository-picker.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster-repository-picker.js');
+const connectMode = loadFunction(source, 'connectMode');
+const connectLookupMatch = loadFunction(source, 'connectLookupMatch');
 
-function loadFunction(name, dependencies = {}) {
-	const syncStart = source.indexOf(`\tfunction ${name}(`);
-	const start =
-		syncStart !== -1
-			? syncStart
-			: source.indexOf(`\tasync function ${name}(`);
-	assert.notEqual(start, -1, `${name} must exist.`);
-	const bodyStart = source.indexOf(') {', start);
-	assert.notEqual(bodyStart, -1, `${name} must have a body.`);
-	let depth = 0;
-	for (let index = bodyStart + 2; index < source.length; index++) {
-		if (source[index] === '{') {
-			depth += 1;
-		} else if (source[index] === '}' && --depth === 0) {
-			return Function(
-				...Object.keys(dependencies),
-				`"use strict"; return (${source.slice(start, index + 1)});`
-			)(...Object.values(dependencies));
-		}
-	}
-	throw new Error(`${name} must be complete.`);
-}
-
-const connectMode = loadFunction('connectMode');
-const connectLookupMatch = loadFunction('connectLookupMatch');
-
-function option(value, workingCopy = '') {
-	return {
-		value,
-		getAttribute: (name) =>
-			name === 'data-working-copy' ? workingCopy : '',
-	};
-}
+const option = (value, workingCopy = '') => ({
+	value,
+	getAttribute: (name) => (name === 'data-working-copy' ? workingCopy : ''),
+});
 
 const repository = {
 	provider: 'github',
@@ -75,7 +45,6 @@ test('a managed repository matches on provider, repository ID and subfolder only
 		connectLookupMatch(choices, managed, repository, '/packages/widget/'),
 		{ kind: 'managed', name: 'Widget', url: managed[0].url }
 	);
-	// Another subfolder of the same repository is a different package.
 	assert.deepEqual(connectLookupMatch(choices, managed, repository, ''), {
 		kind: 'installed',
 		identifier: 'widget/widget.php',
@@ -119,7 +88,6 @@ test('an installed package matches only through the repository its Update URI na
 		),
 		null
 	);
-	// No folder-name guessing: an installed folder named like the repository is not a match.
 	assert.equal(
 		connectLookupMatch(
 			[{ identifier: 'widget/widget.php', provider: '', repository: '' }],
@@ -130,7 +98,6 @@ test('an installed package matches only through the repository its Update URI na
 		null
 	);
 	assert.equal(connectLookupMatch(choices, managed, null, ''), null);
-	// Multiple eligible installed packages sharing an Update URI (e.g., monorepo) never auto-pivot.
 	assert.equal(
 		connectLookupMatch(
 			[
@@ -147,7 +114,6 @@ test('an installed package matches only through the repository its Update URI na
 		),
 		null
 	);
-	// Multiple managed packages colliding on provider, repository ID, and subfolder stay ambiguous.
 	assert.equal(
 		connectLookupMatch(
 			[],
@@ -175,15 +141,18 @@ test('repository picker eliminates raw innerHTML, outerHTML, and insertAdjacentH
 
 test('setDomContent renders hostile strings strictly as plain text and clones parsed fragments safely', () => {
 	const hostile = '<img src=x onerror=alert(1)>';
-	const setDomContent = loadFunction('setDomContent', { document: null });
+	const setDomContent = loadFunction(source, 'setDomContent', {
+		document: null,
+	});
 	const imported = [];
 	const target = {
 		children: [],
 		textContent: 'stale',
 		ownerDocument: {
-			createElement(tag) {
-				return { tagName: tag.toUpperCase(), textContent: '' };
-			},
+			createElement: (tag) => ({
+				tagName: tag.toUpperCase(),
+				textContent: '',
+			}),
 			importNode(node, deep) {
 				const copy = { ...node, deep, imported: true };
 				imported.push(copy);
@@ -195,12 +164,10 @@ test('setDomContent renders hostile strings strictly as plain text and clones pa
 		},
 	};
 
-	// Plain-text fallback writes textContent verbatim without creating elements.
 	assert.equal(setDomContent(target, null, hostile), true);
 	assert.equal(target.textContent, hostile);
 	assert.deepEqual(target.children, []);
 
-	// Paragraph mode wraps hostile text in a single <p> via textContent.
 	assert.equal(
 		setDomContent(
 			target,
@@ -218,19 +185,16 @@ test('setDomContent renders hostile strings strictly as plain text and clones pa
 	);
 	assert.equal(target.children[0].textContent, hostile);
 
-	// Empty paragraph class creates a plain <p> without an empty class property.
 	assert.equal(setDomContent(target, null, hostile, ''), true);
 	assert.equal('className' in target.children[0], false);
 	assert.equal(target.children[0].textContent, hostile);
 
-	// Parsed server fragments clone child nodes into the target document.
 	const fragment = { childNodes: [{ tagName: 'LI', textContent: hostile }] };
 	assert.equal(setDomContent(target, fragment, 'ignored'), true);
 	assert.equal(imported.length, 1);
 	assert.equal(target.children[0].imported, true);
 	assert.equal(target.children[0].textContent, hostile);
 
-	// Empty fragments clear stale text and report empty.
 	assert.equal(setDomContent(target, { childNodes: [] }), false);
 	assert.equal(target.textContent, '');
 });
@@ -245,7 +209,7 @@ test('postHtmxFragment parses via DOMParser, checks markers, and strips script n
 				? [{ remove: () => (removedScripts += 1) }]
 				: [],
 	};
-	const postHtmxFragment = loadFunction('postHtmxFragment', {
+	const postHtmxFragment = loadFunction(source, 'postHtmxFragment', {
 		window: {
 			fetch: async () => ({
 				ok: true,
@@ -280,13 +244,12 @@ test('postHtmxFragment parses via DOMParser, checks markers, and strips script n
 
 test('initConnectSelect toggles WordPress.org warning and exec copy on change without page-load announcements or option mutation', () => {
 	const spoken = [];
-	const initConnectSelect = loadFunction('initConnectSelect', {
+	const initConnectSelect = loadFunction(source, 'initConnectSelect', {
 		connectMode,
 		connectLookupMatch,
 		__: (t) => t,
 		_x: (t) => t,
-		sprintf: (f, ...a) =>
-			f.replace(/%(?:\d+\$)?s/g, () => String(a.shift() ?? '')),
+		sprintf,
 		Event,
 		window: { ranBoosterAnnounce: (...args) => spoken.push(args) },
 	});
@@ -361,12 +324,10 @@ test('initConnectSelect toggles WordPress.org warning and exec copy on change wi
 	pick(wporgWc);
 	assert.deepEqual(state(wporgWc), [false, true, false, 'Akismet WC', 2]);
 	assert.equal(spoken[1][0], 'Base.');
-	// Switching directly from a working-copy WordPress.org package to a non-working-copy WordPress.org package announces the newly revealed exec warning.
 	pick(wporg);
 	assert.deepEqual(state(wporg), [false, false, true, 'Akismet', 3]);
 	assert.deepEqual(spoken[2].slice(0, 2), [' Exec.', 'polite']);
 	assert.equal(spoken[2][2], notice);
-	// Switching while exec is already visible or hiding it again does not re-announce.
 	pick(wporg);
 	pick(wporgWc);
 	assert.deepEqual(state(wporgWc), [false, true, false, 'Akismet WC', 3]);

@@ -1,70 +1,18 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, makeEl, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-secure-inputs.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster-secure-inputs.js');
 const btoa = (value) => Buffer.from(value, 'binary').toString('base64');
-
-function loadFunction(name, dependencies = {}) {
-	const signature =
-		name === 'copyToClipboard'
-			? `\tasync function ${name}(`
-			: `\tfunction ${name}(`;
-	const start = source.indexOf(signature);
-	assert.notEqual(start, -1, `The ${name} function must exist.`);
-
-	let depth = 0;
-	for (let i = source.indexOf('{', start); i < source.length; i++) {
-		if (source[i] === '{') {
-			depth += 1;
-		} else if (source[i] === '}' && --depth === 0) {
-			return Function(
-				...Object.keys(dependencies),
-				`"use strict"; return (${source.slice(start, i + 1)});`
-			)(...Object.values(dependencies));
-		}
-	}
-	assert.fail(`The ${name} function must be complete.`);
-}
-
-const readCopyValue = loadFunction('readCopyValue');
+const readCopyValue = loadFunction(source, 'readCopyValue');
 const loadGenerator = (name, getRandomValues) =>
-	loadFunction(name, {
+	loadFunction(source, name, {
 		window: {
 			btoa,
 			...(getRandomValues ? { crypto: { getRandomValues } } : {}),
 		},
 	});
-
-function tinyClassList() {
-	const set = new Set();
-	return {
-		add: (...names) => names.forEach((n) => set.add(n)),
-		remove: (...names) => names.forEach((n) => set.delete(n)),
-		toggle: (name, force) => (force ? set.add(name) : set.delete(name)),
-	};
-}
-
-function tinyControl(attrs = {}, extra = {}) {
-	const map = new Map(Object.entries(attrs));
-	const listeners = new Map();
-	return {
-		isConnected: true,
-		disabled: false,
-		hidden: false,
-		dataset: {},
-		classList: tinyClassList(),
-		addEventListener: (type, fn) => listeners.set(type, fn),
-		getAttribute: (name) => map.get(name) ?? null,
-		setAttribute: (name, value) => map.set(name, String(value)),
-		removeAttribute: (name) => map.delete(name),
-		...extra,
-	};
-}
 
 test('generateSecureBase64Url emits a 64-character base64url secret and fails closed without CSPRNG', () => {
 	const seen = [];
@@ -125,11 +73,11 @@ test('readCopyValue trims secrets only when requested and secure-inputs never fa
 
 test('copyToClipboard failure keeps masked secret masked and emits secret-free status text', async () => {
 	const clipboardStates = new WeakMap();
-	const resetClipboard = loadFunction('resetClipboard', {
+	const resetClipboard = loadFunction(source, 'resetClipboard', {
 		clipboardStates,
 		window: { clearTimeout() {} },
 	});
-	const copyToClipboard = loadFunction('copyToClipboard', {
+	const copyToClipboard = loadFunction(source, 'copyToClipboard', {
 		__: (msg) => msg,
 		clipboardStates,
 		readCopyValue,
@@ -145,39 +93,25 @@ test('copyToClipboard failure keeps masked secret masked and emits secret-free s
 		},
 	});
 
-	const syntheticSecret = `synthetic-${'x'.repeat(24)}`;
-	const input = tinyControl(
-		{},
-		{
-			type: 'password',
-			value: syntheticSecret,
-			dataset: { copyValue: 'trim' },
-			focus() {
-				this.focused = true;
-			},
-			select() {
-				this.selected = true;
-			},
-		}
-	);
-	const status = tinyControl(
-		{},
-		{
-			textContent: '',
-			dataset: {
-				copiedMessage: 'Secret copied.',
-				copyFailedMessage: 'Clipboard failed; copy manually.',
-				copyMaskedFailedMessage:
-					'Clipboard failed; choose Show secret, then copy manually.',
-			},
-		}
-	);
+	const input = makeEl({
+		type: 'password',
+		value: `synthetic-${'x'.repeat(24)}`,
+		dataset: { copyValue: 'trim' },
+	});
+	const status = makeEl({
+		dataset: {
+			copiedMessage: 'Secret copied.',
+			copyFailedMessage: 'Clipboard failed; copy manually.',
+			copyMaskedFailedMessage:
+				'Clipboard failed; choose Show secret, then copy manually.',
+		},
+	});
 	const root = {
 		querySelector: (sel) => (sel === '[data-copy-value]' ? input : status),
 	};
-	const button = tinyControl(
-		{ 'aria-label': 'Copy secret' },
-		{ closest: () => root }
+	const button = makeEl(
+		{ closest: () => root },
+		{ 'aria-label': 'Copy secret' }
 	);
 
 	await copyToClipboard(button);
@@ -190,43 +124,40 @@ test('copyToClipboard failure keeps masked secret masked and emits secret-free s
 });
 
 test('initGeneratedSecretTools preserves existing secret on generation failure and emits secret-free status', () => {
-	const initGeneratedSecretTools = loadFunction('initGeneratedSecretTools', {
-		readCopyValue,
-		resetClipboard() {},
-		initSecretVisibility: loadFunction('initSecretVisibility'),
-		generateSecureBase64Url() {
-			throw new Error('csprng unavailable');
-		},
-	});
-
-	const existingSecret = `existing-${'y'.repeat(24)}`;
-	const input = tinyControl(
-		{},
+	const initGeneratedSecretTools = loadFunction(
+		source,
+		'initGeneratedSecretTools',
 		{
-			type: 'password',
-			value: existingSecret,
-			dataset: { copyValue: 'trim' },
-		}
-	);
-	const status = tinyControl(
-		{},
-		{
-			textContent: '',
-			dataset: {
-				generatedMessage: 'Secret generated.',
-				generationFailedMessage: 'Secure generation unavailable.',
+			readCopyValue,
+			resetClipboard() {},
+			initSecretVisibility: loadFunction(source, 'initSecretVisibility'),
+			generateSecureBase64Url() {
+				throw new Error('csprng unavailable');
 			},
 		}
 	);
+
+	const existingSecret = `existing-${'y'.repeat(24)}`;
+	const input = makeEl({
+		type: 'password',
+		value: existingSecret,
+		dataset: { copyValue: 'trim' },
+	});
+	const status = makeEl({
+		dataset: {
+			generatedMessage: 'Secret generated.',
+			generationFailedMessage: 'Secure generation unavailable.',
+		},
+	});
 	const tools = initGeneratedSecretTools({
 		input,
-		visibility: tinyControl(
-			{ 'aria-label': 'Show secret' },
-			{ dataset: { showLabel: 'Show secret', hideLabel: 'Hide secret' } }
+		visibility: makeEl(
+			{ dataset: { showLabel: 'Show secret', hideLabel: 'Hide secret' } },
+			{ 'aria-label': 'Show secret' }
 		),
-		visibilityIcon: tinyControl(),
-		generate: tinyControl(),
-		copy: tinyControl(),
+		visibilityIcon: makeEl(),
+		generate: makeEl(),
+		copy: makeEl(),
 		status,
 		byteLength: 48,
 	});

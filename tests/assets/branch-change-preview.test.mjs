@@ -1,72 +1,22 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset, sprintf } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-repository-picker.js', import.meta.url),
-	'utf8'
-);
-
-function loadFunction(name, dependencies = {}) {
-	const signature = `\tfunction ${name}(`;
-	const start = source.indexOf(signature);
-
-	assert.notEqual(start, -1, `The shared ${name} function must exist.`);
-
-	let depth = 0;
-	let end = -1;
-	for (
-		let index = source.indexOf('{', start);
-		index < source.length;
-		index++
-	) {
-		if (source[index] === '{') {
-			depth += 1;
-		} else if (source[index] === '}') {
-			depth -= 1;
-			if (depth === 0) {
-				end = index + 1;
-				break;
-			}
-		}
-	}
-
-	assert.notEqual(end, -1, `The shared ${name} function must be complete.`);
-
-	return Function(
-		...Object.keys(dependencies),
-		`"use strict"; return (${source.slice(start, end)});`
-	)(...Object.values(dependencies));
-}
-
-function sprintf(template, ...args) {
-	let positional = 0;
-	return template.replace(/%(?:(\d+)\$)?s/g, (_, index) => {
-		if (index) {
-			return String(args[Number(index) - 1] ?? '');
-		}
-		const value = args[positional];
-		positional += 1;
-		return String(value ?? '');
-	});
-}
-
+const source = readAsset('ran-booster-repository-picker.js');
 const __ = (text) => text;
-
-const branchChangePreviewSummary = loadFunction('branchChangePreviewSummary', {
-	__,
-	sprintf,
-});
+const branchChangePreviewSummary = loadFunction(
+	source,
+	'branchChangePreviewSummary',
+	{ __, sprintf }
+);
 const normalizePreviewSubdirectory = loadFunction(
+	source,
 	'normalizePreviewSubdirectory'
 );
 const subdirectoryChangePreviewSummary = loadFunction(
+	source,
 	'subdirectoryChangePreviewSummary',
-	{
-		__,
-		sprintf,
-		normalizePreviewSubdirectory,
-	}
+	{ __, sprintf, normalizePreviewSubdirectory }
 );
 
 test('branchChangePreviewSummary formats exact copy with and without recorded commit', () => {
@@ -89,26 +39,18 @@ test('branchChangePreviewSummary formats exact copy with and without recorded co
 });
 
 test('normalizePreviewSubdirectory and subdirectoryChangePreviewSummary mirror PackageDirectory normalization', () => {
-	assert.equal(normalizePreviewSubdirectory(''), '');
-	assert.equal(normalizePreviewSubdirectory('   '), '');
-	assert.equal(normalizePreviewSubdirectory('packages/app'), 'packages/app');
-	assert.equal(
-		normalizePreviewSubdirectory('  packages/app/  '),
-		'packages/app'
-	);
-	assert.equal(normalizePreviewSubdirectory('/'), '/');
-	assert.equal(
-		normalizePreviewSubdirectory('/packages/app'),
-		'/packages/app'
-	);
-	assert.equal(
-		normalizePreviewSubdirectory('/packages/app/'),
-		'/packages/app/'
-	);
-	assert.equal(
-		normalizePreviewSubdirectory('packages/app//'),
-		'packages/app/'
-	);
+	for (const [input, expected] of [
+		['', ''],
+		['   ', ''],
+		['packages/app', 'packages/app'],
+		['  packages/app/  ', 'packages/app'],
+		['/', '/'],
+		['/packages/app', '/packages/app'],
+		['/packages/app/', '/packages/app/'],
+		['packages/app//', 'packages/app/'],
+	]) {
+		assert.equal(normalizePreviewSubdirectory(input), expected);
+	}
 
 	assert.equal(
 		subdirectoryChangePreviewSummary('packages/app'),

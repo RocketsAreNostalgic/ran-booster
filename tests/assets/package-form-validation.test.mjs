@@ -1,32 +1,18 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-repository-picker.js', import.meta.url),
-	'utf8'
-);
-
-function loadFunction(name, dependencies = {}) {
-	const start = source.indexOf(`\tfunction ${name}(`);
-	assert.notEqual(start, -1, `${name} must exist.`);
-	const end = source.indexOf('\n\t}\n', start);
-	assert.notEqual(end, -1, `${name} must be complete.`);
-	return Function(
-		...Object.keys(dependencies),
-		`"use strict"; return (${source.slice(start, end + 3)});`
-	)(...Object.values(dependencies));
-}
-
-const hasUnsafeControlChar = loadFunction('hasUnsafeControlChar');
+const source = readAsset('ran-booster-repository-picker.js');
+const hasUnsafeControlChar = loadFunction(source, 'hasUnsafeControlChar');
 const isValidRepositorySubmitFormat = loadFunction(
+	source,
 	'isValidRepositorySubmitFormat',
 	{ hasUnsafeControlChar }
 );
-const isValidBranchName = loadFunction('isValidBranchName', {
+const isValidBranchName = loadFunction(source, 'isValidBranchName', {
 	hasUnsafeControlChar,
 });
-const isValidSubdirectory = loadFunction('isValidSubdirectory', {
+const isValidSubdirectory = loadFunction(source, 'isValidSubdirectory', {
 	hasUnsafeControlChar,
 });
 

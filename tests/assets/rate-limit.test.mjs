@@ -1,47 +1,20 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createWpStub, makeEl, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-rate-limit.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster-rate-limit.js');
 
 const load = (elements = []) => {
-	const listeners = {};
-	const document = {
+	const document = makeEl({
 		readyState: 'complete',
 		documentElement: { lang: 'en-US' },
 		querySelectorAll: (selector) =>
 			selector === 'time[data-ran-booster-rate-limit]' ? elements : [],
-		addEventListener: (type, listener) => {
-			listeners[type] = listener;
-		},
-	};
-	const wp = {
-		domReady(callback) {
-			if (document.readyState === 'loading') {
-				document.addEventListener('DOMContentLoaded', callback, {
-					once: true,
-				});
-				return;
-			}
-			callback();
-		},
-		i18n: {
-			__: (text) => text,
-			sprintf: (template, ...values) => {
-				let index = 0;
-				return template.replace(/%(?:\d+\$)?[ds]/g, () =>
-					String(values[index++])
-				);
-			},
-		},
-	};
-	const window = { document, wp };
+	});
+	const window = { document, wp: createWpStub({ doc: document }) };
 	vm.runInNewContext(source, { window, Date, Array, Number, Math });
-	return { window, listeners };
+	return { window, document };
 };
 
 const timeElement = (datetime, provider) => ({
@@ -112,7 +85,7 @@ test('a server time element is rewritten on load and after an htmx swap', async 
 		const iso = new Date(retryAt * 1000).toISOString();
 		const element = timeElement(iso, 'GitHub');
 		const unusable = timeElement('not a date', 'GitHub');
-		const { listeners } = load([element, unusable]);
+		const { document } = load([element, unusable]);
 		const local = new Date(
 			Math.ceil(retryAt / 60) * 60000
 		).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -120,11 +93,10 @@ test('a server time element is rewritten on load and after an htmx swap', async 
 			element.textContent,
 			`GitHub is limiting lookups from this site. Try again after ${local}.`
 		);
-		// Without a usable time the server's minutes sentence stays.
 		assert.match(unusable.textContent, /about 59 minutes/);
 
 		const swapped = timeElement(iso, '');
-		listeners['htmx:afterSwap']({
+		document.fire('htmx:afterSwap', {
 			detail: { target: { querySelectorAll: () => [swapped] } },
 		});
 		assert.equal(

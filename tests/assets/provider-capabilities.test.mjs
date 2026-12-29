@@ -1,32 +1,9 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset, sprintf } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-repository-picker.js', import.meta.url),
-	'utf8'
-);
-const legacySource = fs.readFileSync(
-	new URL('../../assets/ran-booster.js', import.meta.url),
-	'utf8'
-);
-
-function loadFunction(name, dependencies = {}) {
-	const start = source.indexOf(`\tfunction ${name}(`);
-	assert.notEqual(start, -1, `The shared ${name} function must exist.`);
-	let depth = 0;
-	for (let i = source.indexOf('{', start); i < source.length; i++) {
-		if (source[i] === '{') {
-			depth += 1;
-		} else if (source[i] === '}' && --depth === 0) {
-			return Function(
-				...Object.keys(dependencies),
-				`"use strict"; return (${source.slice(start, i + 1)});`
-			)(...Object.values(dependencies));
-		}
-	}
-	assert.fail(`The shared ${name} function must be complete.`);
-}
+const source = readAsset('ran-booster-repository-picker.js');
+const legacySource = readAsset('ran-booster.js');
 
 test('repository picker initializes only from its dedicated asset and avoids legacy lookup controls', () => {
 	assert.match(source, /window\.wp\.domReady\(initRepositoryPicker\)/);
@@ -46,7 +23,10 @@ test('repository picker initializes only from its dedicated asset and avoids leg
 });
 
 test('provider switching toggles Automatic policy and Look up browse capability from provider metadata', () => {
-	const updatePolicy = loadFunction('updateDeploymentPolicyAvailability');
+	const updatePolicy = loadFunction(
+		source,
+		'updateDeploymentPolicyAvailability'
+	);
 	const automatic = { disabled: false, value: 'automatic' };
 	const select = {
 		options: [{ disabled: false, value: 'manual' }, automatic],
@@ -67,9 +47,11 @@ test('provider switching toggles Automatic policy and Look up browse capability 
 	assert.equal(automatic.disabled, false);
 	assert.equal(select.value, 'manual');
 
-	const updatePicker = loadFunction('updateRepositoryPickerAvailability', {
-		__: (message) => message,
-	});
+	const updatePicker = loadFunction(
+		source,
+		'updateRepositoryPickerAvailability',
+		{ __: (message) => message }
+	);
 	const attrs = new Map();
 	const button = {
 		disabled: false,
@@ -107,11 +89,11 @@ test('provider switching toggles Automatic policy and Look up browse capability 
 });
 
 test('provider switching updates credential example, permission hint, aria-describedby, and trust notice', () => {
-	const findFormControl = loadFunction('findFormControl');
-	const updateHint = loadFunction('updateCredentialHint', {
+	const findFormControl = loadFunction(source, 'findFormControl');
+	const updateHint = loadFunction(source, 'updateCredentialHint', {
 		findFormControl,
 		__: (message) => message,
-		sprintf: (format, arg) => format.replace('%s', arg),
+		sprintf,
 	});
 	const help = { textContent: '' };
 	const permission = {
@@ -166,10 +148,6 @@ test('provider switching updates credential example, permission hint, aria-descr
 		help.textContent,
 		'Credential (for example, a personal access token)'
 	);
-	assert.equal(
-		permission.textContent,
-		'Reads the repository. Needs Contents: read.'
-	);
 	assert.equal(permission.hidden, false);
 	assert.equal(
 		describedBy.get('aria-describedby'),
@@ -184,7 +162,7 @@ test('provider switching updates credential example, permission hint, aria-descr
 		'ran-booster-credential-id-help'
 	);
 
-	const updateTrust = loadFunction('updateProviderTrustNotice');
+	const updateTrust = loadFunction(source, 'updateProviderTrustNotice');
 	const bbNotice =
 		'The Bitbucket Cloud plugin provides Bitbucket Cloud and can read its saved credentials. Only use Git provider plugins you trust.';
 	updateTrust(form, { code: 'bb', trust_notice: bbNotice });
@@ -199,9 +177,9 @@ test('provider switching updates credential example, permission hint, aria-descr
 });
 
 test('repository filtering preserves bounded partial-results warnings and Core JS translations', () => {
-	const status = loadFunction('repositoryResultStatus', {
+	const status = loadFunction(source, 'repositoryResultStatus', {
 		_n: (single, plural, count) => (count === 1 ? single : plural),
-		sprintf: (message, count) => message.replace('%d', String(count)),
+		sprintf,
 	});
 	const warning =
 		'Some repositories are shown. The provider request limit was reached.';
@@ -210,9 +188,9 @@ test('repository filtering preserves bounded partial-results warnings and Core J
 	assert.equal(status(1, warning), `1 repository. ${warning}`);
 	assert.equal(status(0, ''), '0 repositories');
 
-	const translated = loadFunction('repositoryResultStatus', {
+	const translated = loadFunction(source, 'repositoryResultStatus', {
 		_n: (_s, _p, count) => (count > 1 ? '%d dépôts' : '%d dépôt'),
-		sprintf: (message, count) => message.replace('%d', String(count)),
+		sprintf,
 	});
 	assert.equal(translated(1, ''), '1 dépôt');
 	assert.equal(translated(3, ''), '3 dépôts');

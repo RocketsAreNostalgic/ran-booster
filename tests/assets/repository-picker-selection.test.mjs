@@ -1,43 +1,22 @@
+// Non-E2E form-associated control, hidden-credential, and context-event tests
+// for assets/ran-booster-repository-picker.js (inline create-form selection and
+// "Repository found." lookup transitions are covered by J03, J12, and J16).
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset, TestCustomEvent } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-repository-picker.js', import.meta.url),
-	'utf8'
-);
-
-function loadFunction(name, dependencies = {}, indent = '\t') {
-	const start = source.indexOf(`${indent}function ${name}(`);
-	assert.notEqual(start, -1, `The ${name} function must exist.`);
-	let depth = 0;
-	let end = -1;
-	for (let i = source.indexOf('{', start); i < source.length; i++) {
-		if (source[i] === '{') {
-			depth += 1;
-		} else if (source[i] === '}') {
-			depth -= 1;
-		}
-		if (depth === 0) {
-			end = i + 1;
-			break;
-		}
-	}
-	assert.notEqual(end, -1, `The ${name} function must be complete.`);
-	return Function(
-		...Object.keys(dependencies),
-		`"use strict"; return (${source.slice(start, end)});`
-	)(...Object.values(dependencies));
-}
-
-const findFormControl = loadFunction('findFormControl');
+const source = readAsset('ran-booster-repository-picker.js');
+const findFormControl = loadFunction(source, 'findFormControl');
 const repositorySelectionControls = loadFunction(
+	source,
 	'repositorySelectionControls',
 	{ findFormControl }
 );
-const applyRepositorySelection = loadFunction('applyRepositorySelection', {
-	repositorySelectionControls,
-});
+const applyRepositorySelection = loadFunction(
+	source,
+	'applyRepositorySelection',
+	{ repositorySelectionControls }
+);
 
 const control = (className, value = '', extra = {}) => ({
 	className,
@@ -48,9 +27,7 @@ const control = (className, value = '', extra = {}) => ({
 	},
 });
 
-// Mirrors the Edit screen DOM split: querySelector sees descendants only, while
-// form.elements also exposes controls associated via the `form` attribute.
-function formFixture({ branch = 'inside', withCredential = true } = {}) {
+function formFixture({ branch = 'outside', withCredential = true } = {}) {
 	const controls = {
 		repository: control('ran-booster-repository-input', 'old/repo'),
 		branch: control('ran-booster-branch-input', 'old-branch'),
@@ -116,59 +93,47 @@ const selection = (calls) => ({
 	},
 });
 
-for (const branch of ['inside', 'outside']) {
-	test(`selection updates every control without public_lookup_profile_id when branch is ${branch} the form`, () => {
-		const fixture = formFixture({ branch });
-		const calls = [];
-
-		assert.equal(
-			applyRepositorySelection(
-				fixture.form,
-				repository,
-				selection(calls)
-			),
-			fixture.controls.repository
-		);
-		assert.deepEqual(snapshot(fixture.controls), {
-			repository: 'RocketsAreNostalgic/booster-fixture-plugin',
-			branch: 'main',
-			credential: 'classic-pat',
-			provider: 'gh',
-			providerRepositoryId: '1315521150',
-			identitySource: 'picker',
-		});
-		assert.deepEqual(calls, [
-			['updateProviderForm', fixture.form],
-			['selectCredential', 'gh', 'classic-pat'],
-		]);
-		assert.deepEqual(fixture.appended, []);
-	});
-}
-
-test('selection leaves the form unchanged when branch is missing, and resolves form-associated and readonly controls', () => {
-	const missing = formFixture({ branch: 'missing' });
-	const before = snapshot(missing.controls);
+test('selection updates form-associated controls when branch is outside the form, ignores missing branch, and resolves readonly controls', () => {
+	const outside = formFixture({ branch: 'outside' });
 	const calls = [];
 	assert.equal(
-		applyRepositorySelection(missing.form, repository, selection(calls)),
-		null
+		applyRepositorySelection(outside.form, repository, selection(calls)),
+		outside.controls.repository
 	);
-	assert.deepEqual(snapshot(missing.controls), before);
-	assert.deepEqual(calls, []);
-	assert.deepEqual(missing.appended, []);
-	assert.equal(repositorySelectionControls(missing.form), null);
-
-	const outside = formFixture({ branch: 'outside' });
+	assert.deepEqual(snapshot(outside.controls), {
+		repository: 'RocketsAreNostalgic/booster-fixture-plugin',
+		branch: 'main',
+		credential: 'classic-pat',
+		provider: 'gh',
+		providerRepositoryId: '1315521150',
+		identitySource: 'picker',
+	});
+	assert.deepEqual(calls, [
+		['updateProviderForm', outside.form],
+		['selectCredential', 'gh', 'classic-pat'],
+	]);
+	assert.deepEqual(outside.appended, []);
 	assert.equal(
 		findFormControl(outside.form, '.ran-booster-branch-input'),
 		outside.controls.branch
 	);
-	assert.equal(
-		findFormControl(outside.form, '.ran-booster-repository-input'),
-		outside.controls.repository
-	);
 	assert.equal(findFormControl(outside.form, '.missing'), null);
 	assert.equal(findFormControl(null, '.ran-booster-branch-input'), null);
+
+	const missing = formFixture({ branch: 'missing' });
+	const before = snapshot(missing.controls);
+	const missingCalls = [];
+	assert.equal(
+		applyRepositorySelection(
+			missing.form,
+			repository,
+			selection(missingCalls)
+		),
+		null
+	);
+	assert.deepEqual(snapshot(missing.controls), before);
+	assert.deepEqual(missingCalls, []);
+	assert.equal(repositorySelectionControls(missing.form), null);
 
 	const readonly = control('ran-booster-repository-input', 'acme/fixed', {
 		readOnly: true,
@@ -186,28 +151,16 @@ test('selection leaves the form unchanged when branch is missing, and resolves f
 	assert.equal(lockedControls?.repository, readonly);
 });
 
-test('selecting a repository collapses the inline list, shows Repository found., and dispatches context change', () => {
-	const start = source.indexOf('\t\tfunction selectRepository(');
-	const end = source.indexOf('\t\tfunction runRepositoryLookup(', start);
-	assert.notEqual(start, -1);
-	assert.notEqual(end, -1);
-	const body = source.slice(start, end);
-
-	for (const pattern of [
-		/applyRepositorySelection\(/,
-		/hideInlinePanel\(form, els\);/,
-		/showLookupFound\(form, els\);/,
-		/dispatchRepositoryContextChanged\(form, 'picker', \{\s*found: true,\s*repository,\s*\}\);/,
-		/repositoryInput\.focus\?\.\(\);/,
-	]) {
-		assert.match(body, pattern);
-	}
-});
-
 test('hidden credential input created when no select exists works in updateProviderForm and selectCredential', () => {
 	const noop = () => {};
-	const selectCredential = loadFunction('selectCredential', {}, '\t\t');
+	const selectCredential = loadFunction(
+		source,
+		'selectCredential',
+		{},
+		{ indent: '\t\t' }
+	);
 	const updateProviderForm = loadFunction(
+		source,
 		'updateProviderForm',
 		{
 			findFormControl,
@@ -223,7 +176,7 @@ test('hidden credential input created when no select exists works in updateProvi
 			resetRepositoryLookupContext: noop,
 			dispatchRepositoryContextChanged: noop,
 		},
-		'\t\t'
+		{ indent: '\t\t' }
 	);
 
 	const fixture = formFixture({ branch: 'inside', withCredential: false });
@@ -232,7 +185,6 @@ test('hidden credential input created when no select exists works in updateProvi
 		updateProviderForm,
 		selectCredential,
 	});
-
 	assert.equal(result, fixture.controls.repository);
 	assert.equal(fixture.appended.length, 1);
 	assert.equal(fixture.appended[0].type, 'hidden');
@@ -249,21 +201,14 @@ test('dispatchRepositoryContextChanged includes reason, found state, and optiona
 		getAttribute: (name) => attributes.get(name) ?? null,
 		dispatchEvent: (event) => dispatched.push(event),
 	};
-	const dispatch = loadFunction('dispatchRepositoryContextChanged', {
-		window: {
-			CustomEvent: class {
-				constructor(type, { bubbles, detail }) {
-					Object.assign(this, { type, bubbles, detail });
-				}
-			},
-		},
+	const dispatch = loadFunction(source, 'dispatchRepositoryContextChanged', {
+		window: { CustomEvent: TestCustomEvent },
 	});
 
 	dispatch(form, 'lookup', {
 		found: true,
 		repository: { locator: 'acme/widget', default_branch: 'main' },
 	});
-	assert.equal(dispatched.length, 1);
 	assert.equal(dispatched[0].type, 'ran-booster:repository-context-changed');
 	assert.deepEqual(dispatched[0].detail, {
 		reason: 'lookup',

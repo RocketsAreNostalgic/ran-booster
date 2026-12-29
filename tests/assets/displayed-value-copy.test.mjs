@@ -1,56 +1,35 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createWpStub, makeEl, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-secure-inputs.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster-secure-inputs.js');
 
 function fixture(clipboard, text = '/private/proposed path') {
-	const listeners = new Map();
 	const timers = new Map();
 	const selected = [];
 	const value = { dataset: {}, textContent: text, isConnected: true };
-	const statusClasses = new Set();
-	const status = {
-		textContent: '',
-		classList: {
-			add: (name) => statusClasses.add(name),
-			remove: (name) => statusClasses.delete(name),
-		},
+	const status = makeEl({
 		dataset: {
 			copiedMessage: 'Copied',
 			copyFailedMessage: 'Select and copy',
 		},
-	};
-	const classes = new Set();
-	const button = {
-		disabled: false,
-		classList: {
-			add: (name) => classes.add(name),
-			remove: (name) => classes.delete(name),
-			toggle: (name, on) =>
-				on ? classes.add(name) : classes.delete(name),
-		},
-		getAttribute: () => 'Copy',
-		setAttribute() {},
-		closest: () => root,
-	};
+	});
 	const root = {
 		querySelector: (selector) =>
 			selector === '[data-copy-value]' ? value : status,
 	};
-	const document = {
+	const button = makeEl({ closest: () => root }, { 'aria-label': 'Copy' });
+	const document = makeEl({
 		readyState: 'loading',
-		addEventListener: (name, fn) => listeners.set(name, fn),
 		createRange: () => ({
 			selectNodeContents: (node) => selected.push(node),
 		}),
-	};
+	});
 	let changed;
+	const wp = createWpStub({ doc: document });
 	const window = {
+		wp,
 		MutationObserver: class {
 			constructor(callback) {
 				changed = callback;
@@ -67,39 +46,29 @@ function fixture(clipboard, text = '/private/proposed path') {
 			return id;
 		},
 	};
-	const wp = {
-		domReady(callback) {
-			if (document.readyState === 'loading') {
-				document.addEventListener('DOMContentLoaded', callback, {
-					once: true,
-				});
-				return;
-			}
-			callback();
-		},
-		i18n: { __: (message) => message },
+	value.ownerDocument = {
+		createRange: document.createRange,
+		defaultView: window,
 	};
-	window.wp = wp;
-	value.ownerDocument = { ...document, defaultView: window };
-	vm.runInNewContext(source, {
-		document,
-		window,
-		wp,
-	});
-	const event = {
-		target: {
-			closest: (selector) =>
-				selector === '[data-copy-value-button]' ? button : null,
-		},
-	};
+	vm.runInNewContext(source, { document, window, wp });
 	return {
-		click: () => listeners.get('click')(event),
+		click: () =>
+			Promise.all(
+				(document._listeners.get('click') ?? []).map((entry) =>
+					entry.fn({
+						target: {
+							closest: (selector) =>
+								selector === '[data-copy-value-button]'
+									? button
+									: null,
+						},
+					})
+				)
+			),
 		value,
 		status,
-		statusClasses,
 		window,
 		button,
-		classes,
 		selected,
 		timers,
 		changed: () => changed(),
@@ -113,8 +82,8 @@ test('copies the current displayed value and resets confirmed feedback', async (
 	await f.click();
 	assert.deepEqual(copied, ['/actual & current']);
 	assert.equal(f.status.textContent, 'Copied');
-	assert.equal(f.classes.has('is-copied'), true);
-	assert.equal(f.statusClasses.has('screen-reader-text'), true);
+	assert.equal(f.button.classList.contains('is-copied'), true);
+	assert.equal(f.status.classList.contains('screen-reader-text'), true);
 	[...f.timers.values()][0]();
 	assert.equal(f.status.textContent, '');
 });
@@ -132,7 +101,7 @@ test('denied and unavailable clipboard select the displayed value and report fai
 		await f.click();
 		assert.deepEqual(f.selected, [f.value]);
 		assert.equal(f.status.textContent, 'Select and copy');
-		assert.equal(f.statusClasses.has('screen-reader-text'), false);
+		assert.equal(f.status.classList.contains('screen-reader-text'), false);
 		assert.equal(f.button.disabled, false);
 	}
 });
@@ -161,7 +130,7 @@ test('changing a displayed value clears prior confirmed feedback', async () => {
 	f.value.textContent = '/updated';
 	f.changed();
 	assert.equal(f.status.textContent, '');
-	assert.equal(f.classes.has('is-copied'), false);
+	assert.equal(f.button.classList.contains('is-copied'), false);
 	assert.equal(f.timers.size, 0);
 });
 
@@ -173,5 +142,5 @@ test('selection failure gives truthful visible manual-copy guidance', async () =
 		f.status.textContent,
 		'Clipboard access failed. Select the value and use your browser copy command.'
 	);
-	assert.equal(f.statusClasses.has('screen-reader-text'), false);
+	assert.equal(f.status.classList.contains('screen-reader-text'), false);
 });

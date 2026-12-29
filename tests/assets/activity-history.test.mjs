@@ -1,50 +1,36 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createWpStub, makeEl, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster.js');
 const filterKey = 'a'.repeat(64);
 const cursor = (id, key = filterKey) =>
 	`v1|${key}|2026-10-12 17:00:00|activity|${id}`;
 const range = (n, start = 1) =>
 	Array.from({ length: n }, (_, i) => String(i + start));
 
-function el(attrs = {}, extra = {}) {
-	const on = new Map();
-	const map = new Map(Object.entries(attrs));
-	return {
-		children: [],
-		dataset: {},
-		hidden: false,
-		textContent: '',
-		addEventListener: (t, fn) => on.set(t, fn),
-		append(...nodes) {
-			this.children.push(...nodes);
+const el = (attrs = {}, extra = {}) =>
+	makeEl(
+		{
+			remove() {
+				this.removed = true;
+			},
+			trigger(type, fields = {}) {
+				const event = this.fire(type, {
+					currentTarget: this,
+					defaultPrevented: false,
+					...fields,
+					preventDefault() {
+						this.defaultPrevented = true;
+					},
+				});
+				return event.defaultPrevented;
+			},
+			...extra,
 		},
-		focus() {
-			this.focused = true;
-		},
-		getAttribute: (k) => map.get(k) ?? null,
-		remove() {
-			this.removed = true;
-		},
-		setAttribute: (k, v) => map.set(k, String(v)),
-		trigger(type, fields = {}) {
-			let prevented = false;
-			on.get(type)?.({
-				currentTarget: this,
-				...fields,
-				preventDefault: () => (prevented = true),
-			});
-			return prevented;
-		},
-		...extra,
-	};
-}
+		attrs
+	);
 
 function makeRoot(opts = {}) {
 	const o = {
@@ -95,7 +81,6 @@ function makeRoot(opts = {}) {
 	const root = el(
 		{},
 		{
-			isConnected: true,
 			dataset: {
 				ranBoosterActivityFilter: o.filter,
 				ranBoosterActivityHasCursor: o.hasCursor ? '1' : '0',
@@ -145,7 +130,6 @@ function setup(responses, parsedRoots = [], htmxOn = true) {
 		querySelectorAll: () => [],
 	};
 	initial.loadOlder.ownerDocument = doc;
-	// Simulate browser dropping activeElement when the focused Load Older wrapper is removed.
 	const origRemove = initial.loadOlder.parentElement.remove;
 	initial.loadOlder.parentElement.remove = function () {
 		if (doc.activeElement === initial.loadOlder) {
@@ -168,7 +152,7 @@ function setup(responses, parsedRoots = [], htmxOn = true) {
 				},
 			}
 		: undefined;
-	const wp = { domReady: (cb) => cb(), i18n: { __: (t) => t } };
+	const wp = createWpStub();
 	const win = {
 		location: new URL(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
@@ -236,7 +220,7 @@ test('Load older appends rows, preserves nodes, upgrades rate limits, and manage
 		[cursor(25), cursor(50)]
 	);
 	assert.equal(fx.initial.loadOlder.parentElement.removed, true);
-	assert.equal(last.list.children[0].summary.focused, true);
+	assert.equal(last.list.children[0].summary.focusCount, 1);
 	assert.equal(upgraded.length, 30);
 });
 
@@ -265,7 +249,7 @@ test('Load older suppresses duplicate clicks, stale filters, and modified/no-HTM
 });
 
 test('Load older rejects malformed, mismatched, duplicate, login, unavailable, and offline responses', async () => {
-	const bad = [
+	for (const [http, parsed, url = ''] of [
 		[200, null],
 		[500, pageRoot()],
 		[200, pageRoot({ cursor: cursor(25) })],
@@ -285,13 +269,12 @@ test('Load older rejects malformed, mismatched, duplicate, login, unavailable, a
 		[200, pageRoot({ rows: ['26', '26'] })],
 		[200, pageRoot({ rows: range(26, 26) })],
 		[200, pageRoot({ unavailable: true })],
-	];
-	for (const [http, parsed, url = ''] of bad) {
+	]) {
 		const fx = setup([ok(url, http)], parsed ? [parsed] : []);
 		await clickLoadOlder(fx);
 		assert.equal(fx.initial.list.children.length, 25);
 		assert.equal(fx.initial.error.hidden, false);
-		assert.equal(fx.initial.error.focused, true);
+		assert.equal(fx.initial.error.focusCount, 1);
 	}
 	const offline = setup(
 		[() => Promise.reject(new Error('offline')), ok()],
@@ -333,5 +316,5 @@ test('Load older imports queued runner once and announces exhausted pages', asyn
 		'No older activity is available.'
 	);
 	assert.equal(done.initial.announcement.getAttribute('tabindex'), '-1');
-	assert.equal(done.initial.announcement.focused, true);
+	assert.equal(done.initial.announcement.focusCount, 1);
 });

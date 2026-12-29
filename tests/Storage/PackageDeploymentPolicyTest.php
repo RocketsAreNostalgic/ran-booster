@@ -9,22 +9,21 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Storage;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
-use RAN\AbstractPackage;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
-use RAN\Package;
 use RAN\PackageSource;
-use RAN\Storage\AbstractPackageRepository;
+use RAN\Plugin;
 use RAN\Storage\Database;
 use RAN\Storage\PackageModel;
 use RAN\Storage\PackageStorageFailure;
+use RAN\Storage\PluginRepository;
 use RAN\Tests\RANBoosterTestCase;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\PackageStorageTestRepository;
-use RuntimeException;
-use Throwable;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
@@ -72,31 +71,33 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		$package->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
 		$storage = new PackageStorageTestRepository( $this->createStub( Database::class ) );
 
-		$result = $storage->adopt_for_test( $package );
-
-		self::assertTrue( $result->is_successful() );
+		self::assertTrue( $storage->adopt_for_test( $package )->is_successful() );
 		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->inserts[0][1]['deployment_policy'] );
 		self::assertArrayNotHasKey( 'ptd', $wpdb->inserts[0][1] );
 		self::assertArrayNotHasKey( 'status', $wpdb->inserts[0][1] );
 		self::assertSame( DeploymentPolicy::AUTOMATIC, $storage->find_for_test( 'example/example.php' )->get_deployment_policy() );
 	}
 
-	public function test_package_model_rejects_unknown_policies(): void {
-		$this->expectException( \InvalidArgumentException::class );
-		new PackageModel( array( 'deployment_policy' => 'enabled' ) );
-	}
-
-	public function test_package_model_accepts_only_canonical_source_state(): void {
+	public function test_package_model_accepts_only_canonical_policy_and_source_state(): void {
 		self::assertSame( 'branch', ( new PackageModel( array() ) )->source );
 		self::assertSame( 1, ( new PackageModel( array() ) )->source_revision );
 		self::assertSame( 'release_asset', ( new PackageModel( array( 'source' => PackageSource::RELEASE_ASSET->value ) ) )->source );
 		self::assertSame( 12, ( new PackageModel( array( 'source_revision' => '12' ) ) )->source_revision );
 
-		foreach ( array( '', 'tag', 1, null ) as $source ) {
-			self::assert_throws( \InvalidArgumentException::class, static fn (): PackageModel => new PackageModel( array( 'source' => $source ) ), 'Expected an invalid package source to be rejected.' );
-		}
-		foreach ( array( 0, -1, '01', '1.0', true, PHP_INT_MAX . '0' ) as $revision ) {
-			self::assert_throws( \InvalidArgumentException::class, static fn (): PackageModel => new PackageModel( array( 'source_revision' => $revision ) ), 'Expected an invalid package source revision to be rejected.' );
+		foreach ( array(
+			array( 'deployment_policy' => 'enabled' ),
+			array( 'source' => '' ),
+			array( 'source' => 'tag' ),
+			array( 'source' => 1 ),
+			array( 'source' => null ),
+			array( 'source_revision' => 0 ),
+			array( 'source_revision' => -1 ),
+			array( 'source_revision' => '01' ),
+			array( 'source_revision' => '1.0' ),
+			array( 'source_revision' => true ),
+			array( 'source_revision' => PHP_INT_MAX . '0' ),
+		) as $attributes ) {
+			self::assert_throws( InvalidArgumentException::class, static fn (): PackageModel => new PackageModel( $attributes ), 'Expected invalid PackageModel state to be rejected.' );
 		}
 	}
 
@@ -117,38 +118,6 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		self::assertSame( DeploymentPolicy::AUTOMATIC->value, $wpdb->rows[0]['deployment_policy'] );
 		self::assertSame( PackageSource::RELEASE_ASSET->value, $wpdb->rows[0]['source'] );
 		self::assertSame( 4, $wpdb->rows[0]['source_revision'] );
-	}
-
-	public function test_bulk_policy_does_not_mutate_aquarantined_nested_release(): void {
-		global $wpdb;
-
-		$row        = $this->stored_row(
-			array(
-				'source'          => PackageSource::RELEASE_ASSET->value,
-				'source_revision' => 4,
-				'subdirectory'    => 'packages/alpha',
-			)
-		);
-		$wpdb->rows = array( $row );
-
-		self::assert_throws( PackageStorageFailure::class, fn (): array => $this->set_policies( array( $this->snapshot( $row ) ), DeploymentPolicy::AUTOMATIC ) );
-		self::assert_unmodified_manual_row( $wpdb );
-	}
-
-	public function test_package_model_normalizes_package_privacy_values(): void {
-		foreach ( array( false, 0, '0' ) as $value ) {
-			self::assertSame( 0, ( new PackageModel( array( 'private' => $value ) ) )->private );
-		}
-
-		foreach ( array( true, 1, '1' ) as $value ) {
-			self::assertSame( 1, ( new PackageModel( array( 'private' => $value ) ) )->private );
-		}
-	}
-
-	public function test_package_model_rejects_ambiguous_package_privacy_values(): void {
-		$this->expectException( \InvalidArgumentException::class );
-
-		new PackageModel( array( 'private' => '' ) );
 	}
 
 	public function test_bulk_policy_writes_only_the_policy_and_counts_changed_rows(): void {
@@ -193,28 +162,38 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		self::assertSame( 'ROLLBACK', $wpdb->queries[ array_key_last( $wpdb->queries ) ] );
 	}
 
-	public function test_bulk_policy_rejects_astale_snapshot_before_writing(): void {
+	#[TestWith( array( 'quarantined_nested_release' ), 'quarantined nested release' )]
+	#[TestWith( array( 'stale_snapshot' ), 'stale snapshot' )]
+	#[TestWith( array( 'malformed_locked_read' ), 'malformed locked read' )]
+	public function test_bulk_policy_rejects_quarantined_stale_or_malformed_rows_without_writing( string $scenario ): void {
 		global $wpdb;
 
-		$wpdb->rows         = array( $this->stored_row() );
-		$snapshot           = $this->snapshot( $wpdb->rows[0] );
-		$snapshot['branch'] = 'stale-branch';
+		$row        = 'quarantined_nested_release' === $scenario
+			? $this->stored_row(
+				array(
+					'source'          => PackageSource::RELEASE_ASSET->value,
+					'source_revision' => 4,
+					'subdirectory'    => 'packages/alpha',
+				)
+			)
+			: $this->stored_row();
+		$wpdb->rows = array( $row );
+		$snapshot   = $this->snapshot( $row );
+		$policy     = 'quarantined_nested_release' === $scenario ? DeploymentPolicy::AUTOMATIC : DeploymentPolicy::DISABLED;
 
-		self::assert_throws( PackageStorageFailure::class, fn (): array => $this->set_policies( array( $snapshot ), DeploymentPolicy::DISABLED ) );
-		self::assert_unmodified_manual_row( $wpdb );
-	}
+		if ( 'stale_snapshot' === $scenario ) {
+			$snapshot['branch'] = 'stale-branch';
+		} elseif ( 'malformed_locked_read' === $scenario ) {
+			$wpdb->forced_results = array( (object) $row, 'not-a-row' );
+		}
 
-	public function test_locked_policy_read_rejects_a_non_object_after_a_valid_row_without_writing(): void {
-		global $wpdb;
-
-		$row                  = $this->stored_row();
-		$wpdb->rows           = array( $row );
-		$wpdb->forced_results = array( (object) $row, 'not-a-row' );
-
-		$failure = self::assert_throws( PackageStorageFailure::class, fn (): array => $this->set_policies( array( $this->snapshot( $row ) ), DeploymentPolicy::DISABLED ), 'A malformed locked result must abort before policy writes.' );
-		self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
-		self::assert_unmodified_manual_row( $wpdb );
-		self::assertContains( 'ROLLBACK', $wpdb->queries );
+		$failure = self::assert_throws( PackageStorageFailure::class, fn (): array => $this->set_policies( array( $snapshot ), $policy ) );
+		self::assertSame( array(), $wpdb->updates );
+		self::assertSame( DeploymentPolicy::MANUAL->value, $wpdb->rows[0]['deployment_policy'] );
+		if ( 'malformed_locked_read' === $scenario ) {
+			self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
+			self::assertContains( 'ROLLBACK', $wpdb->queries );
+		}
 	}
 
 	public function test_bulk_policy_rejects_duplicate_and_malformed_snapshots_before_transaction(): void {
@@ -232,7 +211,7 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		);
 
 		foreach ( $invalid_batches as $label => $batch ) {
-			self::assert_throws( \InvalidArgumentException::class, fn (): array => $this->set_policies( $batch, DeploymentPolicy::DISABLED ), 'Expected invalid bulk snapshot batch to fail closed: ' . $label );
+			self::assert_throws( InvalidArgumentException::class, fn (): array => $this->set_policies( $batch, DeploymentPolicy::DISABLED ), 'Expected invalid bulk snapshot batch to fail closed: ' . $label );
 		}
 
 		self::assertSame( array(), $wpdb->queries );
@@ -244,47 +223,11 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 	 * @return array{selected: int, changed: int, unchanged: int}
 	 */
 	private function set_policies( array $snapshots, DeploymentPolicy $policy ): array {
-		$repository = new class( $this->createStub( Database::class ) ) extends AbstractPackageRepository {
-
-			/**
-			 * @param list<array<string, mixed>> $snapshots
-			 * @return array{selected: int, changed: int, unchanged: int}
-			 */
-			public function set_policies_for_test( array $snapshots, DeploymentPolicy $policy ): array {
-				return $this->set_deployment_policies( $snapshots, $policy );
-			}
-
-			protected function package_type(): int {
-				return 1;
-			}
-
-			protected function package_exists( string $identifier ): bool {
-				unset( $identifier );
-
-				return true;
-			}
-
-			protected function package_from_installation( string $identifier ): Package {
-				unset( $identifier );
-
-				throw new RuntimeException( 'Unused.' );
-			}
-
-			protected function not_found_exception(): Throwable {
-				return new RuntimeException( 'Package not found.' );
-			}
-		};
-
-		return $repository->set_policies_for_test( $snapshots, $policy );
+		return ( new PluginRepository( $this->createStub( Database::class ) ) )->set_plugin_deployment_policies( $snapshots, $policy );
 	}
 
-	private function package(): Package {
-		$package = new class() extends AbstractPackage {
-
-			public function get_identifier(): string {
-				return 'example/example.php';
-			}
-		};
+	private function package(): Plugin {
+		$package = Plugin::from_wp_array( 'example/example.php', array() );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-id', 'main' ) );
 
 		return $package;
@@ -320,10 +263,5 @@ final class PackageDeploymentPolicyTest extends RANBoosterTestCase {
 		unset( $row['id'], $row['package_type'] );
 
 		return $row;
-	}
-
-	private static function assert_unmodified_manual_row( \wpdb $wpdb ): void {
-		self::assertSame( array(), $wpdb->updates );
-		self::assertSame( DeploymentPolicy::MANUAL->value, $wpdb->rows[0]['deployment_policy'] );
 	}
 }

@@ -10,16 +10,19 @@ declare(strict_types=1);
 namespace RAN\Tests\Storage;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\PackageSource;
 use RAN\Storage\Database;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\InMemoryWpdb;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 
 require_once __DIR__ . '/StorageTestEnvironment.php';
 
+/** Verifies RepositorySourceGuard admission rules, binary SQL lookup, case-sensitive matching, and fail-closed errors. */
 final class RepositorySourceGuardTest extends TestCase {
 	use AssertsExceptions;
 
@@ -60,15 +63,23 @@ final class RepositorySourceGuardTest extends TestCase {
 		self::assertStringNotContainsString( 'already supplies releases to', $failure->getMessage() );
 	}
 
-	public function test_assert_allowed_rejects_invalid_arguments_as_invalid_provider_identity(): void {
-		$guard   = $this->guard();
+	/** @return iterable<string, array{string, list<object{type: int|string, package: string, source: string, provider: string, provider_repository_id: string}>, string, string}> */
+	public static function assert_allowed_failure_cases(): iterable {
+		yield 'invalid provider identity' => array( '', array(), '', 'ran_booster_storage_invalid_provider_identity' );
+		yield 'database read error' => array( 'gh', array(), 'database down', 'ran_booster_storage_query_failed' );
+		yield 'malformed source row' => array( 'gh', array( self::source_row( 1, 'self/self.php', 'not-a-source-shape' ) ), '', 'ran_booster_storage_query_failed' );
+	}
+
+	/** @param list<object{type: int|string, package: string, source: string, provider: string, provider_repository_id: string}> $rows */
+	#[DataProvider( 'assert_allowed_failure_cases' )]
+	public function test_assert_allowed_maps_invalid_identity_read_errors_and_malformed_rows( string $provider, array $rows, string $last_error, string $expected_diagnostic_id ): void {
+		$guard   = $this->guard( $rows, $last_error );
 		$failure = self::assert_throws(
 			PackageStorageFailure::class,
-			static fn () => $guard->assert_allowed( '', 'R_1', 1, 'self/self.php', PackageSource::RELEASE_ASSET ),
-			'Expected invalid provider identity to throw storage invalid identity.'
+			static fn () => $guard->assert_allowed( $provider, 'R_1', 1, 'self/self.php', PackageSource::RELEASE_ASSET )
 		);
 
-		self::assertSame( 'ran_booster_storage_invalid_provider_identity', $failure->get_diagnostic_id() );
+		self::assertSame( $expected_diagnostic_id, $failure->get_diagnostic_id() );
 	}
 
 	public function test_unavailable_structural_connection_fails_closed_after_lifecycle_readiness(): void {
@@ -110,55 +121,21 @@ final class RepositorySourceGuardTest extends TestCase {
 		}
 	}
 
-	public function test_assert_allowed_treats_database_read_failure_as_query_failure(): void {
-		$guard   = $this->guard( array(), 'database down' );
-		$failure = self::assert_throws(
-			PackageStorageFailure::class,
-			static fn () => $guard->assert_allowed( 'gh', 'R_1', 1, 'self/self.php', PackageSource::RELEASE_ASSET ),
-			'Expected query failures to throw a storage query failure.'
-		);
-
-		self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
-	}
-
-	public function test_assert_allowed_treats_malformed_rows_as_query_failure(): void {
-		$guard   = $this->guard( array( self::source_row( 1, 'self/self.php', 'not-a-source-shape' ) ) );
-		$failure = self::assert_throws(
-			PackageStorageFailure::class,
-			static fn () => $guard->assert_allowed( 'gh', 'R_1', 1, 'self/self.php', PackageSource::RELEASE_ASSET ),
-			'Expected malformed source rows to throw query failure.'
-		);
-
-		self::assertSame( 'ran_booster_storage_query_failed', $failure->get_diagnostic_id() );
-	}
-
 	public function test_assessment_queries_opaque_repository_ids_with_binary_comparison(): void {
-		$database = new class() {
-			public string $last_error = '';
-			public int $reads         = 0;
-			/** @var list<string> */
-			public array $prepared_queries = array();
-			/** @var list<list<mixed>> */
-			public array $prepared_arguments = array();
-
-			/** @return list<mixed> */
-			public function prepare( string $query, mixed ...$arguments ): array {
-				$this->prepared_queries[]   = $query;
-				$this->prepared_arguments[] = array_values( $arguments );
-				return array_values( $arguments );
-			}
-
-			/**
-			 * @param list<mixed> $arguments
-			 * @return list<object>
-			 */
-			public function get_results( array $arguments ): array {
-				unset( $arguments );
-				++$this->reads;
-				return array();
-			}
+		$prepared_queries             = array();
+		$prepared_arguments           = array();
+		$reads                        = 0;
+		$database                     = new InMemoryWpdb();
+		$database->handle_prepare     = static function ( string $query, array $arguments ) use ( &$prepared_queries, &$prepared_arguments ): string {
+			$prepared_queries[]   = $query;
+			$prepared_arguments[] = $arguments;
+			return $query;
 		};
-		$guard    = new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
+		$database->handle_get_results = static function () use ( &$reads ): array {
+			++$reads;
+			return array();
+		};
+		$guard                        = new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
 
 		$guard->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::BRANCH );
 		$guard->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::BRANCH, true );
@@ -166,9 +143,9 @@ final class RepositorySourceGuardTest extends TestCase {
 		$base_sql           = 'SELECT package_type AS type, package, source, provider, provider_repository_id FROM %i WHERE provider = %s AND provider_repository_id = %s AND CAST(provider_repository_id AS BINARY) = CAST(%s AS BINARY)';
 		$expected_arguments = array( ran_booster_table_name(), 'gh', 'Repository_ID', 'Repository_ID' );
 
-		self::assertSame( array( $base_sql, $base_sql . ' FOR UPDATE' ), $database->prepared_queries );
-		self::assertSame( array( $expected_arguments, $expected_arguments ), $database->prepared_arguments );
-		self::assertSame( 2, $database->reads );
+		self::assertSame( array( $base_sql, $base_sql . ' FOR UPDATE' ), $prepared_queries );
+		self::assertSame( array( $expected_arguments, $expected_arguments ), $prepared_arguments );
+		self::assertSame( 2, $reads );
 	}
 
 	public function test_assessment_enforces_case_sensitive_repository_id_matching(): void {
@@ -179,27 +156,9 @@ final class RepositorySourceGuardTest extends TestCase {
 		self::assertSame( 'allowed', $result['code'] );
 		self::assertSame( 0, $result['relationship_count'] );
 
-		$case_insensitive_database = new class( $row ) {
-			public string $last_error = '';
-
-			public function __construct( private readonly object $row ) {}
-
-			/** @return list<mixed> */
-			public function prepare( string $query, mixed ...$arguments ): array {
-				unset( $query );
-				return array_values( $arguments );
-			}
-
-			/**
-			 * @param list<mixed> $arguments
-			 * @return list<object>
-			 */
-			public function get_results( array $arguments ): array {
-				unset( $arguments );
-				return array( $this->row );
-			}
-		};
-		$mismatch                  = ( new RepositorySourceGuard( $case_insensitive_database, $this->createStub( Database::class ) ) )
+		$case_insensitive_database                     = new InMemoryWpdb();
+		$case_insensitive_database->handle_get_results = static fn (): array => array( $row );
+		$mismatch                                      = ( new RepositorySourceGuard( $case_insensitive_database, $this->createStub( Database::class ) ) )
 			->assess( 'gh', 'Repository_ID', 1, 'self/self.php', PackageSource::BRANCH );
 
 		self::assertFalse( $mismatch['allowed'] );
@@ -230,20 +189,16 @@ final class RepositorySourceGuardTest extends TestCase {
 		);
 	}
 
-	public function test_sources_conflict_enforces_single_release_exclusivity_without_synthetic_rows(): void {
-		$cases = array(
-			array( false, array() ),
-			array( false, array( PackageSource::BRANCH ) ),
-			array( false, array( PackageSource::BRANCH, PackageSource::BRANCH ) ),
-			array( false, array( PackageSource::RELEASE_ASSET ) ),
-			array( true, array( PackageSource::BRANCH, PackageSource::RELEASE_ASSET ) ),
-			array( true, array( PackageSource::RELEASE_ASSET, PackageSource::BRANCH ) ),
-			array( true, array( PackageSource::RELEASE_ASSET, PackageSource::RELEASE_ASSET ) ),
-		);
-
-		foreach ( $cases as $case ) {
-			self::assertSame( $case[0], RepositorySourceGuard::sources_conflict( $case[1] ) );
-		}
+	/** @param list<PackageSource> $sources */
+	#[TestWith( array( false, array() ), 'empty' )]
+	#[TestWith( array( false, array( PackageSource::BRANCH ) ), 'single branch' )]
+	#[TestWith( array( false, array( PackageSource::BRANCH, PackageSource::BRANCH ) ), 'shared branches' )]
+	#[TestWith( array( false, array( PackageSource::RELEASE_ASSET ) ), 'sole release' )]
+	#[TestWith( array( true, array( PackageSource::BRANCH, PackageSource::RELEASE_ASSET ) ), 'branch plus release' )]
+	#[TestWith( array( true, array( PackageSource::RELEASE_ASSET, PackageSource::BRANCH ) ), 'release plus branch' )]
+	#[TestWith( array( true, array( PackageSource::RELEASE_ASSET, PackageSource::RELEASE_ASSET ) ), 'duplicate releases' )]
+	public function test_sources_conflict_enforces_single_release_exclusivity_without_synthetic_rows( bool $expected, array $sources ): void {
+		self::assertSame( $expected, RepositorySourceGuard::sources_conflict( $sources ) );
 	}
 
 	/** @return object{type: int|string, package: string, source: string, provider: string, provider_repository_id: string} */

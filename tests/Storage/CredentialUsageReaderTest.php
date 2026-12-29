@@ -14,11 +14,14 @@ use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CredentialUsageDatabase;
+use RAN\Tests\Support\InMemoryWpdb;
 use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
@@ -26,6 +29,7 @@ require_once __DIR__ . '/StorageTestWpdb.php';
 
 /** Verifies fail-closed credential usage queries, admission checks, and atomic reassignments. */
 final class CredentialUsageReaderTest extends TestCase {
+	use AssertsExceptions;
 	use AssertsNoPhpWarnings;
 	use TempDirectoryTrait;
 
@@ -51,7 +55,10 @@ final class CredentialUsageReaderTest extends TestCase {
 		);
 	}
 
-	public function test_native_admission_follows_lifecycle_and_identity_validation_without_querying(): void {
+	#[TestWith( array( '5.0.0', '!', 'Booster could not verify repository credential usage because database storage is unavailable.' ), 'unsupported database' )]
+	#[TestWith( array( '8.4.6', '!', 'The repository credential identity is invalid.' ), 'invalid credential identity' )]
+	#[TestWith( array( '8.4.6', 'profile_one', 'Booster could not verify repository credential usage.' ), 'non-wpdb connection' )]
+	public function test_native_admission_follows_lifecycle_and_identity_validation_without_querying( string $server_version, string $credential, string $message ): void {
 		$database = new class() {
 			public int $queries = 0;
 
@@ -74,67 +81,25 @@ final class CredentialUsageReaderTest extends TestCase {
 				return array();
 			}
 		};
-		foreach ( array(
-			array( '5.0.0', '!', 'Booster could not verify repository credential usage because database storage is unavailable.' ),
-			array( '8.4.6', '!', 'The repository credential identity is invalid.' ),
-			array( '8.4.6', 'profile_one', 'Booster could not verify repository credential usage.' ),
-		) as [$server_version, $credential, $message] ) {
-			$lifecycle_database              = StorageTestWpdb::create();
-			$lifecycle_database->server_info = $server_version;
-			$reader                          = new CredentialUsageReader( $database, 'wp_ran_booster_packages', new Database( $lifecycle_database ) );
-			try {
-				$reader->read( 'gh', $credential );
-				self::fail( 'An undeclared connection must not admit a credential usage read.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertSame( $message, $exception->getMessage() );
-			}
-			self::assertSame( 0, $database->queries );
-		}
+
+		$lifecycle_database              = StorageTestWpdb::create();
+		$lifecycle_database->server_info = $server_version;
+		$reader                          = new CredentialUsageReader( $database, 'wp_ran_booster_packages', new Database( $lifecycle_database ) );
+
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => $reader->read( 'gh', $credential ),
+			'An undeclared connection must not admit a credential usage read.',
+			$message
+		);
+		self::assertSame( 0, $database->queries );
 	}
 
 	public function test_declared_count_and_detail_reader_works_on_minimal_wpdb_double(): void {
-		$database = new class() extends \wpdb {
-			/**
-			 * @param string $query
-			 * @param mixed  ...$args
-			 */
-			public function prepare( $query, ...$args ): string {
-				unset( $args );
-				return (string) $query;
-			}
+		$database                     = new InMemoryWpdb();
+		$database->handle_get_var     = static fn (): int => 1;
+		$database->handle_get_results = static fn (): array => array( self::row( '1', 'missing/plugin.php' ) );
 
-			/**
-			 * @param string|null $query
-			 * @param int         $x
-			 * @param int         $y
-			 */
-			public function get_var( $query = null, $x = 0, $y = 0 ): int {
-				unset( $query, $x, $y );
-				return 1;
-			}
-
-			/** @param string $query */
-			public function query( $query ): int {
-				unset( $query );
-				return 1;
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param string      $output
-			 * @return list<object>
-			 */
-			public function get_results( $query = null, $output = 'OBJECT' ): array {
-				unset( $query, $output );
-				return array(
-					(object) array(
-						'type'    => '1',
-						'package' => 'missing/plugin.php',
-					),
-				);
-			}
-		};
-		$reader   = $this->reader( $database );
 		self::assertSame(
 			array(
 				'total'    => 1,
@@ -146,7 +111,7 @@ final class CredentialUsageReaderTest extends TestCase {
 					),
 				),
 			),
-			$reader->read( 'gh', 'profile_one' )
+			$this->reader( $database )->read( 'gh', 'profile_one' )
 		);
 	}
 
@@ -154,9 +119,9 @@ final class CredentialUsageReaderTest extends TestCase {
 		$database        = new CredentialUsageDatabase();
 		$database->count = '23';
 		for ( $index = 0; $index < 20; ++$index ) {
-			$database->rows[] = (object) array(
-				'type'    => 0 === $index % 2 ? '1' : 2,
-				'package' => 0 === $index % 2 ? 'missing/plugin-' . $index . '.php' : 'missing-theme-' . $index,
+			$database->rows[] = self::row(
+				0 === $index % 2 ? '1' : 2,
+				0 === $index % 2 ? 'missing/plugin-' . $index . '.php' : 'missing-theme-' . $index
 			);
 		}
 
@@ -175,92 +140,57 @@ final class CredentialUsageReaderTest extends TestCase {
 
 	public function test_credential_id_rejects_trailing_newline_via_anchored_regex(): void {
 		$database = new CredentialUsageDatabase();
-		$reader   = $this->reader( $database );
 
-		try {
-			$reader->read( 'gh', "profile_one\n" );
-			self::fail( 'A credential identity with a trailing newline must be rejected.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'The repository credential identity is invalid.', $exception->getMessage() );
-		}
+		self::assert_throws(
+			RuntimeException::class,
+			fn () => $this->reader( $database )->read( 'gh', "profile_one\n" ),
+			'A credential identity with a trailing newline must be rejected.',
+			'The repository credential identity is invalid.'
+		);
 		self::assertSame( array(), $database->prepared );
 	}
 
 	public function test_credential_usage_matches_credential_ids_case_sensitively(): void {
-		$database = new class() extends \wpdb {
-			/** @var list<array{provider: string, credential_id: string, type: string, package: string}> */
-			public array $stored = array(
-				array(
-					'provider'      => 'gh',
-					'credential_id' => 'CredA',
-					'type'          => '1',
-					'package'       => 'upper/plugin.php',
-				),
-				array(
-					'provider'      => 'gh',
-					'credential_id' => 'creda',
-					'type'          => '1',
-					'package'       => 'lower/plugin.php',
-				),
+		$stored     = array(
+			array(
+				'provider'      => 'gh',
+				'credential_id' => 'CredA',
+				'type'          => '1',
+				'package'       => 'upper/plugin.php',
+			),
+			array(
+				'provider'      => 'gh',
+				'credential_id' => 'creda',
+				'type'          => '1',
+				'package'       => 'lower/plugin.php',
+			),
+		);
+		$match_rows = static function ( string $query ) use ( $stored ): array {
+			$binary = 1 === preg_match( "/CAST\\(provider AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\) AND CAST\\(credential_id AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $matches );
+			if ( ! $binary ) {
+				preg_match( "/provider = '([^']+)' AND credential_id = '([^']+)'/", $query, $matches );
+			}
+			$provider      = $matches[1] ?? '';
+			$credential_id = $matches[2] ?? '';
+
+			return array_values(
+				array_filter(
+					$stored,
+					static fn ( array $row ): bool => $binary
+						? $row['provider'] === $provider && $row['credential_id'] === $credential_id
+						: 0 === strcasecmp( $row['provider'], $provider ) && 0 === strcasecmp( $row['credential_id'], $credential_id )
+				)
 			);
+		};
 
-			/**
-			 * @param string|null $query
-			 * @param int         $x
-			 * @param int         $y
-			 */
-			public function get_var( $query = null, $x = 0, $y = 0 ): int {
-				unset( $x, $y );
-				$sql             = (string) $query;
-				$this->queries[] = $sql;
-
-				return count( $this->matching_rows( $sql ) );
-			}
-
-			/** @param string $query */
-			public function query( $query ): int {
-				$this->queries[] = (string) $query;
-
-				return 1;
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param string      $output
-			 * @return list<object>
-			 */
-			public function get_results( $query = null, $output = 'OBJECT' ): array {
-				unset( $output );
-				$sql             = (string) $query;
-				$this->queries[] = $sql;
-
-				return array_map(
-					static fn ( array $row ): object => (object) array(
-						'type'    => $row['type'],
-						'package' => $row['package'],
-					),
-					$this->matching_rows( $sql )
-				);
-			}
-
-			/** @return list<array{provider: string, credential_id: string, type: string, package: string}> */
-			private function matching_rows( string $query ): array {
-				$binary = 1 === preg_match( "/CAST\\(provider AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\) AND CAST\\(credential_id AS BINARY\\) = CAST\\('([^']+)' AS BINARY\\)/", $query, $matches );
-				if ( ! $binary ) {
-					preg_match( "/provider = '([^']+)' AND credential_id = '([^']+)'/", $query, $matches );
-				}
-				$provider      = $matches[1] ?? '';
-				$credential_id = $matches[2] ?? '';
-
-				return array_values(
-					array_filter(
-						$this->stored,
-						static fn ( array $row ): bool => $binary
-							? $row['provider'] === $provider && $row['credential_id'] === $credential_id
-							: 0 === strcasecmp( $row['provider'], $provider ) && 0 === strcasecmp( $row['credential_id'], $credential_id )
-					)
-				);
-			}
+		$database                     = new InMemoryWpdb();
+		$database->handle_get_var     = static function ( string $query ) use ( $database, $match_rows ): int {
+			$database->queries[] = $query;
+			return count( $match_rows( $query ) );
+		};
+		$database->handle_get_results = static function ( string $query ) use ( $database, $match_rows ): array {
+			$database->queries[] = $query;
+			return array_map( static fn ( array $row ): object => self::row( $row['type'], $row['package'] ), $match_rows( $query ) );
 		};
 
 		$usage = $this->reader( $database )->read( 'gh', 'CredA' );
@@ -317,13 +247,13 @@ final class CredentialUsageReaderTest extends TestCase {
 
 		self::assert_no_php_warnings(
 			function () use ( $database ): void {
-				try {
-					$this->reader( $database )->read( 'gh', 'canary_profile' );
-					self::fail( 'A malformed usage result must fail closed.' );
-				} catch ( RuntimeException $exception ) {
-					self::assertSame( 'Booster could not verify repository credential usage.', $exception->getMessage() );
-					self::assertStringNotContainsString( 'canary_profile', $exception->getMessage() );
-				}
+				$exception = self::assert_throws(
+					RuntimeException::class,
+					fn () => $this->reader( $database )->read( 'gh', 'canary_profile' ),
+					'A malformed usage result must fail closed.',
+					'Booster could not verify repository credential usage.'
+				);
+				self::assertStringNotContainsString( 'canary_profile', $exception->getMessage() );
 			}
 		);
 	}
@@ -351,13 +281,13 @@ final class CredentialUsageReaderTest extends TestCase {
 		$database             = new CredentialUsageDatabase();
 		$database->last_error = 'secret-canary-database-error';
 
-		try {
-			$this->reader( $database )->read( 'gh', 'profile_one' );
-			self::fail( 'A database error must fail closed.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Booster could not verify repository credential usage.', $exception->getMessage() );
-			self::assertStringNotContainsString( $database->last_error, $exception->getMessage() );
-		}
+		$exception = self::assert_throws(
+			RuntimeException::class,
+			fn () => $this->reader( $database )->read( 'gh', 'profile_one' ),
+			'A database error must fail closed.',
+			'Booster could not verify repository credential usage.'
+		);
+		self::assertStringNotContainsString( $database->last_error, $exception->getMessage() );
 	}
 
 	public function test_unsafe_package_paths_remain_counted_but_never_become_installed_links(): void {
@@ -400,16 +330,15 @@ final class CredentialUsageReaderTest extends TestCase {
 		}
 	}
 
-	public function test_reassign_updates_all_matching_rows_atomically_and_verifies_zero_remaining(): void {
-		$this->assert_reassignment( 3, 'cred_new', '%s', array( 'wp_ran_booster_packages', 'cred_new', 'gh', 'cred_old', 'gh', 'cred_old' ) );
-	}
-
-	public function test_reassign_to_default_public_clears_credential_id_and_advances_source_revision(): void {
-		$this->assert_reassignment( 2, null, 'NULL', array( 'wp_ran_booster_packages', 'gh', 'cred_old', 'gh', 'cred_old' ) );
-	}
-
 	/** @param list<string> $arguments Expected update bindings in SQL order. */
-	private function assert_reassignment( int $count, #[\SensitiveParameter] ?string $replacement, string $assignment, #[\SensitiveParameter] array $arguments ): void {
+	#[TestWith( array( 3, 'cred_new', '%s', array( 'wp_ran_booster_packages', 'cred_new', 'gh', 'cred_old', 'gh', 'cred_old' ) ), 'replacement credential' )]
+	#[TestWith( array( 2, null, 'NULL', array( 'wp_ran_booster_packages', 'gh', 'cred_old', 'gh', 'cred_old' ) ), 'default public null' )]
+	public function test_reassign_updates_all_matching_rows_atomically_and_verifies_zero_remaining(
+		int $count,
+		#[\SensitiveParameter] ?string $replacement,
+		string $assignment,
+		#[\SensitiveParameter] array $arguments
+	): void {
 		$database                = new CredentialUsageDatabase();
 		$database->count         = (string) $count;
 		$database->update_result = $count;
@@ -432,41 +361,34 @@ final class CredentialUsageReaderTest extends TestCase {
 		$database = new CredentialUsageDatabase();
 		$reader   = $this->reader( $database );
 
-		try {
-			$reader->reassign( 'gh', 'cred_same', 'cred_same' );
-			self::fail( 'Reassigning to the same credential must fail.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'The replacement repository credential identity is invalid.', $exception->getMessage() );
-		}
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => $reader->reassign( 'gh', 'cred_same', 'cred_same' ),
+			'Reassigning to the same credential must fail.',
+			'The replacement repository credential identity is invalid.'
+		);
 		self::assertSame( array(), $database->queries );
 
-		$database->count         = '2';
-		$database->fail_query_on = 'UPDATE ';
-		$failure                 = 'Booster could not reassign connected packages to the replacement credential.';
-		self::assert_rollback( $reader, $database, 'cred_new', $failure );
+		$failure = 'Booster could not reassign connected packages to the replacement credential.';
+		foreach ( array(
+			array( 'UPDATE ', 0, '0', 'cred_new', $failure ),
+			array( null, 1, '1', 'cred_new', 'Booster could not verify that connected packages were reassigned.' ),
+			array( 'COMMIT', 2, '0', null, $failure ),
+		) as [ $fail_on, $update_result, $post_count, $replacement, $message ] ) {
+			$tx                    = new CredentialUsageDatabase();
+			$tx->count             = '2';
+			$tx->fail_query_on     = $fail_on;
+			$tx->update_result     = $update_result;
+			$tx->post_update_count = $post_count;
 
-		$remaining                    = new CredentialUsageDatabase();
-		$remaining->count             = '2';
-		$remaining->update_result     = 1;
-		$remaining->post_update_count = '1';
-		self::assert_rollback( $this->reader( $remaining ), $remaining, 'cred_new', 'Booster could not verify that connected packages were reassigned.' );
-
-		$commit                = new CredentialUsageDatabase();
-		$commit->count         = '2';
-		$commit->update_result = 2;
-		$commit->fail_query_on = 'COMMIT';
-		self::assert_rollback( $this->reader( $commit ), $commit, null, $failure );
-	}
-
-	/** Each failed transaction must report its specific failure and end in rollback. */
-	private static function assert_rollback( CredentialUsageReader $reader, CredentialUsageDatabase $database, #[\SensitiveParameter] ?string $replacement, string $message ): void {
-		try {
-			$reader->reassign( 'gh', 'cred_old', $replacement );
-			self::fail( 'Failed reassignment must roll back.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( $message, $exception->getMessage() );
+			self::assert_throws(
+				RuntimeException::class,
+				fn () => $this->reader( $tx )->reassign( 'gh', 'cred_old', $replacement ),
+				'Failed reassignment must roll back.',
+				$message
+			);
+			self::assertSame( 'ROLLBACK', end( $tx->queries ) );
 		}
-		self::assertSame( 'ROLLBACK', end( $database->queries ) );
 	}
 
 	public function test_explicit_only_queries_and_reassignment_never_include_null_or_blank_credentials(): void {

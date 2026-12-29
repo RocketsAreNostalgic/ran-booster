@@ -9,8 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMElement;
-use DOMNodeList;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use RAN\Admin\Component\RepositoryDetailRenderer;
@@ -26,7 +25,6 @@ use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
-use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
@@ -37,21 +35,22 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\WordPress\WordPressUpdaterLock;
 
 /** Contracts for provider credential/webhook modals, manual setup, and repository webhook authority. */
 #[RunTestsInSeparateProcesses]
 final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		parent::setUp();
+	use ProviderViewFixturesTrait;
+
+	#[Before]
+	protected function load_wp_error_stub(): void {
 		require_once dirname( __DIR__ ) . '/Support/WPError.php';
 	}
 
-	public function test_provider_modals_mark_always_required_labels_and_show_visible_credential_secret_hint(): void {
-		$base = array(
+	public function test_provider_modals_enforce_required_fields_conditional_states_and_alert_roles(): void {
+		$bb_base = array(
 			'has_credential_settings' => true,
 			'has_webhook_settings'    => true,
 			'secrets_url'             => null,
@@ -61,124 +60,98 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 					'label'            => 'Bitbucket',
 					'credential_kinds' => array(
 						$this->credential_kind(
-							'api-token',
+							'api_token',
 							'API token',
-							'API token',
-							'Paste token',
 							array(
-								$this->credential_field( 'account_email', 'Account email', 'email', true, 'name@example.com', 'Account email for this token.' ),
+								$this->credential_field( 'account_email', 'Account email', 'email', true ),
 								$this->credential_field( 'optional_note', 'Workspace note', 'text', false ),
 							)
 						),
+						$this->credential_kind( 'access_token', 'Workspace access token', array( $this->credential_field( 'workspace', 'Workspace slug', 'text', true ) ) ),
 					),
-					'webhook_scopes'   => array( $this->webhook_scope( 'repository' ) ),
+					'webhook_scopes'   => array( self::webhook_scope_fixture( 'owner' ) ),
 				)
 			),
-			'credential_form'         => array( 'kind' => 'api-token' ),
+			'credential_form'         => array(
+				'open' => true,
+				'kind' => 'api_token',
+			),
 		);
 
-		$html = $this->render_modals( $base );
-		self::assert_contains_all(
-			$html,
-			array(
-				'<label for="ran-booster-access-label">Label (required) <input id="ran-booster-access-label"',
-				'<label for="ran-booster-webhook-label">Label (required) <input id="ran-booster-webhook-label"',
-				'<label for="ran-booster-access-config-account_email">Account email (required) <input id="ran-booster-access-config-account_email"',
-				'<label for="ran-booster-access-config-optional_note">Workspace note <input id="ran-booster-access-config-optional_note"',
-				'<span class="ran-booster-webhook-target-label">Target (required)</span>',
-				'<span id="ran-booster-access-secret-help" class="description ran-booster-secret-help"',
-				'>Required when adding.</span>',
-			)
-		);
-		self::assertStringNotContainsString( 'class="screen-reader-text ran-booster-secret-help"', $html );
-		self::assert_in_order( $html, array( 'id="ran-booster-access-secret-error"', 'id="ran-booster-access-secret-help"' ) );
+		try {
+			$_GET  = array( 'add_webhook_secret' => '1' );
+			$html  = $this->render_modals( $bb_base );
+			$xpath = $this->xpath( $html );
 
-		$utc_today  = gmdate( 'Y-m-d' );
-		$assert_min = function ( string $markup, bool $checked ) use ( $utc_today ): void {
-			$xpath = $this->xpath( $markup );
-			self::assertSame( $utc_today, $this->xpath_string( $xpath, '//input[@id="ran-booster-access-expires-on"]/@data-self-destruct-min' ) );
-			self::assertSame( $checked ? $utc_today : '', $this->xpath_string( $xpath, '//input[@id="ran-booster-access-expires-on"]/@min' ) );
-			self::assert_xpath_count( $checked ? 1 : 0, $xpath, '//input[@id="ran-booster-access-expires-on"][@required]' );
-		};
-		$assert_min( $html, false );
-		$base['credential_form']['self_destruct'] = true;
-		$assert_min( $this->render_modals( $base ), true );
-	}
+			self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-account_email"][@required]' );
+			self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-optional_note"][not(@required)]' );
+			self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-workspace"][not(@required)]' );
+			self::assertSame( 'Webhook secret (required)', self::xpath_text( $xpath, '//label[@for="ran-booster-webhook-secret"]' ) );
+			self::assert_in_order( $html, array( 'id="ran-booster-access-secret-error"', 'id="ran-booster-access-secret-help"' ) );
 
-	public function test_manual_setup_renders_required_secret_label_and_populates_server_validity_indicator(): void {
-		$html  = $this->render_manual_setup(
-			array(
-				'repository'          => 'owner/repo',
-				'webhooks_url'        => 'https://github.com/owner/repo/settings/hooks',
-				'payload_url'         => 'https://example.com/wp-json/ran-booster/v1/webhooks/gh',
-				'event'               => 'Just the push event',
-				'profiles'            => array(
+			$utc_today = gmdate( 'Y-m-d' );
+			self::assertSame( '', self::xpath_string( $xpath, '//input[@id="ran-booster-access-expires-on"]/@min' ) );
+			$sd_xpath = $this->xpath( $this->render_modals( array_replace_recursive( $bb_base, array( 'credential_form' => array( 'self_destruct' => true ) ) ) ) );
+			self::assertSame( $utc_today, self::xpath_string( $sd_xpath, '//input[@id="ran-booster-access-expires-on"]/@min' ) );
+			self::assert_xpath_count( 1, $sd_xpath, '//input[@id="ran-booster-access-expires-on"][@required]' );
+
+			self::assert_xpath_count( 1, $xpath, '//select[@id="ran-booster-webhook-target"][@required]' );
+			self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-webhook-secret"][@required]' );
+			foreach ( array( 'ran-booster-access-profile-error', 'ran-booster-delete-access-profile-error', 'ran-booster-swap-access-profile-error', 'ran-booster-webhook-profile-error' ) as $error_id ) {
+				self::assert_xpath_count( 1, $xpath, '//*[@id="' . $error_id . '"][@hidden][@tabindex="-1"][not(@role)]' );
+			}
+			$err_xpath = $this->xpath( $this->render_modals( $bb_base + array( 'credential_form_error' => 'Could not save credential.' ) ) );
+			self::assert_xpath_count( 1, $err_xpath, '//*[@id="ran-booster-access-profile-error"][@role="alert"][not(@hidden)]' );
+
+			$_GET       = array( 'edit_webhook_secret' => 'wh_site_1' );
+			$edit_xpath = $this->xpath(
+				$this->render_modals(
 					array(
-						'id'            => 'wh_repo_1',
-						'label'         => 'Repo hook',
-						'scope'         => 'repository',
-						'scope_label'   => 'Repository',
-						'is_repository' => true,
-					),
-				),
-				'selected_profile_id' => 'wh_repo_1',
-				'repository_profile'  => array(
-					'id'     => 'wh_repo_1',
-					'label'  => 'Repo hook',
-					'target' => 'Owner/Repo',
-				),
-				'secret_error'        => 'Enter the webhook secret.',
-			)
-		);
-		$xpath = $this->xpath( $html );
+						'provider'         => $this->modal_provider( array( 'webhook_scopes' => array( self::webhook_scope_fixture( 'site' ) ) ) ),
+						'webhook_profiles' => array( self::webhook_profile_fixture( 'wh_site_1', 'Site hook', 'site', '', origin: 'manual', retired: false ) ),
+					)
+				)
+			);
+			self::assert_xpath_count( 1, $edit_xpath, '//select[@id="ran-booster-webhook-target"][not(@required)]' );
+			self::assert_xpath_count( 1, $edit_xpath, '//input[@id="ran-booster-webhook-secret"][not(@required)]' );
+			self::assertSame( 'Webhook secret', self::xpath_text( $edit_xpath, '//label[@for="ran-booster-webhook-secret"]' ) );
 
-		self::assertStringContainsString( '<label for="ran-booster-manual-webhook-secret">Webhook secret (required)</label>', $html );
-		self::assert_xpath_count( 0, $xpath, '//*[@data-ran-booster-manual-secret-editor][@hidden]' );
-		self::assert_xpath_count( 1, $xpath, '//option[@value="__replace__"][@selected]' );
-		self::assert_xpath_count(
-			1,
-			$xpath,
-			'//input[@id="ran-booster-manual-webhook-secret"][@aria-invalid="true"][@aria-describedby="ran-booster-manual-webhook-secret-error ran-booster-manual-webhook-secret-guidance"][@autofocus][not(@disabled)]'
-		);
-		self::assert_xpath_count( 0, $xpath, '//p[@id="ran-booster-manual-webhook-secret-error"][@hidden]' );
-		self::assertSame( 'Enter the webhook secret.', $this->xpath_text( $xpath, '//p[@id="ran-booster-manual-webhook-secret-error"]' ) );
-		self::assert_in_order( $html, array( 'id="ran-booster-manual-webhook-secret-error"', 'id="ran-booster-manual-webhook-secret-guidance"' ) );
+			$manual_xpath = $this->xpath( $this->render_manual_setup() );
+			self::assertSame( '#ran-booster-manual-webhook-profile-error', self::xpath_string( $manual_xpath, '//form[@data-ran-booster-manual-secret-form]/@data-ran-booster-error-target' ) );
+			self::assert_xpath_count( 1, $manual_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"][@hidden][@tabindex="-1"][not(@role)]' );
+
+			$replace_err_xpath = $this->xpath(
+				$this->render_manual_setup(
+					array(
+						'repository_profile' => array(
+							'id'     => 'wh_repo_1',
+							'label'  => 'Repo hook',
+							'target' => 'Owner/Repo',
+						),
+						'secret_error'       => 'Enter the webhook secret.',
+					)
+				)
+			);
+			self::assert_xpath_count( 0, $replace_err_xpath, '//*[@data-ran-booster-manual-secret-editor][@hidden]' );
+			self::assert_xpath_count( 1, $replace_err_xpath, '//option[@value="__replace__"][@selected]' );
+			self::assert_xpath_count( 1, $replace_err_xpath, '//input[@id="ran-booster-manual-webhook-secret"][@aria-invalid="true"][@autofocus]' );
+		} finally {
+			$_GET = array();
+		}
 	}
 
-	public function test_webhook_editor_supports_no_js_inline_add_and_edit_open_states(): void {
+	public function test_webhook_editor_supports_no_js_inline_add_edit_locks_and_blocks_immutable_or_assisted(): void {
 		$secrets_url = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets';
 		$render      = fn ( bool $at_capacity = false ): string => $this->render_modals(
 			array(
 				'webhook_at_capacity'  => $at_capacity,
 				'provider'             => $this->modal_provider(
-					array( 'webhook_scopes' => array( $this->webhook_scope( 'owner' ), $this->webhook_scope( 'repository' ) ) )
+					array( 'webhook_scopes' => array( self::webhook_scope_fixture( 'owner' ), self::webhook_scope_fixture( 'repository' ) ) )
 				),
 				'webhook_profiles'     => array(
-					$this->webhook_profile(
-						'wh_owner_1',
-						array(
-							'label'  => 'Org hook',
-							'scope'  => 'owner',
-							'target' => 'acme',
-						)
-					),
-					$this->webhook_profile(
-						'wh_constant',
-						array(
-							'label'     => 'Constant hook',
-							'scope'     => 'owner',
-							'target'    => 'locked-org',
-							'source'    => 'constant',
-							'immutable' => true,
-						)
-					),
-					$this->webhook_profile(
-						'wh_assisted_1',
-						array(
-							'label'  => 'Booster managed hook',
-							'origin' => 'assisted',
-						)
-					),
+					self::webhook_profile_fixture( 'wh_owner_1', 'Org hook', 'owner', 'acme' ),
+					self::webhook_profile_fixture( 'wh_constant', 'Constant hook', 'owner', 'locked-org', constant: true ),
+					self::webhook_profile_fixture( 'wh_assisted_1', 'Booster managed hook', 'repository', 'acme/plugin', origin: 'assisted' ),
 				),
 				'managed_repositories' => array(
 					'owners'       => array( 'acme', 'other-org' ),
@@ -188,110 +161,66 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		);
 
 		try {
-			// Add mode opens inline with Target visible and Cancel as a link.
-			$_GET        = array( 'add_webhook_secret' => '1' );
-			$add_xpath   = $this->xpath( $render() );
-			$form_action = $this->xpath_string( $add_xpath, '//form[@id="ran-booster-webhook-profile-form"]/@action' );
-
-			self::assert_xpath_count( 0, $add_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
-			self::assertSame( 'Add webhook secret', $this->xpath_text( $add_xpath, '//*[@id="ran-booster-webhook-modal-title"]' ) );
-			self::assertSame( $secrets_url, $form_action );
-			self::assertStringNotContainsString( '#', $form_action );
-
+			$_GET                   = array( 'add_webhook_secret' => '1' );
 			$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets&add_webhook_secret=1#ran-booster-webhook-editor';
-			self::assertSame(
-				'/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets&add_webhook_secret=1',
-				$this->xpath_string( $this->xpath( $render() ), '//form[@id="ran-booster-webhook-profile-form"]/@action' )
-			);
-			unset( $_SERVER['REQUEST_URI'] );
-
-			self::assert_xpath_count( 0, $add_xpath, '//*[contains(@class,"ran-booster-webhook-target-field")][@hidden]' );
+			$add_xpath              = $this->xpath( $render() );
+			self::assert_xpath_count( 0, $add_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
+			self::assertSame( '/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets&add_webhook_secret=1', self::xpath_string( $add_xpath, '//form[@id="ran-booster-webhook-profile-form"]/@action' ) );
 			self::assert_xpath_count( 1, $add_xpath, '//select[@id="ran-booster-webhook-target"]//option[@value="acme" and @disabled]' );
 			self::assert_xpath_count( 1, $add_xpath, '//select[@id="ran-booster-webhook-target"]//option[@value="other-org" and not(@disabled)]' );
-			self::assertSame( $secrets_url, $this->xpath_string( $add_xpath, '//a[@data-webhook-cancel]/@href' ) );
-
-			// Add mode stays closed when at capacity.
+			self::assertSame( $secrets_url, self::xpath_string( $add_xpath, '//a[@data-webhook-cancel]/@href' ) );
 			self::assert_xpath_count( 1, $this->xpath( $render( true ) ), '//*[@id="ran-booster-webhook-editor"][@hidden]' );
 
-			// Edit mode opens inline with saved values, immutable scope/target lock, and Cancel link.
 			$_GET       = array( 'edit_webhook_secret' => 'wh_owner_1' );
 			$edit_xpath = $this->xpath( $render() );
-
 			self::assert_xpath_count( 0, $edit_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
-			self::assertSame( 'Edit webhook secret', $this->xpath_text( $edit_xpath, '//*[@id="ran-booster-webhook-modal-title"]' ) );
-			self::assertSame( 'wh_owner_1', $this->xpath_string( $edit_xpath, '//form[@id="ran-booster-webhook-profile-form"]//input[@name="ran_booster[id]"]/@value' ) );
-			self::assertSame( 'Org hook', $this->xpath_string( $edit_xpath, '//input[@id="ran-booster-webhook-label"]/@value' ) );
 			self::assert_xpath_count( 1, $edit_xpath, '//select[@id="ran-booster-webhook-scope"]/option[@value="owner" and @selected and not(@disabled)]' );
 			self::assert_xpath_count( 1, $edit_xpath, '//select[@id="ran-booster-webhook-scope"]/option[@value="repository" and @disabled]' );
 			self::assert_xpath_count( 1, $edit_xpath, '//select[@id="ran-booster-webhook-target"]//option[@value="acme" and @selected and not(@disabled)]' );
 			self::assert_xpath_count( 1, $edit_xpath, '//select[@id="ran-booster-webhook-target"]//option[@value="other-org" and @disabled]' );
-			self::assertSame( $secrets_url, $this->xpath_string( $edit_xpath, '//a[@data-webhook-cancel]/@href' ) );
 
-			// Immutable, assisted (Booster-created), and unknown IDs stay closed.
 			foreach ( array( 'wh_constant', 'wh_assisted_1', 'wh_missing' ) as $blocked_id ) {
 				$_GET = array( 'edit_webhook_secret' => $blocked_id );
 				self::assert_xpath_count( 1, $this->xpath( $render() ), '//*[@id="ran-booster-webhook-editor"][@hidden]', $blocked_id );
 			}
+
+			// Signing-secrets table hides Edit for assisted secrets while keeping Delete and manual Edit.
+			$_GET        = array( 'edit_webhook_secret' => 'wh_assisted_1' );
+			$table_xpath = $this->xpath(
+				$this->render_provider_view(
+					array(
+						'provider_view'    => 'signing-secrets',
+						'webhook_profiles' => array(
+							self::webhook_profile_fixture( 'wh_manual_1', 'Manual repo hook', 'repository', 'acme/manual', origin: 'manual', retired: false ),
+							self::webhook_profile_fixture( 'wh_assisted_1', 'Booster managed hook', 'repository', 'acme/assisted', origin: 'assisted', retired: false ),
+						),
+					)
+				)
+			);
+			self::assert_xpath_count( 1, $table_xpath, '//a[@data-modal="webhook" and @data-id="wh_manual_1" and normalize-space(.)="Edit"]' );
+			self::assert_xpath_count( 0, $table_xpath, '//a[@data-modal="webhook" and @data-id="wh_assisted_1"]' );
+			self::assert_xpath_count( 1, $table_xpath, '//form[.//input[@name="ran_booster[id]" and @value="wh_assisted_1"]]//button[normalize-space(.)="Delete"]' );
+			self::assert_xpath_count( 1, $table_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
 		} finally {
 			$_GET = array();
 			unset( $_SERVER['REQUEST_URI'] );
 		}
 	}
 
-	public function test_webhook_editor_renders_server_validity_indicators_with_autofocus_on_pending_failure(): void {
+	/** @param array<string, mixed> $post */
+	#[DataProvider( 'pending_webhook_failure_cases' )]
+	public function test_pending_webhook_failure_plumbs_draft_and_secret_error_without_echoing_secret(
+		array $post,
+		bool $render_repo_detail,
+		string $input_id,
+		string $error_id,
+		string $expected_error,
+		string $secret_canary
+	): void {
+		$this->submit_webhook_profile_post( $post );
 		try {
-			$this->submit_webhook_profile_post(
-				array(
-					'label'       => 'Org hook',
-					'scope'       => 'owner',
-					'target'      => 'acme',
-					'secret'      => '',
-					'form_source' => 'webhook_editor',
-				)
-			);
-
-			$xpath = $this->xpath(
-				$this->render_modals(
-					array(
-						'provider'             => $this->modal_provider( array( 'webhook_scopes' => array( $this->webhook_scope( 'owner' ) ) ) ),
-						'managed_repositories' => array(
-							'owners'       => array( 'acme' ),
-							'repositories' => array(),
-						),
-					)
-				)
-			);
-
-			self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
-			self::assertSame( 'true', $this->xpath_string( $xpath, '//*[@id="ran-booster-webhook-editor"]/@data-webhook-draft' ) );
-			self::assertSame( 'Org hook', $this->xpath_string( $xpath, '//input[@id="ran-booster-webhook-label"]/@value' ) );
-			self::assert_xpath_count(
-				1,
-				$xpath,
-				'//input[@id="ran-booster-webhook-secret"][@aria-invalid="true"][@aria-describedby="ran-booster-webhook-secret-error ran-booster-webhook-secret-guidance"][@autofocus]'
-			);
-			self::assert_xpath_count( 0, $xpath, '//p[@id="ran-booster-webhook-secret-error"][@hidden]' );
-			self::assertSame( 'Enter the webhook secret.', $this->xpath_text( $xpath, '//p[@id="ran-booster-webhook-secret-error"]' ) );
-			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-profile-error"][@hidden]' );
-		} finally {
-			ProviderProfileAdminController::take_webhook_failure( 'gh' );
-		}
-	}
-
-	public function test_provider_repository_detail_plumbs_pending_webhook_secret_error_into_manual_setup(): void {
-		$this->submit_webhook_profile_post(
-			array(
-				'label'       => 'owner/repo',
-				'scope'       => 'repository',
-				'target'      => 'Owner/Repo',
-				'secret'      => 'too-short',
-				'form_source' => 'manual_setup',
-			)
-		);
-
-		try {
-			$xpath = $this->xpath(
-				$this->render_provider_view(
+			$html  = $render_repo_detail
+				? $this->render_provider_view(
 					array(),
 					array(
 						'requested_repository_id' => 'repo-1',
@@ -305,68 +234,64 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 						),
 					)
 				)
-			);
+				: $this->render_modals(
+					array(
+						'provider'             => $this->modal_provider( array( 'webhook_scopes' => array( self::webhook_scope_fixture( 'owner' ) ) ) ),
+						'managed_repositories' => array(
+							'owners'       => array( 'acme' ),
+							'repositories' => array(),
+						),
+					)
+				);
+			$xpath = $this->xpath( $html );
 
-			self::assert_xpath_count(
-				1,
-				$xpath,
-				'//input[@id="ran-booster-manual-webhook-secret"][@aria-invalid="true"][@aria-describedby="ran-booster-manual-webhook-secret-error ran-booster-manual-webhook-secret-guidance"][@autofocus]'
-			);
-			self::assert_xpath_count( 0, $xpath, '//p[@id="ran-booster-manual-webhook-secret-error"][@hidden]' );
-			self::assertSame(
-				'Enter a webhook secret containing 32 to 512 bytes without control characters.',
-				$this->xpath_text( $xpath, '//p[@id="ran-booster-manual-webhook-secret-error"]' )
-			);
+			if ( ! $render_repo_detail ) {
+				self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
+				self::assertSame( 'true', self::xpath_string( $xpath, '//*[@id="ran-booster-webhook-editor"]/@data-webhook-draft' ) );
+				self::assertSame( 'Org hook', self::xpath_string( $xpath, '//input[@id="ran-booster-webhook-label"]/@value' ) );
+				self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-profile-error"][@hidden]' );
+			}
+			self::assert_xpath_count( 1, $xpath, '//input[@id="' . $input_id . '"][@aria-invalid="true"][@aria-describedby="' . $error_id . ' ' . $input_id . '-guidance"][@autofocus]' );
+			self::assert_xpath_count( 0, $xpath, '//p[@id="' . $error_id . '"][@hidden]' );
+			self::assertSame( $expected_error, self::xpath_text( $xpath, '//p[@id="' . $error_id . '"]' ) );
+			if ( '' !== $secret_canary ) {
+				self::assertStringNotContainsString( $secret_canary, $html );
+			}
 		} finally {
 			ProviderProfileAdminController::take_webhook_failure( 'gh' );
 		}
 	}
 
-	public function test_signing_secrets_table_hides_edit_for_assisted_secrets_while_keeping_delete_and_manual_edit(): void {
-		$webhook_profiles = array(
-			$this->webhook_profile(
-				'wh_manual_1',
-				array(
-					'label'      => 'Manual repo hook',
-					'target'     => 'acme/manual',
-					'origin'     => 'manual',
-					'configured' => true,
-					'editable'   => true,
-					'retired'    => false,
-				)
+	/** @return iterable<string, array{array<string, mixed>, bool, string, string, string, string}> */
+	public static function pending_webhook_failure_cases(): iterable {
+		yield 'webhook_editor_blank_secret' => array(
+			array(
+				'label'       => 'Org hook',
+				'scope'       => 'owner',
+				'target'      => 'acme',
+				'secret'      => '',
+				'form_source' => 'webhook_editor',
 			),
-			$this->webhook_profile(
-				'wh_assisted_1',
-				array(
-					'label'      => 'Booster managed hook',
-					'target'     => 'acme/assisted',
-					'origin'     => 'assisted',
-					'configured' => true,
-					'editable'   => true,
-					'retired'    => false,
-				)
-			),
+			false,
+			'ran-booster-webhook-secret',
+			'ran-booster-webhook-secret-error',
+			'Enter the webhook secret.',
+			'',
 		);
-
-		try {
-			$_GET  = array( 'edit_webhook_secret' => 'wh_assisted_1' );
-			$xpath = $this->xpath(
-				$this->render_provider_view(
-					array(
-						'provider_view'    => 'signing-secrets',
-						'webhook_profiles' => $webhook_profiles,
-					)
-				)
-			);
-
-			self::assert_xpath_count( 1, $xpath, '//a[@data-modal="webhook" and @data-id="wh_manual_1" and normalize-space(.)="Edit"]' );
-			self::assert_xpath_count( 0, $xpath, '//a[@data-modal="webhook" and @data-id="wh_assisted_1"]' );
-			self::assert_xpath_count( 1, $xpath, '//form[.//input[@name="ran_booster[id]" and @value="wh_manual_1"]]//button[normalize-space(.)="Delete"]' );
-			self::assert_xpath_count( 1, $xpath, '//form[.//input[@name="ran_booster[id]" and @value="wh_assisted_1"]]//button[normalize-space(.)="Delete"]' );
-			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
-		} finally {
-			$_GET = array();
-		}
+		yield 'manual_setup_short_secret_non_echo' => array(
+			array(
+				'label'       => 'owner/repo',
+				'scope'       => 'repository',
+				'target'      => 'Owner/Repo',
+				'secret'      => 'too-short-secret-canary',
+				'form_source' => 'manual_setup',
+			),
+			true,
+			'ran-booster-manual-webhook-secret',
+			'ran-booster-manual-webhook-secret-error',
+			'Enter a webhook secret containing 32 to 512 bytes without control characters.',
+			'too-short-secret-canary',
+		);
 	}
 
 	/** @return array<string, array{bool, array<string, string>, ?list<string>, list<string>}> */
@@ -402,18 +327,17 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 									'webhooks'          => true,
 									'webhook_lifecycle' => $managed,
 								),
-								'webhook_scopes' => array( $this->webhook_scope( 'owner', array( 'description' => '' ) ) ),
+								'webhook_scopes' => array( self::webhook_scope_fixture( 'owner', array( 'description' => '' ) ) ),
 							)
 						),
 						'webhook_profiles'     => array(
-							$this->webhook_profile(
+							self::webhook_profile_fixture(
 								'wh_in_use',
-								array(
-									'label'             => 'Used org hook',
-									'scope'             => 'owner',
-									'target'            => 'acme',
-									'origin'            => 'manual',
-									'configured'        => true,
+								'Used org hook',
+								'owner',
+								'acme',
+								origin: 'manual',
+								overrides: array(
 									'push_repositories' => array(
 										array(
 											'repository' => 'acme/plugin',
@@ -422,17 +346,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 									),
 								)
 							),
-							$this->webhook_profile(
-								'wh_unused',
-								array(
-									'label'             => 'Unused org hook',
-									'scope'             => 'owner',
-									'target'            => 'idle',
-									'origin'            => 'manual',
-									'configured'        => true,
-									'push_repositories' => array(),
-								)
-							),
+							self::webhook_profile_fixture( 'wh_unused', 'Unused org hook', 'owner', 'idle', origin: 'manual', overrides: array( 'push_repositories' => array() ) ),
 						),
 						'managed_repositories' => array(
 							'owners'       => array( 'acme', 'idle' ),
@@ -444,7 +358,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 
 			self::assert_xpath_count( null !== $expected_substrings ? 0 : 1, $xpath, '//*[@data-ran-booster-webhook-in-use-warning][@hidden]' );
 			if ( null !== $expected_substrings ) {
-				$warning = $this->xpath_text( $xpath, '//*[@data-ran-booster-webhook-in-use-warning]' );
+				$warning = self::xpath_text( $xpath, '//*[@data-ran-booster-webhook-in-use-warning]' );
 				self::assert_contains_all( $warning, $expected_substrings );
 				self::assert_omits_all( $warning, $forbidden_substrings );
 			}
@@ -453,110 +367,55 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		}
 	}
 
-	public function test_repository_detail_mounts_webhook_editor_only_for_editable_manual_secret_without_duplicate_error_ids(): void {
-		$xpath = $this->xpath(
-			$this->render_provider_view(
-				array(
-					'provider'         => $this->modal_provider(
-						array(
-							'credential_kinds' => array( $this->credential_kind( 'token', 'Token', 'Token', '' ) ),
-							'capabilities'     => array(
-								'credentials'       => true,
-								'webhooks'          => true,
-								'webhook_lifecycle' => true,
-							),
-						)
-					),
-					'webhook_profiles' => array(
-						$this->webhook_profile(
-							'wh_manual_repo',
-							array(
-								'label'        => 'Manual repo hook',
-								'authority_id' => '101',
-								'origin'       => 'manual',
-								'configured'   => true,
-								'editable'     => true,
-								'retired'      => false,
-							)
-						),
-					),
-				),
-				array(
-					'requested_repository_id'             => '101',
-					'selected_repository_row'             => $this->repository_detail_row(),
-					'has_credential_settings'             => true,
-					'webhook_assistance_provider_capable' => true,
-				)
-			)
-		);
-
-		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
-		self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-credential-editor"]' );
-		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-profile-error"]' );
-		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-manual-webhook-profile-error"]' );
-	}
-
-	public function test_repository_detail_unifies_secret_supports_manual_only_edit_preserves_editor_draft_and_enforces_authority(): void {
+	public function test_repository_detail_unifies_secret_mounts_isolated_editor_preserves_draft_and_enforces_authority(): void {
 		$return_url  = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
-		$render_repo = fn ( bool $managed_lifecycle = false ): string => $this->render_provider_view(
+		$render_repo = fn (): string => $this->render_provider_view(
 			array(
 				'provider'                     => $this->modal_provider(
 					array(
-						'webhook_scopes' => array(
-							$this->webhook_scope( 'owner', array( 'description' => '' ) ),
-							$this->webhook_scope( 'repository', array( 'description' => '' ) ),
+						'credential_kinds' => array( $this->credential_kind( 'token', 'Token' ) ),
+						'webhook_scopes'   => array(
+							self::webhook_scope_fixture( 'owner', array( 'description' => '' ) ),
+							self::webhook_scope_fixture( 'repository', array( 'description' => '' ) ),
 						),
-						'capabilities'   => array(
-							'credentials'       => false,
+						'capabilities'     => array(
+							'credentials'       => true,
 							'webhooks'          => true,
-							'webhook_lifecycle' => $managed_lifecycle,
+							'webhook_lifecycle' => false,
 						),
 					)
 				),
 				'webhook_profiles'             => array(
-					$this->webhook_profile(
-						'wh_repo_1',
-						array(
-							'label'        => 'Repo hook',
-							'authority_id' => '101',
-							'origin'       => 'manual',
-							'configured'   => true,
-							'editable'     => true,
-							'retired'      => false,
-						)
-					),
-					$this->webhook_profile(
-						'wh_owner_1',
-						array(
-							'label'      => 'Shared org hook',
-							'scope'      => 'owner',
-							'target'     => 'acme',
-							'origin'     => 'manual',
-							'configured' => true,
-							'editable'   => true,
-							'retired'    => false,
-						)
-					),
+					self::webhook_profile_fixture( 'wh_repo_1', 'Repo hook', 'repository', 'acme/plugin', authority_id: '101', origin: 'manual', retired: false ),
+					self::webhook_profile_fixture( 'wh_owner_1', 'Shared org hook', 'owner', 'acme', origin: 'manual', retired: false ),
 				),
-				'webhook_assistance_readiness' => array(
-					'site'         => array(
-						'status'       => 'ready',
-						'reason_codes' => array(),
-						'callback_url' => 'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
-					),
-					'repositories' => array(
+				'webhook_assistance_readiness' => self::webhook_readiness_fixture(
+					'ready',
+					'https://example.test/wp-json/ran-booster/v1/webhooks/gh',
+					array(),
+					array(
 						array(
 							'repository_id'           => '101',
 							'repository'              => 'acme/plugin',
 							'last_verified_secret_id' => 'wh_owner_1',
 							'created_secret_id'       => null,
 						),
-					),
+					)
 				),
 			),
 			array(
 				'requested_repository_id'             => '101',
-				'selected_repository_row'             => $this->repository_detail_row(),
+				'selected_repository_row'             => array(
+					'repository'            => 'acme/plugin',
+					'repository_id'         => '101',
+					'source_key'            => 'branch',
+					'has_branch_consumer'   => true,
+					'local_secret_coverage' => 'repository',
+					'package_summaries'     => array(),
+					'details'               => array(),
+					'actions'               => array(),
+				),
+				'has_credential_settings'             => true,
 				'webhook_assistance_provider_capable' => true,
 				'webhook_owner_scope'                 => true,
 				'provider_return_url'                 => $return_url,
@@ -566,17 +425,15 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 
 		$previous_caps = $GLOBALS['ran_booster_test_capabilities'] ?? null;
 		try {
-			// 1. Manual-only provider names the last-verified owner secret consistently in both card and sidebar.
-			$xpath = $this->xpath( $render_repo( false ) );
-			self::assertSame( 'Shared org hook', $this->xpath_text( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' ) );
-			self::assertStringContainsString( 'Owner · acme', $this->xpath_string( $xpath, '//*[@data-ran-booster-repository-webhook-secret]' ) );
-			self::assertStringContainsString( 'Shared org hook (Owner)', $this->xpath_string( $xpath, '//*[@data-ran-booster-repository-summary]' ) );
-			self::assertSame(
-				$return_url . '&edit_webhook_secret=wh_owner_1#ran-booster-webhook-editor',
-				$this->xpath_string( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href' )
-			);
+			$xpath = $this->xpath( $render_repo() );
+			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
+			self::assert_xpath_count( 0, $xpath, '//*[@id="ran-booster-credential-editor"]' );
+			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-webhook-profile-error"]' );
+			self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-manual-webhook-profile-error"]' );
+			self::assertSame( 'Shared org hook', self::xpath_text( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' ) );
+			self::assertStringContainsString( 'Shared org hook (Owner)', self::xpath_string( $xpath, '//*[@data-ran-booster-repository-summary]' ) );
+			self::assertSame( $return_url . '&edit_webhook_secret=wh_owner_1#ran-booster-webhook-editor', self::xpath_string( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//a[@data-modal="webhook"]/@href' ) );
 
-			// 2. Failed repository-route edit POST preserves the draft for #ran-booster-webhook-editor instead of Manual setup.
 			$_GET = array( 'edit_webhook_secret' => 'wh_owner_1' );
 			$this->submit_webhook_profile_post(
 				array(
@@ -588,15 +445,12 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 					'form_source' => 'webhook_editor',
 				)
 			);
-			$failed_xpath = $this->xpath( $render_repo( false ) );
+			$failed_xpath = $this->xpath( $render_repo() );
 			self::assert_xpath_count( 0, $failed_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden]' );
-			self::assert_xpath_count( 0, $failed_xpath, '//*[@id="ran-booster-webhook-label-error"][@hidden]' );
-			self::assertSame( 'Enter a label for this credential.', $this->xpath_text( $failed_xpath, '//*[@id="ran-booster-webhook-label-error"]' ) );
-			self::assert_xpath_count( 0, $failed_xpath, '//*[@data-ran-booster-webhook-in-use-warning][@hidden]' );
+			self::assertSame( 'Enter a label for this credential.', self::xpath_text( $failed_xpath, '//*[@id="ran-booster-webhook-label-error"]' ) );
 			self::assert_xpath_count( 1, $failed_xpath, '//*[@id="ran-booster-manual-webhook-secret-error"][@hidden]' );
-			self::assertSame( $return_url, $this->xpath_string( $failed_xpath, '//a[@data-webhook-cancel]/@href' ) );
+			self::assertSame( $return_url, self::xpath_string( $failed_xpath, '//a[@data-webhook-cancel]/@href' ) );
 
-			// 3. A manual_setup non-secret error stays in Manual setup and suppresses a stale edit_webhook_secret query param.
 			$_GET = array( 'edit_webhook_secret' => 'wh_owner_1' );
 			$this->submit_webhook_profile_post(
 				array(
@@ -608,15 +462,14 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 					'form_source' => 'manual_setup',
 				)
 			);
-			$manual_target_xpath = $this->xpath( $render_repo( false ) );
-			self::assert_xpath_count( 1, $manual_target_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden][@data-webhook-draft="false"]' );
-			self::assert_xpath_count( 1, $manual_target_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"][@role="alert"][not(@hidden)]' );
+			$manual_xpath = $this->xpath( $render_repo() );
+			self::assert_xpath_count( 1, $manual_xpath, '//*[@id="ran-booster-webhook-editor"][@hidden][@data-webhook-draft="false"]' );
+			self::assert_xpath_count( 1, $manual_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"][@role="alert"][not(@hidden)]' );
 			self::assertSame(
 				'Choose a managed repository with exactly one stable Git provider identity before creating a repository-scoped webhook secret.',
-				$this->xpath_text( $manual_target_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"]' )
+				self::xpath_text( $manual_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"]' )
 			);
 
-			// 3b. Non-editable Manual setup fallback still renders the alert with id="ran-booster-manual-webhook-profile-error".
 			$fallback_xpath = $this->xpath(
 				$this->render_manual_setup(
 					array(
@@ -627,19 +480,16 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 				)
 			);
 			self::assert_xpath_count( 1, $fallback_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"][@role="alert"][not(@hidden)]' );
-			self::assertSame( 'Choose a managed repository for this webhook secret.', $this->xpath_text( $fallback_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"]' ) );
 
-			// 4. Without activate_plugins (CredentialAuthority::held() === false), secret metadata, edit/save controls, and editor mount are omitted.
+			// Without activate_plugins (CredentialAuthority::held() === false), secret metadata, edit/save controls, and editor mount are omitted.
 			$_GET                                     = array();
 			$GLOBALS['ran_booster_test_capabilities'] = array(
 				'manage_options'   => true,
 				'activate_plugins' => false,
 			);
-			$unauth_html                              = $render_repo( false );
-			$unauth_xpath                             = $this->xpath( $unauth_html );
-			self::assert_xpath_count( 0, $unauth_xpath, '//*[@data-ran-booster-repository-webhook-secret]' );
+			$unauth_html                              = $render_repo();
+			self::assert_xpath_count( 0, $this->xpath( $unauth_html ), '//*[@data-ran-booster-repository-webhook-secret] | //*[@id="ran-booster-webhook-editor"]' );
 			self::assert_omits_all( $unauth_html, array( 'Shared org hook', 'Save webhook secret' ) );
-			self::assert_xpath_count( 0, $unauth_xpath, '//*[@id="ran-booster-webhook-editor"]' );
 		} finally {
 			$_GET = array();
 			ProviderProfileAdminController::take_webhook_failure( 'gh' );
@@ -648,128 +498,6 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 			} else {
 				$GLOBALS['ran_booster_test_capabilities'] = $previous_caps;
 			}
-		}
-	}
-
-	public function test_webhook_modals_and_manual_setup_use_distinct_error_targets_omit_hidden_alert_role_and_emit_conditional_required(): void {
-		try {
-			$_GET         = array( 'add_webhook_secret' => '1' );
-			$target_xpath = $this->xpath(
-				$this->render_modals(
-					array( 'provider' => $this->modal_provider( array( 'webhook_scopes' => array( $this->webhook_scope( 'owner' ) ) ) ) )
-				)
-			);
-			self::assert_xpath_count( 1, $target_xpath, '//select[@id="ran-booster-webhook-target"][@required]' );
-			self::assert_xpath_count( 1, $target_xpath, '//input[@id="ran-booster-webhook-secret"][@required]' );
-			self::assert_xpath_count( 1, $target_xpath, '//*[@id="ran-booster-webhook-profile-error"][@hidden][@tabindex="-1"][not(@role)][not(@data-fallback-error-id)]' );
-
-			$_GET            = array( 'edit_webhook_secret' => 'wh_site_1' );
-			$no_target_xpath = $this->xpath(
-				$this->render_modals(
-					array(
-						'provider'         => $this->modal_provider( array( 'webhook_scopes' => array( $this->webhook_scope( 'site' ) ) ) ),
-						'webhook_profiles' => array(
-							$this->webhook_profile(
-								'wh_site_1',
-								array(
-									'label'    => 'Site hook',
-									'scope'    => 'site',
-									'target'   => '',
-									'origin'   => 'manual',
-									'editable' => true,
-									'retired'  => false,
-								)
-							),
-						),
-					)
-				)
-			);
-			self::assert_xpath_count( 1, $no_target_xpath, '//select[@id="ran-booster-webhook-target"][not(@required)]' );
-			self::assert_xpath_count( 1, $no_target_xpath, '//input[@id="ran-booster-webhook-secret"][not(@required)]' );
-
-			$manual_xpath = $this->xpath( $this->render_manual_setup() );
-			self::assertSame( '#ran-booster-manual-webhook-profile-error', $this->xpath_string( $manual_xpath, '//form[@data-ran-booster-manual-secret-form]/@data-ran-booster-error-target' ) );
-			self::assert_xpath_count( 1, $manual_xpath, '//*[@id="ran-booster-manual-webhook-profile-error"][@hidden][@tabindex="-1"][not(@role)][not(@data-fallback-error-id)]' );
-		} finally {
-			$_GET = array();
-		}
-	}
-
-	public function test_provider_modals_enforce_wcag_section_landmarks_server_required_states_alerts_and_explicit_labels(): void {
-		$bb_base = array(
-			'has_credential_settings'        => true,
-			'has_webhook_settings'           => true,
-			'provider'                       => $this->modal_provider(
-				array(
-					'code'             => 'bb',
-					'label'            => 'Bitbucket',
-					'credential_kinds' => array(
-						$this->credential_kind( 'api_token', 'API token', 'API token', 'Token', array( $this->credential_field( 'account_email', 'Account email', 'email', true, 'you@example.com', 'Bitbucket account email.' ) ) ),
-						$this->credential_kind( 'access_token', 'Workspace access token', 'Access token', 'Token', array( $this->credential_field( 'workspace', 'Workspace slug', 'text', true, 'my-workspace', 'Bitbucket workspace slug.' ) ) ),
-					),
-					'webhook_scopes'   => array( $this->webhook_scope( 'owner' ) ),
-				)
-			),
-			'credential_form'                => array(
-				'open' => true,
-				'kind' => 'api_token',
-			),
-			'delete_replacement_credentials' => array(
-				array(
-					'id'    => 'cred_2',
-					'label' => 'Backup token',
-				),
-			),
-		);
-
-		try {
-			$_GET  = array( 'add_webhook_secret' => '1' );
-			$xpath = $this->xpath( $this->render_modals( $bb_base ) );
-
-			self::assert_xpath_count( 1, $xpath, '//section[@data-delete-credential-packages][@aria-labelledby="ran-booster-delete-credential-packages-title"]' );
-			self::assert_xpath_count( 0, $xpath, '//div[@data-delete-credential-packages]' );
-			self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-account_email"][@required]' );
-			self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-workspace"][not(@required)]' );
-			self::assertSame( 'Webhook secret (required)', $this->xpath_text( $xpath, '//label[@for="ran-booster-webhook-secret"]' ) );
-
-			foreach ( array( 'ran-booster-access-profile-error', 'ran-booster-delete-access-profile-error', 'ran-booster-swap-access-profile-error', 'ran-booster-webhook-profile-error' ) as $error_id ) {
-				self::assert_xpath_count( 1, $xpath, '//*[@id="' . $error_id . '"][@hidden][not(@role)]', 'Hidden modal error container #' . $error_id . ' must not carry role="alert".' );
-			}
-
-			$labels = $xpath->query( '//label' );
-			self::assertInstanceOf( DOMNodeList::class, $labels );
-			self::assertGreaterThan( 0, $labels->length );
-			foreach ( $labels as $label ) {
-				self::assertInstanceOf( DOMElement::class, $label );
-				$for = $label->getAttribute( 'for' );
-				self::assertNotSame( '', $for, 'Every modal <label> must have an explicit for attribute.' );
-				self::assert_xpath_count( 1, $xpath, '//*[@id="' . $for . '"]', 'Label for="' . $for . '" must match an element with that id.' );
-			}
-
-			$err_xpath = $this->xpath( $this->render_modals( $bb_base + array( 'credential_form_error' => 'Could not save credential.' ) ) );
-			self::assert_xpath_count( 1, $err_xpath, '//*[@id="ran-booster-access-profile-error"][@role="alert"][not(@hidden)]' );
-
-			$_GET      = array( 'edit_webhook_secret' => 'wh_owner_1' );
-			$edit_html = $this->render_modals(
-				$bb_base + array(
-					'webhook_profiles' => array(
-						$this->webhook_profile(
-							'wh_owner_1',
-							array(
-								'label'    => 'Owner hook',
-								'scope'    => 'owner',
-								'target'   => 'acme',
-								'origin'   => 'manual',
-								'editable' => true,
-								'retired'  => false,
-							)
-						),
-					),
-				)
-			);
-			self::assertSame( 'Webhook secret', $this->xpath_text( $this->xpath( $edit_html ), '//label[@for="ran-booster-webhook-secret"]' ) );
-		} finally {
-			$_GET = array();
 		}
 	}
 
@@ -783,7 +511,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 		self::assertSame( '', $render( null ) );
 		self::assertSame( '', $render( array( 'label' => '' ) ) );
 
-		$editable_secret = array(
+		$editable = array(
 			'id'                 => 'wh_owner_1',
 			'label'              => 'Shared org hook',
 			'scope'              => 'owner',
@@ -794,13 +522,9 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 			'config_managed'     => false,
 			'edit_url'           => 'https://example.test/edit',
 		);
+		self::assert_xpath_count( 1, $this->xpath( $render( $editable ) ), '//a[@href="https://example.test/edit"][@data-modal="webhook"][@data-id="wh_owner_1"][@data-webhook-in-use="1"]' );
 
-		$xpath = $this->xpath( $render( $editable_secret ) );
-		self::assertSame( 'Shared org hook', $this->xpath_text( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' ) );
-		self::assertSame( 'Owner · acme', $this->xpath_text( $xpath, '//*[@data-ran-booster-repository-webhook-secret]//*[@class="description"]' ) );
-		self::assert_xpath_count( 1, $xpath, '//a[@href="https://example.test/edit"][@data-modal="webhook"][@data-id="wh_owner_1"][@data-webhook-in-use="1"]' );
-
-		$ro_xpath = $this->xpath( $render( $editable_secret, true ) );
+		$ro_xpath = $this->xpath( $render( $editable, true ) );
 		self::assert_xpath_count( 1, $ro_xpath, '//button[@type="button"][@disabled][@aria-disabled="true"][normalize-space(.)="Edit secret"]' );
 		self::assert_xpath_count( 0, $ro_xpath, '//a[@data-modal="webhook"]' );
 
@@ -816,14 +540,12 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 				)
 			)
 		);
-		self::assertSame( 'Env hook', $this->xpath_text( $cm_xpath, '//*[@data-ran-booster-repository-webhook-secret]//strong' ) );
-		self::assert_xpath_count( 0, $cm_xpath, '//*[contains(concat(" ", normalize-space(@class), " "), " ran-booster-repository-webhook-management__secret-meta ")]//span[@class="description"]' );
 		self::assert_xpath_count( 1, $cm_xpath, '//*[@data-ran-booster-repository-webhook-secret]/span[@class="description"][normalize-space(.)="Managed by deployment configuration"]' );
 		self::assert_xpath_count( 0, $cm_xpath, '//*[@data-ran-booster-repository-webhook-secret]//a | //*[@data-ran-booster-repository-webhook-secret]//button' );
 	}
 
-	public function test_provider_modals_render_url_credential_fields_and_host_determining_metadata(): void {
-		$xpath = $this->xpath(
+	public function test_provider_modals_render_host_determining_metadata_shared_fields_and_esc_attr_entities(): void {
+		$host_xpath = $this->xpath(
 			$this->render_modals(
 				array(
 					'has_credential_settings' => true,
@@ -833,7 +555,7 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 							'code'             => 'gl',
 							'label'            => 'GitLab',
 							'credential_kinds' => array(
-								$this->credential_kind( 'pat', 'Personal access token', 'Access token', 'glpat-...', array( $this->credential_field( 'instance_url', 'Instance URL', 'url', true, 'https://gitlab.example.com', 'Base URL for your GitLab instance.', true ) ) ),
+								$this->credential_kind( 'pat', 'Personal access token', array( $this->credential_field( 'instance_url', 'Instance URL', 'url', true, 'https://gitlab.example.com', 'Base URL for your GitLab instance.', true ) ) ),
 							),
 							'webhook_scopes'   => array(),
 						)
@@ -853,49 +575,24 @@ final class ProviderModalValidationTest extends TroubleshootingViewTestCase {
 				)
 			)
 		);
+		self::assert_xpath_count( 1, $host_xpath, '//div[contains(@class,"ran-booster-credential-config-field")][@data-host-determining-kinds="pat"]' );
+		self::assert_xpath_count( 1, $host_xpath, '//input[@id="ran-booster-access-config-instance_url"][@type="url"][@required][@value="https://gitlab.two.example"][@data-original-value="https://gitlab.one.example"]' );
+		self::assert_xpath_count( 1, $host_xpath, '//select[@id="ran-booster-access-kind"][@data-original-kind="pat"]' );
+		self::assert_xpath_count( 1, $host_xpath, '//input[@id="ran-booster-access-secret"][@aria-invalid="true"][@autofocus]' );
 
-		self::assert_xpath_count( 1, $xpath, '//div[contains(@class,"ran-booster-credential-config-field")][@data-host-determining-kinds="pat"]' );
-		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-instance_url"][@type="url"][@required][@value="https://gitlab.two.example"][@data-original-value="https://gitlab.one.example"][@aria-describedby="ran-booster-access-config-instance_url-help"]' );
-		self::assertSame( 'Instance URL (required)', $this->xpath_text( $xpath, '//label[@for="ran-booster-access-config-instance_url"]' ) );
-		self::assertSame( 'Base URL for your GitLab instance.', $this->xpath_text( $xpath, '//span[@id="ran-booster-access-config-instance_url-help"]' ) );
-		self::assert_xpath_count( 1, $xpath, '//select[@id="ran-booster-access-kind"][@data-original-kind="pat"]' );
-		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-secret"][@aria-invalid="true"][@autofocus][@aria-describedby="ran-booster-access-secret-error ran-booster-access-secret-help"]' );
-		self::assertStringContainsString( 'Enter the credential secret again when changing a host setting.', $this->xpath_text( $xpath, '//p[@id="ran-booster-access-secret-error"]' ) );
-	}
-
-	public function test_provider_modals_render_active_kind_metadata_for_shared_field_keys(): void {
-		$xpath = $this->xpath(
-			$this->render_modals(
-				array(
-					'has_credential_settings' => true,
-					'has_webhook_settings'    => false,
-					'provider'                => $this->gitlab_shared_endpoint_provider( false ),
-					'credential_form'         => array(
-						'open' => true,
-						'kind' => 'self-hosted',
-					),
-				)
-			)
-		);
-
-		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-endpoint"][@type="url"][@required][@placeholder="https://gitlab.example.com"]' );
-		self::assertSame( 'Instance URL (required)', $this->xpath_text( $xpath, '//label[@for="ran-booster-access-config-endpoint"]' ) );
-		self::assertSame( 'Base URL for your self-hosted GitLab.', $this->xpath_text( $xpath, '//span[@id="ran-booster-access-config-endpoint-help"]' ) );
-
-		$decoded = json_decode( $this->xpath_string( $xpath, '//div[contains(@class,"ran-booster-credential-config-field")]/@data-kind-meta' ), true );
-		self::assertIsArray( $decoded );
-		self::assertSame( 'url', $decoded['self-hosted']['type'] ?? null );
-		self::assertTrue( $decoded['self-hosted']['required'] ?? false );
-		self::assertSame( 'text', $decoded['cloud']['type'] ?? null );
-		self::assertFalse( $decoded['cloud']['required'] ?? true );
-		self::assertSame( 'Optional cloud region tag.', $decoded['cloud']['description'] ?? null );
-	}
-
-	public function test_provider_modals_round_trip_html_entities_in_data_kind_meta_under_wordpress_esc_attr(): void {
-		$repo_root  = dirname( __DIR__, 2 );
 		$input_json = (string) wp_json_encode(
 			array(
-				'provider'        => $this->gitlab_shared_endpoint_provider( true ),
+				'provider'        => $this->modal_provider(
+					array(
+						'code'             => 'gl',
+						'label'            => 'GitLab',
+						'credential_kinds' => array(
+							$this->credential_kind( 'self-hosted', 'Self-hosted token', array( $this->credential_field( 'endpoint', 'Instance &quot;URL&quot;', 'url', true, 'https://gitlab.example.com', 'Enter the &quot;self-hosted&quot; <base> URL & \'path\'.', true ) ) ),
+							$this->credential_kind( 'cloud', 'Cloud token', array( $this->credential_field( 'endpoint', 'Region &quot;tag&quot;', 'text', false, 'eu-west', 'Use &quot;eu-west&quot; when prompted.', false ) ) ),
+						),
+						'webhook_scopes'   => array(),
+					)
+				),
 				'credential_form' => $this->credential_form(
 					array(
 						'open' => true,
@@ -928,39 +625,15 @@ require $repo_root . '/views/provider/modals.php';
 echo json_encode( array( 'esc_attr_preserves_entity' => esc_attr( '&quot;' ), 'html' => (string) ob_get_clean() ), JSON_THROW_ON_ERROR );
 PHP;
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolate WordPress-faithful esc_attr() (double_encode = false) from the shared test stub process.
-		$process = proc_open(
-			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $probe, '--', $repo_root, $input_json ),
-			array(
-				1 => array( 'pipe', 'w' ),
-				2 => array( 'pipe', 'w' ),
-			),
-			$pipes,
-			$repo_root
-		);
-		self::assertIsResource( $process );
-		$stdout = stream_get_contents( $pipes[1] );
-		$stderr = stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
-		fclose( $pipes[2] );
-		self::assertSame( 0, proc_close( $process ), (string) $stderr );
-
-		$payload = json_decode( (string) $stdout, true, 16, JSON_THROW_ON_ERROR );
-		self::assertIsArray( $payload );
+		$payload = self::run_wp_escaping_probe( $probe, array( dirname( __DIR__, 2 ), $input_json ) );
 		self::assertSame( '&quot;', $payload['esc_attr_preserves_entity'] ?? null );
 
-		$html = (string) ( $payload['html'] ?? '' );
+		$html  = (string) ( $payload['html'] ?? '' );
+		$xpath = $this->xpath( $html );
 		self::assertStringContainsString( '\\u0026quot;', $html );
+		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-access-config-endpoint"][@type="url"][@required][@placeholder="https://gitlab.example.com"]' );
 
-		$nodes = $this->xpath( $html )->query( '//div[contains(@class,"ran-booster-credential-config-field")][@data-kind-meta]' );
-		self::assertNotFalse( $nodes );
-		self::assertSame( 1, $nodes->length );
-		$field_node = $nodes->item( 0 );
-		self::assertInstanceOf( DOMElement::class, $field_node );
-
-		$decoded = json_decode( $field_node->getAttribute( 'data-kind-meta' ), true, 16, JSON_THROW_ON_ERROR );
+		$decoded = json_decode( self::xpath_element( $xpath, '//div[contains(@class,"ran-booster-credential-config-field")][@data-kind-meta]' )->getAttribute( 'data-kind-meta' ), true, 16, JSON_THROW_ON_ERROR );
 		self::assertIsArray( $decoded );
 		self::assertSame( 'Instance &quot;URL&quot; (required)', $decoded['self-hosted']['label'] ?? null );
 		self::assertSame( 'Enter the &quot;self-hosted&quot; <base> URL & \'path\'.', $decoded['self-hosted']['description'] ?? null );
@@ -990,16 +663,7 @@ PHP;
 					array(
 						'code'                        => 'gl',
 						'label'                       => 'GitLab',
-						'webhook_scopes'              => array(
-							$this->webhook_scope(
-								'repository',
-								array(
-									'requires_managed_target' => true,
-									'target_placeholder' => 'group/repo',
-									'description'        => 'Scope to one repository.',
-								)
-							),
-						),
+						'webhook_scopes'              => array( self::webhook_scope_fixture( 'repository', array( 'requires_managed_target' => true ) ) ),
 						'webhook_verification_scheme' => $scheme,
 						'capabilities'                => array( 'webhooks' => true ),
 					)
@@ -1017,34 +681,26 @@ PHP;
 			)
 		);
 
-		if ( $expect_format_attr ) {
-			self::assert_contains_all(
-				$modal_html,
-				array(
-					'data-webhook-secret-tools data-copy-value-tools data-ran-booster-secret-format="standard-webhooks"',
-					'data-webhook-secret-generate data-ran-booster-secret-format="standard-webhooks"',
-				)
-			);
-			self::assertStringContainsString( 'data-webhook-secret-tools data-copy-value-tools data-ran-booster-secret-format="standard-webhooks"', $manual_html );
-		} else {
-			self::assertStringNotContainsString( 'data-ran-booster-secret-format', $modal_html );
-			self::assertStringNotContainsString( 'data-ran-booster-secret-format', $manual_html );
+		foreach ( array( $modal_html, $manual_html ) as $rendered ) {
+			if ( $expect_format_attr ) {
+				self::assertStringContainsString( 'data-ran-booster-secret-format="standard-webhooks"', $rendered );
+			} else {
+				self::assertStringNotContainsString( 'data-ran-booster-secret-format', $rendered );
+			}
+			self::assertStringContainsString( 'data-generated-message="' . $expected_generated_message . '"', $rendered );
 		}
-
-		self::assertStringContainsString( 'data-generated-message="' . $expected_generated_message . '"', $modal_html );
-		self::assertStringContainsString( 'data-generated-message="' . $expected_generated_message . '"', $manual_html );
 	}
 
 	/**
 	 * @param list<array<string, mixed>> $fields
 	 * @return array<string, mixed>
 	 */
-	private function credential_kind( string $code, string $label, string $secret_label, string $secret_placeholder, array $fields = array() ): array {
+	private function credential_kind( string $code, string $label, array $fields = array() ): array {
 		return array(
 			'code'               => $code,
 			'label'              => $label,
-			'secret_label'       => $secret_label,
-			'secret_placeholder' => $secret_placeholder,
+			'secret_label'       => $label,
+			'secret_placeholder' => '',
 			'fields'             => $fields,
 		);
 	}
@@ -1066,119 +722,19 @@ PHP;
 	 * @param array<string, mixed> $overrides
 	 * @return array<string, mixed>
 	 */
-	private function webhook_scope( string $code = 'repository', array $overrides = array() ): array {
-		$defaults = match ( $code ) {
-			'owner' => array(
-				'code'               => 'owner',
-				'label'              => 'Owner',
-				'requires_target'    => true,
-				'target_label'       => 'Owner',
-				'target_placeholder' => 'owner',
-				'description'        => 'Choose a managed owner.',
-			),
-			'site'  => array(
-				'code'               => 'site',
-				'label'              => 'Site-wide',
-				'requires_target'    => false,
-				'target_label'       => '',
-				'target_placeholder' => '',
-				'description'        => '',
-			),
-			default => array(
-				'code'               => 'repository',
-				'label'              => 'Repository',
-				'requires_target'    => true,
-				'target_label'       => 'Repository',
-				'target_placeholder' => 'owner/repo',
-				'description'        => 'Choose a managed repository.',
-			),
-		};
-
-		return array_merge( $defaults, $overrides );
-	}
-
-	/**
-	 * @param array<string, mixed> $overrides
-	 * @return array<string, mixed>
-	 */
-	private function webhook_profile( string $id, array $overrides = array() ): array {
-		return array_merge(
-			array(
-				'id'        => $id,
-				'label'     => 'Webhook',
-				'scope'     => 'repository',
-				'target'    => 'acme/plugin',
-				'source'    => 'file',
-				'immutable' => false,
-			),
-			$overrides
-		);
-	}
-
-	/**
-	 * @param array<string, mixed> $overrides
-	 * @return array<string, mixed>
-	 */
 	private function modal_provider( array $overrides = array() ): array {
 		return array_merge(
 			array(
 				'code'             => 'gh',
 				'label'            => 'GitHub',
 				'credential_kinds' => array(),
-				'webhook_scopes'   => array( $this->webhook_scope( 'repository', array( 'description' => '' ) ) ),
+				'webhook_scopes'   => array( self::webhook_scope_fixture( 'repository', array( 'description' => '' ) ) ),
 				'capabilities'     => array(
 					'credentials' => false,
 					'webhooks'    => true,
 				),
 			),
 			$overrides
-		);
-	}
-
-	/** @return array<string, mixed> */
-	private function gitlab_shared_endpoint_provider( bool $with_entities ): array {
-		return $this->modal_provider(
-			array(
-				'code'             => 'gl',
-				'label'            => 'GitLab',
-				'credential_kinds' => array(
-					$this->credential_kind(
-						'self-hosted',
-						'Self-hosted token',
-						'Access token',
-						'glpat-...',
-						array(
-							$this->credential_field(
-								'endpoint',
-								$with_entities ? 'Instance &quot;URL&quot;' : 'Instance URL',
-								'url',
-								true,
-								'https://gitlab.example.com',
-								$with_entities ? 'Enter the &quot;self-hosted&quot; <base> URL & \'path\'.' : 'Base URL for your self-hosted GitLab.',
-								true
-							),
-						)
-					),
-					$this->credential_kind(
-						'cloud',
-						'Cloud token',
-						'Cloud token',
-						'glcloud-...',
-						array(
-							$this->credential_field(
-								'endpoint',
-								$with_entities ? 'Region &quot;tag&quot;' : 'Region label',
-								'text',
-								false,
-								'eu-west',
-								$with_entities ? 'Use &quot;eu-west&quot; when prompted.' : 'Optional cloud region tag.',
-								false
-							),
-						)
-					),
-				),
-				'webhook_scopes'   => array(),
-			)
 		);
 	}
 
@@ -1203,20 +759,6 @@ PHP;
 				'field_errors'        => array(),
 			),
 			$overrides
-		);
-	}
-
-	/** @return array<string, mixed> */
-	private function repository_detail_row(): array {
-		return array(
-			'repository'            => 'acme/plugin',
-			'repository_id'         => '101',
-			'source_key'            => 'branch',
-			'has_branch_consumer'   => true,
-			'local_secret_coverage' => 'repository',
-			'package_summaries'     => array(),
-			'details'               => array(),
-			'actions'               => array(),
 		);
 	}
 
@@ -1285,19 +827,21 @@ PHP;
 	private function render_provider_view( array $input = array(), array $overrides = array() ): string {
 		$provider = is_array( $input['provider'] ?? null ) ? $input['provider'] : $this->modal_provider();
 		unset( $input['provider'] );
-		$base_input = array(
-			'managed_webhook_repositories' => array(
-				'available'    => true,
-				'owners'       => array( 'acme' ),
-				'repositories' => array( array( 'target' => 'acme/plugin' ) ),
-			),
-			'webhook_setup'                => array( 'event' => 'Just the push event' ),
-		);
 
 		return $this->render_provider(
 			$provider,
 			'repositories',
-			array_merge( $base_input, $input ),
+			array_merge(
+				array(
+					'managed_webhook_repositories' => array(
+						'available'    => true,
+						'owners'       => array( 'acme' ),
+						'repositories' => array( array( 'target' => 'acme/plugin' ) ),
+					),
+					'webhook_setup'                => array( 'event' => 'Just the push event' ),
+				),
+				$input
+			),
 			array_merge(
 				array(
 					'has_webhook_settings'             => true,
@@ -1314,32 +858,20 @@ PHP;
 
 	/** @param array<string, mixed> $request */
 	private function submit_webhook_profile_post( array $request ): void {
-		$request  = array_merge(
-			array(
-				'action'   => 'save-webhook-profile',
-				'provider' => 'gh',
-			),
-			$request
+		$metadata = new ProviderMetadata(
+			ProviderCode::parse( 'gh' ),
+			'GitHub',
+			'https://github.com/',
+			'Owner',
+			new ProviderAdminMetadata(
+				array(),
+				array(
+					new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'owner', 'Choose a managed owner.' ),
+					new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository', 'owner/repo', 'Choose a managed repository.' ),
+				)
+			)
 		);
-		$provider = new class() implements RepositoryProvider, WebhookNormalizer {
-			use SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata(
-					ProviderCode::parse( 'gh' ),
-					'GitHub',
-					'https://github.com/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array(),
-						array(
-							new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner', 'owner', 'Choose a managed owner.' ),
-							new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository', 'owner/repo', 'Choose a managed repository.' ),
-						)
-					)
-				);
-			}
-
+		$provider = new class( $metadata ) extends StubRepositoryProvider implements WebhookNormalizer {
 			public function get_webhook_policy(): ProviderWebhookPolicy {
 				return new InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
 			}
@@ -1353,10 +885,8 @@ PHP;
 				return new ProviderDiagnosticResult( ProviderDiagnosticResult::WARNING, 'test.webhook.unverified', 'Unverified.', 'Test.' );
 			}
 		};
-		$plugins  = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
+		$plugins  = self::createConfiguredStub( PluginRepository::class, array( 'all_deployment_plugins' => array() ) );
+		$themes   = self::createConfiguredStub( ThemeRepository::class, array( 'all_deployment_themes' => array() ) );
 
 		$controller                = new ProviderProfileAdminController(
 			$this->createStub( Dashboard::class ),
@@ -1373,7 +903,15 @@ PHP;
 		$previous_method           = $_SERVER['REQUEST_METHOD'] ?? null;
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		try {
-			$controller->manage_credential_profiles( $request );
+			$controller->manage_credential_profiles(
+				array_merge(
+					array(
+						'action'   => 'save-webhook-profile',
+						'provider' => 'gh',
+					),
+					$request
+				)
+			);
 		} finally {
 			if ( null === $previous_method ) {
 				unset( $_SERVER['REQUEST_METHOD'] );

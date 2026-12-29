@@ -11,10 +11,10 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use DOMElement;
+use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminStatusSummaryRenderer;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
 use RAN\Admin\Component\RepositoryDetailRenderer;
@@ -24,25 +24,23 @@ use RAN\Admin\ProviderSettingsPresenter;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
-use RAN\Tests\Support\DomXPathTrait;
-
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Contracts for enhanced modal template and native confirm connected-package disambiguation. */
-final class ProviderCredentialDeleteViewTest extends TestCase {
-	use DomXPathTrait;
+final class ProviderCredentialDeleteViewTest extends TroubleshootingViewTestCase {
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	use ProviderViewFixturesTrait;
+
+	#[After]
+	protected function reset_delete_view_globals(): void {
 		$_GET = array();
 		unset( $GLOBALS['ran_booster_test_capabilities'] );
 	}
 
 	/**
-	 * @param list<array<string, mixed>>                                $packages
-	 * @param list<array{tag: string, text: string, href: ?string}>     $expected
-	 * @param array<string, string>|null                                $localized_labels
-	 * @param list<string>                                              $forbidden
+	 * @param list<array<string, mixed>>                            $packages
+	 * @param list<array{tag: string, text: string, href: ?string}> $expected
+	 * @param array<string, string>|null                            $localized_labels
+	 * @param list<string>                                          $forbidden
 	 */
 	#[DataProvider( 'disambiguation_cases' )]
 	public function test_disambiguates_connected_packages_in_both_enhanced_and_native_confirmations(
@@ -51,14 +49,12 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 		?array $localized_labels = null,
 		array $forbidden = array()
 	): void {
-		$enhanced_list_html = $this->render_enhanced_usage_list( $packages, $localized_labels );
+		$enhanced_list_html = $this->extract_usage_template( $this->render_credentials_view_in_process( $packages, $localized_labels ) );
 		$native_html        = self::render_native_confirm( $packages, $localized_labels );
 
 		foreach ( array( $enhanced_list_html, $native_html ) as $html ) {
 			self::assertSame( $expected, $this->extract_package_items( $html ) );
-			foreach ( $forbidden as $disallowed ) {
-				self::assertStringNotContainsString( $disallowed, $html );
-			}
+			self::assert_omits_all( $html, $forbidden );
 		}
 	}
 
@@ -72,106 +68,40 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 	 */
 	public static function disambiguation_cases(): iterable {
 		yield 'matching plugin and theme display names' => array(
-			array(
-				self::pkg( 'plugin', 'demo-plugin/demo-plugin.php', 'Demo Package' ),
-				self::pkg( 'theme', 'demo-theme', 'Demo Package' ),
-				self::pkg( 'plugin', 'other/other.php', 'Unique Plugin' ),
-			),
-			array(
-				self::item( 'Demo Package (Plugin: demo-plugin/demo-plugin.php)', 'plugin', 'demo-plugin/demo-plugin.php' ),
-				self::item( 'Demo Package (Theme: demo-theme)', 'theme', 'demo-theme' ),
-				self::item( 'Unique Plugin', 'plugin', 'other/other.php' ),
-			),
+			array( self::pkg( 'plugin', 'demo-plugin/demo-plugin.php', 'Demo Package' ), self::pkg( 'theme', 'demo-theme', 'Demo Package' ), self::pkg( 'plugin', 'other/other.php', 'Unique Plugin' ) ),
+			array( self::item( 'Demo Package (Plugin: demo-plugin/demo-plugin.php)', 'plugin', 'demo-plugin/demo-plugin.php' ), self::item( 'Demo Package (Theme: demo-theme)', 'theme', 'demo-theme' ), self::item( 'Unique Plugin', 'plugin', 'other/other.php' ) ),
 			null,
 			array( 'Plugin: other/other.php' ),
 		);
-
 		yield 'case, whitespace, and accented duplicates' => array(
-			array(
-				self::pkg( 'plugin', 'acme-one/acme.php', '  Acme   Suite  ' ),
-				self::pkg( 'plugin', 'acme-two/acme.php', 'acme suite' ),
-				self::pkg( 'theme', 'cafe-theme', 'Café' ),
-				self::pkg( 'plugin', 'cafe/cafe.php', 'CAFÉ' ),
-			),
-			array(
-				self::item( 'Acme   Suite (Plugin: acme-one/acme.php)', 'plugin', 'acme-one/acme.php' ),
-				self::item( 'acme suite (Plugin: acme-two/acme.php)', 'plugin', 'acme-two/acme.php' ),
-				self::item( 'Café (Theme: cafe-theme)', 'theme', 'cafe-theme' ),
-				self::item( 'CAFÉ (Plugin: cafe/cafe.php)', 'plugin', 'cafe/cafe.php' ),
-			),
+			array( self::pkg( 'plugin', 'acme-one/acme.php', '  Acme   Suite  ' ), self::pkg( 'plugin', 'acme-two/acme.php', 'acme suite' ), self::pkg( 'theme', 'cafe-theme', 'Café' ), self::pkg( 'plugin', 'cafe/cafe.php', 'CAFÉ' ) ),
+			array( self::item( 'Acme   Suite (Plugin: acme-one/acme.php)', 'plugin', 'acme-one/acme.php' ), self::item( 'acme suite (Plugin: acme-two/acme.php)', 'plugin', 'acme-two/acme.php' ), self::item( 'Café (Theme: cafe-theme)', 'theme', 'cafe-theme' ), self::item( 'CAFÉ (Plugin: cafe/cafe.php)', 'plugin', 'cafe/cafe.php' ) ),
 		);
-
 		yield 'unavailable, not-installed, and missing display_name collisions' => array(
-			array(
-				self::pkg( 'plugin', 'shared/shared.php', 'Shared Name' ),
-				self::pkg( 'theme', 'shared-theme', 'Shared Name', false, null ),
-				self::pkg( 'plugin', 'shared-locked/locked.php', 'Shared Name', true, null ),
-				self::pkg( 'plugin', 'alpha/alpha.php', 'missing-theme' ),
-				self::pkg( 'theme', 'missing-theme', null, false, null ),
-			),
-			array(
-				self::item( 'Shared Name (Plugin: shared/shared.php)', 'plugin', 'shared/shared.php' ),
-				self::span_item( 'Shared Name (Theme: shared-theme) (not installed)' ),
-				self::span_item( 'Shared Name (Plugin: shared-locked/locked.php)' ),
-				self::item( 'missing-theme (Plugin: alpha/alpha.php)', 'plugin', 'alpha/alpha.php' ),
-				self::span_item( 'missing-theme (Theme: missing-theme) (not installed)' ),
-			),
+			array( self::pkg( 'plugin', 'shared/shared.php', 'Shared Name' ), self::pkg( 'theme', 'shared-theme', 'Shared Name', false, null ), self::pkg( 'plugin', 'shared-locked/locked.php', 'Shared Name', true, null ), self::pkg( 'plugin', 'alpha/alpha.php', 'missing-theme' ), self::pkg( 'theme', 'missing-theme', null, false, null ) ),
+			array( self::item( 'Shared Name (Plugin: shared/shared.php)', 'plugin', 'shared/shared.php' ), self::span_item( 'Shared Name (Theme: shared-theme) (not installed)' ), self::span_item( 'Shared Name (Plugin: shared-locked/locked.php)' ), self::item( 'missing-theme (Plugin: alpha/alpha.php)', 'plugin', 'alpha/alpha.php' ), self::span_item( 'missing-theme (Theme: missing-theme) (not installed)' ) ),
 		);
-
 		yield 'distinct package names stay clean without suffix' => array(
-			array(
-				self::pkg( 'plugin', 'alpha/alpha.php', 'Alpha Plugin' ),
-				self::pkg( 'theme', 'beta-theme', 'Beta Theme' ),
-				self::pkg( 'theme', 'gamma-theme', null, false, null ),
-			),
-			array(
-				self::item( 'Alpha Plugin', 'plugin', 'alpha/alpha.php' ),
-				self::item( 'Beta Theme', 'theme', 'beta-theme' ),
-				self::span_item( 'gamma-theme (not installed)' ),
-			),
+			array( self::pkg( 'plugin', 'alpha/alpha.php', 'Alpha Plugin' ), self::pkg( 'theme', 'beta-theme', 'Beta Theme' ), self::pkg( 'theme', 'gamma-theme', null, false, null ) ),
+			array( self::item( 'Alpha Plugin', 'plugin', 'alpha/alpha.php' ), self::item( 'Beta Theme', 'theme', 'beta-theme' ), self::span_item( 'gamma-theme (not installed)' ) ),
 		);
-
 		yield 'html special characters are escaped once' => array(
-			array(
-				self::pkg( 'plugin', 'acme&co/pro.php', 'Acme & <Pro>' ),
-				self::pkg( 'theme', 'acme&co-theme', 'Acme & <Pro>' ),
-			),
-			array(
-				self::item( 'Acme & <Pro> (Plugin: acme&co/pro.php)', 'plugin', 'acme&co/pro.php' ),
-				self::item( 'Acme & <Pro> (Theme: acme&co-theme)', 'theme', 'acme&co-theme' ),
-			),
+			array( self::pkg( 'plugin', 'acme&co/pro.php', 'Acme & <Pro>' ), self::pkg( 'theme', 'acme&co-theme', 'Acme & <Pro>' ) ),
+			array( self::item( 'Acme & <Pro> (Plugin: acme&co/pro.php)', 'plugin', 'acme&co/pro.php' ), self::item( 'Acme & <Pro> (Theme: acme&co-theme)', 'theme', 'acme&co-theme' ) ),
 			null,
 			array( '<Pro>', '&amp;amp;' ),
 		);
-
 		yield 'localized package type labels are used when disambiguating' => array(
-			array(
-				self::pkg( 'plugin', 'demo/demo.php', 'Demo' ),
-				self::pkg( 'theme', 'demo-theme', 'Demo' ),
-			),
-			array(
-				self::item( 'Demo (Extension: demo/demo.php)', 'plugin', 'demo/demo.php' ),
-				self::item( 'Demo (Thème: demo-theme)', 'theme', 'demo-theme' ),
-			),
+			array( self::pkg( 'plugin', 'demo/demo.php', 'Demo' ), self::pkg( 'theme', 'demo-theme', 'Demo' ) ),
+			array( self::item( 'Demo (Extension: demo/demo.php)', 'plugin', 'demo/demo.php' ), self::item( 'Demo (Thème: demo-theme)', 'theme', 'demo-theme' ) ),
 			array(
 				'plugin' => 'Extension',
 				'theme'  => 'Thème',
 			),
 		);
-
 		yield 'unicode whitespace-padded names are trimmed and disambiguated' => array(
-			array(
-				self::pkg( 'plugin', 'nbsp-plugin/nbsp.php', "\u{00A0}Demo Package\u{2003}" ),
-				self::pkg( 'theme', 'nbsp-theme', 'Demo Package' ),
-				self::pkg( 'plugin', 'alpha/alpha.php', 'blank-theme' ),
-				self::pkg( 'theme', 'blank-theme', "\u{00A0}\u{2003}", false, null ),
-			),
-			array(
-				self::item( 'Demo Package (Plugin: nbsp-plugin/nbsp.php)', 'plugin', 'nbsp-plugin/nbsp.php' ),
-				self::item( 'Demo Package (Theme: nbsp-theme)', 'theme', 'nbsp-theme' ),
-				self::item( 'blank-theme (Plugin: alpha/alpha.php)', 'plugin', 'alpha/alpha.php' ),
-				self::span_item( 'blank-theme (Theme: blank-theme) (not installed)' ),
-			),
+			array( self::pkg( 'plugin', 'nbsp-plugin/nbsp.php', "\u{00A0}Demo Package\u{2003}" ), self::pkg( 'theme', 'nbsp-theme', 'Demo Package' ), self::pkg( 'plugin', 'alpha/alpha.php', 'blank-theme' ), self::pkg( 'theme', 'blank-theme', "\u{00A0}\u{2003}", false, null ) ),
+			array( self::item( 'Demo Package (Plugin: nbsp-plugin/nbsp.php)', 'plugin', 'nbsp-plugin/nbsp.php' ), self::item( 'Demo Package (Theme: nbsp-theme)', 'theme', 'nbsp-theme' ), self::item( 'blank-theme (Plugin: alpha/alpha.php)', 'plugin', 'alpha/alpha.php' ), self::span_item( 'blank-theme (Theme: blank-theme) (not installed)' ) ),
 		);
 	}
 
@@ -183,13 +113,12 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 			'confirm_id'          => 'profile_one',
 		);
 
-		$packages = array(
-			self::pkg( 'plugin', 'demo-plugin/demo-plugin.php', 'Demo Package' ),
-			self::pkg( 'theme', 'demo-theme', 'Demo Package', false, null ),
+		$html = $this->render_credentials_view_in_process(
+			array(
+				self::pkg( 'plugin', 'demo-plugin/demo-plugin.php', 'Demo Package' ),
+				self::pkg( 'theme', 'demo-theme', 'Demo Package', false, null ),
+			)
 		);
-
-		$html = self::render_provider_credentials_view( $packages );
-
 		self::assertStringContainsString( 'data-ran-booster-confirm-action="delete-credential"', $html );
 		self::assertSame(
 			array(
@@ -212,34 +141,21 @@ final class ProviderCredentialDeleteViewTest extends TestCase {
 		);
 
 		$probe = <<<'PHP'
-<?php
 declare(strict_types=1);
-
 $repo_root = $argv[1];
 $packages  = json_decode( $argv[2], true, 16, JSON_THROW_ON_ERROR );
-
 require_once $repo_root . '/vendor/autoload.php';
-
-// Real WordPress esc_html() calls _wp_specialchars(..., ENT_QUOTES, false, false) with double_encode = false.
 function esc_html( mixed $value ): string {
 	return htmlspecialchars( (string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false );
 }
-
-// Mirror ext-intl's Normalizer::FORM_C when the local CLI lacks ext-intl so composed/decomposed parity runs everywhere.
 if ( ! class_exists( Normalizer::class ) ) {
 	final class Normalizer {
 		public const FORM_C = 4;
-
 		public static function normalize( string $input, int $form = self::FORM_C ): string|false {
-			if ( self::FORM_C !== $form ) {
-				return $input;
-			}
-
-			return str_replace( array( "e\u{0301}", "E\u{0301}" ), array( "\u{00E9}", "\u{00C9}" ), $input );
+			return self::FORM_C !== $form ? $input : str_replace( array( "e\u{0301}", "E\u{0301}" ), array( "\u{00E9}", "\u{00C9}" ), $input );
 		}
 	}
 }
-
 echo json_encode(
 	array(
 		'esc_html_sample' => esc_html( 'Acme &amp; Co' ),
@@ -252,14 +168,12 @@ PHP;
 
 		$encoded_packages = wp_json_encode( $packages );
 		self::assertIsString( $encoded_packages );
-		$result = $this->run_probe( $probe, array( dirname( __DIR__, 2 ), $encoded_packages ) );
-
+		$result = self::run_wp_escaping_probe( $probe, array( dirname( __DIR__, 2 ), $encoded_packages ) );
 		self::assertSame( 'Acme &amp; Co', $result['esc_html_sample'] );
 
 		$enhanced_list_html = $this->extract_usage_template( (string) ( $result['enhanced'] ?? '' ) );
 		$native_html        = (string) ( $result['native'] ?? '' );
-
-		$expected = array(
+		$expected           = array(
 			self::item( 'Acme & Co (Plugin: acme-plugin/acme.php)', 'plugin', 'acme-plugin/acme.php' ),
 			self::item( 'Acme & Co (Theme: acme-theme)', 'theme', 'acme-theme' ),
 			self::item( "Caf\u{00E9} (Plugin: cafe-plugin/cafe.php)", 'plugin', 'cafe-plugin/cafe.php' ),
@@ -276,75 +190,13 @@ PHP;
 	}
 
 	/**
-	 * Renders the provider credentials view with the supplied usage packages for both in-process tests and isolated esc_html probes.
+	 * Renders the provider credentials view statically for the isolated esc_html() child probe.
 	 *
 	 * @param list<array<string, mixed>> $packages
-	 * @param array<string, string>|null $package_type_labels
 	 */
-	public static function render_provider_credentials_view( array $packages, ?array $package_type_labels = null ): string {
-		$presenter = new ProviderSettingsPresenter(
-			new ProviderRegistry(),
-			new SecretsFile(),
-			new CredentialUsageReader()
-		);
-		$data      = array(
-			'provider'                     => array(
-				'code'             => 'gh',
-				'label'            => 'GitHub',
-				'owner_label'      => 'Owner',
-				'credential_kinds' => array(
-					array(
-						'code'               => 'token',
-						'label'              => 'Token',
-						'secret_label'       => 'Token',
-						'secret_placeholder' => '',
-						'fields'             => array(),
-					),
-				),
-				'webhook_scopes'   => array(),
-				'webhook_setup'    => null,
-				'capabilities'     => array(
-					'credentials' => true,
-					'webhooks'    => false,
-				),
-			),
-			'credential_profiles'          => array(
-				array(
-					'id'                    => 'profile_one',
-					'label'                 => 'Profile one',
-					'kind'                  => 'token',
-					'configuration'         => array(),
-					'configured'            => true,
-					'source'                => 'file',
-					'editable'              => true,
-					'public_lookup_default' => false,
-					'usage'                 => array(
-						'available' => true,
-						'total'     => count( $packages ),
-						'packages'  => $packages,
-					),
-				),
-			),
-			'webhook_profiles'             => array(),
-			'managed_webhook_repositories' => array(),
-			'provider_repositories'        => array(),
-			'public_lookup_profile'        => null,
-			'secrets_storage_unavailable'  => false,
-			'storage_setup_on_save'        => false,
-			'webhook_assistance_readiness' => null,
-			'provider_view'                => 'credentials',
-			'provider_list_state'          => array(
-				'search'   => '',
-				'kind'     => '',
-				'scope'    => '',
-				'status'   => '',
-				'orderby'  => 'name',
-				'order'    => 'asc',
-				'paged'    => 1,
-				'per_page' => 20,
-			),
-		);
-
+	public static function render_provider_credentials_view( array $packages ): string {
+		$data      = self::credentials_view_input( $packages );
+		$presenter = new ProviderSettingsPresenter( new ProviderRegistry(), new SecretsFile(), new CredentialUsageReader() );
 		$view_data = array_merge(
 			$data,
 			$presenter->profile_list()->project( $data ),
@@ -357,11 +209,8 @@ PHP;
 				'repository_table_renderer'          => new RepositoryTableRenderer(),
 			)
 		);
-		if ( null !== $package_type_labels ) {
-			$view_data['package_type_labels'] = $package_type_labels;
-		}
 
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output.
+		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Fixed test fixture locals mirror Dashboard output in isolated child probe.
 		extract( $view_data );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/provider.php';
@@ -410,53 +259,63 @@ PHP;
 	 * @param list<array<string, mixed>> $packages
 	 * @param array<string, string>|null $package_type_labels
 	 */
-	private function render_enhanced_usage_list( array $packages, ?array $package_type_labels = null ): string {
-		return $this->extract_usage_template( self::render_provider_credentials_view( $packages, $package_type_labels ) );
-	}
+	private function render_credentials_view_in_process( array $packages, ?array $package_type_labels = null ): string {
+		$view_data = $this->provider_view_data( self::credentials_view_input( $packages ) );
+		if ( null !== $package_type_labels ) {
+			$view_data['package_type_labels'] = $package_type_labels;
+		}
 
-	private function extract_usage_template( string $html ): string {
-		self::assertMatchesRegularExpression(
-			'/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/',
-			$html,
-			'Enhanced credential confirmation template should render for profile_one.'
-		);
-		preg_match( '/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/', $html, $matches );
-
-		return $matches[1] ?? '';
+		return $this->render_view_data( $view_data );
 	}
 
 	/**
-	 * @param list<string> $arguments
+	 * @param list<array<string, mixed>> $packages
 	 * @return array<string, mixed>
 	 */
-	private function run_probe( string $probe, array $arguments ): array {
-		$repo_root = dirname( __DIR__, 2 );
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolate WordPress-faithful esc_html() (double_encode = false) from the shared test stub process.
-		$process = proc_open(
-			array_merge(
-				array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', substr( $probe, strlen( "<?php\n" ) ), '--' ),
-				$arguments
+	private static function credentials_view_input( array $packages ): array {
+		return array(
+			'provider'            => array(
+				'code'             => 'gh',
+				'label'            => 'GitHub',
+				'owner_label'      => 'Owner',
+				'credential_kinds' => array(
+					array(
+						'code'               => 'token',
+						'label'              => 'Token',
+						'secret_label'       => 'Token',
+						'secret_placeholder' => '',
+						'fields'             => array(),
+					),
+				),
+				'webhook_scopes'   => array(),
+				'webhook_setup'    => null,
+				'capabilities'     => array(
+					'credentials' => true,
+					'webhooks'    => false,
+				),
 			),
-			array(
-				1 => array( 'pipe', 'w' ),
-				2 => array( 'pipe', 'w' ),
+			'credential_profiles' => array(
+				self::credential_profile_fixture(
+					'profile_one',
+					'Profile one',
+					usage: array(
+						'available' => true,
+						'total'     => count( $packages ),
+						'packages'  => $packages,
+					),
+					overrides: array( 'public_lookup_default' => false )
+				),
 			),
-			$pipes,
-			$repo_root
+			'webhook_profiles'    => array(),
+			'provider_view'       => 'credentials',
+			'provider_list_state' => self::default_list_state(),
 		);
-		self::assertIsResource( $process );
-		$stdout = stream_get_contents( $pipes[1] );
-		$stderr = stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child pipes before reading exit status.
-		fclose( $pipes[2] );
-		self::assertSame( 0, proc_close( $process ), (string) $stderr );
+	}
 
-		$decoded = json_decode( (string) $stdout, true, 16, JSON_THROW_ON_ERROR );
-		self::assertIsArray( $decoded );
+	private function extract_usage_template( string $html ): string {
+		self::assertSame( 1, preg_match( '/<template id="ran-booster-delete-credential-usage-0">([\s\S]*?)<\/template>/', $html, $matches ) );
 
-		return $decoded;
+		return $matches[1] ?? '';
 	}
 
 	/** @return list<array{tag: string, text: string, href: ?string}> */
@@ -464,16 +323,13 @@ PHP;
 		$xpath = self::dom_xpath( $html );
 		$nodes = $xpath->query( '//ul[contains(@class, "ran-booster-delete-credential-package-list")]/li/*' );
 		$items = array();
-		if ( false === $nodes ) {
-			return $items;
-		}
-		foreach ( $nodes as $node ) {
+		foreach ( false === $nodes ? array() : $nodes as $node ) {
 			if ( ! $node instanceof DOMElement ) {
 				continue;
 			}
 			$items[] = array(
 				'tag'  => strtolower( (string) $xpath->evaluate( 'local-name(.)', $node ) ),
-				'text' => trim( (string) $xpath->evaluate( 'string(.)', $node ) ),
+				'text' => self::xpath_text( $xpath, '.', $node ),
 				'href' => $node->hasAttribute( 'href' ) ? $node->getAttribute( 'href' ) : null,
 			);
 		}

@@ -6,8 +6,56 @@
 	colors="true"
 	backupGlobals="false">
 	<testsuites>
+		<testsuite name="Smoke">
+			<!-- Bootstrap and DI container -->
+			<file>tests/Container/ContainerTest.php</file>
+			<file>tests/WordPress/ActivationRequirementsTest.php</file>
+			<file>tests/Runtime/PhpVersionBootstrapGuardTest.php</file>
+			<!-- Core dispatcher and admin-shell contracts -->
+			<file>tests/Admin/AdminTabRegistryTest.php</file>
+			<file>tests/Admin/AdminAssetContractTest.php</file>
+			<file>tests/Admin/DashboardIndexRoutingTest.php</file>
+			<file>tests/Admin/PackageAdminControllerDispatcherTest.php</file>
+			<!-- Security, crypto, and webhook verification -->
+			<file>tests/Secrets/SiteKeyStoreTest.php</file>
+			<file>tests/Secrets/EncryptedSecretsEnvelopeCodecTest.php</file>
+			<file>tests/Security/SecretBoundaryNegativeConformanceTest.php</file>
+			<file>tests/Webhook/SignedWebhookVerifierTest.php</file>
+			<!-- Release-platform and workflow contracts -->
+			<file>tests/ReleasePlatformContractTest.php</file>
+			<file>tests/ReleasePromotionBoundaryTest.php</file>
+			<file>tests/ReleaseWorkflowContractTest.php</file>
+			<!-- Provider contract basics -->
+			<file>tests/RepositoryProvider/ProviderContractsTest.php</file>
+			<file>tests/RepositoryProvider/ProviderCapabilityContractTest.php</file>
+			<!-- Updater custody and deployment smoke -->
+			<file>tests/Deployment/ReleaseArtifactCustodianTest.php</file>
+			<file>tests/Deployment/BoosterExecutionBoundaryTest.php</file>
+			<file>tests/WordPress/ReleaseUpdaterBootstrapTest.php</file>
+			<file>tests/WordPress/WordPressUpdaterLockTest.php</file>
+		</testsuite>
 		<testsuite name="Unit Tests">
 			<directory suffix="Test.php">tests</directory>
+			<exclude>tests/Container/ContainerTest.php</exclude>
+			<exclude>tests/WordPress/ActivationRequirementsTest.php</exclude>
+			<exclude>tests/Runtime/PhpVersionBootstrapGuardTest.php</exclude>
+			<exclude>tests/Admin/AdminTabRegistryTest.php</exclude>
+			<exclude>tests/Admin/AdminAssetContractTest.php</exclude>
+			<exclude>tests/Admin/DashboardIndexRoutingTest.php</exclude>
+			<exclude>tests/Admin/PackageAdminControllerDispatcherTest.php</exclude>
+			<exclude>tests/Secrets/SiteKeyStoreTest.php</exclude>
+			<exclude>tests/Secrets/EncryptedSecretsEnvelopeCodecTest.php</exclude>
+			<exclude>tests/Security/SecretBoundaryNegativeConformanceTest.php</exclude>
+			<exclude>tests/Webhook/SignedWebhookVerifierTest.php</exclude>
+			<exclude>tests/ReleasePlatformContractTest.php</exclude>
+			<exclude>tests/ReleasePromotionBoundaryTest.php</exclude>
+			<exclude>tests/ReleaseWorkflowContractTest.php</exclude>
+			<exclude>tests/RepositoryProvider/ProviderContractsTest.php</exclude>
+			<exclude>tests/RepositoryProvider/ProviderCapabilityContractTest.php</exclude>
+			<exclude>tests/Deployment/ReleaseArtifactCustodianTest.php</exclude>
+			<exclude>tests/Deployment/BoosterExecutionBoundaryTest.php</exclude>
+			<exclude>tests/WordPress/ReleaseUpdaterBootstrapTest.php</exclude>
+			<exclude>tests/WordPress/WordPressUpdaterLockTest.php</exclude>
 		</testsuite>
 	</testsuites>
 	<extensions>

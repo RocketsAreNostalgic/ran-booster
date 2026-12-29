@@ -63,6 +63,7 @@
         "i18n:check": "bash scripts/make-pot.sh --check",
         "i18n:fixture": "bash scripts/make-test-i18n-fixture.sh",
         "i18n:fixture:check": "bash scripts/make-test-i18n-fixture.sh --check",
+        "test:smoke": "@php -d memory_limit=-1 vendor/bin/phpunit --configuration phpunit.xml --testsuite Smoke --stop-on-failure --fail-on-phpunit-deprecation",
         "test:unit": [
             "Composer\\Config::disableProcessTimeout",
             "@php -d memory_limit=-1 vendor/bin/phpunit --configuration phpunit.xml --fail-on-phpunit-deprecation"
@@ -95,10 +96,11 @@
         "test:localisation-installed-safety": "bash tests/localisation-installed-smoke-contract.sh",
         "test": [
             "@test:characterization",
-            "@test:unit",
             "@test:github-release-updater-bootstrap",
             "@test:release-candidate-contract",
-            "@test:installed-runtime-expectations"
+            "@test:installed-runtime-expectations",
+            "@test:smoke",
+            "@test:unit"
         ],
         "test:installed-runtime-expectations": "bash tests/installed-runtime-expectations-contract.sh",
         "test:release-candidate-contract": "bash tests/release-candidate-contract.sh",
@@ -109,20 +111,20 @@
         "check": [
             "@i18n:check",
             "@check:common",
-            "@analyze"
+            "@analyze:development"
         ],
         "check:repository": [
             "@i18n:check",
-            "@check:common",
-            "@analyze:production"
+            "@check:common"
         ],
         "check:common": [
-            "@i18n:fixture:check",
-            "@test:localisation-installed-safety",
-            "@test",
-            "@admin-shell:check",
             "@lint:syntax",
-            "@standards"
+            "@i18n:fixture:check",
+            "@admin-shell:check",
+            "@standards",
+            "@test:localisation-installed-safety",
+            "@analyze:production",
+            "@test"
         ],
         "standards": "phpcs -d memory_limit=512M --standard=.phpcs.xml --report=summary",
         "standards:fix": "phpcbf -d memory_limit=512M --standard=.phpcs.xml --report=summary",

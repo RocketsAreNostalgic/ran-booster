@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\AdmittedBranchHostAdapter;
 use RAN\Deployment\DeploymentAttempt;
@@ -25,6 +26,8 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\DeploymentRequest;
 use RAN\Deployment\DeploymentState;
 use RAN\Deployment\WordPressWorkerWakeup;
+use RAN\ManagedRepository;
+use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Storage\PackageMutationResult;
@@ -270,6 +273,20 @@ final class AdmittedBranchConnectTest extends TestCase {
 		self::assertSame( Outcome::PERSISTENCE_UNCERTAIN, $adapter->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
 	}
 
+	#[TestWith( array( true, Outcome::DEPLOYED ), 'exact conflict remains verified success' )]
+	#[TestWith( array( false, Outcome::PERSISTENCE_UNCERTAIN ), 'mismatched conflict becomes persistence uncertain' )]
+	public function test_adoption_conflict_requires_exact_existing_management_match( bool $exact, Outcome $expected ): void {
+		$existing = $this->plugins->installed_plugin_from_file( 'example/example.php' );
+		$existing->set_repository( new ManagedRepository( 'gh', $exact ? 'owner/example' : 'owner/other', $exact ? 'R_example' : 'R_other', 'main' ) );
+		$existing->set_deployment_policy( DeploymentPolicy::MANUAL );
+		$existing->set_source( PackageSource::BRANCH, 1 );
+		$this->plugins->existing_managed = $existing;
+		$this->plugins->adoption         = PackageMutationResult::conflict( PackageStorageOperation::INSERT, 'ran_booster_storage_adoption_conflict', 'Existing package management data was found.' );
+		$adapter                         = $this->adapter( static fn (): bool => true );
+
+		self::assertSame( $expected, $adapter->with_lock( static fn (): Outcome => Outcome::DEPLOYED ) );
+	}
+
 	public function test_a_failed_connect_is_never_adopted(): void {
 		$adapter = $this->adapter( static fn (): bool => true );
 
@@ -349,12 +366,13 @@ final class AdmittedBranchConnectTest extends TestCase {
 final class ConnectPluginRepository extends PluginRepository {
 	public bool $managed                    = false;
 	public string $installed_identifier     = 'example/example.php';
+	public ?Plugin $existing_managed        = null;
 	public ?PackageMutationResult $adoption = null;
 	/** @var list<string> */
 	public array $adopted = array();
 	public function __construct() {}
 	public function booster_plugin_from_file( $file ): Plugin {
-		throw new PluginNotFound( 'Unmanaged plugin: ' . (string) $file );
+		return $this->existing_managed ?? throw new PluginNotFound( 'Unmanaged plugin: ' . (string) $file );
 	}
 	public function installed_plugin_from_file( string $file ): Plugin {
 		return Plugin::from_wp_array(

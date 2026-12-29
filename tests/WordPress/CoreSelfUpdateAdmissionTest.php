@@ -72,12 +72,12 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 	public function test_core_self_update_activation_failure_active_admission_and_broker_loss_boundaries(): void {
 		// Phase 1: Queued target that fails at the real activation boundary remains fenced.
 		$failed_target = $this->queued_target_with_fallback();
-		$this->assert_fenced();
+		$this->assert_boundary( fenced: true );
 
 		$this->invoke_lifecycle( 'not-a-wordpress-version' );
 		self::assertFalse( $failed_target->status()->active );
 		self::assertSame( 'github_updater_runtime_environment_invalid', $failed_target->status()->failure_code );
-		$this->assert_fenced();
+		$this->assert_boundary( fenced: true );
 
 		// Phase 1 failed before runtime election; clearing broker/hook globals restores a clean pre-activation boundary for Phase 2.
 		self::assertFalse( class_exists( RequestProtocolValidator::class, false ) );
@@ -89,14 +89,14 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		$active_target = $this->queued_target_with_fallback();
 		$this->invoke_lifecycle( '7.0.0' );
 		self::assertTrue( $active_target->status()->active );
-		$this->assert_passes_through();
+		$this->assert_boundary( fenced: false );
 		$this->assert_descriptor_admission();
 
 		// Simulate the public runtime losing its request-local broker ownership after activation.
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound,WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate the public runtime losing its request-local broker ownership after activation.
 		$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 		self::assertFalse( $active_target->status()->active );
-		$this->assert_fenced();
+		$this->assert_boundary( fenced: true );
 	}
 
 	private function assert_descriptor_admission(): void {
@@ -110,16 +110,11 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 				'artifact_identity'          => '101',
 				'artifact_sha256'            => $sha256,
 				'artifact_size'              => 1024,
-				'assurance_facts'            => array(
-					'exact_artifact_identity'       => true,
-					'exact_commit_identity'         => true,
-					'exact_reacquisition_supported' => true,
-					'exact_release_identity'        => true,
-					'provenance_verified'           => false,
-					'publication_immutable'         => false,
-					'repository_identity_stable'    => true,
-					'trusted_digest_source'         => true,
-				),
+				'assurance_facts'            => array_fill_keys( array( 'exact_artifact_identity', 'exact_commit_identity', 'exact_reacquisition_supported', 'exact_release_identity', 'repository_identity_stable', 'trusted_digest_source' ), true )
+					+ array(
+						'provenance_verified'   => false,
+						'publication_immutable' => false,
+					),
 				'canonical_update_uri'       => 'https://github.com/RocketsAreNostalgic/ran-booster',
 				'channel'                    => 'prerelease',
 				'commit_identity'            => str_repeat( 'b', 40 ),
@@ -137,14 +132,16 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 
 		self::assertTrue( $admitted( $valid_descriptor ) );
 		self::assertFalse( $denied( $valid_descriptor ) );
-
-		$wrong_repo_descriptor = IdentityDescriptor::create(
-			array_merge(
-				array_diff_key( $valid_descriptor->to_array(), array( 'fingerprint' => true ) ),
-				array( 'repository_identity' => '9999999999' )
+		self::assertFalse(
+			$admitted(
+				IdentityDescriptor::create(
+					array_merge(
+						array_diff_key( $valid_descriptor->to_array(), array( 'fingerprint' => true ) ),
+						array( 'repository_identity' => '9999999999' )
+					)
+				)
 			)
 		);
-		self::assertFalse( $admitted( $wrong_repo_descriptor ) );
 
 		$descriptor_from_array = static function ( array $facts ): object {
 			return new class( $facts ) {
@@ -208,147 +205,7 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 			self::assertIsInt( $offset, sprintf( 'ran-booster.php must contain %s after %s.', $start_token, $anchor ) );
 		}
 
-		return $this->balanced_block( $this->source_contents, $offset );
-	}
-
-	private function eval_production_block( string $code, CoreSelfUpdateNativeTarget|\Closure $binding ): mixed {
-		$core_release_target = $binding instanceof CoreSelfUpdateNativeTarget ? $binding : null;
-		$core_policy         = $binding instanceof \Closure ? $binding : null;
-
-		return eval( $code ); // phpcs:ignore Squiz.PHP.Eval.Discouraged -- Test executes exact bounded production admission/fallback blocks from ran-booster.php rather than reimplementing them.
-	}
-
-	private function descriptor_admission_callback( string $callback_source, bool $allows_discovery ): \Closure {
-		$policy_stub = new class( $allows_discovery ) {
-			public function __construct( private readonly bool $allows ) {}
-			public function allows_native_discovery(): bool {
-				return $this->allows;
-			}
-		};
-		$callback    = $this->eval_production_block( 'return ' . $callback_source . ';', static fn (): object => $policy_stub );
-		self::assertInstanceOf( \Closure::class, $callback );
-
-		return $callback;
-	}
-
-	private function queued_target_with_fallback(): CoreSelfUpdateNativeTarget {
-		$this->set_wp_version( '7.0.0' );
-		$registrar = ReleaseUpdaterBootstrap::register();
-		$updater   = ( new ManagedReleaseUpdaterRegistrar( $registrar ) )->plugin(
-			$this->installed_core_file(),
-			'RocketsAreNostalgic/ran-booster',
-			self::CORE_REPO_ID,
-			'github',
-			'prerelease',
-			'manual'
-		);
-		$target    = new CoreSelfUpdateNativeTarget( $updater );
-
-		self::assertTrue( $target->register() );
-		self::assertFalse( $target->status()->active );
-		$this->eval_production_block( $this->extract_production_block( "if ( function_exists( 'add_filter' ) ) {" ), $target );
-
-		return $target;
-	}
-
-	private function invoke_lifecycle( string $wp_version ): void {
-		$this->set_wp_version( $wp_version );
-		$callbacks = $GLOBALS['ran_booster_queued_admission_hooks']['after_setup_theme'] ?? array();
-		self::assertCount( 1, $callbacks );
-		$callbacks[0]['callback']();
-	}
-
-	private function assert_fenced(): void {
-		$offer    = (object) array(
-			'response' => array(
-				self::CORE_IDENTIFIER     => (object) array( 'plugin' => self::CORE_IDENTIFIER ),
-				'unrelated/unrelated.php' => (object) array( 'plugin' => 'unrelated/unrelated.php' ),
-			),
-		);
-		$filtered = $this->fallback_filter( 'site_transient_update_plugins', $offer );
-		self::assertSame( $offer, $filtered );
-		self::assertArrayNotHasKey( self::CORE_IDENTIFIER, $filtered->response );
-		self::assertArrayHasKey( 'unrelated/unrelated.php', $filtered->response );
-
-		$sentinel   = new \stdClass();
-		$hook_extra = static fn ( string $key, string|array $target, string $action = 'update', string $type = 'plugin' ): array => array(
-			'action' => $action,
-			'type'   => $type,
-			$key     => $target,
-		);
-		foreach ( array(
-			'single plugin target' => $hook_extra( 'plugin', self::CORE_IDENTIFIER ),
-			'bulk plugin targets'  => $hook_extra( 'plugins', array( self::CORE_IDENTIFIER, 'unrelated/unrelated.php' ) ),
-		) as $label => $extra ) {
-			$download = $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $extra );
-			$install  = $this->fallback_filter( 'upgrader_pre_install', $sentinel, $extra );
-			self::assertInstanceOf( \WP_Error::class, $download, $label );
-			self::assertInstanceOf( \WP_Error::class, $install, $label );
-			self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $download->get_error_code(), $label );
-			self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $install->get_error_code(), $label );
-		}
-		foreach ( array(
-			'unrelated plugin update' => $hook_extra( 'plugin', 'unrelated/unrelated.php' ),
-			'unrelated theme update'  => $hook_extra( 'theme', 'unrelated-theme', 'update', 'theme' ),
-			'install-plugin action'   => $hook_extra( 'plugin', self::CORE_IDENTIFIER, 'install-plugin' ),
-		) as $label => $extra ) {
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/unrelated.zip', new \stdClass(), $extra ), $label );
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $extra ), $label );
-		}
-	}
-
-	private function assert_passes_through(): void {
-		$offer = (object) array(
-			'response' => array(
-				self::CORE_IDENTIFIER => (object) array( 'plugin' => self::CORE_IDENTIFIER ),
-			),
-		);
-		self::assertSame( $offer, $this->fallback_filter( 'site_transient_update_plugins', $offer ) );
-		self::assertArrayHasKey( self::CORE_IDENTIFIER, $offer->response );
-		$sentinel = new \stdClass();
-		$extra    = array(
-			'action' => 'update',
-			'type'   => 'plugin',
-			'plugin' => self::CORE_IDENTIFIER,
-		);
-		self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $extra ) );
-		self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $extra ) );
-	}
-
-	private function source_file(): string {
-		$source = getenv( 'RAN_BOOSTER_QUEUED_ADMISSION_SOURCE' );
-		$source = is_string( $source ) && '' !== $source ? $source : $this->source_root . '/ran-booster.php';
-		self::assertFileExists( $source );
-
-		return $source;
-	}
-
-	private function installed_core_file(): string {
-		if ( is_string( $this->installed_file ) ) {
-			return $this->installed_file;
-		}
-		$directory = WP_PLUGIN_DIR . '/ran-booster';
-		self::assertTrue( is_dir( $directory ) || mkdir( $directory, 0700, true ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only the bounded private test plugin fixture.
-		$file                 = $directory . '/ran-booster.php';
-		$this->installed_file = $file;
-		self::assertTrue( copy( $this->source_file(), $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.copy_copy -- Real updater requires a regular installed plugin file in the owned temporary fixture.
-		self::assertTrue( chmod( $file, 0600 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Test fixture keeps its copied plugin source private.
-
-		return $file;
-	}
-
-	private function fallback_filter( string $hook, mixed $value, mixed ...$arguments ): mixed {
-		$callbacks = $GLOBALS['ran_booster_queued_admission_hooks'][ $hook ] ?? array();
-		$priority  = 'site_transient_update_plugins' === $hook ? PHP_INT_MAX : PHP_INT_MIN;
-		$callbacks = array_values( array_filter( $callbacks, static fn ( array $entry ): bool => $priority === $entry['priority'] ) );
-		self::assertCount( 1, $callbacks, 'The actual Core fallback must register one callback at its fail-closed priority.' );
-		$entry = $callbacks[0];
-
-		return $entry['callback']( $value, ...array_slice( $arguments, 0, $entry['accepted_args'] - 1 ) );
-	}
-
-	private function balanced_block( string $source, int $offset ): string {
-		$tokens = token_get_all( '<?php ' . substr( $source, $offset ) );
+		$tokens = token_get_all( '<?php ' . substr( $this->source_contents, $offset ) );
 		$block  = '';
 		$depth  = 0;
 		$opened = false;
@@ -364,5 +221,117 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		}
 
 		self::fail( 'The candidate Core admission block is unbalanced.' );
+	}
+
+	private function eval_production_block( string $code, CoreSelfUpdateNativeTarget|\Closure $binding ): mixed {
+		$core_release_target = $binding instanceof CoreSelfUpdateNativeTarget ? $binding : null;
+		$core_policy         = $binding instanceof \Closure ? $binding : null;
+		return eval( $code ); // phpcs:ignore Squiz.PHP.Eval.Discouraged -- Test executes exact bounded production admission/fallback blocks from ran-booster.php rather than reimplementing them.
+	}
+
+	private function descriptor_admission_callback( string $callback_source, bool $allows_discovery ): \Closure {
+		$policy_stub = new class( $allows_discovery ) {
+			public function __construct( private readonly bool $allows ) {}
+			public function allows_native_discovery(): bool {
+				return $this->allows;
+			}
+		};
+		$callback    = $this->eval_production_block( 'return ' . $callback_source . ';', static fn (): object => $policy_stub );
+		self::assertInstanceOf( \Closure::class, $callback );
+		return $callback;
+	}
+
+	private function queued_target_with_fallback(): CoreSelfUpdateNativeTarget {
+		$this->set_wp_version( '7.0.0' );
+		$updater = ( new ManagedReleaseUpdaterRegistrar( ReleaseUpdaterBootstrap::register() ) )->plugin(
+			$this->installed_core_file(),
+			'RocketsAreNostalgic/ran-booster',
+			self::CORE_REPO_ID,
+			'github',
+			'prerelease',
+			'manual'
+		);
+		$target  = new CoreSelfUpdateNativeTarget( $updater );
+		self::assertTrue( $target->register() );
+		self::assertFalse( $target->status()->active );
+		$this->eval_production_block( $this->extract_production_block( "if ( function_exists( 'add_filter' ) ) {" ), $target );
+		return $target;
+	}
+
+	private function invoke_lifecycle( string $wp_version ): void {
+		$this->set_wp_version( $wp_version );
+		$callbacks = $GLOBALS['ran_booster_queued_admission_hooks']['after_setup_theme'] ?? array();
+		self::assertCount( 1, $callbacks );
+		$callbacks[0]['callback']();
+	}
+
+	private function assert_boundary( bool $fenced ): void {
+		$plugins = $fenced ? array( self::CORE_IDENTIFIER, 'unrelated/unrelated.php' ) : array( self::CORE_IDENTIFIER );
+		$offer   = (object) array( 'response' => array_combine( $plugins, array_map( static fn ( string $id ): \stdClass => (object) array( 'plugin' => $id ), $plugins ) ) );
+		self::assertSame( $offer, $this->fallback_filter( 'site_transient_update_plugins', $offer ) );
+		$fenced ? self::assertArrayNotHasKey( self::CORE_IDENTIFIER, $offer->response ) : self::assertArrayHasKey( self::CORE_IDENTIFIER, $offer->response );
+		if ( $fenced ) {
+			self::assertArrayHasKey( 'unrelated/unrelated.php', $offer->response );
+		}
+
+		$sentinel = new \stdClass();
+		$extra    = static fn ( string $key, string|array $target, string $action = 'update', string $type = 'plugin' ): array => array(
+			'action' => $action,
+			'type'   => $type,
+			$key     => $target,
+		);
+		if ( ! $fenced ) {
+			$core = $extra( 'plugin', self::CORE_IDENTIFIER );
+			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $core ) );
+			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $core ) );
+			return;
+		}
+		foreach ( array(
+			'single plugin target' => $extra( 'plugin', self::CORE_IDENTIFIER ),
+			'bulk plugin targets'  => $extra( 'plugins', array( self::CORE_IDENTIFIER, 'unrelated/unrelated.php' ) ),
+		) as $label => $hook_extra ) {
+			foreach ( array(
+				$this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $hook_extra ),
+				$this->fallback_filter( 'upgrader_pre_install', $sentinel, $hook_extra ),
+			) as $result ) {
+				self::assertInstanceOf( \WP_Error::class, $result, $label );
+				self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $result->get_error_code(), $label );
+			}
+		}
+		foreach ( array(
+			'unrelated plugin update' => $extra( 'plugin', 'unrelated/unrelated.php' ),
+			'unrelated theme update'  => $extra( 'theme', 'unrelated-theme', 'update', 'theme' ),
+			'install-plugin action'   => $extra( 'plugin', self::CORE_IDENTIFIER, 'install-plugin' ),
+		) as $label => $hook_extra ) {
+			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/unrelated.zip', new \stdClass(), $hook_extra ), $label );
+			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $hook_extra ), $label );
+		}
+	}
+
+	private function source_file(): string {
+		$source = getenv( 'RAN_BOOSTER_QUEUED_ADMISSION_SOURCE' );
+		$source = is_string( $source ) && '' !== $source ? $source : $this->source_root . '/ran-booster.php';
+		self::assertFileExists( $source );
+		return $source;
+	}
+
+	private function installed_core_file(): string {
+		if ( is_string( $this->installed_file ) ) {
+			return $this->installed_file;
+		}
+		$directory = WP_PLUGIN_DIR . '/ran-booster';
+		self::assertTrue( is_dir( $directory ) || mkdir( $directory, 0700, true ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only the bounded private test plugin fixture.
+		$file                 = $directory . '/ran-booster.php';
+		$this->installed_file = $file;
+		self::assertTrue( copy( $this->source_file(), $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.copy_copy -- Real updater requires a regular installed plugin file in the owned temporary fixture.
+		self::assertTrue( chmod( $file, 0600 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Test fixture keeps its copied plugin source private.
+		return $file;
+	}
+
+	private function fallback_filter( string $hook, mixed $value, mixed ...$arguments ): mixed {
+		$priority  = 'site_transient_update_plugins' === $hook ? PHP_INT_MAX : PHP_INT_MIN;
+		$callbacks = array_values( array_filter( $GLOBALS['ran_booster_queued_admission_hooks'][ $hook ] ?? array(), static fn ( array $entry ): bool => $priority === $entry['priority'] ) );
+		self::assertCount( 1, $callbacks, 'The actual Core fallback must register one callback at its fail-closed priority.' );
+		return $callbacks[0]['callback']( $value, ...array_slice( $arguments, 0, $callbacks[0]['accepted_args'] - 1 ) );
 	}
 }

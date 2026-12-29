@@ -8,8 +8,14 @@
  * - Keyboard opening of Switch to releases (Enter / Shift+Tab), visible 8-of-8
  *   readiness check outcomes against deterministic loopback provider stub, and
  *   full release switch to 2.0.0.
- * - Post-reload Releases UI state + 1 durable WP-CLI readback (DB row + disk ZIP).
- * - #1537 .git working-copy block preventing source switching.
+ * - Post-reload Releases UI state, Check now round-trip, real rendered release
+ *   action controls, and 1 durable WP-CLI readback (DB row + disk ZIP).
+ * - #1537 .git working-copy block preventing source switching on Branch and
+ *   disabling Switch to branch + Review release on Releases while keeping
+ *   Check now enabled.
+ * - Strict javaScriptEnabled: false native PRG journey (@nojs-smoke @nojs):
+ *   Switch to releases Check, native confirmation chooser, post-switch settled
+ *   state/notice, rendered no-JS release controls, and Check now PRG round-trip.
  * - Positive HTTP interceptor heartbeat, zero blocked outbound HTTP calls,
  *   sanitized stub journal contract, and zero console/page errors.
  */
@@ -21,7 +27,9 @@ import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
+	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
+	capturePhpLogOffset,
 	loginAsAdmin,
 	navigateToBoosterSection,
 	resetE2eLogs,
@@ -130,6 +138,8 @@ function seedFixtures() {
 				file_put_contents( $dir . '/.git/HEAD', "ref: refs/heads/main\\n" );
 			}
 			$wpdb->delete( $table, array( 'package' => $plugin_file ) );
+			delete_transient( 'ran_booster_switch_check_' . md5( "plugin\\0" . $plugin_file . "\\0stable" ) );
+			delete_transient( 'ran_booster_switch_check_' . md5( "plugin\\0" . $plugin_file . "\\0prerelease" ) );
 			$wpdb->insert(
 				$table,
 				array(
@@ -169,6 +179,7 @@ function seedFixtures() {
 		$make_zip( getenv( 'E2E_SAME_ZIP' ), getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_NAME' ), getenv( 'E2E_SWITCH_REPO' ), '1.0.0', 'Published release 1.0.0' );
 		$make_zip( getenv( 'E2E_BRANCH_ZIP' ), getenv( 'E2E_SWITCH_SLUG' ) . '-aaaaaaa', getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_NAME' ), getenv( 'E2E_SWITCH_REPO' ), '1.0.0', 'Branch zipball' );
 
+		delete_option( RAN\\WordPress\\SwitchToReleasesCheckStore::OPTION_NAME );
 		wp_clean_plugins_cache( true );
 		`,
 		{
@@ -298,6 +309,48 @@ function sha256File(filePath) {
 	const hash = crypto.createHash('sha256');
 	hash.update(fs.readFileSync(filePath));
 	return hash.digest('hex');
+}
+
+function readDurablePluginState(slug) {
+	return JSON.parse(
+		wpEval(
+			`
+			global $wpdb;
+			$table = ran_booster_table_name();
+			$slug = getenv( 'E2E_SWITCH_SLUG' );
+			$file = $slug . '/' . $slug . '.php';
+			$row = $wpdb->get_row( $wpdb->prepare( "SELECT source, source_revision, deployment_policy FROM {$table} WHERE package = %s", $file ), ARRAY_A );
+			wp_clean_plugins_cache( true );
+			$plugins = get_plugins();
+			echo wp_json_encode( array(
+				'row' => $row,
+				'version' => $plugins[ $file ]['Version'] ?? null,
+			) );
+			`,
+			{ E2E_SWITCH_SLUG: slug }
+		)
+	);
+}
+
+async function expectWorkingCopySwitchDisabled(page, target) {
+	const trigger = page.locator(
+		`[data-ran-booster-working-copy-switch="${target}"] button[data-ran-booster-working-copy="1"]`
+	);
+	await expect(trigger).toBeDisabled();
+	await expect(trigger).toHaveAttribute('aria-disabled', 'true');
+}
+
+async function ensureReadinessOpen(page) {
+	const checkNowBtn = page.locator('#ran-booster-release-readiness-check');
+	if (!(await checkNowBtn.isVisible())) {
+		await page
+			.getByRole('button', { name: /Release readiness/i })
+			.or(page.locator('#ran-booster-release-readiness > summary'))
+			.first()
+			.click();
+	}
+	await expect(checkNowBtn).toBeVisible();
+	return checkNowBtn;
 }
 
 test.describe('J01: Switch to Releases (Plugin)', () => {
@@ -464,7 +517,7 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 				.first()
 		).toBeVisible({ timeout: 20_000 });
 
-		// Reload and confirm visible post-switch Releases UI state persists.
+		// Reload and confirm visible post-switch Releases UI state & action controls persist.
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expect(
 			page
@@ -474,6 +527,20 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		).toBeVisible();
 		await expect(page.getByText(/Releases/).first()).toBeVisible();
 		await expect(page.getByText(/2\.0\.0/).first()).toBeVisible();
+		await expect(
+			page.locator('[data-ran-booster-managed-release-review]')
+		).toBeVisible();
+		await expect(
+			page.getByRole('link', { name: 'Open WordPress updates' })
+		).toBeVisible();
+
+		// Exercise Check now on the settled Releases package.
+		const checkNowBtn = await ensureReadinessOpen(page);
+		await expect(checkNowBtn).toBeEnabled();
+		await checkNowBtn.click();
+		await expect(
+			page.getByText(/Release check complete\./i).first()
+		).toBeVisible({ timeout: 15_000 });
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
 			state: 'post-switch-releases-reloaded',
@@ -481,29 +548,13 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		});
 
 		// 1 durable WP-CLI readback: DB row switched + installed ZIP version is 2.0.0.
-		const durableReadback = JSON.parse(
-			wpEval(
-				`
-				global $wpdb;
-				$table = ran_booster_table_name();
-				$slug = getenv( 'E2E_SWITCH_SLUG' );
-				$file = $slug . '/' . $slug . '.php';
-				$row = $wpdb->get_row( $wpdb->prepare( "SELECT source, source_revision, deployment_policy FROM {$table} WHERE package = %s", $file ), ARRAY_A );
-				wp_clean_plugins_cache( true );
-				$plugins = get_plugins();
-				echo wp_json_encode( array(
-					'row' => $row,
-					'version' => $plugins[ $file ]['Version'] ?? null,
-				) );
-				`,
-				{ E2E_SWITCH_SLUG: SWITCH_SLUG }
-			)
-		);
+		const durableReadback = readDurablePluginState(SWITCH_SLUG);
 		expect(durableReadback.row?.source).toBe('release_asset');
 		expect(Number(durableReadback.row?.source_revision)).toBeGreaterThan(1);
 		expect(durableReadback.version).toBe('2.0.0');
 
-		// Verify #1537 .git working-copy protection blocks Switch to releases.
+		// Verify #1537 .git working-copy protection blocks Switch to releases on Branch,
+		// and disables Switch to branch + Review release on Releases while keeping Check now enabled.
 		await navigateToBoosterSection(page, 'Plugins');
 		await page
 			.getByRole('link', { name: WORKING_COPY_NAME })
@@ -515,19 +566,42 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(
 			page.getByText(/\.git|working copy|local copy/i).first()
 		).toBeVisible();
-		const blockedSwitchControl = page
-			.getByRole('button', { name: /Switch to releases/i })
-			.or(page.locator('summary', { hasText: 'Switch to releases' }))
-			.first();
-		await expect(blockedSwitchControl).toHaveAttribute(
-			'aria-disabled',
-			'true'
-		);
+		await expectWorkingCopySwitchDisabled(page, 'releases');
 		await scanBoosterAccessibility(page, {
 			journey: 'J01',
 			state: 'working-copy-blocked',
 			media: 'reduced-motion',
 		});
+
+		wpEval(
+			`
+			global $wpdb;
+			$table = ran_booster_table_name();
+			$slug  = getenv( 'E2E_WC_SLUG' );
+			$wpdb->update(
+				$table,
+				array(
+					'source'                => 'release_asset',
+					'release_configuration' => ( new RAN\\WordPress\\ManagedReleaseConfiguration( $slug, $slug . '.php', 'stable' ) )->to_json(),
+				),
+				array( 'package' => $slug . '/' . $slug . '.php' )
+			);
+			`,
+			{ E2E_WC_SLUG: WORKING_COPY_SLUG }
+		);
+		await page.reload({ waitUntil: 'domcontentloaded' });
+		await expectWorkingCopySwitchDisabled(page, 'branch');
+		const blockedReviewBtn = page.locator(
+			'[data-ran-booster-managed-release-review]'
+		);
+		await expect(blockedReviewBtn).toBeDisabled();
+		await expect(blockedReviewBtn).toHaveAttribute(
+			'data-ran-booster-working-copy',
+			'1'
+		);
+		const wcCheckNowBtn = await ensureReadinessOpen(page);
+		await expect(wcCheckNowBtn).toBeEnabled();
+		await expect(wcCheckNowBtn).toHaveAttribute('aria-disabled', 'false');
 
 		const logs = assertZeroBlockedOutbound();
 		expect(logs.stub.length).toBeGreaterThan(0);
@@ -538,6 +612,108 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			expect(entry).not.toHaveProperty('path');
 			expect(entry).not.toHaveProperty('authorization');
 		}
+		errors.assertClean();
+	});
+
+	test('completes native no-JS switch-to-releases chooser, post-switch notice, and Check now PRG round-trip @nojs-smoke @nojs', async ({
+		page,
+	}) => {
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset();
+		await page.setViewportSize(VIEWPORTS.desktop);
+
+		await loginAsAdmin(page);
+		await navigateToBoosterSection(page, 'Plugins');
+		await page.getByRole('link', { name: SWITCH_NAME }).first().click();
+		await expect(
+			page.getByRole('heading', { name: SWITCH_NAME })
+		).toBeVisible();
+
+		// Native <details> starts closed; open and run native PRG Check.
+		const switchDetails = page.locator('#ran-booster-switch-to-releases');
+		await expect(switchDetails).not.toHaveAttribute('open', /.*/);
+		await switchDetails.locator('> summary').click();
+		await expect(switchDetails).toHaveAttribute('open', '');
+		await page.locator('[data-ran-booster-switch-recheck]').click();
+
+		await expect(switchDetails).toHaveAttribute('open', '');
+		await expect(page.getByText(/8 of 8 ready/i).first()).toBeVisible();
+		const useReleasesBtn = page.locator('[data-ran-booster-use-releases]');
+		await expect(useReleasesBtn).toHaveAttribute('aria-disabled', 'false');
+
+		// Native PRG Use releases -> server-rendered confirmation chooser with both 2.0.0 & 1.0.0 options.
+		await useReleasesBtn.click();
+		const confirmation = page.locator(
+			'[data-ran-booster-switch-confirmation]'
+		);
+		await expect(confirmation).toBeVisible();
+		const upgradeBtn = confirmation.getByRole('button', {
+			name: 'Upgrade to 2.0.0 (latest)',
+		});
+		await expect(upgradeBtn).toBeVisible();
+		await expect(
+			confirmation.getByRole('button', {
+				name: 'Install the 1.0.0 release',
+			})
+		).toBeVisible();
+
+		// Check required consent checkbox for the primary form and submit upgrade.
+		const consent = confirmation
+			.locator(
+				'input[data-ran-booster-switch-consent][form="ran-booster-switch-confirmation-form-0"]'
+			)
+			.first();
+		await expect(consent).toBeVisible();
+		await consent.check();
+		await upgradeBtn.click();
+
+		// Settled post-switch Releases UI state, top-of-page notice, and rendered no-JS action controls.
+		await expect(
+			page
+				.getByText(
+					'Switched to releases. Version 2.0.0 is installed. Updates are set to Manual.'
+				)
+				.first()
+		).toBeVisible();
+		await expect(
+			page.locator('#ran-booster-switch-to-branch')
+		).toBeVisible();
+		await expect(
+			page.locator('#ran-booster-switch-to-releases')
+		).toHaveCount(0);
+		const reviewBtn = page.locator(
+			'[data-ran-booster-managed-release-review]'
+		);
+		await expect(reviewBtn).toBeVisible();
+		await expect(reviewBtn).toHaveAttribute('aria-disabled', 'true');
+		await expect(
+			page.getByRole('link', { name: 'Open WordPress updates' })
+		).toBeVisible();
+
+		// Native PRG Check now round-trip signs identity-check query args and renders completion notice.
+		const checkNowBtn = await ensureReadinessOpen(page);
+		await expect(checkNowBtn).toBeEnabled();
+		await checkNowBtn.click();
+
+		await expect(page).toHaveURL(
+			/ran_booster_release_identity_check=[a-f0-9]{16}/
+		);
+		await expect(page).toHaveURL(/_ran_booster_release_identity_nonce=/);
+		await expect(
+			page
+				.getByText(
+					'Release check complete. No newer eligible release was found.'
+				)
+				.first()
+		).toBeVisible();
+
+		const durableReadback = readDurablePluginState(SWITCH_SLUG);
+		expect(durableReadback.row?.source).toBe('release_asset');
+		expect(Number(durableReadback.row?.source_revision)).toBeGreaterThan(1);
+		expect(durableReadback.version).toBe('2.0.0');
+
+		assertZeroBlockedOutbound();
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		errors.assertClean();
 	});
 });

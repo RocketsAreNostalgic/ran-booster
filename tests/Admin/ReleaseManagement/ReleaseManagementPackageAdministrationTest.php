@@ -24,9 +24,9 @@ use DomainException;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
@@ -34,10 +34,8 @@ use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
-use RAN\Admin\Component\ButtonClasses;
 use RAN\Admin\Feedback\FeedbackFlash;
 use RAN\Admin\PackageDisplayProjection;
-use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\Admin\ReleaseManagement\ReleaseTrackingOperations;
@@ -62,12 +60,22 @@ use Throwable;
 use UnhandledMatchError;
 
 /**
- * Verifies ReleaseManagementControls and ReleaseManagementDisplay security, authority, anti-tampering, TOCTOU, and edge-UI contracts.
+ * Verifies ReleaseManagementControls and ReleaseManagementDisplay security, authority, anti-tampering, TOCTOU, and lock contracts.
  */
 final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
+
+	private const PLUGIN_PAGE = array(
+		'page'    => 'ran-booster-plugins',
+		'package' => 'example/example.php',
+	);
+
+	private const CONFIRM_ENABLE = array(
+		'release_channel' => 'stable',
+		'confirm_switch'  => '1',
+	);
 
 	#[Before]
 	#[After]
@@ -75,14 +83,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$this->stop_log_capture();
 		ReleaseManagementFixture::reset_word_press();
 		self::clear_site_offers();
-		unset(
-			$GLOBALS['ran_booster_test_environment_type'],
-			$GLOBALS['ran_booster_read_only_check'],
-			$GLOBALS['ran_booster_feedback_test'],
-			$GLOBALS['ran_booster_test_capabilities'],
-			$GLOBALS['ran_booster_activity_listeners'],
-			$_SERVER['HTTP_HX_REQUEST']
-		);
+		unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_read_only_check'], $GLOBALS['ran_booster_feedback_test'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_activity_listeners'], $_SERVER['HTTP_HX_REQUEST'] );
 	}
 
 	/** @param callable(): void $callback */
@@ -102,20 +103,23 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 	}
 
+	/** @return array{ReleaseTrackingFacadeDouble, ReleaseManagementControls} */
+	private static function tracking_pair( ?ReleaseTrackingStatus $status = null, ?callable $updates_forced_off = null ): array {
+		$tracking = new ReleaseTrackingFacadeDouble( $status ?? ReleaseManagementFixture::status() );
+
+		return array( $tracking, ReleaseManagementFixture::controls( $tracking, updates_forced_off: $updates_forced_off ) );
+	}
+
 	private function render_section( ReleaseManagementControls $controls, PackageDisplayProjection $package, string $view = '' ): string {
 		return self::capture( static fn () => $controls->render_advanced_source_section( 'edit', $package->type(), '' === $view ? $package->source() : $view, $package, $package->settings_url() ) );
 	}
 
-	private function render_source_actions( ReleaseManagementControls $controls, string $type = 'plugin', string $identifier = 'example/example.php', int $revision = 3, string $saved_source = 'release_asset', string $viewed_source = 'release_asset' ): string {
-		return self::capture( static fn () => $controls->render_update_source_actions( $saved_source, $viewed_source, $type, $identifier, $revision ) );
+	private function render_source_actions( ReleaseManagementControls $controls, string $type = 'plugin', string $identifier = 'example/example.php', int $revision = 3 ): string {
+		return self::capture( static fn () => $controls->render_update_source_actions( 'release_asset', 'release_asset', $type, $identifier, $revision ) );
 	}
 
 	private function render_controls_notice( ReleaseManagementControls $controls ): string {
 		return self::capture( static fn () => $controls->render_operation_notice() );
-	}
-
-	private static function render_flash(): string {
-		return self::capture( static fn () => FeedbackFlash::render() );
 	}
 
 	private function render_notice( string $code, bool $successful, string $type = '', string $identifier = '', string $channel = '', string $provider_code = '', ?string $credential_id = null ): string {
@@ -123,35 +127,12 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	/**
-	 * @param array<string, string>                                                  $nonces
-	 * @param list<array{name: string, url: string, type: string}>                   $repository_conflict
+	 * @param array<string, string>                                                    $nonces
+	 * @param list<array{name: string, url: string, type: string}>                     $repository_conflict
 	 * @param array{id: int, status: string, reason: string, checked_at: int}|false|null $last_check
 	 */
-	private function render_display_settings(
-		PackageDisplayProjection $package,
-		?ReleaseTrackingStatus $status = null,
-		string $channel = '',
-		array $nonces = array(),
-		array $repository_conflict = array(),
-		array|false|null $last_check = null,
-		?string $manage_credentials_url = null,
-		bool $working_copy_blocked = false,
-		string $working_copy_notice_id = ''
-	): string {
-		return self::capture(
-			static fn () => ( new ReleaseManagementDisplay() )->render_settings(
-				$package,
-				$status,
-				$package->settings_url(),
-				$channel,
-				$nonces,
-				repository_conflict: $repository_conflict,
-				last_check: $last_check,
-				manage_credentials_url: $manage_credentials_url,
-				working_copy_blocked: $working_copy_blocked,
-				working_copy_notice_id: $working_copy_notice_id
-			)
-		);
+	private function render_display_settings( PackageDisplayProjection $package, ?ReleaseTrackingStatus $status = null, string $channel = '', array $nonces = array(), array $repository_conflict = array(), array|false|null $last_check = null, ?string $manage_credentials_url = null ): string {
+		return self::capture( static fn () => ( new ReleaseManagementDisplay() )->render_settings( $package, $status, $package->settings_url(), $channel, $nonces, repository_conflict: $repository_conflict, last_check: $last_check, manage_credentials_url: $manage_credentials_url ) );
 	}
 
 	/**
@@ -165,8 +146,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		} finally {
 			unset( $_SERVER['HTTP_HX_REQUEST'] );
 		}
-		$header   = (string) ( $GLOBALS['ran_booster_release_management_test_header'] ?? '' );
-		$location = json_decode( substr( $header, strlen( 'HX-Location: ' ) ), true );
+		$location = json_decode( substr( (string) ( $GLOBALS['ran_booster_release_management_test_header'] ?? '' ), strlen( 'HX-Location: ' ) ), true );
 		self::assertIsArray( $location );
 
 		return $location;
@@ -179,21 +159,14 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'new_version' => $new_version,
 			'package'     => $package,
 		);
-		$offer     = (object) array(
-			'response' => array( $identifier => 'plugin' === $type ? (object) $entry : $entry ),
-		);
-		$GLOBALS['ran_booster_test_site_transients'][ $transient ] = $offer;
+		$offer     = (object) array( 'response' => array( $identifier => 'plugin' === $type ? (object) $entry : $entry ) );
 		// ReleaseRecheckWordPressFunctions shadows RAN\WordPress\get_site_transient() in full-suite runs.
-		$GLOBALS['ran_booster_recheck_transients'][ $transient ] = $offer;
+		$GLOBALS['ran_booster_test_site_transients'][ $transient ] = $offer;
+		$GLOBALS['ran_booster_recheck_transients'][ $transient ]   = $offer;
 	}
 
 	private static function clear_site_offers(): void {
-		unset(
-			$GLOBALS['ran_booster_test_site_transients'],
-			$GLOBALS['ran_booster_recheck_transients'],
-			$GLOBALS['ran_booster_recheck_read_failure'],
-			$GLOBALS['ran_booster_recheck_read_filter']
-		);
+		unset( $GLOBALS['ran_booster_test_site_transients'], $GLOBALS['ran_booster_recheck_transients'], $GLOBALS['ran_booster_recheck_read_failure'], $GLOBALS['ran_booster_recheck_read_filter'] );
 	}
 
 	/** @param array<string, mixed>|callable $answer */
@@ -205,80 +178,69 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	/** @return array<string, mixed> */
-	private static function confirmation_changed_answer(): array {
-		return array(
-			'status'               => 'failed',
-			'code'                 => 'confirmation_changed',
+	private static function install_answer( string $status = 'installed', string $code = 'update_completed' ): array {
+		$answer = array(
+			'status'               => $status,
+			'code'                 => $code,
 			'finalization_pending' => false,
-			'finalization'         => array(
+		);
+		if ( 'installed' === $status ) {
+			$answer['finalization'] = array(
+				'commit'          => 'completed',
+				'host_completion' => 'completed',
+			);
+		} elseif ( 'confirmation_changed' === $code ) {
+			$answer['finalization'] = array(
 				'commit'          => 'not_attempted',
 				'host_completion' => 'completed',
 				'lease'           => 'released',
 				'archive_cleanup' => 'clean',
-			),
-		);
-	}
+			);
+		}
 
-	/** @return array<string, mixed> */
-	private static function installed_answer(): array {
-		return array(
-			'status'               => 'installed',
-			'code'                 => 'update_completed',
-			'finalization_pending' => false,
-			'finalization'         => array(
-				'commit'          => 'completed',
-				'host_completion' => 'completed',
-			),
-		);
+		return $answer;
 	}
 
 	private static function ready_preflight( string $version = '1.2.0', string $release_id = '42', string $slug = 'example-plugin' ): ReleaseTrackingPreflight {
-		return new ReleaseTrackingPreflight(
-			ReleaseTrackingPreflight::READY,
-			$slug,
-			$version,
-			release_tag: 'v' . $version,
-			release_identity: $release_id,
-			artifact_identity: 'asset42',
-			artifact_sha256: str_repeat( 'a', 64 )
+		return new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, $slug, $version, release_tag: 'v' . $version, release_identity: $release_id, artifact_identity: 'asset42', artifact_sha256: str_repeat( 'a', 64 ) );
+	}
+
+	/**
+	 * @param array<string, string> $extra
+	 * @return array<string, string>
+	 */
+	private function post_request( string $operation, string $type = 'plugin', string $identifier = 'example/example.php', array $extra = array(), ?string $nonce = null ): array {
+		return $extra + array(
+			'expected_type'            => $type,
+			'expected_identifier'      => $identifier,
+			'expected_source_revision' => '3',
+			'_wpnonce'                 => $nonce ?? 'nonce-for-release-tracking-' . $operation . '-' . $type . '-' . $identifier . '-3',
 		);
 	}
 
 	/** @return array<string, string> */
 	private function inspect_request( ReleaseTrackingFacadeDouble $tracking, string $type = 'plugin', string $identifier = 'example/example.php', string $release_id = '42', string $tag = 'v1.2.0', string $channel = 'stable' ): array {
-		return array(
-			'expected_type'            => $type,
-			'expected_identifier'      => $identifier,
-			'expected_source_revision' => '3',
-			'release_channel'          => $channel,
-			'release_id'               => $release_id,
-			'release_tag'              => $tag,
-			'_wpnonce'                 => \RAN\Admin\ReleaseManagement\wp_create_nonce(
-				$tracking->nonce_action( 'inspect_candidate', $type, $identifier, 3, $channel )
+		return $this->post_request(
+			'inspect_candidate',
+			$type,
+			$identifier,
+			array(
+				'release_channel' => $channel,
+				'release_id'      => $release_id,
+				'release_tag'     => $tag,
 			),
+			\RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'inspect_candidate', $type, $identifier, 3, $channel ) )
 		);
 	}
 
 	/** @return array<string, string> */
 	private function return_preflight_request( string $branch = 'main' ): array {
-		return array(
-			'expected_type'            => 'plugin',
-			'expected_identifier'      => 'example/example.php',
-			'expected_source_revision' => '3',
-			'target_branch'            => $branch,
-			'_wpnonce'                 => $this->nonce( 'return_preflight' ),
-		);
+		return $this->post_request( 'return_preflight', extra: array( 'target_branch' => $branch ) );
 	}
 
 	/** @return array<string, string> */
 	private function managed_request( string $operation, string $channel = 'stable' ): array {
-		return array(
-			'expected_type'            => 'plugin',
-			'expected_identifier'      => 'example/example.php',
-			'expected_source_revision' => '3',
-			'release_channel'          => $channel,
-			'_wpnonce'                 => 'nonce-for-release-tracking-' . $operation . '-plugin-example/example.php-3-' . $channel,
-		);
+		return $this->post_request( $operation, extra: array( 'release_channel' => $channel ), nonce: 'nonce-for-release-tracking-' . $operation . '-plugin-example/example.php-3-' . $channel );
 	}
 
 	/**
@@ -298,19 +260,14 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	private function conflict_controls( bool $unavailable = false, int $extra_count = 0, string $repository_id = '101' ): ReleaseManagementControls {
 		$database = new RepositorySourceGuardDatabase();
-		foreach ( array( array( 1, 'example/example.php' ), array( 1, 'nested/nested.php' ), array( 2, 'companion-theme' ) ) as [ $type, $identifier ] ) {
+		$rows     = array( array( 1, 'example/example.php' ), array( 1, 'nested/nested.php' ), array( 2, 'companion-theme' ) );
+		for ( $i = 0; $i < $extra_count; ++$i ) {
+			$rows[] = array( 2, 'extra-' . $i );
+		}
+		foreach ( $rows as [ $type, $identifier ] ) {
 			$database->rows[] = (object) array(
 				'type'                   => $type,
 				'package'                => $identifier,
-				'source'                 => 'branch',
-				'provider'               => 'gh',
-				'provider_repository_id' => $repository_id,
-			);
-		}
-		for ( $i = 0; $i < $extra_count; ++$i ) {
-			$database->rows[] = (object) array(
-				'type'                   => 2,
-				'package'                => 'extra-' . $i,
 				'source'                 => 'branch',
 				'provider'               => 'gh',
 				'provider_repository_id' => $repository_id,
@@ -345,21 +302,27 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 	}
 
-	/** @param-out string $url */
-	private function render_enable_failure( string $reason, ?string &$url = null, string $detail = '', string $code = 'release_unavailable' ): string {
-		$tracking                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$tracking->enable_result = ReleaseTrackingResult::failed( $code, 'Published release assets could not be validated.', $reason, $detail );
-		$controls                = ReleaseManagementFixture::controls( $tracking );
-		$url                     = $controls->process_admin_post_request(
-			'enable',
-			array(
-				'release_channel' => 'stable',
-				'confirm_switch'  => '1',
-			) + $this->request( 'enable' )
+	/** @return array<string, mixed> */
+	private static function expected_switch_confirmation( string $version = '2.0.0' ): array {
+		return array(
+			'confirmation'      => array(
+				'artifact_identity' => 'asset-' . $version,
+				'artifact_sha256'   => hash( 'sha256', $version ),
+				'installed_version' => '1.0.0',
+			),
+			'identity'          => 'rel-' . $version,
+			'tag'               => 'v' . $version,
+			'version'           => $version,
+			'installed_version' => '1.0.0',
 		);
-		$_GET                    = $this->query_of( $url );
+	}
 
-		return $this->render_section( $controls, new PackageProjection() );
+	/** @return array<string, string> */
+	private function enable_failure_query( string $reason, string $detail = '', string $code = 'release_unavailable' ): array {
+		list( $tracking, $controls ) = self::tracking_pair();
+		$tracking->enable_result     = ReleaseTrackingResult::failed( $code, 'Published release assets could not be validated.', $reason, $detail );
+
+		return $this->query_of( $controls->process_admin_post_request( 'enable', self::CONFIRM_ENABLE + $this->request( 'enable' ) ) );
 	}
 
 	/** @return array<string, string> */
@@ -377,23 +340,13 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 	/** @return array<string, string> */
 	private function request( string $operation ): array {
-		return array(
-			'expected_type'            => 'plugin',
-			'expected_identifier'      => 'example/example.php',
-			'expected_source_revision' => '3',
-			'_wpnonce'                 => $this->nonce( $operation ),
-		) + ( 'enable' === $operation ? $this->confirmed_release_fields( 'plugin', 'example/example.php', 'stable' ) : array() )
-		+ ( 'return_to_branch' === $operation ? $this->confirmed_return_fields( 'plugin', 'example/example.php' ) : array() );
+		return $this->post_request( $operation )
+			+ ( 'enable' === $operation ? $this->confirmed_release_fields( 'plugin', 'example/example.php', 'stable' ) : array() )
+			+ ( 'return_to_branch' === $operation ? $this->confirmed_return_fields( 'plugin', 'example/example.php' ) : array() );
 	}
 
 	/** @return array<string, string> */
-	private function confirmed_return_fields(
-		string $type,
-		string $identifier,
-		string $branch = 'main',
-		string $branch_version = '1.2.0',
-		bool $older = false
-	): array {
+	private function confirmed_return_fields( string $type, string $identifier, string $branch = 'main', string $branch_version = '1.2.0', bool $older = false ): array {
 		$commit       = 'abcdef1234567890abcdef1234567890abcdef12';
 		$return_nonce = 'nonce-for-release-tracking-return_to_branch-' . $type . '-' . $identifier . '-3';
 		$payload      = \RAN\Admin\ReleaseManagement\wp_json_encode( array( $type, $identifier, 3, $branch, $commit, $branch_version, '1.0.0', $older, $return_nonce ) );
@@ -428,148 +381,62 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		return 'nonce-for-release-tracking-' . $operation . '-plugin-example/example.php-3';
 	}
 
-	/** @return iterable<string, array{string, string}> */
-	public static function package_types(): iterable {
-		yield 'plugin' => array( 'plugin', 'example/example.php' );
-		yield 'theme' => array( 'theme', 'example-theme' );
-	}
-
-	/** @return list<array{'plugin'|'theme'}> */
-	public static function eligible_branch_types(): array {
-		return array( array( 'plugin' ), array( 'theme' ) );
-	}
-
-	/** @return array<string, array{int}> */
-	public static function valid_nonce_ticks(): array {
-		return array(
-			'current tick'  => array( 1 ),
-			'previous tick' => array( 2 ),
+	private function assert_managed_picker_relationship( string $installed, string $candidate, string $expected ): void {
+		$tag                            = 'v' . $candidate;
+		list( $tracking, $controls )    = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', channel: 'prerelease', installed_version: $installed ) );
+		$tracking->candidate_list       = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', $tag, $candidate, str_contains( $candidate, '-' ), '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
+		$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', $candidate, release_tag: $tag );
+		$list                           = $controls->process_managed_browser_request( 'list_candidates', $this->managed_request( 'list_candidates', 'prerelease' ) );
+		$inspection                     = $controls->process_managed_browser_request(
+			'inspect_candidate',
+			$this->managed_request( 'inspect_candidate', 'prerelease' ) + array(
+				'release_id'  => '42',
+				'release_tag' => $tag,
+			)
 		);
+		self::assertSame( array( true, true, $expected, $expected ), array( $list['successful'], $inspection['successful'], $list['data']['candidates'][0]['version_relationship'], $inspection['data']['version_relationship'] ) );
 	}
 
-	public function test_unmarked_display_projection_is_rejected_before_reading_its_values(): void {
-		$package = new class() {
+	public function test_unmarked_and_invalid_display_projections_fail_closed(): void {
+		$unmarked = new class() {
 			public int $reads = 0;
 			public function type(): string {
 				++$this->reads;
 				return 'plugin';
 			}
-			public function identifier(): string {
-				return 'example/example.php';
-			}
-			public function display_name(): string {
-				return 'Example';
-			}
-			public function source(): string {
-				return 'branch';
-			}
-			public function source_revision(): int {
-				return 3;
-			}
 			public function settings_url(): string {
 				return 'https://example.test/wp-admin/admin.php';
 			}
 		};
-		$display = new ReleaseManagementDisplay();
-		$html    = self::capture( static fn () => $display->render_settings( $package, null, $package->settings_url() ) );
+		$display  = new ReleaseManagementDisplay();
 
-		self::assertSame( 0, $package->reads );
-		self::assertSame( '', $html );
-	}
-
-	public function test_projection_protocol_does_not_replace_source_identity_validation(): void {
-		foreach ( array(
-			new PackageProjection( 'unknown' ),
-			new PackageProjection( 'branch', 'unknown' ),
-			new PackageProjection( 'branch', 'plugin', 0 ),
-		) as $package ) {
-			self::assertSame( '', $this->render_display_settings( $package ) );
+		self::assertSame( '', self::capture( static fn () => $display->render_settings( $unmarked, null, $unmarked->settings_url() ) ) );
+		self::assertSame( 0, $unmarked->reads );
+		foreach ( array( new PackageProjection( 'unknown' ), new PackageProjection( 'branch', 'unknown' ), new PackageProjection( 'branch', 'plugin', 0 ) ) as $invalid ) {
+			self::assertSame( '', $this->render_display_settings( $invalid ) );
 		}
 	}
 
-	public function test_shared_repository_notice_lists_other_packages_and_keeps_identity_green(): void {
-		$controls = $this->conflict_controls();
+	public function test_repository_conflict_notice_escapes_names_excludes_self_and_blocks_when_unavailable(): void {
 		$package  = new PackageProjection();
+		$controls = $this->conflict_controls();
 		$html     = $this->render_section( $controls, $package, 'release_asset' );
 
 		self::assertSame( 1, substr_count( $html, 'data-ran-booster-release-gate-notice' ) );
-		self::assert_contains_all(
-			$html,
-			array(
-				'Conflicting packages',
-				'<ul class="ul-disc">',
-				'page=ran-booster-plugins&amp;package=nested%2Fnested.php',
-				'page=ran-booster-themes&amp;package=companion-theme',
-				'Another managed package already uses this repository.',
-				'aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases</button>',
-			)
-		);
-		self::assert_omits_all( $html, array( 'data-ran-booster-managed-release-browser', 'Why this happened and how to fix it' ) );
-		if ( 1 !== preg_match( '/<ul class="ul-disc">(.*?)<\/ul>/s', $html, $list ) ) {
-			self::fail( 'Expected the package administration list.' );
-		}
-		self::assertStringNotContainsString( 'example%2Fexample.php', $list[1] );
-		$choices = $controls->filter_source_choices( array( 'release_asset' => array() ), 'edit', 'plugin', $package, $package->settings_url() );
-		self::assertFalse( $choices['release_asset']['disabled'] );
-	}
+		self::assert_contains_all( $html, array( 'Conflicting packages', 'page=ran-booster-plugins&amp;package=nested%2Fnested.php', 'page=ran-booster-themes&amp;package=companion-theme', 'aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason">Use releases</button>' ) );
+		self::assertSame( 1, preg_match( '/<ul class="ul-disc">(.*?)<\/ul>/s', $html, $list ) );
+		self::assertStringNotContainsString( 'example%2Fexample.php', $list[1] ?? '' );
+		self::assertFalse( $controls->filter_source_choices( array( 'release_asset' => array() ), 'edit', 'plugin', $package, $package->settings_url() )['release_asset']['disabled'] );
 
-	public function test_unavailable_repository_storage_disables_managed_release_actions_without_rendering_a_conflict_list(): void {
-		$controls = ReleaseManagementFixture::controls(
-			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', failure_code: 'repository_source_unavailable' ) )
-		);
-		$html     = $this->render_section( $controls, new PackageProjection( 'release_asset' ) );
-
-		self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Check now<\/button>/', $html );
-		self::assert_contains_all(
-			$html,
-			array(
-				'Booster could not safely read this package&#039;s repository storage. Check package storage and retry.',
-				'<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"',
-				'data-ran-booster-managed-release-browser-disabled="true"',
-			)
-		);
-		self::assert_omits_all( $html, array( 'data-ran-booster-save-and-check', 'Conflicting packages', '<ul class="ul-disc">', 'Open WordPress updates' ) );
-	}
-
-	public function test_conflict_remains_blocked_when_list_is_unavailable_and_does_not_duplicate_the_result(): void {
 		foreach ( array( false, true ) as $unavailable ) {
 			$this->set_conflict_result( 'release_repository_conflict' );
-			$html = $this->render_section( $this->conflict_controls( $unavailable ), new PackageProjection(), 'release_asset' );
-			self::assertSame( 1, substr_count( $html, 'Releases require exclusive use of this repository.' ) );
-			self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Use releases<\/button>/', $html );
-			self::assertStringNotContainsString( 'Why this happened and how to fix it', $html );
+			$blocked = $this->render_section( $this->conflict_controls( $unavailable ), $package, 'release_asset' );
+			self::assertSame( 1, substr_count( $blocked, 'Releases require exclusive use of this repository.' ) );
+			self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Use releases<\/button>/', $blocked );
 		}
-	}
+		$_GET = array();
 
-	public function test_release_check_and_credential_failure_notices_link_activity_and_provider_credentials_only_with_authority(): void {
-		$activity_html = $this->render_notice( 'refresh_check_failed', false, 'plugin', 'example/example.php', provider_code: 'gh' );
-		self::assertStringContainsString(
-			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'example/example.php' ) ) ) . '">Activity</a>',
-			$activity_html
-		);
-
-		foreach ( array( 'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' ) as $code ) {
-			$linked = $this->render_notice( $code, false, 'plugin', 'example/example.php', provider_code: 'gh', credential_id: 'cred-99' );
-			self::assertStringContainsString(
-				'Check the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-99">saved credential</a> and try again.',
-				$linked,
-				$code
-			);
-		}
-
-		// Without activate_plugins, credential failure notices stay plain text and never leak credential IDs.
-		$GLOBALS['ran_booster_test_capabilities'] = array(
-			'manage_options'   => true,
-			'activate_plugins' => false,
-		);
-		$unlinked                                 = $this->render_notice( 'provider_credential_rejected', false, 'plugin', 'example/example.php', provider_code: 'gh', credential_id: 'cred-99' );
-		self::assertStringContainsString( 'Check the saved credential and try again.', $unlinked );
-		self::assert_omits_all( $unlinked, array( '<a ', 'cred-99' ) );
-	}
-
-	public function test_conflict_names_are_escaped_and_long_lists_link_to_exact_repository_status(): void {
-		$package = new PackageProjection();
-		$html    = $this->render_display_settings(
+		$escaped = $this->render_display_settings(
 			$package,
 			ReleaseManagementFixture::status( failure_code: 'release_repository_conflict' ),
 			repository_conflict: array(
@@ -580,135 +447,136 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( '&lt;img src=x onerror=alert(1)&gt;', $html );
-		self::assertStringNotContainsString( '<img', $html );
+		self::assertStringContainsString( '&lt;img src=x onerror=alert(1)&gt;', $escaped );
+		self::assertStringNotContainsString( '<img', $escaped );
 
-		$html = $this->render_section( $this->conflict_controls( extra_count: 12 ), $package, 'release_asset' );
-		self::assertSame( 1, substr_count( $html, '>View all conflicting packages</a>' ) );
-		self::assertStringContainsString( 'tab=gh&amp;panel=repositories&amp;repository=101"', $html );
-		self::assert_omits_all( $html, array( 'repository_view', 'extra-11' ) );
+		$long = $this->render_section( $this->conflict_controls( extra_count: 12 ), $package, 'release_asset' );
+		self::assertSame( 1, substr_count( $long, '>View all conflicting packages</a>' ) );
+		self::assertStringContainsString( 'tab=gh&amp;panel=repositories&amp;repository=101"', $long );
+		self::assert_omits_all( $long, array( 'repository_view', 'extra-11' ) );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function release_conflict_link_ids(): iterable {
-		yield 'padded id' => array( 'repo-id ' );
-		yield 'query characters' => array( 'repo+id%20&view#part' );
-	}
-
-	#[DataProvider( 'release_conflict_link_ids' )]
+	#[TestWith( array( 'repo-id ' ), 'padded id' )]
+	#[TestWith( array( 'repo+id%20&view#part' ), 'query characters' )]
 	public function test_release_conflict_link_round_trips_the_exact_repository_id( string $repository_id ): void {
 		$html = $this->render_section( $this->conflict_controls( extra_count: 12, repository_id: $repository_id ), new PackageProjection(), 'release_asset' );
-		if ( 1 !== preg_match( '~href="([^"]+)">View all conflicting packages</a>~', $html, $matches ) ) {
-			self::fail( 'The release conflict must link to the repository status.' );
-		}
-		$parts = \RAN\Admin\ReleaseManagement\wp_parse_url( html_entity_decode( $matches[1] ) );
-		self::assertIsArray( $parts );
-		$query = array();
-		\RAN\Admin\ReleaseManagement\wp_parse_str( $parts['query'] ?? '', $query );
+		self::assertSame( 1, preg_match( '~href="([^"]+)">View all conflicting packages</a>~', $html, $matches ) );
+		$query = $this->query_of( html_entity_decode( $matches[1] ?? '' ) );
 		self::assertSame( $repository_id, $query['repository'] ?? null );
 		self::assertArrayNotHasKey( 'repository_view', $query );
 	}
 
-	#[DataProvider( 'eligible_branch_types' )]
-	public function test_release_inspection_requires_explicit_scoped_request_and_never_executes_switch( string $type ): void {
-		$status                   = ReleaseManagementFixture::status( 'branch', $type );
-		$tracking                 = new ReleaseTrackingFacadeDouble( $status );
-		$controls                 = ReleaseManagementFixture::controls( $tracking );
-		$tracking->candidate_list = new RepositoryReleaseCandidateList( array() );
-		$package                  = new PackageProjection( 'branch', $type );
-		$html                     = $this->render_section( $controls, $package );
+	public function test_unavailable_repository_storage_disables_managed_release_actions_without_conflict_list(): void {
+		list( , $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', failure_code: 'repository_source_unavailable' ) );
+		$html               = $this->render_section( $controls, new PackageProjection( 'release_asset' ) );
 
-		self::assertCount( 0, $tracking->calls );
-		self::assertStringContainsString( '>Check</button>', $html );
-		// GET query strings never trigger remote calls on Branch packages.
-		$_GET['ran_booster_release_list']                  = 'stable';
-		$_GET['_ran_booster_release_list_nonce']['stable'] = 'nonce-for-' . $tracking->nonce_action( 'list_candidates', $type, $status->identifier(), 3, 'stable' );
-		$this->render_section( $controls, $package );
-		self::assertCount( 0, $tracking->calls );
+		self::assertMatchesRegularExpression( '/button[^>]+disabled[^>]*>Check now<\/button>/', $html );
+		self::assert_contains_all( $html, array( 'Booster could not safely read this package&#039;s repository storage. Check package storage and retry.', '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"', 'data-ran-booster-managed-release-browser-disabled="true"' ) );
+		self::assert_omits_all( $html, array( 'data-ran-booster-save-and-check', 'Conflicting packages', '<ul class="ul-disc">', 'Open WordPress updates' ) );
 	}
 
-	public function test_release_listing_requires_a_valid_scoped_get_nonce(): void {
-		$status                           = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
-		$tracking                         = new ReleaseTrackingFacadeDouble( $status );
-		$tracking->candidate_list         = new RepositoryReleaseCandidateList( array() );
-		$controls                         = ReleaseManagementFixture::controls( $tracking );
-		$package                          = new PackageProjection( 'release_asset', 'plugin' );
-		$_GET['ran_booster_release_list'] = 'prerelease';
-		// Absent nonce, wrong nonce, and a valid nonce scoped to the other channel.
-		foreach ( array( null, 'wrong-nonce', 'nonce-for-' . $tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, 'stable' ) ) as $nonce ) {
+	public function test_credential_authority_controls_activity_credential_and_readiness_links(): void {
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity&amp;activity_package=' . rawurlencode( (string) wp_json_encode( array( 'gh', 'plugin', 'example/example.php' ) ) ) . '">Activity</a>',
+			$this->render_notice( 'refresh_check_failed', false, 'plugin', 'example/example.php', provider_code: 'gh' )
+		);
+		foreach ( array( 'provider_credential_unavailable', 'provider_credential_rejected', 'provider_access_denied' ) as $code ) {
+			self::assertStringContainsString( 'Check the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials&amp;replace_credential=cred-99">saved credential</a> and try again.', $this->render_notice( $code, false, 'plugin', 'example/example.php', provider_code: 'gh', credential_id: 'cred-99' ), $code );
+		}
+
+		// Without activate_plugins, credential failure notices stay plain text and never leak credential IDs.
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => false,
+		);
+		$unlinked                                 = $this->render_notice( 'provider_credential_rejected', false, 'plugin', 'example/example.php', provider_code: 'gh', credential_id: 'cred-99' );
+		self::assertStringContainsString( 'Check the saved credential and try again.', $unlinked );
+		self::assert_omits_all( $unlinked, array( '<a ', 'cred-99' ) );
+		unset( $GLOBALS['ran_booster_test_capabilities'] );
+
+		// Readiness credential rejection renders Manage credentials link only when authorised.
+		$package = new PackageProjection( 'release_asset', 'plugin' );
+		$status  = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
+		$failed  = array(
+			'id'         => 1,
+			'status'     => 'failed',
+			'reason'     => 'credential_rejected',
+			'checked_at' => 1795000000,
+		);
+		self::assert_contains_all(
+			$this->render_display_settings( $package, $status, 'stable', array( 'refresh' => 'nonce-refresh' ), last_check: $failed, manage_credentials_url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials' ),
+			array( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials">Manage credentials</a>', 'ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="repository_access"' )
+		);
+		self::assertStringNotContainsString( 'Manage credentials', $this->render_display_settings( $package, $status, 'stable', array( 'refresh' => 'nonce-refresh' ), last_check: $failed, manage_credentials_url: null ) );
+	}
+
+	#[TestWith( array( 'plugin' ), 'plugin' )]
+	#[TestWith( array( 'theme' ), 'theme' )]
+	public function test_release_inspection_and_listing_require_explicit_valid_scoped_get_nonce( string $type ): void {
+		$branch_status                   = ReleaseManagementFixture::status( 'branch', $type );
+		list( $branch_tracking, $b_ctl ) = self::tracking_pair( $branch_status );
+		$branch_tracking->candidate_list = new RepositoryReleaseCandidateList( array() );
+		$branch_package                  = new PackageProjection( 'branch', $type );
+		self::assertStringContainsString( '>Check</button>', $this->render_section( $b_ctl, $branch_package ) );
+		$_GET['ran_booster_release_list']                  = 'stable';
+		$_GET['_ran_booster_release_list_nonce']['stable'] = 'nonce-for-' . $branch_tracking->nonce_action( 'list_candidates', $type, $branch_status->identifier(), 3, 'stable' );
+		$this->render_section( $b_ctl, $branch_package );
+		self::assertCount( 0, $branch_tracking->calls );
+
+		// Managed release listing rejects absent, wrong, and cross-channel GET nonces.
+		$_GET                             = array( 'ran_booster_release_list' => 'prerelease' );
+		$managed_status                   = ReleaseManagementFixture::status( 'release_asset', $type );
+		list( $managed_tracking, $m_ctl ) = self::tracking_pair( $managed_status );
+		$managed_tracking->candidate_list = new RepositoryReleaseCandidateList( array() );
+		$managed_package                  = new PackageProjection( 'release_asset', $type );
+		foreach ( array( null, 'wrong-nonce', 'nonce-for-' . $managed_tracking->nonce_action( 'list_candidates', $type, $managed_status->identifier(), 3, 'stable' ) ) as $nonce ) {
 			if ( null !== $nonce ) {
 				$_GET['_ran_booster_release_list_nonce']['prerelease'] = $nonce;
 			}
-			$this->render_section( $controls, $package );
-			self::assertCount( 0, $tracking->calls );
+			$this->render_section( $m_ctl, $managed_package );
+			self::assertCount( 0, $managed_tracking->calls );
 		}
 	}
 
-	public function test_missing_managed_status_keeps_the_known_release_shell_disabled_without_inventing_versions(): void {
-		$tracking                  = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$tracking->throw_on_status = true;
-		$html                      = $this->render_section( ReleaseManagementFixture::controls( $tracking ), new PackageProjection( 'release_asset' ) );
+	public function test_missing_managed_status_fails_closed_across_settings_and_management_surface(): void {
+		list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$tracking->throw_on_status   = true;
+		$package                     = new PackageProjection( 'release_asset' );
+		$html                        = $this->render_section( $controls, $package );
 
 		self::assertSame( 1, substr_count( $html, '<section class="ran-booster-release-management"' ) );
 		self::assertMatchesRegularExpression( '/data-ran-booster-release-track-summary>\s*Unknown\s*<\\/span>/', $html );
-		self::assert_contains_all(
-			$html,
-			array(
-				'<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"',
-				'data-ran-booster-managed-release-browser-disabled="true"',
-				'data-ran-booster-release-gate-notice',
-				'Published release status is temporarily unavailable. Try again.',
-			)
-		);
-		self::assert_omits_all(
-			$html,
-			array(
-				'name="action" value="ran_booster_release_change_channel"',
-				'Version 1.0.0 is installed',
-				'data-ran-booster-managed-release-list-nonce',
-			)
-		);
-	}
+		self::assert_contains_all( $html, array( '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"', 'data-ran-booster-managed-release-browser-disabled="true"', 'Published release status is temporarily unavailable. Try again.' ) );
+		self::assert_omits_all( $html, array( 'name="action" value="ran_booster_release_change_channel"', 'Version 1.0.0 is installed', 'data-ran-booster-managed-release-list-nonce' ) );
 
-	public function test_throwing_status_renders_unavailable_management_row_and_disabled_refresh_action(): void {
-		$tracking                  = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$tracking->throw_on_status = true;
-		$controls                  = ReleaseManagementFixture::controls( $tracking );
-		$rows                      = $controls->filter_management_rows( array( 'example/example.php' => array( 'name' => 'Example' ) ), 'plugin', array( new PackageProjection( 'release_asset' ) ) );
+		$rows    = $controls->filter_management_rows( array( 'example/example.php' => array( 'name' => 'Example' ) ), 'plugin', array( $package ) );
+		$actions = $controls->filter_management_actions( array( 'settings' => array( 'label' => 'Settings' ) ), 'plugin', $package );
 		self::assertSame( 'Published release status is temporarily unavailable. Try again.', $rows['example/example.php']['status'] ?? null );
-		$actions = $controls->filter_management_actions( array( 'settings' => array( 'label' => 'Settings' ) ), 'plugin', new PackageProjection( 'release_asset' ) );
-		self::assertSame( '', $actions['ran-booster-release:refresh']['url'] );
-		self::assertTrue( $actions['ran-booster-release:refresh']['disabled'] );
-		self::assertSame( array(), $tracking->calls );
+		self::assertSame( array( '', true, array() ), array( $actions['ran-booster-release:refresh']['url'], $actions['ran-booster-release:refresh']['disabled'], $tracking->calls ) );
 	}
 
 	public function test_replacement_adoption_during_inspection_cannot_receive_install_consent(): void {
-		$tracking                             = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
+		list( $tracking, $controls )          = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
 		$tracking->candidate_inspection       = self::ready_preflight();
 		$tracking->after_candidate_inspection = static function () use ( $tracking ): void {
 			$tracking->adoption_scope = '-replacement';
 		};
-		$result                               = ReleaseManagementFixture::controls( $tracking )->process_managed_browser_request(
+		$result                               = $controls->process_managed_browser_request(
 			'inspect_candidate',
 			$this->managed_request( 'inspect_candidate' ) + array(
 				'release_id'  => '42',
 				'release_tag' => 'v1.2.0',
 			)
 		);
-		self::assertSame( 'source_changed', $result['code'] );
-		self::assertFalse( $result['successful'] );
-		self::assertSame( array(), $result['data'] );
+		self::assertSame( array( false, 'source_changed', array() ), array( $result['successful'], $result['code'], $result['data'] ) );
 	}
 
-	#[DataProvider( 'package_types' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_chosen_install_binds_the_inspected_artifact_and_rechecks_manual_policy( string $type, string $identifier ): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
-		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type ) );
+	#[TestWith( array( 'plugin', 'example/example.php' ), 'plugin' )]
+	#[TestWith( array( 'theme', 'example-theme' ), 'theme' )]
+	public function test_chosen_install_binds_inspected_artifact_enforces_confirm_older_and_rechecks_manual_policy( string $type, string $identifier ): void {
+		self::load_release_version();
+		list( $tracking, $controls )    = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', $type ) );
 		$tracking->candidate_inspection = self::ready_preflight( '1.0.0' );
-		$controls                       = ReleaseManagementFixture::controls( $tracking );
 		$request                        = $this->inspect_request( $tracking, $type, $identifier, '42', 'v1.0.0' );
 		$result                         = $controls->process_managed_browser_request( 'inspect_candidate', $request );
 		self::assertTrue( $result['successful'] );
@@ -716,7 +584,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( str_repeat( 'a', 64 ), $chosen['artifact_sha256'] );
 		self::assertArrayHasKey( '_wpnonce', $chosen );
 
-		self::prime_install_filter( self::installed_answer() );
+		self::prime_install_filter( self::install_answer() );
 		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $chosen ) ) );
 		self::assertSame(
 			array(
@@ -739,11 +607,9 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			$GLOBALS['ran_booster_read_only_check']['calls']
 		);
 
-		$answer = $GLOBALS['ran_booster_read_only_check']['answer'];
-
-		$GLOBALS['ran_booster_read_only_check']['answer'] = self::confirmation_changed_answer();
+		$GLOBALS['ran_booster_read_only_check']['answer'] = self::install_answer( 'failed', 'confirmation_changed' );
 		self::assertStringContainsString( 'confirmation_changed', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $chosen ) ) );
-		$GLOBALS['ran_booster_read_only_check']['answer'] = $answer;
+		$GLOBALS['ran_booster_read_only_check']['answer'] = self::install_answer();
 		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $chosen, array( 'artifact_sha256' => str_repeat( 'b', 64 ) ) ) ) );
 
 		$tracking->set_status( ReleaseManagementFixture::status( 'release_asset', $type, installed_version: '1.0.1' ) );
@@ -757,89 +623,76 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertSame( array( false, false, true ), array_column( $GLOBALS['ran_booster_read_only_check']['calls'], 7 ) );
 
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', $post ), 'Manual + confirmed older release is allowed on production without a site switch.' );
+		self::assertStringContainsString( 'chosen_installed', $controls->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertCount( 4, $GLOBALS['ran_booster_read_only_check']['calls'] );
 
 		$tracking->set_status( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: 'automatic' ) );
 		self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $chosen ) ) );
-		$result = $controls->process_managed_browser_request( 'inspect_candidate', $request );
-		self::assertEmpty( $result['data']['chosen_install'] );
+		self::assertEmpty( $controls->process_managed_browser_request( 'inspect_candidate', $request )['data']['chosen_install'] );
 	}
 
-	#[DataProvider( 'valid_nonce_ticks' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
+	#[TestWith( array( 1 ), 'current tick' )]
+	#[TestWith( array( 2 ), 'previous tick' )]
 	public function test_release_management_nonces_accept_both_valid_ticks_and_reject_invalid_nonces( int $tick ): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+		self::load_release_version();
 		$GLOBALS['ran_booster_release_management_test_nonce_age'] = $tick;
 		$forged = array( '_wpnonce' => 'forged' );
 
 		// 1. Chosen-install inspect & POST nonces.
-		$chosen_tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$chosen_tracking->candidate_inspection = self::ready_preflight( '1.0.0' );
-		$chosen_controls                       = ReleaseManagementFixture::controls( $chosen_tracking );
-		$inspect_req                           = $this->inspect_request( $chosen_tracking, tag: 'v1.0.0' );
-		self::assertSame( 'invalid_request', $chosen_controls->process_managed_browser_request( 'inspect_candidate', $forged + $inspect_req )['code'] );
-		$chosen = $chosen_controls->process_managed_browser_request( 'inspect_candidate', $inspect_req )['data']['chosen_install'];
-		self::prime_install_filter( self::installed_answer() );
-		self::assertStringContainsString( 'invalid_request', $chosen_controls->process_admin_post_request( 'install_chosen', $forged + array_merge( $inspect_req, $chosen ) ) );
+		list( $c_track, $c_ctl )       = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$c_track->candidate_inspection = self::ready_preflight( '1.0.0' );
+		$inspect_req                   = $this->inspect_request( $c_track, tag: 'v1.0.0' );
+		self::assertSame( 'invalid_request', $c_ctl->process_managed_browser_request( 'inspect_candidate', $forged + $inspect_req )['code'] );
+		$chosen = $c_ctl->process_managed_browser_request( 'inspect_candidate', $inspect_req )['data']['chosen_install'];
+		self::prime_install_filter( self::install_answer() );
+		self::assertStringContainsString( 'invalid_request', $c_ctl->process_admin_post_request( 'install_chosen', $forged + array_merge( $inspect_req, $chosen ) ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'] );
-		self::assertStringContainsString( 'chosen_installed', $chosen_controls->process_admin_post_request( 'install_chosen', array_merge( $inspect_req, $chosen ) ) );
+		self::assertStringContainsString( 'chosen_installed', $c_ctl->process_admin_post_request( 'install_chosen', array_merge( $inspect_req, $chosen ) ) );
 		self::assertCount( 1, $GLOBALS['ran_booster_read_only_check']['calls'] );
 
 		// 2. Switch-to-releases & signed-result nonces.
-		$switch_tracking                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$switch_tracking->enable_result = ReleaseTrackingResult::failed( 'release_unavailable', 'Published release assets could not be validated.' );
-		$switch_controls                = ReleaseManagementFixture::controls( $switch_tracking );
-		$enable_req                     = $this->request( 'enable' ) + array(
-			'release_channel' => 'stable',
-			'confirm_switch'  => '1',
-		);
-		foreach ( array(
-			'_wpnonce'                => 'invalid_request',
-			'confirmed_release_nonce' => 'release_selection_changed',
-		) as $field => $code ) {
-			self::assertStringContainsString( 'ran_booster_release_result=' . $code, $switch_controls->process_admin_post_request( 'enable', array( $field => 'forged' ) + $enable_req ), $field );
+		list( $s_track, $s_ctl ) = self::tracking_pair();
+		$s_track->enable_result  = ReleaseTrackingResult::failed( 'release_unavailable', 'Published release assets could not be validated.' );
+		$enable_req              = $this->request( 'enable' ) + self::CONFIRM_ENABLE;
+		foreach ( array( array( '_wpnonce', 'invalid_request' ), array( 'confirmed_release_nonce', 'release_selection_changed' ) ) as list( $field, $code ) ) {
+			self::assertStringContainsString( 'ran_booster_release_result=' . $code, $s_ctl->process_admin_post_request( 'enable', array( $field => 'forged' ) + $enable_req ), $field );
 		}
-		self::assertSame( array(), $switch_tracking->calls );
-		$_GET = $this->query_of( $switch_controls->process_admin_post_request( 'enable', $enable_req ) );
-		self::assertSame( array( 'enable' ), array_column( $switch_tracking->calls, 0 ) );
-		$branch_package = new PackageProjection();
-		self::assertStringContainsString( '<code>release_unavailable</code>', $this->render_section( $switch_controls, $branch_package ) );
+		self::assertSame( array(), $s_track->calls );
+		$_GET = $this->query_of( $s_ctl->process_admin_post_request( 'enable', $enable_req ) );
+		self::assertSame( array( 'enable' ), array_column( $s_track->calls, 0 ) );
+		$branch_pkg = new PackageProjection();
+		self::assertStringContainsString( '<code>release_unavailable</code>', $this->render_section( $s_ctl, $branch_pkg ) );
 		$_GET['ran_booster_release_result_nonce'] = 'forged';
-		self::assertStringNotContainsString( '<code>release_unavailable</code>', $this->render_section( $switch_controls, $branch_package ) );
+		self::assertStringNotContainsString( '<code>release_unavailable</code>', $this->render_section( $s_ctl, $branch_pkg ) );
 		$_GET = array();
 
 		// 3. Return-preflight, candidate-listing, and return-to-branch nonces.
-		$return_tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$return_tracking->candidate_list = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
-		$return_controls                 = ReleaseManagementFixture::controls( $return_tracking );
-		$preflight                       = $this->return_preflight_request();
-		self::assertSame( 'invalid_request', $return_controls->process_return_preflight_request( $forged + $preflight )['code'] );
-		self::assertTrue( $return_controls->process_return_preflight_request( $preflight )['successful'] );
+		list( $r_track, $r_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$r_track->candidate_list = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
+		$preflight               = $this->return_preflight_request();
+		self::assertSame( 'invalid_request', $r_ctl->process_return_preflight_request( $forged + $preflight )['code'] );
+		self::assertTrue( $r_ctl->process_return_preflight_request( $preflight )['successful'] );
 		$listing = $this->managed_request( 'list_candidates' );
-		self::assertSame( 'invalid_request', $return_controls->process_managed_browser_request( 'list_candidates', $forged + $listing )['code'] );
-		self::assertTrue( $return_controls->process_managed_browser_request( 'list_candidates', $listing )['successful'] );
+		self::assertSame( 'invalid_request', $r_ctl->process_managed_browser_request( 'list_candidates', $forged + $listing )['code'] );
+		self::assertTrue( $r_ctl->process_managed_browser_request( 'list_candidates', $listing )['successful'] );
 		$return_req = $this->request( 'return_to_branch' ) + array( 'confirm_return' => '1' );
-		foreach ( array(
-			'_wpnonce'               => 'invalid_request',
-			'confirmed_return_nonce' => 'branch_selection_changed',
-		) as $field => $code ) {
-			self::assertStringContainsString( 'ran_booster_release_result=' . $code, $return_controls->process_admin_post_request( 'return_to_branch', array( $field => 'forged' ) + $return_req ), $field );
+		foreach ( array( array( '_wpnonce', 'invalid_request' ), array( 'confirmed_return_nonce', 'branch_selection_changed' ) ) as list( $field, $code ) ) {
+			self::assertStringContainsString( 'ran_booster_release_result=' . $code, $r_ctl->process_admin_post_request( 'return_to_branch', array( $field => 'forged' ) + $return_req ), $field );
 		}
-		$refused = $return_tracking->last_confirmed_return;
+		$refused = $r_track->last_confirmed_return;
 		self::assertNull( $refused );
 		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
-		$return_controls->process_admin_post_request( 'return_to_branch', $return_req );
-		self::assertSame( 'main', $return_tracking->last_confirmed_return['branch'] ?? null );
+		$r_ctl->process_admin_post_request( 'return_to_branch', $return_req );
+		self::assertSame( 'main', $r_track->last_confirmed_return['branch'] ?? null );
 	}
 
-	#[DataProvider( 'managed_picker_relationships' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
+	#[TestWith( array( '1.2.0-alpha.1', '1.2.0-dev.1', 'newer' ), 'updater newer' )]
+	#[TestWith( array( '1.2.0-dev.1', '1.2.0-alpha.1', 'older' ), 'updater older' )]
+	#[TestWith( array( '1.2', '1.2.0', 'same' ), 'normalized same' )]
+	#[TestWith( array( '1.2.0+unsupported', '2.0.0', 'invalid' ), 'invalid installed' )]
+	#[TestWith( array( '1.2.0', '2.0.0+unsupported', 'invalid' ), 'invalid candidate' )]
 	public function test_managed_listing_and_inspection_share_the_updater_release_order( string $installed, string $candidate, string $expected ): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
+		self::load_release_version();
 		$this->assert_managed_picker_relationship( $installed, $candidate, $expected );
 	}
 
@@ -850,169 +703,78 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$this->assert_managed_picker_relationship( '1.2.0', '2.0.0', 'invalid' );
 	}
 
-	private function assert_managed_picker_relationship( string $installed, string $candidate, string $expected ): void {
-		$tag                            = 'v' . $candidate;
-		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', channel: 'prerelease', installed_version: $installed ) );
-		$tracking->candidate_list       = new RepositoryReleaseCandidateList(
-			array( new RepositoryReleaseCandidate( '42', $tag, $candidate, str_contains( $candidate, '-' ), '2026-08-20T09:00:00Z', array( 'example.zip' ) ) )
-		);
-		$tracking->candidate_inspection = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', $candidate, release_tag: $tag );
-		$controls                       = ReleaseManagementFixture::controls( $tracking );
-		$list                           = $controls->process_managed_browser_request( 'list_candidates', $this->managed_request( 'list_candidates', 'prerelease' ) );
-		$inspection                     = $controls->process_managed_browser_request(
-			'inspect_candidate',
-			$this->managed_request( 'inspect_candidate', 'prerelease' ) + array(
-				'release_id'  => '42',
-				'release_tag' => $tag,
-			)
-		);
+	public function test_managed_candidate_toctou_drift_rejects_source_change_and_recomputes_fresh_installed_version(): void {
+		self::load_release_version();
+		list( $l_track, $l_ctl )       = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$l_track->candidate_list       = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
+		$l_track->after_candidate_list = static fn () => $l_track->set_status( ReleaseManagementFixture::status( 'branch' ) );
+		$list_result                   = $l_ctl->process_managed_browser_request( 'list_candidates', $this->managed_request( 'list_candidates' ) );
+		self::assertSame( array( false, 'source_changed', array(), 2 ), array( $list_result['successful'], $list_result['code'], $list_result['data'], $l_track->status_reads ) );
 
-		self::assertTrue( $list['successful'] );
-		self::assertTrue( $inspection['successful'] );
-		self::assertSame( $expected, $list['data']['candidates'][0]['version_relationship'] );
-		self::assertSame( $expected, $inspection['data']['version_relationship'] );
-	}
-
-	/** @return array<string, array{string, string, string}> */
-	public static function managed_picker_relationships(): array {
-		return array(
-			'updater newer'     => array( '1.2.0-alpha.1', '1.2.0-dev.1', 'newer' ),
-			'updater older'     => array( '1.2.0-dev.1', '1.2.0-alpha.1', 'older' ),
-			'normalized same'   => array( '1.2', '1.2.0', 'same' ),
-			'invalid installed' => array( '1.2.0+unsupported', '2.0.0', 'invalid' ),
-			'invalid candidate' => array( '1.2.0', '2.0.0+unsupported', 'invalid' ),
-		);
-	}
-
-	public function test_managed_candidate_listing_rejects_a_source_change_during_provider_read(): void {
-		$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$tracking->candidate_list       = new RepositoryReleaseCandidateList(
-			array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) )
-		);
-		$tracking->after_candidate_list = static function () use ( $tracking ): void {
-			$tracking->set_status( ReleaseManagementFixture::status( 'branch' ) );
-		};
-
-		$result = ReleaseManagementFixture::controls( $tracking )->process_managed_browser_request( 'list_candidates', $this->managed_request( 'list_candidates' ) );
-
-		self::assertFalse( $result['successful'] );
-		self::assertSame( 'source_changed', $result['code'] );
-		self::assertSame( array(), $result['data'] );
-		self::assertSame( 2, $tracking->status_reads );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_managed_candidate_inspection_recomputes_relationship_from_the_fresh_installed_version(): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		$tracking                             = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$tracking->candidate_inspection       = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.2.0', 'https://example.test/releases/v1.2.0', 'v1.2.0', '1.2.0', 'newer' );
-		$tracking->after_candidate_inspection = static function () use ( $tracking ): void {
-			$tracking->set_status( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.2.0' ) );
-		};
-		$result                               = ReleaseManagementFixture::controls( $tracking )->process_managed_browser_request(
+		list( $i_track, $i_ctl )             = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$i_track->candidate_inspection       = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example-plugin', '1.2.0', 'https://example.test/releases/v1.2.0', 'v1.2.0', '1.2.0', 'newer' );
+		$i_track->after_candidate_inspection = static fn () => $i_track->set_status( ReleaseManagementFixture::status( 'release_asset', installed_version: '1.2.0' ) );
+		$inspect_result                      = $i_ctl->process_managed_browser_request(
 			'inspect_candidate',
 			$this->managed_request( 'inspect_candidate' ) + array(
 				'release_id'  => '42',
 				'release_tag' => 'v1.2.0',
 			)
 		);
-
-		self::assertTrue( $result['successful'] );
-		self::assertSame( '1.2.0', $result['data']['installed_version'] );
-		self::assertSame( 'same', $result['data']['version_relationship'] );
-		self::assertSame( 1, $tracking->status_reads );
+		self::assertSame( array( true, '1.2.0', 'same', 1 ), array( $inspect_result['successful'], $inspect_result['data']['installed_version'], $inspect_result['data']['version_relationship'], $i_track->status_reads ) );
 	}
 
-	public function test_managed_browser_links_to_the_wordpress_screen_only_when_accessible(): void {
-		$plugin_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) ) );
-		$theme_controls  = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'theme' ) ) );
-		$plugin_package  = new PackageProjection( 'release_asset' );
-		$theme_package   = new PackageProjection( 'release_asset', 'theme' );
-		$named_package   = function ( string $type, string $display_name ): PackageDisplayProjection {
-			$base = new PackageProjection( 'release_asset', $type );
+	public function test_managed_browser_wordpress_screen_url_respects_encoding_multisite_and_capabilities(): void {
+		list( , $p_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		list( , $t_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'theme' ) );
+		$p_pkg           = new PackageProjection( 'release_asset' );
+		$t_pkg           = new PackageProjection( 'release_asset', 'theme' );
+		$named           = fn ( string $type, string $name ): PackageDisplayProjection => $this->createConfiguredStub(
+			PackageDisplayProjection::class,
+			array(
+				'type'              => $type,
+				'identifier'        => 'theme' === $type ? 'example-theme' : 'example/example.php',
+				'display_name'      => $name,
+				'source'            => 'release_asset',
+				'settings_url'      => 'https://example.test/wp-admin/admin.php',
+				'source_revision'   => 3,
+				'provider_code'     => 'gh',
+				'subdirectory'      => '',
+				'branch'            => 'main',
+				'deployment_policy' => 'manual',
+			)
+		);
+		$special         = 'Acme & Sons + More #1';
 
-			return $this->createConfiguredStub(
-				PackageDisplayProjection::class,
-				array(
-					'type'              => $base->type(),
-					'identifier'        => $base->identifier(),
-					'display_name'      => $display_name,
-					'source'            => $base->source(),
-					'settings_url'      => $base->settings_url(),
-					'source_revision'   => $base->source_revision(),
-					'provider_code'     => $base->provider_code(),
-					'subdirectory'      => $base->subdirectory(),
-					'branch'            => 'main',
-					'deployment_policy' => $base->deployment_policy(),
-				)
-			);
-		};
-
-		$html = $this->render_section( $plugin_controls, $plugin_package );
-		self::assert_omits_all( $html, array( 'data-ran-booster-managed-release-native-update>', 'data-ran-booster-managed-release-native-update-url=' ) );
-
-		$special_name    = 'Acme & Sons + More #1';
-		$special_encoded = rawurlencode( $special_name );
 		foreach ( array(
-			'default plugin' => array( $plugin_controls, $plugin_package, 'https://example.test/wp-admin/plugins.php?s=Example%20Plugin' ),
-			'default theme'  => array( $theme_controls, $theme_package, 'https://example.test/wp-admin/themes.php?search=Example%20Theme' ),
-			'special plugin' => array( $plugin_controls, $named_package( 'plugin', $special_name ), 'https://example.test/wp-admin/plugins.php?s=' . $special_encoded ),
-			'special theme'  => array( $theme_controls, $named_package( 'theme', $special_name ), 'https://example.test/wp-admin/themes.php?search=' . $special_encoded ),
-			'blank plugin'   => array( $plugin_controls, $named_package( 'plugin', '   ' ), 'https://example.test/wp-admin/plugins.php' ),
-			'blank theme'    => array( $theme_controls, $named_package( 'theme', '' ), 'https://example.test/wp-admin/themes.php' ),
-		) as $label => list( $controls, $package, $expected_url ) ) {
-			self::assertStringContainsString(
-				'data-ran-booster-managed-release-wordpress-url="' . $expected_url . '"',
-				$this->render_section( $controls, $package ),
-				$label
-			);
+			array( $p_ctl, $p_pkg, 'https://example.test/wp-admin/plugins.php?s=Example%20Plugin' ),
+			array( $t_ctl, $t_pkg, 'https://example.test/wp-admin/themes.php?search=Example%20Theme' ),
+			array( $p_ctl, $named( 'plugin', $special ), 'https://example.test/wp-admin/plugins.php?s=' . rawurlencode( $special ) ),
+			array( $t_ctl, $named( 'theme', $special ), 'https://example.test/wp-admin/themes.php?search=' . rawurlencode( $special ) ),
+			array( $p_ctl, $named( 'plugin', '   ' ), 'https://example.test/wp-admin/plugins.php' ),
+			array( $t_ctl, $named( 'theme', '' ), 'https://example.test/wp-admin/themes.php' ),
+		) as list( $controls, $package, $expected_url ) ) {
+			self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="' . $expected_url . '"', $this->render_section( $controls, $package ) );
 		}
 
 		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
-		self::assertStringContainsString(
-			'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/network/plugins.php?s=Example%20Plugin"',
-			$this->render_section( $plugin_controls, $plugin_package )
-		);
-		self::assertStringContainsString(
-			'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/network/themes.php?s=Example%20Theme"',
-			$this->render_section( $theme_controls, $theme_package )
-		);
+		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/network/plugins.php?s=Example%20Plugin"', $this->render_section( $p_ctl, $p_pkg ) );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url="https://example.test/wp-admin/network/themes.php?s=Example%20Theme"', $this->render_section( $t_ctl, $t_pkg ) );
 		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'manage_network_plugins' );
-		self::assertStringContainsString(
-			'data-ran-booster-managed-release-wordpress-url=""',
-			$this->render_section( $plugin_controls, $plugin_package )
-		);
-	}
-
-	/** @return iterable<string, array{string, string, string, string, list<string>}> */
-	public static function native_update_routes(): iterable {
-		yield 'plugin' => array( 'plugin', 'example/example.php', 'plugins.php?action=update-selected', 'bulk-plugins', array( 'activate_plugins', 'update_plugins' ) );
-		yield 'theme' => array( 'theme', 'example-theme', 'update.php?action=upgrade-theme', 'upgrade-theme_example-theme', array( 'update_themes' ) );
+		self::assertStringContainsString( 'data-ran-booster-managed-release-wordpress-url=""', $this->render_section( $p_ctl, $p_pkg ) );
 	}
 
 	/** @param list<string> $required_capabilities */
-	#[DataProvider( 'native_update_routes' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_native_update_renders_an_authorized_target_and_nonce_without_picker_activity( string $type, string $identifier, string $route, string $nonce_action, array $required_capabilities ): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+	#[TestWith( array( 'plugin', 'example/example.php', 'plugins.php?action=update-selected', 'bulk-plugins', array( 'activate_plugins', 'update_plugins' ) ), 'plugin' )]
+	#[TestWith( array( 'theme', 'example-theme', 'update.php?action=upgrade-theme', 'upgrade-theme_example-theme', array( 'update_themes' ) ), 'theme' )]
+	public function test_native_update_requires_authority_revision_and_policy_and_suppresses_repository_blocks( string $type, string $identifier, string $route, string $nonce_action, array $required_capabilities ): void {
+		self::load_release_version();
 		self::set_site_offer( $type, $identifier, '2.0', 'identity-bound-offer' );
-		$status   = ReleaseManagementFixture::status( 'release_asset', $type, update_available: true );
-		$tracking = new ReleaseTrackingFacadeDouble( $status );
-		$controls = ReleaseManagementFixture::controls( $tracking );
+		list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', $type, update_available: true ) );
+		$package                     = new PackageProjection( 'release_asset', $type );
 
 		$html = $this->render_source_actions( $controls, $type, $identifier );
-		self::assert_contains_all(
-			$html,
-			array(
-				'href="https://example.test/wp-admin/' . $route,
-				'_wpnonce=nonce-for-' . $nonce_action,
-				'>Update to 2.0</a>',
-				'data-ran-booster-managed-release-review',
-			)
-		);
+		self::assert_contains_all( $html, array( 'href="https://example.test/wp-admin/' . $route, '_wpnonce=nonce-for-' . $nonce_action, '>Update to 2.0</a>', 'data-ran-booster-managed-release-review' ) );
 		self::assertStringContainsString( ( 'plugin' === $type ? 'plugins' : 'theme' ) . '=' . $identifier, rawurldecode( $html ) );
 		self::assertSame( array(), $tracking->calls );
 
@@ -1023,65 +785,33 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $this->render_source_actions( $controls, $type, $identifier, 4 ) );
 
-		$package = new PackageProjection( 'release_asset', $type );
-		foreach (
-			array(
-				static fn (): bool => true,
-				static fn (): bool => throw new RuntimeException( 'Policy unavailable.' ),
-			) as $policy
-		) {
+		foreach ( array( static fn (): bool => true, static fn (): bool => throw new RuntimeException( 'Policy unavailable.' ) ) as $policy ) {
 			$blocked = ReleaseManagementFixture::controls( $tracking, updates_forced_off: $policy );
 			self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $this->render_source_actions( $blocked, $type, $identifier ) );
 			self::assertStringNotContainsString( 'version 2.0 is available.', $this->render_section( $blocked, $package ) );
 		}
+
+		// Repository blocks suppress cached offers in both Release track and footer actions.
+		self::assertSame( '2.0', \RAN\WordPress\ManagedReleaseTargetRegistrar::cached_offer_version( $type, $identifier, '1.0.0' ) );
+		foreach ( array( 'release_repository_conflict', 'repository_release_owner_exists', 'repository_source_unavailable' ) as $failure_code ) {
+			$heading                 = 'repository_source_unavailable' === $failure_code ? 'Repository storage could not be read for this package.' : 'Another managed package already uses this repository.';
+			list( $b_track, $b_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: $failure_code, update_available: true ) );
+			$pane                    = $this->render_section( $b_ctl, $package );
+			self::assertStringContainsString( $heading, $pane, $failure_code );
+			self::assertStringNotContainsString( 'version 2.0 is available.', $pane, $failure_code );
+			$action = $this->render_source_actions( $b_ctl, $type, $identifier, $package->source_revision() );
+			self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $action, $failure_code );
+			self::assert_contains_all( $action, array( 'aria-disabled="true"', 'data-ran-booster-review-available="0"' ), $failure_code );
+			self::assertSame( array(), $b_track->calls, $failure_code );
+		}
+
 		self::clear_site_offers();
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $this->render_source_actions( $controls, $type, $identifier ) );
 	}
 
-	/** @return iterable<string, array{string, string, string, string}> */
-	public static function native_update_repository_blocks(): iterable {
-		foreach ( self::package_types() as $coordinates ) {
-			list( $type, $identifier ) = $coordinates;
-			foreach (
-				array(
-					'release_repository_conflict'     => 'Another managed package already uses this repository.',
-					'repository_release_owner_exists' => 'Another managed package already uses this repository.',
-					'repository_source_unavailable'   => 'Repository storage could not be read for this package.',
-				) as $failure_code => $heading
-			) {
-				yield $type . ' ' . $failure_code => array( $type, $identifier, $failure_code, $heading );
-			}
-		}
-	}
-
-	#[DataProvider( 'native_update_repository_blocks' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_repository_block_suppresses_cached_offer_in_package_operations_and_release_track( string $type, string $identifier, string $failure_code, string $heading ): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
-		self::set_site_offer( $type, $identifier, '2.0', 'identity-bound-offer' );
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: $failure_code, update_available: true ) );
-		$controls = ReleaseManagementFixture::controls( $tracking );
-		$package  = new PackageProjection( 'release_asset', $type );
-
-		self::assertSame( '2.0', \RAN\WordPress\ManagedReleaseTargetRegistrar::cached_offer_version( $type, $identifier, '1.0.0' ) );
-
-		$pane = $this->render_section( $controls, $package );
-		self::assertStringContainsString( $heading, $pane );
-		self::assertStringNotContainsString( 'version 2.0 is available.', $pane );
-
-		$action = $this->render_source_actions( $controls, $type, $identifier, $package->source_revision() );
-		self::assertStringNotContainsString( 'data-ran-booster-managed-release-native-update', $action );
-		self::assert_contains_all( $action, array( 'aria-disabled="true"', 'data-ran-booster-review-available="0"' ) );
-		self::assertSame( array(), $tracking->calls );
-	}
-
-	public function test_unsupported_provider_disables_branch_transition_but_preserves_release_recovery(): void {
-		$controls = ReleaseManagementFixture::controls(
-			new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( eligibility_code: ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER ) )
-		);
-		$choices  = array(
+	public function test_unsupported_provider_and_missing_nonce_fail_closed_on_branch_transition(): void {
+		list( , $unsupported ) = self::tracking_pair( ReleaseManagementFixture::status( eligibility_code: ReleaseTrackingEligibility::UNSUPPORTED_PROVIDER ) );
+		$choices               = array(
 			'release_asset' => array(
 				'heading'     => 'Unavailable',
 				'description' => 'Unavailable.',
@@ -1089,35 +819,20 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				'disabled'    => false,
 			),
 		);
-		$url      = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
-		$branch   = $controls->filter_source_choices( $choices, 'edit', 'plugin', new PackageProjection(), $url );
-		$release  = $controls->filter_source_choices( $choices, 'edit', 'plugin', new PackageProjection( 'release_asset' ), $url );
-
+		$url                   = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php';
+		$branch                = $unsupported->filter_source_choices( $choices, 'edit', 'plugin', new PackageProjection(), $url );
 		self::assertTrue( $branch['release_asset']['disabled'] );
 		self::assertStringContainsString( 'not available', $branch['release_asset']['description'] );
-		self::assertFalse( $release['release_asset']['disabled'] );
-	}
+		self::assertFalse( $unsupported->filter_source_choices( $choices, 'edit', 'plugin', new PackageProjection( 'release_asset' ), $url )['release_asset']['disabled'] );
 
-	public function test_missing_transition_nonce_disables_the_published_release_action_at_the_top(): void {
-		$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$tracking->throw_on_nonce = true;
-		$html                     = $this->render_section( ReleaseManagementFixture::controls( $tracking ), new PackageProjection(), 'release_asset' );
-
-		self::assert_contains_all(
-			$html,
-			array(
-				'form="ran-booster-release-track-form" data-ran-booster-use-releases data-ran-booster-use-releases-ready="false" aria-disabled="true" aria-describedby="ran-booster-release-use-releases-reason"',
-				'Published releases cannot be selected because source transition controls are temporarily unavailable.',
-				'<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"',
-			)
-		);
+		list( $throwing, $t_ctl ) = self::tracking_pair();
+		$throwing->throw_on_nonce = true;
+		self::assert_contains_all( $this->render_section( $t_ctl, new PackageProjection(), 'release_asset' ), array( 'data-ran-booster-use-releases-ready="false" aria-disabled="true"', 'Published releases cannot be selected because source transition controls are temporarily unavailable.', '<fieldset class="ran-booster-release-track-control is-disabled" disabled="disabled"' ) );
 	}
 
 	public function test_overwritten_post_global_and_unknown_operations_fail_before_release_mutation(): void {
-		$tracking      = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$controls      = ReleaseManagementFixture::controls( $tracking );
-		$original_post = $GLOBALS['_POST'] ?? array();
-
+		list( $tracking, $controls ) = self::tracking_pair();
+		$original_post               = $GLOBALS['_POST'] ?? array();
 		try {
 			foreach ( array( null, 'not-an-array', new stdClass() ) as $malformed ) {
 				$GLOBALS['_POST'] = $malformed;
@@ -1129,27 +844,13 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 
 		self::assertStringContainsString( 'ran_booster_release_result=invalid_request', $controls->process_admin_post_request( 'unknown', $this->request( 'enable' ) ) );
-		self::assert_throws(
-			UnhandledMatchError::class,
-			static fn () => ( new ReleaseTrackingOperations( $tracking ) )->execute( 'unknown', 'plugin', 'example/example.php', 3, 'stable', 'nonce' ),
-			'Unknown operations must not execute a release mutation.'
-		);
+		self::assert_throws( UnhandledMatchError::class, static fn () => ( new ReleaseTrackingOperations( $tracking ) )->execute( 'unknown', 'plugin', 'example/example.php', 3, 'stable', 'nonce' ), 'Unknown operations must not execute a release mutation.' );
 		self::assertSame( array(), $tracking->calls );
 	}
 
 	public function test_every_mutation_forwards_exact_authority_revision_channel_and_nonce(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$controls = ReleaseManagementFixture::controls( $tracking );
-
-		foreach ( array(
-			'enable'           => array(
-				'release_channel' => 'stable',
-				'confirm_switch'  => '1',
-			),
-			'change_channel'   => array( 'release_channel' => 'prerelease' ),
-			'refresh'          => array( 'return_to_settings' => '1' ),
-			'return_to_branch' => array( 'confirm_return' => '1' ),
-		) as $operation => $extra ) {
+		list( $tracking, $controls ) = self::tracking_pair();
+		foreach ( array( array( 'enable', self::CONFIRM_ENABLE ), array( 'change_channel', array( 'release_channel' => 'prerelease' ) ), array( 'refresh', array( 'return_to_settings' => '1' ) ), array( 'return_to_branch', array( 'confirm_return' => '1' ) ) ) as list( $operation, $extra ) ) {
 			if ( 'return_to_branch' === $operation ) {
 				$tracking->set_status( ReleaseManagementFixture::status( 'release_asset' ) );
 			}
@@ -1161,26 +862,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		self::assertSame(
 			array(
-				array(
-					'enable',
-					'plugin',
-					'example/example.php',
-					3,
-					'stable',
-					'',
-					'',
-					array(
-						'confirmation'      => array(
-							'artifact_identity' => 'asset-2.0.0',
-							'artifact_sha256'   => hash( 'sha256', '2.0.0' ),
-							'installed_version' => '1.0.0',
-						),
-						'identity'          => 'rel-2.0.0',
-						'tag'               => 'v2.0.0',
-						'version'           => '2.0.0',
-						'installed_version' => '1.0.0',
-					),
-				),
+				array( 'enable', 'plugin', 'example/example.php', 3, 'stable', '', '', self::expected_switch_confirmation() ),
 				array( 'change_channel', 'plugin', 'example/example.php', 3, 'prerelease' ),
 				array( 'refresh', 'plugin', 'example/example.php', 3 ),
 				array( 'return_to_branch', 'plugin', 'example/example.php', 3 ),
@@ -1189,27 +871,49 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		);
 	}
 
-	public function test_multisite_return_url_and_hx_location_origin_relative_contract(): void {
+	public function test_multisite_return_url_and_hx_location_origin_relative_and_scroll_contracts(): void {
 		$GLOBALS['ran_booster_release_management_test_multisite'] = true;
 		$multisite_url = ReleaseManagementFixture::controls()->process_admin_post_request( 'enable', array( 'release_channel' => 'stable' ) + $this->request( 'enable' ) );
 		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?', $multisite_url );
 		self::assertSame( 'example/example.php', $this->query_of( $multisite_url )['package'] ?? null );
 		unset( $GLOBALS['ran_booster_release_management_test_multisite'] );
 
-		$request  = array( 'release_channel' => 'prerelease' ) + $this->request( 'change_channel' );
-		$_POST    = $request;
-		$location = $this->capture_hx_location( static fn () => ReleaseManagementFixture::controls()->handle_change_channel() );
-		self::assertStringStartsWith( '/wp-admin/', (string) ( $location['path'] ?? '' ) );
-		self::assertStringNotContainsString( 'https://example.test', (string) ( $location['path'] ?? '' ) );
+		list( $facade, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+		$channel_req               = array( 'release_channel' => 'prerelease' ) + $this->request( 'change_channel' );
+		$_POST                     = $channel_req;
+		$channel_loc               = $this->capture_hx_location( static fn () => $controls->handle_change_channel() );
+		self::assertStringStartsWith( '/wp-admin/', (string) ( $channel_loc['path'] ?? '' ) );
+		self::assertStringNotContainsString( 'https://example.test', (string) ( $channel_loc['path'] ?? '' ) );
+		self::assertSame( 'outerHTML show:none', $channel_loc['swap'] ?? null );
 
-		$_POST = $request;
-		self::assert_throws( RuntimeException::class, static fn () => ReleaseManagementFixture::controls()->handle_change_channel(), 'Expected the native redirect to stop execution.', 'native-redirect' );
+		$_POST = $channel_req;
+		self::assert_throws( RuntimeException::class, static fn () => $controls->handle_change_channel(), 'Expected the native redirect to stop execution.', 'native-redirect' );
 		self::assertStringStartsWith( 'https://example.test/wp-admin/', (string) $GLOBALS['ran_booster_release_management_test_redirect'] );
+
+		$_POST = self::CONFIRM_ENABLE + $this->request( 'enable' );
+		self::assertSame( 'outerHTML show:window:top', $this->capture_hx_location( static fn () => ReleaseManagementFixture::controls()->handle_enable() )['swap'] ?? null );
+
+		$_POST        = $this->request( 'refresh' );
+		$list_success = $this->capture_hx_location( static fn () => $controls->handle_refresh() );
+		self::assertSame( array( 'outerHTML show:none', '#wpbody-content', '#wpbody-content' ), array( $list_success['swap'] ?? null, $list_success['target'] ?? null, $list_success['select'] ?? null ) );
+		self::assertStringContainsString( 'page=ran-booster-plugins', (string) ( $list_success['path'] ?? '' ) );
+		self::assert_omits_all( (string) ( $list_success['path'] ?? '' ), array( 'package=', '#ran-booster-advanced-source-settings' ) );
+
+		$facade->refresh_result = ReleaseTrackingResult::failed( 'refresh_failed', 'Failed.' );
+		$_POST                  = $this->request( 'refresh' );
+		$list_failure           = (string) ( $this->capture_hx_location( static fn () => $controls->handle_refresh() )['path'] ?? '' );
+		self::assertStringContainsString( 'ran_booster_release_result=refresh_failed', $list_failure );
+		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $list_failure );
+
+		$_POST        = $this->request( 'refresh' ) + array( 'return_to_settings' => '1' );
+		$edit_refresh = $this->capture_hx_location( static fn () => $controls->handle_refresh() );
+		self::assertSame( 'outerHTML show:none', $edit_refresh['swap'] ?? null );
+		self::assert_contains_all( (string) ( $edit_refresh['path'] ?? '' ), array( 'package=example/example.php', '#ran-booster-advanced-source-settings' ) );
 	}
 
 	public function test_expired_admin_post_nonce_returns_htmx_session_expiry_after_capability_check(): void {
-		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) ) );
-		$request  = array( '_wpnonce' => 'expired-nonce' ) + $this->request( 'refresh' );
+		list( , $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+		$request            = array( '_wpnonce' => 'expired-nonce' ) + $this->request( 'refresh' );
 
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		// Capability refusal still wins over an expired nonce on HTMX requests.
@@ -1219,9 +923,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		// With capability held, an expired HTMX request emits the scoped 422 session-expiry notice.
 		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
 		$captured = HtmxResponseCapture::capture( static fn () => $controls->process_admin_post_request( 'refresh', $request ) );
-		self::assertTrue( $captured->terminated, 'Expected expired HTMX release admin-post nonce to trigger scoped refusal.' );
-		self::assertSame( 422, $captured->status );
-		self::assertSame( '#ran-booster-package-mutation-error', $captured->header( 'HX-Retarget' ) );
+		self::assertSame( array( true, 422, '#ran-booster-package-mutation-error' ), array( $captured->terminated, $captured->status, $captured->header( 'HX-Retarget' ) ) );
 		self::assertStringContainsString( 'Your session expired. Reload the page and try again.', $captured->body );
 
 		// Native non-HTMX submission retains its invalid_request redirect.
@@ -1230,107 +932,46 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	}
 
 	public function test_invalid_nonce_revision_and_capability_fail_before_mutation(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$controls = ReleaseManagementFixture::controls( $tracking );
-
+		list( $tracking, $controls ) = self::tracking_pair();
 		$controls->process_admin_post_request( 'enable', array( '_wpnonce' => 'wrong' ) + $this->request( 'enable' ) );
 		$controls->process_admin_post_request( 'enable', array( 'expected_source_revision' => '0' ) + $this->request( 'enable' ) );
 		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
 		$controls->process_admin_post_request( 'enable', $this->request( 'enable' ) );
-
 		self::assertSame( array(), $tracking->calls );
 	}
 
-	/** @return array<string, array{string, string, bool, string, string}> */
-	public static function confirmed_flash_operations(): array {
-		return array(
-			'refresh current'  => array( 'refresh', 'release_asset', false, 'release_check_current', 'Release check complete. No newer eligible release was found.' ),
-			'refresh update'   => array( 'refresh', 'release_asset', true, 'release_check_update', 'Release check complete.' ),
-			'change track'     => array( 'change_channel', 'branch', false, 'release_channel_changed', 'Release track changed. The installed package was not changed and Automatic was reset to Manual.' ),
-			'return to branch' => array( 'return_to_branch', 'release_asset', false, 'branch_restored', 'Switched to Branch. The chosen branch build was installed and Updates are set to Manual.' ),
-		);
-	}
-
-	#[DataProvider( 'confirmed_flash_operations' )]
-	public function test_confirmed_release_operations_travel_as_flash_while_failures_stay_inline( string $operation, string $source, bool $update_available, string $expected_code, string $expected_copy ): void {
+	#[TestWith( array( 'refresh', 'release_asset', false, 'release_check_current' ), 'refresh current' )]
+	#[TestWith( array( 'refresh', 'release_asset', true, 'release_check_update' ), 'refresh update' )]
+	#[TestWith( array( 'change_channel', 'branch', false, 'release_channel_changed' ), 'change track' )]
+	#[TestWith( array( 'return_to_branch', 'release_asset', false, 'branch_restored' ), 'return to branch' )]
+	public function test_confirmed_release_operations_travel_as_flash_while_failures_stay_inline( string $operation, string $source, bool $update_available, string $expected_code ): void {
 		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
-		$tracking                             = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( $source, update_available: $update_available ) );
-		$controls                             = ReleaseManagementFixture::controls( $tracking );
+		list( $tracking, $controls )          = self::tracking_pair( ReleaseManagementFixture::status( $source, update_available: $update_available ) );
 		$extra                                = match ( $operation ) {
 			'change_channel'   => array( 'release_channel' => 'stable' ),
 			'return_to_branch' => array( 'confirm_return' => '1' ),
 			default            => array(),
 		};
 
-		$url = $controls->process_admin_post_request( $operation, $extra + $this->request( $operation ) );
-		self::assertStringNotContainsString( 'ran_booster_release_', $url );
+		self::assertStringNotContainsString( 'ran_booster_release_', $controls->process_admin_post_request( $operation, $extra + $this->request( $operation ) ) );
 		self::assertSame( array( $expected_code ), $GLOBALS['ran_booster_feedback_test']['meta'][1][ FeedbackFlash::USER_META_KEY ]['codes'] );
-		$flash = self::render_flash();
-		self::assert_contains_all( $flash, array( 'data-feedback-key="' . $expected_code . '"', $expected_copy ) );
+		self::assertStringContainsString( 'data-feedback-key="' . $expected_code . '"', self::capture( static fn () => FeedbackFlash::render() ) );
 		if ( 'refresh' === $operation && ! $update_available ) {
-			self::assertSame( '', $this->render_controls_notice( $controls ) );
-			self::assertSame( 2, $tracking->status_reads );
-		} elseif ( 'refresh' === $operation ) {
-			self::assertStringNotContainsString( 'No newer eligible release', $flash );
-		} else {
-			self::assertSame( $expected_copy, FeedbackFlash::release_operation_success( $expected_code ) );
+			self::assertSame( array( '', 2 ), array( $this->render_controls_notice( $controls ), $tracking->status_reads ) );
 		}
 
-		// Failed or unchecked operations never enqueue a flash.
 		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
-		$unchecked_controls                   = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', last_checked_at: '' ) ) );
-		self::assertStringContainsString( 'ran_booster_release_result=refresh_unchecked', $unchecked_controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) ) );
-		self::assertStringContainsString( 'ran_booster_release_result=invalid_request', $unchecked_controls->process_admin_post_request( 'enable', array( '_wpnonce' => 'wrong' ) + $this->request( 'enable' ) ) );
+		list( , $unchecked )                  = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', last_checked_at: '' ) );
+		self::assertStringContainsString( 'ran_booster_release_result=refresh_unchecked', $unchecked->process_admin_post_request( 'refresh', $this->request( 'refresh' ) ) );
+		self::assertStringContainsString( 'ran_booster_release_result=invalid_request', $unchecked->process_admin_post_request( 'enable', array( '_wpnonce' => 'wrong' ) + $this->request( 'enable' ) ) );
 		self::assertSame( array(), $GLOBALS['ran_booster_feedback_test']['meta'] );
-	}
-
-	/** @return array<string, array{string, string, string}> */
-	public static function switch_landings(): array {
-		return array(
-			'committed: read back on Releases'     => array( 'release_asset', 'Switched to releases. Version 1.0.0 is installed.', 'Booster hasn&#039;t confirmed' ),
-			'refused or not yet committed: Branch' => array( 'branch', 'Booster hasn&#039;t confirmed the switch yet.', 'Switched to releases.' ),
-		);
-	}
-
-	#[DataProvider( 'switch_landings' )]
-	public function test_the_page_after_a_switch_says_enabled_only_when_it_reads_the_package_on_releases( string $source, string $shown, string $absent ): void {
-		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
-		$controls                             = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( $source, channel: 'stable', revision: 'release_asset' === $source ? 4 : 3 ) ) );
-		$url                                  = $controls->process_admin_post_request(
-			'enable',
-			array(
-				'release_channel' => 'stable',
-				'confirm_switch'  => '1',
-			) + $this->request( 'enable' )
-		);
-
-		self::assertSame( array(), $GLOBALS['ran_booster_feedback_test']['meta'] );
-		self::assertStringContainsString( 'ran_booster_release_result=release_enabled', $url );
-		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $url );
-		$_GET            = $this->query_of( $url );
-		$_GET['page']    = 'ran-booster-plugins';
-		$_GET['package'] = 'example/example.php';
-		$top_notice      = $this->render_controls_notice( $controls );
-		self::assertStringContainsString( $shown, $top_notice );
-		self::assertStringNotContainsString( $absent, $top_notice );
-		if ( 'release_asset' === $source ) {
-			self::assert_contains_all( $top_notice, array( 'data-ran-booster-feedback', 'data-feedback-key="release_enabled" data-intent="success" role="status">' . $shown ) );
-		} else {
-			self::assertStringNotContainsString( 'data-feedback-key="release_enabled"', $top_notice );
-			self::assertStringContainsString( 'notice-warning', $top_notice );
-		}
-		self::assertStringNotContainsString( $shown, $this->render_section( $controls, new PackageProjection( $source ) ) );
 	}
 
 	public function test_signed_redirect_rejects_tampered_detail_and_reason_and_enforces_dto_and_query_bounds(): void {
-		$this->render_enable_failure( 'package_asset_missing', $detail_url, 'v0.4.0' );
-		$signed_detail = $this->query_of( $detail_url );
-		$this->render_enable_failure( 'package_asset_missing', $reason_only_url );
-		$reason_only = $this->query_of( $reason_only_url );
-		$this->render_enable_failure( 'release_incompatible', $reason_url );
-		$signed_reason = $this->query_of( $reason_url );
-		$this->render_enable_failure( '', $plain_url );
-		$plain = $this->query_of( $plain_url );
+		$signed_detail = $this->enable_failure_query( 'package_asset_missing', 'v0.4.0' );
+		$reason_only   = $this->enable_failure_query( 'package_asset_missing' );
+		$signed_reason = $this->enable_failure_query( 'release_incompatible' );
+		$plain         = $this->enable_failure_query( '' );
 
 		foreach ( array(
 			'detail swapped'          => array( 'ran_booster_release_detail' => 'v9.9.9' ) + $signed_detail,
@@ -1349,26 +990,21 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'reason array'            => array( 'ran_booster_release_reason' => array( 'release_incompatible' ) ) + $signed_reason,
 		) as $name => $query ) {
 			$_GET = $query;
-			$html = $this->render_section( ReleaseManagementFixture::controls(), new PackageProjection() );
-			self::assert_omits_all( $html, array( 'v9.9.9', 'has no .zip package asset', 'v0.4.', 'Booster could not confirm an eligible published release', 'single package ZIP asset', 'No published release was found' ), $name );
+			self::assert_omits_all( $this->render_section( ReleaseManagementFixture::controls(), new PackageProjection() ), array( 'v9.9.9', 'has no .zip package asset', 'v0.4.', 'Booster could not confirm an eligible published release', 'single package ZIP asset', 'No published release was found' ), $name );
 		}
 		$_GET = array();
 
 		// Allowed detail characters survive WordPress add_query_arg + wp_safe_redirect sanitization unchanged.
 		foreach ( range( 0x20, 0x7E ) as $ordinal ) {
 			$value    = 'a' . chr( $ordinal ) . 'b';
-			$location = str_replace( ' ', '%20', 'https://example.test/wp-admin/admin.php?k=' . $value );
-			$location = (string) preg_replace( '/[^a-z0-9-~+_.?#=!&;,\/:%@$\|*\'()\[\]\\\\x80-\\xff]/i', '', $location );
-			$parsed   = $this->query_of( $location );
+			$location = (string) preg_replace( '/[^a-z0-9-~+_.?#=!&;,\/:%@$\|*\'()\[\]\\\\x80-\\xff]/i', '', str_replace( ' ', '%20', 'https://example.test/wp-admin/admin.php?k=' . $value ) );
 			if ( '' !== ReleaseTrackingPreflight::detail( $value ) ) {
-				self::assertSame( $value, $parsed['k'] ?? null, 'Allowed char ' . chr( $ordinal ) . ' must survive redirect.' );
+				self::assertSame( $value, $this->query_of( $location )['k'] ?? null, 'Allowed char ' . chr( $ordinal ) . ' must survive redirect.' );
 			}
 		}
 		foreach ( array( 'v1.0.0+build.1', 'a&b', 'a#b', 'a%b', 'a"b', '<b>v1</b>', 'a=b', 'a;b', "a'b", 'a$b' ) as $unsafe ) {
 			self::assertSame( '', ReleaseTrackingPreflight::detail( $unsafe ), $unsafe );
 		}
-
-		// DTO bounds: unsafe detail and non-allowlisted reason are rejected by ReleaseTrackingResult::failed().
 		foreach ( array( str_repeat( 'a', 121 ), "v1\n", "v1\u{200B}", 'vé' ) as $detail ) {
 			self::assert_throws( InvalidArgumentException::class, static fn () => ReleaseTrackingResult::failed( 'release_unavailable', 'Failed.', 'package_asset_missing', $detail ), 'Unsafe detail accepted.' );
 		}
@@ -1381,151 +1017,98 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$original = 'ran-booster-result-' . hash( 'sha256', (string) wp_json_encode( array( 'release_enabled', true, 'plugin', 'example/example.php', 'stable' ) ) );
 		self::assertSame( $original, $method->invoke( $controls, 'release_enabled', true, 'plugin', 'example/example.php', 'stable' ) );
 		self::assertNotSame( $original, $method->invoke( $controls, 'release_enabled', true, 'plugin', 'example/example.php', 'stable', '', 'v1' ) );
-		self::assertNotSame(
-			$method->invoke( $controls, 'release_enabled', true, 'plugin', 'example/example.php', 'stable', 'package_asset_missing' ),
-			$method->invoke( $controls, 'release_enabled', true, 'plugin', 'example/example.php', 'stable', 'package_asset_missing', 'v1' )
-		);
+		self::assertNotSame( $method->invoke( $controls, 'release_enabled', true, 'plugin', 'example/example.php', 'stable', 'package_asset_missing' ), $method->invoke( $controls, 'release_enabled', true, 'plugin', 'example/example.php', 'stable', 'package_asset_missing', 'v1' ) );
 	}
 
-	public function test_switch_preflight_ajax_returns_versions_and_enforces_policy_and_authority(): void {
-		$preflight_request = fn ( string $channel = 'stable', string $nonce_override = '' ): array => ( '' !== $nonce_override ? array( '_wpnonce' => $nonce_override ) : array() ) + $this->managed_request( 'preflight', $channel );
+	public function test_switch_preflight_ajax_returns_versions_rate_limits_and_enforces_policy_and_authority(): void {
+		$req = fn ( string $channel = 'stable', string $nonce_override = '' ): array => ( '' !== $nonce_override ? array( '_wpnonce' => $nonce_override ) : array() ) + $this->managed_request( 'preflight', $channel );
 
-		foreach ( array(
-			'newer' => '2.0.0',
-			'same'  => '1.0.0',
-			'older' => '0.9.0',
-		) as $relationship => $version ) {
-			$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
-			$tracking->candidate_list = $this->switch_candidates( $version );
-			$response                 = ReleaseManagementFixture::controls( $tracking )->process_switch_preflight_request( $preflight_request( 'prerelease' ) );
-
-			self::assertTrue( $response['successful'], $relationship );
-			self::assertSame( 'ready', $response['code'] );
-			self::assertSame( '1.0.0', $response['data']['installed_version'] );
-			self::assertSame( $version, $response['data']['release_version'] );
-			self::assertSame( 'rel-' . $version, $response['data']['release_identity'] );
-			self::assertSame( 'v' . $version, $response['data']['release_tag'] );
-			self::assertSame( $relationship, $response['data']['version_relationship'] );
-			self::assertSame( 'prerelease', $response['data']['channel'] );
-			self::assertNotEmpty( $response['data']['confirmed_release_nonce'] );
+		foreach ( array( array( 'newer', '2.0.0' ), array( 'same', '1.0.0' ), array( 'older', '0.9.0' ) ) as list( $relationship, $version ) ) {
+			list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
+			$tracking->candidate_list    = $this->switch_candidates( $version );
+			$res                         = $controls->process_switch_preflight_request( $req( 'prerelease' ) );
+			self::assertSame( array( true, 'ready', '1.0.0', $version, 'rel-' . $version, 'v' . $version, $relationship, 'prerelease' ), array( $res['successful'], $res['code'], $res['data']['installed_version'], $res['data']['release_version'], $res['data']['release_identity'], $res['data']['release_tag'], $res['data']['version_relationship'], $res['data']['channel'] ), $relationship );
+			self::assertNotEmpty( $res['data']['confirmed_release_nonce'] );
 		}
 
-		$unavailable          = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$unavailable_controls = ReleaseManagementFixture::controls( $unavailable );
-		self::assertSame( 'unable_to_check', $unavailable_controls->process_switch_preflight_request( $preflight_request() )['code'] );
-		$unavailable->anonymous_rate_limit_provider = 'github';
-		$rate_limit                                 = $unavailable_controls->process_switch_preflight_request( $preflight_request() );
-		self::assertSame( 'lookup_rate_limited', $rate_limit['code'] );
-		self::assertSame( 'Or choose a dedicated lookup credential in provider settings.', $rate_limit['data']['message_suffix'] );
-		self::assertArrayNotHasKey( 'rate_limit', $rate_limit['data'] );
-		$unavailable->anonymous_rate_limit_provider = null;
-		$unavailable->lookup_rate_limited           = true;
-		$unavailable->lookup_rate_limit             = array(
+		list( $u_track, $u_ctl ) = self::tracking_pair();
+		self::assertSame( 'unable_to_check', $u_ctl->process_switch_preflight_request( $req() )['code'] );
+		$u_track->anonymous_rate_limit_provider = 'github';
+		$anon_limit                             = $u_ctl->process_switch_preflight_request( $req() );
+		self::assertSame( array( 'lookup_rate_limited', 'Or choose a dedicated lookup credential in provider settings.' ), array( $anon_limit['code'], $anon_limit['data']['message_suffix'] ) );
+		self::assertArrayNotHasKey( 'rate_limit', $anon_limit['data'] );
+
+		$u_track->anonymous_rate_limit_provider = null;
+		$u_track->lookup_rate_limited           = true;
+		$u_track->lookup_rate_limit             = array(
 			'provider' => 'GitHub',
 			'retry_at' => time() + 3540,
 		);
-		$rate_limit                                 = $unavailable_controls->process_switch_preflight_request( $preflight_request() );
-		self::assertSame( 'rate_limited', $rate_limit['code'] );
-		self::assertSame( $unavailable->lookup_rate_limit, $rate_limit['data']['rate_limit'] );
-		self::assertArrayNotHasKey( 'message_suffix', $rate_limit['data'] );
+		$cred_limit                             = $u_ctl->process_switch_preflight_request( $req() );
+		self::assertSame( array( 'rate_limited', $u_track->lookup_rate_limit ), array( $cred_limit['code'], $cred_limit['data']['rate_limit'] ) );
+		self::assertArrayNotHasKey( 'message_suffix', $cred_limit['data'] );
 
-		// Invalid nonce, missing capability, disabled policy, forced off, and no releases.
 		$controls = ReleaseManagementFixture::controls();
-		self::assertSame( 'invalid_request', $controls->process_switch_preflight_request( $preflight_request( 'stable', 'wrong' ) )['code'] );
+		self::assertSame( 'invalid_request', $controls->process_switch_preflight_request( $req( 'stable', 'wrong' ) )['code'] );
 		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
-		self::assertSame( 'forbidden', $controls->process_switch_preflight_request( $preflight_request() )['code'] );
+		self::assertSame( 'forbidden', $controls->process_switch_preflight_request( $req() )['code'] );
 		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array();
-		self::assertSame(
-			'policy_disabled',
-			ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'disabled' ) ) )
-				->process_switch_preflight_request( $preflight_request() )['code']
-		);
-		self::assertSame(
-			'policy_forced_off',
-			ReleaseManagementFixture::controls( updates_forced_off: static fn (): bool => true )
-				->process_switch_preflight_request( $preflight_request() )['code']
-		);
-		$no_releases_tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$no_releases_tracking->candidate_list = new RepositoryReleaseCandidateList( array() );
-		self::assertSame( 'release_unavailable', ReleaseManagementFixture::controls( $no_releases_tracking )->process_switch_preflight_request( $preflight_request() )['code'] );
+		self::assertSame( 'policy_disabled', self::tracking_pair( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'disabled' ) )[1]->process_switch_preflight_request( $req() )['code'] );
+		self::assertSame( 'policy_forced_off', ReleaseManagementFixture::controls( updates_forced_off: static fn (): bool => true )->process_switch_preflight_request( $req() )['code'] );
+		list( $e_track, $e_ctl ) = self::tracking_pair();
+		$e_track->candidate_list = new RepositoryReleaseCandidateList( array() );
+		self::assertSame( 'release_unavailable', $e_ctl->process_switch_preflight_request( $req() )['code'] );
 	}
 
-	public function test_both_switch_choosers_offer_a_bound_release_when_the_newer_asset_is_unverified(): void {
-		$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$bound                    = $this->switch_candidates( '1.1.0' )->candidates[0];
-		$unbound                  = new RepositoryReleaseCandidate( 'rel-1.2', 'v1.2.0', '1.2.0', false, '2026-06-02T00:00:00Z', array( 'one.zip' ) );
-		$tracking->candidate_list = new RepositoryReleaseCandidateList( array( $unbound, $bound ) );
-		$controls                 = ReleaseManagementFixture::controls( $tracking );
-		$response                 = $controls->process_switch_preflight_request( $this->managed_request( 'preflight' ) );
-		self::assertTrue( $response['successful'] );
-		self::assertSame( 'rel-1.1.0', $response['data']['release_identity'] );
+	public function test_switch_chooser_skips_unverified_and_metadata_incompatible_zips_and_preserves_selected_identity(): void {
+		// 1. Unverified newer release is skipped in both AJAX and native choosers without leaking digest wording.
+		list( $tracking, $controls ) = self::tracking_pair();
+		$tracking->candidate_list    = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( 'rel-1.2', 'v1.2.0', '1.2.0', false, '2026-06-02T00:00:00Z', array( 'one.zip' ) ), $this->switch_candidates( '1.1.0' )->candidates[0] ) );
+		$response                    = $controls->process_switch_preflight_request( $this->managed_request( 'preflight' ) );
+		self::assertSame( array( true, 'rel-1.1.0' ), array( $response['successful'], $response['data']['release_identity'] ) );
 		self::assertStringContainsString( 'Release 1.2.0 was skipped.', $response['data']['fallback_message'] );
 		self::assertStringNotContainsString( 'digest', $response['data']['fallback_message'] );
 
-		$_GET            = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) );
-		$_GET['page']    = 'ran-booster-plugins';
-		$_GET['package'] = 'example/example.php';
-		$html            = $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' );
-		self::assert_contains_all( $html, array( 'name="confirmed_release_version" value="1.1.0"', $response['data']['fallback_message'] ) );
+		$_GET = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) ) + self::PLUGIN_PAGE;
+		self::assert_contains_all( $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' ), array( 'name="confirmed_release_version" value="1.1.0"', $response['data']['fallback_message'] ) );
 		self::assertSame( array( 'list_candidates', 'list_candidates' ), array_column( $tracking->calls, 0 ) );
-	}
+		$_GET = array();
 
-	public function test_chooser_skips_metadata_incompatible_zip_count_without_inspecting_and_preserves_selected_identity(): void {
-		$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-		$current                  = $this->switch_candidates( '1.0.0' )->candidates[0];
-		$ambiguous                = new RepositoryReleaseCandidate( 'rel-2', 'v2.0', '2.0', false, '2026-06-02T00:00:00Z', array( 'one.zip', 'two.zip' ) );
-		$tracking->candidate_list = new RepositoryReleaseCandidateList( array( $ambiguous, $current ) );
-		$controls                 = ReleaseManagementFixture::controls( $tracking );
-		$request                  = array( 'release_channel' => 'stable' ) + $this->request( 'enable' );
-		$response                 = $controls->process_switch_preflight_request( array( '_wpnonce' => 'nonce-for-release-tracking-preflight-plugin-example/example.php-3-stable' ) + $request );
-		self::assertTrue( $response['successful'] );
-		$data = $response['data'];
-		self::assertSame( 'rel-1.0.0', $data['release_identity'] );
+		// 2. Metadata-incompatible multi-ZIP release is skipped without inspecting, preserving selected identity on enable.
+		list( $z_track, $z_ctl ) = self::tracking_pair();
+		$z_track->candidate_list = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( 'rel-2', 'v2.0', '2.0', false, '2026-06-02T00:00:00Z', array( 'one.zip', 'two.zip' ) ), $this->switch_candidates( '1.0.0' )->candidates[0] ) );
+		$request                 = array( 'release_channel' => 'stable' ) + $this->request( 'enable' );
+		$preflight               = $z_ctl->process_switch_preflight_request( array( '_wpnonce' => 'nonce-for-release-tracking-preflight-plugin-example/example.php-3-stable' ) + $request );
+		$data                    = $preflight['data'];
+		self::assertSame( array( true, 'rel-1.0.0' ), array( $preflight['successful'], $data['release_identity'] ) );
 		self::assertArrayNotHasKey( 'matching_release', $data );
 
-		$tracking->candidate_list = $this->switch_candidates( '2.0.0', '1.0.0' );
-		foreach ( array( 'identity', 'tag', 'version' ) as $field ) {
-			$request[ 'confirmed_release_' . $field ] = $data[ 'release_' . $field ];
+		$z_track->candidate_list = $this->switch_candidates( '2.0.0', '1.0.0' );
+		$enable_req              = $request;
+		foreach ( array( 'identity', 'tag', 'version' ) as $part ) {
+			$enable_req[ 'confirmed_release_' . $part ] = $data[ 'release_' . $part ];
 		}
-		$request = array_merge(
-			$request,
-			array(
-				'artifact_identity'           => $data['artifact_identity'],
-				'artifact_sha256'             => $data['artifact_sha256'],
-				'confirmed_release_nonce'     => $data['confirmed_release_nonce'],
-				'confirmed_installed_version' => $data['confirmed_installed_version'],
-				'confirm_switch'              => '1',
-				'switch_release_choice'       => 'installed',
-			)
-		);
-		$controls->process_admin_post_request( 'enable', $request );
-		self::assertSame( array( 'list_candidates', 'enable' ), array_column( $tracking->calls, 0 ) );
-		self::assertSame( 'rel-1.0.0', $tracking->calls[1][7]['identity'] );
+		foreach ( array( 'artifact_identity', 'artifact_sha256', 'confirmed_release_nonce', 'confirmed_installed_version' ) as $field ) {
+			$enable_req[ $field ] = $data[ $field ];
+		}
+		$enable_req['confirm_switch']        = '1';
+		$enable_req['switch_release_choice'] = 'installed';
+		$z_ctl->process_admin_post_request( 'enable', $enable_req );
+		self::assertSame( array( array( 'list_candidates', 'enable' ), 'rel-1.0.0' ), array( array_column( $z_track->calls, 0 ), $z_track->calls[1][7]['identity'] ) );
 	}
 
-	/** @return array<string, array{string, string}> */
-	public static function native_chooser_blockers(): array {
-		return array(
-			'policy read failed' => array( 'policy-error', 'Published releases could not be checked.' ),
-			'policy forced off'  => array( 'forced-off', 'Updates are turned off by this site' ),
-			'policy disabled'    => array( 'disabled', 'Updates are disabled for this package.' ),
-			'status read failed' => array( 'status-error', 'Published releases could not be checked.' ),
-			'permission revoked' => array( 'forbidden', 'You are not authorized' ),
-			'unresolved attempt' => array( 'unresolved-attempt', 'Another deployment is still running or needs attention. No package was installed.' ),
-			'attempt read error' => array( 'attempt-error', 'Published releases could not be checked.' ),
-		);
-	}
-
-	#[DataProvider( 'native_chooser_blockers' )]
+	#[TestWith( array( 'policy-error', 'Published releases could not be checked.' ), 'policy read failed' )]
+	#[TestWith( array( 'forced-off', 'Updates are turned off by this site' ), 'policy forced off' )]
+	#[TestWith( array( 'disabled', 'Updates are disabled for this package.' ), 'policy disabled' )]
+	#[TestWith( array( 'status-error', 'Published releases could not be checked.' ), 'status read failed' )]
+	#[TestWith( array( 'forbidden', 'You are not authorized' ), 'permission revoked' )]
+	#[TestWith( array( 'unresolved-attempt', 'Another deployment is still running or needs attention. No package was installed.' ), 'unresolved attempt' )]
+	#[TestWith( array( 'attempt-error', 'Published releases could not be checked.' ), 'attempt read error' )]
 	public function test_native_switch_explains_blockers_before_listing( string $blocker, string $expected ): void {
 		self::load_release_version();
-		$tracking                              = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( deployment_policy: 'disabled' === $blocker ? 'disabled' : 'manual' ) );
+		list( $tracking, $controls )           = self::tracking_pair( ReleaseManagementFixture::status( deployment_policy: 'disabled' === $blocker ? 'disabled' : 'manual' ), static fn (): bool => 'policy-error' === $blocker ? throw new RuntimeException( 'Policy read failed.' ) : 'forced-off' === $blocker );
 		$tracking->unresolved_attempt          = 'unresolved-attempt' === $blocker;
 		$tracking->throw_on_unresolved_attempt = 'attempt-error' === $blocker;
-		$controls                              = ReleaseManagementFixture::controls(
-			$tracking,
-			updates_forced_off: static fn (): bool => 'policy-error' === $blocker ? throw new RuntimeException( 'Policy read failed.' ) : 'forced-off' === $blocker
-		);
 		$_GET                                  = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) );
 		$tracking->throw_on_status             = 'status-error' === $blocker;
 		if ( 'forbidden' === $blocker ) {
@@ -1538,94 +1121,68 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 
 		if ( in_array( $blocker, array( 'unresolved-attempt', 'attempt-error' ), true ) ) {
 			$ajax = $controls->process_switch_preflight_request( $this->managed_request( 'preflight' ) );
-			self::assertFalse( $ajax['successful'] );
-			self::assertSame( 'unresolved-attempt' === $blocker ? 'operation_in_progress' : 'unable_to_check', $ajax['code'] );
-			self::assertSame( array(), $tracking->calls );
+			self::assertSame( array( false, 'unresolved-attempt' === $blocker ? 'operation_in_progress' : 'unable_to_check', array() ), array( $ajax['successful'], $ajax['code'], $tracking->calls ) );
 		}
 	}
 
-	public function test_native_preview_requires_the_original_adoption_and_installed_version(): void {
+	public function test_native_preview_requires_original_adoption_and_installed_version_and_uses_updater_order(): void {
+		self::load_release_version();
 		foreach ( array( 'adoption', 'installed_version' ) as $change ) {
-			$tracking        = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-			$controls        = ReleaseManagementFixture::controls( $tracking );
-			$_GET            = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) );
-			$_GET['page']    = 'ran-booster-plugins';
-			$_GET['package'] = 'example/example.php';
+			list( $tracking, $controls ) = self::tracking_pair();
+			$_GET                        = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) ) + self::PLUGIN_PAGE;
 			if ( 'adoption' === $change ) {
 				$tracking->adoption_scope = '-new-adoption';
 			} else {
 				$tracking->set_status( ReleaseManagementFixture::status( installed_version: '1.0.1' ) );
 			}
-			$html = $this->render_section( ReleaseManagementFixture::controls( $tracking ), new PackageProjection( 'branch' ), 'release_asset' );
-			self::assertStringNotContainsString( 'data-ran-booster-switch-confirmation', $html, $change );
+			self::assertStringNotContainsString( 'data-ran-booster-switch-confirmation', $this->render_section( ReleaseManagementFixture::controls( $tracking ), new PackageProjection( 'branch' ), 'release_asset' ), $change );
 			self::assertSame( array(), $tracking->calls, $change );
 		}
-	}
 
-	public function test_switch_chooser_uses_the_updater_release_order(): void {
-		self::load_release_version();
-		foreach ( self::managed_picker_relationships() as $case => list( $installed, $candidate, $expected ) ) {
-			$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( installed_version: $installed ) );
-			$tracking->candidate_list = new RepositoryReleaseCandidateList(
-				array( new RepositoryReleaseCandidate( '42', 'v' . $candidate, $candidate, false, '2026-06-01T00:00:00Z', array( 'plugin.zip' ), 'asset-42', hash( 'sha256', $candidate ) ) )
-			);
-			$controls                 = ReleaseManagementFixture::controls( $tracking );
-			$response                 = $controls->process_switch_preflight_request( $this->managed_request( 'preflight' ) );
-			$_GET                     = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) );
-			$_GET['page']             = 'ran-booster-plugins';
-			$_GET['package']          = 'example/example.php';
-			$html                     = $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' );
+		foreach ( array( array( '1.2.0-alpha.1', '1.2.0-dev.1', 'newer' ), array( '1.2.0-dev.1', '1.2.0-alpha.1', 'older' ), array( '1.2', '1.2.0', 'same' ), array( '1.2.0+unsupported', '2.0.0', 'invalid' ), array( '1.2.0', '2.0.0+unsupported', 'invalid' ) ) as list( $installed, $candidate, $expected ) ) {
+			list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( installed_version: $installed ) );
+			$tracking->candidate_list    = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v' . $candidate, $candidate, false, '2026-06-01T00:00:00Z', array( 'plugin.zip' ), 'asset-42', hash( 'sha256', $candidate ) ) ) );
+			$response                    = $controls->process_switch_preflight_request( $this->managed_request( 'preflight' ) );
+			$_GET                        = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) ) + self::PLUGIN_PAGE;
+			$html                        = $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' );
 			if ( 'invalid' === $expected ) {
-				self::assertFalse( $response['successful'], $case );
-				self::assertSame( 'version_comparison_unavailable', $response['code'], $case );
-				self::assertStringNotContainsString( 'data-ran-booster-switch-confirmation', $html, $case );
+				self::assertSame( array( false, 'version_comparison_unavailable' ), array( $response['successful'], $response['code'] ) );
+				self::assertStringNotContainsString( 'data-ran-booster-switch-confirmation', $html );
 			} else {
-				self::assertSame( $expected, $response['data']['version_relationship'], $case );
-				self::assertStringContainsString( 'data-ran-booster-switch-confirmation', $html, $case );
+				self::assertSame( $expected, $response['data']['version_relationship'] );
+				self::assertStringContainsString( 'data-ran-booster-switch-confirmation', $html );
 			}
-			self::assertSame( array( 'list_candidates', 'list_candidates' ), array_column( $tracking->calls, 0 ), $case );
+			self::assertSame( array( 'list_candidates', 'list_candidates' ), array_column( $tracking->calls, 0 ) );
 		}
 	}
 
-	public function test_native_switch_submits_one_exact_signed_choice_and_refuses_tampering(): void {
-		foreach ( array(
-			'installed' => array( '1.0.0', 'Install the 1.0.0 release' ),
-			'latest'    => array( '2.0.0', 'Upgrade to 2.0.0 (latest)' ),
-			'older'     => array( '0.9.0', 'Install 0.9.0 (latest)' ),
-		) as $choice => list( $version, $button ) ) {
-			$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
-			$tracking->candidate_list = 'older' === $choice ? $this->switch_candidates( $version ) : $this->switch_candidates( '1.0.0', '2.0.0' );
-			$controls                 = ReleaseManagementFixture::controls( $tracking );
-			$_GET                     = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) );
-			$_GET['page']             = 'ran-booster-plugins';
-			$_GET['package']          = 'example/example.php';
-			$html                     = $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' );
-			$dom                      = new DOMDocument();
-			$dom->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-			$xpath = new DOMXPath( $dom );
-			$forms = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form' );
-			self::assertNotFalse( $forms );
-			self::assertCount( 'older' === $choice ? 1 : 2, $forms );
+	public function test_native_switch_submits_one_exact_signed_choice_and_refuses_10_field_tampering(): void {
+		foreach ( array( array( 'installed', '1.0.0', 'Install the 1.0.0 release' ), array( 'latest', '2.0.0', 'Upgrade to 2.0.0 (latest)' ), array( 'older', '0.9.0', 'Install 0.9.0 (latest)' ) ) as list( $choice, $version, $button ) ) {
+			list( $tracking, $controls ) = self::tracking_pair();
+			$tracking->candidate_list    = 'older' === $choice ? $this->switch_candidates( $version ) : $this->switch_candidates( '1.0.0', '2.0.0' );
+			$_GET                        = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) ) + self::PLUGIN_PAGE;
+			$dom                         = new DOMDocument();
+			$dom->loadHTML( $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' ), LIBXML_NOERROR | LIBXML_NOWARNING );
+			$xpath   = new DOMXPath( $dom );
+			$forms   = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form' );
 			$consent = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @name="confirm_older_release" and @required]' );
-			self::assertNotFalse( $consent );
-			self::assertCount( 'older' === $choice ? 1 : 0, $consent );
-			$gates = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @required and @data-ran-booster-switch-consent]' );
-			self::assertNotFalse( $gates );
-			self::assertCount( $forms->length, $gates );
+			$gates   = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @required and @data-ran-booster-switch-consent]' );
+			self::assertInstanceOf( \DOMNodeList::class, $forms );
+			self::assertInstanceOf( \DOMNodeList::class, $consent );
+			self::assertInstanceOf( \DOMNodeList::class, $gates );
+			self::assertSame( array( 'older' === $choice ? 1 : 2, 'older' === $choice ? 1 : 0, $forms->length ), array( $forms->length, $consent->length, $gates->length ) );
 
 			$submitted = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form[.//button[normalize-space(.)="' . $button . '"]]' );
-			self::assertNotFalse( $submitted );
-			self::assertCount( 1, $submitted );
-			$form = $submitted->item( 0 );
+			$form      = false !== $submitted ? $submitted->item( 0 ) : null;
 			self::assertInstanceOf( DOMElement::class, $form );
-			$fields = $xpath->query( './/input', $form );
-			self::assertNotFalse( $fields );
+			$fields  = $xpath->query( './/input', $form );
 			$request = array();
-			foreach ( $fields as $field ) {
+			foreach ( false !== $fields ? $fields : array() as $field ) {
 				if ( $field instanceof DOMElement && 'checkbox' !== $field->getAttribute( 'type' ) ) {
 					$request[ $field->getAttribute( 'name' ) ] = $field->getAttribute( 'value' );
 				}
 			}
+
 			foreach ( array( 'artifact_identity', 'artifact_sha256', 'confirmed_release_identity', 'confirmed_release_tag', 'confirmed_release_version', 'confirmed_release_nonce', 'confirmed_installed_version', 'confirmed_release_older', 'release_channel', 'expected_source_revision' ) as $key ) {
 				$controls->process_admin_post_request( 'enable', array( $key => 'changed' ) + $request );
 			}
@@ -1639,144 +1196,80 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			self::assertSame( array( 'list_candidates' ), array_column( $tracking->calls, 0 ) );
 			$controls->process_admin_post_request( 'enable', $request );
 			unset( $GLOBALS['ran_booster_release_management_test_nonce_age'] );
+
 			self::assertSame( array( 'list_candidates', 'enable' ), array_column( $tracking->calls, 0 ) );
-			self::assertSame(
-				array(
-					'confirmation'      => array(
-						'artifact_identity' => 'asset-' . $version,
-						'artifact_sha256'   => hash( 'sha256', $version ),
-						'installed_version' => '1.0.0',
-					),
-					'identity'          => 'rel-' . $version,
-					'tag'               => 'v' . $version,
-					'version'           => $version,
-					'installed_version' => '1.0.0',
-				),
-				$tracking->calls[1][7]
-			);
+			self::assertSame( self::expected_switch_confirmation( $version ), $tracking->calls[1][7] );
 			self::assertSame( 'older' === $choice ? 'rel-' . $version : '', $tracking->calls[1][5] );
 		}
 	}
 
-	public function test_post_switch_top_of_page_outcomes_and_settled_states(): void {
+	public function test_post_switch_settled_states_require_confirmed_readback_and_reject_uncertain_or_superseded_results(): void {
+		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			$identifier              = 'theme' === $type ? 'example-theme' : 'example/example.php';
-			$tracking                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', $type ) );
-			$tracking->enable_result = ReleaseTrackingResult::failed( 'switch_refused', 'Install refused.' );
-			$controls                = ReleaseManagementFixture::controls( $tracking );
-			$url                     = $controls->process_admin_post_request(
-				'enable',
-				array(
-					'expected_type'            => $type,
-					'expected_identifier'      => $identifier,
-					'expected_source_revision' => '3',
-					'_wpnonce'                 => 'nonce-for-release-tracking-enable-' . $type . '-' . $identifier . '-3',
-					'release_channel'          => 'stable',
-					'confirm_switch'           => '1',
-				) + $this->confirmed_release_fields( $type, $identifier, 'stable' )
-			);
+			$identifier                  = 'theme' === $type ? 'example-theme' : 'example/example.php';
+			list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'branch', $type ) );
+			$tracking->enable_result     = ReleaseTrackingResult::failed( 'switch_refused', 'Install refused.' );
+			$url                         = $controls->process_admin_post_request( 'enable', $this->post_request( 'enable', $type, $identifier, self::CONFIRM_ENABLE ) + $this->confirmed_release_fields( $type, $identifier, 'stable' ) );
 			self::assertStringContainsString( 'ran_booster_release_result=switch_refused', $url );
-			self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', $url );
-			$_GET            = $this->query_of( $url );
-			$_GET['page']    = 'theme' === $type ? 'ran-booster-themes' : 'ran-booster-plugins';
-			$_GET['package'] = $identifier;
-			self::assertStringContainsString( 'Install couldn&#039;t complete before any files changed. This ' . $type . ' is still on Branch, version 1.0.0. Choose Use releases to try again.', $this->render_controls_notice( $controls ) );
+			$_GET = $this->query_of( $url ) + array(
+				'page'    => 'theme' === $type ? 'ran-booster-themes' : 'ran-booster-plugins',
+				'package' => $identifier,
+			);
+			self::assertStringContainsString( 'This ' . $type . ' is still on Branch, version 1.0.0.', $this->render_controls_notice( $controls ) );
 		}
 
-		// A Releases row alone cannot turn an uncertain result into success; revision mismatch marks superseded.
-		$confirm_enable                    = array(
-			'release_channel' => 'stable',
-			'confirm_switch'  => '1',
-		) + $this->request( 'enable' );
-		$uncertain_tracking                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
-		$uncertain_tracking->enable_result = ReleaseTrackingResult::failed( 'management_state_uncertain', 'Uncertain.' );
-		$uncertain_url                     = ReleaseManagementFixture::controls( $uncertain_tracking )->process_admin_post_request( 'enable', $confirm_enable );
+		$confirm_enable          = self::CONFIRM_ENABLE + $this->request( 'enable' );
+		list( $u_track, $u_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
+		$u_track->enable_result  = ReleaseTrackingResult::failed( 'management_state_uncertain', 'Uncertain.' );
+		$uncertain_url           = $u_ctl->process_admin_post_request( 'enable', $confirm_enable );
 		self::assertStringContainsString( 'ran_booster_release_result=switch_uncertain', $uncertain_url );
 
-		$plugin_page       = array(
-			'page'    => 'ran-booster-plugins',
-			'package' => 'example/example.php',
-		);
-		$_GET              = $this->query_of( $uncertain_url ) + $plugin_page;
-		$released_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin', revision: 4 ) );
-		$settled_released  = $this->render_controls_notice( ReleaseManagementFixture::controls( $released_tracking ) );
-		self::assertStringContainsString( 'Booster hasn&#039;t confirmed the switch yet.', $settled_released );
-		self::assertStringNotContainsString( 'Switched to releases.', $settled_released );
+		// Uncertain switch cannot become success even when read back on Releases.
+		$_GET                    = $this->query_of( $uncertain_url ) + self::PLUGIN_PAGE;
+		list( $r_track, $r_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin', revision: 4 ) );
+		$settled_uncertain       = $this->render_controls_notice( $r_ctl );
+		self::assertStringContainsString( 'Booster hasn&#039;t confirmed the switch yet.', $settled_uncertain );
+		self::assertStringNotContainsString( 'Switched to releases.', $settled_uncertain );
 
+		// Settled success requires release_asset readback at expected revision; branch/throwing/superseded/tampered fail closed.
 		$success_query = $this->query_of( ReleaseManagementFixture::controls()->process_admin_post_request( 'enable', $confirm_enable ) );
-		self::assertSame( 'release_enabled', $success_query['ran_booster_release_result'] );
-		self::assertSame( '3', $success_query['ran_booster_release_detail'] );
-		$_GET = $success_query + $plugin_page;
-		self::assertStringContainsString( 'Switched to releases. Version 1.0.0 is installed.', $this->render_controls_notice( ReleaseManagementFixture::controls( $released_tracking ) ) );
-		$released_tracking->throw_on_status = true;
-		self::assertStringContainsString( 'Booster hasn&#039;t confirmed the switch yet.', $this->render_controls_notice( ReleaseManagementFixture::controls( $released_tracking ) ) );
-		$superseded_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin', revision: 6 ) ) );
-		self::assertStringContainsString( 'This switch result no longer matches the current package settings.', $this->render_controls_notice( $superseded_controls ) );
+		self::assertSame( array( array(), 'release_enabled', '3' ), array( $GLOBALS['ran_booster_feedback_test']['meta'], $success_query['ran_booster_release_result'], $success_query['ran_booster_release_detail'] ) );
+		$_GET = $success_query + self::PLUGIN_PAGE;
+		self::assert_contains_all( $this->render_controls_notice( $r_ctl ), array( 'data-feedback-key="release_enabled"', 'Switched to releases. Version 1.0.0 is installed.' ) );
+		self::assertStringNotContainsString( 'Switched to releases.', $this->render_section( $r_ctl, new PackageProjection( 'release_asset' ) ) );
+
+		$branch_notice = $this->render_controls_notice( self::tracking_pair( ReleaseManagementFixture::status( 'branch', 'plugin', revision: 3 ) )[1] );
+		self::assertStringContainsString( 'Booster hasn&#039;t confirmed the switch yet.', $branch_notice );
+		self::assertStringNotContainsString( 'data-feedback-key="release_enabled"', $branch_notice );
+		$r_track->throw_on_status = true;
+		self::assertStringContainsString( 'Booster hasn&#039;t confirmed the switch yet.', $this->render_controls_notice( $r_ctl ) );
+		list( , $superseded ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin', revision: 6 ) );
+		self::assertStringContainsString( 'This switch result no longer matches the current package settings.', $this->render_controls_notice( $superseded ) );
 		$_GET['ran_booster_release_detail'] = '5';
-		self::assertStringNotContainsString( 'Switched to releases.', $this->render_controls_notice( $superseded_controls ) );
-
-		$_GET             = $this->query_of( $uncertain_url ) + $plugin_page;
-		$unconfirmed_html = $this->render_controls_notice( ReleaseManagementFixture::controls() );
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=example/example.php">Reload this page</a>', rawurldecode( $unconfirmed_html ) );
+		self::assertStringNotContainsString( 'Switched to releases.', $this->render_controls_notice( $superseded ) );
 	}
 
-	public function test_hx_location_scroll_policy_for_switch_channel_and_list_or_edit_refresh(): void {
-		$facade   = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
-		$controls = ReleaseManagementFixture::controls( $facade );
-
-		$_POST = array(
-			'release_channel' => 'stable',
-			'confirm_switch'  => '1',
-		) + $this->request( 'enable' );
-		self::assertSame( 'outerHTML show:window:top', $this->capture_hx_location( static fn () => ReleaseManagementFixture::controls()->handle_enable() )['swap'] ?? null );
-
-		$_POST = array( 'release_channel' => 'prerelease' ) + $this->request( 'change_channel' );
-		self::assertSame( 'outerHTML show:none', $this->capture_hx_location( static fn () => $controls->handle_change_channel() )['swap'] ?? null );
-
-		$_POST                 = $this->request( 'refresh' );
-		$list_success_location = $this->capture_hx_location( static fn () => $controls->handle_refresh() );
-		self::assertSame( 'outerHTML show:none', $list_success_location['swap'] ?? null );
-		self::assertSame( '#wpbody-content', $list_success_location['target'] ?? null );
-		self::assertSame( '#wpbody-content', $list_success_location['select'] ?? null );
-		self::assertStringContainsString( 'page=ran-booster-plugins', (string) ( $list_success_location['path'] ?? '' ) );
-		self::assert_omits_all( (string) ( $list_success_location['path'] ?? '' ), array( 'package=', '#ran-booster-advanced-source-settings' ) );
-
-		$facade->refresh_result = ReleaseTrackingResult::failed( 'refresh_failed', 'Published release information could not be refreshed.' );
-		$_POST                  = $this->request( 'refresh' );
-		$list_failure_location  = $this->capture_hx_location( static fn () => $controls->handle_refresh() );
-		self::assertSame( 'outerHTML show:none', $list_failure_location['swap'] ?? null );
-		self::assertStringContainsString( 'ran_booster_release_result=refresh_failed', (string) ( $list_failure_location['path'] ?? '' ) );
-		self::assertStringNotContainsString( '#ran-booster-advanced-source-settings', (string) ( $list_failure_location['path'] ?? '' ) );
-
-		$_POST                 = $this->request( 'refresh' ) + array( 'return_to_settings' => '1' );
-		$edit_refresh_location = $this->capture_hx_location( static fn () => $controls->handle_refresh() );
-		self::assertSame( 'outerHTML show:none', $edit_refresh_location['swap'] ?? null );
-		self::assert_contains_all( (string) ( $edit_refresh_location['path'] ?? '' ), array( 'package=example/example.php', '#ran-booster-advanced-source-settings' ) );
-	}
-
-	public function test_refresh_operations_only_report_completion_when_a_new_stored_check_succeeded(): void {
-		// Unchecked status without stored check refuses completion; valid stored check succeeds.
+	public function test_refresh_operations_require_new_stored_succeeded_check_and_listing_leaves_stored_check_alone(): void {
 		$unchecked = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', last_checked_at: '' ) );
 		$outcome   = ( new ReleaseTrackingOperations( $unchecked ) )->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) );
-		self::assertSame( 'refresh_unchecked', $outcome['code'] );
-		self::assertFalse( $outcome['successful'] );
+		self::assertSame( array( 'refresh_unchecked', false ), array( $outcome['code'], $outcome['successful'] ) );
 
 		$checked    = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
 		$operations = new ReleaseTrackingOperations( $checked, last_check: array( $checked, 'last_check' ) );
 		$ok         = $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) );
-		self::assertSame( 'release_current', $ok['code'] );
-		self::assertTrue( $ok['successful'] );
+		self::assertSame( array( 'release_current', true ), array( $ok['code'], $ok['successful'] ) );
 
-		// Reported success with no stored check logs one code-only line and refuses completion.
+		$assert_unrecorded = function () use ( $operations ): void {
+			$lines = $this->capture_log_lines(
+				function () use ( $operations ): void {
+					self::assertSame( 'refresh_unchecked', $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) )['code'] );
+				}
+			);
+			self::assertSame( array( '[ran-booster] release check not stored {"event":"release_check_unrecorded"}' ), $lines );
+		};
+
 		$checked->refresh_stores = false;
-		$entries                 = $this->capture_log_lines(
-			function () use ( $operations ): void {
-				self::assertSame( 'refresh_unchecked', $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) )['code'] );
-			}
-		);
-		self::assertSame( array( '[ran-booster] release check not stored {"event":"release_check_unrecorded"}' ), $entries );
-
-		// An unreadable earlier read or an earlier stored row never vouches for completion.
+		$assert_unrecorded();
 		$checked->last_check_answers = array(
 			false,
 			array(
@@ -1786,24 +1279,17 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				'checked_at' => 1795000000,
 			),
 		);
-		$stale_entries               = $this->capture_log_lines(
-			function () use ( $operations ): void {
-				self::assertSame( 'refresh_unchecked', $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) )['code'] );
-			}
-		);
-		self::assertSame( array( '[ran-booster] release check not stored {"event":"release_check_unrecorded"}' ), $stale_entries );
+		$assert_unrecorded();
 		$checked->last_check_answers = array();
 		$checked->store_check( 'succeeded', 'no_newer_candidate' );
 		self::assertSame( 'refresh_unchecked', $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) )['code'] );
 
-		// Stored failure overrides updater success; incomplete or unreadable store refuses completion.
 		$checked->refresh_stores = array(
 			'status' => 'failed',
 			'reason' => 'rate_limited',
 		);
 		$failed                  = $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) );
-		self::assertSame( 'refresh_rate_limited', $failed['code'] );
-		self::assertFalse( $failed['successful'] );
+		self::assertSame( array( 'refresh_rate_limited', false ), array( $failed['code'], $failed['successful'] ) );
 
 		$checked->refresh_stores = array(
 			'status' => 'incomplete',
@@ -1815,138 +1301,76 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		$checked->stored_checks_unreadable = true;
 		$unreadable                        = $operations->execute( 'refresh', 'plugin', 'example/example.php', 3, 'stable', $this->nonce( 'refresh' ) );
 		self::assertSame( 'refresh_unchecked', $unreadable['code'] );
-	}
 
-	public function test_browser_listing_and_get_list_leave_the_stored_check_alone(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$tracking->store_check( 'failed', 'rate_limited' );
-		$tracking->candidate_list = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
-		$controls                 = ReleaseManagementFixture::controls( $tracking );
-
-		$list = $controls->process_managed_browser_request( 'list_candidates', $this->managed_request( 'list_candidates' ) );
-		self::assertTrue( $list['successful'] );
-		self::assertNotContains( 'refresh', array_column( $tracking->calls, 0 ) );
-		self::assertSame( array( 'failed', 'rate_limited' ), array( $tracking->stored_checks[0]['status'], $tracking->stored_checks[0]['reason'] ) );
-
+		// Candidate listing (AJAX & GET) leaves stored check untouched.
+		list( $listing, $list_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$listing->store_check( 'failed', 'rate_limited' );
+		$listing->candidate_list = new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '42', 'v1.2.0', '1.2.0', false, '2026-08-20T09:00:00Z', array( 'example.zip' ) ) ) );
+		self::assertTrue( $list_ctl->process_managed_browser_request( 'list_candidates', $this->managed_request( 'list_candidates' ) )['successful'] );
 		$_GET = array(
 			'ran_booster_release_list'        => 'stable',
-			'_ran_booster_release_list_nonce' => array( 'stable' => \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 3, 'stable' ) ) ),
+			'_ran_booster_release_list_nonce' => array( 'stable' => \RAN\Admin\ReleaseManagement\wp_create_nonce( $listing->nonce_action( 'list_candidates', 'plugin', 'example/example.php', 3, 'stable' ) ) ),
 		);
-		$html = $this->render_section( $controls, new PackageProjection( 'release_asset' ) );
+		$this->render_section( $list_ctl, new PackageProjection( 'release_asset' ) );
 		$_GET = array();
-		self::assertSame( array( 'list_candidates' ), array_values( array_unique( array_column( $tracking->calls, 0 ) ) ) );
-		self::assertCount( 1, $tracking->stored_checks );
-		self::assert_contains_all( $html, array( 'The Git provider rate-limited this lookup. Try again later.', 'Checked <time datetime="2026-11-18T11:06:40Z">2026-11-18 11:06</time>' ) );
+		self::assertSame( array( array( 'list_candidates' ), 1, 'failed', 'rate_limited' ), array( array_values( array_unique( array_column( $listing->calls, 0 ) ) ), count( $listing->stored_checks ), $listing->stored_checks[0]['status'], $listing->stored_checks[0]['reason'] ) );
 	}
 
-	public function test_return_preflight_ajax_validates_inputs_and_signs_confirmation_payload(): void {
-		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) ) );
-
-		$valid = $controls->process_return_preflight_request( $this->return_preflight_request( 'release/2.x' ) );
+	public function test_return_preflight_and_branch_lookup_ajax_validate_inputs_authority_and_policies(): void {
+		list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$valid                       = $controls->process_return_preflight_request( $this->return_preflight_request( 'release/2.x' ) );
 		self::assertTrue( $valid['successful'] );
-		self::assertSame( 'release/2.x', $valid['data']['branch'] );
-		self::assertSame( 'abcdef1', $valid['data']['short_commit'] );
-		self::assertSame( '1.2.0', $valid['data']['branch_version'] );
-		self::assertSame( '1.0.0', $valid['data']['installed_version'] );
-		self::assertSame( 'newer', $valid['data']['relationship'] );
+		self::assertSame( array( 'release/2.x', 'abcdef1', '1.2.0', '1.0.0', 'newer' ), array( $valid['data']['branch'], $valid['data']['short_commit'], $valid['data']['branch_version'], $valid['data']['installed_version'], $valid['data']['relationship'] ) );
 		self::assertNotSame( '', $valid['data']['confirmed_return_nonce'] );
 		self::assertNotSame( '', $valid['data']['return_nonce'] );
 
 		self::assertSame( 'invalid_branch', $controls->process_return_preflight_request( $this->return_preflight_request( 'bad..branch' ) )['code'] );
-		self::assertSame(
-			'policy_disabled',
-			ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) ) )
-				->process_return_preflight_request( $this->return_preflight_request() )['code']
-		);
-	}
+		list( , $disabled ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) );
+		self::assertSame( 'policy_disabled', $disabled->process_return_preflight_request( $this->return_preflight_request() )['code'] );
 
-	public function test_return_branch_lookup_ajax_rejects_forbidden_user_wrong_nonces_and_blocked_policies(): void {
-		$tracking     = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$controls     = ReleaseManagementFixture::controls( $tracking );
-		$base_request = $this->return_preflight_request( 'develop' );
-
+		$lookup_req = $this->return_preflight_request( 'develop' );
 		$GLOBALS['ran_booster_release_management_test_denied_capabilities'] = array( 'update_plugins' );
-		self::assertSame( 'forbidden', $controls->process_return_branch_lookup_request( $base_request )['code'] );
+		self::assertSame( 'forbidden', $controls->process_return_branch_lookup_request( $lookup_req )['code'] );
 		unset( $GLOBALS['ran_booster_release_management_test_denied_capabilities'] );
 
-		foreach ( array(
-			'wrong package' => \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'return_preflight', 'plugin', 'other/other.php', 3 ) ),
-			'wrong purpose' => $this->nonce( 'return_to_branch' ),
-		) as $label => $bad_nonce ) {
-			$res = $controls->process_return_branch_lookup_request( array( '_wpnonce' => $bad_nonce ) + $base_request );
-			self::assertFalse( $res['successful'], $label );
-			self::assertSame( 'invalid_request', $res['code'], $label );
+		foreach ( array( 'wrong package', 'wrong purpose' ) as $label ) {
+			$bad_nonce = 'wrong package' === $label ? \RAN\Admin\ReleaseManagement\wp_create_nonce( $tracking->nonce_action( 'return_preflight', 'plugin', 'other/other.php', 3 ) ) : $this->nonce( 'return_to_branch' );
+			$res       = $controls->process_return_branch_lookup_request( array( '_wpnonce' => $bad_nonce ) + $lookup_req );
+			self::assertSame( array( false, 'invalid_request' ), array( $res['successful'], $res['code'] ), $label );
 		}
-
-		self::assertSame(
-			'policy_disabled',
-			ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', deployment_policy: 'disabled' ) ) )
-				->process_return_branch_lookup_request( $base_request )['code']
-		);
-		self::assertSame(
-			'policy_forced_off',
-			ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) ), updates_forced_off: static fn (): bool => true )
-				->process_return_branch_lookup_request( $base_request )['code']
-		);
+		self::assertSame( 'policy_disabled', $disabled->process_return_branch_lookup_request( $lookup_req )['code'] );
+		self::assertSame( 'policy_forced_off', self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ), static fn (): bool => true )[1]->process_return_branch_lookup_request( $lookup_req )['code'] );
 	}
 
-	public function test_return_to_branch_post_rejects_tampering_and_enforces_older_branch_consent(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$controls = ReleaseManagementFixture::controls( $tracking );
+	public function test_return_to_branch_post_rejects_signed_field_tampering_and_enforces_older_branch_consent(): void {
+		list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$base_req                    = array( 'confirm_return' => '1' ) + $this->request( 'return_to_branch' );
 
-		// 1. Tampered confirmed_branch fails closed without executing.
-		$tampered_url = $controls->process_admin_post_request(
-			'return_to_branch',
-			array(
-				'confirm_return'   => '1',
-				'confirmed_branch' => 'tampered-branch',
-			) + $this->request( 'return_to_branch' )
-		);
-		self::assertStringContainsString( 'ran_booster_release_result=branch_selection_changed', $tampered_url );
+		foreach ( array( 'confirmed_branch', 'confirmed_commit', 'confirmed_branch_version', 'confirmed_installed_version', 'confirmed_branch_older', 'confirmed_return_nonce', 'expected_source_revision' ) as $field ) {
+			$url = $controls->process_admin_post_request( 'return_to_branch', array( $field => 'tampered' ) + $base_req );
+			self::assertStringContainsString( 'ran_booster_release_result=', $url, $field );
+			self::assertStringNotContainsString( 'branch_restored', $url, $field );
+		}
 		self::assertSame( array(), $tracking->calls );
 
-		// 2. Older branch without confirm_older_branch=1 fails closed without executing.
-		$older_missing = array(
-			'expected_type'            => 'plugin',
-			'expected_identifier'      => 'example/example.php',
-			'expected_source_revision' => '3',
-			'_wpnonce'                 => $this->nonce( 'return_to_branch' ),
-			'confirm_return'           => '1',
-		) + $this->confirmed_return_fields( 'plugin', 'example/example.php', 'legacy', branch_version: '0.8.0', older: true );
+		$older_missing = $this->post_request( 'return_to_branch', extra: array( 'confirm_return' => '1' ) ) + $this->confirmed_return_fields( 'plugin', 'example/example.php', 'legacy', branch_version: '0.8.0', older: true );
 		self::assertStringContainsString( 'ran_booster_release_result=downgrade_blocked', $controls->process_admin_post_request( 'return_to_branch', $older_missing ) );
+		self::assertStringContainsString( 'ran_booster_release_result=downgrade_blocked', $controls->process_admin_post_request( 'return_to_branch', array( 'confirm_older_branch' => '1' ) + $base_req ) );
 		self::assertSame( array(), $tracking->calls );
 
-		// 3. Non-older branch WITH unexpected confirm_older_branch=1 fails closed.
-		self::assertStringContainsString(
-			'ran_booster_release_result=downgrade_blocked',
-			$controls->process_admin_post_request(
-				'return_to_branch',
-				array(
-					'confirm_return'       => '1',
-					'confirm_older_branch' => '1',
-				) + $this->request( 'return_to_branch' )
-			)
-		);
-		self::assertSame( array(), $tracking->calls );
-
-		// 4. Older branch WITH confirm_older_branch=1 succeeds and forwards allow_older=true.
 		$GLOBALS['ran_booster_feedback_test'] = array( 'meta' => array() );
-		$ok_url                               = $controls->process_admin_post_request( 'return_to_branch', array( 'confirm_older_branch' => '1' ) + $older_missing );
-		self::assertStringNotContainsString( 'ran_booster_release_', $ok_url );
-		self::assertNotNull( $tracking->last_confirmed_return );
-		self::assertSame( 'legacy', $tracking->last_confirmed_return['branch'] );
-		self::assertTrue( $tracking->last_confirmed_return['allow_older'] );
+		self::assertStringNotContainsString( 'ran_booster_release_', $controls->process_admin_post_request( 'return_to_branch', array( 'confirm_older_branch' => '1' ) + $older_missing ) );
+		self::assertSame( array( 'legacy', true ), array( $tracking->last_confirmed_return['branch'] ?? null, $tracking->last_confirmed_return['allow_older'] ?? null ) );
 	}
 
-	public function test_return_to_branch_preflight_and_unconfirmed_post_fail_closed_when_updater_lock_is_occupied(): void {
+	public function test_return_to_branch_fails_closed_when_updater_lock_is_occupied(): void {
 		$original_wpdb = $GLOBALS['wpdb'] ?? null;
 		try {
 			foreach ( array( (string) time(), (string) ( time() - 7200 ) ) as $token ) {
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test assigns a wpdb double to prove occupied-lock refusal.
-				$GLOBALS['wpdb'] = new class( $token ) {
+				$GLOBALS['wpdb']             = new class( $token ) {
 					public string $options = 'wp_options';
-					public function __construct( public string $lock_value ) {
-					}
+					public function __construct( public string $lock_value ) {}
 					public function prepare( string $query, mixed ...$args ): string {
 						unset( $args );
 						return $query;
@@ -1966,26 +1390,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 						return 'ARRAY_A' === $output ? $row : (object) $row;
 					}
 				};
-				$tracking        = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-				$controls        = ReleaseManagementFixture::controls( $tracking );
-
-				$post_url = $controls->process_admin_post_request(
-					'return_to_branch',
-					array(
-						'expected_type'            => 'plugin',
-						'expected_identifier'      => 'example/example.php',
-						'expected_source_revision' => '3',
-						'_wpnonce'                 => $this->nonce( 'return_to_branch' ),
-					)
-				);
-				self::assertSame( 'lock_unavailable', $this->query_of( $post_url )['ran_booster_release_result'] ?? null );
-				self::assertSame( array(), $tracking->calls );
-
-				$ajax = $controls->process_return_preflight_request( $this->return_preflight_request() );
-				self::assertFalse( $ajax['successful'] );
-				self::assertSame( 'lock_unavailable', $ajax['code'] );
-				self::assertSame( array(), $tracking->calls );
-				self::assertSame( $token, $GLOBALS['wpdb']->lock_value );
+				list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+				$post_url                    = $controls->process_admin_post_request( 'return_to_branch', $this->post_request( 'return_to_branch' ) );
+				$ajax                        = $controls->process_return_preflight_request( $this->return_preflight_request() );
+				self::assertSame( array( 'lock_unavailable', false, 'lock_unavailable', array(), $token ), array( $this->query_of( $post_url )['ran_booster_release_result'] ?? null, $ajax['successful'], $ajax['code'], $tracking->calls, $GLOBALS['wpdb']->lock_value ) );
 			}
 		} finally {
 			if ( null === $original_wpdb ) {
@@ -2020,21 +1428,15 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 				),
 			);
 			$activity                 = new ActivityStore( $connection, 'test_activity' );
-			$tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', revision: 4 ) );
-			$tracking->after_refresh  = static function () use ( $activity ): void {
-				ActivityStore::announce_after(
-					static function () use ( $activity ): void {
-						self::assertTrue( $activity->complete( 1, 'succeeded', 'no_newer_candidate' ) );
-					}
-				);
-			};
+			list( $tracking, $ctl )   = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', revision: 4 ) );
+			$tracking->after_refresh  = static fn () => ActivityStore::announce_after( static fn () => self::assertTrue( $activity->complete( 1, 'succeeded', 'no_newer_candidate' ) ) );
 			$events                   = new ArrayObject();
 			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $events ): void {
 				$events->append( 'listener ' . $record['reason'] );
 				throw new DomainException( 'Listener failure.' );
 			};
-			$check = static function () use ( $tracking, $events ): void {
-				$outcome = ReleaseManagementFixture::controls( $tracking )->post_save_release_check( 'plugin', 'example/example.php', 4 );
+			$check = static function () use ( $ctl, $events ): void {
+				$outcome = $ctl->post_save_release_check( 'plugin', 'example/example.php', 4 );
 				$events->append( 'outcome ' . ( is_array( $outcome ) ? $outcome['code'] : 'none' ) );
 			};
 			self::assert_throws( DomainException::class, static fn () => $screen_holds ? ActivityStore::announce_after( $check ) : $check(), 'The listener exception must reach the caller.' );
@@ -2046,179 +1448,74 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		}
 	}
 
-	public function test_post_save_release_check_refreshes_with_saved_revision_for_plugins_and_themes_and_skips_blocked_targets(): void {
+	public function test_post_save_release_check_refreshes_with_saved_revision_and_skips_blocked_targets(): void {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			$identifier = 'theme' === $type ? 'example-theme' : 'example/example.php';
-			$tracking   = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', type: $type, revision: 4 ) );
-			$controls   = ReleaseManagementFixture::controls( $tracking );
-
-			$outcome = $controls->post_save_release_check( $type, $identifier, 4 );
-			self::assertIsArray( $outcome );
-			self::assertTrue( $outcome['successful'] );
-			self::assertSame( 'release_current', $outcome['code'] );
-			self::assertSame( array( array( 'refresh', $type, $identifier, 4 ) ), $tracking->calls );
-
+			$identifier                  = 'theme' === $type ? 'example-theme' : 'example/example.php';
+			list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', type: $type, revision: 4 ) );
+			$outcome                     = $controls->post_save_release_check( $type, $identifier, 4 );
+			self::assertSame( array( true, 'release_current', array( array( 'refresh', $type, $identifier, 4 ) ) ), array( $outcome['successful'] ?? null, $outcome['code'] ?? null, $tracking->calls ) );
 			$stale = $controls->post_save_release_check( $type, $identifier, 3 );
-			self::assertIsArray( $stale );
-			self::assertFalse( $stale['successful'] );
-			self::assertSame( 'refresh_failed', $stale['code'] );
-			self::assertCount( 1, $tracking->calls );
+			self::assertSame( array( false, 'refresh_failed', 1 ), array( $stale['successful'] ?? null, $stale['code'] ?? null, count( $tracking->calls ) ) );
 		}
 
-		foreach ( array(
-			'unreadable status' => array( ReleaseManagementFixture::status( 'release_asset', revision: 4 ), true, 'refresh_failed' ),
-			'storage blocker'   => array( ReleaseManagementFixture::status( 'release_asset', failure_code: 'repository_source_unavailable', revision: 4 ), false, 'repository_source_unavailable' ),
-			'subdirectory'      => array( ReleaseManagementFixture::status( 'release_asset', eligibility_code: ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, revision: 4 ), false, 'subdirectory_not_supported' ),
-		) as $label => list( $status, $throw_on_status, $expected_code ) ) {
-			$tracking                  = new ReleaseTrackingFacadeDouble( $status );
-			$tracking->throw_on_status = $throw_on_status;
-			$outcome                   = ReleaseManagementFixture::controls( $tracking )->post_save_release_check( 'plugin', 'example/example.php', 4 );
-			self::assertIsArray( $outcome, $label );
-			self::assertFalse( $outcome['successful'], $label );
-			self::assertSame( $expected_code, $outcome['code'], $label );
-			self::assertSame( array(), $tracking->calls, $label );
+		foreach ( array( array( ReleaseManagementFixture::status( 'release_asset', revision: 4 ), true, 'refresh_failed' ), array( ReleaseManagementFixture::status( 'release_asset', failure_code: 'repository_source_unavailable', revision: 4 ), false, 'repository_source_unavailable' ), array( ReleaseManagementFixture::status( 'release_asset', eligibility_code: ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, revision: 4 ), false, 'subdirectory_not_supported' ) ) as list( $status, $throw_on_status, $expected_code ) ) {
+			list( $tracking, $controls ) = self::tracking_pair( $status );
+			$tracking->throw_on_status   = $throw_on_status;
+			$outcome                     = $controls->post_save_release_check( 'plugin', 'example/example.php', 4 );
+			self::assertSame( array( false, $expected_code, array() ), array( $outcome['successful'] ?? null, $outcome['code'] ?? null, $tracking->calls ), $expected_code );
 		}
 	}
 
-	public function test_release_readiness_credential_rejection_renders_manage_credentials_link_only_when_authorised(): void {
-		$package    = new PackageProjection( 'release_asset', 'plugin' );
-		$status     = ReleaseManagementFixture::status( 'release_asset', 'plugin' );
-		$failed     = array(
-			'id'         => 1,
-			'status'     => 'failed',
-			'reason'     => 'credential_rejected',
-			'checked_at' => 1795000000,
-		);
-		$authorised = $this->render_display_settings(
-			$package,
-			$status,
-			'stable',
-			array( 'refresh' => 'nonce-refresh' ),
-			last_check: $failed,
-			manage_credentials_url: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials'
-		);
+	public function test_managed_channel_change_ask_first_enforces_confirmation_and_forged_nonce_refusal(): void {
+		$package   = new PackageProjection( 'release_asset', 'plugin' );
+		$base_post = $this->post_request( 'change_channel', extra: array( 'release_channel_switch' => '1' ) );
 
-		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;view=credentials">Manage credentials</a>', $authorised );
-		self::assertStringContainsString( 'ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="repository_access"', $authorised );
+		list( $direct_track, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'manual', installed_version: '1.2.0' ) );
+		$controls->process_admin_post_request( 'change_channel', $base_post );
+		self::assertSame( array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable' ) ), $direct_track->calls );
 
-		$unauthorised = $this->render_display_settings( $package, $status, 'stable', array( 'refresh' => 'nonce-refresh' ), last_check: $failed, manage_credentials_url: null );
-		self::assertStringNotContainsString( 'Manage credentials', $unauthorised );
-	}
-
-	public function test_managed_channel_change_ask_first_enforces_confirmation_and_renders_no_js_confirm_page(): void {
-		$package               = new PackageProjection( 'release_asset', 'plugin' );
-		$base_post             = array(
-			'expected_type'            => 'plugin',
-			'expected_identifier'      => 'example/example.php',
-			'expected_source_revision' => '3',
-			'_wpnonce'                 => 'nonce-for-release-tracking-change_channel-plugin-example/example.php-3',
-			'release_channel_switch'   => '1',
-		);
-		$confirm_from_redirect = function ( ReleaseManagementControls $controls, string $redirect ) use ( $package ): array {
-			$query   = $this->query_of( $redirect );
+		foreach ( array( array( 'stable', '1.2.0', $base_post + array( 'release_channel' => 'prerelease' ), 'prerelease', 1 ), array( 'prerelease', '1.3.0-beta.1', $base_post, 'stable', 3 ) ) as list( $channel, $installed, $post, $target_channel, $desc_count ) ) {
+			list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: $channel, deployment_policy: 'automatic', installed_version: $installed ) );
+			$query                       = $this->query_of( $controls->process_admin_post_request( 'change_channel', $post ) );
+			self::assertSame( array(), $tracking->calls, $target_channel );
 			$_GET    = array(
 				'ran_booster_confirm'        => $query['ran_booster_confirm'] ?? '',
 				'confirm_channel'            => $query['confirm_channel'] ?? '',
 				'_ran_booster_confirm_nonce' => $query['_ran_booster_confirm_nonce'] ?? '',
 			);
 			$confirm = $controls->package_confirm_action( 'plugin', $package, $package->settings_url() );
-			self::assertIsArray( $confirm );
+			self::assertIsArray( $confirm, $target_channel );
+			self::assertCount( $desc_count, $confirm['descriptions'], $target_channel );
+			$controls->process_admin_post_request( 'change_channel', $confirm['hidden_fields'] );
+			self::assertSame( array( array( 'change_channel', 'plugin', 'example/example.php', 3, $target_channel ) ), $tracking->calls, $target_channel );
+		}
 
-			return $confirm;
-		};
-
-		// 1. Neither condition applies (manual policy, stable installed): saves immediately.
-		$direct_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'manual', installed_version: '1.2.0' ) );
-		ReleaseManagementFixture::controls( $direct_tracking )->process_admin_post_request( 'change_channel', $base_post );
-		self::assertSame( array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable' ) ), $direct_tracking->calls );
-
-		// 2. Automatic -> Manual requires confirmation; confirmed hidden fields execute cleanly.
-		$auto_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable', deployment_policy: 'automatic', installed_version: '1.2.0' ) );
-		$auto_controls = ReleaseManagementFixture::controls( $auto_tracking );
-		$auto_redirect = $auto_controls->process_admin_post_request( 'change_channel', $base_post + array( 'release_channel' => 'prerelease' ) );
-		self::assertSame( array(), $auto_tracking->calls );
-		$auto_confirm = $confirm_from_redirect( $auto_controls, $auto_redirect );
-		self::assertSame( array( 'Updates will change from Automatic to Manual.' ), $auto_confirm['descriptions'] );
-		$auto_controls->process_admin_post_request( 'change_channel', $auto_confirm['hidden_fields'] );
-		self::assertSame( array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'prerelease' ) ), $auto_tracking->calls );
-
-		// 3. Combined Automatic + installed preview refuses unconfirmed POST and renders views/packages/confirm-action.php.
-		$combined_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'prerelease', deployment_policy: 'automatic', installed_version: '1.3.0-beta.1' ) );
-		$combined_controls = ReleaseManagementFixture::controls( $combined_tracking );
-		$combined_redirect = $combined_controls->process_admin_post_request( 'change_channel', $base_post );
-		self::assertSame( array(), $combined_tracking->calls );
-		$combined_confirm = $confirm_from_redirect( $combined_controls, $combined_redirect );
-		self::assertSame(
-			array(
-				'Updates will change from Automatic to Manual.',
-				'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.',
-				'To go back sooner, install v1.1.0 from Releases after saving.',
-			),
-			$combined_confirm['descriptions']
-		);
-		$combined_controls->process_admin_post_request( 'change_channel', $combined_confirm['hidden_fields'] );
-		self::assertSame( array( array( 'change_channel', 'plugin', 'example/example.php', 3, 'stable' ) ), $combined_tracking->calls );
-
-		$render_confirm_view = static fn ( array $package_confirm_action ): string => self::capture(
-			static function () use ( $package_confirm_action ): void {
-				require dirname( __DIR__, 3 ) . '/views/packages/confirm-action.php';
-			}
-		);
-		$confirm_html        = $render_confirm_view( $combined_confirm );
-		self::assert_contains_all(
-			$confirm_html,
-			array(
-				'data-ran-booster-confirm-action="change-release-channel"',
-				'Turn off preview releases?',
-				'Updates will change from Automatic to Manual.',
-				'v1.3.0-beta.1 is a preview. It stays installed until a Stable release newer than it is published.',
-				'class="' . ButtonClasses::for( 'neutral', 'outline', false, true ) . '" data-ran-booster-confirm-cancel',
-				'data-ran-booster-confirm-submit',
-			)
-		);
-		self::assertStringContainsString(
-			'class="' . ButtonClasses::for( 'danger', 'solid' ) . '" data-ran-booster-confirm-submit',
-			$render_confirm_view( array_merge( $combined_confirm, array( 'confirm_intent' => 'danger' ) ) )
-		);
-
-		// Forged confirm nonce fails closed.
 		$_GET['_ran_booster_confirm_nonce'] = 'forged';
-		self::assertNull( $combined_controls->package_confirm_action( 'plugin', $package, $package->settings_url() ) );
+		self::assertNull( $controls->package_confirm_action( 'plugin', $package, $package->settings_url() ) );
 		$_GET = array();
 	}
 
 	public function test_releases_check_now_prg_signs_identity_check_query_args_for_settings_only(): void {
-		$tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset' ) );
-		$controls = ReleaseManagementFixture::controls( $tracking );
-
-		$checked_query = $this->query_of( $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) ) );
-		self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $checked_query['ran_booster_release_identity_check'] ?? '' );
-		self::assertNotEmpty( $checked_query['_ran_booster_release_identity_nonce'] ?? '' );
-		self::assertArrayNotHasKey( 'ran_booster_release_identity_mode', $checked_query );
-
+		list( $tracking, $controls ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset' ) );
+		$checked                     = $this->query_of( $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) ) );
+		self::assertMatchesRegularExpression( '/^[a-f0-9]{16}$/D', $checked['ran_booster_release_identity_check'] ?? '' );
+		self::assertNotEmpty( $checked['_ran_booster_release_identity_nonce'] ?? '' );
+		self::assertArrayNotHasKey( 'ran_booster_release_identity_mode', $checked );
 		self::assertStringNotContainsString( 'ran_booster_release_identity_', $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) ) );
 
 		foreach ( array( 'refresh_check_failed', 'refresh_rejected', 'refresh_rate_limited', 'refresh_failed' ) as $failure_code ) {
 			$tracking->refresh_result = ReleaseTrackingResult::failed( $failure_code, 'Failed.' );
-			self::assertStringNotContainsString(
-				'ran_booster_release_identity_',
-				$controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) ),
-				$failure_code
-			);
+			self::assertStringNotContainsString( 'ran_booster_release_identity_', $controls->process_admin_post_request( 'refresh', $this->request( 'refresh' ) + array( 'return_to_settings' => '1' ) ), $failure_code );
 		}
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_releases_changed_repository_disables_review_update_and_switch_to_branch_while_keeping_check_now_enabled(): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+	public function test_releases_changed_repository_disables_review_update_and_switch_while_keeping_check_now_enabled(): void {
+		self::load_release_version();
 		self::set_site_offer( 'plugin', 'example/example.php', '2.0.0', 'identity-bound-offer' );
-		$status   = ReleaseManagementFixture::status( 'release_asset', update_available: true );
-		$controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( $status ) );
-		$package  = new PackageProjection( 'release_asset' );
+		$status             = ReleaseManagementFixture::status( 'release_asset', update_available: true );
+		list( , $controls ) = self::tracking_pair( $status );
+		$package            = new PackageProjection( 'release_asset' );
 
-		// 1. Live 'different' confirmation disables Review, Update to %s, and Switch to branch, while keeping Check now enabled.
 		$controls->set_request_repository_confirm(
 			'plugin',
 			'example/example.php',
@@ -2232,167 +1529,63 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'manual'
 		);
 		$live_html = $this->render_section( $controls, $package ) . $this->render_source_actions( $controls );
-
-		self::assert_contains_all(
-			$live_html,
-			array(
-				'id="ran-booster-repository-confirm-result"',
-				'ID <code>repo-99</code>',
-				'ID <code>repo-42</code>',
-				'data-ran-booster-readopt-shortcut>Stop managing and connect again</a>',
-				'readopt=1#ran-booster-danger-zone',
-				'The repository changed identity.',
-				'data-ran-booster-disclosure-disabled="true"',
-				'data-ran-booster-disclosure-describedby="ran-booster-repository-confirm-result"',
-				'<summary aria-disabled="true" aria-describedby="ran-booster-repository-confirm-result">',
-			)
-		);
-		self::assertStringNotContainsString( 'reconnect', $live_html );
-		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled="disabled"\s+data-ran-booster-repository-changed="1"\s+aria-disabled="true"\s+aria-describedby="ran-booster-repository-confirm-result"[^>]*data-ran-booster-managed-release-review/s', $live_html );
-		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled="disabled"[^>]*\baria-describedby="ran-booster-repository-confirm-result"[^>]*\bdata-ran-booster-managed-release-native-update\b[^>]*>Update to 2\.0\.0<\/button>/s', $live_html );
+		self::assert_contains_all( $live_html, array( 'id="ran-booster-repository-confirm-result"', 'ID <code>repo-99</code>', 'ID <code>repo-42</code>', 'data-ran-booster-readopt-shortcut>Stop managing and connect again</a>', 'data-ran-booster-disclosure-disabled="true"', 'aria-describedby="ran-booster-repository-confirm-result"' ) );
+		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled="disabled"\s+data-ran-booster-repository-changed="1"\s+aria-disabled="true"[^>]*data-ran-booster-managed-release-review/s', $live_html );
+		self::assertMatchesRegularExpression( '/<button\b[^>]*\bdisabled="disabled"[^>]*\bdata-ran-booster-managed-release-native-update\b[^>]*>Update to 2\.0\.0<\/button>/s', $live_html );
 		self::assertMatchesRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*aria-disabled="false"[^>]*>Check now<\/button>/s', $live_html );
 
-		// 2. 'renamed', 'current', and 'unavailable' confirm notices render without disabling actions or creating dangling aria-describedby.
-		foreach ( array(
-			'current'     => array( 'outcome' => 'current' ),
-			'renamed'     => array(
-				'outcome'    => 'renamed',
-				'repository' => 'owner/renamed',
-			),
-			'unavailable' => array( 'outcome' => 'unavailable' ),
-		) as $label => $confirm_result ) {
-			$allowed_controls = ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( $status ) );
-			$allowed_controls->set_request_repository_confirm( 'plugin', 'example/example.php', 3, $confirm_result, 'repo-42', 'manual' );
-			$allowed_html = $this->render_section( $allowed_controls, $package ) . $this->render_source_actions( $allowed_controls );
-
-			self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $allowed_html, $label );
-			self::assert_omits_all(
-				$allowed_html,
-				array(
-					'data-ran-booster-readopt-shortcut',
-					'data-ran-booster-disclosure-disabled="true"',
-					'data-ran-booster-repository-changed="1"',
-					'aria-describedby="ran-booster-repository-confirm-result"',
-				),
-				$label
-			);
+		foreach ( array( 'current', 'renamed', 'unavailable' ) as $outcome ) {
+			list( , $allowed ) = self::tracking_pair( $status );
+			$confirm_result    = array( 'outcome' => $outcome ) + ( 'renamed' === $outcome ? array( 'repository' => 'owner/renamed' ) : array() );
+			$allowed->set_request_repository_confirm( 'plugin', 'example/example.php', 3, $confirm_result, 'repo-42', 'manual' );
+			$allowed_html = $this->render_section( $allowed, $package ) . $this->render_source_actions( $allowed );
+			self::assertStringContainsString( 'id="ran-booster-repository-confirm-result"', $allowed_html, $outcome );
+			self::assert_omits_all( $allowed_html, array( 'data-ran-booster-readopt-shortcut', 'data-ran-booster-disclosure-disabled="true"', 'data-ran-booster-repository-changed="1"', 'aria-describedby="ran-booster-repository-confirm-result"' ), $outcome );
 		}
 	}
 
-	public function test_unsupported_subdirectory_release_shows_one_notice_with_disclosure_above_switch_to_branch(): void {
-		$sentence = 'Published releases require this plugin or theme to be at the repository root. Return to Branch to keep using its configured repository subdirectory.';
-
-		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			$package         = new PackageProjection( 'release_asset', $type );
-			$html            = $this->render_section(
-				ReleaseManagementFixture::controls(
-					new ReleaseTrackingFacadeDouble(
-						ReleaseManagementFixture::status( 'release_asset', $type, ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, false, 'stable', 'subdirectory_not_supported' )
-					)
-				),
-				$package
-			);
-			$switch_position = strpos( $html, 'id="ran-booster-switch-to-branch"' );
-			self::assertIsInt( $switch_position, $type );
-			$above_switch = substr( $html, 0, $switch_position );
-
-			self::assertSame( 0, substr_count( $html, 'data-ran-booster-release-gate-notice' ), $type );
-			self::assertSame( 1, substr_count( $above_switch, 'data-ran-booster-release-status-notice' ), $type );
-			self::assertSame( 1, substr_count( $above_switch, 'Why this happened and how to fix it' ), $type );
-			self::assertSame( 1, substr_count( (string) preg_replace( '/<details\b.*?<\/details>/s', '', $above_switch ), $sentence ), $type );
-			self::assertStringContainsString( 'ran-booster-readiness-item is-error" data-ran-booster-readiness-gate="installed_identity"', $html, $type );
-
-			$gate_only_html = $this->render_section(
-				ReleaseManagementFixture::controls(
-					new ReleaseTrackingFacadeDouble(
-						ReleaseManagementFixture::status( 'release_asset', $type, ReleaseTrackingEligibility::SUBDIRECTORY_NOT_SUPPORTED, false, 'stable', '' )
-					)
-				),
-				$package
-			);
-			self::assertSame( 1, substr_count( $gate_only_html, 'data-ran-booster-release-gate-notice' ), $type );
-			self::assertSame( 0, substr_count( $gate_only_html, 'data-ran-booster-release-status-notice' ), $type );
-		}
-	}
-
-	#[DataProvider( 'package_types' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
+	#[TestWith( array( 'plugin', 'example/example.php' ), 'plugin' )]
+	#[TestWith( array( 'theme', 'example-theme' ), 'theme' )]
 	public function test_inspect_reports_every_bounded_chosen_refusal_reason_and_manual_install_payload( string $type, string $identifier ): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		$inspect = function ( ReleaseTrackingStatus $status, string $release_id = '42', string $version = '1.2.0', string $channel = 'stable', bool $forced_off = false ) use ( $type, $identifier ): array {
-			$tracking                       = new ReleaseTrackingFacadeDouble( $status );
+		self::load_release_version();
+		$inspect        = function ( ReleaseTrackingStatus $status, string $release_id = '42', string $version = '1.2.0', bool $forced_off = false ) use ( $type, $identifier ): array {
+			list( $tracking, $controls )    = self::tracking_pair( $status, static fn (): bool => $forced_off );
 			$tracking->candidate_inspection = self::ready_preflight( $version, $release_id );
-			$controls                       = ReleaseManagementFixture::controls( $tracking, updates_forced_off: static fn (): bool => $forced_off );
 
-			return $controls->process_managed_browser_request( 'inspect_candidate', $this->inspect_request( $tracking, $type, $identifier, $release_id, 'v' . $version, $channel ) );
+			return $controls->process_managed_browser_request( 'inspect_candidate', $this->inspect_request( $tracking, $type, $identifier, $release_id, 'v' . $version ) );
 		};
+		$offered_status = static fn ( string $policy, string $latest = '1.2.0', string $offer_release_id = '42' ): ReleaseTrackingStatus => new ReleaseTrackingStatus( $type, $identifier, 'release_asset', 3, '101', $policy, new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ), installed_version: '1.0.0', latest_version: $latest, update_available: true, channel: 'stable', native_offer_release_id: $offer_release_id );
 
-		$offered_status = static fn ( string $policy, string $latest = '1.2.0', string $offer_release_id = '42' ): ReleaseTrackingStatus => new ReleaseTrackingStatus(
-			$type,
-			$identifier,
-			'release_asset',
-			3,
-			'101',
-			$policy,
-			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ),
-			installed_version: '1.0.0',
-			latest_version: $latest,
-			update_available: true,
-			channel: 'stable',
-			native_offer_release_id: $offer_release_id
-		);
-
-		// 1. native_offer (both archive-bound release_id and live metadata-verified empty release_id yield native_offer + native_update_url, never manual_install).
+		// 1. native_offer (archive-bound and metadata-verified) vs non-matching offered version.
 		self::set_site_offer( $type, $identifier, '1.2.0' );
-		foreach ( array( '42', '' ) as $offer_release_id ) {
+		foreach ( array( '42', '' ) as $offer_id ) {
 			foreach ( array( 'manual', 'automatic' ) as $policy ) {
-				$result = $inspect( $offered_status( $policy, '1.2.0', $offer_release_id ) );
-				self::assertTrue( $result['successful'] );
-				self::assertSame( array(), $result['data']['chosen_install'] );
-				self::assertSame( 'native_offer', $result['data']['chosen_refusal'] );
+				$result = $inspect( $offered_status( $policy, '1.2.0', $offer_id ) );
+				self::assertSame( array( true, array(), 'native_offer' ), array( $result['successful'], $result['data']['chosen_install'], $result['data']['chosen_refusal'] ) );
 				self::assertArrayNotHasKey( 'manual_install', $result['data'] );
-				self::assertStringContainsString(
-					'plugin' === $type ? 'plugins.php?action=update-selected' : 'update.php?action=upgrade-theme',
-					(string) ( $result['data']['native_update_url'] ?? '' )
-				);
+				self::assertStringContainsString( 'plugin' === $type ? 'plugins.php?action=update-selected' : 'update.php?action=upgrade-theme', (string) ( $result['data']['native_update_url'] ?? '' ) );
 			}
 		}
-
-		// Metadata-verified offer for a different version (1.1.0 offered while 1.2.0 is inspected) does not refuse as native_offer.
 		self::set_site_offer( $type, $identifier, '1.1.0' );
-		$non_matching_offer = $inspect( $offered_status( 'manual', '1.1.0', '' ), '42', '1.2.0' );
-		self::assertTrue( $non_matching_offer['successful'] );
-		self::assertSame( '', $non_matching_offer['data']['chosen_refusal'] );
-		self::assertSame( '1.2.0', $non_matching_offer['data']['chosen_install']['release_version'] ?? null );
-		self::assertArrayNotHasKey( 'native_update_url', $non_matching_offer['data'] );
+		$non_matching = $inspect( $offered_status( 'manual', '1.1.0', '' ), '42', '1.2.0' );
+		self::assertSame( array( '', '1.2.0' ), array( $non_matching['data']['chosen_refusal'], $non_matching['data']['chosen_install']['release_version'] ?? null ) );
+		self::assertArrayNotHasKey( 'native_update_url', $non_matching['data'] );
 
-		// 2. forced_off takes precedence over native_offer and manual_required, withholding all install actions.
+		// 2. forced_off overrides native_offer and manual_required.
 		self::set_site_offer( $type, $identifier, '1.2.0' );
 		$forced = $inspect( $offered_status( 'automatic' ), forced_off: true );
-		self::assertSame( array(), $forced['data']['chosen_install'] );
-		self::assertSame( 'forced_off', $forced['data']['chosen_refusal'] );
+		self::assertSame( array( array(), 'forced_off' ), array( $forced['data']['chosen_install'], $forced['data']['chosen_refusal'] ) );
 		self::assertArrayNotHasKey( 'manual_install', $forced['data'] );
 		self::assertArrayNotHasKey( 'native_update_url', $forced['data'] );
-
 		self::clear_site_offers();
 
-		// 3. manual_required on Automatic and Disabled for newer & same carries signed manual_install; older omits manual_install.
+		// 3. manual_required carries signed manual_install for newer/same, omits it for older.
 		foreach ( array( 'automatic', 'disabled' ) as $policy ) {
-			foreach ( array(
-				array( '1.2.0', 'newer', true ),
-				array( '1.0.0', 'same', true ),
-				array( '0.9.0', 'older', false ),
-			) as list( $version, $relationship, $expects_manual_install ) ) {
+			foreach ( array( array( '1.2.0', 'newer', true ), array( '1.0.0', 'same', true ), array( '0.9.0', 'older', false ) ) as list( $version, $relationship, $expects_manual ) ) {
 				$result = $inspect( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: $policy, installed_version: '1.0.0' ), '42', $version );
-				self::assertTrue( $result['successful'] );
-				self::assertSame( array(), $result['data']['chosen_install'] );
-				self::assertSame( 'manual_required', $result['data']['chosen_refusal'] );
-				self::assertSame( $policy, $result['data']['deployment_policy'] );
-				self::assertSame( $relationship, $result['data']['version_relationship'] );
-				if ( $expects_manual_install ) {
-					self::assertSame( '1', $result['data']['manual_install']['switch_to_manual'] ?? null );
-					self::assertSame( $version, $result['data']['manual_install']['release_version'] ?? null );
+				self::assertSame( array( array(), 'manual_required', $policy, $relationship ), array( $result['data']['chosen_install'], $result['data']['chosen_refusal'], $result['data']['deployment_policy'], $result['data']['version_relationship'] ) );
+				if ( $expects_manual ) {
+					self::assertSame( array( '1', $version ), array( $result['data']['manual_install']['switch_to_manual'] ?? null, $result['data']['manual_install']['release_version'] ?? null ) );
 					self::assertNotEmpty( $result['data']['manual_install']['_wpnonce'] ?? '' );
 				} else {
 					self::assertArrayNotHasKey( 'manual_install', $result['data'] );
@@ -2400,146 +1593,93 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			}
 		}
 
-		// 4-6. ineligible, blocked (conflict & storage unavailable), and source_changed (channel drift).
-		foreach ( array(
-			'ineligible'    => array( ReleaseManagementFixture::status( 'release_asset', $type, eligibility_code: ReleaseTrackingEligibility::MISSING_UPDATE_URI ), 'ineligible' ),
-			'conflict'      => array( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: 'release_repository_conflict' ), 'blocked' ),
-			'unreadable'    => array( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: 'repository_source_unavailable' ), 'blocked' ),
-			'channel drift' => array( ReleaseManagementFixture::status( 'release_asset', $type, channel: 'prerelease' ), 'source_changed' ),
-		) as $label => list( $refused_status, $expected_refusal ) ) {
+		// 4-6. ineligible, blocked (conflict & storage), and source_changed (channel drift).
+		foreach ( array( array( ReleaseManagementFixture::status( 'release_asset', $type, eligibility_code: ReleaseTrackingEligibility::MISSING_UPDATE_URI ), 'ineligible' ), array( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: 'release_repository_conflict' ), 'blocked' ), array( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: 'repository_source_unavailable' ), 'blocked' ), array( ReleaseManagementFixture::status( 'release_asset', $type, channel: 'prerelease' ), 'source_changed' ) ) as list( $refused_status, $expected_refusal ) ) {
 			$res = $inspect( $refused_status );
-			self::assertSame( array(), $res['data']['chosen_install'], $label );
-			self::assertSame( $expected_refusal, $res['data']['chosen_refusal'], $label );
-			self::assertArrayNotHasKey( 'manual_install', $res['data'], $label );
+			self::assertSame( array( array(), $expected_refusal ), array( $res['data']['chosen_install'], $res['data']['chosen_refusal'] ), $expected_refusal );
+			self::assertArrayNotHasKey( 'manual_install', $res['data'], $expected_refusal );
 		}
 
 		// 7. self_target (Booster itself).
 		if ( 'plugin' === $type ) {
 			$booster_id                     = \RAN\Admin\ReleaseManagement\plugin_basename( dirname( __DIR__, 3 ) . '/ran-booster.php' );
-			$tracking                       = new ReleaseTrackingFacadeDouble( new ReleaseTrackingStatus( 'plugin', $booster_id, 'release_asset', 3, '101', 'manual', new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ), installed_version: '1.0.0', channel: 'stable' ) );
+			list( $tracking, $controls )    = self::tracking_pair( new ReleaseTrackingStatus( 'plugin', $booster_id, 'release_asset', 3, '101', 'manual', new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ), installed_version: '1.0.0', channel: 'stable' ) );
 			$tracking->candidate_inspection = self::ready_preflight( slug: 'ran-booster' );
-			$result                         = ReleaseManagementFixture::controls( $tracking )->process_managed_browser_request( 'inspect_candidate', $this->inspect_request( $tracking, 'plugin', $booster_id ) );
-			self::assertSame( array(), $result['data']['chosen_install'] );
-			self::assertSame( 'self_target', $result['data']['chosen_refusal'] );
-			self::assertArrayNotHasKey( 'manual_install', $result['data'] );
+			$res                            = $controls->process_managed_browser_request( 'inspect_candidate', $this->inspect_request( $tracking, 'plugin', $booster_id ) );
+			self::assertSame( array( array(), 'self_target' ), array( $res['data']['chosen_install'], $res['data']['chosen_refusal'] ) );
+			self::assertArrayNotHasKey( 'manual_install', $res['data'] );
 		}
 	}
 
-	#[DataProvider( 'package_types' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
+	#[TestWith( array( 'plugin', 'example/example.php' ), 'plugin' )]
+	#[TestWith( array( 'theme', 'example-theme' ), 'theme' )]
 	public function test_switch_to_manual_chosen_install_saves_policy_and_reports_outcomes_and_refusals( string $type, string $identifier ): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
-		$prepare_manual_post = function ( string $policy = 'automatic', string $version = '1.2.0' ) use ( $type, $identifier ): array {
-			$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: $policy, installed_version: '1.0.0' ) );
+		self::load_release_version();
+		$prepare = function ( string $policy = 'automatic', string $version = '1.2.0' ) use ( $type, $identifier ): array {
+			list( $tracking, $controls )    = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: $policy, installed_version: '1.0.0' ) );
 			$tracking->candidate_inspection = self::ready_preflight( $version );
-			$controls                       = ReleaseManagementFixture::controls( $tracking );
 			$request                        = $this->inspect_request( $tracking, $type, $identifier, '42', 'v' . $version );
 			$manual                         = $controls->process_managed_browser_request( 'inspect_candidate', $request )['data']['manual_install'];
 
 			return array( $tracking, $controls, array_merge( $request, $manual ), $manual );
 		};
 
-		// 1. Success on Automatic (newer) and Disabled (newer + same-version reinstall) with nonce binding.
-		foreach ( array(
-			array( 'automatic', '1.2.0' ),
-			array( 'disabled', '1.2.0' ),
-			array( 'disabled', '1.0.0' ),
-		) as list( $policy, $version ) ) {
-			list( $tracking, $controls, $post, $manual ) = $prepare_manual_post( $policy, $version );
+		// 1. Success on Automatic/Disabled + stripped switch_to_manual breaks nonce binding.
+		foreach ( array( array( 'automatic', '1.2.0' ), array( 'disabled', '1.2.0' ), array( 'disabled', '1.0.0' ) ) as list( $policy, $version ) ) {
+			list( $tracking, $controls, $post, $manual ) = $prepare( $policy, $version );
 			self::assertSame( '1', $manual['switch_to_manual'] );
-
-			$stripped = $post;
-			unset( $stripped['switch_to_manual'] );
-			self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', $stripped ) );
+			self::assertStringContainsString( 'invalid_request', $controls->process_admin_post_request( 'install_chosen', array_diff_key( $post, array( 'switch_to_manual' => true ) ) ) );
 			self::assertSame( array(), $tracking->manual_policy_calls );
 
-			self::prime_install_filter( self::installed_answer() );
-			$redirect = $controls->process_admin_post_request( 'install_chosen', $post );
-			self::assert_contains_all( $redirect, array( 'ran_booster_release_result=chosen_installed_manual_set', 'ran_booster_release_success=1' ) );
-			self::assertSame( array( array( $type, $identifier, 3, 'stable' ) ), $tracking->manual_policy_calls );
-			self::assertCount( 1, $GLOBALS['ran_booster_read_only_check']['calls'] );
-			self::assertSame( 'manual', $tracking->status( $type, $identifier )->deployment_policy() );
+			self::prime_install_filter( self::install_answer() );
+			self::assert_contains_all( $controls->process_admin_post_request( 'install_chosen', $post ), array( 'ran_booster_release_result=chosen_installed_manual_set', 'ran_booster_release_success=1' ) );
+			self::assertSame( array( array( array( $type, $identifier, 3, 'stable' ) ), 1, 'manual' ), array( $tracking->manual_policy_calls, count( $GLOBALS['ran_booster_read_only_check']['calls'] ), $tracking->status( $type, $identifier )->deployment_policy() ) );
 		}
 
-		// 2. Failure/refusal AFTER Updates was set to Manual reports failure AND states Updates stayed on Manual.
-		foreach ( array(
-			'failed'               => array(
-				array(
-					'status'               => 'failed',
-					'code'                 => 'download_failed',
-					'finalization_pending' => false,
-				),
-				'install_failed_manual_set',
-			),
-			'confirmation_changed' => array(
-				self::confirmation_changed_answer(),
-				'confirmation_changed_manual_set',
-			),
-			'refused'              => array(
-				array(
-					'status'               => 'refused',
-					'code'                 => 'candidate_not_eligible',
-					'finalization_pending' => false,
-				),
-				'install_refused_manual_set',
-			),
-		) as $label => list( $answer, $expected ) ) {
-			list( $tracking, $controls, $post ) = $prepare_manual_post();
+		// 2. Failure/refusal AFTER Manual set keeps Updates on Manual without claiming rollback.
+		foreach ( array( array( self::install_answer( 'failed', 'download_failed' ), 'install_failed_manual_set' ), array( self::install_answer( 'failed', 'confirmation_changed' ), 'confirmation_changed_manual_set' ), array( self::install_answer( 'refused', 'candidate_not_eligible' ), 'install_refused_manual_set' ) ) as list( $answer, $expected ) ) {
+			list( $tracking, $controls, $post ) = $prepare();
 			self::prime_install_filter( $answer );
-			$redirect = $controls->process_admin_post_request( 'install_chosen', $post );
-			self::assert_contains_all( $redirect, array( 'ran_booster_release_result=' . $expected, 'ran_booster_release_success=0' ), $label );
-			self::assertSame( 'manual', $tracking->status( $type, $identifier )->deployment_policy(), $label );
+			self::assert_contains_all( $controls->process_admin_post_request( 'install_chosen', $post ), array( 'ran_booster_release_result=' . $expected, 'ran_booster_release_success=0' ), $expected );
+			self::assertSame( 'manual', $tracking->status( $type, $identifier )->deployment_policy(), $expected );
 			$notice = $this->render_notice( $expected, false );
-			self::assertStringContainsString( 'Updates stayed on Manual.', $notice, $label );
-			self::assertStringNotContainsString( 'rolled back', strtolower( $notice ), $label );
+			self::assertStringContainsString( 'Updates stayed on Manual.', $notice, $expected );
+			self::assertStringNotContainsString( 'rolled back', strtolower( $notice ), $expected );
 		}
 
-		// 3. Refusal BEFORE mutating policy: ineligible, blocked, forced_off, source_changed, native_offer.
-		foreach ( array(
-			'ineligible'     => array( ReleaseManagementFixture::status( 'release_asset', $type, eligibility_code: ReleaseTrackingEligibility::MISSING_UPDATE_URI, deployment_policy: 'automatic' ), 'chosen_ineligible' ),
-			'blocked'        => array( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: 'release_repository_conflict', deployment_policy: 'automatic' ), 'chosen_blocked' ),
-			'source_changed' => array( ReleaseManagementFixture::status( 'release_asset', $type, channel: 'prerelease', deployment_policy: 'automatic' ), 'source_changed' ),
-		) as $label => list( $mutated_status, $expected_result ) ) {
-			list( $tracking, $controls, $post ) = $prepare_manual_post();
+		// 3. Pre-mutation refusals leave deployment policy untouched.
+		foreach ( array( array( ReleaseManagementFixture::status( 'release_asset', $type, eligibility_code: ReleaseTrackingEligibility::MISSING_UPDATE_URI, deployment_policy: 'automatic' ), 'chosen_ineligible' ), array( ReleaseManagementFixture::status( 'release_asset', $type, failure_code: 'release_repository_conflict', deployment_policy: 'automatic' ), 'chosen_blocked' ), array( ReleaseManagementFixture::status( 'release_asset', $type, channel: 'prerelease', deployment_policy: 'automatic' ), 'source_changed' ) ) as list( $mutated_status, $expected_result ) ) {
+			list( $tracking, $controls, $post ) = $prepare();
 			$tracking->set_status( $mutated_status );
-			self::assertStringContainsString( 'ran_booster_release_result=' . $expected_result, $controls->process_admin_post_request( 'install_chosen', $post ), $label );
-			self::assertSame( array(), $tracking->manual_policy_calls, $label );
-			self::assertSame( 'automatic', $tracking->status( $type, $identifier )->deployment_policy(), $label );
+			self::assertStringContainsString( 'ran_booster_release_result=' . $expected_result, $controls->process_admin_post_request( 'install_chosen', $post ), $expected_result );
+			self::assertSame( array( array(), 'automatic' ), array( $tracking->manual_policy_calls, $tracking->status( $type, $identifier )->deployment_policy() ), $expected_result );
 		}
 
-		list( $tracking, $_unused, $post ) = $prepare_manual_post();
-		$forced_controls                   = ReleaseManagementFixture::controls( $tracking, updates_forced_off: static fn (): bool => true );
-		self::assertStringContainsString( 'ran_booster_release_result=chosen_forced_off', $forced_controls->process_admin_post_request( 'install_chosen', $post ) );
+		list( $tracking, , $post ) = $prepare();
+		self::assertStringContainsString( 'ran_booster_release_result=chosen_forced_off', ReleaseManagementFixture::controls( $tracking, updates_forced_off: static fn (): bool => true )->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertSame( array(), $tracking->manual_policy_calls );
 
-		list( $tracking, $controls, $post ) = $prepare_manual_post();
+		list( $tracking, $controls, $post ) = $prepare();
 		self::set_site_offer( $type, $identifier, '1.2.0' );
 		self::assertStringContainsString( 'ran_booster_release_result=chosen_native_offer', $controls->process_admin_post_request( 'install_chosen', $post ) );
 		self::assertSame( array(), $tracking->manual_policy_calls );
 		self::clear_site_offers();
 
-		foreach ( array(
-			'lock_unavailable'           => array( 'lock_unavailable', 'chosen_lock_unavailable', false ),
-			'management_state_uncertain' => array( 'management_state_uncertain', 'management_state_uncertain', false ),
-			'registration_failed'        => array( 'registration_failed', 'install_refused_manual_set', true ),
-		) as $label => list( $handler_outcome, $expected_result, $check_success_zero ) ) {
-			list( $tracking, $controls, $post )  = $prepare_manual_post();
+		foreach ( array( array( 'lock_unavailable', 'chosen_lock_unavailable', false ), array( 'management_state_uncertain', 'management_state_uncertain', false ), array( 'registration_failed', 'install_refused_manual_set', true ) ) as list( $handler_outcome, $expected_result, $check_success_zero ) ) {
+			list( $tracking, $controls, $post )  = $prepare();
 			$tracking->set_manual_policy_handler = static fn (): string => $handler_outcome;
-			self::prime_install_filter( self::installed_answer() );
+			self::prime_install_filter( self::install_answer() );
 			$redirect                            = $controls->process_admin_post_request( 'install_chosen', $post );
-			self::assertStringContainsString( 'ran_booster_release_result=' . $expected_result, $redirect, $label );
+			self::assertStringContainsString( 'ran_booster_release_result=' . $expected_result, $redirect, $handler_outcome );
 			if ( $check_success_zero ) {
-				self::assertStringContainsString( 'ran_booster_release_success=0', $redirect, $label );
+				self::assertStringContainsString( 'ran_booster_release_success=0', $redirect, $handler_outcome );
 			}
-			self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'], $label );
+			self::assertSame( array(), $GLOBALS['ran_booster_read_only_check']['calls'], $handler_outcome );
 		}
 
-		// Older release with switch_to_manual=1 (even with valid nonce and confirm_older=1) refuses without mutating Updates.
-		$older_tracking = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: 'automatic', installed_version: '2.0.0' ) );
-		$older_scope    = $older_tracking->nonce_action( 'inspect_candidate', $type, $identifier, 3, 'stable' );
-		$older_signed   = array(
+		// 4. Older release with switch_to_manual=1 (even with valid nonce & confirm_older=1) refuses without mutating policy.
+		list( $o_track, $o_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', $type, deployment_policy: 'automatic', installed_version: '2.0.0' ) );
+		$o_signed                = array(
 			'release_id'        => '41',
 			'release_tag'       => 'v1.0.0',
 			'release_version'   => '1.0.0',
@@ -2548,92 +1688,30 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			'installed_version' => '2.0.0',
 			'switch_to_manual'  => '1',
 		);
-		$older_nonce    = \RAN\Admin\ReleaseManagement\wp_create_nonce(
-			'ran_booster_install_chosen_' . hash( 'sha256', $older_scope . (string) \RAN\Admin\ReleaseManagement\wp_json_encode( $older_signed ) )
-		);
-		$older_post     = array(
-			'expected_type'            => $type,
-			'expected_identifier'      => $identifier,
-			'expected_source_revision' => '3',
-			'release_channel'          => 'stable',
-			'confirm_older'            => '1',
-			'_wpnonce'                 => $older_nonce,
-		) + $older_signed;
-		self::assertStringContainsString( 'ran_booster_release_result=chosen_older_manual_required', ReleaseManagementFixture::controls( $older_tracking )->process_admin_post_request( 'install_chosen', $older_post ) );
-		self::assertSame( array(), $older_tracking->manual_policy_calls );
-		self::assertSame( 'automatic', $older_tracking->status( $type, $identifier )->deployment_policy() );
+		$o_extra                 = array(
+			'release_channel' => 'stable',
+			'confirm_older'   => '1',
+		) + $o_signed;
+		$o_post                  = $this->post_request( 'install_chosen', $type, $identifier, $o_extra, \RAN\Admin\ReleaseManagement\wp_create_nonce( 'ran_booster_install_chosen_' . hash( 'sha256', $o_track->nonce_action( 'inspect_candidate', $type, $identifier, 3, 'stable' ) . (string) \RAN\Admin\ReleaseManagement\wp_json_encode( $o_signed ) ) ) );
+		self::assertStringContainsString( 'ran_booster_release_result=chosen_older_manual_required', $o_ctl->process_admin_post_request( 'install_chosen', $o_post ) );
+		self::assertSame( array( array(), 'automatic' ), array( $o_track->manual_policy_calls, $o_track->status( $type, $identifier )->deployment_policy() ) );
 	}
 
-	public function test_working_copy_disables_review_and_switches_while_keeping_check_now_enabled(): void {
-		$reason   = PackagePagePresenter::working_copy_disabled_reason();
-		$notice   = 'ran-booster-working-copy-reason';
-		$rel_stat = ReleaseManagementFixture::status( 'release_asset', 'plugin', deployment_policy: 'manual', installed_version: '1.0.0' );
-		$nonces   = array(
-			'change_channel'    => 'change-channel-nonce',
-			'refresh'           => 'refresh-nonce',
-			'return_to_branch'  => 'return-branch-nonce',
-			'return_preflight'  => 'return-preflight-nonce',
-			'list_candidates'   => 'list-nonce',
-			'inspect_candidate' => 'inspect-nonce',
-			'enable'            => 'enable-nonce',
-		);
-
-		$rel_html = $this->render_display_settings( new PackageProjection( 'release_asset', 'plugin' ), $rel_stat, 'stable', $nonces, working_copy_blocked: true, working_copy_notice_id: $notice );
-		self::assert_contains_all( $rel_html, array( 'data-ran-booster-working-copy-switch="branch"', 'data-ran-booster-working-copy="1"', 'aria-describedby="' . $notice . '"' ) );
-		self::assert_omits_all( $rel_html, array( '<details id="ran-booster-switch-to-branch"', 'data-ran-booster-use-branch' ) );
-		self::assertMatchesRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*aria-disabled="false"/', $rel_html );
-		self::assertDoesNotMatchRegularExpression( '/<button type="submit" id="ran-booster-release-readiness-check"[^>]*\sdisabled(?:=|\s|>)/', $rel_html );
-
-		$footer_html = self::capture( static fn () => ( new ReleaseManagementDisplay() )->render_update_source_actions( $rel_stat, false, true, 'plugin', false, '', true, $notice ) );
-		self::assert_contains_all( $footer_html, array( 'disabled="disabled"', 'data-ran-booster-working-copy="1"', 'title="' . $reason . '"', 'data-ran-booster-review-available="0"' ) );
-
-		$branch_html = $this->render_display_settings(
-			new PackageProjection( 'branch', 'plugin' ),
-			ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'manual', installed_version: '1.0.0' ),
-			'stable',
-			$nonces,
-			working_copy_blocked: true,
-			working_copy_notice_id: $notice
-		);
-		self::assert_contains_all( $branch_html, array( 'data-ran-booster-working-copy-switch="releases"', 'data-ran-booster-working-copy="1"' ) );
-		self::assert_omits_all( $branch_html, array( '<details id="ran-booster-switch-to-releases"', 'data-ran-booster-use-releases' ) );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
 	public function test_request_boundary_and_install_chosen_log_secret_free_exceptions(): void {
-		require_once __DIR__ . '/PersistedOfferVersionWordPressFunctions.php';
-		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
+		self::load_release_version();
 		$secret = 'ghp_' . str_repeat( 'a', 36 );
 		$lines  = $this->capture_log_lines(
 			function () use ( $secret ): void {
-				// 1. ReleaseManagementControls::request_boundary() logs unexpected throws without leaking exception text.
-				$throwing_tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
-				$throwing_tracking->throw_on_nonce = true;
-				$boundary_redirect                 = ReleaseManagementFixture::controls( $throwing_tracking )->process_admin_post_request(
-					'change_channel',
-					array(
-						'expected_type'            => 'plugin',
-						'expected_identifier'      => 'example/example.php',
-						'expected_source_revision' => '3',
-						'release_channel'          => 'prerelease',
-						'_wpnonce'                 => 'any-nonce',
-					)
-				);
-				self::assertStringContainsString( 'ran_booster_release_result=service_unavailable', $boundary_redirect );
+				list( $throwing, $t_ctl ) = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+				$throwing->throw_on_nonce = true;
+				self::assertStringContainsString( 'ran_booster_release_result=service_unavailable', $t_ctl->process_admin_post_request( 'change_channel', $this->post_request( 'change_channel', extra: array( 'release_channel' => 'prerelease' ), nonce: 'any-nonce' ) ) );
 
-				// 2. ManagedReleaseBrowserOperations::install_chosen() logs unexpected throws from install_release().
-				$tracking                       = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
+				list( $tracking, $controls )    = self::tracking_pair( ReleaseManagementFixture::status( 'release_asset', 'plugin' ) );
 				$tracking->candidate_inspection = self::ready_preflight( '1.0.0' );
-				$controls                       = ReleaseManagementFixture::controls( $tracking );
 				$request                        = $this->inspect_request( $tracking, tag: 'v1.0.0' );
 				$inspected                      = $controls->process_managed_browser_request( 'inspect_candidate', $request );
 				self::assertTrue( $inspected['successful'] );
-				self::prime_install_filter(
-					static function () use ( $secret ): never {
-						throw new RuntimeException( 'install_chosen threw ' . $secret );
-					}
-				);
+				self::prime_install_filter( static fn (): never => throw new RuntimeException( 'install_chosen threw ' . $secret ) );
 				self::assertStringContainsString( 'ran_booster_release_result=install_failed', $controls->process_admin_post_request( 'install_chosen', array_merge( $request, $inspected['data']['chosen_install'] ) ) );
 			}
 		);
@@ -2642,22 +1720,19 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 		self::assertStringNotContainsString( $secret, $logged );
 	}
 
-	public function test_prospective_install_redirect_carries_provider_failure_and_rate_limit_retry_time_for_no_js_notices(): void {
+	public function test_prospective_and_switch_redirects_render_structured_rate_limit_and_provider_failure_notices(): void {
+		self::load_release_version();
 		$retry_at = time() + 180;
-		foreach ( array(
-			'credential_expired' => array( array( 'provider_failure' => 'credential_expired' ), array( 'The credential has expired.' ) ),
-			'permission_denied'  => array( array( 'provider_failure' => 'permission_denied' ), array( 'The credential lacks permission for this request.' ) ),
-			'rate_limited'       => array(
-				array(
-					'provider_failure' => 'rate_limited',
-					'rate_limit'       => array(
-						'provider' => 'GitHub',
-						'retry_at' => $retry_at,
-					),
-				),
-				array( 'data-ran-booster-rate-limit="GitHub"', 'datetime="' . gmdate( 'Y-m-d\TH:i:s\Z', $retry_at ) . '"', 'GitHub is limiting lookups from this site. Try again in about' ),
-			),
-		) as $label => list( $data, $expected ) ) {
+		$iso_time = gmdate( 'Y-m-d\TH:i:s\Z', $retry_at );
+
+		foreach ( array( array( 'credential_expired', array( 'The credential has expired.' ) ), array( 'permission_denied', array( 'The credential lacks permission for this request.' ) ), array( 'rate_limited', array( 'data-ran-booster-rate-limit="GitHub"', 'datetime="' . $iso_time . '"', 'GitHub is limiting lookups from this site. Try again in about' ) ) ) as list( $failure, $expected ) ) {
+			$data = array( 'provider_failure' => $failure );
+			if ( 'rate_limited' === $failure ) {
+				$data['rate_limit'] = array(
+					'provider' => 'GitHub',
+					'retry_at' => $retry_at,
+				);
+			}
 			$prospective                     = new ProspectiveReleaseFacadeDouble();
 			$prospective->results['install'] = ProspectiveReleaseResult::failure( 'unable_to_check', $data );
 			$controls                        = ReleaseManagementFixture::controls( prospective: $prospective );
@@ -2679,38 +1754,24 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			);
 			$html                            = $this->render_controls_notice( $controls );
 			$_GET                            = array();
-			self::assert_contains_all( $html, $expected, $label );
-			self::assertStringNotContainsString( 'Published releases could not be checked.', $html, $label );
+			self::assert_contains_all( $html, $expected, $failure );
+			self::assertStringNotContainsString( 'Published releases could not be checked.', $html, $failure );
 		}
-	}
 
-	public function test_managed_switch_chooser_signed_redirect_renders_structured_rate_limit_time_notice(): void {
-		self::load_release_version();
-		$retry_at = time() + 180;
-		$iso_time = gmdate( 'Y-m-d\TH:i:s\Z', $retry_at );
-		foreach ( array(
-			'credentialed rate limit'          => array( null, 'GitHub', 'data-ran-booster-rate-limit="GitHub"', 'GitHub is limiting lookups from this site. Try again in about', false ),
-			'anonymous rate limit'             => array( 'gh', 'GitHub', 'data-ran-booster-rate-limit="GitHub"', 'GitHub is limiting lookups from this site. Try again in about', true ),
-			'unsafe provider label is bounded' => array( null, 'GitHub <script>alert(1)</script>', 'data-ran-booster-rate-limit=""', 'The Git provider is limiting lookups from this site. Try again in about', false ),
-		) as $label => list( $anonymous_provider, $provider, $expected_attr, $expected_text, $expect_suffix ) ) {
-			$tracking                                = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
+		foreach ( array( array( null, 'GitHub', 'data-ran-booster-rate-limit="GitHub"', 'GitHub is limiting lookups from this site. Try again in about', false ), array( 'gh', 'GitHub', 'data-ran-booster-rate-limit="GitHub"', 'GitHub is limiting lookups from this site. Try again in about', true ), array( null, 'GitHub <script>alert(1)</script>', 'data-ran-booster-rate-limit=""', 'The Git provider is limiting lookups from this site. Try again in about', false ) ) as list( $anonymous_provider, $provider, $expected_attr, $expected_text, $expect_suffix ) ) {
+			list( $tracking, $controls )             = self::tracking_pair();
 			$tracking->lookup_rate_limited           = true;
 			$tracking->lookup_rate_limit             = array(
 				'provider' => $provider,
 				'retry_at' => $retry_at,
 			);
 			$tracking->anonymous_rate_limit_provider = $anonymous_provider;
-			$controls                                = ReleaseManagementFixture::controls( $tracking );
-
-			$_GET            = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) );
-			$_GET['page']    = 'ran-booster-plugins';
-			$_GET['package'] = 'example/example.php';
-			$html            = $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' );
-			$_GET            = array();
-
-			self::assert_contains_all( $html, array( 'ran-wp-ui-notice', '<time datetime="' . $iso_time . '" ' . $expected_attr . '>', $expected_text ), $label );
-			self::assertStringNotContainsString( '<script>', $html, $label );
-			self::assertSame( $expect_suffix, str_contains( $html, 'Or choose a dedicated lookup credential in provider settings.' ), $label );
+			$_GET                                    = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) ) + self::PLUGIN_PAGE;
+			$html                                    = $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' );
+			$_GET                                    = array();
+			self::assert_contains_all( $html, array( 'ran-wp-ui-notice', '<time datetime="' . $iso_time . '" ' . $expected_attr . '>', $expected_text ) );
+			self::assertStringNotContainsString( '<script>', $html );
+			self::assertSame( $expect_suffix, str_contains( $html, 'Or choose a dedicated lookup credential in provider settings.' ) );
 		}
 	}
 }

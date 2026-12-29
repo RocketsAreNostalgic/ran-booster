@@ -19,30 +19,19 @@ require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 use Closure;
 use DateTimeImmutable;
 use DomainException;
-use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\Before;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider};
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
-use RAN\Deployment\DeploymentAttempt;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\DeploymentState;
-use RAN\Deployment\DeploymentStorageFailure;
-use RAN\Deployment\DeploymentWorker;
-use RAN\Deployment\WordPressWorkerWakeup;
-use RAN\Logging\BoosterLogger;
-use RAN\Logging\TemporaryDebugCapture;
+use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState, DeploymentStorageFailure, DeploymentWorker, WordPressWorkerWakeup};
+use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\Storage\Database;
 use RAN\Tests\Activity\ActivityConnection;
-use RAN\Tests\Support\TempDirectoryTrait;
+use RAN\Tests\Support\{AssertsExceptions, TempDirectoryTrait};
 use RuntimeException;
 use Throwable;
 
 final class DeploymentWorkerTest extends TestCase {
+	use AssertsExceptions;
 	use TempDirectoryTrait;
 
 	private AttemptRepositoryDatabase $database;
@@ -232,12 +221,8 @@ final class DeploymentWorkerTest extends TestCase {
 		);
 		$this->stores_outcome = static fn (): bool => ( new ActivityStore( $connection ) )->complete( 1, 'succeeded', 'deployed' );
 
-		try {
-			$this->worker_with_step_clock( 20.0, 15.0 )->run_once();
-			self::fail( 'The listener exception must reach the cron caller.' );
-		} catch ( DomainException $failure ) {
-			self::assertSame( 'Listener failure after 1 wakeup.', $failure->getMessage() );
-		}
+		$failure = self::assert_throws( DomainException::class, fn () => $this->worker_with_step_clock( 20.0, 15.0 )->run_once(), 'The listener exception must reach the cron caller.' );
+		self::assertSame( 'Listener failure after 1 wakeup.', $failure->getMessage() );
 	}
 
 	public function test_multi_attempt_drain_announces_each_activity_outcome_in_order_after_the_loop(): void {

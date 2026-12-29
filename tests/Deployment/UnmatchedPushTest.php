@@ -11,11 +11,11 @@ namespace RAN\Tests\Deployment;
 
 use PHPUnit\Framework\Attributes\{PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
+use RAN\{ManagedRepository, PackageSource, Plugin};
 use RAN\Activity\ActivityStore;
 use RAN\BoosterGitHubProvider\V1\WebhookNormalizer as GitHubWebhookNormalizer;
 use RAN\Deployment\{DeploymentAttemptRepository, DeploymentCoordinator, DeploymentPolicy, PackageMutationGuard, WordPressWorkerWakeup};
 use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
-use RAN\{ManagedRepository, PackageSource, Plugin};
 use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, PushEvent, RepositoryProvider, WebhookNormalizer, WebhookRequest};
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\{Database, PluginRepository, ThemeRepository};
@@ -111,8 +111,7 @@ final class UnmatchedPushTest extends TestCase {
 
 				// 2. Verified push with matching immutable ID and same normalized locator queues normally.
 				$queued = $coordinator->accept_webhook( array( $this->push_event( 'Owner/Original-Repo', 'R_immutable_42', 'delivery-same-2', 'b' ) ), hash( 'sha256', 'signed-same-push' ) );
-				self::assertSame( 'accepted', $queued['status'] );
-				self::assertSame( 1, $queued['accepted_targets'] );
+				self::assertSame( array( 'accepted', 1 ), array( $queued['status'], $queued['accepted_targets'] ) );
 				$claimed = $attempts->claim_next();
 				self::assertNotNull( $claimed );
 				self::assertSame( 'owner/original-repo', $claimed->get_request()->repository );
@@ -134,9 +133,7 @@ final class UnmatchedPushTest extends TestCase {
 				$event     = $this->push_event( 'owner/renamed-repo', 'R_immutable_42', 'delivery-mixed-1', 'c' );
 				$digest    = hash( 'sha256', 'signed-mixed-push' );
 				$admission = $coordinator->accept_webhook( array( $event ), $digest );
-				self::assertSame( 'accepted', $admission['status'] );
-				self::assertSame( 1, $admission['accepted_targets'] );
-				self::assertSame( 'owner/original-repo', (string) $stale->get_repository() );
+				self::assertSame( array( 'accepted', 1, 'owner/original-repo' ), array( $admission['status'], $admission['accepted_targets'], (string) $stale->get_repository() ) );
 
 				self::assertSame( array( 'update', 'webhook.push' ), array_column( $activity->inserted, 'operation' ) );
 				$complete = $activity->prepared[ count( $activity->prepared ) - 1 ];
@@ -149,13 +146,11 @@ final class UnmatchedPushTest extends TestCase {
 
 				$claimed = $attempts->claim_next();
 				self::assertNotNull( $claimed );
-				self::assertSame( 'current', $claimed->safe_data()['package_slug'] );
-				self::assertSame( 'owner/renamed-repo', $claimed->get_request()->repository );
+				self::assertSame( array( 'current', 'owner/renamed-repo' ), array( $claimed->safe_data()['package_slug'], $claimed->get_request()->repository ) );
 
 				// Replaying the same mixed delivery does not record a second rename observation.
 				$inserted_before_replay = count( $activity->inserted );
-				$replay                 = $coordinator->accept_webhook( array( $event ), $digest );
-				self::assertSame( 'duplicate', $replay['status'] );
+				self::assertSame( 'duplicate', $coordinator->accept_webhook( array( $event ), $digest )['status'] );
 				self::assertCount( $inserted_before_replay, $activity->inserted );
 			},
 			capture_logs: true
@@ -315,12 +310,9 @@ final class UnmatchedPushTest extends TestCase {
 
 	/** @param array{status: string, correlation_id: string, accepted_targets: int, runner_status: string} $admission */
 	private function assert_unmatched_delivery_recorded( array $admission, AttemptRepositoryDatabase $database, ActivityConnection $activity, string $reason ): void {
-		self::assertSame( 'accepted', $admission['status'] );
-		self::assertSame( 0, $admission['accepted_targets'] );
-		self::assertSame( 'not_required', $admission['runner_status'] );
+		self::assertSame( array( 'accepted', 0, 'not_required' ), array( $admission['status'], $admission['accepted_targets'], $admission['runner_status'] ) );
 		self::assertCount( 1, $database->rows );
-		self::assertSame( 'delivery', $database->rows[0]['package_type'] );
-		self::assertSame( 'no_change', $database->rows[0]['outcome_code'] );
+		self::assertSame( array( 'delivery', 'no_change' ), array( $database->rows[0]['package_type'], $database->rows[0]['outcome_code'] ) );
 		self::assertCount( 1, $activity->inserted );
 		self::assertSame( 'webhook.push', $activity->inserted[0]['operation'] );
 		$complete = $activity->prepared[ count( $activity->prepared ) - 1 ];

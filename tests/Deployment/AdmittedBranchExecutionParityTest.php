@@ -10,22 +10,18 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 use PHPUnit\Framework\Assert;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\Tests\Support\TempDirectoryTrait;
+use RAN\Tests\Support\{AssertsExceptions, TempDirectoryTrait};
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
-use RAN\WPBranchUpdater\V1\Contract\BranchHost;
-use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
-use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
-use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
-use RAN\WPBranchUpdater\V1\Runtime\Outcome;
-use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\Contract\{BranchHost, PreparedPackageArtifact};
+use RAN\WPBranchUpdater\V1\Runtime\{BranchDeploymentRunner, BranchFailure, BranchTarget, FailureReason, Outcome};
+use RAN\WPBranchUpdater\V1\WordPress\{CorePackageExecutionResult, WordPressCorePackageExecutor};
 use RuntimeException;
 
 /** Pins policy, mutation and adoption ordering at the host boundary. */
 final class AdmittedBranchExecutionParityTest extends TestCase {
+	use AssertsExceptions;
 	use TempDirectoryTrait;
 
 	public function test_marker_appearing_at_final_preflight_refuses_under_lock_before_mutation(): void {
@@ -65,40 +61,36 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 		self::assertNotContains( 'execute', $refused_target->events );
 	}
 
-	public function test_downgrade_is_blocked_before_mutation(): void {
-		$host                   = $this->parity_host();
-		$host->artifact_version = '0.9.0';
-
-		self::assertSame( Outcome::DOWNGRADE_BLOCKED, $this->deploy( $host ) );
-		self::assertNotContains( 'mutation', $host->events );
-		self::assertNotContains( 'execute', $host->events );
-		self::assertContains( 'finish:downgrade_blocked', $host->events );
+	/** @return array<string, array{string, ?Outcome, Outcome, list<string>, string}> */
+	public static function provide_pre_mutation_refusals(): array {
+		return array(
+			'downgrade blocked before mutation'          => array( '0.9.0', null, Outcome::DOWNGRADE_BLOCKED, array( 'mutation', 'execute' ), 'finish:downgrade_blocked' ),
+			'policy failure before artifact acquisition' => array( '2.0.0', Outcome::POLICY_BLOCKED, Outcome::POLICY_BLOCKED, array( 'acquire', 'mutation', 'execute' ), 'finish:policy_blocked' ),
+		);
 	}
 
-	public function test_policy_failure_is_projected_before_artifact_acquisition(): void {
-		$host                 = $this->parity_host();
-		$host->policy_failure = Outcome::POLICY_BLOCKED;
+	/** @param list<string> $forbidden_events */
+	#[DataProvider( 'provide_pre_mutation_refusals' )]
+	public function test_pre_mutation_refusals_stop_before_execution( string $artifact_version, ?Outcome $policy_failure, Outcome $expected_outcome, array $forbidden_events, string $expected_finish ): void {
+		$host                   = $this->parity_host();
+		$host->artifact_version = $artifact_version;
+		$host->policy_failure   = $policy_failure;
 
-		self::assertSame( Outcome::POLICY_BLOCKED, $this->deploy( $host ) );
-		self::assertNotContains( 'acquire', $host->events );
-		self::assertNotContains( 'mutation', $host->events );
-		self::assertNotContains( 'execute', $host->events );
-		self::assertContains( 'finish:policy_blocked', $host->events );
+		self::assertSame( $expected_outcome, $this->deploy( $host ) );
+		foreach ( $forbidden_events as $event ) {
+			self::assertNotContains( $event, $host->events );
+		}
+		self::assertContains( $expected_finish, $host->events );
 	}
 
 	public function test_mutation_start_durability_failure_prevents_core_execution_and_preserves_ambiguity(): void {
 		$host                         = $this->parity_host();
 		$host->mutation_start_failure = true;
 
-		try {
-			$this->deploy( $host );
-			self::fail( 'Durability uncertainty at the mutation fence must escape the package runner.' );
-		} catch ( BranchFailure $failure ) {
-			self::assertTrue( $failure->ambiguous );
-			self::assertSame( FailureReason::DURABILITY_UNCERTAIN, $failure->reason );
-			self::assertSame( 'Unable to persist the mutation fence.', $failure->getMessage() );
-		}
-
+		$failure = self::assert_throws( BranchFailure::class, fn () => $this->deploy( $host ), 'Durability uncertainty at the mutation fence must escape the package runner.' );
+		self::assertTrue( $failure->ambiguous );
+		self::assertSame( FailureReason::DURABILITY_UNCERTAIN, $failure->reason );
+		self::assertSame( 'Unable to persist the mutation fence.', $failure->getMessage() );
 		self::assertContains( 'mutation', $host->events );
 		self::assertNotContains( 'execute', $host->events );
 		self::assertSame( array(), preg_grep( '/^finish:/', $host->events ) );
@@ -109,15 +101,10 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 		$host->baseline = null;
 
 		self::assertSame( Outcome::DEPLOYED, $this->deploy( $host, 'install' ) );
-		self::assertContains( 'mutation', $host->events );
-		self::assertContains( 'execute', $host->events );
-		self::assertContains( 'read:installed', $host->events );
-		self::assertContains( 'adopt', $host->events );
-		self::assertLessThan(
-			array_search( 'adopt', $host->events, true ),
-			array_search( 'read:installed', $host->events, true )
-		);
-		self::assertContains( 'finish:deployed', $host->events );
+		foreach ( array( 'mutation', 'execute', 'read:installed', 'adopt', 'finish:deployed' ) as $event ) {
+			self::assertContains( $event, $host->events );
+		}
+		self::assertLessThan( array_search( 'adopt', $host->events, true ), array_search( 'read:installed', $host->events, true ) );
 	}
 
 	public function test_cleanup_failure_after_verified_mutation_keeps_the_deployed_outcome(): void {
@@ -126,9 +113,9 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 
 		self::assertSame( Outcome::DEPLOYED, $this->deploy( $host ) );
 		self::assertTrue( $host->last_cleanup_failed );
-		self::assertContains( 'mutation', $host->events );
-		self::assertContains( 'execute', $host->events );
-		self::assertContains( 'finish:deployed', $host->events );
+		foreach ( array( 'mutation', 'execute', 'finish:deployed' ) as $event ) {
+			self::assertContains( $event, $host->events );
+		}
 	}
 
 	private function parity_host( ?string $target_root = null ): ParityAdmittedHost {
@@ -137,13 +124,7 @@ final class AdmittedBranchExecutionParityTest extends TestCase {
 
 	/** Run the real deployment sequence with a recording Core executor. */
 	private function deploy( ParityAdmittedHost $host, string $operation = 'update', bool $allow_parent_vcs_checkout = true ): Outcome|string {
-		$target   = new BranchTarget(
-			'plugin',
-			'example',
-			$operation,
-			installed_identifier: 'update' === $operation ? 'example/example.php' : null,
-			allow_parent_vcs_checkout: $allow_parent_vcs_checkout
-		);
+		$target   = new BranchTarget( 'plugin', 'example', $operation, installed_identifier: 'update' === $operation ? 'example/example.php' : null, allow_parent_vcs_checkout: $allow_parent_vcs_checkout );
 		$executor = new class( $host ) extends WordPressCorePackageExecutor {
 			public function __construct( private ParityAdmittedHost $host ) {
 				parent::__construct();
@@ -304,7 +285,6 @@ final class ParityAdmittedHost implements BranchHost {
 		unset( $detail );
 		$this->last_reason         = $reason;
 		$this->last_cleanup_failed = $cleanup_failed;
-		$code                      = $outcome instanceof Outcome ? $outcome->value : $outcome;
-		$this->events[]            = 'finish:' . $code;
+		$this->events[]            = 'finish:' . ( $outcome instanceof Outcome ? $outcome->value : $outcome );
 	}
 }

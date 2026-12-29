@@ -3,7 +3,7 @@
  * Regression tests for held webhook pushes during unresolved needs_attention
  * and unresolved needs_attention precedence in single and batched summaries.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -11,33 +11,16 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\Before;
+use PHPUnit\Framework\Attributes\{After, Before};
 use PHPUnit\Framework\TestCase;
+use RAN\{ManagedRepository, PackageSource, Plugin};
 use RAN\Activity\ActivityStore;
-use RAN\Deployment\DeploymentAttempt;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\DeploymentState;
-use RAN\Deployment\DeploymentStorageFailure;
-use RAN\Deployment\WordPressWorkerWakeup;
-use RAN\ManagedRepository;
-use RAN\PackageSource;
-use RAN\Plugin;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\PushEvent;
-use RAN\RepositoryProvider\RepositoryProvider;
-use RAN\RepositoryProvider\WebhookNormalizer;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
+use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState, DeploymentStorageFailure, WordPressWorkerWakeup};
+use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry, PushEvent, RepositoryProvider, WebhookNormalizer};
+use RAN\Storage\{Database, PluginRepository, ThemeRepository};
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once __DIR__ . '/AttemptRepositoryDatabase.php';
@@ -50,6 +33,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
  * unresolved needs_attention precedence over drained stale_event rows.
  */
 final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
+	use AssertsExceptions;
+
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $repository;
 	private Database $database_lifecycle;
@@ -79,12 +64,10 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 
 		// First held push records one skipped webhook.push Activity observation scoped to the package.
 		$held_digest = hash( 'sha256', 'delivery-alpha-held-1' );
-		$admitted    = $repository->admit_webhook_batch( 'gh', 'delivery-alpha-held-1', $held_digest, array( $this->target( 'alpha' ) ) );
-		self::assertSame( array(), $admitted );
+		self::assertSame( array(), $repository->admit_webhook_batch( 'gh', 'delivery-alpha-held-1', $held_digest, array( $this->target( 'alpha' ) ) ) );
 		self::assertFalse( $repository->last_webhook_admission_replayed() );
 		self::assertCount( 1, $activity_connection->inserted );
 
-		$inserted = $activity_connection->inserted[0];
 		$expected = array(
 			'subject_type'     => 'plugin',
 			'subject_identity' => 'alpha/alpha.php',
@@ -94,15 +77,14 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 			'provider'         => 'gh',
 			'operation'        => 'webhook.push',
 		);
-		self::assertSame( $expected, array_intersect_key( $inserted, $expected ) );
+		self::assertSame( $expected, array_intersect_key( $activity_connection->inserted[0], $expected ) );
 		$complete = $activity_connection->prepared[ count( $activity_connection->prepared ) - 1 ];
 		self::assertStringContainsString( 'SET status = %s, reason = %s', $complete['sql'] );
 		self::assertSame( array( 'skipped', 'webhook.skipped.needs_attention' ), array_slice( $complete['args'], 0, 2 ) );
 
 		// Replaying the same delivery ID must NOT write another Activity row.
 		$queries_before_replay = count( $activity_connection->queries );
-		$replayed              = $repository->admit_webhook_batch( 'gh', 'delivery-alpha-held-1', $held_digest, array( $this->target( 'alpha' ) ) );
-		self::assertSame( array(), $replayed );
+		self::assertSame( array(), $repository->admit_webhook_batch( 'gh', 'delivery-alpha-held-1', $held_digest, array( $this->target( 'alpha' ) ) ) );
 		self::assertTrue( $repository->last_webhook_admission_replayed() );
 		self::assertCount( 1, $activity_connection->inserted );
 		self::assertCount( $queries_before_replay, $activity_connection->queries );
@@ -118,8 +100,7 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 				),
 			),
 		);
-		$second_held                       = $this->admit_webhook_delivery( $repository, 'delivery-alpha-held-2', 'alpha' );
-		self::assertSame( array(), $second_held );
+		self::assertSame( array(), $this->admit_webhook_delivery( $repository, 'delivery-alpha-held-2', 'alpha' ) );
 		self::assertFalse( $repository->last_webhook_admission_replayed() );
 		self::assertCount( 1, $activity_connection->inserted );
 		self::assertCount( 1, array_slice( $activity_connection->queries, $queries_before_second ) );
@@ -146,8 +127,7 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		$this->claim_and_finish( $repository, DeploymentOutcome::CODE_INTERRUPTED );
 		$this->reset_activity_connection( $activity_connection );
 
-		$both_held = $this->admit_webhook_delivery( $repository, 'delivery-both-held', 'alpha', 'beta' );
-		self::assertSame( array(), $both_held );
+		self::assertSame( array(), $this->admit_webhook_delivery( $repository, 'delivery-both-held', 'alpha', 'beta' ) );
 		self::assertCount( 2, $activity_connection->inserted );
 		$subjects = array_column( $activity_connection->inserted, 'subject_identity' );
 		sort( $subjects );
@@ -210,13 +190,11 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		$event                         = new PushEvent( ProviderCode::parse( 'gh' ), 'org/alpha', 'R_alpha', 'main', str_repeat( 'b', 40 ), 'delivery-held-via-coordinator' );
 		$digest                        = hash( 'sha256', 'delivery-held-via-coordinator' );
 
-		$first = $coordinator->accept_webhook( array( $event ), $digest );
-		self::assertSame( array( 'accepted', 0, 'not_required' ), array( $first['status'], $first['accepted_targets'], $first['runner_status'] ) );
-		self::assertCount( 1, $activity_connection->inserted );
-
-		$replay = $coordinator->accept_webhook( array( $event ), $digest );
-		self::assertSame( array( 'duplicate', 0, 'not_required' ), array( $replay['status'], $replay['accepted_targets'], $replay['runner_status'] ) );
-		self::assertCount( 1, $activity_connection->inserted );
+		foreach ( array( 'accepted', 'duplicate' ) as $expected_status ) {
+			$outcome = $coordinator->accept_webhook( array( $event ), $digest );
+			self::assertSame( array( $expected_status, 0, 'not_required' ), array( $outcome['status'], $outcome['accepted_targets'], $outcome['runner_status'] ) );
+			self::assertCount( 1, $activity_connection->inserted );
+		}
 	}
 
 	public function test_package_activity_summary_surfaces_unresolved_needs_attention_over_drained_stale_event_rows(): void {
@@ -237,32 +215,27 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		self::assertCount( 1, $this->database->queries );
 		self::assertStringContainsString( 'MAX(attention.id)', $this->recorded_queries()[0] );
 		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 3', $this->recorded_queries()[0] );
-		self::assertSame( $attention->get_id(), $summary['latest']?->get_id() );
+		self::assert_summary_ids( $summary, $attention->get_id(), $succeeded->get_id() );
 		self::assertInstanceOf( DeploymentAttempt::class, $summary['latest'] );
 		self::assertTrue( $summary['latest']->requires_operator_resolution() );
-		self::assertSame( $succeeded->get_id(), $summary['last_successful']?->get_id() );
 
 		// Once operator resolves needs_attention, summary returns the newest row again.
 		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
 		$after = $this->repository->package_activity_summary( 'plugin', 'alpha', $this->token( 'alpha' ) );
-		self::assertSame( $third_push->get_id(), $after['latest']?->get_id() );
+		self::assert_summary_ids( $after, $third_push->get_id(), $succeeded->get_id() );
 		self::assertInstanceOf( DeploymentAttempt::class, $after['latest'] );
 		self::assertFalse( $after['latest']->requires_operator_resolution() );
-		self::assertSame( $succeeded->get_id(), $after['last_successful']?->get_id() );
 	}
 
 	public function test_package_activity_summaries_surfaces_unresolved_needs_attention_over_drained_rows_in_one_batched_query(): void {
 		// Alpha: earlier success + unresolved needs_attention + newer drained stale_event.
 		$alpha_ok = $this->finish_manual_attempt( 'alpha', DeploymentOutcome::CODE_DEPLOYED );
 		$alpha    = $this->admit_and_drain_webhooks( 'alpha', 'delivery-alpha' );
-
 		// Beta: normal success + newer failure (no needs_attention).
 		$beta_ok   = $this->finish_manual_attempt( 'beta', DeploymentOutcome::CODE_DEPLOYED );
 		$beta_fail = $this->finish_manual_attempt( 'beta', DeploymentOutcome::CODE_PREFLIGHT_FAILED );
-
 		// Gamma: unresolved needs_attention with no prior success, plus drained stale_event.
 		$gamma = $this->admit_and_drain_webhooks( 'gamma', 'delivery-gamma', 2, DeploymentOutcome::CODE_INTERRUPTED );
-
 		// Delta: resolved needs_attention + newer drained stale_event -> must show newest row, not resolved attention.
 		$delta = $this->admit_and_drain_webhooks( 'delta', 'delivery-delta', 2, DeploymentOutcome::CODE_INTERRUPTED );
 		$this->repository->resolve_needs_attention( $delta['attention']->get_id(), $delta['attention']->get_correlation_id(), 7 );
@@ -274,14 +247,10 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		self::assertCount( 1, $this->database->queries );
 		self::assertStringContainsString( 'attention_rn = 1', $this->recorded_queries()[0] );
 
-		self::assertSame( $alpha['attention']->get_id(), $summaries['alpha/alpha.php']['latest']?->get_id() );
-		self::assertSame( $alpha_ok->get_id(), $summaries['alpha/alpha.php']['last_successful']?->get_id() );
-		self::assertSame( $beta_fail->get_id(), $summaries['beta/beta.php']['latest']?->get_id() );
-		self::assertSame( $beta_ok->get_id(), $summaries['beta/beta.php']['last_successful']?->get_id() );
-		self::assertSame( $gamma['attention']->get_id(), $summaries['gamma/gamma.php']['latest']?->get_id() );
-		self::assertNull( $summaries['gamma/gamma.php']['last_successful'] );
-		self::assertSame( $delta['queued'][1]->get_id(), $summaries['delta/delta.php']['latest']?->get_id() );
-		self::assertNull( $summaries['delta/delta.php']['last_successful'] );
+		self::assert_summary_ids( $summaries['alpha/alpha.php'], $alpha['attention']->get_id(), $alpha_ok->get_id() );
+		self::assert_summary_ids( $summaries['beta/beta.php'], $beta_fail->get_id(), $beta_ok->get_id() );
+		self::assert_summary_ids( $summaries['gamma/gamma.php'], $gamma['attention']->get_id(), null );
+		self::assert_summary_ids( $summaries['delta/delta.php'], $delta['queued'][1]->get_id(), null );
 
 		// Resolving alpha clears its attention override in batched reads too.
 		$this->repository->resolve_needs_attention( $alpha['attention']->get_id(), $alpha['attention']->get_correlation_id(), 7 );
@@ -303,11 +272,8 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		$this->database->rows[0]['resolved_at']  = null;
 		$this->database->rows[0]['resolved_by']  = null;
 
-		$single = $this->repository->package_activity_summary( 'plugin', 'alpha', $this->token( 'alpha' ) );
-		self::assertSame( $ok->get_id(), $single['latest']?->get_id() );
-
-		$batched = $this->repository->package_activity_summaries( 'plugin', $this->summary_targets( 'alpha', 'beta' ) );
-		self::assertSame( $ok->get_id(), $batched['alpha/alpha.php']['latest']?->get_id() );
+		self::assertSame( $ok->get_id(), $this->repository->package_activity_summary( 'plugin', 'alpha', $this->token( 'alpha' ) )['latest']?->get_id() );
+		self::assertSame( $ok->get_id(), $this->repository->package_activity_summaries( 'plugin', $this->summary_targets( 'alpha', 'beta' ) )['alpha/alpha.php']['latest']?->get_id() );
 	}
 
 	public function test_half_resolved_needs_attention_row_fails_closed_in_single_and_batched_summaries(): void {
@@ -318,19 +284,21 @@ final class HeldPushesAndNeedsAttentionSummaryTest extends TestCase {
 		$this->database->rows[0]['resolved_at'] = '2026-07-19 00:05:00';
 		$this->database->rows[0]['resolved_by'] = null;
 
-		try {
-			$this->repository->package_activity_summary( 'plugin', 'alpha', $this->token( 'alpha' ) );
-			self::fail( 'Single summary must fail closed on half-resolved needs_attention rows.' );
-		} catch ( DeploymentStorageFailure $failure ) {
-			self::assertSame( DeploymentStorageFailure::invalid_record()->getMessage(), $failure->getMessage() );
+		foreach ( array(
+			'single'  => fn (): array => $this->repository->package_activity_summary( 'plugin', 'alpha', $this->token( 'alpha' ) ),
+			'batched' => fn (): array => $this->repository->package_activity_summaries( 'plugin', $this->summary_targets( 'alpha', 'beta' ) ),
+		) as $mode => $read ) {
+			$failure = self::assert_throws( DeploymentStorageFailure::class, $read, ucfirst( $mode ) . ' summary must fail closed on half-resolved needs_attention rows.' );
+			self::assertSame( DeploymentStorageFailure::invalid_record()->getMessage(), $failure->getMessage(), $mode );
 		}
+	}
 
-		try {
-			$this->repository->package_activity_summaries( 'plugin', $this->summary_targets( 'alpha', 'beta' ) );
-			self::fail( 'Batched summary must fail closed on half-resolved needs_attention rows.' );
-		} catch ( DeploymentStorageFailure $failure ) {
-			self::assertSame( DeploymentStorageFailure::invalid_record()->getMessage(), $failure->getMessage() );
-		}
+	/** @param array{latest: ?DeploymentAttempt, last_successful: ?DeploymentAttempt} $summary */
+	private static function assert_summary_ids( array $summary, ?int $latest_id, ?int $last_successful_id ): void {
+		self::assertArrayHasKey( 'latest', $summary );
+		self::assertArrayHasKey( 'last_successful', $summary );
+		self::assertSame( $latest_id, $summary['latest']?->get_id() );
+		self::assertSame( $last_successful_id, $summary['last_successful']?->get_id() );
 	}
 
 	private function reset_activity_connection( ActivityConnection $connection ): void {

@@ -24,8 +24,7 @@ use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase, TempDir
 use RAN\Webhook\{SignedWebhookVerifier, WebhookProcessor};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
-use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\{CorePackageExecutionResult, WordPressCorePackageExecutor};
 use WP_Theme;
 use ZipArchive;
 
@@ -51,15 +50,19 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 	#[Before]
 	protected function set_up_installed_slug_routes_fixture(): void {
 		$tests = dirname( __DIR__ );
-		require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
-		require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
-		require_once $tests . '/Support/WordPressTestStubs.php';
-		require_once $tests . '/Support/WpThemeStub.php';
-		require_once __DIR__ . '/PackageMutationGuardWordPressFunctions.php';
-		require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
-		require_once $tests . '/Storage/StorageTestEnvironment.php';
-		require_once $tests . '/Support/RepositoryAdminWordPressFunctions.php';
-		require_once $tests . '/Activity/ActivityWordPressFunctions.php';
+		foreach ( array(
+			__DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php',
+			__DIR__ . '/DeploymentCoordinatorWordPressFunctions.php',
+			$tests . '/Support/WordPressTestStubs.php',
+			$tests . '/Support/WpThemeStub.php',
+			__DIR__ . '/PackageMutationGuardWordPressFunctions.php',
+			__DIR__ . '/DeploymentWorkerPhpFunctions.php',
+			$tests . '/Storage/StorageTestEnvironment.php',
+			$tests . '/Support/RepositoryAdminWordPressFunctions.php',
+			$tests . '/Activity/ActivityWordPressFunctions.php',
+		) as $stub_file ) {
+			require_once $stub_file;
+		}
 		$this->directory = $this->make_temp_dir( 'installed-slug-' );
 		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {
 			self::make_dir( $path );
@@ -88,13 +91,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', 512 );
 		$package = $this->package( 'plugin' );
 		$this->inventory( 'plugin', $package );
-		$coordinator = $this->coordinator();
-		foreach ( array(
-			'install' => $this->install_command( 'plugin' ),
-			'update'  => $this->update_command( 'plugin', $package ),
-		) as $route => $command ) {
-			$this->assert_manual_refused( $coordinator, $command, DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID, $route );
-		}
+		$this->assert_install_and_update_refused( $this->coordinator(), $package, DeploymentOutcome::CODE_ARCHIVE_LIMIT_INVALID );
 	}
 
 	#[RunInSeparateProcess]
@@ -109,12 +106,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 
-		foreach ( array(
-			'install' => $this->install_command( 'plugin' ),
-			'update'  => $this->update_command( 'plugin', $package ),
-		) as $route => $command ) {
-			$this->assert_manual_refused( $coordinator, $command, DeploymentOutcome::CODE_SOURCE_PAUSED, $route );
-		}
+		$this->assert_install_and_update_refused( $coordinator, $package, DeploymentOutcome::CODE_SOURCE_PAUSED );
 		$skipped = $this->queue_bulk_update( $coordinator, 'plugin', $package );
 		self::assertSame( array( 0, array( 'paused' => 1 ) ), array( $skipped->queued, $skipped->skipped_by_reason ) );
 		self::assertSame( array(), $this->database->rows, 'Nothing is admitted while paused.' );
@@ -136,6 +128,15 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		self::assertNotNull( $attempt );
 		$outcome = $coordinator->execute_claimed( $attempt );
 		self::assertSame( array( DeploymentState::FAILED, DeploymentOutcome::CODE_SOURCE_PAUSED ), array( $outcome->get_state(), $outcome->get_code() ) );
+	}
+
+	private function assert_install_and_update_refused( DeploymentCoordinator $coordinator, Package $package, string $code ): void {
+		foreach ( array(
+			'install' => $this->install_command( 'plugin' ),
+			'update'  => $this->update_command( 'plugin', $package ),
+		) as $route => $command ) {
+			$this->assert_manual_refused( $coordinator, $command, $code, $route );
+		}
 	}
 
 	private function assert_manual_refusals_and_snapshot_drift(): void {
@@ -190,8 +191,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		$this->plugins = $this->createMock( PluginRepository::class );
 		$storage_error = PackageStorageFailure::query_failed();
 		$this->plugins->method( 'booster_plugin_from_file' )->willThrowException( $storage_error );
-		$caught = self::assert_throws( PackageStorageFailure::class, fn () => $this->coordinator()->execute_manual( $this->update_command( 'plugin', $plugin ) ), 'Genuine storage failure must propagate.' );
-		self::assertSame( $storage_error, $caught );
+		self::assertSame( $storage_error, self::assert_throws( PackageStorageFailure::class, fn () => $this->coordinator()->execute_manual( $this->update_command( 'plugin', $plugin ) ), 'Genuine storage failure must propagate.' ) );
 		self::assertSame( array(), $this->database->rows, 'Nothing is admitted or recorded.' );
 
 		// Transactional snapshot drift refuses with snapshot-changed while insert failure stays DeploymentStorageFailure.
@@ -225,8 +225,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 			// New subdirectory install keeps the lowercase destination slug for both plugins and themes.
 			$this->reset_case();
 			$command = $this->install_command( $type );
-			self::assertSame( 'mypackage', $command->package_slug, $type );
-			self::assertSame( 'packages/MyPackage', $command->subdirectory, $type );
+			self::assertSame( array( 'mypackage', 'packages/MyPackage' ), array( $command->package_slug, $command->subdirectory ), $type );
 			$package = $this->package( $type );
 			$this->inventory( $type, $package );
 			$this->repository_for( $type )->method( 'adopt' )->willReturn( PackageMutationResult::changed( PackageStorageOperation::INSERT ) );
@@ -239,8 +238,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 				}
 			);
 			$result = $this->coordinator( $executor )->execute_manual( $command );
-			self::assertSame( 'succeeded', $result['status'], $type );
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $type );
+			self::assertSame( array( 'succeeded', DeploymentOutcome::CODE_DEPLOYED ), array( $result['status'], $result['outcome_code'] ), $type );
 		}
 	}
 
@@ -256,9 +254,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::once() )->method( 'update_' . $type )->with( self::isInstanceOf( PreparedPackageArtifact::class ), $slug, $subdirectory, $identifier )->willReturnCallback(
 			function ( PreparedPackageArtifact $artifact, string $actual_slug, ?string $source, string $installed ) use ( $type, &$package, $subdirectory, &$details, $label ): CorePackageExecutionResult {
-				self::assertSame( $subdirectory, $source, $label );
-				self::assertSame( $package->get_slug(), $actual_slug, $label );
-				self::assertSame( $package->get_identifier(), $installed, $label );
+				self::assertSame( array( $subdirectory, $package->get_slug(), $package->get_identifier() ), array( $source, $actual_slug, $installed ), $label );
 				$probe = new WordPressCorePackageExecutor();
 				foreach ( array(
 					array( 'wrong-folder', $installed ),
@@ -276,8 +272,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		$coordinator = $this->coordinator( $executor );
 		if ( 'manual' === $route ) {
 			$result = $coordinator->execute_manual( $this->update_command( $type, $package ) );
-			self::assertSame( 'succeeded', $result['status'], $label );
-			self::assertSame( DeploymentOutcome::CODE_DEPLOYED, $result['outcome_code'], $label );
+			self::assertSame( array( 'succeeded', DeploymentOutcome::CODE_DEPLOYED ), array( $result['status'], $result['outcome_code'] ), $label );
 		} else {
 			if ( 'bulk' === $route ) {
 				self::assertSame( 1, $this->queue_bulk_update( $coordinator, $type, $package )->queued, $label );
@@ -286,19 +281,14 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 			}
 			$attempt = $this->attempts->claim_next();
 			self::assertNotNull( $attempt, $label );
-			self::assertSame( $slug, $attempt->get_request()->package_slug, $label );
-			self::assertSame( $subdirectory, $attempt->get_request()->subdirectory, $label );
+			self::assertSame( array( $slug, $subdirectory ), array( $attempt->get_request()->package_slug, $attempt->get_request()->subdirectory ), $label );
 			$outcome = $coordinator->execute_claimed( $attempt );
 			self::assertSame( DeploymentState::SUCCEEDED, $outcome->get_state(), $label . ': ' . $outcome->get_code() );
 		}
-		self::assertSame( $slug, $package->get_slug(), $label );
 		self::assertSame( array( 'identifier_mismatch', 'identifier_mismatch', 'identifier_mismatch' ), $details, $label );
-		self::assertSame( '2.0.0', $package->get_version(), $label );
-		self::assertSame( $identifier, $package->get_identifier(), $label );
-		self::assertSame( 'succeeded', $this->database->rows[0]['state'], $label );
+		self::assertSame( array( $slug, '2.0.0', $identifier, 'succeeded' ), array( $package->get_slug(), $package->get_version(), $package->get_identifier(), $this->database->rows[0]['state'] ), $label );
 		$request = DeploymentRequest::from_json( (string) $this->database->rows[0]['request_json'] );
-		self::assertSame( $slug, $request->package_slug, $label );
-		self::assertSame( $subdirectory, $request->subdirectory, $label );
+		self::assertSame( array( $slug, $subdirectory ), array( $request->package_slug, $request->subdirectory ), $label );
 	}
 
 	private function assert_connect_existing_and_conflicting_management(): void {
@@ -321,8 +311,7 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 					self::assertSame( $managed ? 'already-managed' : 'linked', $result['status'], $label );
 					self::assertArrayHasKey( 'package', $result, $label );
 					self::assertSame( $package, $result['package'] ?? null, $label );
-					self::assertSame( 'mypackage', $package->get_slug(), $label );
-					self::assertSame( $subdirectory, $package->get_subdirectory(), $label );
+					self::assertSame( array( 'mypackage', $subdirectory ), array( $package->get_slug(), $package->get_subdirectory() ), $label );
 				}
 			}
 

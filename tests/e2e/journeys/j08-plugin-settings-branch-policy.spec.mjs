@@ -208,7 +208,7 @@ function prepareJ08TestState(runtime, teardownSteps) {
 }
 
 test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard', () => {
-	test('exercises branch browsing, preview, policy semantics, dirty guard, and confirmed branch/subfolder save', async ({
+	test('exercises branch browsing, preview, policy semantics, dirty guard, and confirmed branch/subfolder save @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -498,8 +498,17 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 				name: 'Switch branch?',
 			});
 			await expect(switchDialog).toBeVisible({ timeout: 15_000 });
-			await expect(switchDialog).toContainText(
-				`Current branch main → Branch ${TARGET_BRANCH} @ ${DEVELOP_SHA.slice(0, 7)}.`
+			const switchTransitionCard = switchDialog.locator(
+				'[data-ran-booster-transition-card]'
+			);
+			await expect(switchTransitionCard).toBeVisible();
+			await expect(switchTransitionCard).toContainText('main');
+			await expect(switchTransitionCard).toContainText('Current branch');
+			await expect(switchTransitionCard).toContainText(
+				`${TARGET_BRANCH} @ ${DEVELOP_SHA.slice(0, 7)}`
+			);
+			await expect(switchTransitionCard).toContainText(
+				'Target branch · Updates: Manual'
 			);
 			await expect(switchDialog).toContainText(
 				'Updates will be reset from Automatic to Manual so you can opt back in intentionally.'
@@ -619,7 +628,7 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 		}
 	});
 
-	test('saves branch, subfolder, and deployment policy via native PRG forms without JavaScript @nojs', async ({
+	test('saves branch, subfolder, and deployment policy via native PRG forms without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

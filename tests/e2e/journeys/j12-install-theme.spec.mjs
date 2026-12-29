@@ -228,7 +228,7 @@ function prepareJ12TestState(runtime, teardownSteps) {
 }
 
 test.describe('J12: Install a Theme', () => {
-	test('validates lookup 404, installs theme from Releases via UI nav, and persists on Managed Themes', async ({
+	test('validates lookup 404, installs theme from Releases via UI nav, and persists on Managed Themes @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -485,7 +485,7 @@ test.describe('J12: Install a Theme', () => {
 		}
 	});
 
-	test('validates lookup 404 and installs theme via Branch PRG without JavaScript @nojs', async ({
+	test('validates lookup 404 and installs theme via Branch PRG without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

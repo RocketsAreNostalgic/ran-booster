@@ -322,7 +322,7 @@ async function openThemeEditViaManagedThemes(page) {
 }
 
 test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
-	test('switches managed Branch theme to Releases and back to Branch with keyboard cancel, disk updates, and reload persistence', async ({
+	test('switches managed Branch theme to Releases and back to Branch with keyboard cancel, disk updates, and reload persistence @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -579,8 +579,16 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 				name: /Switch to Branch/i,
 			});
 			await expect(branchConfirmDialog).toBeVisible({ timeout: 15_000 });
-			await expect(branchConfirmDialog).toContainText(
-				`2.0.0 → Branch ${TARGET_RETURN_BRANCH} @ ${DEVELOP_SHA.slice(0, 7)} (2.1.0)`
+			const branchTransitionCard = branchConfirmDialog.locator(
+				'[data-ran-booster-transition-card]'
+			);
+			await expect(branchTransitionCard).toBeVisible();
+			await expect(branchTransitionCard).toContainText('v2.0.0');
+			await expect(branchTransitionCard).toContainText(
+				`${TARGET_RETURN_BRANCH} @ ${DEVELOP_SHA.slice(0, 7)}`
+			);
+			await expect(branchTransitionCard).toContainText(
+				'Version 2.1.0 · Updates: Manual'
 			);
 			await scanBoosterAccessibility(page, {
 				journey: 'J14',
@@ -705,7 +713,7 @@ test.describe('J14: Theme Edit & Source Switch (Branch <-> Releases)', () => {
 		}
 	});
 
-	test('switches managed Branch theme to Releases and back to Branch via native PRG without JavaScript @nojs', async ({
+	test('switches managed Branch theme to Releases and back to Branch via native PRG without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

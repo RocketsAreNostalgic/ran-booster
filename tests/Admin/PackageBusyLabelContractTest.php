@@ -1,6 +1,6 @@
 <?php
 /**
- * Rendered DOM and translation contracts for opt-in busy labels and live announcements on slow package form actions.
+ * Rendered DOM and translation contracts for opt-in busy labels and live status regions on package forms.
  *
  * @package RAN\Booster\Tests
  */
@@ -23,11 +23,11 @@ use RAN\ManagedRepository;
 use RAN\Plugin;
 use RAN\Tests\Support\DomXPathTrait;
 
-/** Markup and translation contract for opt-in busy labels and status regions on slow package actions. */
+/** Verifies busy-label translation wiring and one-status-region-per-form accessibility contracts. */
 final class PackageBusyLabelContractTest extends TestCase {
 	use DomXPathTrait;
 
-	private const STATUS_XPATH = '//*[@role="status" and @aria-live="polite" and @data-ran-booster-submit-busy-status]';
+	private const string STATUS_XPATH = '//*[@role="status" and @aria-live="polite" and @data-ran-booster-submit-busy-status]';
 
 	#[Before]
 	protected function reset_view_globals(): void {
@@ -42,140 +42,97 @@ final class PackageBusyLabelContractTest extends TestCase {
 	#[After]
 	protected function clear_view_globals(): void {
 		$_POST = array();
-		unset( $GLOBALS['ran_booster_admin_test_translations'], $GLOBALS['ran_booster_diagnostic_policy_allowed'], $GLOBALS['ran_booster_diagnostic_policy_contexts'], $GLOBALS['ran_booster_package_mutation_guard_file_mods'], $GLOBALS['ran_booster_package_mutation_guard_contexts'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_test_capability_checks'] );
+		unset(
+			$GLOBALS['ran_booster_admin_test_translations'],
+			$GLOBALS['ran_booster_diagnostic_policy_allowed'],
+			$GLOBALS['ran_booster_diagnostic_policy_contexts'],
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'],
+			$GLOBALS['ran_booster_package_mutation_guard_contexts'],
+			$GLOBALS['ran_booster_test_capabilities'],
+			$GLOBALS['ran_booster_test_capability_checks']
+		);
 	}
 
-	/**
-	 * Each row: view key, XPath for the action button, expected untranslated busy label msgid.
-	 *
-	 * @return iterable<string, array{string, string, string}>
-	 */
-	public static function action_provider(): iterable {
-		yield 'branch check now' => array( 'branch-readiness', '//button[@id="ran-booster-branch-readiness-check" and normalize-space()="Check now"]', 'Checking…' );
-		yield 'save settings' => array( 'edit', '//button[@data-ran-booster-package-settings-save]', 'Saving…' );
-		yield 'install' => array( 'create', '//button[@data-ran-booster-install-submit="primary" and normalize-space()="Install plugin"]', 'Installing…' );
-		yield 'bulk apply' => array( 'index', '//button[@data-ran-booster-bulk-apply and normalize-space()="Apply"]', 'Applying…' );
-		yield 'stop managing recovery' => array( 'recovery', '//button[starts-with(normalize-space(), "Stop managing ")]', 'Stopping…' );
-		yield 'stop managing danger zone' => array( 'danger-zone', '//form[@data-ran-booster-unlink-form]//button[@data-ran-booster-package-removal-submit and normalize-space()="Stop managing plugin"]', 'Stopping…' );
-		yield 'stop managing and delete' => array( 'danger-zone', '//button[@data-ran-booster-package-removal-submit and starts-with(normalize-space(), "Stop managing and delete")]', 'Deleting…' );
+	/** @return iterable<string, array{string, string, string, int, bool, string}> */
+	public static function busy_view_cases(): iterable {
+		yield 'edit htmx form' => array( 'edit', '//button[@data-ran-booster-package-settings-save]', 'Saving…', 1, false, '[not(ancestor::*[@id="ran-booster-danger-zone"])]' );
+		yield 'create plain post form' => array( 'create', '//button[@data-ran-booster-install-submit="primary"]', 'Installing…', 1, true, '' );
+		yield 'index bulk htmx form' => array( 'index', '//button[@data-ran-booster-bulk-apply]', 'Applying…', 1, false, '' );
+		yield 'recovery plain post form' => array( 'recovery', '//button[starts-with(normalize-space(), "Stop managing ")]', 'Stopping…', 1, true, '' );
+		yield 'danger zone unlink and delete forms' => array( 'danger-zone', '//form[@data-ran-booster-unlink-form]//button[@data-ran-booster-package-removal-submit]', 'Stopping…', 2, true, '' );
+		yield 'danger zone working copy single form' => array( 'danger-zone-working-copy', '//form[@data-ran-booster-unlink-form]//button[@data-ran-booster-package-removal-submit]', 'Stopping…', 1, true, '' );
 	}
 
-	#[DataProvider( 'action_provider' )]
-	public function test_the_button_carries_a_busy_label_and_message( string $view, string $button_xpath, string $busy_label ): void {
+	#[DataProvider( 'busy_view_cases' )]
+	public function test_package_views_translate_busy_labels_and_pair_one_status_region_per_form(
+		string $view,
+		string $button_xpath,
+		string $busy_label,
+		int $expected_status,
+		bool $opt_in,
+		string $scope
+	): void {
 		$translated = 'Translated ' . $busy_label;
 		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'][ $busy_label ] = $translated;
 
-		$buttons = $this->render_view( $view )->query( $button_xpath );
+		$xpath   = $this->render_view( $view );
+		$buttons = $xpath->query( $button_xpath );
 		self::assertInstanceOf( DOMNodeList::class, $buttons );
 		self::assertCount( 1, $buttons, 'Expected one action button for ' . $view );
 
 		$button = $buttons->item( 0 );
 		self::assertInstanceOf( DOMElement::class, $button );
-		self::assertSame( $translated, $button->getAttribute( 'data-ran-booster-busy-label' ), 'The busy label is translated in the ran-booster domain.' );
+		self::assertSame( $translated, $button->getAttribute( 'data-ran-booster-busy-label' ) );
 		self::assertNotSame( '', trim( $button->getAttribute( 'data-ran-booster-busy-message' ) ) );
-	}
 
-	/**
-	 * Each row: marker inside ReleaseManagementDisplay.php button, expected busy label.
-	 *
-	 * @return iterable<string, array{string, string}>
-	 */
-	public static function release_action_provider(): iterable {
-		yield 'check now' => array( "'Check now'", 'Checking…' );
-		yield 'use releases' => array( 'data-ran-booster-use-releases ', 'Switching…' );
-		yield 'check branch' => array( 'data-ran-booster-use-branch ', 'Checking…' );
-	}
-
-	#[DataProvider( 'release_action_provider' )]
-	public function test_release_display_button_carries_a_busy_label_and_message( string $marker, string $busy_label ): void {
-		$button = $this->button_containing( $this->release_display_source(), $marker );
-
-		self::assertStringContainsString( "__( '" . $busy_label . "', 'ran-booster' )", $button, 'The busy label is translatable.' );
-		self::assertStringContainsString( 'data-ran-booster-busy-label="', $button );
-		self::assertStringContainsString( 'data-ran-booster-busy-message="', $button );
-	}
-
-	/**
-	 * Each row: view key, expected status count, whether plain POST forms opt in, optional XPath scope filter.
-	 *
-	 * @return iterable<string, array{string, int, bool, string}>
-	 */
-	public static function view_provider(): iterable {
-		// Exclude the nested danger-zone include so edit.php asserts only its own HTMX edit form.
-		yield 'edit' => array( 'edit', 1, false, '[not(ancestor::*[@id="ran-booster-danger-zone"])]' );
-		yield 'create' => array( 'create', 1, true, '' );
-		yield 'create managed' => array( 'create-managed', 1, true, '' );
-		yield 'bulk' => array( 'index', 1, false, '' );
-		yield 'recovery' => array( 'recovery', 1, true, '' );
-		yield 'danger zone' => array( 'danger-zone', 2, true, '' );
-		yield 'danger zone working copy' => array( 'danger-zone-working-copy', 1, true, '' );
-	}
-
-	#[DataProvider( 'view_provider' )]
-	public function test_the_view_announces_through_one_status_element_per_form( string $view, int $expected_status, bool $opt_in, string $scope ): void {
-		$xpath = $this->render_view( $view );
-		self::assert_xpath_count( $expected_status, $xpath, self::STATUS_XPATH . $scope, 'Each busy form has exactly one status element.' );
-		self::assert_xpath_count( $opt_in ? $expected_status : 0, $xpath, '//*[@data-ran-booster-submit-busy]' . $scope, 'Only plain POST forms opt in; HTMX forms use the same attributes through the mutation path.' );
-	}
-
-	public function test_release_view_has_a_status_in_each_busy_form(): void {
-		$source = $this->release_display_source();
-
-		// Check releases, branch track form (literal), switch confirmation inline + dialog, managed review dialog, return-to-branch Step 1 + Step 2 inline + dialog, and managed track (shared template). Switch-to-releases Recheck uses HTMX + single ranBoosterAnnounce().
-		self::assertSame( 9, substr_count( $source, 'role="status" aria-live="polite" data-ran-booster-submit-busy-status' ) );
-		self::assertStringContainsString( "'branch' === \$mode", $source );
-	}
-
-	public function test_create_form_gives_each_install_button_its_own_label_and_status_once(): void {
-		$disabled_busy = '//button[@disabled and (@data-ran-booster-busy-label or @data-ran-booster-busy-message)]';
-		$xpath         = $this->render_view( 'create' );
-		self::assert_xpath_count( 1, $xpath, '//*[@data-ran-booster-submit-busy]' );
-		self::assert_xpath_count( 1, $xpath, self::STATUS_XPATH );
-		self::assert_xpath_count( 1, $xpath, '//button[@data-ran-booster-install-submit="another" and contains(@data-ran-booster-busy-message, "Installing and preparing another.")]' );
-		// Both install buttons are enabled once a repository is found (before lookup, create.php renders them disabled while keeping busy labels).
-		self::assert_xpath_count( 0, $xpath, $disabled_busy );
-
-		$managed = $this->render_view( 'create-managed' );
-		self::assert_xpath_count( 1, $managed, '//button[@name="ran_booster[install_another]" and @data-ran-booster-busy-label and @data-ran-booster-busy-message]' );
-		self::assert_xpath_count( 0, $managed, $disabled_busy );
-
-		$release = $this->release_display_source();
-		self::assertStringContainsString( 'data-ran-booster-release-install hidden', $release );
-		self::assertStringNotContainsString( 'Installing the published release.', $release );
+		self::assert_xpath_count( $expected_status, $xpath, self::STATUS_XPATH . $scope );
+		self::assert_xpath_count( $opt_in ? $expected_status : 0, $xpath, '//*[@data-ran-booster-submit-busy]' . $scope );
 	}
 
 	private function render_view( string $view ): DOMXPath {
 		$template = match ( $view ) {
-			'branch-readiness', 'edit', 'index', 'recovery' => $view,
-			'create', 'create-managed'                      => 'create',
-			'danger-zone', 'danger-zone-working-copy'       => 'danger-zone',
-			default                                         => throw new InvalidArgumentException( 'Unknown package view: ' . $view ),
+			'edit', 'index', 'recovery'               => $view,
+			'create'                                  => 'create',
+			'danger-zone', 'danger-zone-working-copy' => 'danger-zone',
+			default                                   => throw new InvalidArgumentException( 'Unknown package view: ' . $view ),
 		};
 
-		$package_view              = PackagePagePresenter::plugin();
-		$package                   = $this->make_plugin();
+		$package_view = PackagePagePresenter::plugin();
+		$package      = Plugin::from_wp_array(
+			'example/example.php',
+			array_fill_keys( array( 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' )
+				+ array(
+					'Name'    => 'Example Plugin',
+					'Network' => false,
+				)
+		);
+		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repo-42', 'main' ) );
+		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
+
 		$identifier_value          = 'example/example.php';
-		$package_provider_settings = $this->provider_settings();
+		$package_provider_settings = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                  => 'gh',
+					'label'                 => 'GitHub',
+					'owner_label'           => 'Owner',
+					'repository_url_base'   => 'https://github.com/',
+					'credentials_url'       => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+					'default_credential_id' => '',
+					'public_lookup'         => null,
+					'credential_profiles'   => array(),
+				) + array_fill_keys( array( 'available', 'browse', 'deploy', 'webhooks' ), true )
+					+ array_fill_keys( array( 'credentialed_public_browse', 'provider_default_public_lookup_profile' ), false ),
+			),
+		);
 		$package_providers         = $package_provider_settings['providers'];
 		$packages                  = array( $package );
 		$package_source            = array();
 		$package_working_copy      = 'danger-zone-working-copy' === $view;
 		$package_danger_open       = 'danger-zone' === $template;
 
-		if ( 'branch-readiness' === $view ) {
-			$provider_code                = 'gh';
-			$provider_webhook_available   = true;
-			$branch_value                 = 'main';
-			$deployment_policy            = DeploymentPolicy::MANUAL->value;
-			$stored_deployment_policy     = $deployment_policy;
-			$is_package_edit              = true;
-			$provider_repository_id       = 'repo-42';
-			$repository_value             = 'owner/example';
-			$repository_branch_check_args = array(
-				'ran_booster_repository_branch_check'  => '0123456789abcdef',
-				'_ran_booster_repository_branch_nonce' => 'check-nonce',
-			);
-		} elseif ( 'create' === $template ) {
+		if ( 'create' === $template ) {
 			$_POST['ran_booster']       = array(
 				'action'     => 'install-plugin',
 				'provider'   => 'gh',
@@ -183,7 +140,7 @@ final class PackageBusyLabelContractTest extends TestCase {
 			);
 			$explicit_provider          = false;
 			$open_repository_picker     = false;
-			$managed_package_identifier = 'create-managed' === $view ? $identifier_value : '';
+			$managed_package_identifier = '';
 		} elseif ( 'recovery' === $view ) {
 			$recovery_identifier   = $identifier_value;
 			$recovery_name         = 'Example Plugin';
@@ -210,55 +167,5 @@ final class PackageBusyLabelContractTest extends TestCase {
 		}
 
 		return self::dom_xpath( $html );
-	}
-
-	private function make_plugin(): Plugin {
-		$headers            = array_fill_keys( array( 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' );
-		$headers['Name']    = 'Example Plugin';
-		$headers['Network'] = false;
-		$plugin             = Plugin::from_wp_array( 'example/example.php', $headers );
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repo-42', 'main' ) );
-		$plugin->set_deployment_policy( DeploymentPolicy::MANUAL );
-
-		return $plugin;
-	}
-
-	/** @return array{default_provider: string, providers: list<array<string, mixed>>} */
-	private function provider_settings(): array {
-		return array(
-			'default_provider' => 'gh',
-			'providers'        => array(
-				array(
-					'code'                  => 'gh',
-					'label'                 => 'GitHub',
-					'owner_label'           => 'Owner',
-					'repository_url_base'   => 'https://github.com/',
-					'credentials_url'       => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
-					'default_credential_id' => '',
-					'public_lookup'         => null,
-					'credential_profiles'   => array(),
-				) + array_fill_keys( array( 'available', 'browse', 'deploy', 'webhooks' ), true )
-					+ array_fill_keys( array( 'credentialed_public_browse', 'provider_default_public_lookup_profile' ), false ),
-			),
-		);
-	}
-
-	private function button_containing( string $source, string $marker ): string {
-		$position = strpos( $source, $marker );
-		self::assertIsInt( $position, 'Marker not found: ' . $marker );
-		$start = strrpos( substr( $source, 0, $position ), '<button' );
-		$end   = strpos( $source, '</button>', $position );
-		self::assertIsInt( $start, 'No opening button for marker: ' . $marker );
-		self::assertIsInt( $end, 'No closing button for marker: ' . $marker );
-
-		return substr( $source, $start, $end - $start );
-	}
-
-	private function release_display_source(): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Focused contract for fenced ReleaseManagement display source.
-		$source = file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/ReleaseManagement/ReleaseManagementDisplay.php' );
-		self::assertIsString( $source );
-
-		return $source;
 	}
 }

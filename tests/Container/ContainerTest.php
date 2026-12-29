@@ -1,9 +1,15 @@
 <?php
+/**
+ * Unit tests for CoreContainer bindings, autowiring, and request-scoped sharing.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Container;
 
+use PHPUnit\Framework\Attributes\Before;
 use RAN\Internal\CoreContainer;
 use RAN\Tests\RANBoosterTestCase;
 
@@ -11,8 +17,8 @@ final class ContainerTest extends RANBoosterTestCase {
 
 	private CoreContainer $container;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		$this->container = new CoreContainer();
 	}
 
@@ -24,8 +30,14 @@ final class ContainerTest extends RANBoosterTestCase {
 	}
 
 	public function test_untyped_parameter_still_receives_null(): void {
-		$result = $this->container->make( UntypedDependency::class );
+		$fixture = new class( null ) {
+			/** @param mixed $dependency Deliberately lacks a native type for the reflection test. */
+			public function __construct( public $dependency ) {
+			}
+		};
+		$result  = $this->container->make( $fixture::class );
 
+		self::assertInstanceOf( $fixture::class, $result );
 		self::assertNull( $result->dependency );
 	}
 
@@ -38,72 +50,85 @@ final class ContainerTest extends RANBoosterTestCase {
 	public function test_unbound_interface_retains_native_instantiation_failure(): void {
 		$this->expectException( \Error::class );
 		$this->expectExceptionMessage( 'Cannot instantiate interface' );
-		$this->container->make( UserRepository::class );
+		$this->container->make( \Countable::class );
 	}
 
 	public function test_union_dependency_is_rejected_without_selecting_an_alternative(): void {
+		$fixture = new class( new \stdClass() ) {
+			public function __construct( public \stdClass|\EmptyIterator $dependency ) {
+			}
+		};
+
 		$this->expectException( \Error::class );
 		$this->expectExceptionMessage( 'Core container cannot resolve union or intersection constructor parameter types.' );
-		$this->container->make( UnionDependency::class );
+		$this->container->make( $fixture::class );
 	}
 
 	public function test_intersection_dependency_is_rejected_without_selecting_a_component(): void {
+		$fixture = new class( new \ArrayIterator() ) {
+			public function __construct( public \Countable&\Iterator $dependency ) {
+			}
+		};
+
 		$this->expectException( \Error::class );
 		$this->expectExceptionMessage( 'Core container cannot resolve union or intersection constructor parameter types.' );
-		$this->container->make( IntersectionDependency::class );
+		$this->container->make( $fixture::class );
 	}
 
 	public function test_it_can_resolve_a_class_with_no_dependencies(): void {
-		$db = $this->container->make( DB::class );
-
-		$this->assertInstanceOf( DB::class, $db );
+		self::assertInstanceOf( \stdClass::class, $this->container->make( \stdClass::class ) );
 	}
 
 	public function test_it_can_resolve_a_class_with_nested_dependencies(): void {
-		$manager = $this->container->make( UserManager::class );
+		$manager  = new class( new ContainerNestedDependencyFixture( new \stdClass(), new \EmptyIterator() ) ) {
+			public function __construct( public ContainerNestedDependencyFixture $users ) {
+			}
+		};
+		$resolved = $this->container->make( $manager::class );
 
-		$this->assertInstanceOf( UserManager::class, $manager );
+		self::assertInstanceOf( $manager::class, $resolved );
+		self::assertInstanceOf( ContainerNestedDependencyFixture::class, $resolved->users );
+		self::assertInstanceOf( \stdClass::class, $resolved->users->first );
+		self::assertInstanceOf( \EmptyIterator::class, $resolved->users->second );
 	}
 
 	public function test_it_can_bind_a_closure(): void {
-		// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- The container factory receives CoreContainer; this fixture deliberately constructs an independent DB instance.
-		$closure = function ( CoreContainer $container ): DB {
-			return new DB();
-		};
+		$received = null;
+		$this->container->bind(
+			\stdClass::class,
+			static function ( CoreContainer $container ) use ( &$received ): \stdClass {
+				$received = $container;
 
-		$this->container->bind( DB::class, $closure );
+				return new \stdClass();
+			}
+		);
 
-		$db = $this->container->make( DB::class );
-
-		$this->assertInstanceOf( DB::class, $db );
+		self::assertInstanceOf( \stdClass::class, $this->container->make( \stdClass::class ) );
+		self::assertSame( $this->container, $received );
 	}
 
 	public function test_it_can_bind_an_instance(): void {
-		$db_instance = new DB();
+		$instance = new \stdClass();
+		$this->container->bind( \stdClass::class, $instance );
 
-		$this->container->bind( DB::class, $db_instance );
-
-		$db = $this->container->make( DB::class );
-
-		$this->assertSame( $db_instance, $db );
-		$this->assertSame( $db, $this->container->make( DB::class ) );
+		$resolved = $this->container->make( \stdClass::class );
+		self::assertSame( $instance, $resolved );
+		self::assertSame( $resolved, $this->container->make( \stdClass::class ) );
 	}
 
 	public function test_shared_factory_binding_is_memoized_including_null_and_invalidated_on_rebind(): void {
 		$calls = 0;
 		$this->container->bind(
-			DB::class,
-			static function () use ( &$calls ): DB {
+			\stdClass::class,
+			static function () use ( &$calls ): \stdClass {
 				++$calls;
 
-				return new DB();
+				return new \stdClass();
 			},
 			shared: true
 		);
 
-		$first  = $this->container->make( DB::class );
-		$second = $this->container->make( DB::class );
-		self::assertSame( $first, $second );
+		self::assertSame( $this->container->make( \stdClass::class ), $this->container->make( \stdClass::class ) );
 		self::assertSame( 1, $calls );
 
 		$null_calls = 0;
@@ -120,106 +145,79 @@ final class ContainerTest extends RANBoosterTestCase {
 		self::assertNull( $this->container->make( 'nullable' ) );
 		self::assertSame( 1, $null_calls );
 
-		$replacement = new DB();
-		$this->container->bind( DB::class, static fn (): DB => $replacement, shared: true );
-		self::assertSame( $replacement, $this->container->make( DB::class ) );
+		$replacement = new \stdClass();
+		$this->container->bind( \stdClass::class, static fn (): \stdClass => $replacement, shared: true );
+		self::assertSame( $replacement, $this->container->make( \stdClass::class ) );
 	}
 
 	public function test_unshared_factories_and_unbound_classes_remain_fresh(): void {
 		$calls = 0;
 		$this->container->bind(
-			DB::class,
-			static function () use ( &$calls ): DB {
+			\stdClass::class,
+			static function () use ( &$calls ): \stdClass {
 				++$calls;
 
-				return new DB();
+				return new \stdClass();
 			}
 		);
 
-		self::assertNotSame( $this->container->make( DB::class ), $this->container->make( DB::class ) );
+		self::assertNotSame( $this->container->make( \stdClass::class ), $this->container->make( \stdClass::class ) );
 		self::assertSame( 2, $calls );
-		self::assertNotSame( $this->container->make( EntityMapper::class ), $this->container->make( EntityMapper::class ) );
+		self::assertNotSame( $this->container->make( \EmptyIterator::class ), $this->container->make( \EmptyIterator::class ) );
 	}
 
 	public function test_dashboard_and_dispatcher_share_request_scoped_controllers(): void {
-		$container          = new CoreContainer();
-		$booster            = new \RAN\Booster( $container );
-		$database           = $this->createStub( \RAN\Storage\Database::class );
-		$plugins            = $this->createStub( \RAN\Storage\PluginRepository::class );
-		$themes             = $this->createStub( \RAN\Storage\ThemeRepository::class );
-		$providers          = new \RAN\RepositoryProvider\ProviderRegistry();
-		$secrets            = new \RAN\Secrets\SecretsFile( path: '' );
-		$credential_usage   = new \RAN\Storage\CredentialUsageReader( null, 'wp_ran_booster_packages', $database );
-		$public_profiles    = new \RAN\Settings\PublicRepositoryLookupProfileStore();
-		$expiry_obs         = new \RAN\Admin\CredentialExpiryObservationStore();
-		$updater_lock       = new \RAN\WordPress\WordPressUpdaterLock();
-		$attempts           = new \RAN\Deployment\DeploymentAttemptRepository( new \stdClass(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $database );
-		$activity           = new \RAN\Activity\ActivityStore( new \stdClass(), 'wp_ran_booster_activity' );
-		$monitor            = new \RAN\Admin\BackgroundDeploymentFailureMonitor( $activity, $plugins, $themes, $providers );
-		$tab_links          = new \RAN\Admin\ProviderTabLinks( static fn (): \RAN\Admin\AdminTabRegistry => new \RAN\Admin\AdminTabRegistry( $providers ) );
-		$coordinator        = new \RAN\Deployment\DeploymentCoordinator(
-			$attempts,
-			$plugins,
-			$themes,
-			$providers,
-			new \RAN\Deployment\WordPressWorkerWakeup( $attempts ),
-			'/tmp/.maintenance',
-			$updater_lock
-		);
-		$removals           = new \RAN\PackageRemoval\PackageRemovalService(
-			$plugins,
-			$themes,
-			new \RAN\PackageRemoval\WordPressPackageRemovalGateway(),
-			$attempts,
-			$updater_lock
-		);
-		$package_operations = new \RAN\PackageOperationService(
-			$plugins,
-			$themes,
-			$coordinator,
-			$removals,
-			$updater_lock
-		);
-		$provider_settings  = new \RAN\Admin\ProviderSettingsPresenter( $providers, $secrets, $credential_usage, $public_profiles, $expiry_obs );
-		$troubleshooting    = new \RAN\Troubleshooting\TroubleshootingService(
-			new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets, $attempts, database: $database ),
-			$providers
-		);
-		$request_resolver   = new \RAN\PackageRepositoryRequestResolver( $providers );
-		$bulk_actions       = new \RAN\Admin\BulkPackageActionService( $plugins, $themes, $providers, $secrets, $coordinator, $updater_lock );
-		$webhook_authority  = new \RAN\Admin\ManagedPackageWebhookAuthorityResolver( $plugins, $themes );
-		$debug_capture      = new \RAN\Logging\TemporaryDebugCapture( null );
-		$secrets_storage    = new \RAN\Secrets\SecretsStorageProvisioner( secrets: $secrets );
-		$notice_preference  = new \RAN\Admin\NoticePreference();
+		$container         = $this->container;
+		$booster           = new \RAN\Booster( $container );
+		$database          = $this->createStub( \RAN\Storage\Database::class );
+		$plugins           = $this->createStub( \RAN\Storage\PluginRepository::class );
+		$themes            = $this->createStub( \RAN\Storage\ThemeRepository::class );
+		$providers         = new \RAN\RepositoryProvider\ProviderRegistry();
+		$secrets           = new \RAN\Secrets\SecretsFile( path: '' );
+		$credential_usage  = new \RAN\Storage\CredentialUsageReader( null, 'wp_ran_booster_packages', $database );
+		$public_profiles   = new \RAN\Settings\PublicRepositoryLookupProfileStore();
+		$expiry_obs        = new \RAN\Admin\CredentialExpiryObservationStore();
+		$updater_lock      = new \RAN\WordPress\WordPressUpdaterLock();
+		$attempts          = new \RAN\Deployment\DeploymentAttemptRepository( new \stdClass(), 'wp_ran_booster_deployment_attempts', database_lifecycle: $database );
+		$activity          = new \RAN\Activity\ActivityStore( new \stdClass(), 'wp_ran_booster_activity' );
+		$coordinator       = new \RAN\Deployment\DeploymentCoordinator( $attempts, $plugins, $themes, $providers, new \RAN\Deployment\WordPressWorkerWakeup( $attempts ), '/tmp/.maintenance', $updater_lock );
+		$removals          = new \RAN\PackageRemoval\PackageRemovalService( $plugins, $themes, new \RAN\PackageRemoval\WordPressPackageRemovalGateway(), $attempts, $updater_lock );
+		$webhook_authority = new \RAN\Admin\ManagedPackageWebhookAuthorityResolver( $plugins, $themes );
+		$secrets_storage   = new \RAN\Secrets\SecretsStorageProvisioner( secrets: $secrets );
 
-		$container->bind( \RAN\Booster::class, $booster );
-		$container->bind( \RAN\Storage\Database::class, $database );
-		$container->bind( \RAN\Storage\PluginRepository::class, $plugins );
-		$container->bind( \RAN\Storage\ThemeRepository::class, $themes );
-		$container->bind( \RAN\RepositoryProvider\ProviderRegistry::class, $providers );
-		$container->bind( \RAN\Secrets\SecretsFile::class, $secrets );
-		$container->bind( \RAN\Storage\CredentialUsageReader::class, $credential_usage );
-		$container->bind( \RAN\Settings\PublicRepositoryLookupProfileStore::class, $public_profiles );
-		$container->bind( \RAN\Admin\CredentialExpiryObservationStore::class, $expiry_obs );
-		$container->bind( \RAN\WordPress\WordPressUpdaterLock::class, $updater_lock );
-		$container->bind( \RAN\Deployment\DeploymentAttemptRepository::class, $attempts );
-		$container->bind( \RAN\Activity\ActivityStore::class, $activity );
-		$container->bind( \RAN\Admin\BackgroundDeploymentFailureMonitor::class, $monitor );
-		$container->bind( \RAN\Admin\ProviderTabLinks::class, $tab_links );
-		$container->bind( \RAN\Deployment\DeploymentCoordinator::class, $coordinator );
-		$container->bind( \RAN\PackageRemoval\PackageRemovalService::class, $removals );
-		$container->bind( \RAN\PackageOperationService::class, $package_operations );
-		$container->bind( \RAN\Admin\ProviderSettingsPresenter::class, $provider_settings );
-		$container->bind( \RAN\Troubleshooting\TroubleshootingService::class, $troubleshooting );
-		$container->bind( \RAN\PackageRepositoryRequestResolver::class, $request_resolver );
-		$container->bind( \RAN\Admin\BulkPackageActionService::class, $bulk_actions );
-		$container->bind( \RAN\Admin\ManagedPackageWebhookAuthorityResolver::class, $webhook_authority );
-		$container->bind( \RAN\Logging\TemporaryDebugCapture::class, $debug_capture );
-		$container->bind( \RAN\Secrets\SecretsStorageProvisioner::class, $secrets_storage );
-		$container->bind( \RAN\Admin\NoticePreference::class, $notice_preference );
-		$container->bind(
-			\RAN\Admin\ProviderProfileAdminController::class,
-			static fn ( CoreContainer $c ): \RAN\Admin\ProviderProfileAdminController => new \RAN\Admin\ProviderProfileAdminController(
+		$instances = array(
+			\RAN\Booster::class                           => $booster,
+			\RAN\Storage\Database::class                  => $database,
+			\RAN\Storage\PluginRepository::class          => $plugins,
+			\RAN\Storage\ThemeRepository::class           => $themes,
+			\RAN\RepositoryProvider\ProviderRegistry::class => $providers,
+			\RAN\Secrets\SecretsFile::class               => $secrets,
+			\RAN\Storage\CredentialUsageReader::class     => $credential_usage,
+			\RAN\Settings\PublicRepositoryLookupProfileStore::class => $public_profiles,
+			\RAN\Admin\CredentialExpiryObservationStore::class => $expiry_obs,
+			\RAN\WordPress\WordPressUpdaterLock::class    => $updater_lock,
+			\RAN\Deployment\DeploymentAttemptRepository::class => $attempts,
+			\RAN\Activity\ActivityStore::class            => $activity,
+			\RAN\Admin\BackgroundDeploymentFailureMonitor::class => new \RAN\Admin\BackgroundDeploymentFailureMonitor( $activity, $plugins, $themes, $providers ),
+			\RAN\Admin\ProviderTabLinks::class            => new \RAN\Admin\ProviderTabLinks( static fn (): \RAN\Admin\AdminTabRegistry => new \RAN\Admin\AdminTabRegistry( $providers ) ),
+			\RAN\Deployment\DeploymentCoordinator::class  => $coordinator,
+			\RAN\PackageRemoval\PackageRemovalService::class => $removals,
+			\RAN\PackageOperationService::class           => new \RAN\PackageOperationService( $plugins, $themes, $coordinator, $removals, $updater_lock ),
+			\RAN\Admin\ProviderSettingsPresenter::class   => new \RAN\Admin\ProviderSettingsPresenter( $providers, $secrets, $credential_usage, $public_profiles, $expiry_obs ),
+			\RAN\Troubleshooting\TroubleshootingService::class => new \RAN\Troubleshooting\TroubleshootingService( new \RAN\Troubleshooting\LocalTroubleshootingService( $secrets, $attempts, database: $database ), $providers ),
+			\RAN\PackageRepositoryRequestResolver::class  => new \RAN\PackageRepositoryRequestResolver( $providers ),
+			\RAN\Admin\BulkPackageActionService::class    => new \RAN\Admin\BulkPackageActionService( $plugins, $themes, $providers, $secrets, $coordinator, $updater_lock ),
+			\RAN\Admin\ManagedPackageWebhookAuthorityResolver::class => $webhook_authority,
+			\RAN\Logging\TemporaryDebugCapture::class     => new \RAN\Logging\TemporaryDebugCapture( null ),
+			\RAN\Secrets\SecretsStorageProvisioner::class => $secrets_storage,
+			\RAN\Admin\NoticePreference::class            => new \RAN\Admin\NoticePreference(),
+		);
+		foreach ( $instances as $id => $instance ) {
+			$container->bind( $id, $instance );
+		}
+
+		$shared_factories = array(
+			\RAN\Admin\ProviderProfileAdminController::class => static fn ( CoreContainer $c ): \RAN\Admin\ProviderProfileAdminController => new \RAN\Admin\ProviderProfileAdminController(
 				$c->make( \RAN\Dashboard::class ),
 				$providers,
 				$secrets,
@@ -231,11 +229,7 @@ final class ContainerTest extends RANBoosterTestCase {
 				activity: $activity,
 				secrets_storage: $secrets_storage
 			),
-			shared: true
-		);
-		$container->bind(
-			\RAN\Admin\DeploymentAdminPresenter::class,
-			static fn ( CoreContainer $c ): \RAN\Admin\DeploymentAdminPresenter => new \RAN\Admin\DeploymentAdminPresenter(
+			\RAN\Admin\DeploymentAdminPresenter::class  => static fn ( CoreContainer $c ): \RAN\Admin\DeploymentAdminPresenter => new \RAN\Admin\DeploymentAdminPresenter(
 				$c->make( \RAN\Admin\BackgroundDeploymentFailureMonitor::class ),
 				$c->make( \RAN\Deployment\DeploymentAttemptRepository::class ),
 				$c->make( \RAN\Storage\PluginRepository::class ),
@@ -243,11 +237,7 @@ final class ContainerTest extends RANBoosterTestCase {
 				$c->make( \RAN\Activity\ActivityStore::class ),
 				$c->make( \RAN\Admin\ProviderTabLinks::class )
 			),
-			shared: true
-		);
-		$container->bind(
-			\RAN\Admin\PackageAdminController::class,
-			static fn ( CoreContainer $c ): \RAN\Admin\PackageAdminController => new \RAN\Admin\PackageAdminController(
+			\RAN\Admin\PackageAdminController::class    => static fn ( CoreContainer $c ): \RAN\Admin\PackageAdminController => new \RAN\Admin\PackageAdminController(
 				$c->make( \RAN\PackageOperationService::class ),
 				$c->make( \RAN\PackageRepositoryRequestResolver::class ),
 				$c->make( \RAN\Storage\PluginRepository::class ),
@@ -258,11 +248,7 @@ final class ContainerTest extends RANBoosterTestCase {
 				$c->make( \RAN\PackageRemoval\PackageRemovalService::class ),
 				$c->make( \RAN\Settings\PublicRepositoryLookupProfileStore::class )
 			),
-			shared: true
-		);
-		$container->bind(
-			\RAN\Admin\DeploymentAdminController::class,
-			static fn ( CoreContainer $c ): \RAN\Admin\DeploymentAdminController => new \RAN\Admin\DeploymentAdminController(
+			\RAN\Admin\DeploymentAdminController::class => static fn ( CoreContainer $c ): \RAN\Admin\DeploymentAdminController => new \RAN\Admin\DeploymentAdminController(
 				$c->make( \RAN\Dashboard::class ),
 				$c->make( \RAN\Deployment\DeploymentCoordinator::class ),
 				$c->make( \RAN\Deployment\DeploymentAttemptRepository::class ),
@@ -270,11 +256,7 @@ final class ContainerTest extends RANBoosterTestCase {
 				$c->make( \RAN\Admin\NoticePreference::class ),
 				$c->make( \RAN\WordPress\WordPressUpdaterLock::class )
 			),
-			shared: true
-		);
-		$container->bind(
-			\RAN\Dashboard::class,
-			static fn ( CoreContainer $c ): \RAN\Dashboard => new \RAN\Dashboard(
+			\RAN\Dashboard::class                       => static fn ( CoreContainer $c ): \RAN\Dashboard => new \RAN\Dashboard(
 				$c->make( \RAN\Storage\Database::class ),
 				$c->make( \RAN\Storage\PluginRepository::class ),
 				$booster,
@@ -284,8 +266,10 @@ final class ContainerTest extends RANBoosterTestCase {
 				deployment_admin: $c->make( \RAN\Admin\DeploymentAdminPresenter::class ),
 				package_admin: $c->make( \RAN\Admin\PackageAdminController::class )
 			),
-			shared: true
 		);
+		foreach ( $shared_factories as $id => $factory ) {
+			$container->bind( $id, $factory, shared: true );
+		}
 
 		$dashboard  = $container->make( \RAN\Dashboard::class );
 		$dispatcher = $container->make( \RAN\Dispatcher::class );
@@ -304,55 +288,8 @@ final class ContainerTest extends RANBoosterTestCase {
 	}
 }
 
-// Fixtures:
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-class DB {
-
-	// Class with no dependencies
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-class EntityMapper {
-
-	// Class with no dependencies
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-interface UserRepository {
-
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-class DBUserRepository {
-
-	public function __construct( public DB $db, public EntityMapper $em ) {
-		// Constructor stuff
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-class UserManager {
-
-	public function __construct( public DBUserRepository $users ) {
-		// Constructor stuff
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-class UntypedDependency {
-	/** @param mixed $dependency Deliberately lacks a native type for the reflection failure test. */
-	public function __construct( public $dependency ) {
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-class UnionDependency {
-	public function __construct( public DB|EntityMapper $dependency ) {
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete dependency fixture stays beside the container reflection assertions.
-class IntersectionDependency {
-	public function __construct( public DB&UserRepository $dependency ) {
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Named middle-layer fixture required for 2-level nested constructor reflection.
+final class ContainerNestedDependencyFixture {
+	public function __construct( public \stdClass $first, public \EmptyIterator $second ) {
 	}
 }

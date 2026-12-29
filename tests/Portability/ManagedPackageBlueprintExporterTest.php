@@ -387,7 +387,7 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 				array( 'package-profile', array( 'plugin/example.php' ), false ),
 				array( 'lookup-profile', array(), true ),
 			),
-			array_map( static fn ( $credential ): array => array( $credential->label, array_column( $credential->packages, 'identifier' ), $credential->public_lookup ), $both->credentials )
+			array_map( static fn ( #[\SensitiveParameter] $credential ): array => array( $credential->label, array_column( $credential->packages, 'identifier' ), $credential->public_lookup ), $both->credentials )
 		);
 
 		$lookups->profiles = array( 'gh' => 'package-profile' );
@@ -569,7 +569,7 @@ final class ManagedPackageBlueprintExporterTest extends TestCase {
 	private function save_credential(
 		SecretsFile $secrets,
 		string $id,
-		string $secret,
+		#[\SensitiveParameter] string $secret,
 		string $label = 'Shared deployment token',
 		string $kind = 'classic',
 		array $configuration = array(),

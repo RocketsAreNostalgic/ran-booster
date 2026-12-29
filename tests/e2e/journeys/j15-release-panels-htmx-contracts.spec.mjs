@@ -18,18 +18,22 @@
  */
 
 import { expect, test } from '@playwright/test';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	buildReleaseAssetDescriptor,
+	buildStubRepository,
+	cleanupDisposablePlugins,
+	mutateDisposablePackageRow,
+	seedDisposablePlugins,
+} from '../helpers/journey-fixtures.mjs';
 import {
 	assertZeroBlockedOutbound,
 	loginAsAdmin,
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
-	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
 import { readRuntimeState } from '../helpers/wp-env.mjs';
@@ -49,48 +53,7 @@ const BRANCH_NAME = 'E2E J15 Branch Plugin';
 const BRANCH_REPO = `e2e-fixtures/${BRANCH_SLUG}`;
 const BRANCH_REPO_ID = '915103';
 
-const DISPOSABLE_GUARD_PHP = `
-	$site_root   = realpath( ABSPATH );
-	$plugin_root = realpath( WP_PLUGIN_DIR );
-	$marker      = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-	if ( false === $site_root || false === $plugin_root || is_link( WP_PLUGIN_DIR )
-		|| $plugin_root !== $site_root . '/wp-content/plugins'
-		|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-		|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-		throw new RuntimeException( 'Refusing to modify plugin fixtures outside a verified disposable site.' );
-	}
-	$remove_fixture_dir = static function ( string $slug ) use ( $plugin_root ): void {
-		if ( 1 !== preg_match( '/\\Ae2e-j15-[a-z0-9-]+\\z/', $slug ) ) {
-			throw new RuntimeException( 'Refusing to delete non-fixture plugin slug: ' . $slug );
-		}
-		$dir = $plugin_root . '/' . $slug;
-		if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
-			return;
-		}
-		if ( is_link( $dir ) ) {
-			throw new RuntimeException( 'Refusing to delete symlinked fixture path: ' . $dir );
-		}
-		$real_dir = realpath( $dir );
-		if ( false === $real_dir || ! str_starts_with( $real_dir, $plugin_root . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Fixture path escaped verified WP_PLUGIN_DIR.' );
-		}
-		$it = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator( $real_dir, FilesystemIterator::SKIP_DOTS ),
-			RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $it as $entry ) {
-			$entry->isDir() && ! $entry->isLink() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
-		}
-		rmdir( $real_dir );
-	};
-`;
-
-function sha256File(filePath) {
-	return crypto
-		.createHash('sha256')
-		.update(fs.readFileSync(filePath))
-		.digest('hex');
-}
+const J15_SLUG_PATTERN = '/\\Ae2e-j15-[a-z0-9-]+\\z/';
 
 function seedFixtures() {
 	const runtime = readRuntimeState();
@@ -123,148 +86,112 @@ function seedFixtures() {
 		`${BRANCH_SLUG}-develop.zip`
 	);
 
-	wpEval(
-		`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-
-		$write_plugin = static function ( string $slug, string $name, string $repo, string $version ) use ( $plugin_root, $remove_fixture_dir ): void {
-			$remove_fixture_dir( $slug );
-			$dir = $plugin_root . '/' . $slug;
-			wp_mkdir_p( $dir );
-			$php_open = chr( 60 ) . '?php';
-			$header   = $php_open . "\\n/*\\nPlugin Name: " . $name
-				. "\\nVersion: " . $version . "\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $repo . "\\nDescription: Seeded E2E J15 fixture\\n*/\\n";
-			file_put_contents( $dir . '/' . $slug . '.php', $header );
-		};
-
-		$make_zip = static function ( string $zip_path, string $root_dir, string $slug, string $name, string $repo, string $version ): void {
-			if ( file_exists( $zip_path ) ) {
-				unlink( $zip_path );
-			}
-			$zip = new ZipArchive();
-			if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-				throw new RuntimeException( 'Failed to create fixture ZIP.' );
-			}
-			$php_open = chr( 60 ) . '?php';
-			$php      = $php_open . "\\n/*\\nPlugin Name: " . $name
-				. "\\nVersion: " . $version . "\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $repo . "\\nDescription: Built ZIP fixture\\n*/\\n";
-			$zip->addFromString( $root_dir . '/' . $slug . '.php', $php );
-			$zip->close();
-		};
-
-		// 1. Unmanaged installed plugin for Connect release test (C1 + S3).
-		$connect_slug = getenv( 'E2E_CONNECT_SLUG' );
-		$connect_file = $connect_slug . '/' . $connect_slug . '.php';
-		$write_plugin( $connect_slug, getenv( 'E2E_CONNECT_NAME' ), getenv( 'E2E_CONNECT_REPO' ), '1.0.0' );
-		$wpdb->delete( $table, array( 'package' => $connect_file ) );
-
-		// 2. Releases-managed plugin with passing readiness (Release track open by default for C2).
-		$managed_slug = getenv( 'E2E_MANAGED_SLUG' );
-		$managed_file = $managed_slug . '/' . $managed_slug . '.php';
-		$write_plugin( $managed_slug, getenv( 'E2E_MANAGED_NAME' ), getenv( 'E2E_MANAGED_REPO' ), '1.0.0' );
-		$wpdb->delete( $table, array( 'package' => $managed_file ) );
-		$inserted = $wpdb->insert(
-			$table,
-			array(
-				'package'                => $managed_file,
-				'repository'             => getenv( 'E2E_MANAGED_REPO' ),
-				'branch'                 => 'main',
-				'package_type'           => 1,
-				'deployment_policy'      => 'manual',
-				'source'                 => 'release_asset',
-				'source_revision'        => 2,
-				'provider'               => 'gh',
-				'provider_repository_id' => getenv( 'E2E_MANAGED_REPO_ID' ),
-				'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', (string) getenv( 'E2E_MANAGED_REPO_ID' ) ),
-				'private'                => 0,
-				'release_configuration'  => ( new RAN\\WordPress\\ManagedReleaseConfiguration( $managed_slug, $managed_slug . '.php', 'stable' ) )->to_json(),
-			)
-		);
-		if ( false === $inserted ) {
-			throw new RuntimeException( 'Failed to seed managed release row: ' . $wpdb->last_error );
-		}
-
-		// 3. Branch-managed plugin for Switch to releases, Direct branch switch, and S4 tests.
-		$branch_slug = getenv( 'E2E_BRANCH_SLUG' );
-		$branch_file = $branch_slug . '/' . $branch_slug . '.php';
-		$write_plugin( $branch_slug, getenv( 'E2E_BRANCH_NAME' ), getenv( 'E2E_BRANCH_REPO' ), '1.0.0' );
-		$wpdb->delete( $table, array( 'package' => $branch_file ) );
-		$wpdb->insert(
-			$table,
-			array(
-				'package'                => $branch_file,
-				'repository'             => getenv( 'E2E_BRANCH_REPO' ),
-				'branch'                 => 'main',
-				'package_type'           => 1,
-				'deployment_policy'      => 'manual',
-				'source'                 => 'branch',
-				'source_revision'        => 1,
-				'provider'               => 'gh',
-				'provider_repository_id' => getenv( 'E2E_BRANCH_REPO_ID' ),
-				'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', (string) getenv( 'E2E_BRANCH_REPO_ID' ) ),
-				'private'                => 0,
-			)
-		);
-
-		$make_zip( getenv( 'E2E_CONNECT_ZIP' ), $connect_slug, $connect_slug, getenv( 'E2E_CONNECT_NAME' ), getenv( 'E2E_CONNECT_REPO' ), '2.0.0' );
-		$make_zip( getenv( 'E2E_MANAGED_ZIP' ), $managed_slug, $managed_slug, getenv( 'E2E_MANAGED_NAME' ), getenv( 'E2E_MANAGED_REPO' ), '2.0.0' );
-		$make_zip( getenv( 'E2E_MANAGED_OLDER_ZIP' ), $managed_slug, $managed_slug, getenv( 'E2E_MANAGED_NAME' ), getenv( 'E2E_MANAGED_REPO' ), '0.9.0' );
-		$make_zip( getenv( 'E2E_MANAGED_BRANCH_ZIP' ), $managed_slug . '-aaaaaaa', $managed_slug, getenv( 'E2E_MANAGED_NAME' ), getenv( 'E2E_MANAGED_REPO' ), '1.0.0' );
-		$make_zip( getenv( 'E2E_BRANCH_ZIP' ), $branch_slug, $branch_slug, getenv( 'E2E_BRANCH_NAME' ), getenv( 'E2E_BRANCH_REPO' ), '2.0.0' );
-		$make_zip( getenv( 'E2E_BRANCH_OLDER_ZIP' ), $branch_slug, $branch_slug, getenv( 'E2E_BRANCH_NAME' ), getenv( 'E2E_BRANCH_REPO' ), '0.9.0' );
-		$make_zip( getenv( 'E2E_BRANCH_DEV_ZIP' ), $branch_slug . '-bbbbbbb', $branch_slug, getenv( 'E2E_BRANCH_NAME' ), getenv( 'E2E_BRANCH_REPO' ), '2.1.0' );
-
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			E2E_CONNECT_SLUG: CONNECT_SLUG,
-			E2E_CONNECT_NAME: CONNECT_NAME,
-			E2E_CONNECT_REPO: CONNECT_REPO,
-			E2E_CONNECT_ZIP: connectZip,
-			E2E_MANAGED_SLUG: MANAGED_SLUG,
-			E2E_MANAGED_NAME: MANAGED_NAME,
-			E2E_MANAGED_REPO: MANAGED_REPO,
-			E2E_MANAGED_REPO_ID: MANAGED_REPO_ID,
-			E2E_MANAGED_ZIP: managedZip,
-			E2E_MANAGED_OLDER_ZIP: managedOlderZip,
-			E2E_MANAGED_BRANCH_ZIP: managedBranchZip,
-			E2E_BRANCH_SLUG: BRANCH_SLUG,
-			E2E_BRANCH_NAME: BRANCH_NAME,
-			E2E_BRANCH_REPO: BRANCH_REPO,
-			E2E_BRANCH_REPO_ID: BRANCH_REPO_ID,
-			E2E_BRANCH_ZIP: branchZip,
-			E2E_BRANCH_OLDER_ZIP: branchOlderZip,
-			E2E_BRANCH_DEV_ZIP: branchDevZip,
-		}
-	);
-
-	const asset = (id, repo, zipPath, digestOverride = null) => ({
-		id,
-		name: path.basename(zipPath),
-		size: fs.statSync(zipPath).size,
-		state: 'uploaded',
-		digest: digestOverride || `sha256:${sha256File(zipPath)}`,
-		browser_download_url: `https://api.github.com/repos/${repo}/releases/assets/${id}`,
-		file_path: zipPath,
+	seedDisposablePlugins({
+		slugPattern: J15_SLUG_PATTERN,
+		plugins: [
+			// 1. Unmanaged installed plugin for Connect release test (C1 + S3).
+			{
+				slug: CONNECT_SLUG,
+				name: CONNECT_NAME,
+				repo: CONNECT_REPO,
+				description: 'Seeded E2E J15 fixture',
+			},
+			// 2. Releases-managed plugin with passing readiness (Release track open by default for C2).
+			{
+				slug: MANAGED_SLUG,
+				name: MANAGED_NAME,
+				repo: MANAGED_REPO,
+				description: 'Seeded E2E J15 fixture',
+				managedRow: {
+					repository: MANAGED_REPO,
+					providerRepositoryId: MANAGED_REPO_ID,
+					source: 'release_asset',
+					sourceRevision: 2,
+					releaseChannel: 'stable',
+				},
+			},
+			// 3. Branch-managed plugin for Switch to releases, Direct branch switch, and S4 tests.
+			{
+				slug: BRANCH_SLUG,
+				name: BRANCH_NAME,
+				repo: BRANCH_REPO,
+				description: 'Seeded E2E J15 fixture',
+				managedRow: {
+					repository: BRANCH_REPO,
+					providerRepositoryId: BRANCH_REPO_ID,
+				},
+			},
+		],
+		zips: [
+			{
+				path: connectZip,
+				entryPath: `${CONNECT_SLUG}/${CONNECT_SLUG}.php`,
+				name: CONNECT_NAME,
+				repo: CONNECT_REPO,
+				version: '2.0.0',
+				description: 'Built ZIP fixture',
+			},
+			{
+				path: managedZip,
+				entryPath: `${MANAGED_SLUG}/${MANAGED_SLUG}.php`,
+				name: MANAGED_NAME,
+				repo: MANAGED_REPO,
+				version: '2.0.0',
+				description: 'Built ZIP fixture',
+			},
+			{
+				path: managedOlderZip,
+				entryPath: `${MANAGED_SLUG}/${MANAGED_SLUG}.php`,
+				name: MANAGED_NAME,
+				repo: MANAGED_REPO,
+				version: '0.9.0',
+				description: 'Built ZIP fixture',
+			},
+			{
+				path: managedBranchZip,
+				entryPath: `${MANAGED_SLUG}-aaaaaaa/${MANAGED_SLUG}.php`,
+				name: MANAGED_NAME,
+				repo: MANAGED_REPO,
+				version: '1.0.0',
+				description: 'Built ZIP fixture',
+			},
+			{
+				path: branchZip,
+				entryPath: `${BRANCH_SLUG}/${BRANCH_SLUG}.php`,
+				name: BRANCH_NAME,
+				repo: BRANCH_REPO,
+				version: '2.0.0',
+				description: 'Built ZIP fixture',
+			},
+			{
+				path: branchOlderZip,
+				entryPath: `${BRANCH_SLUG}/${BRANCH_SLUG}.php`,
+				name: BRANCH_NAME,
+				repo: BRANCH_REPO,
+				version: '0.9.0',
+				description: 'Built ZIP fixture',
+			},
+			{
+				path: branchDevZip,
+				entryPath: `${BRANCH_SLUG}-bbbbbbb/${BRANCH_SLUG}.php`,
+				name: BRANCH_NAME,
+				repo: BRANCH_REPO,
+				version: '2.1.0',
+				description: 'Built ZIP fixture',
+			},
+		],
 	});
+
+	const asset = (id, repo, zipPath, digest = null) =>
+		buildReleaseAssetDescriptor({ id, repo, zipPath, digest });
 
 	writeStubManifest({
 		repositories: {
-			[CONNECT_REPO]: {
-				id: Number(CONNECT_REPO_ID),
-				name: CONNECT_SLUG,
-				full_name: CONNECT_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${CONNECT_REPO}`,
-				owner: { login: 'e2e-fixtures' },
-				branches: {
-					main: { sha: '1'.repeat(40) },
-				},
+			[CONNECT_REPO]: buildStubRepository({
+				id: CONNECT_REPO_ID,
+				slug: CONNECT_SLUG,
+				repo: CONNECT_REPO,
+				branches: { main: { sha: '1'.repeat(40) } },
 				releases: [
 					{
 						id: 501,
@@ -278,15 +205,11 @@ function seedFixtures() {
 						assets: [asset(601, CONNECT_REPO, connectZip)],
 					},
 				],
-			},
-			[MANAGED_REPO]: {
-				id: Number(MANAGED_REPO_ID),
-				name: MANAGED_SLUG,
-				full_name: MANAGED_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${MANAGED_REPO}`,
-				owner: { login: 'e2e-fixtures' },
+			}),
+			[MANAGED_REPO]: buildStubRepository({
+				id: MANAGED_REPO_ID,
+				slug: MANAGED_SLUG,
+				repo: MANAGED_REPO,
 				branches: {
 					main: { sha: 'a'.repeat(40), zip_path: managedBranchZip },
 				},
@@ -333,15 +256,11 @@ function seedFixtures() {
 						assets: [asset(605, MANAGED_REPO, managedOlderZip)],
 					},
 				],
-			},
-			[BRANCH_REPO]: {
-				id: Number(BRANCH_REPO_ID),
-				name: BRANCH_SLUG,
-				full_name: BRANCH_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${BRANCH_REPO}`,
-				owner: { login: 'e2e-fixtures' },
+			}),
+			[BRANCH_REPO]: buildStubRepository({
+				id: BRANCH_REPO_ID,
+				slug: BRANCH_SLUG,
+				repo: BRANCH_REPO,
 				branches: {
 					main: { sha: 'd'.repeat(40), zip_path: branchDevZip },
 					develop: { sha: 'e'.repeat(40), zip_path: branchDevZip },
@@ -370,33 +289,17 @@ function seedFixtures() {
 						assets: [asset(606, BRANCH_REPO, branchOlderZip)],
 					},
 				],
-			},
+			}),
 		},
 		raw_downloads: {},
 	});
 }
 
 function cleanupFixtures() {
-	wpEval(
-		`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-		foreach ( array( getenv( 'E2E_CONNECT_SLUG' ), getenv( 'E2E_MANAGED_SLUG' ), getenv( 'E2E_BRANCH_SLUG' ) ) as $slug ) {
-			if ( ! is_string( $slug ) || '' === $slug ) {
-				continue;
-			}
-			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
-			$remove_fixture_dir( $slug );
-		}
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			E2E_CONNECT_SLUG: CONNECT_SLUG,
-			E2E_MANAGED_SLUG: MANAGED_SLUG,
-			E2E_BRANCH_SLUG: BRANCH_SLUG,
-		}
-	);
+	cleanupDisposablePlugins({
+		slugPattern: J15_SLUG_PATTERN,
+		slugs: [CONNECT_SLUG, MANAGED_SLUG, BRANCH_SLUG],
+	});
 }
 
 async function assertFocusInsideDialog(page, label) {
@@ -1111,20 +1014,10 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 
 		// Case 2: Unverified save (provider lookup fails during save) + failing branch check
 		// consolidates into strictly 1 amber Snackbar (never 2 amber toasts).
-		wpEval(
-			`
-			global $wpdb;
-			$table = ran_booster_table_name();
-			$slug  = getenv( 'E2E_BRANCH_SLUG' );
-			$file  = $slug . '/' . $slug . '.php';
-			$wpdb->update(
-				$table,
-				array( 'branch' => 'missing-branch-j15' ),
-				array( 'package' => $file )
-			);
-			`,
-			{ E2E_BRANCH_SLUG: BRANCH_SLUG }
-		);
+		mutateDisposablePackageRow({
+			package: `${BRANCH_SLUG}/${BRANCH_SLUG}.php`,
+			updates: { branch: 'missing-branch-j15' },
+		});
 		writeStubManifest({ repositories: {}, raw_downloads: {} });
 		const branchEditUrl = `${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-plugins&package=${encodeURIComponent(`${BRANCH_SLUG}/${BRANCH_SLUG}.php`)}`;
 		await page.goto(branchEditUrl, { waitUntil: 'domcontentloaded' });

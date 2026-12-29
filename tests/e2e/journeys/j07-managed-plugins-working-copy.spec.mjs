@@ -36,14 +36,22 @@ import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
-	buildOwnedSiteCustodyEnv,
-	OWNED_SITE_CUSTODY_GUARD_PHP,
 	readMaxActivityId,
 	restoreOptions,
 	runTeardownSteps,
 	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
+import {
+	assertOwnedFixtureFilePath,
+	assertSanitizedStubJournal,
+	buildStubRepository,
+	cleanupOwnedActivity,
+	cleanupOwnedPlugins,
+	readMaxDeploymentAttemptId,
+	readPluginState as readSharedPluginState,
+	seedOwnedPlugins,
+} from '../helpers/journey-fixtures.mjs';
 import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
@@ -52,7 +60,6 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
-	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
 import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
@@ -92,152 +99,52 @@ const WORKING_COPY_PHP_CONTENT = [
 const SNAPSHOTTED_OPTIONS = ['ran_booster_repository_branch_check_evidence'];
 const J07_SLUG_PATTERN = '/\\Ae2e-j07-[a-z0-9-]+\\z/';
 
-function assertOwnedFixtureFilePath(runtime, filePath) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const canonicalFixtures = fs.realpathSync(runtime.fixturesDir);
-	if (
-		!canonicalFixtures.startsWith(`${canonicalScratch}${path.sep}`) ||
-		fs.lstatSync(runtime.fixturesDir).isSymbolicLink()
-	) {
-		throw new Error(
-			'Refusing J07 fixture write: fixturesDir escaped verified scratchDir.'
-		);
-	}
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalFixtures}${path.sep}`)) {
-		throw new Error(
-			'Refusing J07 fixture write: target path escaped verified fixturesDir.'
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				'Refusing J07 fixture write: target file path is a symlink.'
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
 function seedJ07Fixtures(runtime) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const updatedZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${NORMAL_SLUG}-v2.zip`)
+		path.join(runtime.fixturesDir, `${NORMAL_SLUG}-v2.zip`),
+		'J07 fixture write'
 	);
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J07_SLUG_PATTERN}';
-		$wc_php_body  = (string) getenv( 'E2E_J07_WC_PHP_CONTENT' );
-		$wc_git_head  = (string) getenv( 'E2E_J07_WC_GIT_HEAD' );
-		$fixtures     = array(
-			array(
-				'slug'    => (string) getenv( 'E2E_J07_NORMAL_SLUG' ),
-				'name'    => (string) getenv( 'E2E_J07_NORMAL_NAME' ),
-				'repo'    => (string) getenv( 'E2E_J07_NORMAL_REPO' ),
-				'repo_id' => (string) getenv( 'E2E_J07_NORMAL_REPO_ID' ),
-				'git_dir' => false,
-				'policy'  => 'manual',
-				'content' => null,
-			),
-			array(
-				'slug'    => (string) getenv( 'E2E_J07_WC_SLUG' ),
-				'name'    => (string) getenv( 'E2E_J07_WC_NAME' ),
-				'repo'    => (string) getenv( 'E2E_J07_WC_REPO' ),
-				'repo_id' => (string) getenv( 'E2E_J07_WC_REPO_ID' ),
-				'git_dir' => true,
-				// Seed with an update-eligible policy matching the normal plugin so #1537 working-copy protection is isolated from disabled-policy gating.
-				'policy'  => 'manual',
-				'content' => $wc_php_body,
-			),
-		);
-
-		foreach ( $fixtures as $fixture ) {
-			$slug = $fixture['slug'];
-			$file = $slug . '/' . $slug . '.php';
-			$remove_verified_fixture_dir( $slug, $slug_pattern );
-			$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug;
-			wp_mkdir_p( $dir );
-			$real_dir = $assert_fixture_tree_safe( $dir, $slug, $slug_pattern );
-			if ( null === $real_dir ) {
-				throw new RuntimeException( 'Failed to create verified J07 fixture directory.' );
-			}
-			$php_open = chr( 60 ) . '?php';
-			$content  = is_string( $fixture['content'] ) && '' !== $fixture['content']
-				? $fixture['content']
-				: $php_open . "\\n/*\\nPlugin Name: " . $fixture['name']
-					. "\\nVersion: 1.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-					. $fixture['repo'] . "\\nDescription: Seeded J07 fixture\\n*/\\n";
-			file_put_contents( $real_dir . DIRECTORY_SEPARATOR . $slug . '.php', $content );
-			if ( $fixture['git_dir'] ) {
-				wp_mkdir_p( $real_dir . DIRECTORY_SEPARATOR . '.git' );
-				file_put_contents( $real_dir . DIRECTORY_SEPARATOR . '.git' . DIRECTORY_SEPARATOR . 'HEAD', $wc_git_head );
-			}
-			$wpdb->delete( $table, array( 'package' => $file ) );
-			$wpdb->insert(
-				$table,
-				array(
-					'package'                => $file,
-					'repository'             => $fixture['repo'],
-					'branch'                 => 'main',
-					'package_type'           => 1,
-					'deployment_policy'      => $fixture['policy'],
-					'source'                 => 'branch',
-					'source_revision'        => 1,
-					'provider'               => 'gh',
-					'provider_repository_id' => $fixture['repo_id'],
-					'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $fixture['repo_id'] ),
-					'private'                => 0,
-				)
-			);
-		}
-
-		$zip_path = (string) getenv( 'E2E_J07_UPDATED_ZIP' );
-		if ( is_link( $zip_path ) ) {
-			throw new RuntimeException( 'Refusing to write symlinked J07 ZIP path.' );
-		}
-		if ( file_exists( $zip_path ) ) {
-			unlink( $zip_path );
-		}
-		$zip = new ZipArchive();
-		if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-			throw new RuntimeException( 'Failed to create J07 updated ZIP.' );
-		}
-		$php_open    = chr( 60 ) . '?php';
-		$normal_slug = (string) getenv( 'E2E_J07_NORMAL_SLUG' );
-		$normal_name = (string) getenv( 'E2E_J07_NORMAL_NAME' );
-		$normal_repo = (string) getenv( 'E2E_J07_NORMAL_REPO' );
-		$php         = $php_open . "\\n/*\\nPlugin Name: " . $normal_name
-			. "\\nVersion: 2.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-			. $normal_repo . "\\nDescription: Updated J07 branch build\\n*/\\n";
-		$zip->addFromString( $normal_slug . '-4444444/' . $normal_slug . '.php', $php );
-		$zip->close();
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J07_NORMAL_SLUG: NORMAL_SLUG,
-			E2E_J07_NORMAL_NAME: NORMAL_NAME,
-			E2E_J07_NORMAL_REPO: NORMAL_REPO,
-			E2E_J07_NORMAL_REPO_ID: NORMAL_REPO_ID,
-			E2E_J07_WC_SLUG: WORKING_COPY_SLUG,
-			E2E_J07_WC_NAME: WORKING_COPY_NAME,
-			E2E_J07_WC_REPO: WORKING_COPY_REPO,
-			E2E_J07_WC_REPO_ID: WORKING_COPY_REPO_ID,
-			E2E_J07_WC_PHP_CONTENT: WORKING_COPY_PHP_CONTENT,
-			E2E_J07_WC_GIT_HEAD: WORKING_COPY_GIT_HEAD,
-			E2E_J07_UPDATED_ZIP: updatedZipPath,
-		},
-		{ runtime }
-	);
+	seedOwnedPlugins(runtime, {
+		slugPattern: J07_SLUG_PATTERN,
+		plugins: [
+			{
+				slug: NORMAL_SLUG,
+				name: NORMAL_NAME,
+				repo: NORMAL_REPO,
+				description: 'Seeded J07 fixture',
+				managedRow: {
+					repository: NORMAL_REPO,
+					providerRepositoryId: NORMAL_REPO_ID,
+					deploymentPolicy: 'manual',
+				},
+			},
+			{
+				slug: WORKING_COPY_SLUG,
+				name: WORKING_COPY_NAME,
+				repo: WORKING_COPY_REPO,
+				content: WORKING_COPY_PHP_CONTENT,
+				gitHead: WORKING_COPY_GIT_HEAD,
+				managedRow: {
+					repository: WORKING_COPY_REPO,
+					providerRepositoryId: WORKING_COPY_REPO_ID,
+					// Seed with an update-eligible policy matching the normal plugin so #1537 working-copy protection is isolated from disabled-policy gating.
+					deploymentPolicy: 'manual',
+				},
+			},
+		],
+		zips: [
+			{
+				path: updatedZipPath,
+				entryPath: `${NORMAL_SLUG}-4444444/${NORMAL_SLUG}.php`,
+				name: NORMAL_NAME,
+				repo: NORMAL_REPO,
+				version: '2.0.0',
+				description: 'Updated J07 branch build',
+			},
+		],
+	});
 
 	expect(
 		fs.existsSync(updatedZipPath),
@@ -247,37 +154,20 @@ function seedJ07Fixtures(runtime) {
 	writeStubManifest(
 		{
 			repositories: {
-				[NORMAL_REPO]: {
-					id: Number(NORMAL_REPO_ID),
-					name: NORMAL_SLUG,
-					full_name: NORMAL_REPO,
-					private: false,
-					default_branch: 'main',
-					html_url: `https://github.com/${NORMAL_REPO}`,
-					owner: { login: 'e2e-fixtures' },
+				[NORMAL_REPO]: buildStubRepository({
+					id: NORMAL_REPO_ID,
+					slug: NORMAL_SLUG,
+					repo: NORMAL_REPO,
 					branches: {
-						main: {
-							sha: UPDATED_SHA,
-							zip_path: updatedZipPath,
-						},
+						main: { sha: UPDATED_SHA, zip_path: updatedZipPath },
 					},
-					releases: [],
-				},
-				[WORKING_COPY_REPO]: {
-					id: Number(WORKING_COPY_REPO_ID),
-					name: WORKING_COPY_SLUG,
-					full_name: WORKING_COPY_REPO,
-					private: false,
-					default_branch: 'main',
-					html_url: `https://github.com/${WORKING_COPY_REPO}`,
-					owner: { login: 'e2e-fixtures' },
-					branches: {
-						main: {
-							sha: WORKING_COPY_SHA,
-						},
-					},
-					releases: [],
-				},
+				}),
+				[WORKING_COPY_REPO]: buildStubRepository({
+					id: WORKING_COPY_REPO_ID,
+					slug: WORKING_COPY_SLUG,
+					repo: WORKING_COPY_REPO,
+					branches: { main: { sha: WORKING_COPY_SHA } },
+				}),
 			},
 			raw_downloads: {},
 		},
@@ -285,143 +175,47 @@ function seedJ07Fixtures(runtime) {
 	);
 }
 
-function readMaxDeploymentAttemptId(runtime) {
-	return Number.parseInt(
-		wpEval(
-			`
-			global $wpdb;
-			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
-				echo '0';
-				return;
-			}
-			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" );
-		`,
-			{},
-			{ runtime }
-		),
-		10
-	);
-}
-
 function cleanupJ07Fixtures(runtime, minAttemptId) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J07_SLUG_PATTERN}';
-		foreach ( array( (string) getenv( 'E2E_J07_NORMAL_SLUG' ), (string) getenv( 'E2E_J07_WC_SLUG' ) ) as $slug ) {
-			if ( '' === $slug ) {
-				continue;
-			}
-			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
-			$remove_verified_fixture_dir( $slug, $slug_pattern );
-		}
-		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) === $attempts_table ) {
-			$wpdb->query(
-				$wpdb->prepare(
-					"DELETE FROM {$attempts_table} WHERE id > %d",
-					(int) getenv( 'E2E_J07_MIN_ATTEMPT_ID' )
-				)
-			);
-		}
-		wp_clear_scheduled_hook( RAN\\Deployment\\WordPressWorkerWakeup::HOOK, array() );
-		wp_clean_plugins_cache( true );
-		`,
+	cleanupOwnedPlugins(
+		runtime,
 		{
-			...custodyEnv,
-			E2E_J07_NORMAL_SLUG: NORMAL_SLUG,
-			E2E_J07_WC_SLUG: WORKING_COPY_SLUG,
-			E2E_J07_MIN_ATTEMPT_ID: String(minAttemptId),
+			slugPattern: J07_SLUG_PATTERN,
+			slugs: [NORMAL_SLUG, WORKING_COPY_SLUG],
+			minAttemptId,
+			clearWakeupCron: true,
 		},
-		{ runtime }
+		{ label: 'J07' }
 	);
 }
 
 function cleanupJ07ActivityRows(runtime, minActivityId) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	const remaining = JSON.parse(
-		wpEval(
-			`
-			${OWNED_SITE_CUSTODY_GUARD_PHP}
-			global $wpdb;
-			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
-				echo '[]';
-				return;
-			}
-			$min_id   = (int) getenv( 'E2E_J07_MIN_ACTIVITY_ID' );
-			$subjects = array(
-				(string) getenv( 'E2E_J07_NORMAL_SLUG' ) . '/' . (string) getenv( 'E2E_J07_NORMAL_SLUG' ) . '.php',
-				(string) getenv( 'E2E_J07_WC_SLUG' ) . '/' . (string) getenv( 'E2E_J07_WC_SLUG' ) . '.php',
-			);
-			foreach ( array( 'update', 'unlink', 'unlink-and-delete', 'package.unlink', 'package.delete' ) as $op ) {
-				foreach ( $subjects as $subject ) {
-					$wpdb->query(
-						$wpdb->prepare(
-							"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s",
-							$min_id,
-							$op,
-							$subject
-						)
-					);
-				}
-			}
-			$leftover = $wpdb->get_results(
-				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d ORDER BY id ASC",
-					$min_id
-				),
-				ARRAY_A
-			);
-			echo wp_json_encode( is_array( $leftover ) ? $leftover : array() );
-			`,
-			{
-				...custodyEnv,
-				E2E_J07_MIN_ACTIVITY_ID: String(minActivityId),
-				E2E_J07_NORMAL_SLUG: NORMAL_SLUG,
-				E2E_J07_WC_SLUG: WORKING_COPY_SLUG,
-			},
-			{ runtime }
-		)
+	cleanupOwnedActivity(
+		runtime,
+		{
+			minActivityId,
+			rules: [
+				{
+					operations: [
+						'update',
+						'unlink',
+						'unlink-and-delete',
+						'package.unlink',
+						'package.delete',
+					],
+					subjects: [
+						`${NORMAL_SLUG}/${NORMAL_SLUG}.php`,
+						`${WORKING_COPY_SLUG}/${WORKING_COPY_SLUG}.php`,
+					],
+				},
+			],
+			verifyAllAfterMinId: true,
+		},
+		'J07'
 	);
-	if (remaining.length > 0) {
-		throw new Error(
-			`Expected zero stray J07 Activity rows after teardown, found: ${JSON.stringify(remaining)}`
-		);
-	}
 }
 
 function readPluginState(runtime, slug) {
-	return JSON.parse(
-		wpEval(
-			`
-			global $wpdb;
-			$table = ran_booster_table_name();
-			$slug  = (string) getenv( 'E2E_J07_SLUG' );
-			$file  = $slug . '/' . $slug . '.php';
-			$row   = $wpdb->get_row( $wpdb->prepare( "SELECT package, repository, branch, source, deployment_policy FROM {$table} WHERE package = %s", $file ), ARRAY_A );
-			$dir   = rtrim( (string) WP_PLUGIN_DIR, '/\\\\' ) . DIRECTORY_SEPARATOR . $slug;
-			$php_file = $dir . DIRECTORY_SEPARATOR . $slug . '.php';
-			$git_head = $dir . DIRECTORY_SEPARATOR . '.git' . DIRECTORY_SEPARATOR . 'HEAD';
-			wp_clean_plugins_cache( true );
-			$plugins = get_plugins();
-			echo wp_json_encode( array(
-				'managedRow'        => $row,
-				'dirExists'         => is_dir( $dir ),
-				'gitDirExists'      => is_dir( $dir . DIRECTORY_SEPARATOR . '.git' ),
-				'pluginFileContent' => is_file( $php_file ) && ! is_link( $php_file ) ? file_get_contents( $php_file ) : null,
-				'gitHeadContent'    => is_file( $git_head ) && ! is_link( $git_head ) ? file_get_contents( $git_head ) : null,
-				'version'           => $plugins[ $file ]['Version'] ?? null,
-			) );
-			`,
-			{ E2E_J07_SLUG: slug },
-			{ runtime }
-		)
-	);
+	return readSharedPluginState(slug, { runtime });
 }
 
 test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
@@ -613,31 +407,14 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 				.toBe('2.0.0');
 
 			// Verify Activity recorded a succeeded update for the normal plugin.
-			const updateActivity = JSON.parse(
-				wpEval(
-					`
-					global $wpdb;
-					$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-					$slug           = (string) getenv( 'E2E_J07_NORMAL_SLUG' );
-					$file           = $slug . '/' . $slug . '.php';
-					$min_id         = (int) getenv( 'E2E_J07_MIN_ACTIVITY_ID' );
-					$row            = $wpdb->get_row(
-						$wpdb->prepare(
-							"SELECT id, operation, status FROM {$activity_table} WHERE id > %d AND subject_identity = %s AND operation = 'update' ORDER BY id DESC LIMIT 1",
-							$min_id,
-							$file
-						),
-						ARRAY_A
-					);
-					echo wp_json_encode( $row );
-					`,
-					{
-						E2E_J07_NORMAL_SLUG: NORMAL_SLUG,
-						E2E_J07_MIN_ACTIVITY_ID: String(preTestMaxActivityId),
-					},
-					{ runtime }
-				)
-			);
+			const updateActivity = readSharedPluginState(NORMAL_SLUG, {
+				runtime,
+				activityQuery: {
+					minActivityId: preTestMaxActivityId,
+					operation: 'update',
+					subjects: [`${NORMAL_SLUG}/${NORMAL_SLUG}.php`],
+				},
+			}).activity;
 			expect(Number(updateActivity?.id)).toBeGreaterThan(
 				preTestMaxActivityId
 			);
@@ -791,13 +568,7 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 			expect(
 				logs.stub.some((entry) => entry.endpoint === 'zipball')
 			).toBe(true);
-			for (const entry of logs.stub) {
-				expect(typeof entry.endpoint).toBe('string');
-				expect(typeof entry.fixture).toBe('string');
-				expect(typeof entry.has_auth_header).toBe('boolean');
-				expect(entry).not.toHaveProperty('path');
-				expect(entry).not.toHaveProperty('authorization');
-			}
+			assertSanitizedStubJournal(logs);
 
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,

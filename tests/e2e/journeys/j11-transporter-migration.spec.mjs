@@ -55,17 +55,20 @@ import {
 	FAIL_CLOSED_WPDB_HELPERS_PHP,
 	fillSecretInput,
 	OWNED_SITE_CUSTODY_GUARD_PHP,
-	parseNonNegativeSafeInt,
 	prepareCleanHarnessStorage,
-	readMaxActivityId,
-	restoreDeploymentWakeupCron,
 	restoreHarnessStorage,
-	restoreOptions,
 	runTeardownSteps,
-	snapshotDeploymentWakeupCron,
-	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
+import {
+	assertOwnedFixtureFilePath,
+	assertOwnedScratchFilePath,
+	buildStubRepository,
+	cleanupOwnedActivity,
+	cleanupOwnedPlugins,
+	seedOwnedPlugins,
+	snapshotOwnedJourneyBaselines,
+} from '../helpers/journey-fixtures.mjs';
 import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
@@ -135,119 +138,6 @@ const GITHUB_SECRETS_FILE_PHP = `
 	);
 `;
 
-function assertOwnedScratchFilePath(runtime, filePath, label) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalScratch}${path.sep}`)) {
-		throw new Error(
-			`Refusing J11 ${label}: target path escaped verified scratchDir.`
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				`Refusing J11 ${label}: target file path is a symlink.`
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
-function assertOwnedFixtureFilePath(runtime, filePath) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const canonicalFixtures = fs.realpathSync(runtime.fixturesDir);
-	if (
-		!canonicalFixtures.startsWith(`${canonicalScratch}${path.sep}`) ||
-		fs.lstatSync(runtime.fixturesDir).isSymbolicLink()
-	) {
-		throw new Error(
-			'Refusing J11 fixture write: fixturesDir escaped verified scratchDir.'
-		);
-	}
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalFixtures}${path.sep}`)) {
-		throw new Error(
-			'Refusing J11 fixture write: target path escaped verified fixturesDir.'
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				'Refusing J11 fixture write: target file path is a symlink.'
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
-function snapshotStubManifest(runtime) {
-	const manifestPath = assertOwnedScratchFilePath(
-		runtime,
-		runtime.stubManifestPath,
-		'manifest snapshot'
-	);
-	if (!fs.existsSync(manifestPath)) {
-		return { exists: false, raw: null };
-	}
-	return {
-		exists: true,
-		raw: fs.readFileSync(manifestPath, 'utf8'),
-	};
-}
-
-function restoreStubManifest(runtime, snapshot) {
-	const manifestPath = assertOwnedScratchFilePath(
-		runtime,
-		runtime.stubManifestPath,
-		'manifest restore'
-	);
-	if (!snapshot || !snapshot.exists) {
-		fs.rmSync(manifestPath, { force: true });
-		return;
-	}
-	const tmpPath = `${manifestPath}.tmp`;
-	fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
-	fs.renameSync(tmpPath, manifestPath);
-}
-
-function readMaxPackageId(runtime) {
-	return parseNonNegativeSafeInt(
-		wpEval(
-			`
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$table = ran_booster_table_name();
-			echo $wpdb_read_max_id( $table, 'Failed to read max managed package ID' );
-			`,
-			{},
-			{ runtime }
-		),
-		'max managed package ID'
-	);
-}
-
-function readMaxDeploymentAttemptId(runtime) {
-	return parseNonNegativeSafeInt(
-		wpEval(
-			`
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			echo $wpdb_read_max_id( $table, 'Failed to read max deployment attempt ID' );
-			`,
-			{},
-			{ runtime }
-		),
-		'max deployment attempt ID'
-	);
-}
-
 function readSavedGitHubCredentialProfiles(runtime) {
 	return JSON.parse(
 		wpEval(
@@ -275,18 +165,20 @@ function readSavedGitHubCredentialProfiles(runtime) {
 }
 
 function seedJ11SourcePlugins(runtime, sourceCredentialId) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const freshZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${FRESH_PLUGIN_SLUG}-main.zip`)
+		path.join(runtime.fixturesDir, `${FRESH_PLUGIN_SLUG}-main.zip`),
+		'J11 fixture write'
 	);
 	const conflictZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${CONFLICT_PLUGIN_SLUG}-main.zip`)
+		path.join(runtime.fixturesDir, `${CONFLICT_PLUGIN_SLUG}-main.zip`),
+		'J11 fixture write'
 	);
 	const privateZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${PRIVATE_PLUGIN_SLUG}-main.zip`)
+		path.join(runtime.fixturesDir, `${PRIVATE_PLUGIN_SLUG}-main.zip`),
+		'J11 fixture write'
 	);
 
 	const fixtures = [
@@ -328,82 +220,32 @@ function seedJ11SourcePlugins(runtime, sourceCredentialId) {
 		},
 	];
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J11_SLUG_PATTERN}';
-		$fixtures     = json_decode( (string) getenv( 'E2E_J11_FIXTURES' ), true );
-		if ( ! is_array( $fixtures ) || 3 !== count( $fixtures ) ) {
-			throw new RuntimeException( 'Invalid J11 source fixture payload.' );
-		}
-
-		$php_open = chr( 60 ) . '?php';
-		foreach ( $fixtures as $fixture ) {
-			$slug   = (string) $fixture['slug'];
-			$name   = (string) $fixture['name'];
-			$repo   = (string) $fixture['repo'];
-			$repoId = (string) $fixture['repoId'];
-			$ver    = (string) $fixture['version'];
-			$file   = $slug . '/' . $slug . '.php';
-
-			$remove_verified_fixture_dir( $slug, $slug_pattern );
-			$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug;
-			wp_mkdir_p( $dir );
-			$real_dir = $assert_fixture_tree_safe( $dir, $slug, $slug_pattern );
-			if ( null === $real_dir ) {
-				throw new RuntimeException( 'Failed to create verified J11 fixture directory.' );
-			}
-
-			$header = $php_open . "\\n/*\\nPlugin Name: " . $name
-				. "\\nVersion: " . $ver
-				. "\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $repo . "\\nDescription: Seeded J11 Transporter source fixture\\n*/\\n";
-			file_put_contents( $real_dir . DIRECTORY_SEPARATOR . $slug . '.php', $header );
-
-			$wpdb_insert_row(
-				$table,
-				array(
-					'package'                => $file,
-					'repository'             => $repo,
-					'branch'                 => 'main',
-					'subdirectory'           => '',
-					'package_type'           => 1,
-					'deployment_policy'      => (string) $fixture['policy'],
-					'source'                 => 'branch',
-					'source_revision'        => 1,
-					'provider'               => 'gh',
-					'provider_repository_id' => $repoId,
-					'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $repoId ),
-					'private'                => (int) $fixture['isPrivate'],
-					'credential_id'          => (string) $fixture['credentialId'],
-				),
-				'Failed to insert J11 managed package row'
-			);
-
-			$zip_path = (string) $fixture['zipPath'];
-			if ( is_link( $zip_path ) ) {
-				throw new RuntimeException( 'Refusing to write symlinked J11 ZIP path.' );
-			}
-			if ( file_exists( $zip_path ) ) {
-				unlink( $zip_path );
-			}
-			$zip = new ZipArchive();
-			if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-				throw new RuntimeException( 'Failed to create J11 fixture ZIP.' );
-			}
-			$zip->addFromString( (string) $fixture['zipPrefix'] . '/' . $slug . '.php', $header );
-			$zip->close();
-		}
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J11_FIXTURES: JSON.stringify(fixtures),
-		},
-		{ runtime }
-	);
+	seedOwnedPlugins(runtime, {
+		slugPattern: J11_SLUG_PATTERN,
+		plugins: fixtures.map((f) => ({
+			slug: f.slug,
+			name: f.name,
+			repo: f.repo,
+			version: f.version,
+			description: 'Seeded J11 Transporter source fixture',
+			managedRow: {
+				repository: f.repo,
+				providerRepositoryId: f.repoId,
+				subdirectory: '',
+				deploymentPolicy: f.policy,
+				private: Boolean(f.isPrivate),
+				credentialId: f.credentialId,
+			},
+		})),
+		zips: fixtures.map((f) => ({
+			path: f.zipPath,
+			entryPath: `${f.zipPrefix}/${f.slug}.php`,
+			name: f.name,
+			repo: f.repo,
+			version: f.version,
+			description: 'Seeded J11 Transporter source fixture',
+		})),
+	});
 
 	expect(fs.existsSync(freshZipPath)).toBe(true);
 	expect(fs.existsSync(conflictZipPath)).toBe(true);
@@ -417,14 +259,11 @@ function seedJ11SourcePlugins(runtime, sourceCredentialId) {
 				status: 200,
 			},
 			repositories: {
-				[FRESH_PLUGIN_REPO]: {
-					id: Number(FRESH_PLUGIN_REPO_ID),
-					name: FRESH_PLUGIN_SLUG,
-					full_name: FRESH_PLUGIN_REPO,
-					private: false,
-					default_branch: 'main',
-					html_url: `https://github.com/${FRESH_PLUGIN_REPO}`,
-					owner: { login: CREDENTIAL_OWNER },
+				[FRESH_PLUGIN_REPO]: buildStubRepository({
+					id: FRESH_PLUGIN_REPO_ID,
+					slug: FRESH_PLUGIN_SLUG,
+					repo: FRESH_PLUGIN_REPO,
+					owner: CREDENTIAL_OWNER,
 					branches: {
 						main: {
 							sha: FRESH_MAIN_SHA,
@@ -432,16 +271,12 @@ function seedJ11SourcePlugins(runtime, sourceCredentialId) {
 							directories: [],
 						},
 					},
-					releases: [],
-				},
-				[CONFLICT_PLUGIN_REPO]: {
-					id: Number(CONFLICT_PLUGIN_REPO_ID),
-					name: CONFLICT_PLUGIN_SLUG,
-					full_name: CONFLICT_PLUGIN_REPO,
-					private: false,
-					default_branch: 'main',
-					html_url: `https://github.com/${CONFLICT_PLUGIN_REPO}`,
-					owner: { login: CREDENTIAL_OWNER },
+				}),
+				[CONFLICT_PLUGIN_REPO]: buildStubRepository({
+					id: CONFLICT_PLUGIN_REPO_ID,
+					slug: CONFLICT_PLUGIN_SLUG,
+					repo: CONFLICT_PLUGIN_REPO,
+					owner: CREDENTIAL_OWNER,
 					branches: {
 						main: {
 							sha: CONFLICT_MAIN_SHA,
@@ -449,16 +284,13 @@ function seedJ11SourcePlugins(runtime, sourceCredentialId) {
 							directories: [],
 						},
 					},
-					releases: [],
-				},
-				[PRIVATE_PLUGIN_REPO]: {
-					id: Number(PRIVATE_PLUGIN_REPO_ID),
-					name: PRIVATE_PLUGIN_SLUG,
-					full_name: PRIVATE_PLUGIN_REPO,
-					private: true,
-					default_branch: 'main',
-					html_url: `https://github.com/${PRIVATE_PLUGIN_REPO}`,
-					owner: { login: CREDENTIAL_OWNER },
+				}),
+				[PRIVATE_PLUGIN_REPO]: buildStubRepository({
+					id: PRIVATE_PLUGIN_REPO_ID,
+					slug: PRIVATE_PLUGIN_SLUG,
+					repo: PRIVATE_PLUGIN_REPO,
+					privateRepo: true,
+					owner: CREDENTIAL_OWNER,
 					branches: {
 						main: {
 							sha: PRIVATE_MAIN_SHA,
@@ -466,8 +298,7 @@ function seedJ11SourcePlugins(runtime, sourceCredentialId) {
 							directories: [],
 						},
 					},
-					releases: [],
-				},
+				}),
 			},
 			raw_downloads: {},
 		},
@@ -704,176 +535,38 @@ function readJ11TargetState(runtime, preTestMaxPackageId) {
 }
 
 function cleanupJ11Fixtures(runtime, preTestMaxPackageId, priorMaxAttemptId) {
-	assertNonNegativeSafeInt(preTestMaxPackageId, 'preTestMaxPackageId');
-	assertNonNegativeSafeInt(priorMaxAttemptId, 'priorMaxAttemptId');
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-
-	for (const slug of ALL_FIXTURE_SLUGS) {
-		const zipPath = assertOwnedFixtureFilePath(
-			runtime,
-			path.join(runtime.fixturesDir, `${slug}-main.zip`)
-		);
-		fs.rmSync(zipPath, { force: true });
-	}
-
-	const leftover = JSON.parse(
-		wpEval(
-			`
-			${OWNED_SITE_CUSTODY_GUARD_PHP}
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$table          = ran_booster_table_name();
-			$slug_pattern   = '${J11_SLUG_PATTERN}';
-			$min_pkg_id     = $parse_non_negative_env_int( 'E2E_J11_MIN_PACKAGE_ID', 'cleanupJ11Fixtures' );
-			$min_attempt_id = $parse_non_negative_env_int( 'E2E_J11_MIN_ATTEMPT_ID', 'cleanupJ11Fixtures' );
-			$slugs          = json_decode( (string) getenv( 'E2E_J11_SLUGS' ), true );
-			$remaining_pkgs = array();
-			$remaining_atts = array();
-			$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			$attempts_exist = $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J11 teardown' );
-
-			foreach ( is_array( $slugs ) ? $slugs : array() as $slug ) {
-				$pkg_file = $slug . '/' . $slug . '.php';
-				$wpdb_exec_mutation(
-					$wpdb->prepare(
-						"DELETE FROM {$table} WHERE id > %d AND provider = %s AND package_type = 1 AND package = %s",
-						$min_pkg_id,
-						'gh',
-						$pkg_file
-					),
-					'Failed to delete J11 managed package row'
-				);
-				$remove_verified_fixture_dir( $slug, $slug_pattern );
-				$pkg_check = $wpdb_select_rows(
-					$wpdb->prepare(
-						"SELECT id, package FROM {$table} WHERE id > %d AND provider = %s AND package = %s",
-						$min_pkg_id,
-						'gh',
-						$pkg_file
-					),
-					'Failed to verify post-teardown J11 managed package rows'
-				);
-				$remaining_pkgs = array_merge( $remaining_pkgs, $pkg_check );
-
-				if ( $attempts_exist ) {
-					$wpdb_exec_mutation(
-						$wpdb->prepare(
-							"DELETE FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s",
-							$min_attempt_id,
-							'gh',
-							'plugin',
-							$slug
-						),
-						'Failed to delete J11 deployment attempt rows'
-					);
-					$att_check = $wpdb_select_rows(
-						$wpdb->prepare(
-							"SELECT id, package_slug FROM {$attempts_table} WHERE id > %d AND provider = %s AND package_type = %s AND package_slug = %s",
-							$min_attempt_id,
-							'gh',
-							'plugin',
-							$slug
-						),
-						'Failed to verify post-teardown J11 deployment attempt rows'
-					);
-					$remaining_atts = array_merge( $remaining_atts, $att_check );
-				}
-			}
-			wp_clean_plugins_cache( true );
-			echo wp_json_encode( array(
-				'packages' => $remaining_pkgs,
-				'attempts' => $remaining_atts,
-			) );
-			`,
-			{
-				...custodyEnv,
-				E2E_J11_MIN_PACKAGE_ID: String(preTestMaxPackageId),
-				E2E_J11_MIN_ATTEMPT_ID: String(priorMaxAttemptId),
-				E2E_J11_SLUGS: JSON.stringify(ALL_FIXTURE_SLUGS),
-			},
-			{ runtime }
-		)
+	cleanupOwnedPlugins(
+		runtime,
+		{
+			slugPattern: J11_SLUG_PATTERN,
+			slugs: ALL_FIXTURE_SLUGS,
+			minPackageId: preTestMaxPackageId,
+			minAttemptId: priorMaxAttemptId,
+			attemptSlugs: ALL_FIXTURE_SLUGS,
+			attemptPackageType: 'plugin',
+		},
+		{
+			zipPaths: ALL_FIXTURE_SLUGS.map((slug) =>
+				path.join(runtime.fixturesDir, `${slug}-main.zip`)
+			),
+			label: 'J11',
+		}
 	);
-
-	if (leftover.packages.length > 0 || leftover.attempts.length > 0) {
-		throw new Error(
-			`Expected zero leftover J11 package/attempt rows after teardown, found: ${JSON.stringify(leftover)}`
-		);
-	}
 }
 
 function cleanupJ11ActivityRows(runtime, preTestMaxActivityId) {
-	assertNonNegativeSafeInt(preTestMaxActivityId, 'preTestMaxActivityId');
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	const remaining = JSON.parse(
-		wpEval(
-			`
-			${OWNED_SITE_CUSTODY_GUARD_PHP}
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( ! $wpdb_table_exists( $activity_table, 'Failed to inspect Activity table during J11 teardown' ) ) {
-				echo '[]';
-				return;
-			}
-			$min_id = $parse_non_negative_env_int( 'E2E_J11_MIN_ACTIVITY_ID', 'cleanupJ11ActivityRows' );
-			$files  = json_decode( (string) getenv( 'E2E_J11_FILES' ), true );
-
-			$wpdb_exec_mutation(
-				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s",
-					$min_id,
-					'blueprint.export',
-					'site'
-				),
-				'Failed to delete J11 blueprint.export Activity rows'
-			);
-			$wpdb_exec_mutation(
-				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s",
-					$min_id,
-					'credential.validate',
-					'gh'
-				),
-				'Failed to delete J11 credential.validate Activity rows'
-			);
-			foreach ( is_array( $files ) ? $files : array() as $subject ) {
-				$wpdb_exec_mutation(
-					$wpdb->prepare(
-						"DELETE FROM {$activity_table} WHERE id > %d AND subject_identity = %s",
-						$min_id,
-						$subject
-					),
-					'Failed to delete J11 package Activity rows'
-				);
-			}
-			$leftover = $wpdb_select_rows(
-				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND ( ( operation = %s AND subject_identity = %s ) OR ( operation = %s AND subject_identity = %s ) OR subject_identity IN (%s, %s, %s) ) ORDER BY id ASC",
-					$min_id,
-					'blueprint.export',
-					'site',
-					'credential.validate',
-					'gh',
-					$files[0] ?? '',
-					$files[1] ?? '',
-					$files[2] ?? ''
-				),
-				'Failed to verify post-teardown J11 Activity rows'
-			);
-			echo wp_json_encode( $leftover );
-			`,
-			{
-				...custodyEnv,
-				E2E_J11_MIN_ACTIVITY_ID: String(preTestMaxActivityId),
-				E2E_J11_FILES: JSON.stringify(ALL_FIXTURE_FILES),
-			},
-			{ runtime }
-		)
+	cleanupOwnedActivity(
+		runtime,
+		{
+			minActivityId: preTestMaxActivityId,
+			rules: [
+				{ operations: ['blueprint.export'], subjects: ['site'] },
+				{ operations: ['credential.validate'], subjects: ['gh'] },
+				{ subjects: ALL_FIXTURE_FILES },
+			],
+		},
+		'J11'
 	);
-	if (remaining.length > 0) {
-		throw new Error(
-			`Expected zero stray J11 Activity rows after teardown, found: ${JSON.stringify(remaining)}`
-		);
-	}
 }
 
 async function captureBlueprintDownload(page, runtime, targetFilename, action) {
@@ -1041,23 +734,12 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 			resetE2eLogs(runtime);
 
 			// Capture all baselines and snapshots BEFORE registering teardown cleanup or mutating state.
-			const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS, {
-				runtime,
-			});
-			const priorDeploymentCron = snapshotDeploymentWakeupCron(runtime);
-			const priorManifest = snapshotStubManifest(runtime);
-			const preTestMaxPackageId = assertNonNegativeSafeInt(
-				readMaxPackageId(runtime),
-				'preTestMaxPackageId'
-			);
-			const preTestMaxActivityId = assertNonNegativeSafeInt(
-				readMaxActivityId({ runtime }),
-				'preTestMaxActivityId'
-			);
-			const priorMaxAttemptId = assertNonNegativeSafeInt(
-				readMaxDeploymentAttemptId(runtime),
-				'priorMaxAttemptId'
-			);
+			const {
+				preTestMaxActivityId,
+				priorMaxPackageId: preTestMaxPackageId,
+				priorMaxAttemptId,
+				baseTeardownSteps,
+			} = snapshotOwnedJourneyBaselines(runtime, SNAPSHOTTED_OPTIONS);
 			const preparedStorage = prepareCleanHarnessStorage(runtime, 'j11');
 
 			teardownSteps.push(
@@ -1091,22 +773,7 @@ test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
 					'harness-storage-restore',
 					() => restoreHarnessStorage(preparedStorage),
 				],
-				[
-					'stub-manifest-restore',
-					() => restoreStubManifest(runtime, priorManifest),
-				],
-				[
-					'deployment-cron-restore',
-					() =>
-						restoreDeploymentWakeupCron(
-							runtime,
-							priorDeploymentCron
-						),
-				],
-				[
-					'options-restore',
-					() => restoreOptions(priorOptions, { runtime }),
-				]
+				...[...baseTeardownSteps].reverse()
 			);
 
 			// Seed initial /user stub so source-site credential creation validates offline.

@@ -21,11 +21,19 @@
  */
 
 import { expect, test } from '@playwright/test';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
+import {
+	assertSanitizedStubJournal,
+	buildReleaseAssetDescriptor,
+	buildStubRepository,
+	cleanupDisposablePlugins,
+	mutateDisposablePackageRow,
+	readPluginState,
+	seedDisposablePlugins,
+	switchCheckTransients,
+} from '../helpers/journey-fixtures.mjs';
 import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
@@ -34,7 +42,6 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
-	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
 import { readRuntimeState } from '../helpers/wp-env.mjs';
@@ -48,42 +55,7 @@ const WORKING_COPY_SLUG = 'e2e-j01-working-copy';
 const WORKING_COPY_NAME = 'E2E J01 Working Copy';
 const WORKING_COPY_REPO = `e2e-fixtures/${WORKING_COPY_SLUG}`;
 const WORKING_COPY_REPO_ID = '903102';
-
-const DISPOSABLE_GUARD_PHP = `
-	$site_root   = realpath( ABSPATH );
-	$plugin_root = realpath( WP_PLUGIN_DIR );
-	$marker      = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-	if ( false === $site_root || false === $plugin_root || is_link( WP_PLUGIN_DIR )
-		|| $plugin_root !== $site_root . '/wp-content/plugins'
-		|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-		|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-		throw new RuntimeException( 'Refusing to modify plugin fixtures outside a verified disposable site.' );
-	}
-	$remove_fixture_dir = static function ( string $slug ) use ( $plugin_root ): void {
-		if ( 1 !== preg_match( '/\\Ae2e-j01-[a-z0-9-]+\\z/', $slug ) ) {
-			throw new RuntimeException( 'Refusing to delete non-fixture plugin slug: ' . $slug );
-		}
-		$dir = $plugin_root . '/' . $slug;
-		if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
-			return;
-		}
-		if ( is_link( $dir ) ) {
-			throw new RuntimeException( 'Refusing to delete symlinked fixture path: ' . $dir );
-		}
-		$real_dir = realpath( $dir );
-		if ( false === $real_dir || ! str_starts_with( $real_dir, $plugin_root . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Fixture path escaped verified WP_PLUGIN_DIR.' );
-		}
-		$it = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator( $real_dir, FilesystemIterator::SKIP_DOTS ),
-			RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $it as $entry ) {
-			$entry->isDir() && ! $entry->isLink() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
-		}
-		rmdir( $real_dir );
-	};
-`;
+const J01_SLUG_PATTERN = '/\\Ae2e-j01-[a-z0-9-]+\\z/';
 
 function seedFixtures() {
 	const runtime = readRuntimeState();
@@ -100,123 +72,76 @@ function seedFixtures() {
 		`${SWITCH_SLUG}-main.zip`
 	);
 
-	wpEval(
-		`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-		$fixtures = array(
-			array(
-				'slug' => getenv( 'E2E_SWITCH_SLUG' ),
-				'name' => getenv( 'E2E_SWITCH_NAME' ),
-				'repo' => getenv( 'E2E_SWITCH_REPO' ),
-				'repo_id' => getenv( 'E2E_SWITCH_REPO_ID' ),
-				'git_dir' => false,
-			),
-			array(
-				'slug' => getenv( 'E2E_WC_SLUG' ),
-				'name' => getenv( 'E2E_WC_NAME' ),
-				'repo' => getenv( 'E2E_WC_REPO' ),
-				'repo_id' => getenv( 'E2E_WC_REPO_ID' ),
-				'git_dir' => true,
-			),
-		);
-
-		foreach ( $fixtures as $fixture ) {
-			$slug = (string) $fixture['slug'];
-			$plugin_file = $slug . '/' . $slug . '.php';
-			$remove_fixture_dir( $slug );
-			$dir = $plugin_root . '/' . $slug;
-			wp_mkdir_p( $dir );
-			$php_open = chr( 60 ) . '?php';
-			$header = $php_open . "\\n/*\\nPlugin Name: " . $fixture['name']
-				. "\\nVersion: 1.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $fixture['repo'] . "\\nDescription: Seeded branch build\\n*/\\n";
-			file_put_contents( $dir . '/' . $slug . '.php', $header );
-			if ( $fixture['git_dir'] ) {
-				wp_mkdir_p( $dir . '/.git' );
-				file_put_contents( $dir . '/.git/HEAD', "ref: refs/heads/main\\n" );
-			}
-			$wpdb->delete( $table, array( 'package' => $plugin_file ) );
-			delete_transient( 'ran_booster_switch_check_' . md5( "plugin\\0" . $plugin_file . "\\0stable" ) );
-			delete_transient( 'ran_booster_switch_check_' . md5( "plugin\\0" . $plugin_file . "\\0prerelease" ) );
-			$wpdb->insert(
-				$table,
-				array(
-					'package'                => $plugin_file,
-					'repository'             => $fixture['repo'],
-					'branch'                 => 'main',
-					'package_type'           => 1,
-					'deployment_policy'      => 'manual',
-					'source'                 => 'branch',
-					'source_revision'        => 1,
-					'provider'               => 'gh',
-					'provider_repository_id' => $fixture['repo_id'],
-					'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', (string) $fixture['repo_id'] ),
-					'private'                => 0,
-				)
-			);
-		}
-
-		$make_zip = static function ( string $zip_path, string $root_dir, string $slug, string $name, string $repo, string $version, string $desc ): void {
-			if ( file_exists( $zip_path ) ) {
-				unlink( $zip_path );
-			}
-			$zip = new ZipArchive();
-			if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-				throw new RuntimeException( 'Failed to create fixture ZIP.' );
-			}
-			$php_open = chr( 60 ) . '?php';
-			$php = $php_open . "\\n/*\\nPlugin Name: " . $name
-				. "\\nVersion: " . $version
-				. "\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $repo . "\\nDescription: " . $desc . "\\n*/\\n";
-			$zip->addFromString( $root_dir . '/' . $slug . '.php', $php );
-			$zip->close();
-		};
-
-		$make_zip( getenv( 'E2E_REL_ZIP' ), getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_NAME' ), getenv( 'E2E_SWITCH_REPO' ), '2.0.0', 'Published release 2.0.0' );
-		$make_zip( getenv( 'E2E_SAME_ZIP' ), getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_NAME' ), getenv( 'E2E_SWITCH_REPO' ), '1.0.0', 'Published release 1.0.0' );
-		$make_zip( getenv( 'E2E_BRANCH_ZIP' ), getenv( 'E2E_SWITCH_SLUG' ) . '-aaaaaaa', getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_SWITCH_NAME' ), getenv( 'E2E_SWITCH_REPO' ), '1.0.0', 'Branch zipball' );
-
-		delete_option( RAN\\WordPress\\SwitchToReleasesCheckStore::OPTION_NAME );
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			E2E_SWITCH_SLUG: SWITCH_SLUG,
-			E2E_SWITCH_NAME: SWITCH_NAME,
-			E2E_SWITCH_REPO: SWITCH_REPO,
-			E2E_SWITCH_REPO_ID: SWITCH_REPO_ID,
-			E2E_WC_SLUG: WORKING_COPY_SLUG,
-			E2E_WC_NAME: WORKING_COPY_NAME,
-			E2E_WC_REPO: WORKING_COPY_REPO,
-			E2E_WC_REPO_ID: WORKING_COPY_REPO_ID,
-			E2E_REL_ZIP: releaseZipPath,
-			E2E_SAME_ZIP: sameZipPath,
-			E2E_BRANCH_ZIP: branchZipPath,
-		}
-	);
-
-	const relStat = fs.statSync(releaseZipPath);
-	const relSha = sha256File(releaseZipPath);
-	const sameStat = fs.statSync(sameZipPath);
-	const sameSha = sha256File(sameZipPath);
+	seedDisposablePlugins({
+		slugPattern: J01_SLUG_PATTERN,
+		plugins: [
+			{
+				slug: SWITCH_SLUG,
+				name: SWITCH_NAME,
+				repo: SWITCH_REPO,
+				description: 'Seeded branch build',
+				deleteTransients: switchCheckTransients(
+					'plugin',
+					`${SWITCH_SLUG}/${SWITCH_SLUG}.php`
+				),
+				managedRow: {
+					repository: SWITCH_REPO,
+					providerRepositoryId: SWITCH_REPO_ID,
+				},
+			},
+			{
+				slug: WORKING_COPY_SLUG,
+				name: WORKING_COPY_NAME,
+				repo: WORKING_COPY_REPO,
+				description: 'Seeded branch build',
+				gitHead: 'ref: refs/heads/main\n',
+				deleteTransients: switchCheckTransients(
+					'plugin',
+					`${WORKING_COPY_SLUG}/${WORKING_COPY_SLUG}.php`
+				),
+				managedRow: {
+					repository: WORKING_COPY_REPO,
+					providerRepositoryId: WORKING_COPY_REPO_ID,
+				},
+			},
+		],
+		zips: [
+			{
+				path: releaseZipPath,
+				entryPath: `${SWITCH_SLUG}/${SWITCH_SLUG}.php`,
+				name: SWITCH_NAME,
+				repo: SWITCH_REPO,
+				version: '2.0.0',
+				description: 'Published release 2.0.0',
+			},
+			{
+				path: sameZipPath,
+				entryPath: `${SWITCH_SLUG}/${SWITCH_SLUG}.php`,
+				name: SWITCH_NAME,
+				repo: SWITCH_REPO,
+				version: '1.0.0',
+				description: 'Published release 1.0.0',
+			},
+			{
+				path: branchZipPath,
+				entryPath: `${SWITCH_SLUG}-aaaaaaa/${SWITCH_SLUG}.php`,
+				name: SWITCH_NAME,
+				repo: SWITCH_REPO,
+				version: '1.0.0',
+				description: 'Branch zipball',
+			},
+		],
+		deleteOptions: ['ran_booster_switch_to_releases_check'],
+	});
 
 	writeStubManifest({
 		repositories: {
-			[SWITCH_REPO]: {
-				id: Number(SWITCH_REPO_ID),
-				name: SWITCH_SLUG,
-				full_name: SWITCH_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${SWITCH_REPO}`,
-				owner: { login: 'e2e-fixtures' },
+			[SWITCH_REPO]: buildStubRepository({
+				id: SWITCH_REPO_ID,
+				slug: SWITCH_SLUG,
+				repo: SWITCH_REPO,
 				branches: {
-					main: {
-						sha: 'a'.repeat(40),
-						zip_path: branchZipPath,
-					},
+					main: { sha: 'a'.repeat(40), zip_path: branchZipPath },
 				},
 				releases: [
 					{
@@ -229,15 +154,11 @@ function seedFixtures() {
 						published_at: '2026-11-21T00:00:00Z',
 						html_url: `https://github.com/${SWITCH_REPO}/releases/tag/v2.0.0`,
 						assets: [
-							{
+							buildReleaseAssetDescriptor({
 								id: 202,
-								name: path.basename(releaseZipPath),
-								size: relStat.size,
-								state: 'uploaded',
-								digest: `sha256:${relSha}`,
-								browser_download_url: `https://api.github.com/repos/${SWITCH_REPO}/releases/assets/202`,
-								file_path: releaseZipPath,
-							},
+								repo: SWITCH_REPO,
+								zipPath: releaseZipPath,
+							}),
 						],
 					},
 					{
@@ -250,86 +171,31 @@ function seedFixtures() {
 						published_at: '2026-11-20T00:00:00Z',
 						html_url: `https://github.com/${SWITCH_REPO}/releases/tag/v1.0.0`,
 						assets: [
-							{
+							buildReleaseAssetDescriptor({
 								id: 201,
-								name: path.basename(sameZipPath),
-								size: sameStat.size,
-								state: 'uploaded',
-								digest: `sha256:${sameSha}`,
-								browser_download_url: `https://api.github.com/repos/${SWITCH_REPO}/releases/assets/201`,
-								file_path: sameZipPath,
-							},
+								repo: SWITCH_REPO,
+								zipPath: sameZipPath,
+							}),
 						],
 					},
 				],
-			},
-			[WORKING_COPY_REPO]: {
-				id: Number(WORKING_COPY_REPO_ID),
-				name: WORKING_COPY_SLUG,
-				full_name: WORKING_COPY_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${WORKING_COPY_REPO}`,
-				owner: { login: 'e2e-fixtures' },
-				branches: {
-					main: {
-						sha: 'd'.repeat(40),
-					},
-				},
-				releases: [],
-			},
+			}),
+			[WORKING_COPY_REPO]: buildStubRepository({
+				id: WORKING_COPY_REPO_ID,
+				slug: WORKING_COPY_SLUG,
+				repo: WORKING_COPY_REPO,
+				branches: { main: { sha: 'd'.repeat(40) } },
+			}),
 		},
 		raw_downloads: {},
 	});
 }
 
 function cleanupFixtures() {
-	wpEval(
-		`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-		foreach ( array( getenv( 'E2E_SWITCH_SLUG' ), getenv( 'E2E_WC_SLUG' ) ) as $slug ) {
-			if ( ! is_string( $slug ) || '' === $slug ) {
-				continue;
-			}
-			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
-			$remove_fixture_dir( $slug );
-		}
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			E2E_SWITCH_SLUG: SWITCH_SLUG,
-			E2E_WC_SLUG: WORKING_COPY_SLUG,
-		}
-	);
-}
-
-function sha256File(filePath) {
-	const hash = crypto.createHash('sha256');
-	hash.update(fs.readFileSync(filePath));
-	return hash.digest('hex');
-}
-
-function readDurablePluginState(slug) {
-	return JSON.parse(
-		wpEval(
-			`
-			global $wpdb;
-			$table = ran_booster_table_name();
-			$slug = getenv( 'E2E_SWITCH_SLUG' );
-			$file = $slug . '/' . $slug . '.php';
-			$row = $wpdb->get_row( $wpdb->prepare( "SELECT source, source_revision, deployment_policy FROM {$table} WHERE package = %s", $file ), ARRAY_A );
-			wp_clean_plugins_cache( true );
-			$plugins = get_plugins();
-			echo wp_json_encode( array(
-				'row' => $row,
-				'version' => $plugins[ $file ]['Version'] ?? null,
-			) );
-			`,
-			{ E2E_SWITCH_SLUG: slug }
-		)
-	);
+	cleanupDisposablePlugins({
+		slugPattern: J01_SLUG_PATTERN,
+		slugs: [SWITCH_SLUG, WORKING_COPY_SLUG],
+	});
 }
 
 async function expectWorkingCopySwitchDisabled(page, target) {
@@ -548,9 +414,11 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		});
 
 		// 1 durable WP-CLI readback: DB row switched + installed ZIP version is 2.0.0.
-		const durableReadback = readDurablePluginState(SWITCH_SLUG);
-		expect(durableReadback.row?.source).toBe('release_asset');
-		expect(Number(durableReadback.row?.source_revision)).toBeGreaterThan(1);
+		const durableReadback = readPluginState(SWITCH_SLUG);
+		expect(durableReadback.managedRow?.source).toBe('release_asset');
+		expect(
+			Number(durableReadback.managedRow?.source_revision)
+		).toBeGreaterThan(1);
 		expect(durableReadback.version).toBe('2.0.0');
 
 		// Verify #1537 .git working-copy protection blocks Switch to releases on Branch,
@@ -573,22 +441,12 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 			media: 'reduced-motion',
 		});
 
-		wpEval(
-			`
-			global $wpdb;
-			$table = ran_booster_table_name();
-			$slug  = getenv( 'E2E_WC_SLUG' );
-			$wpdb->update(
-				$table,
-				array(
-					'source'                => 'release_asset',
-					'release_configuration' => ( new RAN\\WordPress\\ManagedReleaseConfiguration( $slug, $slug . '.php', 'stable' ) )->to_json(),
-				),
-				array( 'package' => $slug . '/' . $slug . '.php' )
-			);
-			`,
-			{ E2E_WC_SLUG: WORKING_COPY_SLUG }
-		);
+		mutateDisposablePackageRow({
+			package: `${WORKING_COPY_SLUG}/${WORKING_COPY_SLUG}.php`,
+			updates: { source: 'release_asset' },
+			releaseChannel: 'stable',
+			releaseSlug: WORKING_COPY_SLUG,
+		});
 		await page.reload({ waitUntil: 'domcontentloaded' });
 		await expectWorkingCopySwitchDisabled(page, 'branch');
 		const blockedReviewBtn = page.locator(
@@ -603,15 +461,7 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 		await expect(wcCheckNowBtn).toBeEnabled();
 		await expect(wcCheckNowBtn).toHaveAttribute('aria-disabled', 'false');
 
-		const logs = assertZeroBlockedOutbound();
-		expect(logs.stub.length).toBeGreaterThan(0);
-		for (const entry of logs.stub) {
-			expect(typeof entry.endpoint).toBe('string');
-			expect(typeof entry.fixture).toBe('string');
-			expect(typeof entry.has_auth_header).toBe('boolean');
-			expect(entry).not.toHaveProperty('path');
-			expect(entry).not.toHaveProperty('authorization');
-		}
+		assertSanitizedStubJournal(assertZeroBlockedOutbound());
 		errors.assertClean();
 	});
 
@@ -707,9 +557,11 @@ test.describe('J01: Switch to Releases (Plugin)', () => {
 				.first()
 		).toBeVisible();
 
-		const durableReadback = readDurablePluginState(SWITCH_SLUG);
-		expect(durableReadback.row?.source).toBe('release_asset');
-		expect(Number(durableReadback.row?.source_revision)).toBeGreaterThan(1);
+		const durableReadback = readPluginState(SWITCH_SLUG);
+		expect(durableReadback.managedRow?.source).toBe('release_asset');
+		expect(
+			Number(durableReadback.managedRow?.source_revision)
+		).toBeGreaterThan(1);
 		expect(durableReadback.version).toBe('2.0.0');
 
 		assertZeroBlockedOutbound();

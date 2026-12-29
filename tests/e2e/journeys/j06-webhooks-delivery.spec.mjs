@@ -31,16 +31,13 @@
  */
 
 import { expect, test } from '@playwright/test';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
 	assertSecretInputEmpty,
-	buildOwnedSiteCustodyEnv,
 	fillSecretInput,
-	OWNED_SITE_CUSTODY_GUARD_PHP,
 	prepareCleanHarnessStorage,
 	readMaxActivityId,
 	restoreHarnessStorage,
@@ -49,6 +46,20 @@ import {
 	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
+import {
+	assertOwnedFixtureFilePath,
+	assertSanitizedStubJournal,
+	buildStubRepository,
+	cleanupOwnedActivity,
+	cleanupOwnedPlugins,
+	inspectEncryptedStorePosture,
+	mutateOwnedState,
+	postSignedGitHubWebhook,
+	readMaxDeploymentAttemptId,
+	readPluginState,
+	seedOwnedPlugins,
+	verifyStoredSecret,
+} from '../helpers/journey-fixtures.mjs';
 import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
@@ -104,158 +115,73 @@ const SNAPSHOTTED_OPTIONS = [
 
 const J06_SLUG_PATTERN = '/\\Ae2e-j06-[a-z0-9-]+\\z/';
 
-function assertOwnedFixtureFilePath(runtime, filePath) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const canonicalFixtures = fs.realpathSync(runtime.fixturesDir);
-	if (
-		!canonicalFixtures.startsWith(`${canonicalScratch}${path.sep}`) ||
-		fs.lstatSync(runtime.fixturesDir).isSymbolicLink()
-	) {
-		throw new Error(
-			'Refusing J06 fixture write: fixturesDir escaped verified scratchDir.'
-		);
-	}
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalFixtures}${path.sep}`)) {
-		throw new Error(
-			'Refusing J06 fixture write: target path escaped verified fixturesDir.'
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				'Refusing J06 fixture write: target file path is a symlink.'
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
 function seedJ06Fixtures(runtime, { includeReleaseFixture = true } = {}) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const v1ZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${BRANCH_SLUG}-v1.zip`)
+		path.join(runtime.fixturesDir, `${BRANCH_SLUG}-v1.zip`),
+		'J06 fixture write'
 	);
 	const v2ZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${BRANCH_SLUG}-v2.zip`)
+		path.join(runtime.fixturesDir, `${BRANCH_SLUG}-v2.zip`),
+		'J06 fixture write'
 	);
 	const hooksStatePath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, 'j06-hooks-state.json')
+		path.join(runtime.fixturesDir, 'j06-hooks-state.json'),
+		'J06 fixture write'
 	);
 	fs.rmSync(hooksStatePath, { force: true });
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-		$slug_pattern = '${J06_SLUG_PATTERN}';
-		$include_release = '1' === (string) getenv( 'E2E_J06_INCLUDE_RELEASE' );
-		$fixtures = array(
-			array(
-				'slug'   => (string) getenv( 'E2E_J06_BRANCH_SLUG' ),
-				'name'   => (string) getenv( 'E2E_J06_BRANCH_NAME' ),
-				'repo'   => (string) getenv( 'E2E_J06_BRANCH_REPO' ),
-				'repo_id'=> (string) getenv( 'E2E_J06_BRANCH_REPO_ID' ),
-				'source' => 'branch',
-				'policy' => 'automatic',
-			),
-		);
-		if ( $include_release ) {
-			$fixtures[] = array(
-				'slug'   => (string) getenv( 'E2E_J06_RELEASE_SLUG' ),
-				'name'   => (string) getenv( 'E2E_J06_RELEASE_NAME' ),
-				'repo'   => (string) getenv( 'E2E_J06_RELEASE_REPO' ),
-				'repo_id'=> (string) getenv( 'E2E_J06_RELEASE_REPO_ID' ),
-				'source' => 'branch',
-				'policy' => 'manual',
-			);
-		}
-
-		foreach ( $fixtures as $fixture ) {
-			$slug = $fixture['slug'];
-			$file = $slug . '/' . $slug . '.php';
-			$remove_verified_fixture_dir( $slug, $slug_pattern );
-			$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug;
-			wp_mkdir_p( $dir );
-			$real_dir = $assert_fixture_tree_safe( $dir, $slug, $slug_pattern );
-			if ( null === $real_dir ) {
-				throw new RuntimeException( 'Failed to create verified J06 fixture directory.' );
-			}
-			$php_open = chr( 60 ) . '?php';
-			$header   = $php_open . "\\n/*\\nPlugin Name: " . $fixture['name']
-				. "\\nVersion: 1.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $fixture['repo'] . "\\nDescription: Seeded J06 fixture\\n*/\\n";
-			file_put_contents( $real_dir . DIRECTORY_SEPARATOR . $slug . '.php', $header );
-			$wpdb->delete( $table, array( 'package' => $file ) );
-			$wpdb->insert(
-				$table,
-				array(
-					'package'                => $file,
-					'repository'             => $fixture['repo'],
-					'branch'                 => 'main',
-					'package_type'           => 1,
-					'deployment_policy'      => $fixture['policy'],
-					'source'                 => $fixture['source'],
-					'source_revision'        => 1,
-					'provider'               => 'gh',
-					'provider_repository_id' => $fixture['repo_id'],
-					'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $fixture['repo_id'] ),
-					'private'                => 0,
-				)
-			);
-		}
-
-		$make_zip = static function ( string $zip_path, string $root_dir, string $slug, string $name, string $repo, string $version, string $desc ): void {
-			if ( is_link( $zip_path ) ) {
-				throw new RuntimeException( 'Refusing to write symlinked J06 ZIP path.' );
-			}
-			if ( file_exists( $zip_path ) ) {
-				unlink( $zip_path );
-			}
-			$zip = new ZipArchive();
-			if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-				throw new RuntimeException( 'Failed to create J06 fixture ZIP.' );
-			}
-			$php_open = chr( 60 ) . '?php';
-			$php      = $php_open . "\\n/*\\nPlugin Name: " . $name
-				. "\\nVersion: " . $version
-				. "\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $repo . "\\nDescription: " . $desc . "\\n*/\\n";
-			$zip->addFromString( $root_dir . '/' . $slug . '.php', $php );
-			$zip->close();
-		};
-
-		$branch_slug = (string) getenv( 'E2E_J06_BRANCH_SLUG' );
-		$branch_name = (string) getenv( 'E2E_J06_BRANCH_NAME' );
-		$branch_repo = (string) getenv( 'E2E_J06_BRANCH_REPO' );
-		$make_zip( (string) getenv( 'E2E_J06_V1_ZIP' ), $branch_slug . '-1111111', $branch_slug, $branch_name, $branch_repo, '1.0.0', 'Initial branch build' );
-		$make_zip( (string) getenv( 'E2E_J06_V2_ZIP' ), $branch_slug . '-2222222', $branch_slug, $branch_name, $branch_repo, '2.0.0', 'Webhook pushed branch build' );
-		wp_clean_plugins_cache( true );
-		`,
+	const plugins = [
 		{
-			...custodyEnv,
-			E2E_J06_INCLUDE_RELEASE: includeReleaseFixture ? '1' : '0',
-			E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
-			E2E_J06_BRANCH_NAME: BRANCH_NAME,
-			E2E_J06_BRANCH_REPO: BRANCH_REPO,
-			E2E_J06_BRANCH_REPO_ID: BRANCH_REPO_ID,
-			E2E_J06_RELEASE_SLUG: RELEASE_SLUG,
-			E2E_J06_RELEASE_NAME: RELEASE_NAME,
-			E2E_J06_RELEASE_REPO: RELEASE_REPO,
-			E2E_J06_RELEASE_REPO_ID: RELEASE_REPO_ID,
-			E2E_J06_V1_ZIP: v1ZipPath,
-			E2E_J06_V2_ZIP: v2ZipPath,
+			slug: BRANCH_SLUG,
+			name: BRANCH_NAME,
+			repo: BRANCH_REPO,
+			description: 'Seeded J06 fixture',
+			managedRow: {
+				repository: BRANCH_REPO,
+				providerRepositoryId: BRANCH_REPO_ID,
+				deploymentPolicy: 'automatic',
+			},
 		},
-		{ runtime }
-	);
+	];
+	if (includeReleaseFixture) {
+		plugins.push({
+			slug: RELEASE_SLUG,
+			name: RELEASE_NAME,
+			repo: RELEASE_REPO,
+			description: 'Seeded J06 fixture',
+			managedRow: {
+				repository: RELEASE_REPO,
+				providerRepositoryId: RELEASE_REPO_ID,
+				deploymentPolicy: 'manual',
+			},
+		});
+	}
+
+	seedOwnedPlugins(runtime, {
+		slugPattern: J06_SLUG_PATTERN,
+		plugins,
+		zips: [
+			{
+				path: v1ZipPath,
+				entryPath: `${BRANCH_SLUG}-1111111/${BRANCH_SLUG}.php`,
+				name: BRANCH_NAME,
+				repo: BRANCH_REPO,
+				version: '1.0.0',
+				description: 'Initial branch build',
+			},
+			{
+				path: v2ZipPath,
+				entryPath: `${BRANCH_SLUG}-2222222/${BRANCH_SLUG}.php`,
+				name: BRANCH_NAME,
+				repo: BRANCH_REPO,
+				version: '2.0.0',
+				description: 'Webhook pushed branch build',
+			},
+		],
+	});
 
 	return { v1ZipPath, v2ZipPath, hooksStatePath };
 }
@@ -265,39 +191,20 @@ function writeJ06StubManifest(
 	{ hooksStatePath, branchSha, branchZipPath, includeReleaseFixture = true }
 ) {
 	const repositories = {
-		[BRANCH_REPO]: {
-			id: Number(BRANCH_REPO_ID),
-			name: BRANCH_SLUG,
-			full_name: BRANCH_REPO,
-			private: false,
-			default_branch: 'main',
-			html_url: `https://github.com/${BRANCH_REPO}`,
-			owner: { login: 'e2e-fixtures' },
-			branches: {
-				main: {
-					sha: branchSha,
-					zip_path: branchZipPath,
-				},
-			},
-			releases: [],
-		},
+		[BRANCH_REPO]: buildStubRepository({
+			id: BRANCH_REPO_ID,
+			slug: BRANCH_SLUG,
+			repo: BRANCH_REPO,
+			branches: { main: { sha: branchSha, zip_path: branchZipPath } },
+		}),
 	};
 	if (includeReleaseFixture) {
-		repositories[RELEASE_REPO] = {
-			id: Number(RELEASE_REPO_ID),
-			name: RELEASE_SLUG,
-			full_name: RELEASE_REPO,
-			private: false,
-			default_branch: 'main',
-			html_url: `https://github.com/${RELEASE_REPO}`,
-			owner: { login: 'e2e-fixtures' },
-			branches: {
-				main: {
-					sha: '3'.repeat(40),
-				},
-			},
-			releases: [],
-		};
+		repositories[RELEASE_REPO] = buildStubRepository({
+			id: RELEASE_REPO_ID,
+			slug: RELEASE_SLUG,
+			repo: RELEASE_REPO,
+			branches: { main: { sha: '3'.repeat(40) } },
+		});
 	}
 
 	writeStubManifest(
@@ -316,54 +223,19 @@ function writeJ06StubManifest(
 }
 
 function cleanupJ06Fixtures(runtime, minAttemptId) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	const hooksStatePath = assertOwnedFixtureFilePath(
+	cleanupOwnedPlugins(
 		runtime,
-		path.join(runtime.fixturesDir, 'j06-hooks-state.json')
-	);
-	fs.rmSync(hooksStatePath, { force: true });
-
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		global $wpdb;
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J06_SLUG_PATTERN}';
-		foreach ( array( (string) getenv( 'E2E_J06_BRANCH_SLUG' ), (string) getenv( 'E2E_J06_RELEASE_SLUG' ) ) as $slug ) {
-			if ( '' === $slug ) {
-				continue;
-			}
-			$wpdb->delete( $table, array( 'package' => $slug . '/' . $slug . '.php' ) );
-			$remove_verified_fixture_dir( $slug, $slug_pattern );
-		}
-		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $attempts_table ) ) === $attempts_table ) {
-			$wpdb->query(
-				$wpdb->prepare(
-					"DELETE FROM {$attempts_table} WHERE id > %d",
-					(int) getenv( 'E2E_J06_MIN_ATTEMPT_ID' )
-				)
-			);
-		}
-		$deliveries_table = $wpdb->prefix . 'ran_booster_webhook_deliveries';
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $deliveries_table ) ) === $deliveries_table ) {
-			$wpdb->query(
-				$wpdb->prepare(
-					"DELETE FROM {$deliveries_table} WHERE delivery_id LIKE %s",
-					'e2e-j06-%'
-				)
-			);
-		}
-		wp_clear_scheduled_hook( RAN\\Deployment\\WordPressWorkerWakeup::HOOK, array() );
-		wp_clean_plugins_cache( true );
-		`,
 		{
-			...custodyEnv,
-			E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
-			E2E_J06_RELEASE_SLUG: RELEASE_SLUG,
-			E2E_J06_MIN_ATTEMPT_ID: String(minAttemptId),
+			slugPattern: J06_SLUG_PATTERN,
+			slugs: [BRANCH_SLUG, RELEASE_SLUG],
+			minAttemptId,
+			webhookDeliveryPrefix: 'e2e-j06-%',
+			clearWakeupCron: true,
 		},
-		{ runtime }
+		{
+			zipPaths: [path.join(runtime.fixturesDir, 'j06-hooks-state.json')],
+			label: 'J06',
+		}
 	);
 }
 
@@ -499,7 +371,6 @@ function cleanupJ06ActivityRows(
 	minActivityId,
 	ownedActivityState = {}
 ) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const recordedIds = Array.isArray(ownedActivityState.activityIds)
 		? [
 				...new Set(
@@ -522,419 +393,60 @@ function cleanupJ06ActivityRows(
 				),
 			]
 		: [];
-	const remaining = JSON.parse(
-		wpEval(
-			`
-			${OWNED_SITE_CUSTODY_GUARD_PHP}
-			global $wpdb;
-			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
-				echo '[]';
-				return;
-			}
-			$min_id          = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
-			$cred_label      = (string) getenv( 'E2E_J06_CREDENTIAL_LABEL' );
-			$raw_owned_ids   = json_decode( (string) getenv( 'E2E_J06_OWNED_ACTIVITY_IDS' ), true );
-			$owned_ids       = array();
-			foreach ( is_array( $raw_owned_ids ) ? $raw_owned_ids : array() as $raw_id ) {
-				$int_id = (int) $raw_id;
-				if ( $int_id > $min_id ) {
-					$owned_ids[] = $int_id;
-				}
-			}
-			$owned_ids       = array_values( array_unique( $owned_ids ) );
-			$raw_contexts    = json_decode( (string) getenv( 'E2E_J06_CREDENTIAL_CONTEXTS' ), true );
-			$cred_contexts   = array();
-			foreach ( is_array( $raw_contexts ) ? $raw_contexts : array() as $raw_ctx ) {
-				if ( is_string( $raw_ctx ) && '' !== $raw_ctx ) {
-					$cred_contexts[] = $raw_ctx;
-				}
-			}
-			// Fallback: if the test aborted right after saving J06's credential before post-save capture,
-			// still attribute strictly by J06's exact credential profile label while Secure Storage is intact.
-			if ( '' !== $cred_label ) {
-				$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
-				$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
-				$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
-				$secrets  = new RAN\\Secrets\\SecretsFile(
-					provider_policies: $policies,
-					availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
-				);
-				$evidence = new RAN\\Deployment\\RepositoryBranchCheckEvidenceStore();
-				foreach ( $secrets->credential_profiles( $gh_code ) as $profile_id => $profile ) {
-					if ( is_array( $profile ) && (string) ( $profile['label'] ?? '' ) === $cred_label ) {
-						$cred_contexts[] = $evidence->credential_context( 'gh', (string) $profile_id );
-					}
-				}
-			}
-			$cred_contexts   = array_values( array_unique( $cred_contexts ) );
-			$repo_identities = array(
-				'gh:' . (string) getenv( 'E2E_J06_BRANCH_REPO_ID' ),
-				'gh:' . (string) getenv( 'E2E_J06_RELEASE_REPO_ID' ),
-			);
-			$repo_names      = array(
-				(string) getenv( 'E2E_J06_BRANCH_REPO' ),
-				(string) getenv( 'E2E_J06_RELEASE_REPO' ),
-			);
-			$package_files   = array(
-				(string) getenv( 'E2E_J06_BRANCH_SLUG' ) . '/' . (string) getenv( 'E2E_J06_BRANCH_SLUG' ) . '.php',
-				(string) getenv( 'E2E_J06_RELEASE_SLUG' ) . '/' . (string) getenv( 'E2E_J06_RELEASE_SLUG' ) . '.php',
-			);
-			$webhook_ops     = array(
-				'webhook.upsert',
-				'webhook.check',
-				'webhook.ping',
-				'webhook.remove',
-				'webhook.delete',
-			);
-			foreach ( $webhook_ops as $op ) {
-				foreach ( $repo_identities as $identity ) {
-					$wpdb->query(
-						$wpdb->prepare(
-							"DELETE FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s",
-							$min_id,
-							$op,
-							$identity
-						)
-					);
-				}
-			}
-			foreach ( $repo_names as $repo_name ) {
-				$wpdb->query(
-					$wpdb->prepare(
-						"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'webhook.push' AND subject_identity = %s",
-						$min_id,
-						$repo_name
-					)
-				);
-			}
-			foreach ( $package_files as $package_file ) {
-				$wpdb->query(
-					$wpdb->prepare(
-						"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'update' AND subject_identity = %s",
-						$min_id,
-						$package_file
-					)
-				);
-			}
-			foreach ( $cred_contexts as $context ) {
-				$wpdb->query(
-					$wpdb->prepare(
-						"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'credential.validate' AND subject_identity = 'gh' AND context = %s",
-						$min_id,
-						$context
-					)
-				);
-			}
-			foreach ( $owned_ids as $owned_id ) {
-				$wpdb->query(
-					$wpdb->prepare(
-						"DELETE FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation = 'credential.validate'",
-						$owned_id,
-						$min_id
-					)
-				);
-			}
-
-			// Verify zero J06-attributable rows remain without failing on unrelated Activity rows.
-			$leftover = array();
-			foreach ( $webhook_ops as $op ) {
-				foreach ( $repo_identities as $identity ) {
-					$rows = $wpdb->get_results(
-						$wpdb->prepare(
-							"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = %s AND subject_identity = %s ORDER BY id ASC",
-							$min_id,
-							$op,
-							$identity
-						),
-						ARRAY_A
-					);
-					if ( is_array( $rows ) ) {
-						array_push( $leftover, ...$rows );
-					}
-				}
-			}
-			foreach ( $repo_names as $repo_name ) {
-				$rows = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = 'webhook.push' AND subject_identity = %s ORDER BY id ASC",
-						$min_id,
-						$repo_name
-					),
-					ARRAY_A
-				);
-				if ( is_array( $rows ) ) {
-					array_push( $leftover, ...$rows );
-				}
-			}
-			foreach ( $package_files as $package_file ) {
-				$rows = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = 'update' AND subject_identity = %s ORDER BY id ASC",
-						$min_id,
-						$package_file
-					),
-					ARRAY_A
-				);
-				if ( is_array( $rows ) ) {
-					array_push( $leftover, ...$rows );
-				}
-			}
-			foreach ( $cred_contexts as $context ) {
-				$rows = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND operation = 'credential.validate' AND subject_identity = 'gh' AND context = %s ORDER BY id ASC",
-						$min_id,
-						$context
-					),
-					ARRAY_A
-				);
-				if ( is_array( $rows ) ) {
-					array_push( $leftover, ...$rows );
-				}
-			}
-			foreach ( $owned_ids as $owned_id ) {
-				$rows = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id = %d AND id > %d AND subject_identity = 'gh' AND operation = 'credential.validate' ORDER BY id ASC",
-						$owned_id,
-						$min_id
-					),
-					ARRAY_A
-				);
-				if ( is_array( $rows ) ) {
-					array_push( $leftover, ...$rows );
-				}
-			}
-			echo wp_json_encode( $leftover );
-			`,
-			{
-				...custodyEnv,
-				E2E_J06_MIN_ACTIVITY_ID: String(minActivityId),
-				E2E_J06_CREDENTIAL_LABEL: CREDENTIAL_LABEL,
-				E2E_J06_OWNED_ACTIVITY_IDS: JSON.stringify(recordedIds),
-				E2E_J06_CREDENTIAL_CONTEXTS: JSON.stringify(recordedContexts),
-				E2E_J06_BRANCH_REPO_ID: BRANCH_REPO_ID,
-				E2E_J06_RELEASE_REPO_ID: RELEASE_REPO_ID,
-				E2E_J06_BRANCH_REPO: BRANCH_REPO,
-				E2E_J06_RELEASE_REPO: RELEASE_REPO,
-				E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
-				E2E_J06_RELEASE_SLUG: RELEASE_SLUG,
-			},
-			{ runtime }
-		)
-	);
-	if (remaining.length > 0) {
-		throw new Error(
-			`Expected zero stray J06 Activity rows after teardown, found: ${JSON.stringify(remaining)}`
-		);
-	}
-}
-
-function readMaxDeploymentAttemptId(runtime) {
-	return Number.parseInt(
-		wpEval(
-			`
-			global $wpdb;
-			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
-				echo '0';
-				return;
-			}
-			echo (string) (int) $wpdb->get_var( "SELECT COALESCE(MAX(id), 0) FROM {$table}" );
-		`,
-			{},
-			{ runtime }
-		),
-		10
+	cleanupOwnedActivity(
+		runtime,
+		{
+			minActivityId,
+			rules: [
+				{
+					operations: [
+						'webhook.upsert',
+						'webhook.check',
+						'webhook.ping',
+						'webhook.remove',
+						'webhook.delete',
+					],
+					subjects: [`gh:${BRANCH_REPO_ID}`, `gh:${RELEASE_REPO_ID}`],
+				},
+				{
+					operations: ['webhook.push'],
+					subjects: [BRANCH_REPO, RELEASE_REPO],
+				},
+				{
+					operations: ['update'],
+					subjects: [
+						`${BRANCH_SLUG}/${BRANCH_SLUG}.php`,
+						`${RELEASE_SLUG}/${RELEASE_SLUG}.php`,
+					],
+				},
+			],
+			credentialLabel: CREDENTIAL_LABEL,
+			credentialContexts: recordedContexts,
+			exactCredentialActivityIds: recordedIds,
+		},
+		'J06'
 	);
 }
 
-/**
- * Inspect encrypted sidecar file posture and saved GitHub webhook secret
- * profiles via `php://stdin` JSON without ever passing secrets via env/argv or
- * printing raw secrets or filesystem paths.
- *
- * @param {Object}   runtime         Pinned owned E2E runtime descriptor.
- * @param {string[]} forbiddenTokens Synthetic secrets that must never appear in plaintext on disk.
- * @return {Object} Boolean/octal storage posture and safe webhook profile metadata summary.
- */
 function inspectWebhookStorePosture(runtime, forbiddenTokens) {
-	if (
-		!Array.isArray(forbiddenTokens) ||
-		forbiddenTokens.length === 0 ||
-		forbiddenTokens.some(
-			(token) => typeof token !== 'string' || token === ''
-		)
-	) {
-		throw new TypeError(
-			'inspectWebhookStorePosture requires a non-empty list of non-empty forbidden token strings.'
-		);
-	}
-	return JSON.parse(
-		wpEval(
-			`
-			$site_root    = realpath( ABSPATH );
-			$scratch_root = realpath( (string) getenv( 'E2E_J06_SCRATCH_DIR' ) );
-			$raw_stdin    = file_get_contents( 'php://stdin' );
-			$payload      = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
-			$tokens       = is_array( $payload ) ? ( $payload['forbiddenTokens'] ?? null ) : null;
-			if ( ! is_array( $tokens ) || ! array_is_list( $tokens ) || 0 === count( $tokens ) ) {
-				throw new RuntimeException( 'Missing or invalid forbiddenTokens list in stdin payload.' );
-			}
-			foreach ( $tokens as $token ) {
-				if ( ! is_string( $token ) || '' === $token ) {
-					throw new RuntimeException( 'Invalid forbidden token entry in stdin payload.' );
-				}
-			}
-			$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
-				? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
-				: '';
-			$exists       = is_string( $configured ) && '' !== $configured && file_exists( $configured );
-			$is_symlink   = is_string( $configured ) && '' !== $configured && is_link( $configured );
-			$is_regular   = $exists && ! $is_symlink && is_file( $configured );
-			$real_file    = $is_regular ? realpath( $configured ) : false;
-			$real_dir     = $is_regular ? realpath( dirname( $configured ) ) : false;
-			$outside_root = false !== $real_file && false !== $site_root
-				&& ! str_starts_with( $real_file, $site_root . DIRECTORY_SEPARATOR );
-			$in_scratch   = false !== $real_file && false !== $scratch_root
-				&& str_starts_with( $real_file, $scratch_root . DIRECTORY_SEPARATOR );
-			$file_mode    = $is_regular ? sprintf( '%04o', fileperms( $configured ) & 0777 ) : null;
-			$dir_mode     = false !== $real_dir ? sprintf( '%04o', fileperms( $real_dir ) & 0777 ) : null;
-			$raw_bytes    = $is_regular ? (string) file_get_contents( $configured ) : '';
-			$has_plaintext = false;
-			foreach ( $tokens as $token ) {
-				if ( str_contains( $raw_bytes, $token ) ) {
-					$has_plaintext = true;
-					break;
-				}
-			}
-			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
-			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
-			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
-			$secrets  = new RAN\\Secrets\\SecretsFile(
-				provider_policies: $policies,
-				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
-			);
-			$profiles = $secrets->webhook_profiles( $gh_code );
-			$summary  = array();
-			foreach ( $profiles as $profile_id => $profile ) {
-				if ( ! is_array( $profile ) ) {
-					continue;
-				}
-				$summary[] = array(
-					'id'         => (string) $profile_id,
-					'label'      => is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
-					'scope'      => is_string( $profile['scope'] ?? null ) ? $profile['scope'] : '',
-					'target'     => is_string( $profile['target'] ?? null ) ? $profile['target'] : '',
-					'configured' => ! empty( $profile['configured'] ),
-				);
-			}
-			echo wp_json_encode( array(
-				'constantConfigured'     => is_string( $configured ) && '' !== $configured,
-				'isRegularFile'          => $is_regular,
-				'isSymlink'              => $is_symlink,
-				'outsideWebroot'         => $outside_root,
-				'insideOwnedScratch'     => $in_scratch,
-				'fileMode'               => $file_mode,
-				'dirMode'                => $dir_mode,
-				'containsPlaintextToken' => $has_plaintext,
-				'webhookProfiles'        => $summary,
-			) );
-			`,
-			{ E2E_J06_SCRATCH_DIR: runtime.scratchDir },
-			{ runtime, input: JSON.stringify({ forbiddenTokens }) }
-		)
-	);
+	return inspectEncryptedStorePosture(runtime.scratchDir, forbiddenTokens, {
+		runtime,
+	});
 }
 
-/**
- * Compare a saved webhook signing secret in constant time via `php://stdin`
- * JSON, returning ONLY booleans (`hash_equals`).
- *
- * @param {Object}      runtime        Pinned owned runtime descriptor.
- * @param {string}      profileId      Saved webhook profile ID.
- * @param {string}      expectedSecret Synthetic secret expected to be stored.
- * @param {string|null} previousSecret Optional previous secret expected NOT to be stored.
- * @return {{ matchesExpected: boolean, matchesPrevious: boolean }} Constant-time comparison summary.
- */
 function verifyStoredWebhookSecret(
 	runtime,
 	profileId,
 	expectedSecret,
 	previousSecret = null
 ) {
-	return JSON.parse(
-		wpEval(
-			`
-			$raw_stdin  = file_get_contents( 'php://stdin' );
-			$payload    = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
-			$profile_id = is_array( $payload ) && is_string( $payload['profileId'] ?? null ) ? $payload['profileId'] : '';
-			$expected   = is_array( $payload ) && is_string( $payload['expectedSecret'] ?? null ) ? $payload['expectedSecret'] : '';
-			$previous   = is_array( $payload ) && is_string( $payload['previousSecret'] ?? null ) ? $payload['previousSecret'] : '';
-			if ( '' === $profile_id || '' === $expected ) {
-				throw new RuntimeException( 'Missing profileId or expectedSecret in stdin payload.' );
-			}
-			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
-			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
-			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), new RAN\\BoosterGitHubProvider\\V1\\WebhookPolicy() );
-			$secrets  = new RAN\\Secrets\\SecretsFile(
-				provider_policies: $policies,
-				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
-			);
-			$material = $secrets->webhook_materials( $gh_code )[ $profile_id ] ?? null;
-			$stored   = is_array( $material ) && is_string( $material['secret'] ?? null ) ? $material['secret'] : '';
-			echo wp_json_encode( array(
-				'matchesExpected' => '' !== $stored && hash_equals( $stored, $expected ),
-				'matchesPrevious' => '' !== $stored && '' !== $previous && hash_equals( $stored, $previous ),
-			) );
-			`,
-			{},
-			{
-				runtime,
-				input: JSON.stringify({
-					profileId,
-					expectedSecret,
-					previousSecret: previousSecret || '',
-				}),
-			}
-		)
+	return verifyStoredSecret(
+		'webhook',
+		profileId,
+		expectedSecret,
+		previousSecret,
+		{ runtime }
 	);
-}
-
-/**
- * Send a signed GitHub webhook HTTP POST directly to the disposable site's
- * WordPress REST webhook endpoint.
- *
- * @param {string} baseUrl            Disposable WordPress site base URL.
- * @param {Object} options            Webhook request parameters.
- * @param {string} options.event      GitHub event header (`ping` or `push`).
- * @param {string} options.deliveryId GitHub delivery identifier header.
- * @param {Object} options.payload    JSON-serializable GitHub webhook body.
- * @param {string} options.secret     Signing secret for HMAC-SHA256.
- * @return {Promise<{ status: number, body: Object }>} HTTP status and decoded JSON body.
- */
-async function postSignedGitHubWebhook(
-	baseUrl,
-	{ event, deliveryId, payload, secret }
-) {
-	const rawBody = JSON.stringify(payload);
-	const signature = `sha256=${crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex')}`;
-	const response = await fetch(
-		`${baseUrl}/?rest_route=/ran-booster/v1/webhooks/gh`,
-		{
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-GitHub-Event': event,
-				'X-GitHub-Delivery': deliveryId,
-				'X-Hub-Signature-256': signature,
-			},
-			body: rawBody,
-		}
-	);
-	const body = await response.json();
-	return { status: response.status, body };
 }
 
 function readWebhookStateRecord(runtime, repositoryId) {
@@ -1029,7 +541,6 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			'J06 mutates Secure Storage, signing secrets, fixture plugins, webhook state, and cron deployments; refusing to run outside a fresh harness-owned self-bootstrapped site.'
 		);
 
-		const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 		const teardownSteps = [];
 		try {
 			resetE2eLogs(runtime);
@@ -1205,21 +716,12 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			await expect(addWebhookDialog).toHaveCount(0, { timeout: 15_000 });
 
 			// Switch the secondary package to Releases so its signing secret transitions to `Not used`.
-			wpEval(
-				`
-				${OWNED_SITE_CUSTODY_GUARD_PHP}
-				global $wpdb;
-				$table = ran_booster_table_name();
-				$slug  = (string) getenv( 'E2E_J06_RELEASE_SLUG' );
-				$wpdb->update(
-					$table,
-					array( 'source' => 'release_asset' ),
-					array( 'package' => $slug . '/' . $slug . '.php' )
-				);
-				`,
-				{ ...custodyEnv, E2E_J06_RELEASE_SLUG: RELEASE_SLUG },
-				{ runtime }
-			);
+			mutateOwnedState(runtime, {
+				packageUpdate: {
+					package: `${RELEASE_SLUG}/${RELEASE_SLUG}.php`,
+					updates: { source: 'release_asset' },
+				},
+			});
 
 			await page
 				.getByRole('link', {
@@ -1350,14 +852,11 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			expect(secretRotationCheck.matchesPrevious).toBe(false);
 
 			// 5. Enable public HTTPS callback origin to exercise real RepositoryWebhookLifecycle Set up + Validate.
-			wpEval(
-				`
-				${OWNED_SITE_CUSTODY_GUARD_PHP}
-				update_option( 'ran_e2e_webhook_public_origin', getenv( 'E2E_J06_ORIGIN' ), false );
-				`,
-				{ ...custodyEnv, E2E_J06_ORIGIN: PUBLIC_CALLBACK_ORIGIN },
-				{ runtime }
-			);
+			mutateOwnedState(runtime, {
+				setOptions: {
+					ran_e2e_webhook_public_origin: PUBLIC_CALLBACK_ORIGIN,
+				},
+			});
 
 			await branchSecretRow
 				.getByRole('link', { name: BRANCH_REPO, exact: true })
@@ -1655,36 +1154,14 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			expect(queueAfterReplay.attempts[0].state).toBe('succeeded');
 			expect(queueAfterReplay.cronScheduled).toBe(false);
 
-			const deploymentReadback = JSON.parse(
-				wpEval(
-					`
-					global $wpdb;
-					$slug           = (string) getenv( 'E2E_J06_BRANCH_SLUG' );
-					$file           = $slug . '/' . $slug . '.php';
-					$min_id         = (int) getenv( 'E2E_J06_MIN_ACTIVITY_ID' );
-					$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-					$activity_row   = $wpdb->get_row(
-						$wpdb->prepare(
-							"SELECT id, operation, status FROM {$activity_table} WHERE id > %d AND subject_identity = %s AND operation = 'update' ORDER BY id DESC LIMIT 1",
-							$min_id,
-							$file
-						),
-						ARRAY_A
-					);
-					wp_clean_plugins_cache( true );
-					$plugins = get_plugins();
-					echo wp_json_encode( array(
-						'version'  => $plugins[ $file ]['Version'] ?? null,
-						'activity' => $activity_row,
-					) );
-					`,
-					{
-						E2E_J06_BRANCH_SLUG: BRANCH_SLUG,
-						E2E_J06_MIN_ACTIVITY_ID: String(preTestMaxActivityId),
-					},
-					{ runtime }
-				)
-			);
+			const deploymentReadback = readPluginState(BRANCH_SLUG, {
+				runtime,
+				activityQuery: {
+					minActivityId: preTestMaxActivityId,
+					operation: 'update',
+					subjects: [`${BRANCH_SLUG}/${BRANCH_SLUG}.php`],
+				},
+			});
 			expect(deploymentReadback.version).toBe('2.0.0');
 			expect(Number(deploymentReadback.activity?.id)).toBeGreaterThan(
 				preTestMaxActivityId
@@ -1793,14 +1270,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 			expect(stubEndpoints.has('hook_ping')).toBe(true);
 			expect(stubEndpoints.has('hook_delete')).toBe(true);
 			expect(stubEndpoints.has('zipball')).toBe(true);
-			for (const entry of logs.stub) {
-				expect(typeof entry.endpoint).toBe('string');
-				expect(typeof entry.fixture).toBe('string');
-				expect(typeof entry.has_auth_header).toBe('boolean');
-				expect(entry).not.toHaveProperty('path');
-				expect(entry).not.toHaveProperty('authorization');
-				expect(entry).not.toHaveProperty('secret');
-			}
+			assertSanitizedStubJournal(logs);
 
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,

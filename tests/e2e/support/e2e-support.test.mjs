@@ -15,6 +15,17 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+	assertOwnedFixtureFilePath,
+	assertOwnedScratchFilePath,
+	buildReleaseAssetDescriptor,
+	buildStubRepository,
+	inspectEncryptedStorePosture,
+	restoreStubManifest,
+	SEED_HELPERS_PHP_PATH,
+	sha256File,
+	snapshotStubManifest,
+} from '../helpers/journey-fixtures.mjs';
+import {
 	allocatePort,
 	killProcessGroup,
 	resolvePhpBin,
@@ -635,6 +646,241 @@ test('e2e-http-intercept strictly validates ran_e2e_webhook_public_origin as htt
 				`Origin ${JSON.stringify(testCase.origin)} on path ${JSON.stringify(testCase.path)} returned unexpected URL`
 			);
 		});
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('journey-fixtures enforces scratch/fixture containment, symlink refusal, manifest round-trip, and secret guards', () => {
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), 'ran-e2e-jf-'))
+	);
+	try {
+		const scratchDir = path.join(root, 'scratch');
+		const fixturesDir = path.join(scratchDir, 'fixtures');
+		const outsideFile = path.join(root, 'outside.txt');
+		fs.mkdirSync(fixturesDir, { recursive: true });
+		fs.writeFileSync(outsideFile, 'outside', 'utf8');
+
+		const runtime = {
+			scratchDir,
+			fixturesDir,
+			stubManifestPath: path.join(scratchDir, 'manifest.json'),
+		};
+
+		// Containment & symlink refusal.
+		const safeScratch = assertOwnedScratchFilePath(
+			runtime,
+			path.join(scratchDir, 'ok.json'),
+			'test scratch'
+		);
+		assert.equal(safeScratch, path.join(scratchDir, 'ok.json'));
+		assert.throws(
+			() =>
+				assertOwnedScratchFilePath(
+					runtime,
+					outsideFile,
+					'escape scratch'
+				),
+			/escaped verified scratchDir/
+		);
+
+		const symlinkTarget = path.join(fixturesDir, 'link.zip');
+		fs.symlinkSync(outsideFile, symlinkTarget);
+		assert.throws(
+			() => assertOwnedFixtureFilePath(runtime, symlinkTarget),
+			/symlink detected/
+		);
+		// Intermediate symlinked subdirectories inside scratchDir and fixturesDir must also be refused.
+		const outsideDir = path.join(root, 'outside-dir');
+		fs.mkdirSync(outsideDir, { recursive: true });
+		const symlinkedScratchSubdir = path.join(scratchDir, 'sub-link');
+		fs.symlinkSync(outsideDir, symlinkedScratchSubdir);
+		assert.throws(
+			() =>
+				assertOwnedScratchFilePath(
+					runtime,
+					path.join(symlinkedScratchSubdir, 'nested.json'),
+					'nested scratch'
+				),
+			/symlink detected/
+		);
+		const symlinkedFixturesSubdir = path.join(fixturesDir, 'sub-link');
+		fs.symlinkSync(outsideDir, symlinkedFixturesSubdir);
+		assert.throws(
+			() =>
+				assertOwnedFixtureFilePath(
+					runtime,
+					path.join(symlinkedFixturesSubdir, 'nested.zip'),
+					'nested fixture'
+				),
+			/symlink detected/
+		);
+		// Symlinked scratchDir root itself must be refused.
+		const symlinkedScratchRoot = path.join(root, 'scratch-link');
+		fs.symlinkSync(scratchDir, symlinkedScratchRoot);
+		assert.throws(
+			() =>
+				assertOwnedScratchFilePath(
+					{ ...runtime, scratchDir: symlinkedScratchRoot },
+					path.join(symlinkedScratchRoot, 'ok.json'),
+					'symlinked scratch root'
+				),
+			/missing, symlinked, or not a directory/
+		);
+		assert.throws(
+			() =>
+				assertOwnedFixtureFilePath(
+					runtime,
+					path.join(scratchDir, 'not-in-fixtures.zip')
+				),
+			/escaped verified fixturesDir/
+		);
+
+		// Manifest snapshot/restore round-trip (absent -> present -> restored absent -> restored present).
+		const absentSnap = snapshotStubManifest(runtime);
+		assert.deepEqual(absentSnap, { exists: false, raw: null });
+		fs.writeFileSync(runtime.stubManifestPath, '{"a":1}', 'utf8');
+		const presentSnap = snapshotStubManifest(runtime);
+		assert.equal(presentSnap.exists, true);
+		assert.equal(presentSnap.raw, '{"a":1}');
+		restoreStubManifest(runtime, absentSnap);
+		assert.equal(fs.existsSync(runtime.stubManifestPath), false);
+		restoreStubManifest(runtime, presentSnap);
+		assert.equal(
+			fs.readFileSync(runtime.stubManifestPath, 'utf8'),
+			'{"a":1}'
+		);
+
+		// Release asset + repo descriptor + sha256File.
+		const zipFile = path.join(fixturesDir, 'sample.zip');
+		fs.writeFileSync(zipFile, 'PK-stub-bytes', 'utf8');
+		const asset = buildReleaseAssetDescriptor({
+			id: 42,
+			repo: 'e2e-fixtures/sample',
+			zipPath: zipFile,
+		});
+		assert.equal(asset.id, 42);
+		assert.equal(asset.name, 'sample.zip');
+		assert.equal(asset.digest, `sha256:${sha256File(zipFile)}`);
+		const repo = buildStubRepository({
+			id: '100',
+			slug: 'sample',
+			repo: 'e2e-fixtures/sample',
+		});
+		assert.equal(repo.id, 100);
+		assert.equal(repo.html_url, 'https://github.com/e2e-fixtures/sample');
+
+		// Empty/invalid forbiddenTokens rejected before invoking PHP.
+		assert.throws(
+			() => inspectEncryptedStorePosture(scratchDir, []),
+			TypeError
+		);
+		assert.throws(
+			() => inspectEncryptedStorePosture(scratchDir, ['']),
+			TypeError
+		);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test('e2e-seed-helpers.php enforces slug/protected-slug/symlink tree guards, ZIP creation, and activity rule predicates', () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ran-e2e-php-seed-'));
+	try {
+		const pluginRoot = path.join(root, 'plugins');
+		fs.mkdirSync(pluginRoot, { recursive: true });
+		const symlinkZip = path.join(root, 'symlink.zip');
+		const outside = path.join(root, 'outside.txt');
+		fs.writeFileSync(outside, 'x', 'utf8');
+		fs.symlinkSync(outside, symlinkZip);
+
+		const script = `
+			require_once ${JSON.stringify(SEED_HELPERS_PHP_PATH)};
+			function wp_delete_file( string $file ): void { @unlink( $file ); }
+			$root = realpath( ${JSON.stringify(pluginRoot)} );
+			$results = array();
+
+			// 1. Disallowed slug rejected.
+			try {
+				RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'not-e2e', '/\\Ae2e-j01-[a-z0-9-]+\\z/' );
+				$results['disallowedSlug'] = 'allowed';
+			} catch ( RuntimeException $e ) {
+				$results['disallowedSlug'] = $e->getMessage();
+			}
+
+			// 2. Protected slug (active theme) rejected.
+			try {
+				RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'e2e-j12-active', '/\\Ae2e-j12-[a-z0-9-]+\\z/', array( 'e2e-j12-active' ) );
+				$results['protectedSlug'] = 'allowed';
+			} catch ( RuntimeException $e ) {
+				$results['protectedSlug'] = $e->getMessage();
+			}
+
+			// 3. Symlink inside fixture directory rejected.
+			$bad_dir = $root . DIRECTORY_SEPARATOR . 'e2e-j01-symlinked';
+			mkdir( $bad_dir, 0755, true );
+			symlink( ${JSON.stringify(outside)}, $bad_dir . DIRECTORY_SEPARATOR . 'evil.php' );
+			try {
+				RAN\\Tests\\E2E\\Support\\assert_fixture_tree_safe( $root, 'e2e-j01-symlinked', '/\\Ae2e-j01-[a-z0-9-]+\\z/' );
+				$results['symlinkTree'] = 'allowed';
+			} catch ( RuntimeException $e ) {
+				$results['symlinkTree'] = $e->getMessage();
+			}
+
+			// 4. Symlinked ZIP target rejected; regular ZIP created cleanly.
+			try {
+				RAN\\Tests\\E2E\\Support\\write_zip_files( ${JSON.stringify(symlinkZip)}, array( 'a.php' => 'x' ) );
+				$results['symlinkZip'] = 'allowed';
+			} catch ( RuntimeException $e ) {
+				$results['symlinkZip'] = $e->getMessage();
+			}
+			$ok_zip = ${JSON.stringify(path.join(root, 'ok.zip'))};
+			RAN\\Tests\\E2E\\Support\\write_zip_files( $ok_zip, array( 'demo/demo.php' => RAN\\Tests\\E2E\\Support\\build_plugin_php( array( 'name' => 'Demo', 'version' => '2.0.0', 'repo' => 'e2e-fixtures/demo' ) ) ) );
+			$results['zipExists'] = is_file( $ok_zip );
+
+			// 5. Unscoped Activity cleanup rule rejected; scoped rule builds expected WHERE clause.
+			try {
+				RAN\\Tests\\E2E\\Support\\build_activity_rule_where( 10, array() );
+				$results['unscopedRule'] = 'allowed';
+			} catch ( RuntimeException $e ) {
+				$results['unscopedRule'] = $e->getMessage();
+			}
+			$where = RAN\\Tests\\E2E\\Support\\build_activity_rule_where( 10, array( 'provider' => 'gh', 'operations' => array( 'update' ), 'subjects' => array( 'a/a.php' ) ) );
+			$results['scopedWhere'] = $where;
+
+			// 6. SensitiveParameter redacts secret payloads from stack traces even when zend.exception_ignore_args=0.
+			$canary = 'canary_secret_must_never_appear_in_trace_9988';
+			try {
+				RAN\\Tests\\E2E\\Support\\execute_seed_action(
+					'verify_stored_secret',
+					array( 'kind' => 'credential', 'profileId' => '', 'expectedSecret' => $canary )
+				);
+				$results['traceRedacted'] = false;
+			} catch ( RuntimeException $e ) {
+				$results['traceRedacted'] = ! str_contains( $e->getTraceAsString(), $canary );
+			}
+
+			echo json_encode( $results );
+		`;
+		const stdout = execFileSync(
+			resolvePhpBin(),
+			['-d', 'zend.exception_ignore_args=0', '-r', script],
+			{ encoding: 'utf8' }
+		);
+		const res = JSON.parse(stdout);
+		assert.match(res.disallowedSlug, /disallowed slug/);
+		assert.match(res.protectedSlug, /protected slug/);
+		assert.match(res.symlinkTree, /containing a symlink/);
+		assert.match(res.symlinkZip, /symlinked fixture ZIP/);
+		assert.equal(res.zipExists, true);
+		assert.match(res.unscopedRule, /unscoped Activity cleanup rule/);
+		assert.equal(
+			res.scopedWhere.sql,
+			'id > %d AND provider = %s AND operation IN (%s) AND subject_identity IN (%s)'
+		);
+		assert.deepEqual(res.scopedWhere.args, [10, 'gh', 'update', 'a/a.php']);
+		assert.equal(res.traceRedacted, true);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

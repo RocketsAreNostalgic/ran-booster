@@ -35,7 +35,6 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAxeMode, scanBoosterAccessibility } from '../helpers/axe.mjs';
@@ -51,17 +50,20 @@ import {
 	FAIL_CLOSED_WPDB_HELPERS_PHP,
 	fillSecretInput,
 	OWNED_SITE_CUSTODY_GUARD_PHP,
-	parseNonNegativeSafeInt,
 	prepareCleanHarnessStorage,
-	readMaxActivityId,
-	restoreDeploymentWakeupCron,
 	restoreHarnessStorage,
-	restoreOptions,
 	runTeardownSteps,
-	snapshotDeploymentWakeupCron,
-	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
+import {
+	assertOwnedFixtureFilePath,
+	buildStubRepository,
+	cleanupOwnedActivity,
+	postSignedGitHubWebhook,
+	readPluginState,
+	seedOwnedPlugins,
+	snapshotOwnedJourneyBaselines,
+} from '../helpers/journey-fixtures.mjs';
 import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
@@ -98,174 +100,39 @@ const SNAPSHOTTED_OPTIONS = [
 ];
 const J09_SLUG_PATTERN = '/\\Ae2e-j09-[a-z0-9-]+\\z/';
 
-function assertOwnedScratchFilePath(runtime, filePath, label) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalScratch}${path.sep}`)) {
-		throw new Error(
-			`Refusing J09 ${label}: target path escaped verified scratchDir.`
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				`Refusing J09 ${label}: target file path is a symlink.`
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
-function snapshotStubManifest(runtime) {
-	const manifestPath = assertOwnedScratchFilePath(
-		runtime,
-		runtime.stubManifestPath,
-		'manifest snapshot'
-	);
-	if (!fs.existsSync(manifestPath)) {
-		return { exists: false, raw: null };
-	}
-	return {
-		exists: true,
-		raw: fs.readFileSync(manifestPath, 'utf8'),
-	};
-}
-
-function restoreStubManifest(runtime, snapshot) {
-	const manifestPath = assertOwnedScratchFilePath(
-		runtime,
-		runtime.stubManifestPath,
-		'manifest restore'
-	);
-	if (!snapshot || !snapshot.exists) {
-		fs.rmSync(manifestPath, { force: true });
-		return;
-	}
-	const tmpPath = `${manifestPath}.tmp`;
-	fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
-	fs.renameSync(tmpPath, manifestPath);
-}
-
-function assertOwnedFixtureFilePath(runtime, filePath) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const canonicalFixtures = fs.realpathSync(runtime.fixturesDir);
-	if (
-		!canonicalFixtures.startsWith(`${canonicalScratch}${path.sep}`) ||
-		fs.lstatSync(runtime.fixturesDir).isSymbolicLink()
-	) {
-		throw new Error(
-			'Refusing J09 fixture write: fixturesDir escaped verified scratchDir.'
-		);
-	}
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalFixtures}${path.sep}`)) {
-		throw new Error(
-			'Refusing J09 fixture write: target path escaped verified fixturesDir.'
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				'Refusing J09 fixture write: target file path is a symlink.'
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
 function seedJ09Fixtures(runtime) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const recoverZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-v2.zip`)
+		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-v2.zip`),
+		'J09 fixture write'
 	);
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J09_SLUG_PATTERN}';
-		$slug         = (string) getenv( 'E2E_J09_SLUG' );
-		$name         = (string) getenv( 'E2E_J09_NAME' );
-		$repo         = (string) getenv( 'E2E_J09_REPO' );
-		$repo_id      = (string) getenv( 'E2E_J09_REPO_ID' );
-		$file         = $slug . '/' . $slug . '.php';
-
-		$remove_verified_fixture_dir( $slug, $slug_pattern );
-		$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug;
-		wp_mkdir_p( $dir );
-		$real_dir = $assert_fixture_tree_safe( $dir, $slug, $slug_pattern );
-		if ( null === $real_dir ) {
-			throw new RuntimeException( 'Failed to create verified J09 fixture directory.' );
-		}
-
-		$php_open = chr( 60 ) . '?php';
-		$header   = $php_open . "\\n/*\\nPlugin Name: " . $name
-			. "\\nVersion: 1.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-			. $repo . "\\nDescription: Seeded J09 failure-notice fixture\\n*/\\n";
-		file_put_contents( $real_dir . DIRECTORY_SEPARATOR . $slug . '.php', $header );
-
-		$wpdb_delete_rows(
-			$table,
-			array( 'package' => $file ),
-			'Failed to clear pre-existing J09 managed package row'
-		);
-		$wpdb_insert_row(
-			$table,
-			array(
-				'package'                => $file,
-				'repository'             => $repo,
-				'branch'                 => 'main',
-				'package_type'           => 1,
-				'deployment_policy'      => 'automatic',
-				'source'                 => 'branch',
-				'source_revision'        => 1,
-				'provider'               => 'gh',
-				'provider_repository_id' => $repo_id,
-				'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $repo_id ),
-				'private'                => 0,
-			),
-			'Failed to insert J09 managed package row'
-		);
-
-		$zip_path = (string) getenv( 'E2E_J09_RECOVER_ZIP' );
-		if ( is_link( $zip_path ) ) {
-			throw new RuntimeException( 'Refusing to write symlinked J09 ZIP path.' );
-		}
-		if ( file_exists( $zip_path ) ) {
-			unlink( $zip_path );
-		}
-		$zip = new ZipArchive();
-		if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-			throw new RuntimeException( 'Failed to create J09 recovery ZIP.' );
-		}
-		$v2_php = $php_open . "\\n/*\\nPlugin Name: " . $name
-			. "\\nVersion: 2.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-			. $repo . "\\nDescription: Recovered J09 build\\n*/\\n";
-		$zip->addFromString( $slug . '-8888888/' . $slug . '.php', $v2_php );
-		$zip->close();
-
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J09_SLUG: PLUGIN_SLUG,
-			E2E_J09_NAME: PLUGIN_NAME,
-			E2E_J09_REPO: PLUGIN_REPO,
-			E2E_J09_REPO_ID: PLUGIN_REPO_ID,
-			E2E_J09_RECOVER_ZIP: recoverZipPath,
-		},
-		{ runtime }
-	);
+	seedOwnedPlugins(runtime, {
+		slugPattern: J09_SLUG_PATTERN,
+		plugins: [
+			{
+				slug: PLUGIN_SLUG,
+				name: PLUGIN_NAME,
+				repo: PLUGIN_REPO,
+				description: 'Seeded J09 failure-notice fixture',
+				managedRow: {
+					repository: PLUGIN_REPO,
+					providerRepositoryId: PLUGIN_REPO_ID,
+					deploymentPolicy: 'automatic',
+				},
+			},
+		],
+		zips: [
+			{
+				path: recoverZipPath,
+				entryPath: `${PLUGIN_SLUG}-8888888/${PLUGIN_SLUG}.php`,
+				name: PLUGIN_NAME,
+				repo: PLUGIN_REPO,
+				version: '2.0.0',
+				description: 'Recovered J09 build',
+			},
+		],
+	});
 
 	expect(fs.existsSync(recoverZipPath)).toBe(true);
 	return { recoverZipPath };
@@ -279,38 +146,16 @@ function writeJ09StubManifest(runtime, { branchSha, zipPath = null }) {
 	writeStubManifest(
 		{
 			repositories: {
-				[PLUGIN_REPO]: {
-					id: Number(PLUGIN_REPO_ID),
-					name: PLUGIN_SLUG,
-					full_name: PLUGIN_REPO,
-					private: false,
-					default_branch: 'main',
-					html_url: `https://github.com/${PLUGIN_REPO}`,
-					owner: { login: 'e2e-fixtures' },
-					branches: {
-						main: branchEntry,
-					},
-					releases: [],
-				},
+				[PLUGIN_REPO]: buildStubRepository({
+					id: PLUGIN_REPO_ID,
+					slug: PLUGIN_SLUG,
+					repo: PLUGIN_REPO,
+					branches: { main: branchEntry },
+				}),
 			},
 			raw_downloads: {},
 		},
 		runtime
-	);
-}
-
-function readMaxDeploymentAttemptId(runtime) {
-	return parseNonNegativeSafeInt(
-		wpEval(
-			`
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			echo $wpdb_read_max_id( $table, 'Failed to read max deployment attempt ID' );
-		`,
-			{},
-			{ runtime }
-		),
-		'max deployment attempt ID'
 	);
 }
 
@@ -352,21 +197,7 @@ function readLatestJ09Attempt(runtime, minAttemptId) {
 }
 
 function readJ09PluginDiskVersion(runtime) {
-	return JSON.parse(
-		wpEval(
-			`
-			$file        = (string) getenv( 'E2E_J09_PLUGIN_FILE' );
-			$plugin_path = WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $file;
-			$headers     = is_file( $plugin_path )
-				? get_file_data( $plugin_path, array( 'Version' => 'Version' ), 'plugin' )
-				: array();
-			$version     = isset( $headers['Version'] ) && '' !== $headers['Version'] ? $headers['Version'] : null;
-			echo wp_json_encode( $version );
-			`,
-			{ E2E_J09_PLUGIN_FILE: PLUGIN_FILE },
-			{ runtime }
-		)
-	);
+	return readPluginState(PLUGIN_SLUG, { runtime }).version;
 }
 
 function snapshotAdminNoticeDismissalMeta(runtime) {
@@ -549,62 +380,18 @@ function cleanupJ09Fixtures(runtime, minAttemptId, recordedDeliveryIds) {
 }
 
 function cleanupJ09ActivityRows(runtime, minActivityId) {
-	assertNonNegativeSafeInt(minActivityId, 'minActivityId');
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	const remaining = JSON.parse(
-		wpEval(
-			`
-			${OWNED_SITE_CUSTODY_GUARD_PHP}
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( ! $wpdb_table_exists( $activity_table, 'Failed to inspect Activity table during J09 teardown' ) ) {
-				echo '[]';
-				return;
-			}
-			$min_id      = $parse_non_negative_env_int( 'E2E_J09_MIN_ACTIVITY_ID', 'cleanupJ09ActivityRows' );
-			$plugin_file = (string) getenv( 'E2E_J09_PLUGIN_FILE' );
-			$repo_name   = (string) getenv( 'E2E_J09_REPO' );
-			$wpdb_exec_mutation(
-				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'update' AND subject_identity = %s",
-					$min_id,
-					$plugin_file
-				),
-				'Failed to delete J09 update Activity rows'
-			);
-			$wpdb_exec_mutation(
-				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND operation = 'webhook.push' AND subject_identity = %s",
-					$min_id,
-					$repo_name
-				),
-				'Failed to delete J09 webhook Activity rows'
-			);
-			$leftover = $wpdb_select_rows(
-				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s) ORDER BY id ASC",
-					$min_id,
-					$plugin_file,
-					$repo_name
-				),
-				'Failed to verify post-teardown J09 Activity rows'
-			);
-			echo wp_json_encode( $leftover );
-			`,
-			{
-				...custodyEnv,
-				E2E_J09_MIN_ACTIVITY_ID: String(minActivityId),
-				E2E_J09_PLUGIN_FILE: PLUGIN_FILE,
-				E2E_J09_REPO: PLUGIN_REPO,
-			},
-			{ runtime }
-		)
+	cleanupOwnedActivity(
+		runtime,
+		{
+			minActivityId,
+			rules: [
+				{ operations: ['update'], subjects: [PLUGIN_FILE] },
+				{ operations: ['webhook.push'], subjects: [PLUGIN_REPO] },
+			],
+			verifyRules: [{ subjects: [PLUGIN_FILE, PLUGIN_REPO] }],
+		},
+		'J09'
 	);
-	if (remaining.length > 0) {
-		throw new Error(
-			`Expected zero stray J09 Activity rows after teardown, found: ${JSON.stringify(remaining)}`
-		);
-	}
 }
 
 async function postSignedGitHubPush(
@@ -614,31 +401,20 @@ async function postSignedGitHubPush(
 	if (Array.isArray(recordedDeliveryIds)) {
 		recordedDeliveryIds.push(deliveryId);
 	}
-	const rawBody = JSON.stringify({
-		ref: 'refs/heads/main',
-		after: afterSha,
-		deleted: false,
-		repository: {
-			id: Number(PLUGIN_REPO_ID),
-			full_name: PLUGIN_REPO,
+	return postSignedGitHubWebhook(baseUrl, {
+		event: 'push',
+		deliveryId,
+		secret,
+		payload: {
+			ref: 'refs/heads/main',
+			after: afterSha,
+			deleted: false,
+			repository: {
+				id: Number(PLUGIN_REPO_ID),
+				full_name: PLUGIN_REPO,
+			},
 		},
 	});
-	const signature = `sha256=${crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex')}`;
-	const response = await fetch(
-		`${baseUrl}/?rest_route=/ran-booster/v1/webhooks/gh`,
-		{
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-GitHub-Event': 'push',
-				'X-GitHub-Delivery': deliveryId,
-				'X-Hub-Signature-256': signature,
-			},
-			body: rawBody,
-		}
-	);
-	const body = await response.json();
-	return { status: response.status, body };
 }
 
 function runDeploymentCron(runtime, minAttemptId, expectedDeliveryIds) {
@@ -1029,24 +805,9 @@ async function assertOverviewActivityAndNoticeGeometry(
 
 function prepareJ09TestState(runtime, teardownSteps, storagePrefix) {
 	resetE2eLogs(runtime);
-
-	const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS, { runtime });
-	teardownSteps.push([
-		'options-restore',
-		() => restoreOptions(priorOptions, { runtime }),
-	]);
-
-	const priorDeploymentCron = snapshotDeploymentWakeupCron(runtime);
-	teardownSteps.push([
-		'deployment-cron-restore',
-		() => restoreDeploymentWakeupCron(runtime, priorDeploymentCron),
-	]);
-
-	const priorManifest = snapshotStubManifest(runtime);
-	teardownSteps.push([
-		'stub-manifest-restore',
-		() => restoreStubManifest(runtime, priorManifest),
-	]);
+	const { preTestMaxActivityId, priorMaxAttemptId, baseTeardownSteps } =
+		snapshotOwnedJourneyBaselines(runtime, SNAPSHOTTED_OPTIONS);
+	teardownSteps.push(...baseTeardownSteps);
 
 	const priorDismissalMeta = snapshotAdminNoticeDismissalMeta(runtime);
 	teardownSteps.push([
@@ -1054,10 +815,6 @@ function prepareJ09TestState(runtime, teardownSteps, storagePrefix) {
 		() => restoreAdminNoticeDismissalMeta(runtime, priorDismissalMeta),
 	]);
 
-	const preTestMaxActivityId = assertNonNegativeSafeInt(
-		readMaxActivityId({ runtime }),
-		'preTestMaxActivityId'
-	);
 	const preparedStorage = prepareCleanHarnessStorage(runtime, storagePrefix);
 	teardownSteps.push([
 		'harness-storage-restore',
@@ -1068,10 +825,6 @@ function prepareJ09TestState(runtime, teardownSteps, storagePrefix) {
 		() => cleanupJ09ActivityRows(runtime, preTestMaxActivityId),
 	]);
 
-	const priorMaxAttemptId = assertNonNegativeSafeInt(
-		readMaxDeploymentAttemptId(runtime),
-		'priorMaxAttemptId'
-	);
 	const recordedDeliveryIds = [];
 	teardownSteps.push([
 		'j09-fixtures-cleanup',

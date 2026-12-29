@@ -36,6 +36,10 @@ import {
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
 import {
+	inspectEncryptedStorePosture,
+	verifyStoredSecret,
+} from '../helpers/journey-fixtures.mjs';
+import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
 	capturePhpLogOffset,
@@ -54,16 +58,6 @@ const CREDENTIAL_OWNER = 'e2e-fixtures';
 const SYNTHETIC_TOKEN_INITIAL = `${'github_pat_'}${'e2e1'.repeat(10)}`;
 const SYNTHETIC_TOKEN_ROTATED = `${'github_pat_'}${'e2e2'.repeat(10)}`;
 
-const GH_SECRETS_PHP = `
-	$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
-	$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
-	$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), null );
-	$secrets  = new RAN\\Secrets\\SecretsFile(
-		provider_policies: $policies,
-		availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
-	);
-`;
-
 const SNAPSHOTTED_OPTIONS = [
 	'ran_booster_credential_expiry_observations',
 	'ran_booster_public_repository_lookup_profiles',
@@ -72,151 +66,12 @@ const SNAPSHOTTED_OPTIONS = [
 	'ran_booster_updater_lock_owner',
 ];
 
-/**
- * Inspect encrypted sidecar file posture and saved GitHub credential metadata
- * without ever printing raw secret material or raw filesystem paths.
- *
- * @param {string}   scratchDir      Owned E2E scratch directory.
- * @param {string[]} forbiddenTokens Synthetic tokens that must not appear in plaintext on disk.
- * @return {Object} Boolean/octal storage posture and safe credential metadata summary.
- */
-function inspectEncryptedStorePosture(scratchDir, forbiddenTokens) {
-	if (
-		!Array.isArray(forbiddenTokens) ||
-		forbiddenTokens.length === 0 ||
-		forbiddenTokens.some(
-			(token) => typeof token !== 'string' || token === ''
-		)
-	) {
-		throw new TypeError(
-			'inspectEncryptedStorePosture requires a non-empty list of non-empty forbidden token strings.'
-		);
-	}
-	return JSON.parse(
-		wpEval(
-			`
-			$site_root    = realpath( ABSPATH );
-			$scratch_root = realpath( (string) getenv( 'E2E_J05_SCRATCH_DIR' ) );
-			$raw_stdin    = file_get_contents( 'php://stdin' );
-			$payload      = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
-			$tokens       = is_array( $payload ) ? ( $payload['forbiddenTokens'] ?? null ) : null;
-			if ( ! is_array( $tokens ) || ! array_is_list( $tokens ) || 0 === count( $tokens ) ) {
-				throw new RuntimeException( 'Missing or invalid forbiddenTokens list in stdin payload for encrypted store posture check.' );
-			}
-			foreach ( $tokens as $token ) {
-				if ( ! is_string( $token ) || '' === $token ) {
-					throw new RuntimeException( 'Invalid forbidden token entry in stdin payload for encrypted store posture check.' );
-				}
-			}
-			$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
-				? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
-				: '';
-			$exists       = is_string( $configured ) && '' !== $configured && file_exists( $configured );
-			$is_symlink   = is_string( $configured ) && '' !== $configured && is_link( $configured );
-			$is_regular   = $exists && ! $is_symlink && is_file( $configured );
-			$real_file    = $is_regular ? realpath( $configured ) : false;
-			$real_dir     = $is_regular ? realpath( dirname( $configured ) ) : false;
-			$outside_root = false !== $real_file && false !== $site_root
-				&& ! str_starts_with( $real_file, $site_root . DIRECTORY_SEPARATOR );
-			$in_scratch   = false !== $real_file && false !== $scratch_root
-				&& str_starts_with( $real_file, $scratch_root . DIRECTORY_SEPARATOR );
-			$file_mode    = $is_regular ? sprintf( '%04o', fileperms( $configured ) & 0777 ) : null;
-			$dir_mode     = false !== $real_dir ? sprintf( '%04o', fileperms( $real_dir ) & 0777 ) : null;
-			$raw_bytes    = $is_regular ? (string) file_get_contents( $configured ) : '';
-			$has_plaintext = false;
-			foreach ( $tokens as $token ) {
-				if ( str_contains( $raw_bytes, $token ) ) {
-					$has_plaintext = true;
-					break;
-				}
-			}
-			$key_present = null !== ( new RAN\\Secrets\\SiteKeyStore() )->load( false );
-			${GH_SECRETS_PHP}
-			$profiles    = $secrets->credential_profiles( $gh_code );
-			$summary     = array();
-			foreach ( $profiles as $profile_id => $profile ) {
-				if ( ! is_array( $profile ) ) {
-					continue;
-				}
-				$summary[] = array(
-					'id'         => (string) $profile_id,
-					'label'      => is_string( $profile['label'] ?? null ) ? $profile['label'] : '',
-					'kind'       => is_string( $profile['kind'] ?? null ) ? $profile['kind'] : '',
-					'owner'      => is_string( $profile['configuration']['owner'] ?? null ) ? $profile['configuration']['owner'] : '',
-					'configured' => ! empty( $profile['configured'] ),
-				);
-			}
-			echo wp_json_encode( array(
-				'constantConfigured'     => is_string( $configured ) && '' !== $configured,
-				'isRegularFile'          => $is_regular,
-				'isSymlink'              => $is_symlink,
-				'outsideWebroot'         => $outside_root,
-				'insideOwnedScratch'     => $in_scratch,
-				'fileMode'               => $file_mode,
-				'dirMode'                => $dir_mode,
-				'fileBytes'              => strlen( $raw_bytes ),
-				'containsPlaintextToken' => $has_plaintext,
-				'keyPresent'             => $key_present,
-				'profiles'               => $summary,
-			) );
-			`,
-			{
-				E2E_J05_SCRATCH_DIR: scratchDir,
-			},
-			{
-				input: JSON.stringify({ forbiddenTokens }),
-			}
-		)
-	);
-}
-
-/**
- * Verify in constant time that a stored GitHub credential secret inside
- * Booster's `SecretsFile` matches `expectedToken` and does not match
- * `previousToken`, without ever passing tokens via env/argv or printing them.
- *
- * @param {string} profileId     Saved credential profile ID.
- * @param {string} expectedToken Synthetic token expected to be stored.
- * @param {string} previousToken Synthetic token expected NOT to be stored.
- * @return {{ matchesExpected: boolean, matchesPrevious: boolean }} Boolean hash_equals comparison summary only.
- */
 function verifyStoredCredentialSecret(profileId, expectedToken, previousToken) {
-	return JSON.parse(
-		wpEval(
-			`
-			$raw_stdin  = file_get_contents( 'php://stdin' );
-			$payload    = is_string( $raw_stdin ) ? json_decode( $raw_stdin, true ) : null;
-			$profile_id = is_array( $payload ) && is_string( $payload['profileId'] ?? null )
-				? $payload['profileId']
-				: '';
-			$expected   = is_array( $payload ) && is_string( $payload['expectedToken'] ?? null )
-				? $payload['expectedToken']
-				: '';
-			$previous   = is_array( $payload ) && is_string( $payload['previousToken'] ?? null )
-				? $payload['previousToken']
-				: '';
-			if ( '' === $profile_id || '' === $expected || '' === $previous ) {
-				throw new RuntimeException( 'Missing profile ID or comparison tokens for stored secret verification.' );
-			}
-			${GH_SECRETS_PHP}
-			$material = $secrets->credential_material( $gh_code, $profile_id );
-			$stored   = is_array( $material ) && is_string( $material['secret'] ?? null )
-				? $material['secret']
-				: '';
-			echo wp_json_encode( array(
-				'matchesExpected' => '' !== $stored && hash_equals( $stored, $expected ),
-				'matchesPrevious' => '' !== $stored && hash_equals( $stored, $previous ),
-			) );
-			`,
-			{},
-			{
-				input: JSON.stringify({
-					profileId,
-					expectedToken,
-					previousToken,
-				}),
-			}
-		)
+	return verifyStoredSecret(
+		'credential',
+		profileId,
+		expectedToken,
+		previousToken
 	);
 }
 

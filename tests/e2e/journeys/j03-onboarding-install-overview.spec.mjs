@@ -30,6 +30,14 @@ import {
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
 import {
+	assertSanitizedStubJournal,
+	buildStubRepository,
+	cleanupDisposablePlugins,
+	readPluginState,
+	restoreOptionSnapshot,
+	seedDisposablePlugins,
+} from '../helpers/journey-fixtures.mjs';
+import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
 	capturePhpLogOffset,
@@ -46,63 +54,9 @@ const PLUGIN_SLUG = 'e2e-j03-onboarding-plugin';
 const PLUGIN_NAME = 'E2E J03 Onboarding Plugin';
 const PLUGIN_REPO = `e2e-fixtures/${PLUGIN_SLUG}`;
 const PLUGIN_REPO_ID = '903301';
-
-const DISPOSABLE_GUARD_PHP = `
-	$site_root   = realpath( ABSPATH );
-	$plugin_root = realpath( WP_PLUGIN_DIR );
-	$marker      = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-	if ( false === $site_root || false === $plugin_root || is_link( WP_PLUGIN_DIR )
-		|| $plugin_root !== $site_root . '/wp-content/plugins'
-		|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-		|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-		throw new RuntimeException( 'Refusing to modify plugin fixtures outside a verified disposable site.' );
-	}
-	$remove_fixture_dir = static function ( string $slug ) use ( $plugin_root ): void {
-		if ( 1 !== preg_match( '/\\Ae2e-j03-[a-z0-9-]+\\z/', $slug ) ) {
-			throw new RuntimeException( 'Refusing to delete non-fixture plugin slug: ' . $slug );
-		}
-		$dir = $plugin_root . '/' . $slug;
-		if ( ! file_exists( $dir ) && ! is_link( $dir ) ) {
-			return;
-		}
-		if ( is_link( $dir ) ) {
-			throw new RuntimeException( 'Refusing to delete symlinked fixture path: ' . $dir );
-		}
-		$real_dir = realpath( $dir );
-		if ( false === $real_dir || ! str_starts_with( $real_dir, $plugin_root . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Fixture path escaped verified WP_PLUGIN_DIR.' );
-		}
-		$it = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator( $real_dir, FilesystemIterator::SKIP_DOTS ),
-			RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $it as $entry ) {
-			$entry->isDir() && ! $entry->isLink() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
-		}
-		rmdir( $real_dir );
-	};
-`;
-
-const CLEAN_FIXTURE_ACTIVITY_PHP = `
-	$clean_fixture_activity = static function ( string $slug, string $repo ) use ( $wpdb ): void {
-		if ( 1 !== preg_match( '/\\Ae2e-j03-[a-z0-9-]+\\z/', $slug ) ) {
-			throw new RuntimeException( 'Refusing to delete Activity rows for non-fixture slug: ' . $slug );
-		}
-		$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $activity_table ) ) !== $activity_table ) {
-			return;
-		}
-		$file = $slug . '/' . $slug . '.php';
-		$wpdb->query(
-			$wpdb->prepare(
-				"DELETE FROM {$activity_table} WHERE subject_identity IN (%s, %s, %s)",
-				$file,
-				$slug,
-				$repo
-			)
-		);
-	};
-`;
+const J03_SLUG_PATTERN = '/\\Ae2e-j03-[a-z0-9-]+\\z/';
+const PLUGIN_FILE = `${PLUGIN_SLUG}/${PLUGIN_SLUG}.php`;
+const J03_ACTIVITY_SUBJECTS = [PLUGIN_FILE, PLUGIN_SLUG, PLUGIN_REPO];
 
 function inspectJ03Preconditions() {
 	return JSON.parse(
@@ -149,65 +103,28 @@ function seedCleanOnboardingAndStub(harnessOwned, onOverviewMutated) {
 		`${PLUGIN_SLUG}-main.zip`
 	);
 
-	wpEval(
-		`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		${CLEAN_FIXTURE_ACTIVITY_PHP}
-		$table         = ran_booster_table_name();
-		$slug          = (string) getenv( 'E2E_J03_SLUG' );
-		$name          = (string) getenv( 'E2E_J03_NAME' );
-		$repo          = (string) getenv( 'E2E_J03_REPO' );
-		$zip_path      = (string) getenv( 'E2E_J03_ZIP' );
-		$harness_owned = '1' === (string) getenv( 'E2E_J03_HARNESS_OWNED' );
-		$file          = $slug . '/' . $slug . '.php';
-		$fixture_dir   = $plugin_root . '/' . $slug;
-
-		if ( ! $harness_owned ) {
-			$total_count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
-			if ( $total_count > 0 || file_exists( $fixture_dir ) || is_link( $fixture_dir ) ) {
-				throw new RuntimeException( 'Refusing J03 setup on attached site: pre-existing managed packages or fixture plugin directory detected.' );
-			}
-		} else {
-			// Refuse to wipe pre-existing non-fixture managed packages.
-			$other_count = (int) $wpdb->get_var(
-				$wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE package <> %s", $file )
-			);
-			if ( $other_count > 0 ) {
-				throw new RuntimeException( 'Refusing J03 setup: pre-existing managed packages detected outside J03 fixture.' );
-			}
-		}
-
-		if ( file_exists( $zip_path ) ) {
-			unlink( $zip_path );
-		}
-		$zip = new ZipArchive();
-		if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-			throw new RuntimeException( 'Failed to create J03 fixture ZIP.' );
-		}
-		$php_open = chr( 60 ) . '?php';
-		$header   = $php_open . "\\n/*\\nPlugin Name: " . $name
-			. "\\nVersion: 1.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-			. $repo . "\\nDescription: Seeded J03 onboarding install fixture\\n*/\\n";
-		$zip->addFromString( $slug . '-1111111/' . $slug . '.php', $header );
-		$zip->close();
-
-		// Clean only J03's own fixture row, Activity records, and plugin directory.
-		$wpdb->delete( $table, array( 'package' => $file ) );
-		$clean_fixture_activity( $slug, $repo );
-		$remove_fixture_dir( $slug );
-		update_option( 'ran_booster_overview_presentation', 'automatic', false );
-
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			E2E_J03_SLUG: PLUGIN_SLUG,
-			E2E_J03_NAME: PLUGIN_NAME,
-			E2E_J03_REPO: PLUGIN_REPO,
-			E2E_J03_ZIP: branchZipPath,
-			E2E_J03_HARNESS_OWNED: harnessOwned ? '1' : '0',
-		}
-	);
+	seedDisposablePlugins({
+		slugPattern: J03_SLUG_PATTERN,
+		requireNoOtherPackages: harnessOwned
+			? { excludePackage: PLUGIN_FILE }
+			: {
+					forbidAnyPackage: true,
+					forbidFixtureDirSlug: PLUGIN_SLUG,
+				},
+		removeOnlySlugs: [PLUGIN_SLUG],
+		cleanActivitySubjects: J03_ACTIVITY_SUBJECTS,
+		zips: [
+			{
+				path: branchZipPath,
+				entryPath: `${PLUGIN_SLUG}-1111111/${PLUGIN_SLUG}.php`,
+				name: PLUGIN_NAME,
+				repo: PLUGIN_REPO,
+				version: '1.0.0',
+				description: 'Seeded J03 onboarding install fixture',
+			},
+		],
+		setOptions: { ran_booster_overview_presentation: 'automatic' },
+	});
 	onOverviewMutated?.();
 
 	expect(
@@ -217,74 +134,38 @@ function seedCleanOnboardingAndStub(harnessOwned, onOverviewMutated) {
 
 	writeStubManifest({
 		repositories: {
-			[PLUGIN_REPO]: {
-				id: Number(PLUGIN_REPO_ID),
-				name: PLUGIN_SLUG,
-				full_name: PLUGIN_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${PLUGIN_REPO}`,
-				owner: { login: 'e2e-fixtures' },
+			[PLUGIN_REPO]: buildStubRepository({
+				id: PLUGIN_REPO_ID,
+				slug: PLUGIN_SLUG,
+				repo: PLUGIN_REPO,
 				branches: {
-					main: {
-						sha: '1'.repeat(40),
-						zip_path: branchZipPath,
-					},
+					main: { sha: '1'.repeat(40), zip_path: branchZipPath },
 				},
-				releases: [],
-			},
+			}),
 		},
 		raw_downloads: {},
 	});
 }
 
 function cleanupJ03Fixtures(priorOverviewSnapshot) {
-	wpEval(
-		`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		${CLEAN_FIXTURE_ACTIVITY_PHP}
-		$table = ran_booster_table_name();
-		$slug  = (string) getenv( 'E2E_J03_SLUG' );
-		$repo  = (string) getenv( 'E2E_J03_REPO' );
-		$file  = $slug . '/' . $slug . '.php';
-		$wpdb->delete( $table, array( 'package' => $file ) );
-		$clean_fixture_activity( $slug, $repo );
-		$remove_fixture_dir( $slug );
-		$prior = json_decode( (string) getenv( 'E2E_J03_PRIOR_OVERVIEW' ), true );
-		if ( is_array( $prior ) && ! empty( $prior['exists'] ) ) {
-			update_option( 'ran_booster_overview_presentation', $prior['value'], false );
-		} else {
-			delete_option( 'ran_booster_overview_presentation' );
-		}
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			E2E_J03_SLUG: PLUGIN_SLUG,
-			E2E_J03_REPO: PLUGIN_REPO,
-			E2E_J03_PRIOR_OVERVIEW: JSON.stringify(
-				priorOverviewSnapshot || { exists: false, value: null }
-			),
-		}
-	);
+	cleanupDisposablePlugins({
+		slugPattern: J03_SLUG_PATTERN,
+		slugs: [PLUGIN_SLUG],
+		cleanActivitySubjects: J03_ACTIVITY_SUBJECTS,
+		restoreOptions: [
+			{
+				name: 'ran_booster_overview_presentation',
+				...(priorOverviewSnapshot || { exists: false, value: null }),
+			},
+		],
+	});
 }
 
 function restoreOverviewPresentationPreference(priorOverviewSnapshot) {
-	wpEval(
-		`
-		$prior = json_decode( (string) getenv( 'E2E_J03_PRIOR_OVERVIEW' ), true );
-		if ( is_array( $prior ) && ! empty( $prior['exists'] ) ) {
-			update_option( 'ran_booster_overview_presentation', $prior['value'], false );
-		} else {
-			delete_option( 'ran_booster_overview_presentation' );
-		}
-		`,
-		{
-			E2E_J03_PRIOR_OVERVIEW: JSON.stringify(
-				priorOverviewSnapshot || { exists: false, value: null }
-			),
-		}
-	);
+	restoreOptionSnapshot({
+		name: 'ran_booster_overview_presentation',
+		...(priorOverviewSnapshot || { exists: false, value: null }),
+	});
 }
 
 test.describe('J03: Onboarding + Live Overview + Install', () => {
@@ -566,46 +447,16 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 		await assertNoHorizontalOverflow(page, 'J03 live overview mobile');
 
 		// 1 durable WP-CLI readback: DB row, installed plugin on disk, and fresh Activity row.
-		const durableReadback = JSON.parse(
-			wpEval(
-				`
-				global $wpdb;
-				$table          = ran_booster_table_name();
-				$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-				$slug           = (string) getenv( 'E2E_J03_SLUG' );
-				$repo           = (string) getenv( 'E2E_J03_REPO' );
-				$file           = $slug . '/' . $slug . '.php';
-				$min_id         = (int) getenv( 'E2E_J03_MIN_ACTIVITY_ID' );
-				$row            = $wpdb->get_row( $wpdb->prepare( "SELECT package, repository, branch, source, provider FROM {$table} WHERE package = %s", $file ), ARRAY_A );
-				$activity_row   = $wpdb->get_row(
-					$wpdb->prepare(
-						"SELECT id, operation, status FROM {$activity_table} WHERE id > %d AND subject_identity IN (%s, %s, %s) AND operation = 'install' ORDER BY id DESC LIMIT 1",
-						$min_id,
-						$file,
-						$slug,
-						$repo
-					),
-					ARRAY_A
-				);
-				wp_clean_plugins_cache( true );
-				$plugins = get_plugins();
-				echo wp_json_encode( array(
-					'row'      => $row,
-					'activity' => $activity_row,
-					'version'  => $plugins[ $file ]['Version'] ?? null,
-					'name'     => $plugins[ $file ]['Name'] ?? null,
-				) );
-				`,
-				{
-					E2E_J03_SLUG: PLUGIN_SLUG,
-					E2E_J03_REPO: PLUGIN_REPO,
-					E2E_J03_MIN_ACTIVITY_ID: String(preInstallMaxActivityId),
-				}
-			)
-		);
-		expect(durableReadback.row?.repository).toBe(PLUGIN_REPO);
-		expect(durableReadback.row?.provider).toBe('gh');
-		expect(durableReadback.row?.source).toBe('branch');
+		const durableReadback = readPluginState(PLUGIN_SLUG, {
+			activityQuery: {
+				minActivityId: preInstallMaxActivityId,
+				operation: 'install',
+				subjects: J03_ACTIVITY_SUBJECTS,
+			},
+		});
+		expect(durableReadback.managedRow?.repository).toBe(PLUGIN_REPO);
+		expect(durableReadback.managedRow?.provider).toBe('gh');
+		expect(durableReadback.managedRow?.source).toBe('branch');
 		expect(durableReadback.name).toBe(PLUGIN_NAME);
 		expect(durableReadback.version).toBe('1.0.0');
 		expect(Number(durableReadback.activity?.id)).toBeGreaterThan(
@@ -616,15 +467,7 @@ test.describe('J03: Onboarding + Live Overview + Install', () => {
 
 		// Verify offline provider stub was exercised with sanitized journals and zero
 		// blocked outbound WordPress HTTP API calls intercepted by the MU stub.
-		const logs = assertZeroBlockedOutbound();
-		expect(logs.stub.length).toBeGreaterThan(0);
-		for (const entry of logs.stub) {
-			expect(typeof entry.endpoint).toBe('string');
-			expect(typeof entry.fixture).toBe('string');
-			expect(typeof entry.has_auth_header).toBe('boolean');
-			expect(entry).not.toHaveProperty('path');
-			expect(entry).not.toHaveProperty('authorization');
-		}
+		assertSanitizedStubJournal(assertZeroBlockedOutbound());
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		errors.assertClean();
 	});

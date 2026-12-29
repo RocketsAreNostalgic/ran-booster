@@ -350,6 +350,35 @@ class SecretsFile {
 		}
 	}
 
+	/**
+	 * Report stored file-backed credential IDs for one provider that fail current-policy canonical revalidation.
+	 *
+	 * Reads encrypted storage once without returning secret material; returned IDs must be
+	 * reviewed and re-saved before export.
+	 *
+	 * @return list<string>
+	 */
+	public function non_canonical_credential_ids( ProviderCode|string $provider ): array {
+		if ( ! $this->availability->is_available() ) {
+			return array();
+		}
+
+		$provider_code = $this->documents->provider_value( $provider );
+		$non_canonical = array();
+		foreach ( $this->file_document()[ self::CREDENTIALS ][ $provider_code ] ?? array() as $id => $record ) {
+			if ( $this->documents->credential_destroyed( $record ) ) {
+				continue;
+			}
+			try {
+				$this->documents->revalidate_stored_credential( $provider_code, $record );
+			} catch ( \Throwable ) {
+				$non_canonical[] = $id;
+			}
+		}
+
+		return $non_canonical;
+	}
+
 	/** Report whether a usable credential is available for the requested ID (or deployment constant when null), failing closed on invalid constants. */
 	public function has_available_credential( ProviderCode|string $provider, ?string $id = null ): bool {
 		$normalized_id = null !== $id ? trim( $id ) : '';

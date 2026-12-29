@@ -193,6 +193,10 @@ final class DashboardGitHubAndPortabilityRoutingTest extends DashboardIndexRouti
 				parent::__construct( '/unused/test-secrets.php', array() );
 			}
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Retains SecretsFile contract.
+			public function non_canonical_credential_ids( ProviderCode|string $provider ): array {
+				return array();
+			}
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClass -- Retains SecretsFile contract.
 			public function credential_profiles( ProviderCode|string $provider ): array {
 				return array(
 					'shared-profile'              => $this->profile( 'shared-profile', 'Shared', array( 'secret_context' => 'config-canary' ), 'file', null, false ),

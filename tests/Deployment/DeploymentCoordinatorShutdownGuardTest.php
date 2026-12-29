@@ -10,37 +10,16 @@ declare(strict_types=1);
 namespace RAN\Tests\Deployment;
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\Before;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\{After, Before, DataProvider, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
-use RAN\Deployment\DeploymentAttempt;
-use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentFailureNotifier;
-use RAN\Deployment\DeploymentOutcome;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\Deployment\DeploymentRequest;
-use RAN\Deployment\DeploymentState;
-use RAN\Deployment\WordPressWorkerWakeup;
-use RAN\Logging\BoosterLogger;
-use RAN\Logging\TemporaryDebugCapture;
-use RAN\ManagedRepository;
-use RAN\PackageSource;
+use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentFailureNotifier, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState, WordPressWorkerWakeup};
 use RAN\Plugin;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Storage\Database;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\RepositorySourceGuard;
-use RAN\Storage\ThemeRepository;
-use RAN\Tests\Support\StubRepositoryProvider;
-use RAN\Tests\Support\TempDirectoryTrait;
+use RAN\RepositoryProvider\{ProviderCode, ProviderMetadata, ProviderRegistry};
+use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
+use RAN\Tests\Support\{CapturesBoosterLog, StubRepositoryProvider, TempDirectoryTrait};
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
-use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, FailureReason};
 use ReflectionMethod;
 use ReflectionProperty;
 use RuntimeException;
@@ -58,15 +37,15 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
  * lifecycle peak_memory_mb logging, and real PHP register_shutdown_function() settlement in subprocesses.
  */
 final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
+	use CapturesBoosterLog;
 	use TempDirectoryTrait;
 
-	private const ALPHA_TOKEN = 'gh:R_alpha:11111111-1111-4111-8111-111111111111';
+	private const string ALPHA_TOKEN = 'gh:R_alpha:' . DeploymentTestFixtures::FIXED_UUID;
 
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
-	private string $capture_dir = '';
-	private TemporaryDebugCapture $capture;
-	private int $entropy = 1;
+	private string $work_dir = '';
+	private int $entropy     = 1;
 
 	#[Before]
 	protected function set_up(): void {
@@ -75,24 +54,23 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 
 		$this->database = new AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test assigns the database double required by WordPressUpdaterLock.
-		$GLOBALS['wpdb']   = $this->database;
-		$this->attempts    = $this->attempt_repository();
-		$this->capture_dir = $this->make_temp_dir( 'ran-booster-shutdown-guard-' );
-		$this->capture     = new TemporaryDebugCapture(
-			$this->capture_dir . '/secrets.json',
-			static fn (): int => strtotime( '2026-12-18T00:00:00Z' )
-		);
-		$this->capture->start();
-		BoosterLogger::configure_capture( $this->capture );
+		$GLOBALS['wpdb'] = $this->database;
+		$this->attempts  = $this->attempt_repository();
+		$this->work_dir  = $this->make_temp_dir( 'ran-booster-shutdown-guard-' );
+		$this->start_log_capture();
 	}
 
 	#[After]
 	protected function tear_down(): void {
-		BoosterLogger::configure_capture( null );
-		( new ReflectionProperty( DeploymentCoordinator::class, 'active_shutdown_guard' ) )->setValue( null, null );
-		( new ReflectionProperty( DeploymentCoordinator::class, 'shutdown_memory_reserve' ) )->setValue( null, null );
-		( new ReflectionProperty( ActivityStore::class, 'finishing' ) )->setValue( null, false );
-		( new ReflectionProperty( ActivityStore::class, 'held' ) )->setValue( null, array() );
+		$this->stop_log_capture();
+		foreach ( array(
+			array( DeploymentCoordinator::class, 'active_shutdown_guard', null ),
+			array( DeploymentCoordinator::class, 'shutdown_memory_reserve', null ),
+			array( ActivityStore::class, 'finishing', false ),
+			array( ActivityStore::class, 'held', array() ),
+		) as [ $class, $property, $value ] ) {
+			( new ReflectionProperty( $class, $property ) )->setValue( null, $value );
+		}
 		unset(
 			$GLOBALS['wpdb'],
 			$GLOBALS['ran_booster_worker_doing_cron'],
@@ -101,22 +79,17 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 			$GLOBALS['ran_booster_activity_fired']
 		);
 		WordPressWorkerWakeupCron::reset();
-		$this->capture_dir = '';
+		$this->work_dir = '';
 	}
 
-	/** @return iterable<string, array{bool}> */
-	public static function disarm_paths(): iterable {
-		yield 'normal domain failure return' => array( false );
-		yield 'caught throwable settlement' => array( true );
-	}
-
-	#[DataProvider( 'disarm_paths' )]
+	#[TestWith( array( false ), 'normal domain failure return' )]
+	#[TestWith( array( true ), 'caught throwable settlement' )]
 	public function test_normal_return_and_caught_throwable_disarm_guard_release_references_and_log_peak_memory( bool $throw_in_runner ): void {
 		$run = function () use ( $throw_in_runner ): array {
 			$attempt = $this->running_attempt( 'alpha', 'delivery-alpha-' . ( $throw_in_runner ? 'throw' : 'return' ) );
 			if ( $throw_in_runner ) {
 				// Call 1 satisfies target(); call 2 inside read_target('pre_lock') escapes run_attempt() into settle_after_throw().
-				$plugin  = $this->matching_plugin( 'alpha', self::ALPHA_TOKEN );
+				$plugin  = DeploymentTestFixtures::managed_plugin( 'alpha', adoption_token: self::ALPHA_TOKEN );
 				$calls   = 0;
 				$plugins = $this->createStub( PluginRepository::class );
 				$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
@@ -130,38 +103,35 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 				$coordinator = $this->coordinator( $plugins );
 			} else {
 				// Mismatched adoption token returns a clean terminal domain failure without hitting the provider.
-				$this->database->management['alpha/alpha.php'] = 'gh:R_alpha:22222222-2222-4222-8222-222222222222';
-				$coordinator                                   = $this->coordinator( $this->plugin_repo( 'gh:R_alpha:22222222-2222-4222-8222-222222222222' ) );
+				$other_token                                   = 'gh:R_alpha:22222222-2222-4222-8222-222222222222';
+				$this->database->management['alpha/alpha.php'] = $other_token;
+				$coordinator                                   = $this->coordinator( $this->plugin_repo( $other_token ) );
 			}
 
-			$outcome = $coordinator->execute_claimed( $attempt );
-
-			return array(
-				$outcome,
-				$attempt->get_id(),
-				WeakReference::create( $coordinator ),
-				WeakReference::create( $attempt ),
-			);
+			return array( $coordinator->execute_claimed( $attempt ), $attempt->get_id(), WeakReference::create( $coordinator ), WeakReference::create( $attempt ) );
 		};
 
 		list( $outcome, $attempt_id, $coordinator_ref, $attempt_ref ) = $run();
 		gc_collect_cycles();
 
 		self::assertSame(
-			$throw_in_runner ? DeploymentOutcome::CODE_WORKER_STOPPED : DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED,
-			$outcome->get_code()
+			array( $throw_in_runner ? DeploymentOutcome::CODE_WORKER_STOPPED : DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, null, null, null, null ),
+			array(
+				$outcome->get_code(),
+				$this->coordinator_static( 'active_shutdown_guard' ),
+				$this->coordinator_static( 'shutdown_memory_reserve' ),
+				$coordinator_ref->get(),
+				$attempt_ref->get(),
+			),
+			'Disarming the guard must release reserve, coordinator, and attempt references.'
 		);
-		self::assertNull( $this->coordinator_static( 'active_shutdown_guard' ) );
-		self::assertNull( $this->coordinator_static( 'shutdown_memory_reserve' ), 'Disarming the guard must release the emergency memory reserve.' );
-		self::assertNull( $coordinator_ref->get(), 'Disarming the guard must release the coordinator reference.' );
-		self::assertNull( $attempt_ref->get(), 'Disarming the guard must release the attempt reference.' );
 
-		$queries_before_shutdown = count( $this->database->queries );
-		$entries_before_shutdown = count( $this->capture->snapshot()['entries'] );
+		$queries_before = count( $this->database->queries );
+		$entries_before = count( $this->captured_log_lines() );
 		$this->invoke_shutdown( null );
 
-		self::assertCount( $queries_before_shutdown, $this->database->queries, 'Disarmed shutdown must not reconcile or query storage.' );
-		self::assertCount( $entries_before_shutdown, $this->capture->snapshot()['entries'], 'Disarmed shutdown must not emit fatal logs.' );
+		self::assertCount( $queries_before, $this->database->queries, 'Disarmed shutdown must not reconcile or query storage.' );
+		self::assertCount( $entries_before, $this->captured_log_lines(), 'Disarmed shutdown must not emit fatal logs.' );
 
 		$lines = $this->captured_lines();
 		if ( $throw_in_runner ) {
@@ -175,13 +145,8 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		self::assertSame( DeploymentState::FAILED, $this->attempts->find_exact( $attempt_id )?->get_state() );
 	}
 
-	/** @return iterable<string, array{bool, DeploymentState, string}> */
-	public static function mutation_states(): iterable {
-		yield 'pre-mutation settles as worker_stopped' => array( false, DeploymentState::FAILED, DeploymentOutcome::CODE_WORKER_STOPPED );
-		yield 'post-mutation settles as deployment_interrupted' => array( true, DeploymentState::NEEDS_ATTENTION, DeploymentOutcome::CODE_INTERRUPTED );
-	}
-
-	#[DataProvider( 'mutation_states' )]
+	#[TestWith( array( false, DeploymentState::FAILED, DeploymentOutcome::CODE_WORKER_STOPPED ), 'pre-mutation settles as worker_stopped' )]
+	#[TestWith( array( true, DeploymentState::NEEDS_ATTENTION, DeploymentOutcome::CODE_INTERRUPTED ), 'post-mutation settles as deployment_interrupted' )]
 	public function test_armed_shutdown_settles_running_attempt_preserving_pre_and_post_mutation_safety(
 		bool $mutation_started,
 		DeploymentState $expected_state,
@@ -195,17 +160,13 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 
 		$notified = array();
 		$notifier = $this->createMock( DeploymentFailureNotifier::class );
-		$notifier->expects( self::once() )
-			->method( 'notify' )
-			->willReturnCallback(
-				static function ( DeploymentAttempt $notified_attempt ) use ( &$notified ): void {
-					$notified[] = $notified_attempt->get_state()->value;
-				}
-			);
+		$notifier->expects( self::once() )->method( 'notify' )->willReturnCallback(
+			static function ( DeploymentAttempt $notified_attempt ) use ( &$notified ): void {
+				$notified[] = $notified_attempt->get_state()->value;
+			}
+		);
 
-		$coordinator = $this->coordinator( null, $notifier );
-		$this->arm_guard( $coordinator, $attempt, true );
-
+		$this->arm_guard( $this->coordinator( null, $notifier ), $attempt, true );
 		$this->invoke_shutdown(
 			array(
 				'type'    => E_ERROR,
@@ -215,29 +176,27 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 			)
 		);
 
-		self::assertNull( $this->coordinator_static( 'active_shutdown_guard' ) );
-		self::assertNull( $this->coordinator_static( 'shutdown_memory_reserve' ), 'Shutdown settlement must release the emergency memory reserve.' );
-
 		$settled = $this->attempts->find_exact( $attempt->get_id() );
-		self::assertNotNull( $settled );
-		self::assertSame( $expected_state, $settled->get_state() );
-		self::assertSame( $expected_code, $settled->get_outcome()?->get_code() );
-		self::assertSame( array( $expected_state->value ), $notified );
 		self::assertSame(
-			$mutation_started ? DeploymentState::FAILED : DeploymentState::QUEUED,
-			$this->attempts->find_exact( $followup->get_id() )?->get_state()
+			array( null, null, $expected_state, $expected_code, array( $expected_state->value ), $mutation_started ? DeploymentState::FAILED : DeploymentState::QUEUED ),
+			array(
+				$this->coordinator_static( 'active_shutdown_guard' ),
+				$this->coordinator_static( 'shutdown_memory_reserve' ),
+				$settled?->get_state(),
+				$settled?->get_outcome()?->get_code(),
+				$notified,
+				$this->attempts->find_exact( $followup->get_id() )?->get_state(),
+			)
 		);
 
 		$lines = $this->captured_lines();
 		self::assert_fatal_shutdown_logs( $lines, 'fatal_memory_exhausted', $expected_code );
-		self::assertStringNotContainsString( '/var/www/private-site', $lines );
-		self::assertStringNotContainsString( 'ghp_1234567890', $lines );
-		self::assertStringNotContainsString( 'Allowed memory size', $lines );
+		foreach ( array( '/var/www/private-site', 'ghp_1234567890', 'Allowed memory size' ) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $lines );
+		}
 	}
 
-	/**
-	 * @return iterable<string, array{array{type: int, message: string, file: string, line: int}|null, string}>
-	 */
+	/** @return iterable<string, array{array{type: int, message: string, file: string, line: int}|null, string}> */
 	public static function fatal_exit_classifications(): iterable {
 		$error = static fn ( int $type, string $message, int $line ): array => array(
 			'type'    => $type,
@@ -258,25 +217,17 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		yield 'recoverable error' => array( $error( E_RECOVERABLE_ERROR, 'Recoverable fatal secret-canary-text', 90 ), 'fatal_recoverable_error' );
 	}
 
-	/**
-	 * @param array{type: int, message: string, file: string, line: int}|null $last_error
-	 */
+	/** @param array{type: int, message: string, file: string, line: int}|null $last_error */
 	#[DataProvider( 'fatal_exit_classifications' )]
-	public function test_armed_shutdown_maps_error_get_last_to_closed_reason_without_leaking_paths_or_messages(
-		?array $last_error,
-		string $expected_reason
-	): void {
-		$attempt     = $this->running_attempt( 'alpha', 'delivery-alpha-class' );
-		$coordinator = $this->coordinator();
-		$this->arm_guard( $coordinator, $attempt, false );
-
+	public function test_armed_shutdown_maps_error_get_last_to_closed_reason_without_leaking_paths_or_messages( ?array $last_error, string $expected_reason ): void {
+		$this->arm_guard( $this->coordinator(), $this->running_attempt( 'alpha', 'delivery-alpha-class' ), false );
 		$this->invoke_shutdown( $last_error );
 
 		$lines = $this->captured_lines();
 		self::assertStringContainsString( '"reason":"' . $expected_reason . '"', $lines );
-		self::assertStringNotContainsString( 'private-tenant', $lines );
-		self::assertStringNotContainsString( 'secret-canary-text', $lines );
-		self::assertStringNotContainsString( 'ghp_secret', $lines );
+		foreach ( array( 'private-tenant', 'secret-canary-text', 'ghp_secret' ) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $lines );
+		}
 	}
 
 	public function test_armed_shutdown_skips_already_terminal_attempt_and_swallows_storage_failures(): void {
@@ -305,20 +256,16 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 	public function test_armed_shutdown_inside_announce_after_flushes_activity_recorded_after_failure_notification(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$this->attempts                          = $this->attempt_repository( new ActivityStore( $this->database, 'wp_ran_booster_activity' ) );
-
-		$attempt = $this->running_attempt( 'alpha', 'delivery-alpha-announce' );
-		$events  = array();
-		$records = array();
+		$attempt                                 = $this->running_attempt( 'alpha', 'delivery-alpha-announce' );
+		$events                                  = array();
+		$records                                 = array();
 
 		$notifier = $this->createMock( DeploymentFailureNotifier::class );
-		$notifier->expects( self::once() )
-			->method( 'notify' )
-			->willReturnCallback(
-				static function () use ( &$events ): void {
-					$events[] = 'failure_notifier';
-				}
-			);
-
+		$notifier->expects( self::once() )->method( 'notify' )->willReturnCallback(
+			static function () use ( &$events ): void {
+				$events[] = 'failure_notifier';
+			}
+		);
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$events, &$records ): void {
 			$events[]  = 'activity_recorded';
 			$records[] = array(
@@ -329,43 +276,34 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		};
 
 		$coordinator = $this->coordinator( null, $notifier );
-
 		// Capture state before returning from announce_after() so this proves shutdown itself flushed the held announcement.
-		list( $observed_events, $observed_records, $observed_reserve ) = ActivityStore::announce_after(
+		$observed = ActivityStore::announce_after(
 			function () use ( $coordinator, $attempt, &$events, &$records ): array {
 				$this->arm_guard( $coordinator, $attempt, true );
 				self::assertIsString( $this->coordinator_static( 'shutdown_memory_reserve' ) );
 				$this->invoke_shutdown( null );
-
-				return array(
-					$events,
-					$records,
-					$this->coordinator_static( 'shutdown_memory_reserve' ),
-				);
+				return array( $this->coordinator_static( 'shutdown_memory_reserve' ), $events, $records );
 			}
 		);
 
-		self::assertNull( $observed_reserve );
-		self::assertSame( array( 'failure_notifier', 'activity_recorded' ), $observed_events );
 		self::assertSame(
 			array(
+				null,
+				array( 'failure_notifier', 'activity_recorded' ),
 				array(
-					'subject_identity' => 'alpha/alpha.php',
-					'status'           => 'failed',
-					'reason'           => DeploymentOutcome::CODE_WORKER_STOPPED,
+					array(
+						'subject_identity' => 'alpha/alpha.php',
+						'status'           => 'failed',
+						'reason'           => DeploymentOutcome::CODE_WORKER_STOPPED,
+					),
 				),
 			),
-			$observed_records
+			$observed
 		);
 	}
 
-	/** @return iterable<string, array{string, string, string, string}> */
-	public static function subprocess_fatal_modes(): iterable {
-		yield 'abrupt exit settles pre-mutation attempt as worker_stopped' => array( 'exit', 'failed', DeploymentOutcome::CODE_WORKER_STOPPED, 'abrupt_exit' );
-		yield 'incremental oom fatal error settles post-mutation attempt as deployment_interrupted' => array( 'oom', 'needs_attention', DeploymentOutcome::CODE_INTERRUPTED, 'fatal_memory_exhausted' );
-	}
-
-	#[DataProvider( 'subprocess_fatal_modes' )]
+	#[TestWith( array( 'exit', 'failed', DeploymentOutcome::CODE_WORKER_STOPPED, 'abrupt_exit' ), 'abrupt exit settles pre-mutation attempt as worker_stopped' )]
+	#[TestWith( array( 'oom', 'needs_attention', DeploymentOutcome::CODE_INTERRUPTED, 'fatal_memory_exhausted' ), 'incremental oom fatal error settles post-mutation attempt as deployment_interrupted' )]
 	public function test_real_php_shutdown_function_settles_attempt_in_isolated_subprocess(
 		string $mode,
 		string $expected_state,
@@ -375,25 +313,23 @@ final class DeploymentCoordinatorShutdownGuardTest extends TestCase {
 		$work_dir    = $this->make_temp_dir( 'ran-booster-shutdown-subproc-' );
 		$script_path = $work_dir . '/trigger.php';
 		$result_path = $work_dir . '/result.json';
-		$repo_root   = dirname( __DIR__, 2 );
 
 		$script = <<<'PHP'
 <?php
 declare(strict_types=1);
-
-$repo_root   = $argv[1];
-$work_dir    = $argv[2];
-$result_path = $argv[3];
-$mode        = $argv[4];
-
-require_once $repo_root . '/vendor/autoload.php';
-require_once $repo_root . '/tests/Support/PackageSourceGateWordPressFunctions.php';
-require_once $repo_root . '/tests/Deployment/AttemptRepositoryDatabase.php';
-require_once $repo_root . '/tests/Deployment/DeploymentCoordinatorWordPressFunctions.php';
-require_once $repo_root . '/tests/Deployment/DeploymentWorkerPhpFunctions.php';
-require_once $repo_root . '/tests/Deployment/WordPressWorkerWakeupCron.php';
-require_once $repo_root . '/tests/Activity/ActivityWordPressFunctions.php';
-require_once $repo_root . '/tests/Support/WordPressTestStubs.php';
+list( , $repo_root, $work_dir, $result_path, $mode ) = $argv;
+foreach ( array(
+	'/vendor/autoload.php',
+	'/tests/Support/PackageSourceGateWordPressFunctions.php',
+	'/tests/Deployment/AttemptRepositoryDatabase.php',
+	'/tests/Deployment/DeploymentCoordinatorWordPressFunctions.php',
+	'/tests/Deployment/DeploymentWorkerPhpFunctions.php',
+	'/tests/Deployment/WordPressWorkerWakeupCron.php',
+	'/tests/Activity/ActivityWordPressFunctions.php',
+	'/tests/Support/WordPressTestStubs.php',
+) as $path ) {
+	require_once $repo_root . $path;
+}
 
 $GLOBALS['ran_booster_worker_doing_cron'] = true;
 $GLOBALS['ran_booster_activity_options']  = array( \RAN\Activity\ActivityStore::VERSION_OPTION => \RAN\Activity\ActivityStore::SCHEMA_VERSION );
@@ -401,17 +337,10 @@ $database                                 = new \RAN\Tests\Deployment\AttemptRep
 $GLOBALS['wpdb']                          = $database;
 $announced                                = array();
 $GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$announced ): void {
-	$announced[] = array(
-		'subject_identity' => $record['subject_identity'] ?? null,
-		'status'           => $record['status'] ?? null,
-		'reason'           => $record['reason'] ?? null,
-	);
+	$announced[] = array( 'subject_identity' => $record['subject_identity'] ?? null, 'status' => $record['status'] ?? null, 'reason' => $record['reason'] ?? null );
 };
 
-$capture = new \RAN\Logging\TemporaryDebugCapture(
-	$work_dir . '/secrets.json',
-	static fn (): int => strtotime( '2026-12-18T00:00:00Z' )
-);
+$capture = new \RAN\Logging\TemporaryDebugCapture( $work_dir . '/secrets.json', static fn (): int => strtotime( '2026-12-18T00:00:00Z' ) );
 $capture->start();
 \RAN\Logging\BoosterLogger::configure_capture( $capture );
 
@@ -419,14 +348,9 @@ $db_lifecycle = new class() extends \RAN\Storage\Database {
 	public function __construct() {}
 	public function require_supported(): void {}
 	public function require_ready(): void {}
-	public function is_supported(): bool {
-		return true;
-	}
-	public function is_ready(): bool {
-		return true;
-	}
+	public function is_supported(): bool { return true; }
+	public function is_ready(): bool { return true; }
 };
-
 $attempts = new \RAN\Deployment\DeploymentAttemptRepository(
 	$database,
 	'wp_ran_booster_deployment_attempts',
@@ -436,188 +360,103 @@ $attempts = new \RAN\Deployment\DeploymentAttemptRepository(
 	activity: new \RAN\Activity\ActivityStore( $database, 'wp_ran_booster_activity' )
 );
 
-$identifier                            = 'alpha/alpha.php';
-$token                                 = 'gh:R_alpha:11111111-1111-4111-8111-111111111111';
-$database->management[ $identifier ]   = $token;
-$database->management_rows[ $identifier ] = array(
-	'provider'               => 'gh',
-	'provider_repository_id' => 'R_alpha',
-	'repository'             => 'owner/alpha',
-	'branch'                 => 'main',
-	'private'                => 0,
-	'credential_id'          => null,
-	'subdirectory'           => null,
-	'deployment_policy'      => \RAN\Deployment\DeploymentPolicy::AUTOMATIC->value,
-	'source'                 => 'branch',
-	'source_revision'        => 1,
-);
-
-$request = new \RAN\Deployment\DeploymentRequest(
-	'owner/alpha',
-	null,
-	false,
-	'main',
-	'alpha',
-	null,
-	\RAN\Deployment\DeploymentPolicy::AUTOMATIC,
-	1,
-	null,
-	$identifier,
-	$token
-);
-$attempts->admit_webhook_batch(
-	'gh',
-	'delivery-subproc-' . $mode,
-	hash( 'sha256', 'delivery-subproc-' . $mode ),
-	array(
-		array(
-			'operation'               => 'update',
-			'package_type'            => 'plugin',
-			'provider_repository_id'  => 'R_alpha',
-			'requested_ref'           => 'main',
-			'package_source'          => 'branch',
-			'package_source_revision' => 1,
-			'request'                 => $request,
-		),
-	)
-);
+$identifier                             = 'alpha/alpha.php';
+$token                                  = 'gh:R_alpha:' . \RAN\Tests\Deployment\DeploymentTestFixtures::FIXED_UUID;
+$database->management[ $identifier ]    = $token;
+$database->management_rows[ $identifier ] = \RAN\Tests\Deployment\DeploymentTestFixtures::management_row( 'gh', 'R_alpha', 'owner/alpha' );
+$request                                = new \RAN\Deployment\DeploymentRequest( 'owner/alpha', null, false, 'main', 'alpha', null, \RAN\Deployment\DeploymentPolicy::AUTOMATIC, 1, null, $identifier, $token );
+$attempts->admit_webhook_batch( 'gh', 'delivery-subproc-' . $mode, hash( 'sha256', 'delivery-subproc-' . $mode ), array( array( 'operation' => 'update', 'package_type' => 'plugin', 'provider_repository_id' => 'R_alpha', 'requested_ref' => 'main', 'package_source' => 'branch', 'package_source_revision' => 1, 'request' => $request ) ) );
 $claimed = $attempts->claim_next();
-if ( null === $claimed ) {
-	exit( 2 );
-}
-if ( 'oom' === $mode ) {
-	$attempts->mark_mutation_started( $claimed->get_id() );
-}
+if ( null === $claimed ) { exit( 2 ); }
+if ( 'oom' === $mode ) { $attempts->mark_mutation_started( $claimed->get_id() ); }
 
-$plugins = new class( $database, $attempts, $capture, $result_path, $mode, $announced ) extends \RAN\Storage\PluginRepository {
+$plugins = new class( $database, $capture, $result_path, $mode, $announced ) extends \RAN\Storage\PluginRepository {
 	/** @var array<int, array<string, mixed>> */
 	private array $announced_ref;
-	public function __construct(
-		private \RAN\Tests\Deployment\AttemptRepositoryDatabase $database,
-		private \RAN\Deployment\DeploymentAttemptRepository $attempts,
-		private \RAN\Logging\TemporaryDebugCapture $capture,
-		private string $result_path,
-		private string $mode,
-		array &$announced
-	) {
+	public function __construct( private \RAN\Tests\Deployment\AttemptRepositoryDatabase $database, private \RAN\Logging\TemporaryDebugCapture $capture, private string $result_path, private string $mode, array &$announced ) {
 		$this->announced_ref =& $announced;
 	}
-
 	public function booster_plugin_from_file( $file ): \RAN\Plugin {
 		unset( $file );
 		// Registered AFTER DeploymentCoordinator armed its shutdown callback, so FIFO order runs this second.
 		register_shutdown_function(
 			function (): void {
-				$row          = $this->database->rows[0] ?? array();
-				$activity_row = $this->database->activity_rows[0] ?? array();
-				$entries      = array_column( $this->capture->snapshot()['entries'], 'line' );
-				file_put_contents(
-					$this->result_path,
-					json_encode(
-						array(
-							'state'          => $row['state'] ?? null,
-							'outcome_code'   => $row['outcome_code'] ?? null,
-							'activity_stage' => $activity_row['stage'] ?? null,
-							'announced'      => $this->announced_ref,
-							'lines'          => $entries,
-						)
-					)
-				);
+				$row = $this->database->rows[0] ?? array();
+				file_put_contents( $this->result_path, json_encode( array(
+					'state'          => $row['state'] ?? null,
+					'outcome_code'   => $row['outcome_code'] ?? null,
+					'activity_stage' => $this->database->activity_rows[0]['stage'] ?? null,
+					'announced'      => $this->announced_ref,
+					'lines'          => array_column( $this->capture->snapshot()['entries'], 'line' ),
+				) ) );
 			}
 		);
-
 		if ( 'oom' === $this->mode ) {
 			// Retain small incremental chunks until memory_limit is truly exhausted so shutdown relies on the freed reserve.
 			$retained = array();
-			while ( true ) {
-				$retained[] = str_repeat( 'x', 16384 );
-			}
+			while ( true ) { $retained[] = str_repeat( 'x', 16384 ); }
 		}
 		exit( 0 );
 	}
 };
 
-$coordinator = new \RAN\Deployment\DeploymentCoordinator(
+( new \RAN\Deployment\DeploymentCoordinator(
 	$attempts,
 	$plugins,
-	new class() extends \RAN\Storage\ThemeRepository {
-		public function __construct() {}
-	},
+	new class() extends \RAN\Storage\ThemeRepository { public function __construct() {} },
 	new \RAN\RepositoryProvider\ProviderRegistry(),
 	new \RAN\Deployment\WordPressWorkerWakeup( $attempts ),
 	$work_dir . '/.maintenance',
 	new \RAN\WordPress\WordPressUpdaterLock(),
 	source_guard: new \RAN\Storage\RepositorySourceGuard( $database, $db_lifecycle )
-);
-
-$coordinator->execute_claimed( $claimed );
+) )->execute_claimed( $claimed );
 PHP;
 
-		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated subprocess fixture script.
-			file_put_contents( $script_path, $script );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated subprocess fixture script.
+		file_put_contents( $script_path, $script );
 
-			$command = array(
-				PHP_BINARY,
-				'-d',
-				'display_errors=stderr',
-				'-d',
-				'log_errors=0',
-				'-d',
-				'memory_limit=32M',
-				$script_path,
-				$repo_root,
-				$work_dir,
-				$result_path,
-				$mode,
-			);
-			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated PHP subprocess proves real register_shutdown_function() settlement end-to-end.
-			$process = proc_open(
-				$command,
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated PHP subprocess proves real register_shutdown_function() settlement end-to-end.
+		$process = proc_open(
+			array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'memory_limit=32M', $script_path, dirname( __DIR__, 2 ), $work_dir, $result_path, $mode ),
+			array(
+				0 => array( 'pipe', 'r' ),
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		self::assertIsResource( $process );
+		// Release STDIN before draining child output, then release STDOUT/STDERR before proc_close().
+		unset( $pipes[0] );
+		$stdout = stream_get_contents( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
+		unset( $pipes );
+		proc_close( $process );
+
+		self::assertFileExists( $result_path, 'Subprocess shutdown observer must write settlement state. stdout=' . (string) $stdout . ' stderr=' . (string) $stderr );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads isolated subprocess result fixture.
+		$decoded = json_decode( (string) file_get_contents( $result_path ), true, 8, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $decoded );
+		self::assertSame( array( $expected_state, $expected_outcome ), array( $decoded['state'], $decoded['outcome_code'] ) );
+		if ( 'failed' === $expected_state ) {
+			self::assertSame(
 				array(
-					0 => array( 'pipe', 'r' ),
-					1 => array( 'pipe', 'w' ),
-					2 => array( 'pipe', 'w' ),
-				),
-				$pipes
-			);
-			self::assertIsResource( $process );
-			// Release STDIN before draining child output, then release STDOUT/STDERR before proc_close() and cleanup.
-			unset( $pipes[0] );
-			$stdout = stream_get_contents( $pipes[1] );
-			$stderr = stream_get_contents( $pipes[2] );
-			unset( $pipes );
-			proc_close( $process );
-
-			self::assertFileExists( $result_path, 'Subprocess shutdown observer must write settlement state. stdout=' . (string) $stdout . ' stderr=' . (string) $stderr );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads isolated subprocess result fixture.
-			$decoded = json_decode( (string) file_get_contents( $result_path ), true, 8, JSON_THROW_ON_ERROR );
-			self::assertIsArray( $decoded );
-			self::assertSame( $expected_state, $decoded['state'] );
-			self::assertSame( $expected_outcome, $decoded['outcome_code'] );
-			if ( 'failed' === $expected_state ) {
-				self::assertSame(
 					array(
-						array(
-							'subject_identity' => 'alpha/alpha.php',
-							'status'           => $expected_state,
-							'reason'           => $expected_outcome,
-						),
+						'subject_identity' => 'alpha/alpha.php',
+						'status'           => $expected_state,
+						'reason'           => $expected_outcome,
 					),
-					$decoded['announced'] ?? null
-				);
-			} else {
-				self::assertSame( 'deployment.needs_attention', $decoded['activity_stage'] ?? null );
-				self::assertSame( array(), $decoded['announced'] ?? null );
-			}
-
-			$lines = implode( "\n", is_array( $decoded['lines'] ) ? $decoded['lines'] : array() );
-			self::assert_fatal_shutdown_logs( $lines, $expected_reason, $expected_outcome );
-			self::assertStringNotContainsString( $script_path, $lines );
-			self::assertStringNotContainsString( 'Allowed memory size', $lines );
-		} finally {
-			self::remove_tree( $work_dir );
+				),
+				$decoded['announced'] ?? null
+			);
+		} else {
+			self::assertSame( array( 'deployment.needs_attention', array() ), array( $decoded['activity_stage'] ?? null, $decoded['announced'] ?? null ) );
 		}
+
+		$lines = implode( "\n", is_array( $decoded['lines'] ) ? $decoded['lines'] : array() );
+		self::assert_fatal_shutdown_logs( $lines, $expected_reason, $expected_outcome );
+		self::assertStringNotContainsString( $script_path, $lines );
+		self::assertStringNotContainsString( 'Allowed memory size', $lines );
 	}
 
 	private static function assert_fatal_shutdown_logs( string $lines, string $expected_reason, string $expected_outcome ): void {
@@ -653,7 +492,7 @@ PHP;
 	}
 
 	private function captured_lines(): string {
-		return implode( "\n", array_column( $this->capture->snapshot()['entries'], 'line' ) );
+		return implode( "\n", $this->captured_log_lines() );
 	}
 
 	private function coordinator( ?PluginRepository $plugins = null, ?DeploymentFailureNotifier $notifier = null ): DeploymentCoordinator {
@@ -665,7 +504,7 @@ PHP;
 			$this->createStub( ThemeRepository::class ),
 			new ProviderRegistry( array( $provider ) ),
 			new WordPressWorkerWakeup( $this->attempts ),
-			$this->capture_dir . '/.maintenance',
+			$this->work_dir . '/.maintenance',
 			new WordPressUpdaterLock(),
 			$notifier,
 			source_guard: new RepositorySourceGuard( $this->database, $this->createStub( Database::class ) )
@@ -681,31 +520,6 @@ PHP;
 		return $plugins;
 	}
 
-	private function matching_plugin( string $slug, string $adoption_token ): Plugin {
-		$plugin = Plugin::from_wp_array(
-			$slug . '/' . $slug . '.php',
-			array(
-				'Name'        => ucfirst( $slug ),
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => $slug,
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => ucfirst( $slug ),
-				'AuthorName'  => '',
-			)
-		);
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/' . $slug, 'R_' . $slug, 'main' ) );
-		$plugin->set_adoption_token( $adoption_token );
-		$plugin->set_source( PackageSource::BRANCH, 1 );
-		$plugin->set_deployment_policy( DeploymentPolicy::AUTOMATIC );
-
-		return $plugin;
-	}
-
 	private function running_attempt( string $slug, string $delivery_id ): DeploymentAttempt {
 		$queued  = $this->queue_attempt( $slug, $delivery_id );
 		$claimed = $this->attempts->claim_next();
@@ -716,35 +530,12 @@ PHP;
 	}
 
 	private function queue_attempt( string $slug, string $delivery_id ): DeploymentAttempt {
-		$identifier                                = $slug . '/' . $slug . '.php';
-		$token                                     = 'gh:R_' . $slug . ':11111111-1111-4111-8111-111111111111';
-		$this->database->management[ $identifier ] = $token;
+		$identifier = $slug . '/' . $slug . '.php';
+		$token      = 'gh:R_' . $slug . ':' . DeploymentTestFixtures::FIXED_UUID;
+		$request    = new DeploymentRequest( 'owner/' . $slug, null, false, 'main', $slug, null, DeploymentPolicy::AUTOMATIC, 1, null, $identifier, $token );
 
-		$this->database->management_rows[ $identifier ] = array(
-			'provider'               => 'gh',
-			'provider_repository_id' => 'R_' . $slug,
-			'repository'             => 'owner/' . $slug,
-			'branch'                 => 'main',
-			'private'                => 0,
-			'credential_id'          => null,
-			'subdirectory'           => null,
-			'deployment_policy'      => DeploymentPolicy::AUTOMATIC->value,
-			'source'                 => 'branch',
-			'source_revision'        => 1,
-		);
-		$request                                        = new DeploymentRequest(
-			'owner/' . $slug,
-			null,
-			false,
-			'main',
-			$slug,
-			null,
-			DeploymentPolicy::AUTOMATIC,
-			1,
-			null,
-			$identifier,
-			$token
-		);
+		$this->database->management[ $identifier ]      = $token;
+		$this->database->management_rows[ $identifier ] = DeploymentTestFixtures::management_row( 'gh', 'R_' . $slug, 'owner/' . $slug );
 
 		return $this->attempts->admit_webhook_batch(
 			'gh',

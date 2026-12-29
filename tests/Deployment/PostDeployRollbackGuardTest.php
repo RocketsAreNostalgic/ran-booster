@@ -20,12 +20,10 @@ use RAN\Deployment\{CredentialShapedRef, DeploymentAttemptRepository, Deployment
 use RAN\PackageRemoval\{PackageRemovalGateway, PackageRemovalService};
 use RAN\RepositoryProvider\{PreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryProvider};
 use RAN\Storage\{Database, PackageMutationResult, PackageStorageOperation, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeNotFound, ThemeRepository};
-use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog, RepositorySourceGuardDatabase, TempDirectoryTrait};
+use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog, InMemoryWpdb, RepositorySourceGuardDatabase, TempDirectoryTrait};
 use RAN\WordPress\WordPressUpdaterLock;
-use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
-use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\{CorePackageExecutionResult, WordPressCorePackageExecutor};
 use Throwable;
-use ZipArchive;
 
 /**
  * End-to-end regression proofs for the real DeploymentCoordinator admission
@@ -36,7 +34,7 @@ final class PostDeployRollbackGuardTest extends TestCase {
 	use CapturesBoosterLog;
 	use TempDirectoryTrait;
 
-	private const ADOPTION_TOKEN = 'gh:R_example:11111111-1111-4111-8111-111111111111';
+	private const string ADOPTION_TOKEN = 'gh:R_example:' . DeploymentTestFixtures::FIXED_UUID;
 
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
@@ -49,51 +47,44 @@ final class PostDeployRollbackGuardTest extends TestCase {
 
 	#[Before]
 	protected function prepare_fixture(): void {
-		require_once __DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php';
-		require_once __DIR__ . '/DeploymentCoordinatorWordPressFunctions.php';
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		require_once __DIR__ . '/PackageMutationGuardWordPressFunctions.php';
-		require_once __DIR__ . '/DeploymentWorkerPhpFunctions.php';
-		require_once __DIR__ . '/../Storage/StorageTestEnvironment.php';
-		require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
-		require_once __DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php';
-		require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
+		foreach ( array(
+			__DIR__ . '/AdmittedBranchHostAdapterWordPressFunctions.php',
+			__DIR__ . '/DeploymentCoordinatorWordPressFunctions.php',
+			dirname( __DIR__ ) . '/Support/WordPressTestStubs.php',
+			__DIR__ . '/PackageMutationGuardWordPressFunctions.php',
+			__DIR__ . '/DeploymentWorkerPhpFunctions.php',
+			__DIR__ . '/../Storage/StorageTestEnvironment.php',
+			__DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php',
+			__DIR__ . '/../Settings/GeneralPreferenceStoreWordPressFunctions.php',
+			__DIR__ . '/../Activity/ActivityWordPressFunctions.php',
+		) as $file ) {
+			require_once $file;
+		}
 
 		$this->directory = $this->make_temp_dir( 'post-deploy-rollback-' );
 		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {
 			self::make_dir( $path );
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated empty WordPress bootstrap fixture.
-		file_put_contents( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
-
+		DeploymentTestFixtures::write_wp_admin_file_stub( ABSPATH );
 		$this->reset_scenario_state();
 	}
 
 	#[After]
 	protected function clean_fixture(): void {
 		$this->stop_log_capture();
-		unset(
-			$GLOBALS['ran_booster_activity_listeners'],
-			$GLOBALS['ran_booster_activity_options'],
-			$GLOBALS['ran_booster_test_environment_type'],
-			$GLOBALS['ran_booster_general_preference_raw'],
-			$GLOBALS['ran_booster_general_preference_cached_option'],
-			$GLOBALS['ran_booster_admitted_download_fixture'],
-			$GLOBALS['wpdb']
-		);
+		$this->clear_globals();
+		unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['wpdb'] );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_activity_listener_throwing_allowlisted_exception_after_deploy_preserves_stored_branch(): void {
-		$scenarios = array(
+		foreach ( array(
 			'listener throws DeploymentCheckFailure'  => array( 'check_failure', DeploymentCheckFailure::class ),
 			'listener throws CredentialShapedRef'     => array( 'credential_ref', CredentialShapedRef::class ),
 			'listener throws storage contention'      => array( 'contention', DeploymentStorageFailure::class ),
 			're-entrant execute_manual pre-admission' => array( 'reentrant', DeploymentCheckFailure::class ),
-		);
-
-		foreach ( $scenarios as $label => [ $scenario, $expected_class ] ) {
+		) as $label => [ $scenario, $expected_class ] ) {
 			$this->reset_scenario_state();
 			$this->archive();
 			[ $coordinator, $service ] = $this->build_harness( $this->update_executor() );
@@ -102,10 +93,7 @@ final class PostDeployRollbackGuardTest extends TestCase {
 			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function () use ( $scenario, $coordinator, &$listener_called ): never {
 				$listener_called = true;
 				match ( $scenario ) {
-					'check_failure'  => throw new DeploymentCheckFailure(
-						DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED,
-						'The managed package changed after this form was opened.'
-					),
+					'check_failure'  => throw new DeploymentCheckFailure( DeploymentOutcome::CODE_DEPLOYMENT_SNAPSHOT_CHANGED, 'The managed package changed after this form was opened.' ),
 					'credential_ref' => throw new CredentialShapedRef(),
 					'contention'     => throw DeploymentStorageFailure::contention(
 						array(
@@ -120,26 +108,17 @@ final class PostDeployRollbackGuardTest extends TestCase {
 				};
 
 				// Re-enter execute_manual() on the same coordinator with a stale snapshot so the nested call fails pre-admission.
-				$stale_update = PackageOperation::from_input(
-					'update-plugin',
-					array(
-						'file'                            => (string) $this->managed_plugin->get_identifier(),
-						'repository'                      => 'owner/example',
-						'expected_provider'               => 'gh',
-						'expected_provider_repository_id' => 'R_example',
-						'expected_repository'             => 'owner/example',
-						'expected_branch'                 => 'stale-branch',
-						'expected_credential_id'          => '',
-						'expected_subdirectory'           => '',
-						'expected_private'                => false,
-						'expected_package_slug'           => 'example',
-						'expected_deployment_policy'      => DeploymentPolicy::MANUAL->value,
-						'expected_source'                 => PackageSource::BRANCH->value,
-						'expected_source_revision'        => '1',
-						'expected_adoption_token'         => (string) AdoptionIdentity::of( $this->managed_plugin ),
+				$coordinator->execute_manual(
+					PackageOperation::from_input(
+						'update-plugin',
+						array(
+							'file'                    => (string) $this->managed_plugin->get_identifier(),
+							'repository'              => 'owner/example',
+							'expected_private'        => false,
+							'expected_adoption_token' => (string) AdoptionIdentity::of( $this->managed_plugin ),
+						) + $this->expected_operation_fields( 'stale-branch', 1 )
 					)
 				);
-				$coordinator->execute_manual( $stale_update );
 				throw new LogicException( 'Expected re-entrant execute_manual() to fail pre-admission.' );
 			};
 
@@ -149,43 +128,44 @@ final class PostDeployRollbackGuardTest extends TestCase {
 				$label . ': original listener exception must propagate.'
 			);
 
-			self::assertTrue( $listener_called, $label . ': activity listener must run after deploy.' );
-			self::assertTrue( $coordinator->last_manual_attempt_admitted(), $label . ': coordinator must report the outer attempt was admitted.' );
-			self::assertSame( 1, $this->edit_calls, $label . ': post-deploy throw must not trigger stored-branch rollback.' );
-			self::assertSame( 'develop', $this->managed_plugin->get_branch(), $label . ': stored branch must remain on the deployed branch.' );
-			self::assertSame( '2.0.0', $this->managed_plugin->get_version(), $label );
-			self::assertSame( DeploymentState::SUCCEEDED->value, $this->database->rows[0]['state'] ?? null, $label );
-			$skipped = array_values( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_skipped_uncertain' ) ) );
-			self::assertCount( 1, $skipped, $label . ': rollback skip must be logged.' );
+			self::assertSame(
+				array( true, true, 1, 'develop', '2.0.0', DeploymentState::SUCCEEDED->value ),
+				array(
+					$listener_called,
+					$coordinator->last_manual_attempt_admitted(),
+					$this->edit_calls,
+					$this->managed_plugin->get_branch(),
+					$this->managed_plugin->get_version(),
+					$this->database->rows[0]['state'] ?? null,
+				),
+				$label . ': post-deploy throw must preserve deployed branch and skip rollback.'
+			);
+			self::assertCount( 1, array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_skipped_uncertain' ) ), $label . ': rollback skip must be logged.' );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_pre_admission_and_mid_download_guards_enforce_rollback_and_pause_boundaries(): void {
+		$pause_branch_sources = static function (): void {
+			$GLOBALS['ran_booster_test_environment_type']  = 'production';
+			$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+		};
+
 		// 1. Pre-admission DeploymentCheckFailure (source paused) rolls back stored branch.
-		// Pause branch sources right after the edit commits, before execute_manual() admits an attempt.
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::never() )->method( self::anything() );
-		[ $coordinator, $service ] = $this->build_harness(
-			$executor,
-			static function (): void {
-				$GLOBALS['ran_booster_test_environment_type']  = 'production';
-				$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
-			}
-		);
+		[ $coordinator, $service ] = $this->build_harness( $executor, $pause_branch_sources );
 
 		list( $caught, $lines ) = $this->capture_throws(
 			DeploymentCheckFailure::class,
 			fn () => $service->execute( $this->branch_change_operation( 'main', 'develop', 1 ) ),
 			'Paused branch sources must refuse deployment pre-admission.'
 		);
-
-		self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $caught->outcome_code );
-		self::assertFalse( $coordinator->last_manual_attempt_admitted(), 'Pre-admission refusal must report admitted=false.' );
-		self::assertSame( array(), $this->database->rows, 'No attempt row may be admitted.' );
-		self::assertSame( 2, $this->edit_calls, 'Pre-admission DeploymentCheckFailure must roll back the stored branch.' );
-		self::assertSame( 'main', $this->managed_plugin->get_branch() );
+		self::assertSame(
+			array( DeploymentOutcome::CODE_SOURCE_PAUSED, false, array(), 2, 'main' ),
+			array( $caught->outcome_code, $coordinator->last_manual_attempt_admitted(), $this->database->rows, $this->edit_calls, $this->managed_plugin->get_branch() )
+		);
 		self::assertNotEmpty( array_filter( $lines, static fn ( string $line ): bool => str_contains( $line, 'branch_change_rollback_restored' ) ) );
 
 		// 2. Pre-admission contention after a prior success resets admitted=false and rolls back stored branch.
@@ -194,23 +174,12 @@ final class PostDeployRollbackGuardTest extends TestCase {
 		[ $coordinator, $service ] = $this->build_harness( $this->update_executor() );
 
 		$first = $service->execute( $this->branch_change_operation( 'main', 'develop', 1 ) );
-		self::assertSame( 'succeeded', $first['status'] );
-		self::assertTrue( $coordinator->last_manual_attempt_admitted() );
-		self::assertSame( 'develop', $this->managed_plugin->get_branch() );
-		self::assertSame( 2, $this->managed_plugin->get_source_revision() );
-
-		$active_request         = new DeploymentRequest(
-			'owner/example',
-			null,
-			false,
-			'develop',
-			'example',
-			null,
-			DeploymentPolicy::MANUAL,
-			1,
-			installed_identifier: 'example/example.php',
-			adoption_token: self::ADOPTION_TOKEN
+		self::assertSame(
+			array( 'succeeded', true, 'develop', 2 ),
+			array( $first['status'], $coordinator->last_manual_attempt_admitted(), $this->managed_plugin->get_branch(), $this->managed_plugin->get_source_revision() )
 		);
+
+		$active_request         = new DeploymentRequest( 'owner/example', null, false, 'develop', 'example', null, DeploymentPolicy::MANUAL, 1, installed_identifier: 'example/example.php', adoption_token: self::ADOPTION_TOKEN );
 		$this->database->rows[] = array(
 			'id'                      => 99,
 			'correlation_id'          => str_repeat( 'd', 32 ),
@@ -242,19 +211,17 @@ final class PostDeployRollbackGuardTest extends TestCase {
 			fn () => $service->execute( $this->branch_change_operation( 'develop', 'release', 2 ) ),
 			'Active running attempt must refuse Call 2 with storage contention.'
 		);
-		self::assertSame( str_repeat( 'd', 32 ), $contention->get_active_correlation_id() );
-		self::assertFalse( $coordinator->last_manual_attempt_admitted(), 'A subsequent pre-admission failure must reset admitted to false.' );
-		self::assertSame( 'develop', $this->managed_plugin->get_branch(), 'Stored branch must roll back to develop after pre-admission contention.' );
-		self::assertSame( 3, $this->edit_calls, 'Edit 1 (main->develop), Edit 2 (develop->release), Edit 3 (rollback->develop).' );
+		self::assertSame(
+			array( str_repeat( 'd', 32 ), false, 'develop', 3 ),
+			array( $contention->get_active_correlation_id(), $coordinator->last_manual_attempt_admitted(), $this->managed_plugin->get_branch(), $this->edit_calls )
+		);
 
 		// 3. Branch source paused mid-download refuses update before file mutation.
 		$this->reset_scenario_state();
 		$this->archive(
 			'source-pause.zip',
-			static function ( PreparedArchive $archive ): PreparedArchive {
-				// Pause branch sources after target admission/construction, while the archive is downloading.
-				$GLOBALS['ran_booster_test_environment_type']  = 'production';
-				$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( array() );
+			static function ( PreparedArchive $archive ) use ( $pause_branch_sources ): PreparedArchive {
+				$pause_branch_sources();
 				return $archive;
 			}
 		);
@@ -264,16 +231,10 @@ final class PostDeployRollbackGuardTest extends TestCase {
 		[ , $service ] = $this->build_harness( $pause_executor );
 		$result        = $service->execute( $this->branch_change_operation( 'main', 'develop', 1 ) );
 
-		self::assertSame( 'failed', $result['status'] );
-		self::assertSame( DeploymentOutcome::CODE_SOURCE_PAUSED, $result['outcome_code'] ?? null );
-		self::assertNull( $this->database->rows[0]['mutation_started_at'] ?? null );
+		self::assertSame( array( 'failed', DeploymentOutcome::CODE_SOURCE_PAUSED, null ), array( $result['status'], $result['outcome_code'] ?? null, $this->database->rows[0]['mutation_started_at'] ?? null ) );
 	}
 
-	private function reset_scenario_state(): void {
-		$GLOBALS['ran_booster_admitted_temp_root']      = $this->directory;
-		$GLOBALS['ran_booster_storage_test_options']    = array();
-		$GLOBALS['ran_booster_admitted_http_responses'] = array( 200 );
-		$GLOBALS['ran_booster_activity_options']        = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+	private function clear_globals(): void {
 		unset(
 			$GLOBALS['ran_booster_activity_listeners'],
 			$GLOBALS['ran_booster_test_environment_type'],
@@ -281,6 +242,14 @@ final class PostDeployRollbackGuardTest extends TestCase {
 			$GLOBALS['ran_booster_general_preference_cached_option'],
 			$GLOBALS['ran_booster_admitted_download_fixture']
 		);
+	}
+
+	private function reset_scenario_state(): void {
+		$GLOBALS['ran_booster_admitted_temp_root']      = $this->directory;
+		$GLOBALS['ran_booster_storage_test_options']    = array();
+		$GLOBALS['ran_booster_admitted_http_responses'] = array( 200 );
+		$GLOBALS['ran_booster_activity_options']        = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$this->clear_globals();
 
 		$this->database = new AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated database double supplies the real updater lock.
@@ -324,7 +293,15 @@ final class PostDeployRollbackGuardTest extends TestCase {
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::once() )->method( 'update_plugin' )->willReturnCallback(
 			function (): CorePackageExecutionResult {
-				$this->managed_plugin = $this->bump_plugin_version( $this->managed_plugin, '2.0.0' );
+				$this->managed_plugin = DeploymentTestFixtures::managed_plugin(
+					'example',
+					'2.0.0',
+					(string) $this->managed_plugin->get_branch(),
+					$this->managed_plugin->get_deployment_policy(),
+					$this->managed_plugin->get_adoption_token(),
+					$this->managed_plugin->get_subdirectory(),
+					$this->managed_plugin->get_source_revision()
+				);
 				return CorePackageExecutionResult::succeeded();
 			}
 		);
@@ -332,18 +309,20 @@ final class PostDeployRollbackGuardTest extends TestCase {
 		return $executor;
 	}
 
-	private function bump_plugin_version( Plugin $plugin, string $version ): Plugin {
-		$updated = Plugin::from_wp_array( $plugin->get_identifier(), array( 'Version' => $version ) );
-		$updated->set_repository( $plugin->get_repository() );
-		$updated->set_deployment_policy( $plugin->get_deployment_policy() );
-		$updated->set_subdirectory( $plugin->get_subdirectory() );
-		$updated->set_source( $plugin->get_source(), $plugin->get_source_revision() );
-		$token = $plugin->get_adoption_token();
-		if ( null !== $token ) {
-			$updated->set_adoption_token( $token );
-		}
-
-		return $updated;
+	/** @return array<string, string> */
+	private function expected_operation_fields( string $expected_branch, int $expected_revision ): array {
+		return array(
+			'expected_provider'               => 'gh',
+			'expected_provider_repository_id' => 'R_example',
+			'expected_repository'             => 'owner/example',
+			'expected_branch'                 => $expected_branch,
+			'expected_credential_id'          => '',
+			'expected_subdirectory'           => '',
+			'expected_package_slug'           => 'example',
+			'expected_deployment_policy'      => DeploymentPolicy::MANUAL->value,
+			'expected_source'                 => PackageSource::BRANCH->value,
+			'expected_source_revision'        => (string) $expected_revision,
+		);
 	}
 
 	private function branch_change_operation( string $expected_branch, string $new_branch, int $expected_revision ): PackageOperation {
@@ -360,39 +339,19 @@ final class PostDeployRollbackGuardTest extends TestCase {
 				'subdirectory'                        => '',
 				'private'                             => '0',
 				'deployment_policy'                   => DeploymentPolicy::MANUAL->value,
-				'expected_provider'                   => 'gh',
-				'expected_provider_repository_id'     => 'R_example',
-				'expected_repository'                 => 'owner/example',
-				'expected_branch'                     => $expected_branch,
-				'expected_credential_id'              => '',
-				'expected_subdirectory'               => '',
 				'expected_private'                    => '0',
-				'expected_package_slug'               => 'example',
-				'expected_deployment_policy'          => DeploymentPolicy::MANUAL->value,
-				'expected_source'                     => PackageSource::BRANCH->value,
 				'expected_adoption_token'             => self::ADOPTION_TOKEN,
-				'expected_source_revision'            => (string) $expected_revision,
-			)
+			) + $this->expected_operation_fields( $expected_branch, $expected_revision )
 		);
-	}
-
-	private function plugin( string $branch = 'main' ): Plugin {
-		$plugin = Plugin::from_wp_array( 'example/example.php', array( 'Version' => '1.0.0' ) );
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', $branch ) );
-		$plugin->set_deployment_policy( DeploymentPolicy::MANUAL );
-		$plugin->set_source( PackageSource::BRANCH, 1 );
-		$plugin->set_adoption_token( self::ADOPTION_TOKEN );
-		return $plugin;
 	}
 
 	/** @param (callable(PreparedArchive): PreparedArchive)|null $on_prepare */
 	private function archive( string $filename = 'source.zip', ?callable $on_prepare = null ): void {
-		$path = $this->directory . '/' . $filename;
-		$zip  = new ZipArchive();
-		self::assertTrue( $zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
-		$zip->addFromString( 'repository/example.php', "<?php\n/* Plugin Name: Example\nVersion: 2.0.0\n*/\n" );
-		$zip->close();
-		$GLOBALS['ran_booster_admitted_download_fixture'] = $path;
+		$GLOBALS['ran_booster_admitted_download_fixture'] = DeploymentTestFixtures::write_zip(
+			$this->directory . '/' . $filename,
+			'repository/example.php',
+			"<?php\n/* Plugin Name: Example\nVersion: 2.0.0\n*/\n"
+		);
 		$archive = $this->createStub( PreparedArchive::class );
 		$archive->method( 'get_url' )->willReturn( 'https://example.test/source.zip' );
 		$archive->method( 'get_resolved_ref' )->willReturn( str_repeat( 'a', 40 ) );
@@ -409,15 +368,13 @@ final class PostDeployRollbackGuardTest extends TestCase {
 	 * @return array{0: DeploymentCoordinator, 1: PackageOperationService}
 	 */
 	private function build_harness( WordPressCorePackageExecutor $executor, ?Closure $after_first_edit = null ): array {
-		$plugins      = $this->plugin_repository( $this->plugin( 'main' ), $after_first_edit );
-		$themes       = new class() extends ThemeRepository {
-			public function __construct() {
-			}
+		$plugins = $this->plugin_repository(
+			DeploymentTestFixtures::managed_plugin( 'example', '1.0.0', 'main', DeploymentPolicy::MANUAL, self::ADOPTION_TOKEN ),
+			$after_first_edit
+		);
+		$themes  = $this->createStub( ThemeRepository::class );
+		$themes->method( 'booster_theme_from_stylesheet' )->willReturnCallback( static fn ( mixed $stylesheet ): Theme => throw new ThemeNotFound( (string) $stylesheet ) );
 
-			public function booster_theme_from_stylesheet( $stylesheet ): Theme {
-				throw new ThemeNotFound( (string) $stylesheet );
-			}
-		};
 		$db           = new RepositorySourceGuardDatabase();
 		$db->rows[]   = (object) array(
 			'type'                   => 1,
@@ -440,9 +397,8 @@ final class PostDeployRollbackGuardTest extends TestCase {
 			branch_executor: $executor
 		);
 		$removals     = new PackageRemovalService( $plugins, $themes, $this->createMock( PackageRemovalGateway::class ), $this->attempts, $lock );
-		$service      = new PackageOperationService( $plugins, $themes, $coordinator, $removals, $lock, $source_guard );
 
-		return array( $coordinator, $service );
+		return array( $coordinator, new PackageOperationService( $plugins, $themes, $coordinator, $removals, $lock, $source_guard ) );
 	}
 
 	/** @param (Closure(): void)|null $after_first_edit */
@@ -476,11 +432,7 @@ final class PostDeployRollbackGuardTest extends TestCase {
 			}
 
 			public function installed_plugin_from_file( string $file ): Plugin {
-				$package = ( $this->get_plugin )();
-				if ( $file !== $package->get_identifier() ) {
-					throw new PluginNotFound( $file );
-				}
-				return $package;
+				return $this->booster_plugin_from_file( $file );
 			}
 
 			/** @param array<string, mixed> $input */
@@ -507,17 +459,17 @@ final class PostDeployRollbackGuardTest extends TestCase {
 				$package                                        = ( $this->get_plugin )();
 				$identifier                                     = (string) $package->get_identifier();
 				$this->database->management[ $identifier ]      = (string) $package->get_adoption_token();
-				$this->database->management_rows[ $identifier ] = array(
-					'provider'               => (string) $package->get_provider_code(),
-					'provider_repository_id' => (string) $package->get_provider_repository_id(),
-					'repository'             => (string) $package->get_repository(),
-					'branch'                 => (string) $package->get_branch(),
-					'private'                => (int) $package->get_private(),
-					'credential_id'          => '' === $package->get_credential_id() ? null : $package->get_credential_id(),
-					'subdirectory'           => $package->get_subdirectory(),
-					'deployment_policy'      => $package->get_deployment_policy()->value,
-					'source'                 => $package->get_source()->value,
-					'source_revision'        => $package->get_source_revision(),
+				$this->database->management_rows[ $identifier ] = DeploymentTestFixtures::management_row(
+					(string) $package->get_provider_code(),
+					(string) $package->get_provider_repository_id(),
+					(string) $package->get_repository(),
+					(string) $package->get_branch(),
+					(int) $package->get_private(),
+					'' === $package->get_credential_id() ? null : $package->get_credential_id(),
+					$package->get_subdirectory(),
+					$package->get_deployment_policy(),
+					$package->get_source()->value,
+					$package->get_source_revision()
 				);
 			}
 		};
@@ -525,81 +477,29 @@ final class PostDeployRollbackGuardTest extends TestCase {
 
 	/** Serves ActivityStore's announcement read from AttemptRepositoryDatabase's stored activity rows. */
 	private function activity_reading_connection(): \wpdb {
-		return new class( $this->database ) extends \wpdb {
-			public function __construct( private AttemptRepositoryDatabase $database ) {
+		$database                       = $this->database;
+		$connection                     = new InMemoryWpdb();
+		$connection->charset_collate    = $database->get_charset_collate();
+		$connection->handle_prepare     = static fn ( string $query, array $args ): string => (string) $database->prepare( $query, ...$args );
+		$connection->handle_get_var     = static fn ( string $query ): mixed => $database->get_var( $query );
+		$connection->handle_get_row     = static fn ( string $query ): mixed => $database->get_row( $query );
+		$connection->handle_query       = static fn ( string $query ): int|bool => $database->query( $query );
+		$connection->handle_insert      = static fn ( string $table, array $data ): int|false => $database->insert( $table, $data );
+		$connection->handle_get_results = static function ( string $query ) use ( $database ): mixed {
+			if ( 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
+				return $database->get_results( $query );
 			}
-
-			public function get_charset_collate(): string {
-				return $this->database->get_charset_collate();
-			}
-
-			/** @param string $text */
-			public function esc_like( $text ): string {
-				return $this->database->esc_like( $text );
-			}
-
-			/**
-			 * @param string $query
-			 * @param mixed  ...$args
-			 */
-			public function prepare( $query, ...$args ): mixed {
-				return $this->database->prepare( $query, ...$args );
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param int         $x
-			 * @param int         $y
-			 */
-			public function get_var( $query = null, $x = 0, $y = 0 ): mixed {
-				unset( $x, $y );
-				return $this->database->get_var( $query );
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param string      $output
-			 * @param int         $y
-			 */
-			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
-				unset( $output, $y );
-				return $this->database->get_row( $query );
-			}
-
-			/**
-			 * @param string|null $query
-			 * @param string      $output
-			 */
-			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
-				unset( $output );
-				if ( ! is_string( $query ) || 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
-					return $this->database->get_results( $query );
-				}
-				$rows = array_filter( $this->database->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] );
-				return array_map(
-					static fn ( array $row ): object => (object) ( $row + array(
-						'stage'        => '',
-						'reason'       => '',
-						'completed_at' => null,
-					) ),
-					array_values( $rows )
-				);
-			}
-
-			/** @param string $query */
-			public function query( $query ): int|bool {
-				return $this->database->query( $query );
-			}
-
-			/**
-			 * @param string               $table
-			 * @param array<string, mixed> $data
-			 * @param mixed                $format
-			 */
-			public function insert( $table, $data, $format = null ): mixed {
-				unset( $format );
-				return $this->database->insert( $table, $data );
-			}
+			$rows = array_filter( $database->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] );
+			return array_map(
+				static fn ( array $row ): object => (object) ( $row + array(
+					'stage'        => '',
+					'reason'       => '',
+					'completed_at' => null,
+				) ),
+				array_values( $rows )
+			);
 		};
+
+		return $connection;
 	}
 }

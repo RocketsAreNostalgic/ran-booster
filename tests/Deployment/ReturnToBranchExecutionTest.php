@@ -47,7 +47,6 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
-use ZipArchive;
 
 /** Contracts for Return to Branch preview, atomic execution, lock safety, cache eviction, and secret-free troubleshooting logs. */
 final class ReturnToBranchExecutionTest extends TestCase {
@@ -76,8 +75,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			self::make_dir( $dir );
 		}
 		if ( ! file_exists( ABSPATH . 'wp-admin/includes/file.php' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Empty WordPress file.php stub for preflight require_once.
-			file_put_contents( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
+			DeploymentTestFixtures::write_wp_admin_file_stub( ABSPATH );
 		}
 
 		$this->reset_global_state();
@@ -136,19 +134,25 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			array( '', 'trunk', '1.2.0', 'newer' ),
 			array( 'develop', 'develop', '1.0.0', 'same' ),
 			array( 'legacy', 'legacy', '0.9.0', 'older' ),
-		) as list( $target_branch, $expected_branch, $zip_version, $expected_relationship ) ) {
+		) as [ $target_branch, $expected_branch, $zip_version, $expected_relationship ] ) {
 			$this->stage_zip( $zip_version );
 			$preview                = $facade->preview_return_to_branch( 'plugin', self::PLUGIN_ID, 1, $target_branch );
 			$expected_credentials[] = array( $expected_branch, 'pub-profile-1' );
 
 			self::assertTrue( $preview['successful'], 'preview failed with code: ' . $preview['code'] );
-			self::assertSame( $expected_branch, $preview['branch'] ?? null );
-			self::assertSame( self::COMMIT_A, $preview['commit'] ?? null );
-			self::assertSame( $zip_version, $preview['branch_version'] ?? null );
-			self::assertSame( '1.0.0', $preview['installed_version'] ?? null );
-			self::assertSame( $expected_relationship, $preview['relationship'] ?? null );
-			self::assertSame( $expected_credentials, $seen_credentials );
-			self::assertSame( array(), $this->remaining_temp_files(), 'Preview must delete its disposable ZIP in finally (PU-024).' );
+			self::assertSame(
+				array( $expected_branch, self::COMMIT_A, $zip_version, '1.0.0', $expected_relationship, $expected_credentials, array() ),
+				array(
+					$preview['branch'] ?? null,
+					$preview['commit'] ?? null,
+					$preview['branch_version'] ?? null,
+					$preview['installed_version'] ?? null,
+					$preview['relationship'] ?? null,
+					$seen_credentials,
+					$this->remaining_temp_files(),
+				),
+				'Preview must compare versions and delete its disposable ZIP in finally (PU-024).'
+			);
 		}
 	}
 
@@ -166,7 +170,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			self::assert_failed_outcome( $facade->preview_return_to_branch( 'plugin', self::PLUGIN_ID, 1, $invalid_branch ), 'invalid_branch' );
 		}
 		self::assertSame( 0, $provider_calls );
-
 		self::assert_failed_outcome(
 			$this->build_facade( provider: $this->archive_provider( repository_id: 'different-repo-id' ) )->preview_return_to_branch( 'plugin', self::PLUGIN_ID, 1, '' ),
 			DeploymentOutcome::CODE_PROVIDER_REPOSITORY_CHANGED
@@ -220,17 +223,23 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		)->return_to_branch( $type, $identifier, 1, $this->confirmation( 'develop' ) );
 
 		self::assertTrue( $result->successful(), $type . ': ' . $result->code() );
-		self::assertSame( 'branch_restored', $result->code() );
-		self::assertTrue( $lock_held_during_exec );
-		self::assertNull( $lock->current_token(), 'Lock must be released in finally.' );
-		self::assertSame( array( null ), $seen_execution_credentials, 'Execution must NEVER use the public lookup profile.' );
-		self::assertCount( 1, $store->transitions );
-		self::assertSame( PackageSource::BRANCH, $store->transitions[0]['new_source'] );
-		self::assertSame( 'develop', $store->transitions[0]['branch'] );
-		self::assertSame( array( $transient_name ), $GLOBALS['ran_booster_recheck_deleted'], 'Failed transient rewrite must fall back to deleting the update transient.' );
-		self::assertSame( array(), $this->database->rows, 'Return to Branch must create NO DeploymentAttempt row (PU-003).' );
-		self::assertSame( array(), $this->remaining_temp_files() );
-		self::assertSame( array( false ), $lock_held_when_announced, $type . ': announced once, after the lock is released.' );
+		self::assertSame(
+			array( 'branch_restored', true, null, array( null ), 1, PackageSource::BRANCH, 'develop', array( $transient_name ), array(), array(), array( false ) ),
+			array(
+				$result->code(),
+				$lock_held_during_exec,
+				$lock->current_token(),
+				$seen_execution_credentials,
+				count( $store->transitions ),
+				$store->transitions[0]['new_source'] ?? null,
+				$store->transitions[0]['branch'] ?? null,
+				$GLOBALS['ran_booster_recheck_deleted'],
+				$this->database->rows,
+				$this->remaining_temp_files(),
+				$lock_held_when_announced,
+			),
+			$type . ': atomic lock, transition, fallback transient delete, zero attempt rows (PU-003), cleanup, and post-lock announcement.'
+		);
 		self::assertSame(
 			array(
 				array(
@@ -277,9 +286,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 						false,
 						fn (): ReleaseTrackingResult => $this->build_facade(
 							lock: $this->updater_lock(
-								on_token_read: static function () use ( $secret ): never {
-									throw new RuntimeException( 'lock token read threw ' . $secret );
-								}
+								on_token_read: static fn (): never => throw new RuntimeException( 'lock token read threw ' . $secret )
 							)
 						)->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation() ),
 					),
@@ -292,7 +299,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 							)
 						)->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation() ),
 					),
-				) as list( $expected_code, $needs_archive, $run ) ) {
+				) as [ $expected_code, $needs_archive, $run ] ) {
 					if ( $needs_archive ) {
 						$this->stage_zip();
 					}
@@ -316,7 +323,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		foreach ( array(
 			array( 'plugin', self::PLUGIN_ID, 'update_plugins', 'unrelated/unrelated.php' ),
 			array( 'theme', 'example-theme', 'update_themes', 'unrelated-theme' ),
-		) as list( $type, $identifier, $transient_name, $unrelated ) ) {
+		) as [ $type, $identifier, $transient_name, $unrelated ] ) {
 			$pair = static fn ( mixed $target, mixed $other ): array => array(
 				$identifier => $target,
 				$unrelated  => $other,
@@ -334,13 +341,9 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			);
 			$this->stage_zip( '1.3.0', $type );
 
-			$result = $this->build_facade( package: $this->package( $type ) )
-				->return_to_branch( $type, $identifier, 1, $this->confirmation() );
-
+			$result = $this->build_facade( package: $this->package( $type ) )->return_to_branch( $type, $identifier, 1, $this->confirmation() );
 			self::assertTrue( $result->successful(), $type . ': ' . $result->code() );
-			self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'], 'Whole update transient must not be deleted.' );
-			self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'], 'Target eviction must write the update transient once.' );
-			self::assertSame( array( array( $type, false ) ), $GLOBALS['ran_booster_return_clean_calls'], 'Package cache cleanup must pass clear_update_cache=false to avoid double invalidation.' );
+			self::assertSame( array( array(), 1, array( array( $type, false ) ) ), array( $GLOBALS['ran_booster_recheck_deleted'], count( $GLOBALS['ran_booster_recheck_set'] ), $GLOBALS['ran_booster_return_clean_calls'] ) );
 			$stored = $GLOBALS['ran_booster_recheck_transients'][ $transient_name ];
 			foreach ( array( $stored->response, $stored->no_update, $stored->ran_wp_release_updater_metadata_offers ) as $bucket ) {
 				self::assertArrayNotHasKey( $identifier, $bucket );
@@ -357,21 +360,21 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$store     = new RuntimeReleaseStore();
 		$facade    = $this->build_facade( store: $store );
 
-		// 1. Unconfirmed older branch is blocked before files change; 2. Direct 4-arg call blocks older builds.
-		$this->stage_archive_download( $older_zip );
-		self::assert_failed_outcome( $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation( 'legacy', '0.8.0', false ) ), DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
+		// 1 & 2. Unconfirmed older branch and direct 4-arg call are blocked before files change.
+		foreach ( array( $this->confirmation( 'legacy', '0.8.0', false ), null ) as $confirmation ) {
+			$this->stage_archive_download( $older_zip );
+			$outcome = null === $confirmation
+				? $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1 )
+				: $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $confirmation );
+			self::assert_failed_outcome( $outcome, DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
+		}
 		self::assertSame( array(), $store->transitions );
-
-		$this->stage_archive_download( $older_zip );
-		self::assert_failed_outcome( $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1 ), DeploymentOutcome::CODE_DOWNGRADE_BLOCKED );
 
 		// 3. Confirmed older branch (allow_older: true) succeeds.
 		$downgrade_store = new RuntimeReleaseStore();
 		$this->stage_archive_download( $older_zip );
 		$downgraded = $this->build_facade( store: $downgrade_store )->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation( 'legacy', '0.8.0', true ) );
-		self::assertTrue( $downgraded->successful() );
-		self::assertCount( 1, $downgrade_store->transitions );
-		self::assertSame( 'legacy', $downgrade_store->transitions[0]['branch'] );
+		self::assertSame( array( true, 1, 'legacy' ), array( $downgraded->successful(), count( $downgrade_store->transitions ), $downgrade_store->transitions[0]['branch'] ?? null ) );
 
 		// 4. Commit drift between confirmed commit and freshly prepared archive fails closed before executor runs.
 		$exec_count  = 0;
@@ -389,8 +392,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			)->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation( 'main', '1.2.0' ) ),
 			DeploymentOutcome::CODE_ARCHIVE_REVISION_INVALID
 		);
-		self::assertSame( 0, $exec_count );
-		self::assertSame( array(), $drift_store->transitions );
+		self::assertSame( array( 0, array() ), array( $exec_count, $drift_store->transitions ) );
 	}
 
 	public function test_return_recovers_subdirectory_broken_release_config_and_handles_pre_and_post_mutation_failures(): void {
@@ -399,14 +401,12 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$facade = $this->build_facade( package: $this->package( 'plugin', 'packages/example' ), store: $store );
 		$this->stage_zip( '1.1.0', 'plugin', 'packages/example', 2 );
 
-		$preview = $facade->preview_return_to_branch( 'plugin', self::PLUGIN_ID, 1, 'main' );
-		self::assertTrue( $preview['successful'] );
-		self::assertSame( '1.1.0', $preview['branch_version'] ?? null );
-
+		$preview   = $facade->preview_return_to_branch( 'plugin', self::PLUGIN_ID, 1, 'main' );
 		$recovered = $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation( 'main', '1.1.0' ) );
-		self::assertTrue( $recovered->successful() );
-		self::assertCount( 1, $store->transitions );
-		self::assertCount( 1, Recorder::fired() );
+		self::assertSame(
+			array( true, '1.1.0', true, 1, 1 ),
+			array( $preview['successful'], $preview['branch_version'] ?? null, $recovered->successful(), count( $store->transitions ), count( Recorder::fired() ) )
+		);
 		Recorder::reset();
 
 		// 2. Pre-mutation failure leaves Releases untouched.
@@ -414,11 +414,9 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$this->stage_zip( '1.1.0' );
 		$pre_failed = $this->build_facade( store: $fail_store, executor: $this->refusing_executor() )
 			->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation( 'main', '1.1.0' ) );
-		self::assertFalse( $pre_failed->successful() );
-		self::assertSame( array(), $fail_store->transitions );
-		self::assertSame( array(), Recorder::fired() );
+		self::assertSame( array( false, array(), array() ), array( $pre_failed->successful(), $fail_store->transitions, Recorder::fired() ) );
 
-		// 3. Post-deploy DB transition failure returns 'management_state_uncertain' and releases the lock.
+		// 3. Post-deploy DB transition failure returns 'management_state_uncertain', releases lock, and announces nothing.
 		$uncertain_store                     = new RuntimeReleaseStore();
 		$uncertain_store->transition_failure = new RuntimeException( 'db commit lost' );
 		$uncertain_lock                      = new WordPressUpdaterLock();
@@ -427,8 +425,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			$this->build_facade( store: $uncertain_store, lock: $uncertain_lock )->return_to_branch( 'plugin', self::PLUGIN_ID, 1, $this->confirmation( 'main', '1.1.0' ) ),
 			'management_state_uncertain'
 		);
-		self::assertNull( $uncertain_lock->current_token() );
-		self::assertSame( array(), Recorder::fired(), 'A return whose source change rolled back announces nothing.' );
+		self::assertSame( array( null, array() ), array( $uncertain_lock->current_token(), Recorder::fired() ) );
 	}
 
 	#[TestWith( array( 0 ), 'live timestamp' )]
@@ -436,6 +433,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 	#[TestWith( array( '' ), 'empty option value' )]
 	public function test_return_refuses_live_malformed_and_empty_locks_before_provider_or_http_calls( string|int $token_spec ): void {
 		$token = is_int( $token_spec ) ? (string) ( time() + $token_spec ) : $token_spec;
+
 		$this->database->option_rows['auto_updater.lock'] = $token;
 		if ( '' === $token ) {
 			$lock_query = $this->database->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', 'wp_options', 'auto_updater.lock' );
@@ -459,9 +457,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			static fn (): ReleaseTrackingResult => $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1 ),
 		) as $run ) {
 			self::assert_failed_outcome( $run(), DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
-			self::assertSame( 0, $provider_calls );
-			self::assertSame( array(), $GLOBALS['ran_booster_admitted_http_calls'] );
-			self::assertSame( $token, $this->database->option_rows['auto_updater.lock'] );
+			self::assertSame( array( 0, array(), $token ), array( $provider_calls, $GLOBALS['ran_booster_admitted_http_calls'], $this->database->option_rows['auto_updater.lock'] ) );
 		}
 		self::assertSame( array(), $store->transitions );
 	}
@@ -469,6 +465,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 	public function test_return_preview_preserves_expired_lock_while_execution_reclaims_it_and_defers_locking_until_after_preview(): void {
 		$lock    = new WordPressUpdaterLock();
 		$expired = (string) ( time() - 7200 );
+
 		$this->database->option_rows['auto_updater.lock'] = $expired;
 		$reclaim_facade                                   = $this->build_facade( lock: $lock );
 
@@ -494,8 +491,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			lock: $lock
 		)->return_to_branch( 'plugin', self::PLUGIN_ID, 1 );
 		self::assertTrue( $o1_result->successful(), $o1_result->code() );
-		self::assertSame( array( false, true ), $lock_states_during_prepare, 'Preview must run before acquiring auto_updater.lock; execution must hold it.' );
-		self::assertFalse( $lock->is_occupied() );
+		self::assertSame( array( array( false, true ), false ), array( $lock_states_during_prepare, $lock->is_occupied() ) );
 	}
 
 	public function test_return_to_branch_lock_refusal_and_completion_export_in_support_report(): void {
@@ -515,30 +511,29 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				$expired_token = (string) ( time() - 7200 ) . '.' . str_repeat( '1', 27 );
 				$live_token    = (string) time() . '.' . str_repeat( '2', 27 );
 
-				// 1. Expired lock blocks preview; 2. Live lock blocks execution before provider calls or storage mutations.
 				foreach ( array(
 					array( $expired_token, static fn (): array => $facade->preview_return_to_branch( 'plugin', self::PLUGIN_ID, 1, 'main' ) ),
 					array( $live_token, static fn (): ReleaseTrackingResult => $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1 ) ),
-				) as list( $token, $run ) ) {
+				) as [ $token, $run ] ) {
 					$this->database->option_rows['auto_updater.lock'] = $token;
 					self::assert_failed_outcome( $run(), DeploymentOutcome::CODE_LOCK_UNAVAILABLE );
-					self::assertSame( 0, $provider_calls );
-					self::assertSame( array(), $store->transitions );
+					self::assertSame( array( 0, array() ), array( $provider_calls, $store->transitions ) );
 				}
 
-				// 3. Clearing the lock lets return_to_branch succeed and record completion.
 				unset( $this->database->option_rows['auto_updater.lock'] );
 				$this->stage_zip( '1.2.0', responses: 2 );
 				$restored = $facade->return_to_branch( 'plugin', self::PLUGIN_ID, 1 );
-				self::assertTrue( $restored->successful(), $restored->code() );
-				self::assertSame( 'branch_restored', $restored->code() );
+				self::assertSame( array( true, 'branch_restored' ), array( $restored->successful(), $restored->code() ) );
 
-				$plugins = $this->createStub( PluginRepository::class );
+				$snapshot = static fn ( array $records ): array => array(
+					'available' => true,
+					'truncated' => false,
+					'records'   => $records,
+				);
+				$plugins  = $this->createStub( PluginRepository::class );
 				$plugins->method( 'support_snapshot' )->willReturn(
-					array(
-						'available' => true,
-						'truncated' => false,
-						'records'   => array(
+					$snapshot(
+						array(
 							array(
 								'package'           => self::PLUGIN_ID,
 								'repository'        => 'acme/example',
@@ -547,39 +542,29 @@ final class ReturnToBranchExecutionTest extends TestCase {
 								'deployment_policy' => 'manual',
 								'source'            => 'branch',
 							),
-						),
+						)
 					)
 				);
 				$themes = $this->createStub( ThemeRepository::class );
-				$themes->method( 'support_snapshot' )->willReturn(
-					array(
-						'available' => true,
-						'truncated' => false,
-						'records'   => array(),
-					)
-				);
+				$themes->method( 'support_snapshot' )->willReturn( $snapshot( array() ) );
 
 				$text    = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), plugins: $plugins, themes: $themes, capture: $capture, clock: static fn (): float => 1700000000.0 ) )->generate( array() )['text'];
 				$logging = json_decode( $text, true, 512, JSON_THROW_ON_ERROR )['sections']['logging'];
-
-				self::assertSame( 0, $logging['data']['omitted_by_sharing_policy'] );
 				$entries = $logging['data']['entries'];
-				self::assertCount( 3, $entries );
+
+				self::assertSame( array( 0, 3 ), array( $logging['data']['omitted_by_sharing_policy'], count( $entries ) ) );
 				foreach ( array(
 					array( 'return to branch refused', 'return_to_branch_preview', 'return_to_branch_preflight', 'lock_unavailable', 'Package 1', 'GitHub' ),
 					array( 'return to branch refused', 'return_to_branch', 'return_to_branch_preflight', 'lock_unavailable', 'Package 1', null ),
 					array( 'return to branch completed', 'return_to_branch', 'return_to_branch_transition', 'branch_restored', 'Package 1', 'GitHub' ),
-				) as $index => list( $message, $operation, $step, $outcome, $pkg, $provider ) ) {
+				) as $index => [ $message, $operation, $step, $outcome, $pkg, $provider ] ) {
 					$expected = array(
 						'message'   => $message,
 						'operation' => $operation,
 						'step'      => $step,
 						'outcome'   => $outcome,
 						'package'   => $pkg,
-					);
-					if ( null !== $provider ) {
-						$expected['provider'] = $provider;
-					}
+					) + ( null !== $provider ? array( 'provider' => $provider ) : array() );
 					foreach ( $expected as $field => $value ) {
 						self::assertSame( $value, $entries[ $index ][ $field ] ?? null, "Entry {$index} field {$field}" );
 					}
@@ -609,14 +594,15 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 	/** @param ReleaseTrackingResult|array{successful: bool, code: string} $outcome */
 	private static function assert_failed_outcome( ReleaseTrackingResult|array $outcome, string $code ): void {
-		self::assertFalse( is_array( $outcome ) ? $outcome['successful'] : $outcome->successful() );
-		self::assertSame( $code, is_array( $outcome ) ? $outcome['code'] : $outcome->code() );
+		self::assertSame(
+			array( false, $code ),
+			is_array( $outcome ) ? array( $outcome['successful'], $outcome['code'] ) : array( $outcome->successful(), $outcome->code() )
+		);
 	}
 
 	private function stage_zip( string $version = '1.3.0', string $type = 'plugin', ?string $subdirectory = null, int $responses = 1 ): string {
 		$zip = $this->package_zip( $type, $version, $subdirectory );
 		$this->stage_archive_download( $zip, $responses );
-
 		return $zip;
 	}
 
@@ -650,9 +636,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 	}
 
 	private function lock_failing_release( bool $throws = false ): WordPressUpdaterLock {
-		return $this->updater_lock(
-			on_release: static fn (): bool => $throws ? throw new RuntimeException( 'lock storage failed' ) : false
-		);
+		return $this->updater_lock( on_release: static fn (): bool => $throws ? throw new RuntimeException( 'lock storage failed' ) : false );
 	}
 
 	/**
@@ -711,7 +695,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 			) as $method => $value ) {
 				$snapshot->method( $method )->willReturn( $value );
 			}
-
 			return $snapshot;
 		};
 
@@ -779,7 +762,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				if ( null !== $this->on_exec ) {
 					( $this->on_exec )();
 				}
-
 				return $this->failure ?? CorePackageExecutionResult::succeeded();
 			}
 		};
@@ -799,7 +781,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				if ( null !== $on_prepare ) {
 					$on_prepare( $request );
 				}
-
 				return new ExternalFixturePreparedArchive( 'https://api.github.com/repos/owner/example/zipball/' . rawurlencode( $request->ref ), $resolved_commit );
 			}
 		);
@@ -808,7 +789,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 	private function package( string $type = 'plugin', ?string $subdirectory = null ): Package {
 		$package = $this->createStub( 'plugin' === $type ? Plugin::class : Theme::class );
 		foreach ( array(
-			'get_adoption_token'         => 'gh:123456789:11111111-1111-4111-8111-111111111111',
+			'get_adoption_token'         => 'gh:123456789:' . DeploymentTestFixtures::FIXED_UUID,
 			'get_identifier'             => 'plugin' === $type ? self::PLUGIN_ID : 'example-theme',
 			'get_slug'                   => 'plugin' === $type ? 'example' : 'example-theme',
 			'get_deployment_policy'      => DeploymentPolicy::MANUAL,
@@ -825,7 +806,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		) as $method => $value ) {
 			$package->method( $method )->willReturn( $value );
 		}
-
 		return $package;
 	}
 
@@ -836,13 +816,7 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		$contents = 'plugin' === $type
 			? "<?php\n/**\n * Plugin Name: Example\n * Version: {$version}\n */\n"
 			: "/*\nTheme Name: Example Theme\nVersion: {$version}\n*/\n";
-		$path     = $this->fixture_root . '/ran-ret-' . $type . '-' . bin2hex( random_bytes( 6 ) ) . '.zip';
-		$zip      = new ZipArchive();
-		self::assertTrue( true === $zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
-		$zip->addFromString( $entry, $contents );
-		$zip->close();
-
-		return $path;
+		return DeploymentTestFixtures::write_zip( $this->fixture_root . '/ran-ret-' . $type . '-' . bin2hex( random_bytes( 6 ) ) . '.zip', $entry, $contents );
 	}
 
 	/** @return list<string> */
@@ -853,7 +827,6 @@ final class ReturnToBranchExecutionTest extends TestCase {
 				$found[] = $item->getPathname();
 			}
 		}
-
 		return $found;
 	}
 }

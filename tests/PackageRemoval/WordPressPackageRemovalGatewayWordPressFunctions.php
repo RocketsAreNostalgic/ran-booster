@@ -1,25 +1,26 @@
 <?php
+/**
+ * Namespaced WordPress function doubles for WordPressPackageRemovalGateway unit tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\PackageRemoval;
+
+use RAN\Tests\PackageRemoval\InstalledThemeFixture;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
 	define( 'ABSPATH', dirname( __DIR__ ) . '/fixtures/wordpress/' );
 }
 
-/**
- * @param array<array-key, string> $plugins
- */
+/** @param array<array-key, string> $plugins */
 function delete_plugins( array $plugins ): mixed {
 	$GLOBALS['ran_booster_package_removal_gateway_events'][] = array( 'delete', $plugins );
 	$result = $GLOBALS['ran_booster_package_removal_gateway_result'] ?? false;
-	if ( $result instanceof \Throwable ) {
-		throw $result;
-	}
-
-	return $result;
+	return $result instanceof \Throwable ? throw $result : $result;
 }
 
 function wp_clean_plugins_cache( bool $clear_update_cache = true ): void {
@@ -39,14 +40,14 @@ function set_site_transient( string $name, mixed $value ): bool {
 	return true;
 }
 
-/** @return array<string,array{Name:string}> */
+/** @return array<string, array{Name: string}> */
 function get_plugins(): array {
 	return array( 'example/example.php' => array( 'Name' => 'Example' ) );
 }
 
-/** @return array<string, \RAN\Tests\PackageRemoval\InstalledThemeFixture> */
+/** @return array<string, InstalledThemeFixture> */
 function wp_get_themes(): array {
-	return array( 'example' => new \RAN\Tests\PackageRemoval\InstalledThemeFixture() );
+	return array( 'example' => new InstalledThemeFixture() );
 }
 
 function get_theme_root( string $stylesheet ): string {
@@ -58,8 +59,8 @@ function wp_clean_themes_cache( bool $clear_update_cache = true ): void {
 	$GLOBALS['ran_booster_package_removal_gateway_events'][] = array( 'clean_themes', $clear_update_cache );
 }
 
-function wp_get_theme( string $stylesheet ): \RAN\Tests\PackageRemoval\InstalledThemeFixture {
-	return $GLOBALS['ran_booster_cached_theme_targets'][ $stylesheet ] ??= new \RAN\Tests\PackageRemoval\InstalledThemeFixture( $stylesheet );
+function wp_get_theme( string $stylesheet ): InstalledThemeFixture {
+	return $GLOBALS['ran_booster_cached_theme_targets'][ $stylesheet ] ??= new InstalledThemeFixture( $stylesheet );
 }
 
 function delete_theme( string $stylesheet ): mixed {
@@ -68,10 +69,7 @@ function delete_theme( string $stylesheet ): mixed {
 		$GLOBALS['ran_booster_removed_theme_targets'][ $stylesheet ] = true;
 	}
 	$result = $GLOBALS['ran_booster_package_removal_gateway_result'] ?? false;
-	if ( $result instanceof \Throwable ) {
-		throw $result;
-	}
-	return $result;
+	return $result instanceof \Throwable ? throw $result : $result;
 }
 
 /**

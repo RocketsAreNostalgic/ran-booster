@@ -108,18 +108,9 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 		) as $type => $identifier ) {
 			$name   = 'plugin' === $type ? 'update_plugins' : 'update_themes';
 			$before = (object) array(
-				'response'                               => array(
-					$identifier => (object) array( 'version' => '2' ),
-					'other'     => (object) array( 'version' => '3' ),
-				),
-				'no_update'                              => array(
-					$identifier => 'old',
-					'other'     => 'keep',
-				),
-				'ran_wp_release_updater_metadata_offers' => array(
-					$identifier => array( 'checked' => '1' ),
-					'other'     => array( 'checked' => '1' ),
-				),
+				'response'                               => array_combine( array( $identifier, 'other' ), array( (object) array( 'version' => '2' ), (object) array( 'version' => '3' ) ) ),
+				'no_update'                              => array_combine( array( $identifier, 'other' ), array( 'old', 'keep' ) ),
+				'ran_wp_release_updater_metadata_offers' => array_combine( array( $identifier, 'other' ), array( array( 'checked' => '1' ), array( 'checked' => '1' ) ) ),
 				'last_checked'                           => 123,
 			);
 			$GLOBALS['ran_booster_package_removal_transients'][ $name ] = $before;
@@ -149,9 +140,9 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 
 	private function assert_plugin_inventory_refreshed_after_delete_attempts(): void {
 		$expected_events = array( array( 'delete', array( 'example/example.php' ) ), array( 'clean', false ) );
-		foreach ( array( array( true, true ), array( false, false ) ) as list( $result, $deleted ) ) {
+		foreach ( array( true, false ) as $deleted ) {
 			$this->reset_gateway_state();
-			$GLOBALS['ran_booster_package_removal_gateway_result'] = $result;
+			$GLOBALS['ran_booster_package_removal_gateway_result'] = $deleted;
 			self::assertSame( $deleted, $this->gateway->delete_plugin( 'example/example.php' ) );
 			self::assertSame( $expected_events, $GLOBALS['ran_booster_package_removal_gateway_events'] );
 		}
@@ -163,16 +154,14 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 	}
 
 	private function assert_recovery_absence_and_residuals( string $root ): void {
-		foreach ( array( array( 'plugin', 'target/main.php' ), array( 'plugin', 'single.php' ), array( 'theme', 'target' ) ) as list( $type, $identifier ) ) {
+		foreach ( array( array( 'plugin', 'target/main.php' ), array( 'plugin', 'single.php' ), array( 'theme', 'target' ) ) as [$type, $identifier] ) {
 			$absent = $this->gateway->deletion_postcondition( $type, $identifier, true );
 			self::assertTrue( $absent() );
 			$target = $root . '/' . ( 'single.php' === $identifier ? 'single.php' : 'target' );
 			self::make_dir( $target );
 			self::assertFalse( $absent() );
 			self::remove_dir( $target );
-			self::make_symlink( $root . '/missing', $target );
-			self::assertFalse( $absent() );
-			self::unlink_path( $target );
+			self::assert_broken_symlink_blocks_absence( $absent, $root, $target );
 			self::assertTrue( $absent() );
 		}
 
@@ -182,17 +171,15 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 		self::remove_dir( $root . '/TARGET' );
 
 		foreach ( array( '../outside', '/outside', 'target/../outside', './target' ) as $unsafe ) {
-			$failure = self::assert_throws( RuntimeException::class, fn () => $this->gateway->deletion_postcondition( 'theme', $unsafe, true ), 'Unsafe absent target accepted.' );
-			self::assertStringContainsString( 'unsafe', $failure->getMessage() );
+			self::assertStringContainsString( 'unsafe', self::assert_throws( RuntimeException::class, fn () => $this->gateway->deletion_postcondition( 'theme', $unsafe, true ), 'Unsafe absent target accepted.' )->getMessage() );
 		}
-
 		self::assert_root_replacement_refused( $absent, $root, $root . '.old', 'Changed root accepted.', 'changed' );
 	}
 
 	private function assert_identifier_rules( string $root ): void {
 		self::make_dir( $root . '/parent' );
 		// A nested theme, a root-level plugin file and a Windows-reserved theme folder are all listable by WordPress.
-		foreach ( array( array( 'theme', 'parent/child' ), array( 'plugin', 'hello.php' ), array( 'theme', 'aux' ) ) as list( $type, $identifier ) ) {
+		foreach ( array( array( 'theme', 'parent/child' ), array( 'plugin', 'hello.php' ), array( 'theme', 'aux' ) ) as [$type, $identifier] ) {
 			self::assertTrue( ( $this->gateway->deletion_postcondition( $type, $identifier, true ) )() );
 		}
 		foreach ( array( 'hello', 'folder/readme' ) as $unsafe ) {
@@ -201,14 +188,12 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 	}
 
 	private function assert_physical_deletion_identity( string $root ): void {
-		foreach ( array( array( 'plugin', 'root.php' ), array( 'plugin', 'package/main.php' ), array( 'plugin', 'nested/package/main.php' ), array( 'theme', 'theme' ), array( 'theme', 'nested/theme' ) ) as list( $type, $identifier ) ) {
-			$relative = 'plugin' === $type && '.' !== dirname( $identifier ) ? dirname( $identifier ) : $identifier;
-			$target   = $root . '/' . $relative;
-			$parent   = dirname( $target );
-			if ( ! is_dir( $parent ) ) {
-				self::make_dir( $parent, true );
-			}
+		foreach ( array( array( 'plugin', 'root.php' ), array( 'plugin', 'package/main.php' ), array( 'plugin', 'nested/package/main.php' ), array( 'theme', 'theme' ), array( 'theme', 'nested/theme' ) ) as [$type, $identifier] ) {
 			$directory = 'theme' === $type || '.' !== dirname( $identifier );
+			$target    = $root . '/' . ( 'plugin' === $type && '.' !== dirname( $identifier ) ? dirname( $identifier ) : $identifier );
+			if ( ! is_dir( dirname( $target ) ) ) {
+				self::make_dir( dirname( $target ), true );
+			}
 			if ( $directory ) {
 				self::make_dir( $target );
 			}
@@ -223,9 +208,7 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 				self::remove_dir( $target );
 			}
 			self::assertTrue( $absent(), $identifier );
-			self::make_symlink( $root . '/missing', $target );
-			self::assertFalse( $absent(), 'A broken replacement link is still a target entry.' );
-			self::unlink_path( $target );
+			self::assert_broken_symlink_blocks_absence( $absent, $root, $target, 'A broken replacement link is still a target entry.' );
 		}
 
 		self::make_dir( $root . '/nested/theme' );
@@ -234,10 +217,9 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 		self::unlink_path( $root . '/linked' );
 		self::remove_dir( $root . '/nested/theme' );
 
-		$target = $root . '/package';
-		self::make_dir( $target );
+		self::make_dir( $root . '/package' );
 		$absent = $this->gateway->deletion_postcondition( 'theme', 'package' );
-		self::remove_dir( $target );
+		self::remove_dir( $root . '/package' );
 		self::assert_root_replacement_refused( $absent, $root, $root . '.original', 'A replacement root cannot establish absence.' );
 	}
 
@@ -282,10 +264,7 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 					'directory' => '/example',
 					default     => '/example/' . $main,
 				};
-
-				$link               = $root . $suffix;
-				$original_target    = $base . '/original' . $suffix;
-				$replacement_target = $base . '/replacement' . $suffix;
+				$link = $root . $suffix;
 
 				try {
 					foreach ( array( 'original', 'replacement' ) as $tree ) {
@@ -298,7 +277,7 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 						self::make_dir( $root . '/example' );
 					}
 
-					self::make_symlink( $original_target, $link );
+					self::make_symlink( $base . '/original' . $suffix, $link );
 					$original = $this->gateway->installed_fingerprint( $type, $identifier );
 					self::assertSame( $original, $this->gateway->installed_fingerprint( $type, $identifier ) );
 					self::assertSame( array_fill( 0, 2, array( 'plugin' === $type ? 'clean' : 'clean_themes', false ) ), $GLOBALS['ran_booster_package_removal_gateway_events'], 'Each installed confirmation refreshes its inventory without clearing unrelated update offers.' );
@@ -306,24 +285,21 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 						self::assertFalse( 'plugin' === $type ? $this->gateway->plugin_path_is_safe( $identifier ) : $this->gateway->theme_path_is_safe( $identifier ) );
 					}
 
-					self::make_symlink( $original_target, $link . '.next' );
-					self::rename_path( $link . '.next', $link );
+					self::swap_symlink( $base . '/original' . $suffix, $link );
 					$swapped = $this->gateway->installed_fingerprint( $type, $identifier );
 					self::assertNotSame( $original, $swapped, 'Replacing the link to the same target changes confirmation.' );
 
-					self::make_symlink( $replacement_target, $link . '.next' );
-					self::rename_path( $link . '.next', $link );
+					self::swap_symlink( $base . '/replacement' . $suffix, $link );
 					self::assertNotSame( $swapped, $this->gateway->installed_fingerprint( $type, $identifier ), 'Retargeting to identical bytes changes confirmation.' );
 					self::assertSame( 'identical installed bytes', self::read_bytes( $base . '/original/example/' . $main ) );
 
 					self::unlink_path( $base . '/replacement/example/' . $main );
 					self::assert_throws( RuntimeException::class, fn (): string => $this->gateway->installed_fingerprint( $type, $identifier ) );
 				} finally {
-					self::remove_tree( $link . '.next' );
-					self::remove_tree( $root );
+					foreach ( array( $link . '.next', $root, $base . '/original', $base . '/replacement' ) as $path ) {
+						self::remove_tree( $path );
+					}
 					self::make_dir( $root );
-					self::remove_tree( $base . '/original' );
-					self::remove_tree( $base . '/replacement' );
 				}
 			}
 		}
@@ -340,6 +316,13 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 			self::make_dir( $root );
 			$this->reset_gateway_state();
 		}
+	}
+
+	/** @param Closure(): bool $absent */
+	private static function assert_broken_symlink_blocks_absence( Closure $absent, string $root, string $target, string $message = '' ): void {
+		self::make_symlink( $root . '/missing', $target );
+		self::assertFalse( $absent(), $message );
+		self::unlink_path( $target );
 	}
 
 	/** @param Closure(): bool $absent */
@@ -369,12 +352,15 @@ final class WordPressPackageRemovalGatewayTest extends TestCase {
 		}
 		$entries = scandir( $path );
 		self::assertIsArray( $entries );
-		foreach ( $entries as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
-				self::remove_tree( $path . '/' . $entry );
-			}
+		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
+			self::remove_tree( $path . '/' . $entry );
 		}
 		self::remove_dir( $path );
+	}
+
+	private static function swap_symlink( string $target, string $link ): void {
+		self::make_symlink( $target, $link . '.next' );
+		self::rename_path( $link . '.next', $link );
 	}
 
 	private static function make_dir( string $path, bool $recursive = false ): void {

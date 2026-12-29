@@ -201,7 +201,9 @@ final class AdminDecomposedServicesTest extends TestCase {
 		$by_id = self::index_repositories_by_id( $inventory->managed_repositories( 'gl', $provider, false ) );
 		self::assertArrayHasKey( 'group/team/priv', $seen_credentials );
 		self::assertNull( $seen_credentials['group/team/priv'] );
-		self::assertNull( $by_id['repo-gl-priv']['repository_url'] ?? null );
+		self::assertArrayHasKey( 'repo-gl-priv', $by_id );
+		self::assertArrayHasKey( 'repository_url', $by_id['repo-gl-priv'] );
+		self::assertNull( $by_id['repo-gl-priv']['repository_url'] );
 
 		$profiles[ SecretsFile::CONSTANT_PROFILE ] = array(
 			'id'         => SecretsFile::CONSTANT_PROFILE,
@@ -211,9 +213,12 @@ final class AdminDecomposedServicesTest extends TestCase {
 		self::assertSame( SecretsFile::CONSTANT_PROFILE, $seen_credentials['group/team/priv'] );
 		self::assertArrayHasKey( 'group/team/pub', $seen_credentials );
 		self::assertNull( $seen_credentials['group/team/pub'] );
+		self::assertArrayHasKey( 'repo-gl-priv', $by_id );
 		self::assertArrayHasKey( 'repository_url', $by_id['repo-gl-priv'] );
 		self::assertSame( 'https://git.internal.test/gitlab/group/team/priv', $by_id['repo-gl-priv']['repository_url'] );
-		self::assertNull( $by_id['repo-gl-pub']['repository_url'] ?? null );
+		self::assertArrayHasKey( 'repo-gl-pub', $by_id );
+		self::assertArrayHasKey( 'repository_url', $by_id['repo-gl-pub'] );
+		self::assertNull( $by_id['repo-gl-pub']['repository_url'] );
 	}
 
 	public function test_repository_inventory_presenter_groups_repositories_conflicts_and_retention(): void {

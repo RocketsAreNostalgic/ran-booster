@@ -10,14 +10,17 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressFunctions.php';
+require_once dirname( __DIR__, 2 ) . '/RAN/Admin/Component/AdminActionRenderer.php';
 
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\AdminTabRegistry;
+use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\PackagePagePresenter;
+use RAN\Admin\PackageStatusProjection;
 use RAN\Admin\ProviderDocumentationPresenter;
 use RAN\Admin\ProviderRepositoryRowsNormalizer;
 use RAN\Admin\ProviderSettingsPresenter;
@@ -165,6 +168,91 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 
 		self::assertArrayHasKey( 'package_awaiting_first_push', $projected );
 		self::assertSame( array( 'no-push/no-push.php', 'missing-id/missing-id.php' ), $projected['package_awaiting_first_push'] );
+		self::assertArrayHasKey( 'package_rows', $projected );
+		self::assertArrayHasKey( 'no-push/no-push.php', $projected['package_rows'] );
+		self::assertArrayHasKey( 'missing-id/missing-id.php', $projected['package_rows'] );
+		self::assertArrayHasKey( 'with-push/with-push.php', $projected['package_rows'] );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-no-push#ran-booster-repository-webhook-heading',
+			$projected['package_rows']['no-push/no-push.php']['push_setup_url']
+		);
+		self::assertNull( $projected['package_rows']['missing-id/missing-id.php']['push_setup_url'] );
+		self::assertNull( $projected['package_rows']['with-push/with-push.php']['push_setup_url'] );
+	}
+
+	public function test_branch_readiness_view_and_edit_projection_gate_no_push_link_by_capability_and_state(): void {
+		$package_view = PackagePagePresenter::plugin();
+		$automatic    = $this->plugin( 'example/example.php', 'Example Plugin', 'gh', 'repo-42', DeploymentPolicy::AUTOMATIC, PackageSource::BRANCH );
+		$providers    = array(
+			'default_provider' => 'gh',
+			'providers'        => array(
+				array(
+					'code'                       => 'gh',
+					'label'                      => 'GitHub',
+					'owner_label'                => 'Owner',
+					'repository_url_base'        => 'https://github.com/',
+					'credentials_url'            => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials',
+					'available'                  => true,
+					'browse'                     => true,
+					'credentialed_public_browse' => false,
+					'provider_default_public_lookup_profile' => false,
+					'deploy'                     => true,
+					'webhooks'                   => true,
+					'default_credential_id'      => '',
+					'credential_profiles'        => array(),
+					'public_lookup'              => null,
+				),
+			),
+		);
+		$base_ready   = array(
+			'provider_code'           => 'gh',
+			'retained'                => false,
+			'site'                    => array(
+				'status'       => 'ready',
+				'reason_codes' => array(),
+				'callback_url' => 'https://site.example/wp-json/ran-booster/v1/webhooks/gh',
+			),
+			'repository'              => array(
+				'repository_id'         => 'repo-42',
+				'repository'            => 'owner/example',
+				'status'                => 'ready',
+				'reason_codes'          => array(),
+				'local_secret_coverage' => 'repository',
+			),
+			'webhook_settings_url'    => 'https://github.com/owner/example/settings/hooks',
+			'verified_push_available' => true,
+			'verified_push_at'        => null,
+		);
+
+		$edit_allowed = PackageStatusProjection::edit( $automatic, $package_view, $providers, $base_ready, array(), false );
+		self::assertTrue( $edit_allowed['package_awaiting_first_push'] );
+		self::assertSame(
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=repo-42#ran-booster-repository-webhook-heading',
+			$edit_allowed['package_push_setup_url']
+		);
+
+		$linked_html = $this->render_branch_readiness( $base_ready );
+		self::assertStringContainsString(
+			'<a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=gh&amp;panel=repositories&amp;repository=repo-42">No push received yet</a>',
+			$linked_html
+		);
+
+		$blocked                   = $base_ready;
+		$blocked['site']['status'] = 'blocked';
+		self::assertStringNotContainsString( 'No push received yet', $this->render_branch_readiness( $blocked ) );
+
+		$delivered                     = $base_ready;
+		$delivered['verified_push_at'] = '2026-11-29 14:30:00';
+		self::assertStringNotContainsString( 'No push received yet', $this->render_branch_readiness( $delivered ) );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		$edit_denied                              = PackageStatusProjection::edit( $automatic, $package_view, $providers, $base_ready, array(), false );
+		self::assertTrue( $edit_denied['package_awaiting_first_push'] );
+		self::assertNull( $edit_denied['package_push_setup_url'] );
+
+		$unlinked_html = $this->render_branch_readiness( $base_ready );
+		self::assertStringContainsString( 'No push received yet', $unlinked_html );
+		self::assertStringNotContainsString( '>No push received yet</a>', $unlinked_html );
 	}
 
 	public function test_repository_rows_normalizer_projects_verified_push_evidence_without_redundant_flag(): void {
@@ -191,7 +279,19 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 							'manual'    => 0,
 							'disabled'  => 0,
 						),
-						'package_summaries'             => array(),
+						'package_summaries'             => array(
+							array(
+								'type'              => 'plugin',
+								'identifier'        => 'auto-branch/plugin.php',
+								'display_name'      => 'Auto Branch Plugin',
+								'settings_url'      => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=auto-branch%2Fplugin.php',
+								'source'            => 'branch',
+								'source_revision'   => 1,
+								'branch'            => 'main',
+								'subdirectory'      => '',
+								'deployment_policy' => 'automatic',
+							),
+						),
 					),
 				),
 			),
@@ -224,11 +324,23 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 		self::assertNull( $row['verified_push_at'] );
 		self::assertArrayNotHasKey( 'awaiting_first_push', $row );
 
+		self::assertStringContainsString(
+			'<a href="#ran-booster-repository-webhook-heading">No push received yet</a>',
+			$this->render_repository_detail( $row, true )
+		);
+		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $row, false ) );
+
 		$data['verified_repository_pushes'] = array( 'repo-42' => '2026-11-29 14:30:00' );
 		$delivered                          = $normalizer->project_page( $data )['selected_repository_row'];
 		self::assertIsArray( $delivered );
 		self::assertArrayHasKey( 'verified_push_at', $delivered );
 		self::assertSame( '2026-11-29 14:30:00', $delivered['verified_push_at'] );
+		self::assertStringNotContainsString( 'No push received yet', $this->render_repository_detail( $delivered, true ) );
+
+		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
+		$unlinked_detail                          = $this->render_repository_detail( $row, true );
+		self::assertStringContainsString( 'No push received yet', $unlinked_detail );
+		self::assertStringNotContainsString( '>No push received yet</a>', $unlinked_detail );
 	}
 
 	public function test_dashboard_uses_signed_push_deliveries_only_and_ignores_ping_only_webhook_state_store(): void {
@@ -325,6 +437,39 @@ final class AutomaticBranchNoPushReceivedTest extends TestCase {
 			self::assertFalse( $repo_row['verified_push_available'] );
 			self::assertNull( $repo_row['verified_push_at'] );
 		}
+	}
+
+	/** @param array<string, mixed> $readiness */
+	private function render_branch_readiness( array $readiness ): string {
+		$package_view               = PackagePagePresenter::plugin();
+		$package_branch_readiness   = $readiness;
+		$provider_code              = 'gh';
+		$provider_webhook_available = true;
+		$provider_repository_id     = 'repo-42';
+		$branch_value               = 'main';
+		$deployment_policy          = DeploymentPolicy::AUTOMATIC->value;
+		$stored_deployment_policy   = DeploymentPolicy::AUTOMATIC->value;
+		$identifier_value           = 'example/example.php';
+
+		ob_start();
+		require dirname( __DIR__, 2 ) . '/views/packages/branch-readiness.php';
+
+		return (string) ob_get_clean();
+	}
+
+	/** @param array<string, mixed> $row */
+	private function render_repository_detail( array $row, bool $receiver_ready ): string {
+		ob_start();
+		( new RepositoryDetailRenderer() )->render(
+			$row,
+			'GitHub',
+			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity',
+			$receiver_ready,
+			$receiver_ready ? 'Receiver ready.' : 'Receiver unavailable.',
+			null
+		);
+
+		return (string) ob_get_clean();
 	}
 
 	/** @param list<object> $rows */

@@ -564,13 +564,13 @@ final class ProspectiveReleaseInspectionAndAcquisitionTest extends NativeProspec
 		self::assertSame( 0, $plugins->adoption_calls );
 
 		// Omitting optional target identifiers completes a fresh prospective inspect-then-install cleanly.
-		$review = $this->inspect_release( $facade );
+		$review = $facade->inspect( 'plugin', $this->repository_request(), '42', 'v1.2.3', 'stable' );
 		self::assertTrue( $review->successful() );
 		self::assertSame( 'release_ready', $review->code() );
 		$fingerprint = $review->data()['fingerprint'] ?? '';
 		self::assertIsString( $fingerprint );
 
-		$install = $this->install_release( $facade, fingerprint: $fingerprint );
+		$install = $facade->install( 'plugin', $this->repository_request(), '42', 'v1.2.3', $fingerprint, 'stable' );
 		self::assertTrue( $install->successful() );
 		self::assertSame( 'installed', $install->code() );
 		self::assertSame( 1, $executor->install_calls );

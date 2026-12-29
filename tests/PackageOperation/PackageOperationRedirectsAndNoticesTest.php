@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\PackageOperation;
 
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\Admin\PackageAdminController;
 use RAN\Dashboard;
 use RAN\Deployment\DeploymentPolicy;
@@ -17,6 +17,8 @@ use RAN\ManagedRepository;
 use RAN\PackageOperation;
 use RAN\PackageSource;
 use RAN\Plugin;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Theme;
 
 final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServiceTestCase {
@@ -26,26 +28,21 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		$coordinator = new OperationCoordinator();
 		$dashboard   = $this->dashboard( $coordinator, $package );
 
-		$redirect = $dashboard->post_package_operation(
+		$query = $this->post_redirect(
 			'edit-plugin',
-			$this->input(
-				'edit-plugin',
-				array(
-					'deployment_policy'          => DeploymentPolicy::MANUAL->value,
-					'expected_deployment_policy' => DeploymentPolicy::DISABLED->value,
-					'reinstall_after_save'       => '1',
-				)
-			)
+			array(
+				'deployment_policy'          => DeploymentPolicy::MANUAL->value,
+				'expected_deployment_policy' => DeploymentPolicy::DISABLED->value,
+				'reinstall_after_save'       => '1',
+			),
+			$dashboard
 		);
-
-		self::assertIsString( $redirect );
 		self::assertSame( 1, $coordinator->calls );
 		self::assertInstanceOf( PackageOperation::class, $coordinator->last_command );
 		self::assertSame( 'update', $coordinator->last_command->operation );
 		self::assertTrue( $coordinator->last_command->has_expected_package() );
 		self::assertSame( DeploymentPolicy::MANUAL, $coordinator->last_command->expected_package['deployment_policy'] );
 		self::assertSame( 'manual', $package->get_deployment_policy()->value );
-		$query = $this->redirect_query( $redirect );
 		self::assertSame( 'update', $query['ran_booster_result'] );
 		self::assertSame( 'example/example.php', $query['package'] );
 	}
@@ -54,20 +51,15 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		$package   = $this->plugin();
 		$dashboard = $this->dashboard( new OperationCoordinator(), $package );
 
-		$redirect = $dashboard->post_package_operation(
+		$query = $this->post_redirect(
 			'edit-plugin',
-			$this->input(
-				'edit-plugin',
-				array(
-					'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
-					'repository_check_skipped' => '1',
-				)
-			)
+			array(
+				'deployment_policy'        => DeploymentPolicy::AUTOMATIC->value,
+				'repository_check_skipped' => '1',
+			),
+			$dashboard
 		);
-
-		self::assertIsString( $redirect );
 		self::assertSame( DeploymentPolicy::AUTOMATIC, $package->get_deployment_policy() );
-		$query = $this->redirect_query( $redirect );
 		self::assertSame( 'edit-unverified', $query['ran_booster_result'] );
 		self::assertSame( 'example/example.php', $query['package'] );
 		self::assertSame(
@@ -79,57 +71,25 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		);
 	}
 
-	/** @return array<string, array{string, string}> */
-	public static function skipped_check_saves(): array {
-		return array(
-			'provider unavailable' => array( '1', 'edit-unverified' ),
-			'provider rate limit'  => array( 'rate_limited', 'edit-rate-limited' ),
-		);
-	}
-
-	#[DataProvider( 'skipped_check_saves' )]
+	#[TestWith( array( '1', 'edit-unverified' ), 'provider unavailable' )]
+	#[TestWith( array( 'rate_limited', 'edit-rate-limited' ), 'provider rate limit' )]
 	public function test_a_save_from_the_stored_record_redirects_with_its_signed_marker_and_no_branch_check( string $marker, string $result ): void {
-		$dashboard = $this->dashboard( new OperationCoordinator(), $this->plugin() );
-
-		$redirect = $dashboard->post_package_operation(
+		$query = $this->post_redirect(
 			'edit-plugin',
-			$this->input(
-				'edit-plugin',
-				array(
-					'deployment_policy'        => DeploymentPolicy::DISABLED->value,
-					'repository_check_skipped' => $marker,
-				)
+			array(
+				'deployment_policy'        => DeploymentPolicy::DISABLED->value,
+				'repository_check_skipped' => $marker,
 			)
 		);
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
 		self::assertSame( $result, $query['ran_booster_result'] );
 		self::assertSame( 1, \wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|plugin|' . $result . '|example/example.php' ) );
 		self::assertArrayNotHasKey( 'ran_booster_repository_branch_check', $query );
 	}
 
 	public function test_a_rate_limited_stored_save_signs_the_provider_code_and_retry_time_into_its_redirect(): void {
-		$dashboard = $this->dashboard( new OperationCoordinator(), $this->plugin() );
-		$retry_at  = time() + 3540;
+		$retry_at = time() + 3540;
 
-		$redirect = $dashboard->post_package_operation(
-			'edit-plugin',
-			$this->input(
-				'edit-plugin',
-				array(
-					'deployment_policy'           => DeploymentPolicy::DISABLED->value,
-					'repository_check_skipped'    => 'rate_limited',
-					'repository_check_rate_limit' => array(
-						'code'     => 'gh',
-						'retry_at' => $retry_at,
-					),
-				)
-			)
-		);
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
+		$query = $this->post_redirect( 'edit-plugin', $this->rate_limited_save( $retry_at ) );
 		self::assertSame( 'edit-rate-limited', $query['ran_booster_result'] );
 		self::assertSame( 'gh', $query['ran_booster_retry_provider'] ?? null );
 		self::assertSame( (string) $retry_at, $query['ran_booster_retry_at'] ?? null );
@@ -137,73 +97,32 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 	}
 
 	public function test_the_dashboard_names_the_provider_in_the_notice_after_a_rate_limited_stored_save(): void {
-		$providers = new \RAN\RepositoryProvider\ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'gh' ) ) );
+		$providers = new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) );
 		$dashboard = $this->dashboard( new OperationCoordinator(), $this->plugin(), $providers );
 		$retry_at  = time() + 3540;
-		$redirect  = $dashboard->post_package_operation(
-			'edit-plugin',
-			$this->input(
-				'edit-plugin',
-				array(
-					'deployment_policy'           => DeploymentPolicy::DISABLED->value,
-					'repository_check_skipped'    => 'rate_limited',
-					'repository_check_rate_limit' => array(
-						'code'     => 'gh',
-						'retry_at' => $retry_at,
-					),
-				)
-			)
-		);
-		self::assertIsString( $redirect );
 
 		// The settings page that the redirect opens shows its notice through the Dashboard's own controller.
-		$_GET       = $this->redirect_query( $redirect );
+		$_GET       = $this->post_redirect( 'edit-plugin', $this->rate_limited_save( $retry_at ), $dashboard );
 		$controller = ( new \ReflectionProperty( Dashboard::class, 'package_admin' ) )->getValue( $dashboard );
 		self::assertInstanceOf( PackageAdminController::class, $controller );
 		self::assertNotNull( $controller->add_success_notice( $dashboard, 'plugin' ) );
 		$messages = $dashboard->messages;
-		self::assertSame(
-			'Your settings were saved using the repository details Booster already had. <time datetime="' . gmdate( 'Y-m-d\\TH:i:s\\Z', $retry_at ) . '" data-ran-booster-rate-limit="Fixture provider">Fixture provider is limiting lookups from this site. Try again in about 59 minutes.</time>',
-			end( $messages )['message'] ?? null
-		);
+		self::assertSame( $this->retry_message( $retry_at ), end( $messages )['message'] ?? null );
 	}
 
-	/** @return array<string, array{string, string}> */
-	public static function disabled_save_packages(): array {
-		return array(
-			'plugin' => array( 'plugin', 'example/example.php' ),
-			'theme'  => array( 'theme', 'example' ),
-		);
-	}
-
-	#[DataProvider( 'disabled_save_packages' )]
+	#[TestWith( array( 'plugin', 'example/example.php' ), 'plugin' )]
+	#[TestWith( array( 'theme', 'example' ), 'theme' )]
 	public function test_saving_updates_disabled_still_redirects_with_normal_saved_result_and_post_save_branch_check( string $type, string $identifier ): void {
-		if ( 'plugin' === $type ) {
-			$package = $this->plugin();
-		} else {
-			$package = new OperationTheme( 'example' );
-			$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-		}
-		$action    = 'edit-' . $type;
-		$dashboard = $this->dashboard(
-			new OperationCoordinator(),
-			$package instanceof Plugin ? $package : $this->plugin( 'other/other.php', 'R_other' ),
-			theme: $package instanceof Theme ? $package : null
+		$package   = $this->managed_package( $type );
+		$dashboard = $this->package_dashboard( $package );
+		$query     = $this->post_redirect(
+			'edit-' . $type,
+			array(
+				'deployment_policy'        => DeploymentPolicy::DISABLED->value,
+				'repository_check_skipped' => 'updates_disabled',
+			),
+			$dashboard
 		);
-
-		$redirect = $dashboard->post_package_operation(
-			$action,
-			$this->input(
-				$action,
-				array(
-					'deployment_policy'        => DeploymentPolicy::DISABLED->value,
-					'repository_check_skipped' => 'updates_disabled',
-				)
-			)
-		);
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
 		self::assertSame( 'edit', $query['ran_booster_result'] );
 		self::assertSame( 1, \wp_verify_nonce( $query['_ran_booster_notice_nonce'], 'ran-booster-package-success|' . $type . '|edit|' . $identifier ) );
 		self::assertArrayHasKey( 'ran_booster_repository_branch_check', $query );
@@ -239,18 +158,8 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 	}
 
 	public function test_an_ordinary_edit_save_redirects_with_the_plain_edit_marker(): void {
-		$dashboard = $this->dashboard( new OperationCoordinator(), $this->plugin() );
-
-		$redirect = $dashboard->post_package_operation(
-			'edit-plugin',
-			$this->input(
-				'edit-plugin',
-				array( 'deployment_policy' => DeploymentPolicy::AUTOMATIC->value )
-			)
-		);
-
-		self::assertIsString( $redirect );
-		self::assertSame( 'edit', $this->redirect_query( $redirect )['ran_booster_result'] );
+		$query = $this->post_redirect( 'edit-plugin', array( 'deployment_policy' => DeploymentPolicy::AUTOMATIC->value ) );
+		self::assertSame( 'edit', $query['ran_booster_result'] );
 	}
 
 	public function test_a_branch_save_returns_with_the_saved_notice_and_a_fresh_branch_check(): void {
@@ -259,20 +168,15 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		$checks    = array();
 
 		foreach ( array( DeploymentPolicy::AUTOMATIC, DeploymentPolicy::MANUAL ) as $policy ) {
-			$redirect = $dashboard->post_package_operation(
+			$query = $this->post_redirect(
 				'edit-plugin',
-				$this->input(
-					'edit-plugin',
-					array(
-						'deployment_policy'          => $policy->value,
-						'expected_deployment_policy' => $package->get_deployment_policy()->value,
-					)
-				)
+				array(
+					'deployment_policy'          => $policy->value,
+					'expected_deployment_policy' => $package->get_deployment_policy()->value,
+				),
+				$dashboard
 			);
-
-			self::assertIsString( $redirect );
 			self::assertSame( $policy, $package->get_deployment_policy() );
-			$query = $this->redirect_query( $redirect );
 			self::assertSame( 'ran-booster-plugins', $query['page'] );
 			self::assertSame( 'example/example.php', $query['package'] );
 			self::assertSame( 'edit', $query['ran_booster_result'] );
@@ -286,46 +190,24 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 
 	public function test_a_release_save_schedules_a_post_save_release_check_for_plugins_and_themes_unless_skipped(): void {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			if ( 'plugin' === $type ) {
-				$package = $this->plugin();
-			} else {
-				$package = new OperationTheme( 'example' );
-				$package->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
-			}
+			$package = $this->managed_package( $type );
 			$package->set_source( PackageSource::RELEASE_ASSET, 2 );
-			$dashboard = $this->dashboard(
-				new OperationCoordinator(),
-				$package instanceof Plugin ? $package : $this->plugin( 'other/other.php', 'R_other' ),
-				theme: $package instanceof Theme ? $package : null
-			);
+			$dashboard = $this->package_dashboard( $package );
 			$action    = 'edit-' . $type;
 			$checks    = array();
 
-			foreach ( array(
-				array(
-					'credential_id'     => 'cred-next',
-					'deployment_policy' => 'manual',
-				),
-				array(
-					'credential_id'     => 'cred-next',
-					'deployment_policy' => 'automatic',
-				),
-			) as $changes ) {
-				$redirect = $dashboard->post_package_operation(
-					$action,
-					$this->input(
-						$action,
-						array(
-							'expected_source'            => PackageSource::RELEASE_ASSET->value,
-							'expected_source_revision'   => '2',
-							'expected_credential_id'     => (string) $package->get_credential_id(),
-							'expected_deployment_policy' => $package->get_deployment_policy()->value,
-						) + $changes
-					)
+			$source = array(
+				'expected_source'          => PackageSource::RELEASE_ASSET->value,
+				'expected_source_revision' => '2',
+			);
+			foreach ( array( 'manual', 'automatic' ) as $policy ) {
+				$changes = array(
+					'expected_credential_id'     => (string) $package->get_credential_id(),
+					'expected_deployment_policy' => $package->get_deployment_policy()->value,
+					'credential_id'              => 'cred-next',
+					'deployment_policy'          => $policy,
 				);
-
-				self::assertIsString( $redirect, $type );
-				$query = $this->redirect_query( $redirect );
+				$query   = $this->post_redirect( $action, $source + $changes, $dashboard );
 				self::assertSame( 'edit', $query['ran_booster_result'] );
 				self::assertSame( $changes['credential_id'], $package->get_credential_id() );
 				self::assertSame( $changes['deployment_policy'], $package->get_deployment_policy()->value );
@@ -352,51 +234,31 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 			}
 			self::assertNotSame( $checks[0], $checks[1], 'Each release save issues a fresh check token.' );
 
-			$disabled_save = $dashboard->post_package_operation(
-				$action,
-				$this->input(
-					$action,
-					array(
-						'expected_source'            => PackageSource::RELEASE_ASSET->value,
-						'expected_source_revision'   => '2',
-						'expected_credential_id'     => (string) $package->get_credential_id(),
-						'expected_deployment_policy' => $package->get_deployment_policy()->value,
-						'credential_id'              => (string) $package->get_credential_id(),
-						'deployment_policy'          => 'disabled',
-						'repository_check_skipped'   => 'updates_disabled',
-					)
-				)
+			$disabled       = $source + array(
+				'expected_credential_id'     => (string) $package->get_credential_id(),
+				'expected_deployment_policy' => $package->get_deployment_policy()->value,
+				'credential_id'              => (string) $package->get_credential_id(),
+				'deployment_policy'          => 'disabled',
+				'repository_check_skipped'   => 'updates_disabled',
 			);
-			self::assertIsString( $disabled_save, $type );
-			$disabled_query = $this->redirect_query( $disabled_save );
+			$disabled_query = $this->post_redirect( $action, $disabled, $dashboard );
 			self::assertSame( 'edit', $disabled_query['ran_booster_result'] );
 			self::assertMatchesRegularExpression( '/\A[0-9a-f]{16}\z/', $disabled_query['ran_booster_release_save_check'] ?? '' );
 
-			$rate_limited = $dashboard->post_package_operation(
-				$action,
-				$this->input(
-					$action,
-					array(
-						'expected_source'            => PackageSource::RELEASE_ASSET->value,
-						'expected_source_revision'   => '2',
-						'expected_credential_id'     => (string) $package->get_credential_id(),
-						'expected_deployment_policy' => 'disabled',
-						'credential_id'              => (string) $package->get_credential_id(),
-						'deployment_policy'          => 'disabled',
-						'repository_check_skipped'   => 'rate_limited',
-					)
-				)
+			$limited            = $source + array(
+				'expected_credential_id'     => (string) $package->get_credential_id(),
+				'expected_deployment_policy' => 'disabled',
+				'credential_id'              => (string) $package->get_credential_id(),
+				'deployment_policy'          => 'disabled',
+				'repository_check_skipped'   => 'rate_limited',
 			);
-			self::assertIsString( $rate_limited, $type );
-			$rate_limited_query = $this->redirect_query( $rate_limited );
+			$rate_limited_query = $this->post_redirect( $action, $limited, $dashboard );
 			self::assertSame( 'edit-rate-limited', $rate_limited_query['ran_booster_result'] );
 			self::assertArrayNotHasKey( 'ran_booster_release_save_check', $rate_limited_query );
 		}
 	}
 
 	public function test_successful_package_operations_preserve_bounded_return_context(): void {
-		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-
 		$cases = array(
 			array( 'install-plugin', array(), 'ran-booster-plugins-create', false ),
 			array( 'install-plugin', array( 'install_another' => '1' ), 'ran-booster-plugins-create', false ),
@@ -418,15 +280,9 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 			if ( $settings ) {
 				$_GET['package'] = 'example/example.php';
 			}
-			$dashboard = $this->dashboard( new OperationCoordinator() );
-			$redirect  = $dashboard->post_package_operation( $action, $this->input( $action, $overrides ) );
-			self::assertIsString( $redirect, $action );
-			$query = $this->redirect_query( $redirect );
+			$query = $this->post_redirect( $action, $overrides );
 			self::assertSame( 'plugin', $query['return_type'], $action );
-			self::assertSame( 'filtered', $query['return_s'], $action );
-			self::assertSame( 'bb', $query['return_provider'], $action );
-			self::assertSame( 'branch', $query['return_source'], $action );
-			self::assertSame( 'manual', $query['return_policy'], $action );
+			$this->assert_list_filters( $query, prefix: 'return_', search: 'filtered', provider: 'bb', source: 'branch', policy: 'manual' );
 			self::assertArrayNotHasKey( 'return_url', $query );
 			self::assertSame( 'edit-plugin' === $action ? 'release_asset' : null, $query['source_view'] ?? null );
 			if ( isset( $overrides['install_another'] ) ) {
@@ -454,17 +310,14 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 				'return_url'    => 'https://evil.test/',
 			),
 		) as $context ) {
-			$_GET      = array_merge(
+			$_GET  = array_merge(
 				array(
 					'page'    => 'ran-booster-plugins',
 					'package' => 'example/example.php',
 				),
 				$context
 			);
-			$dashboard = $this->dashboard( new OperationCoordinator() );
-			$redirect  = $dashboard->post_package_operation( 'edit-plugin', $this->input( 'edit-plugin' ) );
-			self::assertIsString( $redirect );
-			$query = $this->redirect_query( $redirect );
+			$query = $this->post_redirect( 'edit-plugin' );
 			self::assertSame( 'ran-booster-plugins', $query['page'] );
 			self::assertSame( 'plugin', $query['return_type'] );
 			foreach ( array( 'return_s', 'return_provider', 'return_source', 'return_policy', 'return_url' ) as $key ) {
@@ -520,10 +373,7 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		);
 		$dashboard           = $this->dashboard( $coordinator );
 
-		$redirect = $dashboard->post_package_operation( 'install-plugin', $this->input( 'install-plugin' ) );
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
+		$query = $this->post_redirect( 'install-plugin', dashboard: $dashboard );
 		self::assertSame( 'already-managed', $query['ran_booster_result'] );
 		self::assertSame( 'example/example.php', $query['ran_booster_package'] );
 		self::assertSame(
@@ -551,29 +401,17 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		);
 	}
 
-	/** @return list<array{string, string, string, string|null}> */
-	public static function deployment_redirect_matrix(): array {
-		return array(
-			array( 'install-plugin', 'ran-booster-plugins', 'install', 'example/example.php' ),
-			array( 'install-theme', 'ran-booster-themes', 'install', 'example' ),
-			array( 'update-plugin', 'ran-booster-plugins', 'update', null ),
-			array( 'update-theme', 'ran-booster-themes', 'update', null ),
-		);
-	}
-
-	#[DataProvider( 'deployment_redirect_matrix' )]
+	#[TestWith( array( 'install-plugin', 'ran-booster-plugins', 'install', 'example/example.php' ) )]
+	#[TestWith( array( 'install-theme', 'ran-booster-themes', 'install', 'example' ) )]
+	#[TestWith( array( 'update-plugin', 'ran-booster-plugins', 'update', null ) )]
+	#[TestWith( array( 'update-theme', 'ran-booster-themes', 'update', null ) )]
 	public function test_dashboard_returns_signed_matching_redirect_after_deployment_success(
 		string $action,
 		string $page,
 		string $result,
 		?string $settings_package
 	): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-
-		$redirect = $dashboard->post_package_operation( $action, $this->input( $action ) );
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
+		$query = $this->post_redirect( $action );
 		self::assertSame( $page, $query['page'] );
 		self::assertSame( $result, $query['ran_booster_result'] );
 		self::assertArrayHasKey( '_ran_booster_notice_nonce', $query );
@@ -585,25 +423,10 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		}
 	}
 
-	/** @return list<array{string, string, string}> */
-	public static function repeat_install_redirect_matrix(): array {
-		return array(
-			array( 'install-plugin', 'ran-booster-plugins-create', 'example/example.php' ),
-			array( 'install-theme', 'ran-booster-themes-create', 'example' ),
-		);
-	}
-
-	#[DataProvider( 'repeat_install_redirect_matrix' )]
+	#[TestWith( array( 'install-plugin', 'ran-booster-plugins-create', 'example/example.php' ) )]
+	#[TestWith( array( 'install-theme', 'ran-booster-themes-create', 'example' ) )]
 	public function test_dashboard_returns_signed_create_redirect_for_repeat_install( string $action, string $page, string $identifier ): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-
-		$redirect = $dashboard->post_package_operation(
-			$action,
-			$this->input( $action, array( 'install_another' => '1' ) )
-		);
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
+		$query = $this->post_redirect( $action, array( 'install_another' => '1' ) );
 		self::assertSame( $page, $query['page'] );
 		self::assertSame( 'install', $query['ran_booster_result'] );
 		self::assertSame( $identifier, $query['ran_booster_package'] );
@@ -618,20 +441,16 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		);
 	}
 
-	#[DataProvider( 'repeat_install_redirect_matrix' )]
+	#[TestWith( array( 'install-plugin', 'ran-booster-plugins-create', 'example/example.php' ) )]
+	#[TestWith( array( 'install-theme', 'ran-booster-themes-create', 'example' ) )]
 	public function test_repeat_create_redirect_consumes_signed_plain_text_notice(
 		string $action,
 		string $page,
 		string $identifier
 	): void {
 		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$redirect  = $dashboard->post_package_operation(
-			$action,
-			$this->input( $action, array( 'install_another' => '1' ) )
-		);
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
-		$_GET  = $query;
+		$query     = $this->post_redirect( $action, array( 'install_another' => '1' ), $dashboard );
+		$_GET      = $query;
 
 		$type    = str_ends_with( $action, 'plugin' ) ? 'plugin' : 'theme';
 		$success = $this->invoke_package_success_notice( $dashboard, $type );
@@ -653,30 +472,15 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		);
 	}
 
-	public function test_forged_get_marker_cannot_create_success_notice(): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$_GET      = array(
-			'ran_booster_result'        => 'install',
+	#[TestWith( array( 'install' ) )]
+	#[TestWith( array( 'already-managed' ) )]
+	public function test_forged_get_marker_cannot_create_success_notice( string $operation ): void {
+		$_GET = array(
+			'ran_booster_result'        => $operation,
 			'ran_booster_package'       => 'example/example.php',
 			'_ran_booster_notice_nonce' => 'forged',
 		);
-
-		$success = $this->invoke_package_success_notice( $dashboard, 'plugin' );
-
-		self::assertNull( $success );
-		self::assertSame( array(), $dashboard->messages );
-	}
-
-	public function test_forged_already_managed_marker_cannot_create_success_notice(): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$_GET      = array(
-			'ran_booster_result'        => 'already-managed',
-			'ran_booster_package'       => 'example/example.php',
-			'_ran_booster_notice_nonce' => 'forged',
-		);
-
-		self::assertNull( $this->invoke_package_success_notice( $dashboard, 'plugin' ) );
-		self::assertSame( array(), $dashboard->messages );
+		$this->assert_notice_refused( 'plugin' );
 	}
 
 	public function test_signed_success_notice_cannot_be_cross_bound_across_type_operation_or_package(): void {
@@ -690,16 +494,13 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 
 		foreach ( $cases as $case => $values ) {
 			[ $type, $operation, $identifier ] = $values;
-			$dashboard                         = $this->dashboard( new OperationCoordinator() );
 			$_GET                              = array(
 				'ran_booster_result'        => $operation,
 				'ran_booster_package'       => $identifier,
 				'_ran_booster_notice_nonce' => $nonce,
 			);
 
-			$this->invoke_package_success_notice( $dashboard, $type );
-
-			self::assertSame( array(), $dashboard->messages, $case );
+			$this->assert_notice_refused( $type, context: $case );
 		}
 	}
 
@@ -719,11 +520,7 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 
 	public function test_signed_theme_update_marker_adds_fixed_success_notice_without_activation_action(): void {
 		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$_GET      = array(
-			'ran_booster_result'        => 'update',
-			'ran_booster_package'       => 'example',
-			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|theme|update|example' ),
-		);
+		$_GET      = $this->signed_marker( 'theme', 'update', 'example' );
 
 		$this->invoke_package_success_notice( $dashboard, 'theme' );
 
@@ -739,71 +536,33 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		);
 	}
 
-	#[\PHPUnit\Framework\Attributes\TestWith( array( 'plugin', 'example/example.php' ) )]
-	#[\PHPUnit\Framework\Attributes\TestWith( array( 'theme', 'example' ) )]
+	#[TestWith( array( 'plugin', 'example/example.php' ) )]
+	#[TestWith( array( 'theme', 'example' ) )]
 	public function test_signed_unverified_edit_marker_reports_only_the_saved_with_warning_outcome( string $type, string $identifier ): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$_GET      = array(
-			'ran_booster_result'        => 'edit-unverified',
-			'ran_booster_package'       => $identifier,
-			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-unverified|' . $identifier ),
-		);
-		self::assertSame(
-			array(
-				'operation'  => 'edit',
-				'identifier' => $identifier,
-			),
-			$this->invoke_package_success_notice( $dashboard, $type )
-		);
-		self::assertSame(
-			array(
-				array(
-					'type'         => 'warning',
-					'feedback'     => 'package_edit_unverified',
-					'summary_only' => true,
-					'message'      => "Your settings were saved using the stored repository details. Booster couldn't recheck them with the Git provider.",
-				),
-			),
-			$dashboard->messages
+		$_GET = $this->signed_marker( $type, 'edit-unverified', $identifier );
+		$this->assert_saved_warning(
+			$type,
+			$identifier,
+			"Your settings were saved using the stored repository details. Booster couldn't recheck them with the Git provider."
 		);
 	}
 
-	#[\PHPUnit\Framework\Attributes\TestWith( array( 'plugin', 'example/example.php' ) )]
-	#[\PHPUnit\Framework\Attributes\TestWith( array( 'theme', 'example' ) )]
+	#[TestWith( array( 'plugin', 'example/example.php' ) )]
+	#[TestWith( array( 'theme', 'example' ) )]
 	public function test_signed_rate_limited_marker_reports_the_reason_for_each_package_type( string $type, string $identifier ): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$_GET      = array(
-			'ran_booster_result'        => 'edit-rate-limited',
-			'ran_booster_package'       => $identifier,
-			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-rate-limited|' . $identifier ),
-		);
-		self::assertSame(
-			array(
-				'operation'  => 'edit',
-				'identifier' => $identifier,
-			),
-			$this->invoke_package_success_notice( $dashboard, $type )
-		);
-		self::assertSame(
-			array(
-				array(
-					'type'         => 'warning',
-					'feedback'     => 'package_edit_unverified',
-					'summary_only' => true,
-					'message'      => 'Your settings were saved using the repository details Booster already had. The Git provider is limiting lookups from this site. Try again later.',
-				),
-			),
-			$dashboard->messages
+		$_GET = $this->signed_marker( $type, 'edit-rate-limited', $identifier );
+		$this->assert_saved_warning(
+			$type,
+			$identifier,
+			'Your settings were saved using the repository details Booster already had. The Git provider is limiting lookups from this site. Try again later.'
 		);
 		$_GET['_ran_booster_notice_nonce'] = \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-unverified|' . $identifier );
-		$forged                            = $this->dashboard( new OperationCoordinator() );
-		self::assertNull( $this->invoke_package_success_notice( $forged, $type ) );
-		self::assertSame( array(), $forged->messages );
+		$this->assert_notice_refused( $type );
 
 		// A signed provider code and retry time print the registry label and minutes inside <time>, so the shared
 		// script can show a local clock time.
 		$retry_at  = time() + 3540;
-		$providers = new \RAN\RepositoryProvider\ProviderRegistry( array( new \RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider( 'gh' ) ) );
+		$providers = new ProviderRegistry( array( new ExternalFixtureProvider( 'gh' ) ) );
 		$_GET      = array(
 			'ran_booster_result'         => 'edit-rate-limited',
 			'ran_booster_package'        => $identifier,
@@ -813,85 +572,146 @@ final class PackageOperationRedirectsAndNoticesTest extends PackageOperationServ
 		);
 		$timed     = $this->dashboard( new OperationCoordinator() );
 		self::assertNotNull( $this->invoke_package_success_notice( $timed, $type, $providers ) );
-		self::assertSame(
-			'Your settings were saved using the repository details Booster already had. <time datetime="' . gmdate( 'Y-m-d\\TH:i:s\\Z', $retry_at ) . '" data-ran-booster-rate-limit="Fixture provider">Fixture provider is limiting lookups from this site. Try again in about 59 minutes.</time>',
-			$timed->messages[0]['message'] ?? null
-		);
+		self::assertSame( $this->retry_message( $retry_at ), $timed->messages[0]['message'] ?? null );
 		// A changed time or provider code no longer matches the signed tuple.
 		foreach ( array(
 			'ran_booster_retry_at'       => array( (string) ( $retry_at + 600 ), (string) $retry_at ),
 			'ran_booster_retry_provider' => array( 'bb', 'gh' ),
 		) as $key => [ $changed, $signed ] ) {
 			$_GET[ $key ] = $changed;
-			$tampered     = $this->dashboard( new OperationCoordinator() );
-			self::assertNull( $this->invoke_package_success_notice( $tampered, $type, $providers ) );
-			self::assertSame( array(), $tampered->messages );
+			$this->assert_notice_refused( $type, $providers );
 			$_GET[ $key ] = $signed;
 		}
 		// The retry facts cannot be moved into the package identifier of an ordinary result.
 		$_GET['_ran_booster_notice_nonce'] = \wp_create_nonce( 'ran-booster-package-success|' . $type . '|edit-rate-limited|' . $identifier . '|gh|' . $retry_at );
-		$shifted                           = $this->dashboard( new OperationCoordinator() );
-		self::assertNull( $this->invoke_package_success_notice( $shifted, $type, $providers ) );
+		$this->assert_notice_refused( $type, $providers );
 	}
 
 	public function test_unsigned_unverified_edit_marker_cannot_create_a_notice(): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-		$_GET      = array(
+		$_GET = array(
 			'ran_booster_result'        => 'edit-unverified',
 			'ran_booster_package'       => 'example/example.php',
 			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|plugin|edit|example/example.php' ),
 		);
 
-		self::assertNull( $this->invoke_package_success_notice( $dashboard, 'plugin' ) );
-		self::assertSame( array(), $dashboard->messages );
+		$this->assert_notice_refused( 'plugin' );
 	}
 
-	/** @return list<array{string, string}> */
-	public static function update_redirect_matrix(): array {
-		return array(
-			array( 'update-plugin', 'ran-booster-plugins' ),
-			array( 'update-theme', 'ran-booster-themes' ),
-		);
-	}
-
-	#[DataProvider( 'update_redirect_matrix' )]
+	#[TestWith( array( 'update-plugin', 'ran-booster-plugins' ) )]
+	#[TestWith( array( 'update-theme', 'ran-booster-themes' ) )]
 	public function test_updates_ignore_repeat_install_intent( string $action, string $page ): void {
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-
-		$redirect = $dashboard->post_package_operation(
-			$action,
-			$this->input( $action, array( 'install_another' => '1' ) )
-		);
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
+		$query = $this->post_redirect( $action, array( 'install_another' => '1' ) );
 		self::assertSame( $page, $query['page'] );
 		self::assertSame( 'update', $query['ran_booster_result'] );
 		self::assertArrayNotHasKey( 'provider', $query );
 		self::assertArrayNotHasKey( 'open_picker', $query );
 	}
 
-	#[DataProvider( 'update_redirect_matrix' )]
+	#[TestWith( array( 'update-plugin', 'ran-booster-plugins' ) )]
+	#[TestWith( array( 'update-theme', 'ran-booster-themes' ) )]
 	public function test_updates_preserve_normalized_package_list_filters( string $action, string $page ): void {
-		$_GET      = array(
+		$_GET  = array(
 			's'        => ' release ',
 			'provider' => 'GH',
 			'source'   => 'release_asset',
 			'policy'   => 'automatic',
 			'unsafe'   => '<script>',
 		);
-		$dashboard = $this->dashboard( new OperationCoordinator() );
-
-		$redirect = $dashboard->post_package_operation( $action, $this->input( $action ) );
-		$_GET     = array();
-
-		self::assertIsString( $redirect );
-		$query = $this->redirect_query( $redirect );
+		$query = $this->post_redirect( $action );
+		$_GET  = array();
 		self::assertSame( $page, $query['page'] );
-		self::assertSame( 'release', $query['s'] );
-		self::assertSame( 'gh', $query['provider'] );
-		self::assertSame( 'release_asset', $query['source'] );
-		self::assertSame( 'automatic', $query['policy'] );
+		$this->assert_list_filters( $query, prefix: '', search: 'release', provider: 'gh', source: 'release_asset', policy: 'automatic' );
 		self::assertArrayNotHasKey( 'unsafe', $query );
+	}
+
+	/**
+	 * Submit a valid operation and require a parseable redirect.
+	 *
+	 * @param array<string, mixed> $overrides
+	 * @return array<string, string>
+	 */
+	private function post_redirect( string $action, #[\SensitiveParameter] array $overrides = array(), #[\SensitiveParameter] ?Dashboard $dashboard = null ): array {
+		$dashboard ??= $this->dashboard( new OperationCoordinator() );
+		$redirect    = $dashboard->post_package_operation( $action, $this->input( $action, $overrides ) );
+		self::assertIsString( $redirect, $action );
+		return $this->redirect_query( $redirect );
+	}
+
+	/** @param array<string, string> $query */
+	private function assert_list_filters( #[\SensitiveParameter] array $query, string $prefix, string $search, string $provider, string $source, string $policy ): void {
+		self::assertSame( $search, $query[ $prefix . 's' ] );
+		self::assertSame( $provider, $query[ $prefix . 'provider' ] );
+		self::assertSame( $source, $query[ $prefix . 'source' ] );
+		self::assertSame( $policy, $query[ $prefix . 'policy' ] );
+	}
+
+	private function managed_package( string $type ): Plugin|Theme {
+		if ( 'plugin' === $type ) {
+			return $this->plugin();
+		}
+		$theme = new OperationTheme( 'example' );
+		$theme->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+		return $theme;
+	}
+
+	private function package_dashboard( #[\SensitiveParameter] Plugin|Theme $package ): Dashboard {
+		return $this->dashboard(
+			new OperationCoordinator(),
+			$package instanceof Plugin ? $package : $this->plugin( 'other/other.php', 'R_other' ),
+			theme: $package instanceof Theme ? $package : null
+		);
+	}
+
+	/** @return array<string, mixed> */
+	private function rate_limited_save( int $retry_at ): array {
+		return array(
+			'deployment_policy'           => DeploymentPolicy::DISABLED->value,
+			'repository_check_skipped'    => 'rate_limited',
+			'repository_check_rate_limit' => array(
+				'code'     => 'gh',
+				'retry_at' => $retry_at,
+			),
+		);
+	}
+
+	private function retry_message( int $retry_at ): string {
+		return 'Your settings were saved using the repository details Booster already had. <time datetime="' . gmdate( 'Y-m-d\\TH:i:s\\Z', $retry_at ) . '" data-ran-booster-rate-limit="Fixture provider">Fixture provider is limiting lookups from this site. Try again in about 59 minutes.</time>';
+	}
+
+	private function assert_notice_refused( string $type, ?ProviderRegistry $providers = null, string $context = '' ): void {
+		$dashboard = $this->dashboard( new OperationCoordinator() );
+		self::assertNull( $this->invoke_package_success_notice( $dashboard, $type, $providers ), $context );
+		self::assertSame( array(), $dashboard->messages, $context );
+	}
+
+	/** @return array<string, string> */
+	private function signed_marker( string $type, string $operation, string $identifier ): array {
+		return array(
+			'ran_booster_result'        => $operation,
+			'ran_booster_package'       => $identifier,
+			'_ran_booster_notice_nonce' => \wp_create_nonce( 'ran-booster-package-success|' . $type . '|' . $operation . '|' . $identifier ),
+		);
+	}
+
+	private function assert_saved_warning( string $type, string $identifier, string $message ): void {
+		$dashboard = $this->dashboard( new OperationCoordinator() );
+		self::assertSame(
+			array(
+				'operation'  => 'edit',
+				'identifier' => $identifier,
+			),
+			$this->invoke_package_success_notice( $dashboard, $type )
+		);
+		self::assertSame(
+			array(
+				array(
+					'type'         => 'warning',
+					'feedback'     => 'package_edit_unverified',
+					'summary_only' => true,
+					'message'      => $message,
+				),
+			),
+			$dashboard->messages
+		);
 	}
 }

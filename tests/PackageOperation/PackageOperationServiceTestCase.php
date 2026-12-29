@@ -14,8 +14,10 @@ require_once dirname( __DIR__ ) . '/WordPress/ReleaseRecheckWordPressFunctions.p
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
+require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use PHPUnit\Framework\TestCase;
+use RAN\Activity\ActivityStore;
 use RAN\Admin\PackageAdminController;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Booster;
@@ -24,6 +26,7 @@ use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\PackageOperationService;
+use RAN\PackageRemoval\PackageRemovalGateway;
 use RAN\PackageRemoval\PackageRemovalService;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -35,8 +38,7 @@ use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RAN\Theme;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
-
-require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
+use Throwable;
 
 abstract class PackageOperationServiceTestCase extends TestCase {
 	/**
@@ -44,8 +46,6 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 	 * @return array<string, mixed>
 	 */
 	protected function input( string $action, array $overrides = array() ): array {
-		$type = str_ends_with( $action, 'plugin' ) ? 'plugin' : 'theme';
-
 		return array_merge(
 			array(
 				'file'                                => 'example/example.php',
@@ -72,8 +72,34 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 				'confirm_package_removal'             => '1',
 			),
 			$overrides,
-			array( '_type' => $type )
+			array( '_type' => str_ends_with( $action, 'plugin' ) ? 'plugin' : 'theme' )
 		);
+	}
+
+	/**
+	 * @param 'failed'|'succeeded' $status
+	 * @return array{status: 'failed'|'succeeded', correlation_id: string, outcome_code: string, provider_message?: string}
+	 */
+	protected static function operation_result( string $status, string $outcome_code, string $correlation_id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', ?string $provider_message = null ): array {
+		$result = array(
+			'status'         => $status,
+			'correlation_id' => $correlation_id,
+			'outcome_code'   => $outcome_code,
+		);
+		if ( null !== $provider_message ) {
+			$result['provider_message'] = $provider_message;
+		}
+		return $result;
+	}
+
+	/** @param array{status: 'failed'|'succeeded', correlation_id: string, outcome_code: string, provider_message?: string}|null $result */
+	protected function coordinator( ?Throwable $failure = null, ?array $result = null ): OperationCoordinator {
+		$coordinator          = new OperationCoordinator();
+		$coordinator->failure = $failure;
+		if ( null !== $result ) {
+			$coordinator->result = $result;
+		}
+		return $coordinator;
 	}
 
 	protected function service(
@@ -81,7 +107,8 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 		OperationThemeRepository $themes,
 		OperationCoordinator $coordinator,
 		?OperationUpdaterLock $updater_lock = null,
-		?RepositorySourceGuardDatabase $source_database = null
+		?RepositorySourceGuardDatabase $source_database = null,
+		?ActivityStore $activity = null
 	): PackageOperationService {
 		$updater_lock ??= new OperationUpdaterLock();
 		if ( null === $source_database ) {
@@ -90,12 +117,7 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 				1 => $plugins->package,
 				2 => $themes->package,
 			) as $type => $package ) {
-				try {
-					$package->get_repository();
-				} catch ( \TypeError ) {
-					continue; // Installed-only fixtures do not yet represent a managed relationship.
-				}
-				if ( null !== $package->get_provider_code() && null !== $package->get_provider_repository_id() ) {
+				if ( null !== $package->find_repository() && null !== $package->get_provider_code() && null !== $package->get_provider_repository_id() ) {
 					$source_database->rows[] = (object) array(
 						'type'                   => $type,
 						'package'                => $package->get_identifier(),
@@ -112,29 +134,50 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 		$attempt_connection->method( 'get_results' )->willReturn( array() );
 		$attempts = new DeploymentAttemptRepository( $attempt_connection, 'fixture_attempts', database_lifecycle: $this->createStub( Database::class ) );
 
+		$gateway = $this->createStub( PackageRemovalGateway::class );
+		$gateway->method( 'installed_targets' )->willReturnCallback( static fn ( string $type ): array => array( ( 'plugin' === $type ? 'example/example.php' : 'example' ) => 'Example' ) );
+		$gateway->method( 'installed_fingerprint' )->willReturnCallback( static fn ( string $type, string $id ): string => hash( 'sha256', $type . '|' . $id ) );
+		$gateway->method( 'deletion_postcondition' )->willReturn( static fn (): bool => true );
+		foreach ( array( 'plugin_path_is_safe', 'delete_plugin', 'theme_path_is_safe', 'delete_theme' ) as $method ) {
+			$gateway->method( $method )->willReturn( true );
+		}
+
 		return new PackageOperationService(
 			$plugins,
 			$themes,
 			$coordinator,
-			new PackageRemovalService( $plugins, $themes, new OperationRemovalGateway(), $attempts, $updater_lock ),
+			new PackageRemovalService( $plugins, $themes, $gateway, $attempts, $updater_lock ),
 			$updater_lock,
-			new RepositorySourceGuard( $source_database, $this->createStub( Database::class ) )
+			new RepositorySourceGuard( $source_database, $this->createStub( Database::class ) ),
+			$activity
+		);
+	}
+
+	protected function service_for_plugin(
+		?OperationPluginRepository $plugins = null,
+		?OperationCoordinator $coordinator = null,
+		?OperationUpdaterLock $lock = null
+	): PackageOperationService {
+		return $this->service(
+			$plugins ?? new OperationPluginRepository( $this->plugin() ),
+			new OperationThemeRepository( new OperationTheme( 'example' ) ),
+			$coordinator ?? new OperationCoordinator(),
+			$lock
 		);
 	}
 
 	protected function dashboard( OperationCoordinator $coordinator, ?Plugin $plugin = null, ?ProviderRegistry $providers = null, ?Theme $theme = null ): Dashboard {
-		$plugins   = new OperationPluginRepository( $plugin ?? $this->plugin() );
-		$themes    = new OperationThemeRepository( $theme ?? new OperationTheme( 'example' ) );
-		$secrets   = new SecretsFile( null, array() );
-		$registry  = new ProviderRegistry( array() );
-		$presenter = new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() );
+		$plugins  = new OperationPluginRepository( $plugin ?? $this->plugin() );
+		$themes   = new OperationThemeRepository( $theme ?? new OperationTheme( 'example' ) );
+		$secrets  = new SecretsFile( null, array() );
+		$registry = new ProviderRegistry( array() );
 
 		return new Dashboard(
 			new Database(),
 			$plugins,
 			new Booster(),
 			$themes,
-			$presenter,
+			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() ),
 			new TroubleshootingService( new LocalTroubleshootingService( $secrets ), $registry ),
 			null,
 			null,
@@ -150,7 +193,8 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 
 	/** @return array<string, string> */
 	protected function redirect_query( string $redirect ): array {
-		$query = parse_url( $redirect, PHP_URL_QUERY ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- No WordPress runtime is available in this unit test.
+		$parts = \wp_parse_url( $redirect );
+		$query = is_array( $parts ) ? ( $parts['query'] ?? null ) : null;
 		self::assertIsString( $query );
 		parse_str( $query, $parameters );
 
@@ -158,27 +202,29 @@ abstract class PackageOperationServiceTestCase extends TestCase {
 		return $parameters;
 	}
 
-	protected function plugin( string $file = 'example/example.php', string $repository_id = 'R_example' ): Plugin {
-		$plugin     = Plugin::from_wp_array(
+	protected function installed_plugin( string $file = 'example/example.php' ): Plugin {
+		return Plugin::from_wp_array(
 			$file,
 			array(
-				'Name'        => 'Example',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Example',
-				'AuthorName'  => '',
+				'Name'    => 'Example',
+				'Version' => '1.0.0',
 			)
 		);
-		$repository = new ManagedRepository( 'gh', 'owner/example', $repository_id, 'main' );
-		$plugin->set_repository( $repository );
-		$plugin->set_adoption_token( 'gh:' . $repository_id . ':11111111-1111-4111-8111-111111111111' );
+	}
 
+	protected function plugin( string $file = 'example/example.php', string $repository_id = 'R_example' ): Plugin {
+		$plugin = $this->installed_plugin( $file );
+		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', $repository_id, 'main' ) );
+		$plugin->set_adoption_token( 'gh:' . $repository_id . ':11111111-1111-4111-8111-111111111111' );
 		return $plugin;
+	}
+
+	protected function managed_package( string $type ): Plugin|Theme {
+		if ( 'plugin' === $type ) {
+			return $this->plugin();
+		}
+		$theme = new OperationTheme( 'example' );
+		$theme->set_repository( new ManagedRepository( 'gh', 'owner/example', 'R_example', 'main' ) );
+		return $theme;
 	}
 }

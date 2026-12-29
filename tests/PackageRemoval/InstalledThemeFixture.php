@@ -1,16 +1,20 @@
 <?php
+/**
+ * Installed-only WordPress theme inventory fixture for removal gateway tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\PackageRemoval;
 
-/** Installed-only WordPress theme inventory for removal gateway tests. */
 final class InstalledThemeFixture {
+	private bool $exists;
+
 	public function __construct( private string $stylesheet = 'example' ) {
 		$this->exists = ! ( $GLOBALS['ran_booster_removed_theme_targets'][ $stylesheet ] ?? false );
 	}
-
-	private bool $exists;
 
 	public function exists(): bool {
 		return $this->exists;

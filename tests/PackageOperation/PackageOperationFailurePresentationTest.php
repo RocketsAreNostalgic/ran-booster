@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Deployment\CredentialShapedRef;
 use RAN\Deployment\DeploymentCheckFailure;
@@ -28,38 +29,18 @@ use RAN\Runtime\UnsupportedRuntimeException;
 use RAN\Storage\Database;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\RepositorySourceGuard;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use RuntimeException;
 use Throwable;
 
 final class PackageOperationFailurePresentationTest extends PackageOperationServiceTestCase {
+	use AssertsExceptions;
+
 	#[Before]
 	#[After]
 	public function reset_status_header(): void {
 		unset( $GLOBALS['ran_booster_test_status_header'] );
-	}
-
-	/** @param array{status: 'failed'|'succeeded', correlation_id: string, outcome_code: string, provider_message?: string}|null $result */
-	private function coordinator( ?Throwable $failure = null, ?array $result = null ): OperationCoordinator {
-		$coordinator          = new OperationCoordinator();
-		$coordinator->failure = $failure;
-		if ( null !== $result ) {
-			$coordinator->result = $result;
-		}
-		return $coordinator;
-	}
-
-	/** @return array{status: 'failed', correlation_id: string, outcome_code: string, provider_message?: string} */
-	private function failed_result( string $correlation_id, string $outcome_code, ?string $provider_message = null ): array {
-		$result = array(
-			'status'         => 'failed',
-			'correlation_id' => $correlation_id,
-			'outcome_code'   => $outcome_code,
-		);
-		if ( null !== $provider_message ) {
-			$result['provider_message'] = $provider_message;
-		}
-		return $result;
 	}
 
 	/**
@@ -87,16 +68,12 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 	 * @return array<string, mixed>
 	 */
 	private function execute_operation( string $action, ?Throwable $failure = null, ?array $result = null, ?OperationPluginRepository $plugins = null ): array {
-		$service = $this->service(
-			$plugins ?? new OperationPluginRepository( $this->plugin() ),
-			new OperationThemeRepository( new OperationTheme( 'example' ) ),
-			$this->coordinator( $failure, $result )
-		);
-		return $service->execute( PackageOperation::from_input( $action, $this->input( $action ) ) );
+		return $this->service_for_plugin( $plugins, $this->coordinator( $failure, $result ) )
+			->execute( PackageOperation::from_input( $action, $this->input( $action ) ) );
 	}
 
 	/** @return array{id: int, correlation_id: string, state: string, package_type: string, package_slug: string} */
-	private function attempt_fixture( int $id, string $correlation_char, string $state = 'running' ): array {
+	private static function attempt_fixture( int $id, string $correlation_char, string $state = 'running' ): array {
 		return array(
 			'id'             => $id,
 			'correlation_id' => str_repeat( $correlation_char, 32 ),
@@ -133,12 +110,10 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 	#[PreserveGlobalState( false )]
 	public function test_dashboard_explains_a_rejected_repository_change_without_a_generic_reference(): void {
 		$expected_copy = 'To use a different Git provider or repository, stop managing this package and connect it again.';
-		foreach (
-			array(
-				'different repository id' => array( 'gh', 'R_other' ),
-				'different provider'      => array( 'bb', 'R_example' ),
-			) as $case => [$provider, $repository_id]
-		) {
+		foreach ( array(
+			'different repository id' => array( 'gh', 'R_other' ),
+			'different provider'      => array( 'bb', 'R_example' ),
+		) as $case => [$provider, $repository_id] ) {
 			$this->reset_status_header();
 			$notice = $this->post_failed_operation(
 				'edit-plugin',
@@ -187,10 +162,9 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 
 	public function test_terminal_deployment_failure_returns_only_fixed_safe_data(): void {
 		$correlation_id = str_repeat( 'b', 32 );
-
 		self::assertSame(
-			$this->failed_result( $correlation_id, 'provider_failed' ),
-			$this->execute_operation( 'install-plugin', result: $this->failed_result( $correlation_id, 'provider_failed', 'secret-canary-token' ) )
+			self::operation_result( 'failed', 'provider_failed', $correlation_id ),
+			$this->execute_operation( 'install-plugin', result: self::operation_result( 'failed', 'provider_failed', $correlation_id, 'secret-canary-token' ) )
 		);
 	}
 
@@ -199,7 +173,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		$notice         = $this->post_failed_operation(
 			'install-theme',
 			overrides: array( 'install_another' => '1' ),
-			result: $this->failed_result( $correlation_id, 'provider_failed', 'secret-canary-token' )
+			result: self::operation_result( 'failed', 'provider_failed', $correlation_id, 'secret-canary-token' )
 		);
 		self::assert_notice(
 			$notice,
@@ -218,18 +192,18 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 	}
 
 	public function test_malformed_deployment_correlation_cannot_fall_through_to_removal_copy(): void {
-		$notice = $this->post_failed_operation( 'update-plugin', expected_status: 400, result: $this->failed_result( 'invalid-correlation', 'deletion_failed' ) );
+		$notice = $this->post_failed_operation( 'update-plugin', expected_status: 400, result: self::operation_result( 'failed', 'deletion_failed', 'invalid-correlation' ) );
 		self::assert_notice( $notice, 'ran_booster_manual_action_failed', omits: array( 'disabled in Booster' ) );
 	}
 
 	public function test_dashboard_explains_an_already_active_deployment(): void {
-		$notice = $this->post_failed_operation( 'update-plugin', DeploymentStorageFailure::contention( active_attempt: $this->attempt_fixture( 42, 'd' ) ), 409 );
+		$notice = $this->post_failed_operation( 'update-plugin', DeploymentStorageFailure::contention( active_attempt: self::attempt_fixture( 42, 'd' ) ), 409 );
 		self::assert_notice( $notice, 'ran_booster_deployment_active', 'info', contains: array( 'plugin example in state running', 'attempt=42', 'reference=' . str_repeat( 'd', 32 ) ) );
 		self::assertArrayNotHasKey( 'feedback', $notice, 'A running deployment is not a failure.' );
 	}
 
 	public function test_dashboard_tells_the_person_a_started_attempt_was_left_running(): void {
-		$notice = $this->post_failed_operation( 'update-plugin', DeploymentStorageFailure::left_running( $this->attempt_fixture( 44, 'f' ) ), 409 );
+		$notice = $this->post_failed_operation( 'update-plugin', DeploymentStorageFailure::left_running( self::attempt_fixture( 44, 'f' ) ), 409 );
 		self::assert_notice(
 			$notice,
 			'ran_booster_deployment_left_running',
@@ -246,7 +220,7 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 	}
 
 	public function test_dashboard_explains_that_an_unresolved_deployment_is_not_running(): void {
-		$notice = $this->post_failed_operation( 'update-plugin', DeploymentStorageFailure::contention( active_attempt: $this->attempt_fixture( 43, 'e', 'needs_attention' ) ), 409 );
+		$notice = $this->post_failed_operation( 'update-plugin', DeploymentStorageFailure::contention( active_attempt: self::attempt_fixture( 43, 'e', 'needs_attention' ) ), 409 );
 		self::assert_notice(
 			$notice,
 			'ran_booster_deployment_active',
@@ -254,6 +228,12 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 			'package_update_failed',
 			array( 'could not confirm how an earlier deployment of the plugin example ended', 'No deployment is currently running', 'Check the package and allow another attempt' )
 		);
+	}
+
+	public function test_a_multisite_refusal_at_perform_shows_its_closed_copy_without_raw_exception_text(): void {
+		$notice = $this->post_failed_operation( 'update-plugin', UnsupportedRuntimeException::multisite(), 400 );
+		self::assert_notice( $notice, 'ran_booster_refused_deployment_multisite_unsupported', omits: array( 'ran_booster_manual_action_failed', 'Booster managed operations are unavailable' ) );
+		self::assertSame( DeploymentOutcome::message_for_code( 'deployment_multisite_unsupported' ), $notice['message'] );
 	}
 
 	/** @return array<string, array{Closure(): Throwable, string, string}> */
@@ -272,9 +252,8 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		$notice    = $this->post_failed_operation( $action, $exception );
 		self::assert_notice( $notice, feedback: $feedback );
 		if ( $exception instanceof PackageStorageFailure ) {
-			$data = $notice['data'] ?? null;
-			self::assertIsArray( $data );
-			self::assertArrayHasKey( 'recovery_required', $data );
+			self::assertIsArray( $notice['data'] ?? null );
+			self::assertArrayHasKey( 'recovery_required', $notice['data'] );
 		}
 	}
 
@@ -295,12 +274,8 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 			),
 		);
 		$guard          = new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
-		try {
-			$guard->assert_allowed( 'gh', '1315521150', 1, 'branch-fixture', PackageSource::BRANCH );
-			self::fail( 'A release-owned repository must refuse another package.' );
-		} catch ( RuntimeException $failure ) {
-			$notice = $this->post_failed_operation( 'install-plugin', $failure, overrides: array( 'subdirectory' => 'branch-fixture' ) );
-		}
+		$failure        = self::assert_throws( RuntimeException::class, static fn () => $guard->assert_allowed( 'gh', '1315521150', 1, 'branch-fixture', PackageSource::BRANCH ), 'A release-owned repository must refuse another package.' );
+		$notice         = $this->post_failed_operation( 'install-plugin', $failure, overrides: array( 'subdirectory' => 'branch-fixture' ) );
 
 		self::assert_notice(
 			$notice,
@@ -313,11 +288,20 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		);
 	}
 
-	public function test_a_repeat_install_refused_at_admission_names_the_folder_already_managed_from_the_same_repository(): void {
-		$result = $this->execute_operation( 'install-plugin', DeploymentStorageFailure::folder_managed() );
+	public function test_repeat_install_admission_refusals_handle_same_repository_unreadable_row_and_uncertain_failure(): void {
+		$same = $this->execute_operation( 'install-plugin', DeploymentStorageFailure::folder_managed() );
+		self::assertSame( 'already-managed', $same['status'] );
+		self::assertInstanceOf( Package::class, $same['package'] ?? null );
 
-		self::assertSame( 'already-managed', $result['status'] );
-		self::assertInstanceOf( Package::class, $result['package'] ?? null );
+		// The refusal says a managed row has the folder; the files may be gone, so there is no package to compare.
+		$plugins            = new OperationPluginRepository( $this->plugin() );
+		$plugins->unmanaged = true;
+		$unreadable         = $this->execute_operation( 'install-plugin', DeploymentStorageFailure::folder_managed(), plugins: $plugins );
+		self::assertSame( array( 'failed', 'package_already_exists' ), array( $unreadable['status'], $unreadable['outcome_code'] ?? null ) );
+
+		// A first install that ran and adopted the package, then failed its journal check, must propagate unchanged.
+		$failure = DeploymentStorageFailure::inconsistent();
+		self::assertSame( $failure, self::assert_throws( DeploymentStorageFailure::class, fn (): array => $this->execute_operation( 'install-plugin', $failure ), 'An uncertain outcome must not be answered.' ) );
 	}
 
 	#[RunInSeparateProcess]
@@ -329,36 +313,12 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		self::assertSame( 'That plugin or theme is already installed or managed. No package was overwritten.', $notice['message'] );
 	}
 
-	public function test_a_managed_row_whose_package_cannot_be_read_is_still_named_already_installed_or_managed(): void {
-		// The refusal says a managed row has the folder; the files may be gone, so there is no package to compare.
-		$plugins            = new OperationPluginRepository( $this->plugin() );
-		$plugins->unmanaged = true;
-		$result             = $this->execute_operation( 'install-plugin', DeploymentStorageFailure::folder_managed(), plugins: $plugins );
-
-		self::assertSame( 'failed', $result['status'] );
-		self::assertSame( 'package_already_exists', $result['outcome_code'] ?? null );
-	}
-
-	public function test_a_failure_that_is_not_the_admission_refusal_is_rethrown_unchanged(): void {
-		// A first install that ran and adopted the package, then failed its journal check: the folder is managed now, but this is not a harmless repeat.
-		$failure = DeploymentStorageFailure::inconsistent();
-
-		try {
-			$this->execute_operation( 'install-plugin', $failure );
-			self::fail( 'An uncertain outcome must not be answered.' );
-		} catch ( DeploymentStorageFailure $caught ) {
-			self::assertSame( $failure, $caught );
-		}
-	}
-
-	/** @return iterable<string, array{string}> */
-	public static function check_refusal_codes(): iterable {
-		foreach ( array( 'deployment_file_mods_disabled', 'policy_blocked', 'deployment_snapshot_changed', 'deployment_release_source_blocked', 'provider_unregistered', 'archive_limit_invalid' ) as $code ) {
-			yield $code => array( $code );
-		}
-	}
-
-	#[DataProvider( 'check_refusal_codes' )]
+	#[TestWith( array( 'deployment_file_mods_disabled' ), 'deployment_file_mods_disabled' )]
+	#[TestWith( array( 'policy_blocked' ), 'policy_blocked' )]
+	#[TestWith( array( 'deployment_snapshot_changed' ), 'deployment_snapshot_changed' )]
+	#[TestWith( array( 'deployment_release_source_blocked' ), 'deployment_release_source_blocked' )]
+	#[TestWith( array( 'provider_unregistered' ), 'provider_unregistered' )]
+	#[TestWith( array( 'archive_limit_invalid' ), 'archive_limit_invalid' )]
 	public function test_a_deployment_check_refusal_shows_its_own_copy_and_any_other_exception_stays_generic( string $code ): void {
 		$notice = $this->post_failed_operation( 'update-plugin', new DeploymentCheckFailure( $code, 'Internal detail that is never shown.' ), 400 );
 		self::assert_notice( $notice, 'ran_booster_refused_' . $code, omits: array( 'Internal detail', 'ran_booster_manual_action_failed' ) );
@@ -367,11 +327,5 @@ final class PackageOperationFailurePresentationTest extends PackageOperationServ
 		$this->reset_status_header();
 		$generic = $this->post_failed_operation( 'update-plugin', new RuntimeException( 'Internal detail that is never shown.' ) );
 		self::assert_notice( $generic, contains: array( 'Reference: ran_booster_manual_action_failed.' ), omits: array( 'Internal detail' ) );
-	}
-
-	public function test_a_multisite_refusal_at_perform_shows_its_closed_copy_without_raw_exception_text(): void {
-		$notice = $this->post_failed_operation( 'update-plugin', UnsupportedRuntimeException::multisite(), 400 );
-		self::assert_notice( $notice, 'ran_booster_refused_deployment_multisite_unsupported', omits: array( 'ran_booster_manual_action_failed', 'Booster managed operations are unavailable' ) );
-		self::assertSame( DeploymentOutcome::message_for_code( 'deployment_multisite_unsupported' ), $notice['message'] );
 	}
 }

@@ -5,11 +5,13 @@ name: Playwright smoke
 # live GitHub/Bitbucket calls) on standard GitHub-hosted $0 ubuntu-latest runners.
 #
 # Trigger cadence:
-# - pull_request: runs chromium-smoke and chromium-nojs-smoke when admin UI,
-#   core admin/runtime/WordPress/Deployment/Webhook PHP, Composer locks, E2E
-#   harness/journeys, Playwright config, or this workflow file change.
+# - pull_request: always runs the lightweight scope classifier and terminal
+#   "Playwright smoke" gate so branch rulesets never stall on non-UI PRs. When
+#   scoped UI/runtime/E2E paths change, runs chromium-smoke and
+#   chromium-nojs-smoke across two parallel shards (1/2 and 2/2); otherwise
+#   skips the browser shards and succeeds at the terminal gate.
 # - schedule: nightly on main (05:17 UTC) running chromium-full and chromium-nojs
-#   (non-blocking on PRs).
+#   in a single unsharded worker job.
 # - workflow_dispatch: manual on-demand run (defaults to full + no-JS for
 #   pre-release verification; optional suite=smoke override).
 
@@ -27,21 +29,6 @@ on:
   schedule:
     - cron: '17 5 * * *'
   pull_request:
-    paths:
-      - 'composer.json'
-      - 'composer.lock'
-      - 'views/**'
-      - 'assets/**'
-      - 'RAN/Admin/**'
-      - 'RAN/Deployment/**'
-      - 'RAN/Webhook/**'
-      - 'RAN/WordPress/**'
-      - 'RAN/Booster.php'
-      - 'RAN/Dashboard.php'
-      - 'RAN/Dispatcher.php'
-      - 'tests/e2e/**'
-      - 'playwright.config.*'
-      - '.github/workflows/e2e-smoke.yml'
 
 concurrency:
   group: e2e-smoke-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
@@ -51,11 +38,118 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect Playwright scope
+    # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      should-run: ${{ steps.scope.outputs.should-run }}
+      source-commit: ${{ steps.scope.outputs.source-commit }}
+    steps:
+      - name: Check out repository
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Classify Playwright run scope
+        id: scope
+        shell: bash
+        env:
+          RAN_DISPATCH_SUITE: ${{ inputs.suite }}
+          RAN_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RAN_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RAN_SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          source_commit="$RAN_SOURCE_SHA"
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+
+          should_run='false'
+          mode=''
+
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            [[ "$RAN_PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$RAN_PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+            test "$source_commit" = "$RAN_PR_HEAD_SHA"
+            test "$(git rev-parse HEAD)" = "$RAN_PR_HEAD_SHA"
+            mode='smoke'
+
+            if ! git cat-file -e "${RAN_PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$RAN_PR_BASE_SHA"
+            fi
+            merge_base="$(git merge-base "$RAN_PR_BASE_SHA" "$RAN_PR_HEAD_SHA")"
+            [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]
+
+            changed_file_list="$(mktemp)"
+            trap 'rm -f "$changed_file_list"' EXIT
+            git diff --no-renames --name-only -z "$merge_base" "$RAN_PR_HEAD_SHA" > "$changed_file_list"
+
+            while IFS= read -r -d '' changed_path; do
+              case "$changed_path" in
+                composer.json | composer.lock | RAN/Booster.php | RAN/Dashboard.php | RAN/Dispatcher.php | .github/workflows/e2e-smoke.yml)
+                  should_run='true'
+                  break
+                  ;;
+                views/* | assets/* | RAN/Admin/* | RAN/Deployment/* | RAN/Webhook/* | RAN/WordPress/* | tests/e2e/*)
+                  should_run='true'
+                  break
+                  ;;
+                playwright.config.*)
+                  if [[ "$changed_path" != */* ]]; then
+                    should_run='true'
+                    break
+                  fi
+                  ;;
+              esac
+            done < "$changed_file_list"
+          elif [[ "$GITHUB_EVENT_NAME" == 'schedule' ]]; then
+            should_run='true'
+            mode='full'
+          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            should_run='true'
+            if [[ "$RAN_DISPATCH_SUITE" == 'smoke' ]]; then
+              mode='smoke'
+            elif [[ "$RAN_DISPATCH_SUITE" == 'full' || -z "$RAN_DISPATCH_SUITE" ]]; then
+              mode='full'
+            else
+              printf 'Unsupported workflow_dispatch suite: %s\n' "$RAN_DISPATCH_SUITE" >&2
+              exit 1
+            fi
+          else
+            printf 'Unsupported event for Playwright workflow: %s\n' "$GITHUB_EVENT_NAME" >&2
+            exit 1
+          fi
+
+          printf 'Playwright scope: event=%s should_run=%s mode=%s source_commit=%s\n' \
+            "$GITHUB_EVENT_NAME" "$should_run" "$mode" "$source_commit"
+          {
+            printf 'should-run=%s\n' "$should_run"
+            printf 'mode=%s\n' "$mode"
+            printf 'source-commit=%s\n' "$source_commit"
+          } >> "$GITHUB_OUTPUT"
+
   playwright-smoke:
-    name: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'smoke')) && 'Playwright smoke (WordPress 7.2 / MySQL 8.4 / PHP 8.3)' || 'Playwright full + no-JS (WordPress 7.2 / MySQL 8.4 / PHP 8.3)' }}
+    name: Playwright smoke ${{ matrix.shard }}
+    needs: changes
+    if: ${{ needs.changes.outputs.should-run == 'true' && needs.changes.outputs.mode == 'smoke' }}
     # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: '1/2'
+            artifact_suffix: 'shard-1-of-2'
+          - shard: '2/2'
+            artifact_suffix: 'shard-2-of-2'
     permissions:
       contents: read
     services:
@@ -76,13 +170,13 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ needs.changes.outputs.source-commit }}
 
       - name: Verify exact source checkout
         id: source
         shell: bash
         env:
-          RAN_SOURCE_COMMIT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          RAN_SOURCE_COMMIT: ${{ needs.changes.outputs.source-commit }}
         run: |
           set -euo pipefail
           [[ "$RAN_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
@@ -178,7 +272,7 @@ jobs:
       - name: Run Playwright E2E helper unit checks
         run: node --test 'tests/e2e/**/*.test.mjs'
 
-      - name: Run Playwright journeys
+      - name: Run Playwright smoke journeys
         shell: bash
         env:
           CI: 'true'
@@ -190,15 +284,11 @@ jobs:
           RAN_E2E_DB_PASS: root
           RAN_E2E_DB_USER: root
           RAN_E2E_PLUGIN_ZIP: ${{ steps.archive.outputs.zip-path }}
+          RAN_E2E_SHARD: ${{ matrix.shard }}
           RAN_E2E_WP_VERSION: '7.2'
-          RAN_E2E_SUITE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.suite == 'smoke')) && 'smoke' || 'full' }}
         run: |
           set -euo pipefail
-          if [[ "$RAN_E2E_SUITE" == 'smoke' ]]; then
-            pnpm test:e2e:smoke
-          else
-            pnpm exec playwright test --project=chromium-full --project=chromium-nojs
-          fi
+          pnpm exec playwright test --project=chromium-smoke --project=chromium-nojs-smoke --shard="$RAN_E2E_SHARD"
 
       - name: Verify JUnit report has zero skipped tests
         shell: bash
@@ -230,7 +320,230 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-failure-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          name: playwright-failure-artifacts-smoke-${{ matrix.artifact_suffix }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results
           if-no-files-found: ignore
           retention-days: 7
+
+  playwright-full:
+    name: Playwright full + no-JS
+    needs: changes
+    if: ${{ needs.changes.outputs.should-run == 'true' && needs.changes.outputs.mode == 'full' }}
+    # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: wordpress_test
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=root"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.changes.outputs.source-commit }}
+
+      - name: Verify exact source checkout
+        id: source
+        shell: bash
+        env:
+          RAN_SOURCE_COMMIT: ${{ needs.changes.outputs.source-commit }}
+        run: |
+          set -euo pipefail
+          [[ "$RAN_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$RAN_SOURCE_COMMIT"
+          printf 'commit=%s\n' "$RAN_SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          version: 11.7.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Set up PHP and WP-CLI
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: mysqli, sodium, zip, curl
+          tools: composer:v2, wp-cli:2.12.0
+
+      - name: Verify pinned toolchain versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = 'v24.21.0'
+          test "$(pnpm --version)" = '11.7.0'
+          test "$(php -r 'echo PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION;')" = '8.3'
+
+      - name: Install Node.js dependencies
+        env:
+          CI: 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Read locked Playwright version
+        id: playwright-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright Chromium cache
+        id: playwright-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        continue-on-error: true
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-v1-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Chromium browser and system dependencies
+        shell: bash
+        env:
+          PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [[ "$PLAYWRIGHT_CACHE_HIT" == 'true' ]]; then
+            pnpm exec playwright install-deps chromium
+          else
+            pnpm exec playwright install --with-deps chromium
+          fi
+
+      - name: Save Playwright Chromium cache
+        if: ${{ success() && steps.playwright-cache.outcome == 'success' && steps.playwright-cache.outputs.cache-hit != 'true' && steps.playwright-cache.outputs.cache-primary-key != '' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        continue-on-error: true
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
+
+      - name: Build verified runtime archive
+        id: archive
+        shell: bash
+        env:
+          RAN_SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^[[:space:]]*\*[[:space:]]*Version:[[:space:]]*([^[:space:]]+).*/\1/p' ran-booster.php)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          test "$(jq -er '."."' .release-please-manifest.json)" = "$version"
+          test "$(sed -nE 's/^Stable tag:[[:space:]]*([^[:space:]]+).*/\1/p' readme.txt)" = "$version"
+          bash scripts/build-release.sh "$RAN_SOURCE_COMMIT" "$version"
+          archive="${GITHUB_WORKSPACE}/build/ran-booster-${version}.zip"
+          test -f "$archive"
+          unzip -tqq "$archive"
+          printf 'zip-path=%s\n' "$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Run Playwright E2E helper unit checks
+        run: node --test 'tests/e2e/**/*.test.mjs'
+
+      - name: Run Playwright full + no-JS journeys
+        shell: bash
+        env:
+          CI: 'true'
+          # Keep Axe in structured report mode until pre-existing Settings disclosure target-size findings are remediated separately.
+          RAN_E2E_AXE_MODE: report
+          RAN_E2E_DB_DISPOSABLE: '1'
+          RAN_E2E_DB_HOST: 127.0.0.1:3306
+          RAN_E2E_DB_NAME: wordpress_test
+          RAN_E2E_DB_PASS: root
+          RAN_E2E_DB_USER: root
+          RAN_E2E_PLUGIN_ZIP: ${{ steps.archive.outputs.zip-path }}
+          RAN_E2E_WP_VERSION: '7.2'
+        run: |
+          set -euo pipefail
+          pnpm exec playwright test --project=chromium-full --project=chromium-nojs
+
+      - name: Verify JUnit report has zero skipped tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # JavaScript template literals are passed literally to node -e.
+          node -e '
+            const fs = require("node:fs");
+            const xml = fs.readFileSync("test-results/junit.xml", "utf8");
+            const match = xml.match(/<testsuites\b[^>]*>/);
+            if (!match) {
+              throw new Error("Missing <testsuites> root in test-results/junit.xml.");
+            }
+            const readAttr = (name) => {
+              const attr = match[0].match(new RegExp(`\\b${name}="(\\d+)"`));
+              return attr ? Number.parseInt(attr[1], 10) : -1;
+            };
+            const tests = readAttr("tests");
+            const skipped = readAttr("skipped");
+            const failures = readAttr("failures");
+            const errors = readAttr("errors");
+            console.log(`Playwright JUnit summary: tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}`);
+            if (tests < 1 || skipped !== 0 || failures !== 0 || errors !== 0) {
+              process.exit(1);
+            }
+          '
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-failure-artifacts-full-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  playwright-smoke-gate:
+    name: Playwright smoke
+    if: ${{ !cancelled() }}
+    needs:
+      - changes
+      - playwright-smoke
+      - playwright-full
+    # Must stay on standard GitHub-hosted ubuntu-latest ($0 on public repos; never Blacksmith).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require applicable Playwright evidence
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          MODE: ${{ needs.changes.outputs.mode }}
+          PLAYWRIGHT_FULL_RESULT: ${{ needs.playwright-full.result }}
+          PLAYWRIGHT_SMOKE_RESULT: ${{ needs.playwright-smoke.result }}
+          SHOULD_RUN: ${{ needs.changes.outputs.should-run }}
+        run: |
+          set -euo pipefail
+          printf 'changes=%s should_run=%s mode=%s smoke=%s full=%s\n' \
+            "$CHANGES_RESULT" "$SHOULD_RUN" "$MODE" "$PLAYWRIGHT_SMOKE_RESULT" "$PLAYWRIGHT_FULL_RESULT"
+          test "$CHANGES_RESULT" = success
+          if [[ "$SHOULD_RUN" == 'false' ]]; then
+            test "$MODE" = smoke
+            test "$PLAYWRIGHT_SMOKE_RESULT" = skipped
+            test "$PLAYWRIGHT_FULL_RESULT" = skipped
+            printf 'Skipped Playwright smoke: no UI/runtime paths changed.\n'
+          elif [[ "$SHOULD_RUN" == 'true' && "$MODE" == 'smoke' ]]; then
+            test "$PLAYWRIGHT_SMOKE_RESULT" = success
+            test "$PLAYWRIGHT_FULL_RESULT" = skipped
+          elif [[ "$SHOULD_RUN" == 'true' && "$MODE" == 'full' ]]; then
+            test "$PLAYWRIGHT_FULL_RESULT" = success
+            test "$PLAYWRIGHT_SMOKE_RESULT" = skipped
+          else
+            printf 'Unsupported Playwright gate state: should_run=%s mode=%s\n' "$SHOULD_RUN" "$MODE" >&2
+            exit 1
+          fi

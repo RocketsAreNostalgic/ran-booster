@@ -283,11 +283,309 @@ final class ReleaseWorkflowContractTest extends TestCase {
 	}
 
 	public function test_workflow_actions_are_pinned_to_immutable_commits(): void {
-		foreach ( array( 'quality.yml', 'release-please.yml' ) as $workflow_name ) {
+		foreach ( array( 'quality.yml', 'release-please.yml', 'e2e-smoke.yml' ) as $workflow_name ) {
 			self::assertGreaterThan( 0, preg_match_all( '/^\s*uses:\s*[^.\s][^@\s]*@([^\s#]+)/m', $this->workflow( $workflow_name ), $matches ) );
 			foreach ( $matches[1] as $reference ) {
 				self::assertMatchesRegularExpression( '/^[0-9a-f]{40}$/', $reference, $workflow_name . ' has a mutable action reference.' );
 			}
+		}
+	}
+
+	public function test_e2e_smoke_uses_always_run_gate_path_filter_and_two_way_sharding(): void {
+		$workflow = $this->workflow( 'e2e-smoke.yml' );
+
+		self::assertStringNotContainsString( "\t", $workflow, 'e2e-smoke.yml must not embed raw TAB bytes.' );
+		self::assert_fragments(
+			$workflow,
+			array(
+				"  schedule:\n    - cron: '17 5 * * *'\n  pull_request:\n",
+				'runs-on: ubuntu-latest',
+			),
+			array(
+				"pull_request:\n    paths:",
+				'dorny/paths-filter',
+				'blacksmith',
+			)
+		);
+
+		// Never interpolate untrusted GitHub expressions inside run: shell blocks.
+		self::assertGreaterThan(
+			0,
+			preg_match_all( '/^        run: (?:\|\n(?:^          [^\n]*\n|^\n)+|[^\n]+)/m', $workflow, $run_matches )
+		);
+		foreach ( $run_matches[0] as $run_block ) {
+			self::assertStringNotContainsString( '${{', $run_block, 'e2e-smoke.yml run block must pass values via env, not inline expressions.' );
+		}
+
+		$changes = $this->job_block( $workflow, 'changes' );
+		self::assert_fragments(
+			$changes,
+			array(
+				'name: Detect Playwright scope',
+				'runs-on: ubuntu-latest',
+				"permissions:\n      contents: read\n",
+				'mode: ${{ steps.scope.outputs.mode }}',
+				'should-run: ${{ steps.scope.outputs.should-run }}',
+				'source-commit: ${{ steps.scope.outputs.source-commit }}',
+				'persist-credentials: false',
+				'git diff --no-renames --name-only -z "$merge_base" "$RAN_PR_HEAD_SHA"',
+			)
+		);
+
+		$smoke = $this->job_block( $workflow, 'playwright-smoke' );
+		self::assert_fragments(
+			$smoke,
+			array(
+				'name: Playwright smoke ${{ matrix.shard }}',
+				'needs: changes',
+				"if: \${{ needs.changes.outputs.should-run == 'true' && needs.changes.outputs.mode == 'smoke' }}",
+				'fail-fast: false',
+				"- shard: '1/2'\n            artifact_suffix: 'shard-1-of-2'",
+				"- shard: '2/2'\n            artifact_suffix: 'shard-2-of-2'",
+				'ref: ${{ needs.changes.outputs.source-commit }}',
+				'RAN_E2E_SHARD: ${{ matrix.shard }}',
+				'pnpm exec playwright test --project=chromium-smoke --project=chromium-nojs-smoke --shard="$RAN_E2E_SHARD"',
+				'name: playwright-failure-artifacts-smoke-${{ matrix.artifact_suffix }}-${{ github.run_id }}-${{ github.run_attempt }}',
+			)
+		);
+
+		$full = $this->job_block( $workflow, 'playwright-full' );
+		self::assert_fragments(
+			$full,
+			array(
+				'name: Playwright full + no-JS',
+				'needs: changes',
+				"if: \${{ needs.changes.outputs.should-run == 'true' && needs.changes.outputs.mode == 'full' }}",
+				'ref: ${{ needs.changes.outputs.source-commit }}',
+				'pnpm exec playwright test --project=chromium-full --project=chromium-nojs',
+				'name: playwright-failure-artifacts-full-${{ github.run_id }}-${{ github.run_attempt }}',
+			),
+			array( '--shard=' )
+		);
+
+		$gate = $this->job_block( $workflow, 'playwright-smoke-gate' );
+		self::assert_fragments(
+			$gate,
+			array(
+				"name: Playwright smoke\n    if: \${{ !cancelled() }}",
+				"- changes\n      - playwright-smoke\n      - playwright-full",
+				'CHANGES_RESULT: ${{ needs.changes.result }}',
+				'SHOULD_RUN: ${{ needs.changes.outputs.should-run }}',
+				'MODE: ${{ needs.changes.outputs.mode }}',
+				'PLAYWRIGHT_SMOKE_RESULT: ${{ needs.playwright-smoke.result }}',
+				'PLAYWRIGHT_FULL_RESULT: ${{ needs.playwright-full.result }}',
+			)
+		);
+	}
+
+	public function test_e2e_smoke_gate_rejects_missing_or_failed_evidence(): void {
+		$workflow = $this->workflow( 'e2e-smoke.yml' );
+		self::assertSame( 1, preg_match( '/^  playwright-smoke-gate:\n(?:(?!^  [a-z]).)*?^        run: \|\n((?:^          [^\n]*\n|^\n)+)/ms', $workflow, $matches ) );
+		$script = preg_replace( '/^          /m', '', $matches[1] ?? self::fail( 'Expected the terminal playwright-smoke-gate script.' ) );
+		self::assertIsString( $script );
+
+		$valid_states = array(
+			array( 'false', 'smoke', array( 'success', 'skipped', 'skipped' ) ),
+			array( 'true', 'smoke', array( 'success', 'success', 'skipped' ) ),
+			array( 'true', 'full', array( 'success', 'skipped', 'success' ) ),
+		);
+		$keys         = array( 'CHANGES_RESULT', 'PLAYWRIGHT_SMOKE_RESULT', 'PLAYWRIGHT_FULL_RESULT' );
+		$cases        = array(
+			array( '', '', array( 'success', 'skipped', 'skipped' ), false ),
+			array( 'false', 'full', array( 'success', 'skipped', 'skipped' ), false ),
+			array( 'false', '', array( 'success', 'skipped', 'skipped' ), false ),
+			array( 'true', '', array( 'success', 'success', 'skipped' ), false ),
+			array( 'true', 'unknown', array( 'success', 'success', 'skipped' ), false ),
+			array( 'maybe', 'smoke', array( 'success', 'success', 'skipped' ), false ),
+		);
+
+		foreach ( $valid_states as [ $should_run, $mode, $valid_results ] ) {
+			$cases[] = array( $should_run, $mode, $valid_results, true );
+			foreach ( $valid_results as $index => $expected_result ) {
+				foreach ( array( 'success', 'failure', 'cancelled', 'skipped', '', 'unknown', null ) as $result ) {
+					if ( $expected_result === $result ) {
+						continue;
+					}
+					$changed           = $valid_results;
+					$changed[ $index ] = $result;
+					$cases[]           = array( $should_run, $mode, $changed, false );
+				}
+			}
+		}
+
+		foreach ( $cases as [ $should_run, $mode, $results, $should_pass ] ) {
+			$environment               = array_filter( array_combine( $keys, $results ), static fn( ?string $result ): bool => null !== $result );
+			$environment['SHOULD_RUN'] = $should_run;
+			$environment['MODE']       = $mode;
+
+			[ $exit_code, $stdout, $stderr ] = $this->run_bash( $script, null, $environment );
+			self::assertSame( $should_pass, 0 === $exit_code, $should_run . '/' . $mode . ': ' . implode( ', ', $environment ) . "\n" . $stdout . $stderr );
+			if ( $should_pass && 'false' === $should_run ) {
+				self::assertStringContainsString( 'Skipped Playwright smoke: no UI/runtime paths changed.', $stdout );
+			}
+		}
+	}
+
+	public function test_e2e_smoke_changes_classifier_matches_scoped_paths_and_fails_closed(): void {
+		$workflow = $this->workflow( 'e2e-smoke.yml' );
+		self::assertSame( 1, preg_match( '/^  changes:\n(?:(?!^  [a-z]).)*?^        run: \|\n((?:^          [^\n]*\n|^\n)+)/ms', $workflow, $matches ) );
+		$script = preg_replace( '/^          /m', '', $matches[1] ?? self::fail( 'Expected the changes classifier script.' ) );
+		self::assertIsString( $script );
+
+		$temp_dir = sys_get_temp_dir() . '/ran-e2e-scope-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary git fixture for workflow path-filter contract verification.
+		self::assertTrue( mkdir( $temp_dir, 0700, true ) );
+		$output_file = $temp_dir . '/github-output.txt';
+
+		try {
+			$repo = $temp_dir . '/repo';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary git fixture repository.
+			self::assertTrue( mkdir( $repo, 0700, true ) );
+
+			$init_script                = <<<'BASH'
+set -euo pipefail
+git init -q
+git config user.name 'Test'
+git config user.email 'test@example.com'
+mkdir -p docs views/admin RAN/Admin playwright.config.dir
+printf 'base\n' > docs/guide.md
+printf 'base\n' > views/admin/page.php
+printf 'base\n' > RAN/Admin/Screen.php
+git add -A
+git commit -q -m 'base'
+BASH;
+			[ $init_code, , $init_err ] = $this->run_bash( $init_script, $repo );
+			self::assertSame( 0, $init_code, $init_err );
+			[ $sha_code, $base_sha ] = $this->run_bash( 'git rev-parse HEAD', $repo );
+			self::assertSame( 0, $sha_code );
+			$base_sha = trim( $base_sha );
+
+			/**
+			 * @param array<string, string> $env
+			 * @return array{int, array<string, string>, string}
+			 */
+			$run_classifier = function ( array $env ) use ( $script, $repo, $output_file ): array {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Reset temporary GITHUB_OUTPUT capture file.
+				self::assertNotFalse( file_put_contents( $output_file, '' ) );
+				$env['GITHUB_OUTPUT']       = $output_file;
+				[ $code, $stdout, $stderr ] = $this->run_bash( $script, $repo, $env );
+				$outputs                    = array();
+				$raw                        = file_get_contents( $output_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read temporary GITHUB_OUTPUT capture file.
+				if ( is_string( $raw ) ) {
+					$lines = preg_split( '/\r?\n/', trim( $raw ) );
+					if ( is_array( $lines ) ) {
+						foreach ( $lines as $line ) {
+							if ( str_contains( $line, '=' ) ) {
+								[ $k, $v ]     = explode( '=', $line, 2 );
+								$outputs[ $k ] = $v;
+							}
+						}
+					}
+				}
+				return array( $code, $outputs, $stdout . $stderr );
+			};
+
+			// Schedule and workflow_dispatch paths.
+			[ $code, $out, $log ] = $run_classifier(
+				array(
+					'GITHUB_EVENT_NAME'  => 'schedule',
+					'RAN_DISPATCH_SUITE' => '',
+					'RAN_PR_BASE_SHA'    => '',
+					'RAN_PR_HEAD_SHA'    => '',
+					'RAN_SOURCE_SHA'     => $base_sha,
+				)
+			);
+			self::assertSame( 0, $code, $log );
+			self::assertSame(
+				array(
+					'should-run'    => 'true',
+					'mode'          => 'full',
+					'source-commit' => $base_sha,
+				),
+				$out
+			);
+
+			[ $code, $out, $log ] = $run_classifier(
+				array(
+					'GITHUB_EVENT_NAME'  => 'workflow_dispatch',
+					'RAN_DISPATCH_SUITE' => 'smoke',
+					'RAN_PR_BASE_SHA'    => '',
+					'RAN_PR_HEAD_SHA'    => '',
+					'RAN_SOURCE_SHA'     => $base_sha,
+				)
+			);
+			self::assertSame( 0, $code, $log );
+			self::assertSame(
+				array(
+					'should-run'    => 'true',
+					'mode'          => 'smoke',
+					'source-commit' => $base_sha,
+				),
+				$out
+			);
+
+			[ $code ] = $run_classifier(
+				array(
+					'GITHUB_EVENT_NAME'  => 'workflow_dispatch',
+					'RAN_DISPATCH_SUITE' => 'invalid',
+					'RAN_PR_BASE_SHA'    => '',
+					'RAN_PR_HEAD_SHA'    => '',
+					'RAN_SOURCE_SHA'     => $base_sha,
+				)
+			);
+			self::assertNotSame( 0, $code );
+
+			// Pull request commits against base_sha.
+			$pr_cases = array(
+				array( 'docs-only', 'printf "edit\n" >> docs/guide.md', 'false' ),
+				array( 'nested-playwright-dir', 'printf "x\n" > playwright.config.dir/note.txt', 'false' ),
+				array( 'views-change', 'printf "edit\n" >> views/admin/page.php', 'true' ),
+				array( 'playwright-config', 'printf "export default {};\n" > playwright.config.mjs', 'true' ),
+				array( 'rename-out-of-admin', 'git mv RAN/Admin/Screen.php docs/moved-screen.php', 'true' ),
+			);
+
+			foreach ( $pr_cases as [ $label, $mutation, $expected_should_run ] ) {
+				[ $c_code, $head_sha, $c_err ] = $this->run_bash(
+					"set -euo pipefail\ngit checkout -q -B " . escapeshellarg( $label ) . ' ' . escapeshellarg( $base_sha ) . "\n" . $mutation . "\ngit add -A\ngit commit -q -m " . escapeshellarg( $label ) . "\ngit rev-parse HEAD\n",
+					$repo
+				);
+				self::assertSame( 0, $c_code, $label . ': ' . $c_err );
+				$head_sha = trim( $head_sha );
+
+				[ $code, $out, $log ] = $run_classifier(
+					array(
+						'GITHUB_EVENT_NAME'  => 'pull_request',
+						'RAN_DISPATCH_SUITE' => '',
+						'RAN_PR_BASE_SHA'    => $base_sha,
+						'RAN_PR_HEAD_SHA'    => $head_sha,
+						'RAN_SOURCE_SHA'     => $head_sha,
+					)
+				);
+				self::assertSame( 0, $code, $label . ': ' . $log );
+				self::assertSame(
+					array(
+						'should-run'    => $expected_should_run,
+						'mode'          => 'smoke',
+						'source-commit' => $head_sha,
+					),
+					$out,
+					$label
+				);
+			}
+
+			// Mismatched HEAD vs RAN_PR_HEAD_SHA must fail closed.
+			[ $code ] = $run_classifier(
+				array(
+					'GITHUB_EVENT_NAME'  => 'pull_request',
+					'RAN_DISPATCH_SUITE' => '',
+					'RAN_PR_BASE_SHA'    => $base_sha,
+					'RAN_PR_HEAD_SHA'    => $base_sha,
+					'RAN_SOURCE_SHA'     => $base_sha,
+				)
+			);
+			self::assertNotSame( 0, $code );
+		} finally {
+			$this->run_bash( 'rm -rf ' . escapeshellarg( $temp_dir ) );
 		}
 	}
 

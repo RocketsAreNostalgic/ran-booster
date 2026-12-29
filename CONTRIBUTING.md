@@ -11,24 +11,34 @@ pnpm check
 
 `composer check` is the ordinary non-mutating PHP aggregate. It retains localisation/generated-state checks, deterministic tests, Admin Shell verification, the independent `lint:syntax` parser sweep, `standards` (PHPCS/WPCS/PHPCompatibility), and the existing blocking `analyze` contract. `composer standards:fix` is the matching mutating PHPCBF command and is not part of the required check.
 
-Full CI runs `Repository quality` and `Development analysis` in parallel after
-`Runtime archive`, both at its exact source commit. Repository quality runs
-`composer check:repository` and unchanged
-`pnpm check`. Both `check` and `check:repository` run `i18n:check` first, which checks that
+Full CI starts with `Classify quality lane` (`classify`), then runs `Runtime archive`,
+`Asset quality`, `Repository quality`, `Unit tests` (`1/3`, `2/3`), `Development analysis`
+(`1/2`, `2/2`), `PHP 8.5`/`8.6 unit suite` (`1/2`, `2/2`), and `Windows portability` in
+parallel at the exact source commit. `Asset quality` runs `pnpm check`. `Repository quality`
+runs `composer check:repository` with `PHPUNIT_UNIT_SHARD=3/3`, while `Unit tests` runs
+`composer test:unit:remaining` for shards `1/3` and `2/3` via `scripts/phpunit-unit-shard.php`
+so all three shards cover the full PHPUnit `Unit Tests` suite with zero overlap or omissions.
+Both `check` and `check:repository` run `i18n:check` first, which checks that
 the strings extract cleanly (the translation template is generated in the release build and is
 not committed), then the shared `check:common` stages; the former ends with complete `analyze`, the latter
 with `analyze:production`. Development analysis runs `composer analyze:development` with four
 workers and no cache, as two matrix legs: `PHPSTAN_DEVELOPMENT_SHARD` set to `1/2` or `2/2`
 gives each leg a disjoint half of the complete analysis groups, keeping the batched group and
-each isolated file whole. Unset, the runner analyses every group, as `composer check` does locally. Together the PHP commands expand to the complete local
+each isolated file whole. Unset, the runner analyses every group, as `composer check` does locally.
+After `Runtime archive` verifies the exact ZIP, the installed WordPress/database matrix
+(including WordPress 7.2 split across parallel `core`, `releases`, and `switch` legs on MySQL 8.4
+and MariaDB 10.11), installed PHP ceiling proofs (`php-ceiling`), and `plugin-check` run in parallel.
+Together the PHP commands expand to the complete local
 `composer check` contract, with each analysis run once. Local `composer analyze`
 still runs production followed by development analysis. The required local gates
-remain `composer check` and `pnpm check`. Terminal `Quality` requires both jobs and the WordPress matrix
+remain `composer check` and `pnpm check`. Terminal `Quality` requires all full-lane jobs
 on the full lane; the release-candidate lane requires those jobs to be skipped
 and retains exact archive and candidate install readback. This adds evidence,
 without changing release admission or artifact promotion.
 
-Some checks run outside `Quality`, including the browser tests and the live GitHub test. See
+Some checks run outside `Quality`, including `Playwright smoke` (which always reports its
+fail-closed `Playwright smoke` gate on every pull request and shards UI/runtime smoke journeys
+2-way across `Playwright smoke 1/2` and `Playwright smoke 2/2`) and `Live provider smoke`. See
 [Black-box verification](docs/ci-architecture.md#black-box-verification) for what each one proves
 and when it runs.
 
@@ -252,11 +262,14 @@ The isolated development sweep can exceed Composer's five-minute process limit.
 Only after production analysis, the `analyze` script invokes Composer's built-in
 timeout override before running that sweep; every analyzer exit remains blocking.
 The repository-quality CI job retains a bounded thirty-minute limit for dependency
-setup, the complete PHP contract and frontend checks. Installed WordPress/database
-checks start alongside repository quality after the exact runtime archive is
-verified. Each installed lane still verifies the source and artifact identity;
-the final Quality job requires both repository and installed checks to succeed.
-Release candidates retain their separate install-readback path.
+setup and the PHP repository quality contract (frontend checks run in parallel in
+`Asset quality`, and unit shards `1/3`–`2/3` run in parallel in `Unit tests`).
+Installed WordPress/database checks start after `Runtime archive` verifies the
+exact ZIP, while `Asset quality`, `Repository quality`, `Unit tests`,
+`Development analysis`, `PHP 8.5`/`8.6 unit suite`, and `Windows portability`
+fan out directly from `Classify quality lane`. Each installed lane still verifies
+the source and artifact identity; the final Quality job requires every applicable
+lane to succeed. Release candidates retain their separate install-readback path.
 
 The old 312-file pending inventory is removed. PR261 established 708 directly
 analyzed files out of 710 maintained PHP files; subsequent files enter analysis

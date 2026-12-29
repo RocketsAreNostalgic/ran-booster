@@ -21,6 +21,7 @@ use ReflectionMethod;
 use RAN\Admin\AdminAddOnContext;
 use RAN\Admin\AdminAddOnRegistry;
 use RAN\Admin\AdminAddOnTab;
+use RAN\Admin\Component\AdminIcon;
 use RAN\Extension\ExtensionMetadata;
 use RAN\Tests\Support\CapturesBoosterLog;
 
@@ -49,7 +50,7 @@ final class AdminAddOnRegistryTest extends TestCase {
 		);
 
 		self::assertSame( array( 'add_on_api_version' ), $registry_parameters );
-		self::assertSame( array( 'tab_key', 'booster_url', 'scope', 'add_on_api_version' ), $context_parameters );
+		self::assertSame( array( 'tab_key', 'booster_url', 'scope', 'add_on_api_version', 'extension' ), $context_parameters );
 		self::assertNotContains( 'logging', $registry_parameters );
 		self::assertNotContains( 'logger', $context_parameters );
 		self::assertNotContains( 'facades', $context_parameters );
@@ -274,14 +275,15 @@ final class AdminAddOnRegistryTest extends TestCase {
 		self::assertTrue( $tab->supports( $this->context( 'compatible', 18 ) ) );
 	}
 
-	public function test_tab_supports_optional_extension_metadata_with_null_default(): void {
+	public function test_tab_supports_optional_extension_metadata_with_null_default_and_context_identity_mark(): void {
 		$legacy = new AdminAddOnTab( 'ran-booster-legacy', 'legacy', 'Legacy', static function (): void {} );
 		self::assertNull( $legacy->extension() );
 
 		$extension = new ExtensionMetadata(
 			version: '2.0.0-beta.1',
 			homepage_url: 'https://example.test/addon',
-			short_label: 'Addon'
+			primary_color: '#1868db',
+			secondary_color: '#f2efe5'
 		);
 		$tab       = new AdminAddOnTab(
 			'ran-booster-example',
@@ -294,6 +296,27 @@ final class AdminAddOnRegistryTest extends TestCase {
 		);
 
 		self::assertSame( $extension, $tab->extension() );
+
+		$registry = new AdminAddOnRegistry( 18 );
+		self::assertTrue( $registry->register( $legacy ) );
+		self::assertTrue( $registry->register( $tab ) );
+		$registry->seal();
+
+		self::assertSame( array( 'ran-booster-example' => $extension ), $registry->extensions() );
+
+		$legacy_context = $registry->context_for( $legacy, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=legacy', 'site' );
+		self::assertSame(
+			AdminIcon::identity_mark( null, '', true, AdminIcon::FALLBACK_ADDON ),
+			$legacy_context->identity_mark_html()
+		);
+
+		$branded_context = $registry->context_for( $tab, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=example', 'site' );
+		self::assertSame(
+			AdminIcon::identity_mark( $extension, '', true, AdminIcon::FALLBACK_ADDON ),
+			$branded_context->identity_mark_html()
+		);
+		self::assertStringContainsString( 'ran-booster-identity-mark--tinted', $branded_context->identity_mark_html() );
+		self::assertStringContainsString( '--ran-booster-identity-mark-bg: #f2efe5; --ran-booster-identity-mark-color: #1868db;', $branded_context->identity_mark_html() );
 	}
 
 	private function tab( string $key ): AdminAddOnTab {

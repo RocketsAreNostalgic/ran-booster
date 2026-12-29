@@ -329,9 +329,8 @@ final class ExtensionsPageTest extends TestCase {
 		self::assert_omits_all( $output, array( 'private path', 'plugin-card' ) );
 	}
 
-	public function test_active_provider_extension_renders_contrast_guarded_booster_tile_without_vendor_paths(): void {
-		$extensions = array(
-			array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url', 'manual_install_url' ), '' )
+	public function test_curated_artwork_stays_stable_when_active_and_fallback_tile_renders_only_without_image_url(): void {
+		$curated_extension = array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url', 'manual_install_url' ), '' )
 			+ array_fill_keys( array( 'features', 'requirements' ), array() )
 			+ array(
 				'id'                            => 'ran-booster-bitbucket',
@@ -352,22 +351,71 @@ final class ExtensionsPageTest extends TestCase {
 				'selected_release_is_installed' => true,
 				'support_url'                   => 'https://example.test/issues',
 				'docs_url'                      => 'https://example.test/docs',
-			),
+			);
+
+		// Curated static 128x128 SVG stays rendered in both active and inactive states (no active-state visual snap).
+		$provider_extensions = array( 'bb' => $this->extension_metadata( '#1868DB', '#10364E' ) );
+		$active_curated_html = $this->render_extensions_view( array( $curated_extension ), $provider_extensions );
+		self::assert_contains_all(
+			$active_curated_html,
+			array(
+				'<img class="plugin-icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" alt="">',
+				'<img class="ran-booster-extension-banner__icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">',
+				'RAN Booster for Bitbucket Cloud',
+			)
+		);
+		self::assertStringNotContainsString( 'ran-booster-extension-tile', $active_curated_html );
+
+		$inactive_curated           = $curated_extension;
+		$inactive_curated['active'] = false;
+		self::assert_contains_all(
+			$this->render_extensions_view( array( $inactive_curated ), $provider_extensions ),
+			array(
+				'<img class="plugin-icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" alt="">',
+				'<img class="ran-booster-extension-banner__icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">',
+			)
 		);
 
-		$active_html = $this->render_extensions_view( $extensions, array( 'bb' => $this->extension_metadata( '#0052CC' ) ) );
-		self::assert_contains_all( $active_html, array( '<svg class="plugin-icon ran-booster-extension-tile" style="--ran-ext-accent: #0052cc;"', '<svg class="ran-booster-extension-banner__icon ran-booster-extension-tile" style="--ran-ext-accent: #0052cc;"', 'RAN Booster for Bitbucket Cloud' ) );
-		self::assert_omits_all( $active_html, array( 'd="M1 2h14v12H1z"', 'ran-booster-extension-icon--live' ) );
+		// Extensions without a curated image_url render the Series 0100 fallback tile, resolving provider or add-on metadata without custom icon_paths.
+		$no_artwork_provider              = $curated_extension;
+		$no_artwork_provider['image_url'] = '';
+		$provider_fallback_html           = $this->render_extensions_view( array( $no_artwork_provider ), $provider_extensions );
+		self::assert_contains_all(
+			$provider_fallback_html,
+			array(
+				'<svg class="plugin-icon ran-booster-extension-tile"',
+				'<svg class="ran-booster-extension-banner__icon ran-booster-extension-tile"',
+				'fill="#f2efe5"',
+				'<path fill="#10364e" d="M5.63 8.55',
+				'<path fill="#1868db" d="M4.85 13.00',
+				'<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#1868db"/>',
+			)
+		);
+		self::assertStringNotContainsString( 'd="M1 2h14v12H1z"', $provider_fallback_html );
 
 		// Low-contrast primary_color falls back to Booster Navy (#10364e).
-		$fallback_metadata = array( 'bb' => $this->extension_metadata( '#facc15' ) );
-		$fallback_html     = $this->render_extensions_view( $extensions, $fallback_metadata );
-		self::assertStringContainsString( '<svg class="plugin-icon ran-booster-extension-tile" style="--ran-ext-accent: #10364e;"', $fallback_html );
-		self::assertStringNotContainsString( '#facc15', $fallback_html );
+		$low_contrast_html = $this->render_extensions_view( array( $no_artwork_provider ), array( 'bb' => $this->extension_metadata( '#facc15' ) ) );
+		self::assertStringContainsString( '<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#10364e"/>', $low_contrast_html );
+		self::assertStringNotContainsString( '#facc15', $low_contrast_html );
 
-		// Inactive extensions keep the bundled static 128x128 SVG artwork.
-		$extensions[0]['active'] = false;
-		self::assert_contains_all( $this->render_extensions_view( $extensions, $fallback_metadata ), array( '<img class="plugin-icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" alt="">', '<img class="ran-booster-extension-banner__icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">' ) );
+		// Non-provider add-on without image_url resolves ExtensionMetadata from AdminAddOnRegistry ($add_on_extensions).
+		$no_artwork_addon                  = $no_artwork_provider;
+		$no_artwork_addon['id']            = 'ran-booster-custom-addon';
+		$no_artwork_addon['provider_code'] = '';
+		$addon_fallback_html               = $this->render_extensions_view(
+			array( $no_artwork_addon ),
+			array(),
+			array( 'ran-booster-custom-addon' => $this->extension_metadata( '#428bca' ) )
+		);
+		self::assert_contains_all(
+			$addon_fallback_html,
+			array(
+				'<svg class="plugin-icon ran-booster-extension-tile"',
+				'class="ran-booster-extension-tile__mark ran-booster-extension-tile__mark--stroke" transform="translate(32 16) scale(2.6667)" fill="none" stroke="#428bca"',
+				'<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#428bca"/>',
+			)
+		);
+		self::assertStringNotContainsString( 'd="M1 2h14v12H1z"', $addon_fallback_html );
 	}
 
 	private function define_apis( int $provider, int $addon, int $portability, int $interaction ): void {
@@ -398,19 +446,20 @@ final class ExtensionsPageTest extends TestCase {
 	/**
 	 * @param list<array<string, mixed>>       $extensions
 	 * @param array<string, ExtensionMetadata> $provider_extensions
+	 * @param array<string, ExtensionMetadata> $add_on_extensions
 	 */
-	private function render_extensions_view( array $extensions, array $provider_extensions ): string {
+	private function render_extensions_view( array $extensions, array $provider_extensions, array $add_on_extensions = array() ): string {
 		$plugins_url = 'https://example.test/wp-admin/plugins.php';
 		self::assertNotEmpty( $extensions );
-		self::assertNotEmpty( $provider_extensions );
+		self::assertTrue( array() !== $provider_extensions || array() !== $add_on_extensions );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/extensions.php';
 
 		return (string) ob_get_clean();
 	}
 
-	private function extension_metadata( string $primary_color ): ExtensionMetadata {
-		return new ExtensionMetadata( primary_color: $primary_color, icon_view_box: '0 0 16 16', icon_paths: array( 'M1 2h14v12H1z' ) );
+	private function extension_metadata( string $primary_color, ?string $secondary_color = null ): ExtensionMetadata {
+		return new ExtensionMetadata( primary_color: $primary_color, secondary_color: $secondary_color, icon_view_box: '0 0 16 16', icon_paths: array( 'M1 2h14v12H1z' ) );
 	}
 
 	private function booster(): Booster {

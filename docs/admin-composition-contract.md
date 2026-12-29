@@ -1150,13 +1150,13 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
   (`views/settings.php`, `gear`), `Troubleshooting`
   (`views/troubleshooting.php`, `tools`), and `Documentation`
   (`views/documentation.php`, `book`) — alongside the 1-icon-per-layer entity
-  progression: Layer 1 Git Provider (`provider.php`, `40x40` unaltered provider
-  brand mark or `git-host`), Layer 2 Repository (`RepositoryDetailRenderer`,
-  `40x40` MIT Primer Octicons `git-merge` `repo` glyph with the unaltered `14px`
-  provider mark in Row 2), Layer 3 Package (`packages/edit.php`,
-  `packages/index.php`, `packages/create.php`, `40x40` `blocks` or `site-frame`
-  with the unaltered `14px` provider mark in Row 2), and Transporter
-  (`portability.php`, `40x40` `transporter`).
+  progression: Layer 1 Git Provider (`provider.php`, `40x40` contrast-guarded
+  extension brand mark or Series 0100 `git-host` fallback), Layer 2 Repository
+  (`RepositoryDetailRenderer`, `40x40` MIT Primer Octicons `git-merge` `repo`
+  glyph with the `14px` provider mark in Row 2), Layer 3 Package
+  (`packages/edit.php`, `packages/index.php`, `packages/create.php`, `40x40`
+  `blocks` or `site-frame` with the `14px` provider mark in Row 2), and
+  Transporter (`portability.php`, `40x40` `transporter`).
 - **Canonical 5-step icon scale & single muted tone:** Admin UI icons render
   exclusively through `AdminIcon` or `NoticeIcon` (zero raw inline `<svg>` in
   `views/`) using one muted tone (`.ran-booster-icon--muted`, `#50575e`;
@@ -1168,15 +1168,17 @@ rendered server-side by `RAN\Admin\Component\AdminIcon`
   action buttons, and `14px` for inline/table/aside metadata, activity
   operations, Troubleshooting sub-tabs, source-choice controls, and Documentation
   sidebar `<h4>`.
-- **Referential brand marks & forced-colors contract:** Every `AdminIcon` glyph
-  and identity mark emits `aria-hidden="true" focusable="false"`. Provider
-  marks from `RAN\Extension\ExtensionMetadata::$icon_paths` are used strictly
-  for small (`14px`–`22px`) unobstructed referential service wayfinding — never
-  as `128x128` extension directory listing icons or banners, and never overlaid
-  with corner badges. Brand colours apply only when `>= 3:1` WCAG non-text
-  contrast holds against WordPress's `#f0f0f1` admin canvas (which also
-  guarantees `>= 3:1` against `#ffffff`), and `@media (forced-colors: active)`
-  resets marks and icons to `Canvas` / `CanvasText`.
+- **Extension branding, 3-surface cap & forced-colors contract:** Every
+  `AdminIcon` glyph and identity mark emits `aria-hidden="true" focusable="false"`,
+  never overlays corner badges, never renders third-party
+  `ExtensionMetadata::$icon_paths` at `128x128`, and collapses cleanly to
+  `Canvas` / `CanvasText` under `@media (forced-colors: active)`. Curated
+  Extensions cards keep their static `128x128` SVG across inactive and active
+  states, reserving `AdminIcon::extension_tile_markup()` for entries without a
+  curated `image_url`. See
+  [Extension icons and branding contract](provider-extension-contract.md#extension-icons-and-branding-contract)
+  for the full three-case color model, role fallbacks, non-provider
+  3-surface cap, and feature-detection contract.
 - **DOM focus order:** `.ran-booster-package-summary` remains in its natural
   DOM order after the main column (never reordered visually with CSS `order`).
 
@@ -2334,11 +2336,15 @@ When selected, Core creates an immutable `AdminAddOnContext` only after the
 scope-dependent administrator capability check (`manage_network_options` for
 `network` scope, `manage_options` for `site` scope). The context supplies the
 tab key, canonical Booster URL, `site` or `network` administration scope, the
-Add-on API version, and `AdminAddOnContext::can_manage(): bool` to report
-whether the current user holds Core's required administrator capability for
-that scope. It does not expose the service container, repositories,
-credentials, secrets or arbitrary Core models. Core contains a renderer failure
-and keeps the remaining dashboard usable.
+Add-on API version, `AdminAddOnContext::can_manage(): bool` to report whether
+the current user holds Core's required administrator capability for that scope,
+and `AdminAddOnContext::identity_mark_html(): string` to render the framed
+`40x40` identity mark from `AdminAddOnTab::extension()` inside the add-on's own
+header (falling back to Core's `extensions` glyph when omitted; see
+[Extension icons and branding contract](provider-extension-contract.md#extension-icons-and-branding-contract)).
+It does not expose the service container, repositories, credentials, secrets or
+arbitrary Core models. Core contains a renderer failure and keeps the remaining
+dashboard usable.
 
 Release management and repository webhook-management placement are Core code,
 not add-on composition consumers. Bitbucket uses the provider-tab contract.
@@ -2898,7 +2904,12 @@ at least two hyphen-separated lowercase alphanumeric segments. Titles are
 trimmed, nonempty plain-text strings of at most 200 bytes; raw control
 characters are rejected and rendered titles are escaped. Malformed definitions
 are ignored. The identifiers `core`, `reference` and the `provider-` prefix are
-reserved; the first valid custom definition owns a repeated identifier.
+reserved; the first valid custom definition owns a repeated identifier. A
+chapter definition may also pass an optional `'add_on_slug'` string matching a
+registered `AdminAddOnTab::add_on_slug()` (falling back to matching `id`
+against `add_on_slug`) so Core renders the add-on's contrast-guarded icon beside
+its Documentation chapter headings; see
+[Extension icons and branding contract](provider-extension-contract.md#extension-icons-and-branding-contract).
 
 Add articles with the existing general filter and an optional chapter ID:
 

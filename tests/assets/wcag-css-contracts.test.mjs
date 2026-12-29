@@ -241,6 +241,9 @@ test('every var(--ran-booster-*) read across Booster stylesheets is defined or e
 		'--ran-booster-shell-offset',
 		'--ran-booster-proportion-weight',
 		'--ran-booster-icon-brand-color',
+		'--ran-booster-icon-secondary-color',
+		'--ran-booster-identity-mark-bg',
+		'--ran-booster-identity-mark-color',
 		// Documented overridable admin-accent bridge seam (with fallbacks):
 		'--ran-booster-brand-action',
 		'--ran-booster-brand-action-active',
@@ -381,6 +384,21 @@ test('icon brand color outranks muted, subtle icon tone is retired, button icon 
 	assert.ok(
 		brandedIndex > mutedIndex,
 		'.ran-booster-icon--branded must be declared after .ran-booster-icon--muted so verified brand colors win over fallback grey.'
+	);
+	assert.match(
+		primitives,
+		/\.ran-booster-icon--branded\s+\.ran-booster-icon__secondary\s*\{[^}]*fill:\s*var\(--ran-booster-icon-secondary-color,\s*currentColor\);/,
+		'Two-tone extension icons must route secondary path fill through --ran-booster-icon-secondary-color.'
+	);
+	assert.match(
+		primitives,
+		/\.ran-booster-identity-mark--tinted\s*\{[^}]*background:\s*var\(--ran-booster-identity-mark-bg,[^;]+;[^}]*color:\s*var\(--ran-booster-identity-mark-color,/,
+		'Tinted 40x40 identity marks must route stock and ink colors through CSS custom properties.'
+	);
+	assert.match(
+		primitives,
+		/@media\s*\(\s*forced-colors:\s*active\s*\)[\s\S]*\.ran-booster-icon--branded\s+\.ran-booster-icon__secondary\s*\{[^}]*fill:\s*CanvasText;[\s\S]*\.ran-booster-identity-mark,\s*\.ran-booster-identity-mark--tinted\s*\{[^}]*background:\s*Canvas;[^}]*color:\s*CanvasText;/,
+		'forced-colors: active must collapse two-tone secondary paths and tinted identity marks to Canvas/CanvasText.'
 	);
 
 	assert.match(

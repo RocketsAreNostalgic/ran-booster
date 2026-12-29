@@ -28,7 +28,7 @@ final class ExtensionMetadataTest extends TestCase {
 		self::assertNull( $metadata->version );
 		self::assertNull( $metadata->homepage_url );
 		self::assertNull( $metadata->support_url );
-		self::assertNull( $metadata->short_label );
+		self::assertFalse( property_exists( ExtensionMetadata::class, 'short_label' ) );
 		self::assertNull( $metadata->icon_paths );
 		self::assertSame( '0 0 24 24', $metadata->icon_view_box );
 		self::assertNull( $metadata->primary_color );
@@ -50,17 +50,18 @@ final class ExtensionMetadataTest extends TestCase {
 			array(
 				'd'         => ' M6 6h12v12H6z ',
 				'fill_rule' => 'evenodd',
+				'tone'      => 'secondary',
 			),
 			array(
 				'd'         => 'M8 8h8v8H8z',
 				'fill_rule' => 'nonzero',
+				'tone'      => 'primary',
 			),
 		);
 		$metadata = new ExtensionMetadata(
 			version: 'dev-main',
 			homepage_url: 'HTTPS://Example.Test/Extension?Ref=Docs#Top',
 			support_url: 'https://support.example.test:8443/help',
-			short_label: '  Bitbucket Cloud  ',
 			icon_paths: $paths,
 			icon_view_box: '0 0 512 512',
 			primary_color: '#24292F',
@@ -70,7 +71,6 @@ final class ExtensionMetadataTest extends TestCase {
 		self::assertSame( 'dev-main', $metadata->version );
 		self::assertSame( 'https://Example.Test/Extension?Ref=Docs#Top', $metadata->homepage_url );
 		self::assertSame( 'https://support.example.test:8443/help', $metadata->support_url );
-		self::assertSame( 'Bitbucket Cloud', $metadata->short_label );
 		self::assertSame(
 			array(
 				'M12 2L2 22h20Z',
@@ -78,10 +78,12 @@ final class ExtensionMetadataTest extends TestCase {
 				array(
 					'd'         => 'M6 6h12v12H6z',
 					'fill_rule' => 'evenodd',
+					'tone'      => 'secondary',
 				),
 				array(
 					'd'         => 'M8 8h8v8H8z',
 					'fill_rule' => 'nonzero',
+					'tone'      => 'primary',
 				),
 			),
 			$metadata->icon_paths
@@ -298,41 +300,6 @@ final class ExtensionMetadataTest extends TestCase {
 		new ExtensionMetadata( support_url: $url );
 	}
 
-	public function test_accepts_exact_24_character_ascii_and_utf8_short_labels(): void {
-		$ascii = str_repeat( 'a', 24 );
-		$utf8  = str_repeat( 'é', 24 );
-
-		self::assertSame( $ascii, ( new ExtensionMetadata( short_label: $ascii ) )->short_label );
-		self::assertSame( $utf8, ( new ExtensionMetadata( short_label: $utf8 ) )->short_label );
-	}
-
-	/** @return array<string, array{string}> */
-	public static function invalid_short_labels(): array {
-		return array(
-			'empty'                  => array( '' ),
-			'whitespace only'        => array( '   ' ),
-			'nonbreaking space only' => array( "\u{00A0}" ),
-			'unicode spaces only'    => array( "\u{00A0}\u{2003}\u{3000}" ),
-			'25 ascii chars'         => array( str_repeat( 'a', 25 ) ),
-			'25 utf8 chars'          => array( str_repeat( 'é', 25 ) ),
-			'newline'                => array( "Git\nHub" ),
-			'trailing newline'       => array( "GitHub\n" ),
-			'carriage return'        => array( "Git\rHub" ),
-			'tab'                    => array( "Git\tHub" ),
-			'null byte'              => array( "Git\0Hub" ),
-			'unicode line sep'       => array( "Git\u{2028}Hub" ),
-			'unicode para sep'       => array( "Git\u{2029}Hub" ),
-			'unicode c1 control'     => array( "Git\u{0085}Hub" ),
-			'invalid utf8 bytes'     => array( "Git\xFFHub" ),
-		);
-	}
-
-	#[DataProvider( 'invalid_short_labels' )]
-	public function test_rejects_invalid_short_labels( string $short_label ): void {
-		$this->expectException( InvalidArgumentException::class );
-		new ExtensionMetadata( short_label: $short_label );
-	}
-
 	public function test_accepts_icon_paths_at_count_and_byte_limits(): void {
 		$eight_paths = array_fill( 0, 8, 'M0 0L24 24' );
 		self::assertSame( $eight_paths, ( new ExtensionMetadata( icon_paths: $eight_paths ) )->icon_paths );
@@ -406,6 +373,46 @@ final class ExtensionMetadataTest extends TestCase {
 					array(
 						'd'         => 'M0 0L1 1',
 						'fill_rule' => null,
+					),
+				),
+			),
+			'invalid tone value'                => array(
+				array(
+					array(
+						'd'    => 'M0 0L1 1',
+						'tone' => 'accent',
+					),
+				),
+			),
+			'uppercase tone value'              => array(
+				array(
+					array(
+						'd'    => 'M0 0L1 1',
+						'tone' => 'PRIMARY',
+					),
+				),
+			),
+			'empty tone value'                  => array(
+				array(
+					array(
+						'd'    => 'M0 0L1 1',
+						'tone' => '',
+					),
+				),
+			),
+			'null tone value'                   => array(
+				array(
+					array(
+						'd'    => 'M0 0L1 1',
+						'tone' => null,
+					),
+				),
+			),
+			'non-string tone value'             => array(
+				array(
+					array(
+						'd'    => 'M0 0L1 1',
+						'tone' => 1,
 					),
 				),
 			),

@@ -6,19 +6,31 @@
  * @var list<array<string, mixed>> $extensions
  * @var string $plugins_url
  * @var array<string, \RAN\Extension\ExtensionMetadata> $provider_extensions
+ * @var array<string, \RAN\Extension\ExtensionMetadata> $add_on_extensions
  */
 
 defined( 'ABSPATH' ) || exit;
 
 $extension_provider_extensions = isset( $provider_extensions ) && is_array( $provider_extensions ) ? $provider_extensions : array();
-$extension_metadata_for        = static function ( array $extension ) use ( $extension_provider_extensions ): ?\RAN\Extension\ExtensionMetadata {
+$extension_add_on_extensions   = isset( $add_on_extensions ) && is_array( $add_on_extensions ) ? $add_on_extensions : array();
+$extension_metadata_for        = static function ( array $extension ) use ( $extension_provider_extensions, $extension_add_on_extensions ): ?\RAN\Extension\ExtensionMetadata {
 	$provider_code = is_string( $extension['provider_code'] ?? null ) ? $extension['provider_code'] : '';
-	if ( empty( $extension['active'] ) || '' === $provider_code ) {
-		return null;
+	if ( '' !== $provider_code && ( $extension_provider_extensions[ $provider_code ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata ) {
+		return $extension_provider_extensions[ $provider_code ];
 	}
-	$extension_metadata = $extension_provider_extensions[ $provider_code ] ?? null;
+	$add_on_slug = is_string( $extension['add_on_slug'] ?? null ) && '' !== trim( $extension['add_on_slug'] )
+		? trim( $extension['add_on_slug'] )
+		: ( is_string( $extension['id'] ?? null ) ? $extension['id'] : '' );
+	if ( '' !== $add_on_slug && ( $extension_add_on_extensions[ $add_on_slug ] ?? null ) instanceof \RAN\Extension\ExtensionMetadata ) {
+		return $extension_add_on_extensions[ $add_on_slug ];
+	}
 
-	return $extension_metadata instanceof \RAN\Extension\ExtensionMetadata ? $extension_metadata : null;
+	return null;
+};
+$extension_tile_fallback_for   = static function ( array $extension ): string {
+	return is_string( $extension['provider_code'] ?? null ) && '' !== $extension['provider_code']
+		? \RAN\Admin\Component\AdminIcon::FALLBACK_PROVIDER
+		: \RAN\Admin\Component\AdminIcon::FALLBACK_ADDON;
 };
 $extension_display_title       = static function ( array $extension ): string {
 	return is_string( $extension['title'] ?? null ) && '' !== $extension['title']
@@ -128,7 +140,7 @@ foreach ( $extensions as $candidate ) {
 			$release_version           = is_string( $extension['release_version'] ?? null ) ? $extension['release_version'] : '';
 			$release_is_installed      = (bool) ( $extension['selected_release_is_installed'] ?? true );
 			$extension_title           = $extension_display_title( $extension );
-			$extension_metadata        = $extension_metadata_for( $extension );
+			$image_url                 = is_string( $extension['image_url'] ?? null ) ? trim( $extension['image_url'] ) : '';
 			$compatibility_label       = $extension['compatibility_label'];
 			$compatibility_label_html  = is_string( $extension['compatibility_label_html'] ?? null ) && '' !== $extension['compatibility_label_html']
 				? $extension['compatibility_label_html']
@@ -146,10 +158,10 @@ foreach ( $extensions as $candidate ) {
 						<h3>
 							<a class="ran-booster-extension-details-link" href="<?php echo esc_url( $details_url ); ?>" data-ran-booster-extension-details="<?php echo esc_attr( $extension['id'] ); ?>" data-title="<?php echo esc_attr( $extension_title ); ?>" aria-label="<?php echo esc_attr( $more_details_label ); ?>">
 								<?php echo esc_html( $extension_title ); ?>
-								<?php if ( null !== $extension_metadata ) : ?>
-									<?php \RAN\Admin\Component\AdminIcon::print_extension_tile( $extension_metadata, 'plugin-icon ran-booster-extension-tile' ); ?>
+								<?php if ( '' !== $image_url ) : ?>
+									<img class="plugin-icon" src="<?php echo esc_url( $image_url ); ?>" alt="">
 								<?php else : ?>
-									<img class="plugin-icon" src="<?php echo esc_url( $extension['image_url'] ); ?>" alt="">
+									<?php \RAN\Admin\Component\AdminIcon::print_extension_tile( $extension_metadata_for( $extension ), 'plugin-icon ran-booster-extension-tile', $extension_tile_fallback_for( $extension ) ); ?>
 								<?php endif; ?>
 							</a>
 						</h3>
@@ -259,7 +271,7 @@ foreach ( $extensions as $candidate ) {
 			$details_id               = 'ran-booster-extension-details-' . $extension['id'];
 			$details_title_id         = $details_id . '-title';
 			$extension_title          = $extension_display_title( $extension );
-			$extension_metadata       = $extension_metadata_for( $extension );
+			$image_url                = is_string( $extension['image_url'] ?? null ) ? trim( $extension['image_url'] ) : '';
 			$state_label              = $extension_state_labels[ $extension['state'] ] ?? $extension['state'];
 			$compatibility_label      = $extension['compatibility_label'];
 			$compatibility_label_html = is_string( $extension['compatibility_label_html'] ?? null ) && '' !== $extension['compatibility_label_html']
@@ -276,10 +288,10 @@ foreach ( $extensions as $candidate ) {
 				<div id="<?php echo esc_attr( $details_id . '-banner' ); ?>" class="ran-booster-extension-banner<?php echo '' === $banner_url ? ' ran-booster-extension-banner--fallback' : ''; ?>">
 				<?php if ( '' !== $banner_url ) : ?>
 					<img class="ran-booster-extension-banner__image" src="<?php echo esc_url( $banner_url ); ?>"<?php echo '' !== $banner_2x_url ? ' srcset="' . esc_attr( esc_url( $banner_url ) . ' 1x, ' . esc_url( $banner_2x_url ) . ' 2x' ) . '"' : ''; ?> width="772" height="250" alt="" decoding="async">
-				<?php elseif ( null !== $extension_metadata ) : ?>
-					<?php \RAN\Admin\Component\AdminIcon::print_extension_tile( $extension_metadata, 'ran-booster-extension-banner__icon ran-booster-extension-tile' ); ?>
+				<?php elseif ( '' !== $image_url ) : ?>
+					<img class="ran-booster-extension-banner__icon" src="<?php echo esc_url( $image_url ); ?>" width="128" height="128" alt="">
 				<?php else : ?>
-					<img class="ran-booster-extension-banner__icon" src="<?php echo esc_url( $extension['image_url'] ); ?>" width="128" height="128" alt="">
+					<?php \RAN\Admin\Component\AdminIcon::print_extension_tile( $extension_metadata_for( $extension ), 'ran-booster-extension-banner__icon ran-booster-extension-tile', $extension_tile_fallback_for( $extension ) ); ?>
 				<?php endif; ?>
 				</div>
 				<h2 id="<?php echo esc_attr( $details_title_id ); ?>" class="ran-booster-extension-details-host__title"><?php echo esc_html( $extension_title ); ?></h2>

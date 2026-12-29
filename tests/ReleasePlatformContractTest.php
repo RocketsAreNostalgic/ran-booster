@@ -440,8 +440,6 @@ final class ReleasePlatformContractTest extends TestCase {
 			'Third-party trademarks and brand icons remain the property of their respective owners and are excluded from the GPL license; they are used solely to identify compatible services.',
 			'@primer/octicons',
 			$octicons_count . ' UI and domain glyphs',
-			'mark-github',
-			'rocketsarenostalgic/booster-github',
 			'Copyright (c) 2026 GitHub Inc.',
 			'MIT License',
 			'WP Pusher 3.0.13',
@@ -457,6 +455,7 @@ final class ReleasePlatformContractTest extends TestCase {
 			foreach ( $shared_required as $expected ) {
 				self::assertStringContainsString( $expected, $document, $file_name . ' must retain required attribution/notice text: ' . $expected );
 			}
+			self::assertStringNotContainsString( 'mark-github', $document, $file_name . ' must not retain retired mark-github attribution.' );
 		}
 
 		foreach ( $octicons_keys as $glyph_key ) {

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace RAN\Admin;
 
 use LogicException;
+use RAN\Extension\ExtensionMetadata;
 use RAN\Logging\BoosterLogger;
 use Throwable;
 
@@ -111,6 +112,23 @@ final class AdminAddOnRegistry {
 	}
 
 	/**
+	 * Return declared ExtensionMetadata keyed by registered add-on slug.
+	 *
+	 * @return array<string, ExtensionMetadata>
+	 */
+	public function extensions(): array {
+		$extensions = array();
+		foreach ( $this->tabs as $tab ) {
+			$extension = $tab->extension();
+			if ( null !== $extension ) {
+				$extensions[ $tab->add_on_slug() ] = $extension;
+			}
+		}
+
+		return $extensions;
+	}
+
+	/**
 	 * Build an administrator-checked context for a tab admitted to this registry.
 	 *
 	 * @throws LogicException When the tab is not registered on this registry.
@@ -128,7 +146,8 @@ final class AdminAddOnRegistry {
 			$tab->key(),
 			$booster_url,
 			$scope,
-			$this->add_on_api_version
+			$this->add_on_api_version,
+			$tab->extension()
 		);
 	}
 

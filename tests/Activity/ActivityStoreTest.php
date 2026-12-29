@@ -33,9 +33,9 @@ use RAN\Tests\RANBoosterTestCase;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\InMemoryWpdb;
 use RuntimeException;
 use stdClass;
-use RAN\Tests\Support\InMemoryWpdb;
 
 require_once __DIR__ . '/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/ActivityConnection.php';
@@ -252,7 +252,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$this->store->settle_transaction( true );
 
 		self::assertCount( 1, $heard );
-		self::assertSame( array( 'needs_attention', 'interrupted' ), array( $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null ) );
+		self::assert_fields( $heard[0], array( 'status', 'reason' ), array( 'needs_attention', 'interrupted' ) );
 	}
 
 	/** @return iterable<string, array{array<string, string|null>}> */
@@ -387,7 +387,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertTrue( $this->store->complete( 1, 'succeeded', (string) $row['reason'] ) );
 
 		self::assertCount( 1, $heard );
-		self::assertSame( array( $identity, $operation, $reason ), array( $heard[0]['subject_identity'] ?? null, $heard[0]['operation'] ?? null, $heard[0]['reason'] ?? null ) );
+		self::assert_fields( $heard[0], array( 'subject_identity', 'operation', 'reason' ), array( $identity, $operation, $reason ) );
 	}
 
 	public function test_without_a_listener_nothing_is_read_or_fired(): void {
@@ -407,15 +407,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	}
 
 	public function test_a_listener_exception_propagates_and_never_repeats_an_outcome(): void {
-		$calls = new ArrayObject();
-		self::on_recorded(
-			static function ( array $record ) use ( $calls ): void {
-				$calls->append( $record['correlation'] );
-				if ( 1 === count( $calls ) ) {
-					throw new DomainException( 'Listener failure.' );
-				}
-			}
-		);
+		$calls                          = self::record_and_throw( 'correlation', 1 );
 		$first                          = self::correlation( 'a' );
 		$second                         = self::correlation( 'b' );
 		$this->connection->read_results = array( array(), array(), self::object_rows( self::stored_row() ), self::object_rows( self::stored_row( array( 'correlation' => $second ) ) ) );
@@ -556,8 +548,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			}
 		);
 		self::assertCount( 1, $heard );
-		self::assertSame( array( 'incomplete', 'release_update.unconfirmed', '' ), array( $connection->rows[0]['status'], $connection->rows[0]['stage'], $connection->rows[0]['reason'] ) );
-		self::assertSame( array( 'package.update', 'needs_attention', 'release_update.unconfirmed', $connection->rows[0]['completed_at'] ), array( $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null, $heard[0]['completed_at'] ?? null ) );
+		self::assert_fields( $connection->rows[0], array( 'status', 'stage', 'reason' ), array( 'incomplete', 'release_update.unconfirmed', '' ) );
+		self::assert_fields( $heard[0], array( 'operation', 'status', 'reason', 'completed_at' ), array( 'package.update', 'needs_attention', 'release_update.unconfirmed', $connection->rows[0]['completed_at'] ) );
 
 		$first_completed = $connection->rows[0]['completed_at'];
 		self::assertTrue( $store->needs_attention( $id, 'release_update.unconfirmed', 'Revised.' ) );
@@ -568,13 +560,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	}
 
 	public function test_a_rollback_runs_no_listener_for_outcomes_still_queued(): void {
-		$calls = new ArrayObject();
-		self::on_recorded(
-			static function ( array $record ) use ( $calls ): void {
-				$calls->append( $record['correlation'] );
-				throw new DomainException( 'Listener failure.' );
-			}
-		);
+		$calls                          = self::record_and_throw( 'correlation' );
 		$first                          = self::correlation( 'a' );
 		$second                         = self::correlation( 'b' );
 		$this->connection->read_results = array( array(), array(), self::object_rows( self::stored_row() ), array(), self::object_rows( self::stored_row( array( 'correlation' => $second ) ) ) );
@@ -595,13 +581,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 	}
 
 	public function test_a_listener_exception_from_an_explicit_announcement_leaves_the_rest_queued(): void {
-		$calls = new ArrayObject();
-		self::on_recorded(
-			static function ( array $record ) use ( $calls ): void {
-				$calls->append( $record['reason'] );
-				throw new DomainException( 'Listener ' . count( $calls ) . '.' );
-			}
-		);
+		$calls                          = self::record_and_throw( 'reason', numbered_message: true );
 		$this->connection->read_results = array(
 			self::object_rows( self::stored_row() ),
 			self::object_rows( self::stored_row( array( 'reason' => 'update_available' ) ) ),
@@ -629,16 +609,86 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertSame( array( 'no_candidates', 'update_available' ), $calls->getArrayCopy() );
 	}
 
-	public function test_exact_correlation_lookup_is_bounded_and_validated(): void {
+	/** @return iterable<string, array{array<string, string>, array{time:string,source:string,id:int}|null, int, list<string>, list<string>, list<mixed>, non-empty-string|null, int|null}> */
+	public static function activity_history_query_cases(): iterable {
 		$correlation = self::correlation();
-		self::assertTrue( $this->store->activity_history( array( 'correlation' => $correlation ), limit: 2 )['available'] );
-		$query = $this->last_prepared();
-		self::assertStringContainsString( 'CAST(correlation AS BINARY) = CAST(%s AS BINARY)', $query['sql'] );
-		self::assertStringContainsString( 'LIMIT 2', $this->last_query() );
-		self::assertContains( $correlation, $query['args'] );
-		foreach ( array( '', str_repeat( 'a', 31 ), str_repeat( 'A', 32 ), $correlation . "\n", $correlation . 'password=canary' ) as $invalid ) {
-			self::assertFalse( $this->store->activity_history( array( 'correlation' => $invalid ), limit: 2 )['available'] );
+		$token       = self::capture()['adoption_token'];
+		$context     = str_repeat( 'a', 2048 );
+		$filters     = array(
+			'adoption_token' => $token,
+			'context'        => $context,
+			'purpose'        => 'workflow.assessment',
+			'status'         => 'failed',
+		);
+		yield 'exact correlation lookup bounded by limit' => array( array( 'correlation' => $correlation ), null, 2, array( 'CAST(correlation AS BINARY) = CAST(%s AS BINARY)', 'LIMIT 2' ), array(), array( $correlation ), null, null );
+		yield 'internal filters preserve exact context before limit' => array( $filters, null, 12, array( 'CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)', 'CAST(context AS BINARY) = CAST(%s AS BINARY)', 'CAST(purpose AS BINARY) = CAST(%s AS BINARY)', 'CAST(status AS BINARY) = CAST(%s AS BINARY)', "deployment_state IN ('queued','running')", 'deployment_resolved_at IS NULL', 'OR (' ), array( 'JSON_EXTRACT' ), array( $token, $context, 'workflow.assessment', 'failed' ), 'LIMIT 12', null );
+		yield 'non_package filter excludes plugin and theme rows' => array( array( 'non_package' => '1' ), null, 26, array( "NOT (CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY))" ), array(), array(), null, null );
+		yield 'mixed source deployment boundary includes equal timestamp activity' => array( array(), self::history_boundary( 'deployment' ), 26, array( 'sort_at <= %s' ), array(), array(), null, null );
+		yield 'activity boundary paginates strictly by id on equal timestamp' => array( array(), self::history_boundary( 'activity' ), 26, array( 'id < %d' ), array(), array(), null, null );
+		yield 'needs_attention outcome queries projected deployment_state without json_extract' => array( array( 'outcome' => 'needs_attention' ), null, 26, array( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)' ), array( 'JSON_EXTRACT' ), array(), null, 1 );
+		yield 'non-deployment outcome skipped avoids ascii_bin deployment_state' => array( array( 'outcome' => 'skipped' ), null, 26, array( 'CAST(status AS BINARY) = CAST(%s AS BINARY)' ), array( 'deployment_state = %s' ), array(), null, null );
+		yield 'non-ascii outcome avoids ascii_bin deployment_state collation error' => array( array( 'outcome' => 'échec' ), null, 26, array( 'CAST(status AS BINARY) = CAST(%s AS BINARY)' ), array( 'deployment_state = %s' ), array(), null, null );
+	}
+
+	/**
+	 * @param array<string, string>                        $filters
+	 * @param array{time:string,source:string,id:int}|null $boundary
+	 * @param list<string>                                 $expected_sql
+	 * @param list<string>                                 $forbidden_sql
+	 * @param list<mixed>                                  $expected_args
+	 * @param non-empty-string|null                        $suffix
+	 */
+	#[DataProvider( 'activity_history_query_cases' )]
+	public function test_activity_history_builds_bounded_exact_queries( array $filters, ?array $boundary, int $limit, array $expected_sql, array $forbidden_sql, array $expected_args, ?string $suffix, ?int $row_number_count ): void {
+		self::assertTrue( $this->store->activity_history( $filters, $boundary, $limit )['available'] );
+		$sql      = $this->first_query();
+		$all_args = array_merge( ...array_column( $this->connection->prepared, 'args' ) );
+		self::assert_contains_all( $sql, $expected_sql );
+		if ( array() !== $forbidden_sql ) {
+			self::assert_omits_all( $sql, $forbidden_sql );
 		}
+		foreach ( $expected_args as $arg ) {
+			self::assertContains( $arg, $all_args );
+		}
+		if ( null !== $suffix ) {
+			self::assertStringEndsWith( $suffix, $sql );
+		}
+		if ( null !== $row_number_count ) {
+			self::assertSame( $row_number_count, substr_count( $sql, 'ROW_NUMBER() OVER' ) );
+		}
+	}
+
+	/** @return iterable<string, array{array<string, string>, array{time:string,source:string,id:int}|null, int, bool}> */
+	public static function invalid_activity_history_inputs(): iterable {
+		$correlation = self::correlation();
+		yield 'empty correlation' => array( array( 'correlation' => '' ), null, 2, false );
+		yield 'short correlation' => array( array( 'correlation' => str_repeat( 'a', 31 ) ), null, 2, false );
+		yield 'uppercase correlation' => array( array( 'correlation' => str_repeat( 'A', 32 ) ), null, 2, false );
+		yield 'correlation with newline' => array( array( 'correlation' => $correlation . "\n" ), null, 2, false );
+		yield 'correlation with secret suffix' => array( array( 'correlation' => $correlation . 'password=canary' ), null, 2, false );
+		yield 'non_package zero' => array( array( 'non_package' => '0' ), null, 26, false );
+		yield 'unknown filter key' => array( array( 'invented' => 'value' ), null, 26, false );
+		yield 'overlong context' => array( array( 'context' => str_repeat( 'a', 2049 ) ), null, 26, false );
+		yield 'invalid boundary timestamp' => array( array(), self::history_boundary( 'activity', 'invalid', 1 ), 26, false );
+		yield 'failed database read' => array( array(), null, 26, true );
+	}
+
+	/**
+	 * @param array<string, string>                        $filters
+	 * @param array{time:string,source:string,id:int}|null $boundary
+	 */
+	#[DataProvider( 'invalid_activity_history_inputs' )]
+	public function test_invalid_activity_history_inputs_and_read_failures_return_unavailable( array $filters, ?array $boundary, int $limit, bool $fail_read ): void {
+		if ( $fail_read ) {
+			$this->connection->read_results = array( false );
+		}
+		self::assertSame(
+			array(
+				'available' => false,
+				'records'   => array(),
+			),
+			$this->store->activity_history( $filters, $boundary, $limit )
+		);
 	}
 
 	#[DataProviderExternal( CredentialShapedRefTest::class, 'token_shapes' )]
@@ -692,7 +742,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertCount( $queries, $this->connection->queries );
 	}
 
-	public function test_legitimate_codes_versions_and_refs_are_stored(): void {
+	public function test_legitimate_codes_versions_refs_and_closed_facts_are_stored(): void {
 		$facts = array(
 			'candidate_version'        => '1.0.0-beta.44+build.7',
 			'deployment_requested_ref' => 'dependabot/npm_and_yarn/lodash-4.17.21',
@@ -702,16 +752,59 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 		self::assertTrue( $this->store->complete( 1, 'failed', 'provider_rate_limited', facts: $facts ) );
 		self::assertContains( (string) wp_json_encode( $facts ), $this->last_prepared()['args'] );
-		// A provider diagnostic code also needs the shared identifier shape, which a version-like value lacks.
-		self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: array( 'diagnostic_code' => 'Release/Digest' ) ) );
-	}
 
-	public function test_branch_refusal_fact_accepts_only_the_closed_value(): void {
 		self::assertTrue( $this->store->complete( 1, 'failed', 'policy_blocked', facts: array( 'branch_refusal' => 'target_is_working_copy' ) ) );
 		self::assertContains( '{"branch_refusal":"target_is_working_copy"}', $this->last_prepared()['args'] );
-		foreach ( array( null, false, 1, 'future_reason', "target_is_working_copy\n", 'target_is_working_copy' . str_repeat( ' ', 300 ) . 'secret=canary' ) as $invalid ) {
-			self::assertFalse( $this->store->complete( 1, 'failed', 'policy_blocked', facts: array( 'branch_refusal' => $invalid ) ) );
-		}
+
+		self::assertTrue( $this->store->complete( 1, 'succeeded', 'checked', facts: self::expiry_facts( 'known', '2028-02-29T00:00:00Z' ) ) );
+
+		$branch_facts = array(
+			'branch_reason'    => 'cleanup_also_failed',
+			'replaced_outcome' => 'upgrader_failed',
+			'retry_at'         => 1900000000,
+		);
+		self::assertTrue( $this->store->complete( 1, 'failed', 'provider_rate_limited', facts: $branch_facts ) );
+		self::assertContains( '{"branch_reason":"cleanup_also_failed","replaced_outcome":"upgrader_failed","retry_at":1900000000}', $this->last_prepared()['args'] );
+	}
+
+	/** @return iterable<string, array{array<string, mixed>, string, string}> */
+	public static function invalid_completion_facts(): iterable {
+		yield 'diagnostic_code version-like shape' => array( array( 'diagnostic_code' => 'Release/Digest' ), 'failed', 'provider_failed' );
+		yield 'branch_refusal null' => array( array( 'branch_refusal' => null ), 'failed', 'policy_blocked' );
+		yield 'branch_refusal bool' => array( array( 'branch_refusal' => false ), 'failed', 'policy_blocked' );
+		yield 'branch_refusal int' => array( array( 'branch_refusal' => 1 ), 'failed', 'policy_blocked' );
+		yield 'branch_refusal unknown string' => array( array( 'branch_refusal' => 'future_reason' ), 'failed', 'policy_blocked' );
+		yield 'branch_refusal trailing newline' => array( array( 'branch_refusal' => "target_is_working_copy\n" ), 'failed', 'policy_blocked' );
+		yield 'branch_refusal padded secret' => array( array( 'branch_refusal' => 'target_is_working_copy' . str_repeat( ' ', 300 ) . 'secret=canary' ), 'failed', 'policy_blocked' );
+		yield 'invalid calendar date' => array( self::expiry_facts( 'known', '2026-02-30T00:00:00Z' ), 'succeeded', 'checked' );
+		yield 'unknown expiry with timestamp' => array( self::expiry_facts( 'unknown', '2026-12-01T00:00:00Z' ), 'succeeded', 'checked' );
+		yield 'known expiry with null timestamp' => array( self::expiry_facts( 'known', null ), 'succeeded', 'checked' );
+		yield 'null byte in expires_at' => array( self::expiry_facts( 'known', "2027-01-01T00:00:00Z\0" ), 'succeeded', 'credential.valid' );
+		yield 'diagnostic_passed out of bounds' => array( array( 'diagnostic_passed' => 9 ), 'succeeded', 'checked' );
+		yield 'diagnostic_failed non-int string' => array( array( 'diagnostic_failed' => '1' ), 'succeeded', 'checked' );
+		yield 'partial_reason secret text' => array( array( 'partial_reason' => 'Authorization: secret' ), 'succeeded', 'checked' );
+		yield 'webhook_persistence non-closed value' => array( array( 'webhook_persistence' => 'rolled_back' ), 'succeeded', 'checked' );
+		yield 'retry_at zero' => array( array( 'retry_at' => 0 ), 'failed', 'provider_failed' );
+		yield 'retry_at negative' => array( array( 'retry_at' => -10 ), 'failed', 'provider_failed' );
+		yield 'retry_at string' => array( array( 'retry_at' => '1900000000' ), 'failed', 'provider_failed' );
+		yield 'retry_at above max' => array( array( 'retry_at' => 253402300800 ), 'failed', 'provider_failed' );
+		yield 'branch_reason unknown value' => array( array( 'branch_reason' => 'not_a_real_reason' ), 'failed', 'provider_failed' );
+		yield 'branch_reason secret header' => array( array( 'branch_reason' => 'Authorization: Bearer secret-canary' ), 'failed', 'provider_failed' );
+		yield 'replaced_outcome unknown value' => array( array( 'replaced_outcome' => 'not_a_real_outcome' ), 'failed', 'provider_failed' );
+		yield 'replaced_outcome credential url' => array( array( 'replaced_outcome' => 'https://token:secret@example.test' ), 'failed', 'provider_failed' );
+		yield 'rejections empty string' => array( array( 'rejections' => '' ), 'rejected', 'candidate_rejected' );
+		yield 'rejections unknown code' => array( array( 'rejections' => 'unknown_reason' ), 'rejected', 'candidate_rejected' );
+		yield 'rejections duplicate code' => array( array( 'rejections' => 'digest_missing,digest_missing' ), 'rejected', 'candidate_rejected' );
+		yield 'rejections trailing comma' => array( array( 'rejections' => 'digest_missing,' ), 'rejected', 'candidate_rejected' );
+		yield 'rejections exceeding max 16' => array( array( 'rejections' => implode( ',', array_slice( ReleaseTrackingPreflight::reason_codes(), 0, 17 ) ) ), 'rejected', 'candidate_rejected' );
+		yield 'rejections non-string' => array( array( 'rejections' => 123 ), 'rejected', 'candidate_rejected' );
+	}
+
+	/** @param array<string, mixed> $facts */
+	#[DataProvider( 'invalid_completion_facts' )]
+	public function test_invalid_completion_facts_are_rejected_before_sql( array $facts, string $status, string $reason ): void {
+		self::assertFalse( $this->store->complete( 1, $status, $reason, facts: $facts ) );
+		self::assertSame( array(), $this->connection->queries );
 	}
 
 	public function test_optional_source_code_is_screened_without_losing_the_outcome(): void {
@@ -900,56 +993,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertFalse( $this->store->complete( null, 'succeeded', 'checked', '', '', array( 'response' => 'raw response' ) ) );
 	}
 
-	public function test_phase_two_facts_reject_invalid_dates_counts_and_state_before_sql(): void {
-		foreach ( array(
-			array(
-				'expiry_state' => 'known',
-				'expires_at'   => '2026-02-30T00:00:00Z',
-			),
-			array(
-				'expiry_state' => 'unknown',
-				'expires_at'   => '2026-12-01T00:00:00Z',
-			),
-			array(
-				'expiry_state' => 'known',
-				'expires_at'   => null,
-			),
-			array( 'diagnostic_passed' => 9 ),
-			array( 'diagnostic_failed' => '1' ),
-			array( 'partial_reason' => 'Authorization: secret' ),
-			array( 'webhook_persistence' => 'rolled_back' ),
-		) as $facts ) {
-			self::assertFalse( $this->store->complete( 1, 'succeeded', 'checked', facts: $facts ) );
-		}
-		self::assertSame( array(), $this->connection->queries );
-		self::assertTrue(
-			$this->store->complete(
-				1,
-				'succeeded',
-				'checked',
-				facts: array(
-					'expiry_state' => 'known',
-					'expires_at'   => '2028-02-29T00:00:00Z',
-				)
-			)
-		);
-	}
-
-	public function test_null_byte_expiry_is_rejected_before_sql(): void {
-		self::assertFalse(
-			$this->store->complete(
-				1,
-				'succeeded',
-				'credential.valid',
-				facts: array(
-					'expiry_state' => 'known',
-					'expires_at'   => "2027-01-01T00:00:00Z\0",
-				)
-			)
-		);
-		self::assertSame( array(), $this->connection->queries );
-	}
-
 	public function test_terminal_compare_and_set_duplicate_and_conflicting_completion(): void {
 		self::assertTrue( $this->store->complete( 1, 'succeeded', 'no_candidates' ) );
 		self::assertStringContainsString( "AND status = 'incomplete'", $this->connection->queries[0] );
@@ -988,8 +1031,10 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$capture                        = self::capture();
 		$result                         = $this->store->summary( 'plugin', 'example/example.php', $capture['adoption_token'], 'access-context', 'release.check' );
 		self::assertTrue( $result['available'] );
-		self::assertSame( '3', $result['latest']['id'] ?? null );
-		self::assertSame( '2', $result['observation']['id'] ?? null );
+		self::assertIsArray( $result['latest'] );
+		self::assertIsArray( $result['observation'] );
+		self::assert_fields( $result['latest'], array( 'id' ), array( '3' ) );
+		self::assert_fields( $result['observation'], array( 'id' ), array( '2' ) );
 		self::assertContains( $capture['adoption_token'], $this->connection->prepared[0]['args'] );
 		self::assertContains( 'access-context', $this->connection->prepared[0]['args'] );
 		self::assertStringContainsString( 'adoption_token = %s AND context = %s', $this->connection->queries[0] );
@@ -1017,72 +1062,42 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertStringContainsString( "ORDER BY status = 'skipped', id DESC LIMIT 1", $this->connection->queries[0] );
 	}
 
-	public function test_latest_for_adoption_ignores_context_while_summary_still_requires_it(): void {
-		$this->script_rows(
-			array(
-				'id'     => '9',
-				'status' => 'succeeded',
-			)
-		);
-		$token  = self::capture()['adoption_token'];
-		$result = $this->store->latest_for_adoption( 'plugin', 'example/example.php', $token, 'release.check' );
-		self::assertTrue( $result['available'] );
-		self::assertSame( '9', $result['record']['id'] ?? null );
-		self::assertStringNotContainsString( 'context', $this->connection->queries[0] );
-		self::assertStringNotContainsString( 'context', implode( ' ', array_map( 'strval', $this->connection->prepared[0]['args'] ) ) );
-		self::assertFalse( $this->store->latest_for_adoption( 'plugin', 'example/example.php', $token, 'unknown.purpose' )['available'] );
+	/** @return iterable<string, array{string, bool, list<mixed>, bool, array<string, mixed>|null, list<string>, list<string>}> */
+	public static function latest_for_adoption_cases(): iterable {
+		$row = self::id_status_row( '9', 'succeeded' );
+		yield 'returns latest row ignoring context' => array( 'release.check', false, array( self::object_rows( $row ) ), true, $row, array(), array( 'context', "effect <> 'none'" ) );
+		yield 'established only filters out effect none' => array( 'release.check', true, array( array() ), true, null, array( "AND effect <> 'none' ORDER BY id DESC LIMIT 1" ), array() );
+		yield 'empty history stays available with null record' => array( 'release.check', false, array( array() ), true, null, array(), array( "effect <> 'none'" ) );
+		yield 'failed read returns unavailable with null record' => array( 'release.check', false, array( false ), false, null, array(), array() );
+		yield 'unknown purpose returns unavailable without querying' => array( 'unknown.purpose', false, array(), false, null, array(), array() );
 	}
 
-	public function test_latest_for_adoption_can_be_limited_to_established_rows(): void {
-		$this->connection->read_results = array( array(), array() );
-		$token                          = self::capture()['adoption_token'];
-		$this->store->latest_for_adoption( 'plugin', 'example/example.php', $token, 'release.check' );
-		$this->store->latest_for_adoption( 'plugin', 'example/example.php', $token, 'release.check', true );
+	/**
+	 * @param list<mixed>               $read_results
+	 * @param array<string, mixed>|null $expected_record
+	 * @param list<string>              $expected_sql
+	 * @param list<string>              $forbidden_sql
+	 */
+	#[DataProvider( 'latest_for_adoption_cases' )]
+	public function test_latest_for_adoption_enforces_scope_and_read_states( string $purpose, bool $established_only, array $read_results, bool $available, ?array $expected_record, array $expected_sql, array $forbidden_sql ): void {
+		$this->connection->read_results = $read_results;
+		$result                         = $this->store->latest_for_adoption( 'plugin', 'example/example.php', self::capture()['adoption_token'], $purpose, $established_only );
 
-		self::assertStringNotContainsString( "effect <> 'none'", $this->connection->queries[0] );
-		self::assertStringContainsString( "AND effect <> 'none' ORDER BY id DESC LIMIT 1", $this->connection->queries[1] );
-	}
-
-	public function test_latest_for_adoption_distinguishes_no_history_from_a_failed_read(): void {
-		$token                          = self::capture()['adoption_token'];
-		$this->connection->read_results = array( array() );
-		self::assertSame(
-			array(
-				'available' => true,
-				'record'    => null,
-			),
-			$this->store->latest_for_adoption( 'plugin', 'example/example.php', $token, 'release.check' )
-		);
-
-		$this->connection->read_results = array( false );
-		self::assertSame(
-			array(
-				'available' => false,
-				'record'    => null,
-			),
-			$this->store->latest_for_adoption( 'plugin', 'example/example.php', $token, 'release.check' )
-		);
-	}
-
-	public function test_failed_source_and_invalid_boundary_return_unavailable(): void {
-		$this->connection->read_results = array( false );
-		self::assertSame(
-			array(
-				'available' => false,
-				'records'   => array(),
-			),
-			$this->store->activity_history()
-		);
-		self::assertFalse(
-			$this->store->activity_history(
-				array(),
-				array(
-					'time'   => 'invalid',
-					'source' => 'activity',
-					'id'     => 1,
-				)
-			)['available']
-		);
+		self::assertSame( $available, $result['available'] );
+		self::assertSame( $expected_record, $result['record'] );
+		if ( 'unknown.purpose' === $purpose ) {
+			self::assertSame( array(), $this->connection->queries );
+			return;
+		}
+		if ( array() !== $expected_sql ) {
+			self::assert_contains_all( $this->first_query(), $expected_sql );
+		}
+		if ( array() !== $forbidden_sql ) {
+			self::assert_omits_all( $this->first_query(), $forbidden_sql );
+			if ( in_array( 'context', $forbidden_sql, true ) ) {
+				self::assertStringNotContainsString( 'context', implode( ' ', array_map( 'strval', $this->connection->prepared[0]['args'] ) ) );
+			}
+		}
 	}
 
 	public function test_filter_choices_keep_binary_provider_and_package_dimensions_without_payload_reads(): void {
@@ -1151,94 +1166,58 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 	}
 
-	public function test_prune_is_bounded_and_rechecks_protection_and_terminal_state(): void {
-		$capture = self::capture();
-		$this->script_rows(
-			array(
-				'id'     => '1',
-				'status' => 'incomplete',
-			)
-		);
-		self::assertSame( 1, $this->store->prune( array( $capture ) ) );
-		self::assertCount( 2, $this->connection->queries );
-		self::assert_contains_all( $this->connection->queries[0], array( 'id NOT IN (SELECT retained_id', 'LIMIT 100', 'LIMIT 2000' ) );
-		self::assert_contains_all( $this->connection->queries[1], array( 'AND status = %s)) AND id NOT IN', 'protected_activity' ) );
-		self::assertContains( $capture['adoption_token'], $this->connection->prepared[0]['args'] );
+	/** @return iterable<string, array{list<array{subject_type:string,subject_identity:string,adoption_token:string|null,context:string,purpose:string|null,provenance:string}>, list<mixed>, list<int|false>, bool, int|false, int, list<string>, list<string>, list<string>, list<string>}> */
+	public static function prune_cases(): iterable {
+		$capture          = self::capture();
+		$adoption_capture = array(
+			'context' => '',
+			'purpose' => null,
+		) + $capture;
+		$incomplete_row   = self::object_rows( self::id_status_row( '1', 'incomplete' ) );
+		yield 'bounded delete rechecks protection and terminal state' => array( array( $capture ), array( $incomplete_row ), array(), true, 1, 2, array( 'id NOT IN (SELECT retained_id', 'LIMIT 100', 'LIMIT 2000' ), array( 'AND status = %s)) AND id NOT IN', 'protected_activity' ), array(), array( $capture['adoption_token'] ) );
+		yield 'protects newest non-skipped row shown by summary' => array( array( $capture ), array( self::object_rows( self::id_status_row( '1', 'skipped' ) ) ), array(), true, 1, 2, array( "AND status <> 'skipped' GROUP BY context_key" ), array( "AND status <> 'skipped' GROUP BY context_key" ), array(), array() );
+		yield 'reports zero when candidate changes before delete' => array( array(), array( $incomplete_row ), array( 0 ), true, 0, 2, array(), array(), array(), array() );
+		yield 'batches candidates with snapshot and live protection' => array( array(), array( self::object_rows( self::id_status_row( '1', 'incomplete' ), self::id_status_row( '2', 'failed' ) ) ), array( 1 ), true, 1, 2, array(), array( 'WHERE ((id = %d AND status = %s) OR (id = %d AND status = %s)) AND id NOT IN', 'protected_activity', "'needs_attention'" ), array(), array() );
+		yield 'requires schema readiness before querying' => array( array( $capture ), array(), array(), false, false, 0, array(), array(), array(), array() );
+		yield 'read failure leaves records untouched' => array( array( $capture ), array( false ), array(), true, false, 1, array( 'SELECT' ), array(), array(), array() );
+		yield 'preserves unresolved deployment rows without json_extract' => array( array(), array(), array(), true, 0, 1, array( "deployment_state IN ('queued','running')", "'needs_attention'", 'deployment_attempt_id IS NOT NULL', 'deployment_resolved_at IS NULL', 'AND NOT (' ), array(), array( 'JSON_EXTRACT' ), array() );
+		yield 'keeps deciding deployment of current adoption' => array( array( $adoption_capture ), array(), array(), true, 0, 1, array( 'UNION SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key ORDER BY completed_at DESC, id DESC)' ), array(), array(), array( hash( 'sha256', "plugin\0example/example.php\0" . $adoption_capture['adoption_token'] . "\0" ) ) );
 	}
 
-	public function test_prune_protects_the_newest_non_skipped_row_that_summary_shows(): void {
-		$this->script_rows(
-			array(
-				'id'     => '1',
-				'status' => 'skipped',
-			)
-		);
-		$this->store->prune( array( self::capture() ) );
-		self::assertStringContainsString( "AND status <> 'skipped' GROUP BY context_key", $this->connection->queries[0] );
-		self::assertStringContainsString( "AND status <> 'skipped' GROUP BY context_key", $this->connection->queries[1] );
-	}
+	/**
+	 * @param list<array{subject_type:string,subject_identity:string,adoption_token:string|null,context:string,purpose:string|null,provenance:string}> $current_contexts
+	 * @param list<mixed>                                                                                                                             $read_results
+	 * @param list<int|false>                                                                                                                         $query_results
+	 * @param list<string>                                                                                                                            $select_sql
+	 * @param list<string>                                                                                                                            $delete_sql
+	 * @param list<string>                                                                                                                            $forbidden_select_sql
+	 * @param list<string>                                                                                                                            $expected_args
+	 */
+	#[DataProvider( 'prune_cases' )]
+	public function test_prune_enforces_bounds_protection_and_readiness( array $current_contexts, array $read_results, array $query_results, bool $schema_ready, int|false $expected_result, int $expected_query_count, array $select_sql, array $delete_sql, array $forbidden_select_sql, array $expected_args ): void {
+		if ( ! $schema_ready ) {
+			$GLOBALS['ran_booster_activity_options'] = array();
+		}
+		$this->connection->read_results  = $read_results;
+		$this->connection->query_results = $query_results;
 
-	public function test_prune_reports_actual_deletions_when_a_candidate_changes(): void {
-		$this->script_rows(
-			array(
-				'id'     => '1',
-				'status' => 'incomplete',
-			)
-		);
-		$this->connection->query_results = array( 0 );
-		self::assertSame( 0, $this->store->prune( array() ) );
-	}
-
-	public function test_prune_batches_candidates_without_dropping_snapshot_or_live_protection(): void {
-		$this->script_rows(
-			array(
-				'id'     => '1',
-				'status' => 'incomplete',
-			),
-			array(
-				'id'     => '2',
-				'status' => 'failed',
-			)
-		);
-		$this->connection->query_results = array( 1 );
-		self::assertSame( 1, $this->store->prune( array() ) );
-		self::assertCount( 2, $this->connection->queries );
-		self::assert_contains_all(
-			$this->connection->queries[1],
-			array(
-				'WHERE ((id = %d AND status = %s) OR (id = %d AND status = %s)) AND id NOT IN',
-				'protected_activity',
-				"'needs_attention'",
-			)
-		);
-	}
-
-	public function test_prune_requires_its_own_schema_readiness(): void {
-		$GLOBALS['ran_booster_activity_options'] = array();
-		self::assertFalse( $this->store->prune( array( self::capture() ) ) );
-		self::assertSame( array(), $this->connection->queries );
-	}
-
-	public function test_prune_read_failure_leaves_records_untouched(): void {
-		$this->connection->read_results = array( false );
-		self::assertFalse( $this->store->prune( array( self::capture() ) ) );
-		self::assertCount( 1, $this->connection->queries );
-		self::assertStringStartsWith( 'SELECT', $this->connection->queries[0] );
-	}
-
-	public function test_prune_preserves_unresolved_deployment_rows(): void {
-		self::assertSame( 0, $this->store->prune( array() ) );
-		self::assert_contains_all(
-			$this->connection->queries[0],
-			array(
-				"deployment_state IN ('queued','running')",
-				"'needs_attention'",
-				'deployment_attempt_id IS NOT NULL',
-				'deployment_resolved_at IS NULL',
-				'AND NOT (',
-			)
-		);
-		self::assertStringNotContainsString( 'JSON_EXTRACT', $this->connection->queries[0] );
+		self::assertSame( $expected_result, $this->store->prune( $current_contexts ) );
+		self::assertCount( $expected_query_count, $this->connection->queries );
+		if ( array() !== $select_sql ) {
+			self::assert_contains_all( $this->connection->queries[0], $select_sql );
+		}
+		if ( array() !== $delete_sql ) {
+			self::assert_contains_all( $this->connection->queries[1], $delete_sql );
+		}
+		if ( array() !== $forbidden_select_sql ) {
+			self::assert_omits_all( $this->connection->queries[0], $forbidden_select_sql );
+		}
+		if ( array() !== $expected_args ) {
+			$all_args = array_merge( ...array_column( $this->connection->prepared, 'args' ) );
+			foreach ( $expected_args as $arg ) {
+				self::assertContains( $arg, $all_args );
+			}
+		}
 	}
 
 	public function test_needing_attention_records_its_completion_time_once(): void {
@@ -1289,7 +1268,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$read                           = $this->store->decisive_update_outcomes( $packages );
 		self::assertTrue( $read['available'] );
 		self::assertSame( array( 'needs_review', 'failed', 'clear', 'clear' ), array_column( $read['outcomes'], 'state' ) );
-		self::assertSame( 'incomplete', $read['outcomes'][0]['record']['status'] ?? null );
+		self::assertIsArray( $read['outcomes'][0]['record'] );
+		self::assert_fields( $read['outcomes'][0]['record'], array( 'status' ), array( 'incomplete' ) );
 		self::assertNull( $read['outcomes'][3]['record'] );
 		self::assertSame( 1800, ActivityStore::STUCK_RUNNING_SECONDS );
 		self::assert_contains_all(
@@ -1371,56 +1351,44 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertLessThanOrEqual( $past_threshold - ActivityStore::STUCK_RUNNING_SECONDS, $claimed_at );
 	}
 
-	public function test_prune_keeps_the_deciding_deployment_of_a_current_adoption(): void {
-		$capture = array_replace(
-			self::capture(),
-			array(
-				'context' => '',
-				'purpose' => null,
-			)
-		);
-		self::assertSame( 0, $this->store->prune( array( $capture ) ) );
-		self::assertStringContainsString( 'UNION SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY context_key ORDER BY completed_at DESC, id DESC)', $this->connection->queries[0] );
-		self::assertContains( hash( 'sha256', "plugin\0example/example.php\0" . $capture['adoption_token'] . "\0" ), array_merge( ...array_column( $this->connection->prepared, 'args' ) ) );
+	/** @return iterable<string, array{int|null, string|null, string|null, array<string, string>|null, string|null, bool, bool|null, bool|null, int|null}> */
+	public static function install_verification_cases(): iterable {
+		yield 'future schema version refused without queries' => array( null, null, null, array( ActivityStore::VERSION_OPTION => '3' ), null, false, null, null, 0 );
+		yield 'missing columns refused and unavailable' => array( null, null, null, array(), null, false, false, null, null );
+		yield 'lower_case_table_names 0 rejects case mismatch' => array( 0, 'wp_ran_booster_activity', 'WP_ran_booster_activity', null, 'InnoDB', false, null, null, null );
+		yield 'lower_case_table_names 2 preserves mixed case' => array( 2, 'Wp_Ran_Booster_Activity', 'WP_ran_booster_activity', null, 'InnoDB', true, true, null, null );
+		yield 'nontransactional engine refused and history unavailable' => array( null, null, 'wp_ran_booster_activity', array(), 'MyISAM', false, false, false, null );
 	}
 
-	public function test_install_refuses_future_schema_and_missing_columns(): void {
-		$GLOBALS['ran_booster_activity_options'][ ActivityStore::VERSION_OPTION ] = '3';
-		self::assertFalse( $this->store->install() );
-		self::assertSame( array(), $this->connection->queries );
-		$GLOBALS['ran_booster_activity_options'] = array();
-		$this->connection->columns               = null;
-		self::assertFalse( $this->store->install() );
-		self::assertFalse( $this->store->available() );
-	}
+	/** @param array<string, string>|null $options */
+	#[DataProvider( 'install_verification_cases' )]
+	public function test_install_verifies_schema_version_columns_table_case_and_engine( ?int $lower_case_mode, ?string $stored_table, ?string $table_name, ?array $options, ?string $engine, bool $expected_install, ?bool $expected_available, ?bool $expected_history, ?int $expected_queries ): void {
+		if ( null !== $lower_case_mode ) {
+			$this->connection->lower_case_table_names = $lower_case_mode;
+		}
+		if ( null !== $stored_table ) {
+			$this->connection->stored_table_name = $stored_table;
+		}
+		if ( null !== $options ) {
+			$GLOBALS['ran_booster_activity_options'] = $options;
+		}
+		if ( null === $engine && array() === $options ) {
+			$this->connection->columns = null;
+		} elseif ( null !== $engine ) {
+			$this->connection->engine = $engine;
+		}
 
-	public function test_internal_history_filters_preserve_exact_context_before_limit(): void {
-		$filters = array(
-			'adoption_token' => self::capture()['adoption_token'],
-			'context'        => str_repeat( 'a', 2048 ),
-			'purpose'        => 'workflow.assessment',
-			'status'         => 'failed',
-		);
-		self::assertTrue( $this->store->activity_history( $filters, limit: 12 )['available'] );
-		self::assert_contains_all(
-			$this->connection->queries[0],
-			array(
-				'CAST(adoption_token AS BINARY) = CAST(%s AS BINARY)',
-				'CAST(context AS BINARY) = CAST(%s AS BINARY)',
-				'CAST(purpose AS BINARY) = CAST(%s AS BINARY)',
-				'CAST(status AS BINARY) = CAST(%s AS BINARY)',
-				"deployment_state IN ('queued','running')",
-				'deployment_resolved_at IS NULL',
-				'OR (',
-			)
-		);
-		self::assertStringNotContainsString( 'JSON_EXTRACT', $this->connection->queries[0] );
-		self::assertStringEndsWith( 'LIMIT 12', $this->connection->queries[0] );
-		self::assertTrue( $this->store->activity_history( array( 'non_package' => '1' ) )['available'] );
-		self::assertStringContainsString( "NOT (CAST(subject_type AS BINARY) IN (CAST('plugin' AS BINARY),CAST('theme' AS BINARY)) AND CAST(subject_identity AS BINARY) <> CAST('' AS BINARY))", $this->connection->queries[1] );
-		self::assertFalse( $this->store->activity_history( array( 'non_package' => '0' ) )['available'] );
-		self::assertFalse( $this->store->activity_history( array( 'invented' => 'value' ) )['available'] );
-		self::assertFalse( $this->store->activity_history( array( 'context' => str_repeat( 'a', 2049 ) ) )['available'] );
+		$store = null !== $table_name ? new ActivityStore( $this->connection, $table_name ) : $this->store;
+		self::assertSame( $expected_install, $store->install() );
+		if ( null !== $expected_queries ) {
+			self::assertCount( $expected_queries, $this->connection->queries );
+		}
+		if ( null !== $expected_available ) {
+			self::assertSame( $expected_available, $store->available() );
+		}
+		if ( null !== $expected_history ) {
+			self::assertSame( $expected_history, $store->activity_history()['available'] );
+		}
 	}
 
 	#[RunInSeparateProcess]
@@ -1452,19 +1420,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			self::assertFalse( $policy['valid'] );
 			self::assertSame( 30, $policy['maximum_days'] );
 		}
-	}
-
-	public function test_mixed_source_timestamp_tie_includes_activity_after_deployment(): void {
-		$boundary = array(
-			'time'   => '2026-10-12 17:00:00',
-			'source' => 'deployment',
-			'id'     => 4,
-		);
-		self::assertTrue( $this->store->activity_history( array(), $boundary )['available'] );
-		self::assertStringContainsString( 'sort_at <= %s', $this->connection->queries[0] );
-		$boundary['source'] = 'activity';
-		self::assertTrue( $this->store->activity_history( array(), $boundary )['available'] );
-		self::assertStringContainsString( 'id < %d', $this->connection->queries[1] );
 	}
 
 	public function test_support_snapshot_projects_bounded_scalars_and_retains_history_scope(): void {
@@ -1507,34 +1462,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		self::assertSame( array(), $this->connection->inserted );
 	}
 
-	public function test_branch_cause_and_retry_at_facts_enforce_closed_validation_and_support_projection(): void {
-		self::assertTrue(
-			$this->store->complete(
-				1,
-				'failed',
-				'provider_rate_limited',
-				facts: array(
-					'branch_reason'    => 'cleanup_also_failed',
-					'replaced_outcome' => 'upgrader_failed',
-					'retry_at'         => 1900000000,
-				)
-			)
-		);
-		self::assertContains( '{"branch_reason":"cleanup_also_failed","replaced_outcome":"upgrader_failed","retry_at":1900000000}', $this->last_prepared()['args'] );
-
-		foreach ( array(
-			array( 'retry_at' => 0 ),
-			array( 'retry_at' => -10 ),
-			array( 'retry_at' => '1900000000' ),
-			array( 'retry_at' => 253402300800 ),
-			array( 'branch_reason' => 'not_a_real_reason' ),
-			array( 'branch_reason' => 'Authorization: Bearer secret-canary' ),
-			array( 'replaced_outcome' => 'not_a_real_outcome' ),
-			array( 'replaced_outcome' => 'https://token:secret@example.test' ),
-		) as $invalid ) {
-			self::assertFalse( $this->store->complete( 1, 'failed', 'provider_failed', facts: $invalid ) );
-		}
-
+	public function test_support_snapshot_projects_only_closed_core_branch_causes(): void {
 		$branch_row                     = static fn ( int $id, string $provenance, string $status, string $field, string $value, string $facts ): object => (object) array(
 			'id'           => $id,
 			'operation'    => 'update',
@@ -1554,8 +1482,8 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 		$snapshot                       = $this->store->support_snapshot();
 		self::assertTrue( $snapshot['available'] );
-		self::assertSame( 'upgrader_failed', $snapshot['records'][0]['cause'] ?? null );
-		self::assertSame( 'adopt_failed', $snapshot['records'][1]['cause'] ?? null );
+		self::assert_fields( $snapshot['records'][0], array( 'cause' ), array( 'upgrader_failed' ) );
+		self::assert_fields( $snapshot['records'][1], array( 'cause' ), array( 'adopt_failed' ) );
 		self::assertArrayNotHasKey( 'cause', $snapshot['records'][2] );
 		self::assertArrayNotHasKey( 'cause', $snapshot['records'][3] );
 		foreach ( $snapshot['records'] as $projected ) {
@@ -1658,26 +1586,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		);
 	}
 
-	public function test_shared_database_verifier_enforces_lower_case_table_names_modes_without_poisoning_core(): void {
-		$this->connection->lower_case_table_names = 0;
-		$this->connection->stored_table_name      = 'wp_ran_booster_activity';
-		$strict_store                             = new ActivityStore( $this->connection, 'WP_ran_booster_activity' );
-		self::assertFalse( $strict_store->install() );
-
-		$this->connection->lower_case_table_names = 2;
-		$this->connection->stored_table_name      = 'Wp_Ran_Booster_Activity';
-		$preserved_store                          = new ActivityStore( $this->connection, 'WP_ran_booster_activity' );
-		self::assertTrue( $preserved_store->install() );
-		self::assertTrue( $preserved_store->available() );
-
-		$this->connection->engine                = 'MyISAM';
-		$GLOBALS['ran_booster_activity_options'] = array();
-		$nontransactional                        = new ActivityStore( $this->connection, 'wp_ran_booster_activity' );
-		self::assertFalse( $nontransactional->install() );
-		self::assertFalse( $nontransactional->available() );
-		self::assertFalse( $nontransactional->activity_history()['available'] );
-	}
-
 	public function test_projected_columns_are_written_and_queried_without_json_extract_scans(): void {
 		$facts = array(
 			'deployment_attempt_id'  => 42,
@@ -1693,22 +1601,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 		self::assertTrue( $this->store->complete( 1, 'succeeded', 'no_candidates' ) );
 		self::assertStringContainsString( 'deployment_attempt_id = NULL, deployment_state = NULL, deployment_resolved_at = NULL', $this->last_prepared()['sql'] );
-
-		$this->connection->queries = array();
-		self::assertTrue( $this->store->activity_history( array( 'outcome' => 'needs_attention' ) )['available'] );
-		$history_sql = $this->first_query();
-		self::assertStringContainsString( '(CAST(status AS BINARY) = CAST(%s AS BINARY) OR deployment_state = %s)', $history_sql );
-		self::assertStringNotContainsString( 'JSON_EXTRACT', $history_sql );
-		self::assertSame( 1, substr_count( $history_sql, 'ROW_NUMBER() OVER' ) );
-
-		// Non-deployment and non-ASCII outcomes skip ascii_bin deployment_state to prevent MySQL collation errors.
-		foreach ( array( 'skipped', 'échec' ) as $non_deployment_outcome ) {
-			$this->connection->queries = array();
-			self::assertTrue( $this->store->activity_history( array( 'outcome' => $non_deployment_outcome ) )['available'] );
-			$outcome_sql = $this->first_query();
-			self::assertStringContainsString( 'CAST(status AS BINARY) = CAST(%s AS BINARY)', $outcome_sql );
-			self::assertStringNotContainsString( 'deployment_state = %s', $outcome_sql );
-		}
 
 		$this->connection->queries = array();
 		self::assertTrue(
@@ -1775,17 +1667,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			self::assertContains( '2026-03-08 02:30:00', $progress_call['args'] );
 
 			// 2026-03-08T02:30:00Z is valid UTC even though 02:30 does not exist in America/New_York.
-			self::assertTrue(
-				$this->store->complete(
-					$id,
-					'succeeded',
-					'checked',
-					facts: array(
-						'expiry_state' => 'known',
-						'expires_at'   => '2026-03-08T02:30:00Z',
-					)
-				)
-			);
+			self::assertTrue( $this->store->complete( $id, 'succeeded', 'checked', facts: self::expiry_facts( 'known', '2026-03-08T02:30:00Z' ) ) );
 		} finally {
 			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
 			date_default_timezone_set( $previous_timezone );
@@ -1805,9 +1687,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 
 		self::assertTrue( $this->progress_operator_review( $correlation, 42, '2026-11-18 10:00:00' ) );
 		$written_facts = $this->last_prepared_facts();
-		self::assertSame( 'adopt_failed', $written_facts['branch_reason'] ?? null );
-		self::assertSame( 'provider_rate_limited', $written_facts['replaced_outcome'] ?? null );
-		self::assertSame( 1800000000, $written_facts['retry_at'] ?? null );
+		self::assert_fields( $written_facts, array( 'branch_reason', 'replaced_outcome', 'retry_at' ), array( 'adopt_failed', 'provider_rate_limited', 1800000000 ) );
 		self::assertArrayNotHasKey( 'untrusted_key', $written_facts );
 
 		// Database read failure fails closed instead of silently dropping recorded causes.
@@ -1842,14 +1722,6 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			array( 'facts' => '{"rejections":"unclosed_reason"}' ),
 		) as $override ) {
 			self::assertSame( array(), ActivityStore::release_rejections( $override + $valid_record ) );
-		}
-
-		// Invalid rejections facts are refused before storage (unknown code, empty, duplicate, >16, non-string).
-		$seventeen = implode( ',', array_slice( ReleaseTrackingPreflight::reason_codes(), 0, 17 ) );
-		foreach ( array( '', 'unknown_reason', 'digest_missing,digest_missing', 'digest_missing,', $seventeen, 123 ) as $bad ) {
-			$bad_id = $this->store->begin( 'gh', self::request(), self::capture() );
-			self::assertNotNull( $bad_id );
-			self::assertFalse( $this->store->complete( $bad_id, 'rejected', 'candidate_rejected', facts: array( 'rejections' => $bad ) ) );
 		}
 	}
 
@@ -1891,7 +1763,7 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 				)
 			);
 			self::assertTrue( $this->progress_operator_review( self::correlation( 'c' ), 99, '2026-12-16 10:00:00' ) );
-			self::assertSame( $detail, $this->last_prepared_facts()['branch_detail'] ?? null );
+			self::assert_fields( $this->last_prepared_facts(), array( 'branch_detail' ), array( $detail ) );
 		}
 	}
 
@@ -1948,6 +1820,31 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = $listener;
 	}
 
+	/** @return array{id: string, status: string} */
+	private static function id_status_row( string $id, string $status ): array {
+		return array(
+			'id'     => $id,
+			'status' => $status,
+		);
+	}
+
+	/** @return array{expiry_state: string, expires_at: string|null} */
+	private static function expiry_facts( string $state, ?string $expires_at ): array {
+		return array(
+			'expiry_state' => $state,
+			'expires_at'   => $expires_at,
+		);
+	}
+
+	/** @return array{time: string, source: string, id: int} */
+	private static function history_boundary( string $source, string $time = '2026-10-12 17:00:00', int $id = 4 ): array {
+		return array(
+			'time'   => $time,
+			'source' => $source,
+			'id'     => $id,
+		);
+	}
+
 	/** @return ArrayObject<int, array<string, mixed>> */
 	private static function listen(): ArrayObject {
 		$heard = new ArrayObject();
@@ -1957,6 +1854,33 @@ final class ActivityStoreTest extends RANBoosterTestCase {
 			}
 		);
 		return $heard;
+	}
+
+	/** @return ArrayObject<int, mixed> */
+	private static function record_and_throw( string $field, ?int $only_on_call = null, bool $numbered_message = false ): ArrayObject {
+		$calls = new ArrayObject();
+		self::on_recorded(
+			static function ( array $record ) use ( $calls, $field, $only_on_call, $numbered_message ): void {
+				$calls->append( $record[ $field ] );
+				if ( null === $only_on_call || count( $calls ) === $only_on_call ) {
+					throw new DomainException( $numbered_message ? 'Listener ' . count( $calls ) . '.' : 'Listener failure.' );
+				}
+			}
+		);
+		return $calls;
+	}
+
+	/**
+	 * @param array<string, mixed>|null $actual
+	 * @param list<string>              $keys
+	 * @param list<mixed>               $expected
+	 */
+	private static function assert_fields( ?array $actual, array $keys, array $expected ): void {
+		self::assertIsArray( $actual );
+		foreach ( $keys as $index => $key ) {
+			self::assertArrayHasKey( $key, $actual );
+			self::assertSame( $expected[ $index ], $actual[ $key ] );
+		}
 	}
 
 	/**

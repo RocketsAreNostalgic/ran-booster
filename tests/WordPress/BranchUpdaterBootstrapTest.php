@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
+use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use RAN\WordPress\BranchUpdaterBootstrap;
 
+/** Verifies isolated autoloading and vendor-directory readability guards for branch execution. */
 #[CoversClass( BranchUpdaterBootstrap::class )]
 final class BranchUpdaterBootstrapTest extends TestCase {
 
 	private ?string $temp_root = null;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle hook.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		if ( is_string( $this->temp_root ) ) {
 			$this->remove_tree( $this->temp_root );
 			$this->temp_root = null;
@@ -22,7 +24,6 @@ final class BranchUpdaterBootstrapTest extends TestCase {
 	}
 
 	public function test_autoloader_loads_updater_support_without_branch_updater_bootstrap(): void {
-		$root   = dirname( __DIR__, 2 );
 		$script = <<<'PHP'
 define( 'ABSPATH', $argv[1] . '/tests/fixtures/wordpress/' );
 require $argv[1] . '/autoload.php';
@@ -37,14 +38,10 @@ if ( 'Safe message.' !== RAN\UpdaterSupport\V1\FailureText::display( 'Safe messa
 echo 'OK';
 PHP;
 
-		$result = $this->run_isolated_php( $script, array( $root ) );
-
-		self::assertSame( 0, $result['exit_code'], $result['stderr'] );
-		self::assertSame( 'OK', $result['stdout'] );
+		self::assertSame( 'OK', $this->run_isolated_php( $script, array( dirname( __DIR__, 2 ) ) ) );
 	}
 
 	public function test_multisite_early_return_keeps_updater_support_autoloadable_without_composer_autoload(): void {
-		$root   = dirname( __DIR__, 2 );
 		$script = <<<'PHP'
 require $argv[1] . '/tests/Support/BootstrapRuntimeWordPressFunctions.php';
 define( 'WPINC', 'wp-includes' );
@@ -61,82 +58,71 @@ if ( 'Multisite safe.' !== RAN\UpdaterSupport\V1\FailureText::display( 'Multisit
 echo 'OK';
 PHP;
 
-		$result = $this->run_isolated_php( $script, array( $root ) );
-
-		self::assertSame( 0, $result['exit_code'], $result['stderr'] );
-		self::assertSame( 'OK', $result['stdout'] );
+		self::assertSame( 'OK', $this->run_isolated_php( $script, array( dirname( __DIR__, 2 ) ) ) );
 	}
 
 	public function test_branch_updater_bootstrap_enforces_dependency_directory_readability(): void {
-		$root            = dirname( __DIR__, 2 );
 		$this->temp_root = sys_get_temp_dir() . '/ran-booster-branch-bootstrap-' . bin2hex( random_bytes( 6 ) );
 		$bootstrap_copy  = $this->temp_root . '/RAN/WordPress/BranchUpdaterBootstrap.php';
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable isolated plugin root for readability checks.
 		self::assertTrue( mkdir( dirname( $bootstrap_copy ), 0700, true ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.copy_copy -- Copy production bootstrap class into disposable root lacking vendor directories.
-		self::assertTrue( copy( $root . '/RAN/WordPress/BranchUpdaterBootstrap.php', $bootstrap_copy ) );
+		self::assertTrue( copy( dirname( __DIR__, 2 ) . '/RAN/WordPress/BranchUpdaterBootstrap.php', $bootstrap_copy ) );
 
 		$script = <<<'PHP'
-require $argv[1];
-try {
-	RAN\WordPress\BranchUpdaterBootstrap::register();
-	echo 'REGISTERED';
-} catch ( LogicException $exception ) {
-	echo 'LOGIC:' . $exception->getMessage();
+$root   = $argv[1];
+$vendor = $root . '/vendor/rocketsarenostalgic';
+require $root . '/RAN/WordPress/BranchUpdaterBootstrap.php';
+$probe = static function (): string {
+	clearstatcache();
+	try {
+		RAN\WordPress\BranchUpdaterBootstrap::register();
+		return 'REGISTERED';
+	} catch ( LogicException $exception ) {
+		return 'LOGIC:' . $exception->getMessage();
+	}
+};
+$phases = array( $probe() );
+if ( ! mkdir( $vendor . '/wp-branch-updater/src', 0700, true ) ) {
+	exit( 1 );
 }
+$phases[] = $probe();
+if ( ! rename( $vendor . '/wp-branch-updater', $vendor . '/updater-support' ) ) {
+	exit( 2 );
+}
+$phases[] = $probe();
+if ( ! mkdir( $vendor . '/wp-branch-updater/src', 0700, true ) ) {
+	exit( 3 );
+}
+$phases[] = $probe();
+echo implode( "\n", $phases );
 PHP;
 
-		$missing_both = $this->run_isolated_php( $script, array( $bootstrap_copy ) );
-		self::assertSame( 0, $missing_both['exit_code'], $missing_both['stderr'] );
-		self::assertSame( 'LOGIC:RAN Booster branch updater dependency is unavailable.', $missing_both['stdout'] );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only one of the two required vendor directories to verify both are checked.
-		self::assertTrue( mkdir( $this->temp_root . '/vendor/rocketsarenostalgic/wp-branch-updater/src', 0700, true ) );
-		$missing_support = $this->run_isolated_php( $script, array( $bootstrap_copy ) );
-		self::assertSame( 0, $missing_support['exit_code'], $missing_support['stderr'] );
-		self::assertSame( 'LOGIC:RAN Booster branch updater dependency is unavailable.', $missing_support['stdout'] );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the second required vendor directory so registration succeeds.
-		self::assertTrue( mkdir( $this->temp_root . '/vendor/rocketsarenostalgic/updater-support/src', 0700, true ) );
-		$both_present = $this->run_isolated_php( $script, array( $bootstrap_copy ) );
-		self::assertSame( 0, $both_present['exit_code'], $both_present['stderr'] );
-		self::assertSame( 'REGISTERED', $both_present['stdout'] );
+		$missing = 'LOGIC:RAN Booster branch updater dependency is unavailable.';
+		self::assertSame(
+			array( $missing, $missing, $missing, 'REGISTERED' ),
+			explode( "\n", $this->run_isolated_php( $script, array( $this->temp_root ) ) )
+		);
 	}
 
-	/**
-	 * @param list<string> $arguments
-	 * @return array{exit_code: int, stdout: string, stderr: string}
-	 */
-	private function run_isolated_php( string $code, array $arguments ): array {
-		$command = array_merge( array( PHP_BINARY, '-r', $code, '--' ), $arguments );
-		$pipes   = array();
+	/** @param list<string> $arguments */
+	private function run_isolated_php( string $code, array $arguments ): string {
+		$pipes = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated PHP subprocess proves release-ZIP autoloading without Composer's vendor/autoload.php.
 		$process = proc_open(
-			$command,
-			array(
-				0 => array( 'pipe', 'r' ),
-				1 => array( 'pipe', 'w' ),
-				2 => array( 'pipe', 'w' ),
-			),
+			array_merge( array( PHP_BINARY, '-r', $code, '--' ), $arguments ),
+			array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), array( 'pipe', 'w' ) ),
 			$pipes
 		);
 		self::assertIsResource( $process );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe immediately.
-		fclose( $pipes[0] );
+		unset( $pipes[0] );
 		$stdout = (string) stream_get_contents( $pipes[1] );
 		$stderr = (string) stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe after reading.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe after reading.
-		fclose( $pipes[2] );
-		$exit_code = proc_close( $process );
+		unset( $pipes );
+		self::assertSame( 0, proc_close( $process ), $stderr );
 
-		return array(
-			'exit_code' => $exit_code,
-			'stdout'    => $stdout,
-			'stderr'    => $stderr,
-		);
+		return $stdout;
 	}
 
 	private function remove_tree( string $path ): void {

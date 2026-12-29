@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for DiagnosticRunStore scope isolation, CAS retries, saturation, and schema bounds.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,24 +11,16 @@ namespace RAN\Tests\Troubleshooting;
 
 use PHPUnit\Framework\TestCase;
 use RAN\Troubleshooting\DiagnosticRunStore;
-require_once __DIR__ . '/DiagnosticRunMemory.php';
-require_once __DIR__ . '/DiagnosticRunFixture.php';
 
-/**
- * @phpstan-import-type DiagnosticRun from DiagnosticRunStore
- * @phpstan-import-type DiagnosticRow from DiagnosticRunStore
- */
+/** Verifies scoped diagnostic retention, non-sliding expiry, compare-and-swap conflict handling, and closed-schema validation. */
 final class DiagnosticRunStoreTest extends TestCase {
 	public function test_initiating_scope_cannot_be_reassigned_to_another_administrator(): void {
 		$memory = new DiagnosticRunMemory();
 		$store  = new DiagnosticRunFixture( $memory );
 		$scope  = $store->scope_key();
 		self::assertSame( '1:1', $scope );
-		$store->identity = array(
-			'site' => 1,
-			'user' => 2,
-		);
-		self::assertFalse( $store->save( 'gh', $this->safe_run(), $scope ) );
+		$store->identity = self::scope( 1, 2 );
+		self::assertFalse( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run(), $scope ) );
 		self::assertNull( $memory->raw );
 		self::assertSame( 0, $memory->writes );
 	}
@@ -31,32 +28,26 @@ final class DiagnosticRunStoreTest extends TestCase {
 	public function test_navigation_independent_providers_administrators_and_sites(): void {
 		$memory = new DiagnosticRunMemory();
 		$first  = new DiagnosticRunFixture( $memory );
-		self::assertTrue( $first->save( 'gh', $this->safe_run() ) );
-		self::assertTrue( $first->save( 'bb', $this->safe_run( 1001.0 ) ) );
+		self::assertTrue( $first->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
+		self::assertTrue( $first->save( 'bb', TroubleshootingTestFixtures::diagnostic_run( 1001.0 ) ) );
+
 		$reloaded = new DiagnosticRunFixture( $memory );
 		self::assertSame( array( 'gh', 'bb' ), array_column( $reloaded->available()['runs'], 'provider' ) );
-		$reloaded->identity = array(
-			'site' => 1,
-			'user' => 2,
-		);
-		self::assertSame( array(), $reloaded->available()['runs'] );
-		self::assertTrue( $reloaded->save( 'gh', $this->safe_run() ) );
-		$reloaded->identity = array(
-			'site' => 2,
-			'user' => 1,
-		);
-		self::assertSame( array(), $reloaded->available()['runs'] );
-		self::assertTrue( $reloaded->save( 'gh', $this->safe_run() ) );
+		foreach ( array( self::scope( 1, 2 ), self::scope( 2, 1 ) ) as $other_scope ) {
+			$reloaded->identity = $other_scope;
+			self::assertSame( array(), $reloaded->available()['runs'] );
+			self::assertTrue( $reloaded->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
+		}
 		self::assertCount( 2, $first->available()['runs'] );
 		$reloaded->identity = null;
 		self::assertFalse( $reloaded->available()['available'] );
-		self::assertFalse( $reloaded->save( 'gh', $this->safe_run() ) );
+		self::assertFalse( $reloaded->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 	}
 
 	public function test_exact_expiry_does_not_slide_and_cleanup_is_bounded(): void {
 		$memory = new DiagnosticRunMemory();
 		$store  = new DiagnosticRunFixture( $memory );
-		self::assertTrue( $store->save( 'gh', $this->safe_run( 1000.25 ) ) );
+		self::assertTrue( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run( 1000.25 ) ) );
 		$original    = $memory->raw;
 		$store->time = 4600.249;
 		self::assertCount( 1, $store->available()['runs'] );
@@ -67,18 +58,15 @@ final class DiagnosticRunStoreTest extends TestCase {
 		self::assertSame( $original, $memory->raw );
 		$store->cleanup();
 		self::assertIsString( $memory->raw );
-		self::assertSame( array(), json_decode( $memory->raw, true, flags: JSON_THROW_ON_ERROR )['entries'] );
+		self::assertSame( array(), TroubleshootingTestFixtures::decode_json( $memory->raw )['entries'] );
 	}
 
 	public function test_later_completed_run_wins_even_when_older_write_arrives_last(): void {
 		$store = new DiagnosticRunFixture( new DiagnosticRunMemory() );
-		self::assertTrue( $store->save( 'gh', $this->safe_run( 1002.0 ) ) );
-		self::assertTrue( $store->save( 'gh', $this->safe_run( 1001.0 ) ) );
+		self::assertTrue( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run( 1002.0 ) ) );
+		self::assertTrue( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run( 1001.0 ) ) );
 		self::assertSame( 1002.0, $store->available()['runs'][0]['completed_at'] );
-		$failure                   = $this->safe_run( 1003.0 );
-		$failure['partial']        = true;
-		$failure['partial_reason'] = 'provider_unavailable';
-		$failure['results']        = array( $this->safe_row( 'fail' ) );
+		$failure = TroubleshootingTestFixtures::diagnostic_run( 1003.0, array( TroubleshootingTestFixtures::diagnostic_row( status: 'fail' ) ), true, 'provider_unavailable' );
 		self::assertTrue( $store->save( 'gh', $failure ) );
 		self::assertTrue( $store->available()['runs'][0]['partial'] );
 		self::assertSame( 'fail', $store->available()['runs'][0]['results'][0]['status'] );
@@ -88,11 +76,11 @@ final class DiagnosticRunStoreTest extends TestCase {
 		$memory           = new DiagnosticRunMemory();
 		$first            = new DiagnosticRunFixture( $memory );
 		$second           = new DiagnosticRunFixture( $memory );
-		$memory->conflict = function () use ( $second ): void {
-			self::assertTrue( $second->save( 'bb', $this->safe_run( 1002.0 ) ) );
-			self::assertTrue( $second->save( 'gh', $this->safe_run( 1003.0 ) ) );
+		$memory->conflict = static function () use ( $second ): void {
+			self::assertTrue( $second->save( 'bb', TroubleshootingTestFixtures::diagnostic_run( 1002.0 ) ) );
+			self::assertTrue( $second->save( 'gh', TroubleshootingTestFixtures::diagnostic_run( 1003.0 ) ) );
 		};
-		self::assertTrue( $first->save( 'gh', $this->safe_run( 1001.0 ) ) );
+		self::assertTrue( $first->save( 'gh', TroubleshootingTestFixtures::diagnostic_run( 1001.0 ) ) );
 		self::assertSame( array( 'bb', 'gh' ), array_column( $first->available()['runs'], 'provider' ) );
 		self::assertSame( 1003.0, $first->available()['runs'][1]['completed_at'] );
 	}
@@ -101,23 +89,17 @@ final class DiagnosticRunStoreTest extends TestCase {
 		$memory = new DiagnosticRunMemory();
 		$store  = new DiagnosticRunFixture( $memory );
 		for ( $user = 1; $user <= 64; ++$user ) {
-			$store->identity = array(
-				'site' => 1,
-				'user' => $user,
-			);
-			self::assertTrue( $store->save( 'gh', $this->safe_run() ) );
+			$store->identity = self::scope( 1, $user );
+			self::assertTrue( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 		}
 		$before          = $memory->raw;
-		$store->identity = array(
-			'site' => 1,
-			'user' => 65,
-		);
-		self::assertFalse( $store->save( 'gh', $this->safe_run() ) );
+		$store->identity = self::scope( 1, 65 );
+		self::assertFalse( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 		self::assertSame( $before, $memory->raw );
 		$store->time = 4600.0;
-		self::assertTrue( $store->save( 'gh', $this->safe_run( 4600.0 ) ) );
+		self::assertTrue( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run( 4600.0 ) ) );
 		self::assertIsString( $memory->raw );
-		self::assertCount( 1, json_decode( $memory->raw, true, flags: JSON_THROW_ON_ERROR )['entries'] );
+		self::assertCount( 1, TroubleshootingTestFixtures::decode_json( $memory->raw )['entries'] );
 	}
 
 	public function test_failures_invalid_storage_and_conflicts_are_unavailable_without_throwing(): void {
@@ -126,89 +108,77 @@ final class DiagnosticRunStoreTest extends TestCase {
 		foreach ( array( '{invalid', str_repeat( 'x', 524289 ), '{"schema":1,"entries":[],"secret":"canary"}' ) as $raw ) {
 			$memory->raw = $raw;
 			self::assertFalse( $store->available()['available'] );
-			self::assertFalse( $store->save( 'gh', $this->safe_run() ) );
+			self::assertFalse( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 			$store->cleanup();
 			self::assertSame( $raw, $memory->raw );
 		}
 		$memory->raw    = null;
 		$memory->refuse = true;
 		$before         = $memory->writes;
-		self::assertFalse( $store->save( 'gh', $this->safe_run() ) );
+		self::assertFalse( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 		self::assertSame( 5, $memory->writes - $before );
 		$memory->broken = true;
-		self::assertFalse( $store->save( 'gh', $this->safe_run() ) );
+		self::assertFalse( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 		self::assertFalse( $store->available()['available'] );
 	}
 
 	public function test_only_the_fixed_scalar_input_schema_enters_storage(): void {
-		$store                    = new DiagnosticRunFixture( new DiagnosticRunMemory() );
-		$invalid                  = array();
-		$run                      = $this->safe_run();
-		$run['credential_id']     = 'private-canary';
-		$invalid[]                = $run;
-		$run                      = $this->safe_run();
-		$run['results'][0]['raw'] = 'private-canary';
-		$invalid[]                = $run;
-		$run                      = $this->safe_run();
-		$run['results']           = array_fill( 0, 9, $run['results'][0] );
-		$invalid[]                = $run;
+		$store   = new DiagnosticRunFixture( new DiagnosticRunMemory() );
+		$base    = TroubleshootingTestFixtures::diagnostic_run();
+		$invalid = array(
+			$base + array( 'credential_id' => 'private-canary' ),
+			array_replace( $base, array( 'results' => array( $base['results'][0] + array( 'raw' => 'private-canary' ) ) ) ),
+			array_replace( $base, array( 'results' => array_fill( 0, 9, $base['results'][0] ) ) ),
+		);
 		foreach ( array( NAN, INF, -1.0, 2000.0 ) as $timestamp ) {
-			$run       = $this->safe_run( $timestamp );
-			$invalid[] = $run;
+			$invalid[] = TroubleshootingTestFixtures::diagnostic_run( $timestamp );
 		}
 		foreach ( array( "unsafe\ntext", "invalid\xff", str_repeat( 'a', 513 ) ) as $text ) {
-			$run                          = $this->safe_run();
-			$run['results'][0]['message'] = $text;
-			$invalid[]                    = $run;
+			$invalid[] = TroubleshootingTestFixtures::diagnostic_run( results: array( TroubleshootingTestFixtures::diagnostic_row( message: $text ) ) );
 		}
 		foreach ( $invalid as $run ) {
 			self::assertFalse( $this->save_unchecked( $store, 'gh', $run ) );
 		}
-		self::assertFalse( $store->save( '../private', $this->safe_run() ) );
-		self::assertTrue( $store->save( 'gh', $this->safe_run() ) );
+		self::assertFalse( $store->save( '../private', $base ) );
+		self::assertTrue( $store->save( 'gh', $base ) );
 		$public = $store->available()['runs'][0];
-		self::assertArrayNotHasKey( 'site', $public );
-		self::assertArrayNotHasKey( 'user', $public );
-		self::assertArrayNotHasKey( 'nonce', $public );
+		foreach ( array( 'site', 'user', 'nonce' ) as $private_key ) {
+			self::assertArrayNotHasKey( $private_key, $public );
+		}
 	}
 
 	public function test_equal_completion_tie_and_stored_field_tampering(): void {
 		$memory = new DiagnosticRunMemory();
 		$store  = new DiagnosticRunFixture( $memory );
-		self::assertTrue( $store->save( 'gh', $this->safe_run() ) );
+		self::assertTrue( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 		self::assertIsString( $memory->raw );
-		$document                               = json_decode( $memory->raw, true, flags: JSON_THROW_ON_ERROR );
+		$document                               = TroubleshootingTestFixtures::decode_json( $memory->raw );
 		$document['entries']['1:1:gh']['nonce'] = str_repeat( 'f', 32 );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Exact boundary fixture JSON preserves fractional completion timestamps.
-		$memory->raw     = json_encode( $document, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION );
-		$tied            = $this->safe_run();
-		$tied['results'] = array( $this->safe_row( 'fail' ) );
+		$memory->raw                            = self::encode_document( $document );
+		$tied                                   = TroubleshootingTestFixtures::diagnostic_run( results: array( TroubleshootingTestFixtures::diagnostic_row( status: 'fail' ) ) );
 		self::assertTrue( $store->save( 'gh', $tied ) );
 		self::assertSame( 'pass', $store->available()['runs'][0]['results'][0]['status'] );
 		$document['entries']['1:1:gh']['run']['actor'] = 'private-canary';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Exact boundary fixture JSON preserves fractional completion timestamps.
-		$memory->raw = json_encode( $document, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION );
+		$memory->raw                                   = self::encode_document( $document );
 		self::assertFalse( $store->available()['available'] );
 	}
 
 	public function test_entry_size_and_authorization_changes_refuse_writes(): void {
-		$memory         = new DiagnosticRunMemory();
-		$store          = new DiagnosticRunFixture( $memory );
-		$run            = $this->safe_run();
-		$run['results'] = array_fill( 0, 8, $this->safe_row( 'pass', str_repeat( 'a', 512 ), str_repeat( 'a', 512 ) ) );
-		self::assertFalse( $store->save( 'gh', $run ) );
+		$memory = new DiagnosticRunMemory();
+		$store  = new DiagnosticRunFixture( $memory );
+		$large  = TroubleshootingTestFixtures::diagnostic_run( results: array_fill( 0, 8, TroubleshootingTestFixtures::diagnostic_row( message: str_repeat( 'a', 512 ), remediation: str_repeat( 'a', 512 ) ) ) );
+		self::assertFalse( $store->save( 'gh', $large ) );
 		self::assertNull( $memory->raw );
 		$memory->conflict = static function () use ( $store ): void {
-			$store->identity = array(
-				'site' => 1,
-				'user' => 2,
-			);
+			$store->identity = self::scope( 1, 2 );
 		};
-		self::assertFalse( $store->save( 'gh', $this->safe_run() ) );
+		self::assertFalse( $store->save( 'gh', TroubleshootingTestFixtures::diagnostic_run() ) );
 		self::assertNull( $memory->raw );
 	}
 
-	/** Exercise malformed boundary input without weakening the production contract.
+	/**
+	 * Exercise malformed boundary input without weakening the production contract.
+	 *
 	 * @param array<string,mixed> $run
 	 */
 	private function save_unchecked( DiagnosticRunStore $store, string $provider, array $run ): bool {
@@ -217,33 +187,17 @@ final class DiagnosticRunStoreTest extends TestCase {
 		return $result;
 	}
 
-	/** @return DiagnosticRow */
-	private function safe_row( string $status = 'pass', ?string $message = null, ?string $remediation = null ): array {
+	/** @return array{site: int, user: int} */
+	private static function scope( int $site, int $user ): array {
 		return array(
-			'status'      => $status,
-			'code'        => 'provider.check',
-			'message'     => $message ?? 'Provider result details omitted by the sharing policy.',
-			'remediation' => $remediation ?? 'Review the immediate diagnostic results locally.',
+			'site' => $site,
+			'user' => $user,
 		);
 	}
 
-	/** @return DiagnosticRun */
-	private function safe_run( float $completed_at = 1000.0 ): array {
-		return array(
-			'completed_at'        => $completed_at,
-			'implementation'      => str_repeat( 'a', 64 ),
-			'credential_selected' => true,
-			'repository_selected' => true,
-			'partial'             => false,
-			'partial_reason'      => null,
-			'results'             => array(
-				array(
-					'status'      => 'pass',
-					'code'        => 'provider.check',
-					'message'     => 'Provider result details omitted by the sharing policy.',
-					'remediation' => 'Review the immediate diagnostic results locally.',
-				),
-			),
-		);
+	/** @param array<string, mixed> $document */
+	private static function encode_document( array $document ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Exact boundary fixture JSON preserves fractional completion timestamps.
+		return json_encode( $document, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION );
 	}
 }

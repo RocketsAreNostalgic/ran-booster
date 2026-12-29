@@ -1,28 +1,29 @@
 <?php
+/**
+ * Configurable LocalTroubleshootingService test double for deterministic local diagnostic probes.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\Troubleshooting;
 
 use RAN\Deployment\DeploymentAttemptRepository;
-use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Webhook\WebhookStateStore;
 
-
+/** Subclass overriding host/filesystem/cron seams so local diagnostics run deterministically without WordPress bootstrap. */
 final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingService {
 
-	public bool $multisite                  = false;
-	public bool $file_modifications_allowed = true;
-	public string $php_version              = '8.3.0';
-	public string $wordpress_version        = '7.0.1';
-	public string $filesystem_method        = 'direct';
-	public ?bool $plugin_ownership_mismatch = null;
-	public string $temporary_directory;
-	public string $plugin_directory;
-	public string $theme_directory;
+	public bool $multisite                       = false;
+	public bool $file_modifications_allowed      = true;
+	public string $php_version                   = '8.3.0';
+	public string $wordpress_version             = '7.0.1';
+	public string $filesystem_method             = 'direct';
+	public ?bool $plugin_ownership_mismatch      = null;
 	public bool $fail_permission                 = false;
 	public ?string $fail_promotion               = null;
 	public ?string $fail_cleanup                 = null;
@@ -36,7 +37,6 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 	public int $worker_inspection_reads          = 0;
 	public int $loopback_probe_calls             = 0;
 	public bool $use_deployment_dependency       = false;
-	public bool $use_worker_dependency           = false;
 	public bool $use_loopback_probe              = false;
 	public int $now                              = 1788429600;
 	public bool $disable_wp_cron                 = false;
@@ -76,18 +76,14 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 
 	public function __construct(
 		SecretsFile $secrets,
-		string $temporary_directory,
-		string $plugin_directory,
-		string $theme_directory,
+		public string $temporary_directory,
+		public string $plugin_directory,
+		public string $theme_directory,
 		?DeploymentAttemptRepository $deployment_attempts = null,
-		?WordPressWorkerWakeup $worker_wakeup = null,
 		?Database $database = null,
 		?WebhookStateStore $webhook_state = null
 	) {
-		parent::__construct( $secrets, $deployment_attempts, $worker_wakeup, $database, $webhook_state );
-		$this->temporary_directory = $temporary_directory;
-		$this->plugin_directory    = $plugin_directory;
-		$this->theme_directory     = $theme_directory;
+		parent::__construct( $secrets, $deployment_attempts, null, $database, $webhook_state );
 	}
 
 	public function next_suffix(): string {
@@ -108,7 +104,6 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 
 	protected function filesystem_modification_allowed(): bool {
 		++$this->filesystem_reads;
-
 		return $this->file_modifications_allowed;
 	}
 
@@ -118,42 +113,33 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 
 	protected function filesystem_method(): string {
 		++$this->filesystem_reads;
-
 		return $this->filesystem_method;
 	}
 
 	protected function temporary_directory(): string {
 		++$this->filesystem_reads;
-
 		return $this->temporary_directory;
 	}
 
 	protected function plugin_directory(): string {
 		++$this->filesystem_reads;
-
 		return $this->plugin_directory;
 	}
 
 	protected function theme_directory(): string {
 		++$this->filesystem_reads;
-
 		return $this->theme_directory;
 	}
 
 	protected function random_suffix(): string {
 		$suffix = $this->next_suffix();
 		++$this->suffix_counter;
-
 		return $suffix;
 	}
 
 	protected function deployment_snapshot(): ?array {
 		++$this->deployment_snapshot_reads;
-		if ( $this->use_deployment_dependency ) {
-			return parent::deployment_snapshot();
-		}
-
-		return $this->deployment_snapshot;
+		return $this->use_deployment_dependency ? parent::deployment_snapshot() : $this->deployment_snapshot;
 	}
 
 	protected function retention_configuration(): ?array {
@@ -162,19 +148,11 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 
 	protected function worker_inspection(): ?array {
 		++$this->worker_inspection_reads;
-		if ( $this->use_worker_dependency ) {
-			return parent::worker_inspection();
-		}
-
 		return $this->worker_inspection;
 	}
 
 	protected function last_worker_activity_timestamp(): ?int {
-		if ( $this->use_deployment_dependency ) {
-			return parent::last_worker_activity_timestamp();
-		}
-
-		return $this->last_worker_activity_at;
+		return $this->use_deployment_dependency ? parent::last_worker_activity_timestamp() : $this->last_worker_activity_at;
 	}
 
 	protected function last_worker_wakeup_timestamp(): ?int {
@@ -200,7 +178,6 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 
 	protected function probe_wp_cron_loopback(): ?array {
 		++$this->loopback_probe_calls;
-
 		return $this->use_loopback_probe ? parent::probe_wp_cron_loopback() : null;
 	}
 
@@ -213,7 +190,6 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 			'url'  => $url,
 			'args' => $args,
 		);
-
 		return $this->loopback_response;
 	}
 
@@ -221,12 +197,9 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 		++$this->marker_opens;
 		$this->opened_paths[] = $path;
 
-		if ( null !== $this->replace_directory_on_open
-			&& str_starts_with( $path, $this->replace_directory_on_open . DIRECTORY_SEPARATOR )
-		) {
-			$original = $this->replace_directory_on_open . '-original';
+		if ( null !== $this->replace_directory_on_open && str_starts_with( $path, $this->replace_directory_on_open . DIRECTORY_SEPARATOR ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Inject the native filesystem race/canary required by the boundary assertion.
-			rename( $this->replace_directory_on_open, $original );
+			rename( $this->replace_directory_on_open, $this->replace_directory_on_open . '-original' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
 			mkdir( $this->replace_directory_on_open, 0700 );
 			$this->replace_directory_on_open = null;
@@ -250,16 +223,13 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 		if ( null !== $this->fail_promotion && str_starts_with( $source, $this->fail_promotion ) ) {
 			return false;
 		}
-
 		if ( null !== $this->race_on_promotion && str_starts_with( $source, $this->race_on_promotion ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
 			unlink( $source );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Inject the native filesystem race/canary required by the boundary assertion.
-			file_put_contents( $source, 'attacker replacement canary' );
+			TroubleshootingTestFixtures::write_file( $source, 'attacker replacement canary' );
 		}
 		if ( null !== $this->race_destination && str_starts_with( $destination, $this->race_destination ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Inject the native filesystem race/canary required by the boundary assertion.
-			file_put_contents( $destination, 'destination race canary' );
+			TroubleshootingTestFixtures::write_file( $destination, 'destination race canary' );
 		}
 
 		clearstatcache( true, $source );
@@ -269,10 +239,8 @@ final class LocalTroubleshootingServiceFixture extends LocalTroubleshootingServi
 	}
 
 	protected function remove_marker( string $path ): bool {
-		if ( null !== $this->fail_cleanup && str_starts_with( $path, $this->fail_cleanup ) ) {
-			return false;
-		}
-
-		return parent::remove_marker( $path );
+		return null !== $this->fail_cleanup && str_starts_with( $path, $this->fail_cleanup )
+			? false
+			: parent::remove_marker( $path );
 	}
 }

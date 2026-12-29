@@ -14,9 +14,11 @@ require_once dirname( __DIR__, 2 ) . '/RAN/Admin/ProviderRepositoryRowsNormalize
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 use LogicException;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\RepositoryDetailRenderer;
 use RAN\Admin\Component\RepositoryTableRenderer;
@@ -33,12 +35,13 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Webhook\WebhookStateStore;
 
+/** Contracts for ProviderRepositoryRowsNormalizer row projection, filter isolation, escaping, and URL validation. */
 final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 	use AssertsMarkupStrings;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		$GLOBALS['ran_booster_documentation_test_filters']                 = array();
 		$GLOBALS['ran_booster_repository_webhook_management_test_options'] = array();
 		unset( $GLOBALS['ran_booster_package_view_multisite'] );
@@ -47,9 +50,8 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	public function test_project_applies_bounded_provider_enrichment_before_normalization(): void {
 		$this->add_rows_filter(
 			static function ( array $rows, string $provider_code, array $projections, string $return_url ): array {
-				self::assertSame( 'gh', $provider_code );
+				self::assertSame( array( 'gh', 'https://example.test/repositories' ), array( $provider_code, $return_url ) );
 				self::assertNotEmpty( $projections );
-				self::assertSame( 'https://example.test/repositories', $return_url );
 				$key                       = (string) array_key_first( $rows );
 				$rows[ $key ]['details'][] = array(
 					'key'      => 'gh:release-automation-example',
@@ -76,15 +78,14 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 		$result = $this->project_rows(
 			array(
-				array(
-					'target'               => 'example/example',
-					'repository_id'        => '101',
-					'source'               => 'branch',
-					'package_references'   => array( 'example/example.php' ),
-					'deployment_policies'  => self::policies(),
-					'automatic_count'      => 0,
-					'repository_url'       => 'https://github.com/example/example',
-					'webhook_settings_url' => null,
+				self::repo_input(
+					'example/example',
+					'101',
+					extra: array(
+						'automatic_count'      => 0,
+						'repository_url'       => 'https://github.com/example/example',
+						'webhook_settings_url' => null,
+					)
 				),
 			),
 			array(
@@ -99,43 +100,32 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			)
 		);
 		$row    = array_values( $result['rows'] )[0];
-
-		self::assertSame( 'Ready to assess', $row['details'][0]['value'] );
-		self::assertSame( 'release_workflow', $row['details'][0]['category'] );
-		self::assertSame( 'gh:release-automation', $row['actions']['gh:release-automation']['key'] );
+		self::assertSame( array( 'Ready to assess', 'release_workflow', 'gh:release-automation' ), array( $row['details'][0]['value'], $row['details'][0]['category'], $row['actions']['gh:release-automation']['key'] ) );
 	}
 
-	public function test_project_retains_core_and_webhook_rows_when_provider_row_extension_throws(): void {
+	public function test_project_isolates_core_and_webhook_rows_from_faulty_stripping_forging_or_invalid_filters(): void {
+		// 1. Throwing extension preserves Core actions and verified webhook evidence.
 		$this->seed_verified_webhook_state();
-		$this->add_rows_filter(
-			static function (): array {
-				throw new \RuntimeException( 'Extension unavailable.' );
-			}
-		);
+		$this->add_rows_filter( static fn (): array => throw new \RuntimeException( 'Extension unavailable.' ) );
+		$thrown_row = $this->project_single_repository_page( $this->webhook_management_controls() )['repository_table_rows'][0];
+		self::assertArrayHasKey( self::package_action_key( 'example/example.php' ), $thrown_row['actions'] );
+		self::assertContains( 'Webhook verification', array_column( $thrown_row['details'], 'label' ) );
+		self::assertContains( 'Signed delivery received', array_column( $thrown_row['details'], 'value' ) );
 
-		$row = $this->project_single_repository_page( $this->webhook_management_controls() )['repository_table_rows'][0];
-
-		self::assertArrayHasKey( self::package_action_key( 'example/example.php' ), $row['actions'] );
-		self::assertContains( 'Webhook verification', array_column( $row['details'], 'label' ) );
-		self::assertContains( 'Signed delivery received', array_column( $row['details'], 'value' ) );
-	}
-
-	public function test_project_retains_webhook_evidence_when_provider_extension_removes_it(): void {
-		$this->seed_verified_webhook_state();
+		// 2. Stripping extension cannot erase Core webhook evidence.
+		$GLOBALS['ran_booster_documentation_test_filters'] = array();
 		$this->add_rows_filter(
 			static function ( array $rows ): array {
 				$rows['101']['details'] = array();
 				return $rows;
 			}
 		);
-
 		$detail = $this->project_single_repository_page( $this->webhook_management_controls() )['repository_table_rows'][0]['details'][0];
+		self::assertSame( array( 'core:webhook-recorded-status', 'Signed delivery received' ), array( $detail['key'], $detail['value'] ) );
 
-		self::assertSame( 'core:webhook-recorded-status', $detail['key'] );
-		self::assertSame( 'Signed delivery received', $detail['value'] );
-	}
-
-	public function test_project_rejects_extension_forged_webhook_evidence(): void {
+		// 3. Forged Core webhook detail key is rejected cleanly.
+		$GLOBALS['ran_booster_documentation_test_filters']                 = array();
+		$GLOBALS['ran_booster_repository_webhook_management_test_options'] = array();
 		$this->add_rows_filter(
 			static function ( array $rows ): array {
 				$rows['101']['details'][] = array(
@@ -148,24 +138,20 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 				return $rows;
 			}
 		);
+		$forged = $this->project_single_repository_page( null, true );
+		self::assertSame( array(), $forged['repository_table_rows'][0]['details'] );
+		self::assertArrayNotHasKey( 'repository_integration_summary', $forged );
 
-		$result = $this->project_single_repository_page( null, true );
-
-		self::assertSame( array(), $result['repository_table_rows'][0]['details'] );
-		self::assertArrayNotHasKey( 'repository_integration_summary', $result );
-	}
-
-	public function test_project_retains_core_rows_when_provider_row_enrichment_is_invalid(): void {
+		// 4. Non-array filter return falls back to Core rows.
+		$GLOBALS['ran_booster_documentation_test_filters'] = array();
 		$this->add_rows_filter( static fn (): string => 'invalid enrichment' );
-
-		$result = $this->project_single_repository_page();
-
-		self::assertCount( 1, $result['repository_table_rows'] );
-		self::assertSame( 'example/example', $result['repository_table_rows'][0]['repository'] );
-		self::assertArrayHasKey( self::package_action_key( 'example/example.php' ), $result['repository_table_rows'][0]['actions'] );
+		$invalid = $this->project_single_repository_page();
+		self::assertCount( 1, $invalid['repository_table_rows'] );
+		self::assertSame( 'example/example', $invalid['repository_table_rows'][0]['repository'] );
+		self::assertArrayHasKey( self::package_action_key( 'example/example.php' ), $invalid['repository_table_rows'][0]['actions'] );
 	}
 
-	public function test_review_only_rows_say_why_and_keep_their_affected_packages(): void {
+	public function test_review_only_rows_explain_identity_conflicts_missing_ids_and_omitted_summaries(): void {
 		$conflicting = array(
 			$this->summary( 'plugin', 'one/one.php', 'One', 'branch', 'main', '', 'automatic' ),
 			$this->summary( 'theme', 'two', 'Two', 'release_asset', 'main', '', 'manual' ),
@@ -173,75 +159,68 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$rows        = array_values(
 			$this->project_rows(
 				array(
-					array(
-						'target'              => 'owner/split',
-						'repository_id'       => '404',
-						'source'              => 'release_asset',
-						'historical'          => true,
-						'identity_conflict'   => true,
-						'package_references'  => array( 'two' ),
-						'deployment_policies' => self::policies(),
-						'package_summaries'   => array( $conflicting[1] ),
-						'identity_packages'   => $conflicting,
+					self::repo_input(
+						'owner/split',
+						'404',
+						'release_asset',
+						array( 'two' ),
+						extra: array(
+							'historical'        => true,
+							'identity_conflict' => true,
+							'package_summaries' => array( $conflicting[1] ),
+							'identity_packages' => $conflicting,
+						)
 					),
-					array(
-						'target'                    => 'owner/no-id',
-						'repository_id'             => '',
-						'source'                    => 'release_asset',
-						'historical'                => true,
-						'package_references'        => array( 'a.php', 'b.php' ),
-						'deployment_policies'       => self::policies( 0, 2 ),
-						'identity_packages'         => array( $conflicting[0], $conflicting[0] ),
-						'identity_packages_omitted' => 3,
+					self::repo_input(
+						'owner/no-id',
+						'',
+						'release_asset',
+						array( 'a.php', 'b.php' ),
+						self::policies( 0, 2 ),
+						array(
+							'historical'                => true,
+							'identity_packages'         => array( $conflicting[0], $conflicting[0] ),
+							'identity_packages_omitted' => 3,
+						)
 					),
 				)
 			)['rows']
 		);
 
-		// Releases rows said nothing before; they now give the same reason as Branch rows.
 		self::assertSame( 'These packages disagree about this repository\'s name or ID.', $rows[0]['consequence'] );
 		self::assertSame( array( 'One', 'Two' ), array_column( $rows[0]['identity_packages'], 'display_name' ) );
 		self::assertSame( 'No repository ID is saved for these packages. To record one, stop managing each one and connect it again.', $rows[1]['consequence'] );
 		self::assertSame( 3, $rows[1]['identity_packages_omitted'] );
 		foreach ( $rows as $row ) {
-			self::assertTrue( $row['historical'], $row['repository'] );
-			self::assertSame( '', $row['detail_url'], $row['repository'] );
-			self::assertSame( array(), $row['actions'], $row['repository'] );
+			self::assertSame( array( true, '', array() ), array( $row['historical'], $row['detail_url'], $row['actions'] ), $row['repository'] );
 		}
-	}
 
-	public function test_review_only_rows_keep_their_reason_when_package_summaries_are_omitted(): void {
-		$rows = array_column(
+		$omitted_rows = array_column(
 			array_values(
 				$this->project_rows(
 					array(
-						array(
-							'target'                    => 'owner/split',
-							'repository_id'             => '404',
-							'source'                    => 'release_asset',
-							'historical'                => true,
-							'identity_conflict'         => true,
-							'package_references'        => array( 'two' ),
-							'deployment_policies'       => self::policies(),
-							'package_summaries_omitted' => 21,
+						self::repo_input(
+							'owner/split',
+							'404',
+							'release_asset',
+							array( 'two' ),
+							extra: array(
+								'historical'        => true,
+								'identity_conflict' => true,
+								'package_summaries_omitted' => 21,
+							)
 						),
-						array(
-							'target'                    => 'owner/no-id',
-							'repository_id'             => '',
-							'source'                    => 'branch',
-							'historical'                => true,
-							'package_references'        => array( 'a.php' ),
-							'deployment_policies'       => self::policies(),
-							'package_summaries_omitted' => 4,
+						self::repo_input(
+							'owner/no-id',
+							'',
+							'branch',
+							array( 'a.php' ),
+							extra: array(
+								'historical' => true,
+								'package_summaries_omitted' => 4,
+							)
 						),
-						array(
-							'target'                    => 'owner/fine',
-							'repository_id'             => '505',
-							'source'                    => 'branch',
-							'package_references'        => array( 'b.php' ),
-							'deployment_policies'       => self::policies(),
-							'package_summaries_omitted' => 1,
-						),
+						self::repo_input( 'owner/fine', '505', 'branch', array( 'b.php' ), extra: array( 'package_summaries_omitted' => 1 ) ),
 					)
 				)['rows']
 			),
@@ -249,11 +228,10 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			'repository'
 		);
 
-		self::assertSame( 'These packages disagree about this repository\'s name or ID.', $rows['owner/split']['consequence'] );
-		self::assertSame( 21, $rows['owner/split']['package_summaries_omitted'] );
-		self::assertSame( 'No repository ID is saved for this package. To record one, stop managing it and connect it again.', $rows['owner/no-id']['consequence'] );
-		// A row Booster can manage still says its inventory is incomplete.
-		self::assertStringStartsWith( '1 package summary is not shown.', $rows['owner/fine']['consequence'] );
+		self::assertSame( 'These packages disagree about this repository\'s name or ID.', $omitted_rows['owner/split']['consequence'] );
+		self::assertSame( 21, $omitted_rows['owner/split']['package_summaries_omitted'] );
+		self::assertSame( 'No repository ID is saved for this package. To record one, stop managing it and connect it again.', $omitted_rows['owner/no-id']['consequence'] );
+		self::assertStringStartsWith( '1 package summary is not shown.', $omitted_rows['owner/fine']['consequence'] );
 	}
 
 	#[RunInSeparateProcess]
@@ -262,15 +240,16 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$GLOBALS['ran_booster_package_view_multisite'] = true;
 		$row = $this->project_rows(
 			array(
-				array(
-					'target'              => 'example/example',
-					'repository_id'       => '101',
-					'source'              => 'release_asset',
-					'package_references'  => array( 'example/example.php', 'fixture-theme', "fixture-theme\n" ),
-					'deployment_policies' => self::policies(),
-					'automatic_count'     => 0,
-					'repository_url'      => 'https://github.com/example/example',
-					'retained_webhook'    => array( 'local_secret_coverage' => 'repository' ),
+				self::repo_input(
+					'example/example',
+					'101',
+					'release_asset',
+					array( 'example/example.php', 'fixture-theme', "fixture-theme\n" ),
+					extra: array(
+						'automatic_count'  => 0,
+						'repository_url'   => 'https://github.com/example/example',
+						'retained_webhook' => array( 'local_secret_coverage' => 'repository' ),
+					)
 				),
 			),
 			array(),
@@ -287,20 +266,26 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		$url_parts = wp_parse_url( $action['url'] );
 		$fragment  = is_array( $url_parts ) && is_string( $url_parts['fragment'] ?? null ) ? $url_parts['fragment'] : '';
 		self::assertSame( 'ran-booster-repository-webhook-heading', $fragment );
+
 		ob_start();
 		( new RepositoryDetailRenderer() )->render( $row, 'GitHub', 'https://example.test/activity', true, '', null );
 		$detail_html = (string) ob_get_clean();
 		self::assertStringContainsString( 'id="' . $fragment . '"', $detail_html );
 		self::assertStringNotContainsString( 'Review webhook cleanup', $detail_html );
-		self::assertSame( $row['consequence_id'], $action['described_by'] );
-		self::assertSame( '', $row['consequence'] );
+		self::assertSame( array( $row['consequence_id'], '' ), array( $action['described_by'], $row['consequence'] ) );
 		self::assertStringStartsWith( 'https://example.test/wp-admin/network/admin.php?', $settings['url'] );
 		self::assertSame( 'fixture-theme', $row['actions'][ self::package_action_key( 'fixture-theme' ) ]['screen_reader'] );
 		self::assertArrayNotHasKey( self::package_action_key( "fixture-theme\n" ), $row['actions'] );
 	}
 
-	public function test_allows_bundled_management_state_and_namespaced_historical_rows(): void {
+	public function test_normalize_preserves_bundled_state_historical_rows_unknown_kind_and_confirm_messages(): void {
+		$normalizer                        = new ProviderRepositoryRowsNormalizer();
 		$base                              = $this->base_rows();
+		$base['repo-42']['details'][]      = array(
+			'label' => 'Add-on detail',
+			'value' => 'Observed',
+			'kind'  => array( 'unbounded' => str_repeat( 'x', 128 ) ),
+		);
 		$presented                         = $base;
 		$presented['repo-42']['details'][] = array(
 			'label' => 'Remote hook',
@@ -308,6 +293,16 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		);
 		$presented['repo-42']['actions']['core:webhook-management']['url']      = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&repository=repo-42';
 		$presented['repo-42']['actions']['core:webhook-management']['disabled'] = false;
+		$presented['repo-42']['actions']['fixture:remove']                      = array(
+			'label'           => 'Remove hook',
+			'type'            => 'post',
+			'url'             => 'https://example.test/wp-admin/admin-post.php',
+			'confirm_message' => 'Remove this webhook from the repository?',
+			'hidden'          => array(
+				'action'   => 'fixture_remove',
+				'_wpnonce' => 'nonce',
+			),
+		);
 		$presented['fixture:historical:abc123']                                 = self::historical_row(
 			array(
 				'fixture:inspect' => array(
@@ -318,47 +313,16 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			)
 		);
 
-		$rows = ( new ProviderRepositoryRowsNormalizer() )->normalize( $base, $presented, 'gh' );
-
-		self::assertFalse( $rows['repo-42']['actions']['core:webhook-management']['disabled'] );
-		self::assertCount( 2, $rows['repo-42']['details'] );
-		self::assertTrue( $rows['fixture:historical:abc123']['historical'] );
-		self::assertArrayNotHasKey( 'review_url', $rows['fixture:historical:abc123'] );
-		self::assertSame( 'fixture:inspect', $rows['fixture:historical:abc123']['actions']['fixture:inspect']['key'] );
-	}
-
-	public function test_preserves_unknown_add_on_detail_kind_metadata(): void {
-		$base                         = $this->base_rows();
-		$base['repo-42']['details'][] = array(
-			'label' => 'Add-on detail',
-			'value' => 'Observed',
-			'kind'  => array( 'unbounded' => str_repeat( 'x', 128 ) ),
-		);
-
-		$rows = ( new ProviderRepositoryRowsNormalizer() )->normalize( $base, $base, 'gh' );
-
-		self::assertSame( array( 'unbounded' => str_repeat( 'x', 128 ) ), $rows['repo-42']['details'][1]['kind'] );
-	}
-
-	public function test_sequential_normalization_passes_preserve_action_confirm_messages(): void {
-		$normalizer = new ProviderRepositoryRowsNormalizer();
-		$base       = $this->base_rows();
-		$enriched   = $base;
-		$enriched['repo-42']['actions']['fixture:remove'] = array(
-			'label'           => 'Remove hook',
-			'type'            => 'post',
-			'url'             => 'https://example.test/wp-admin/admin-post.php',
-			'confirm_message' => 'Remove this webhook from the repository?',
-			'hidden'          => array(
-				'action'   => 'fixture_remove',
-				'_wpnonce' => 'nonce',
-			),
-		);
-
-		$pass_one   = $normalizer->normalize( $base, $enriched, 'gh', true );
+		$pass_one   = $normalizer->normalize( $base, $presented, 'gh', true );
 		$pass_two   = $normalizer->normalize( $pass_one, $pass_one, 'gh', true );
 		$pass_three = $normalizer->normalize( $pass_two, $pass_two, 'gh', false );
 
+		self::assertFalse( $pass_one['repo-42']['actions']['core:webhook-management']['disabled'] );
+		self::assertCount( 3, $pass_one['repo-42']['details'] );
+		self::assertSame( array( 'unbounded' => str_repeat( 'x', 128 ) ), $pass_one['repo-42']['details'][1]['kind'] );
+		self::assertTrue( $pass_one['fixture:historical:abc123']['historical'] );
+		self::assertArrayNotHasKey( 'review_url', $pass_one['fixture:historical:abc123'] );
+		self::assertSame( 'fixture:inspect', $pass_one['fixture:historical:abc123']['actions']['fixture:inspect']['key'] );
 		foreach ( array(
 			'pass one'   => $pass_one,
 			'pass two'   => $pass_two,
@@ -376,33 +340,30 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	 */
 	public static function invalid_normalize_cases(): iterable {
 		yield 'trailing newline historical row key' => array(
-			static function ( array $base ): array {
-				$presented                                = $base;
-				$presented["fixture:historical:abc123\n"] = self::historical_row();
-				return array( $base, $presented );
-			},
+			static fn ( array $base ): array => array( $base, $base + array( "fixture:historical:abc123\n" => self::historical_row() ) ),
 			'namespaced historical rows',
 		);
 		yield 'historical post action' => array(
-			static function ( array $base ): array {
-				$presented                              = $base;
-				$presented['fixture:historical:abc123'] = array(
-					'provider_code' => 'gh',
-					'historical'    => true,
-					'actions'       => array(
-						'fixture:retry' => array(
-							'label'  => 'Retry recorded hook',
-							'type'   => 'post',
-							'url'    => admin_url( 'admin-post.php' ),
-							'hidden' => array(
-								'action'   => 'fixture_retry_recorded_hook',
-								'_wpnonce' => 'historical-nonce',
+			static fn ( array $base ): array => array(
+				$base,
+				$base + array(
+					'fixture:historical:abc123' => array(
+						'provider_code' => 'gh',
+						'historical'    => true,
+						'actions'       => array(
+							'fixture:retry' => array(
+								'label'  => 'Retry recorded hook',
+								'type'   => 'post',
+								'url'    => admin_url( 'admin-post.php' ),
+								'hidden' => array(
+									'action'   => 'fixture_retry_recorded_hook',
+									'_wpnonce' => 'historical-nonce',
+								),
 							),
 						),
 					),
-				);
-				return array( $base, $presented );
-			},
+				),
+			),
 			'Historical rows may contain link actions only.',
 		);
 		yield 'missing core row' => array(
@@ -433,32 +394,34 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			'may append but not replace Core details',
 		);
 		yield 'core detail key on appended historical row' => array(
-			static function ( array $base ): array {
-				$presented                              = $base;
-				$presented['fixture:historical:abc123'] = self::historical_row(
-					array(),
-					array(
+			static fn ( array $base ): array => array(
+				$base,
+				$base + array(
+					'fixture:historical:abc123' => self::historical_row(
+						array(),
 						array(
-							'key'   => 'core:webhook-observation',
-							'label' => 'Forged',
-							'value' => 'Forged',
-						),
-					)
-				);
-				return array( $base, $presented );
-			},
+							array(
+								'key'   => 'core:webhook-observation',
+								'label' => 'Forged',
+								'value' => 'Forged',
+							),
+						)
+					),
+				),
+			),
 			'Provider filters may not append Core detail keys.',
 		);
 		yield 'wrong provider historical append' => array(
-			static function ( array $base ): array {
-				$presented                      = $base;
-				$presented['fixture:extra-row'] = array(
-					'provider_code' => 'bb',
-					'historical'    => true,
-					'actions'       => array(),
-				);
-				return array( $base, $presented );
-			},
+			static fn ( array $base ): array => array(
+				$base,
+				$base + array(
+					'fixture:extra-row' => array(
+						'provider_code' => 'bb',
+						'historical'    => true,
+						'actions'       => array(),
+					),
+				),
+			),
 			'namespaced historical rows',
 		);
 		yield 'unknown integration detail category' => array(
@@ -501,8 +464,8 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	public function test_projects_mixed_sources_and_keeps_webhook_consumers_branch_only(): void {
 		$captured_projections = array();
 		$this->add_rows_filter(
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- The repository-row filter retains the provider-code slot before the projections asserted by this fixture.
 			static function ( array $rows, string $provider_code, array $projections ) use ( &$captured_projections ): array {
+				unset( $provider_code );
 				$captured_projections = $projections;
 				return $rows;
 			}
@@ -510,51 +473,33 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 		$result = $this->project_rows(
 			array(
-				array(
-					'target'                    => 'owner/mixed',
-					'repository_id'             => '101',
-					'source'                    => 'mixed',
-					'package_references'        => array( 'owner/plugin.php', 'owner-theme' ),
-					'branch_package_references' => array( 'owner/plugin.php' ),
-					'deployment_policies'       => self::policies( 1, 1 ),
-					'package_summaries'         => array(
-						$this->summary( 'plugin', 'owner/plugin.php', 'Plugin', 'branch', 'main', 'packages/plugin', 'automatic' ),
-						$this->summary( 'theme', 'owner-theme', 'Theme', 'release_asset', '', '', 'manual' ),
-					),
+				self::repo_input(
+					'owner/mixed',
+					'101',
+					'mixed',
+					array( 'owner/plugin.php', 'owner-theme' ),
+					self::policies( 1, 1 ),
+					array(
+						'branch_package_references' => array( 'owner/plugin.php' ),
+						'package_summaries'         => array(
+							$this->summary( 'plugin', 'owner/plugin.php', 'Plugin', 'branch', 'main', 'packages/plugin', 'automatic' ),
+							$this->summary( 'theme', 'owner-theme', 'Theme', 'release_asset', '', '', 'manual' ),
+						),
+					)
 				),
-				array(
-					'target'              => 'owner/release',
-					'repository_id'       => '202',
-					'source'              => 'release_asset',
-					'package_references'  => array( 'release-theme' ),
-					'deployment_policies' => self::policies(),
-					'package_summaries'   => array( $this->summary( 'theme', 'release-theme', 'Release theme', 'release_asset', '', '', 'manual' ) ),
+				self::repo_input( 'owner/release', '202', 'release_asset', array( 'release-theme' ), extra: array( 'package_summaries' => array( $this->summary( 'theme', 'release-theme', 'Release theme', 'release_asset', '', '', 'manual' ) ) ) ),
+				self::repo_input( 'owner/branch', '303', 'branch', array( 'branch/plugin.php' ), self::policies( 1, 0 ), array( 'package_summaries' => array( $this->summary( 'plugin', 'branch/plugin.php', 'Branch plugin', 'branch', 'trunk', '', 'automatic' ) ) ) ),
+				self::repo_input(
+					'owner/unresolved',
+					'',
+					'branch',
+					array( 'unresolved/plugin.php' ),
+					extra: array(
+						'historical'        => true,
+						'package_summaries' => array( $this->summary( 'plugin', 'unresolved/plugin.php', 'Unresolved', 'branch', 'main', '', 'manual' ) ),
+					)
 				),
-				array(
-					'target'              => 'owner/branch',
-					'repository_id'       => '303',
-					'source'              => 'branch',
-					'package_references'  => array( 'branch/plugin.php' ),
-					'deployment_policies' => self::policies( 1, 0 ),
-					'package_summaries'   => array( $this->summary( 'plugin', 'branch/plugin.php', 'Branch plugin', 'branch', 'trunk', '', 'automatic' ) ),
-				),
-				array(
-					'target'              => 'owner/unresolved',
-					'repository_id'       => '',
-					'source'              => 'branch',
-					'historical'          => true,
-					'package_references'  => array( 'unresolved/plugin.php' ),
-					'deployment_policies' => self::policies(),
-					'package_summaries'   => array( $this->summary( 'plugin', 'unresolved/plugin.php', 'Unresolved', 'branch', 'main', '', 'manual' ) ),
-				),
-				array(
-					'target'              => 'owner/conflict',
-					'repository_id'       => '404',
-					'source'              => 'branch',
-					'package_references'  => array( 'conflict/plugin.php' ),
-					'deployment_policies' => self::policies( 1, 0 ),
-					'package_summaries'   => array( $this->summary( 'plugin', 'conflict/plugin.php', 'Conflict', 'branch', 'main', '', 'automatic' ) ),
-				),
+				self::repo_input( 'owner/conflict', '404', 'branch', array( 'conflict/plugin.php' ), self::policies( 1, 0 ), array( 'package_summaries' => array( $this->summary( 'plugin', 'conflict/plugin.php', 'Conflict', 'branch', 'main', '', 'automatic' ) ) ) ),
 			),
 			array(
 				'101' => array(
@@ -570,13 +515,9 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		);
 
 		self::assertCount( 5, $result['rows'] );
-		self::assertSame( 'mixed', $result['rows']['101']['source_key'] );
-		self::assertSame( 'Conflicting sources', $result['rows']['101']['source_label'] );
-		self::assertSame( 'Conflicting sources', $result['rows']['101']['statuses'][0]['label'] );
-		self::assertSame( 'warning', $result['rows']['101']['statuses'][0]['tone'] );
-		self::assertStringContainsString( 'Review the package settings', $result['rows']['101']['consequence'] );
-		self::assertSame( 'packages/plugin', $result['rows']['101']['package_summaries'][0]['subdirectory'] );
-		self::assertSame( array( 'owner/plugin.php', 'owner-theme' ), $result['rows']['101']['package_references'] );
+		$mixed = $result['rows']['101'];
+		self::assertSame( array( 'mixed', 'Conflicting sources', 'Conflicting sources', 'warning', 'packages/plugin', array( 'owner/plugin.php', 'owner-theme' ), 'Automatic: 1', 'Manual: 1', true ), array( $mixed['source_key'], $mixed['source_label'], $mixed['statuses'][0]['label'], $mixed['statuses'][0]['tone'], $mixed['package_summaries'][0]['subdirectory'], $mixed['package_references'], $mixed['policies'][0]['label'], $mixed['policies'][1]['label'], $mixed['has_branch_consumer'] ) );
+		self::assertStringContainsString( 'Review the package settings', $mixed['consequence'] );
 		self::assertSame(
 			array(
 				array(
@@ -593,21 +534,15 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 					'label'         => $action['label'],
 					'screen_reader' => $action['screen_reader'],
 				),
-				array_values( $result['rows']['101']['actions'] )
+				array_values( $mixed['actions'] )
 			)
 		);
-		self::assertSame( 'Automatic: 1', $result['rows']['101']['policies'][0]['label'] );
-		self::assertSame( 'Manual: 1', $result['rows']['101']['policies'][1]['label'] );
 		self::assertSame( array( 'owner/plugin.php' ), $captured_projections['101']['package_references'] );
-		self::assertTrue( $result['rows']['101']['has_branch_consumer'] );
 		self::assertArrayNotHasKey( '202', $captured_projections );
+		self::assertArrayNotHasKey( '404', $captured_projections );
 		self::assertFalse( $result['rows']['303']['historical'] );
 		$unresolved_key = 'repository:' . hash( 'sha256', 'gh|owner/unresolved|branch' );
-		self::assertTrue( $result['rows'][ $unresolved_key ]['historical'] );
-		self::assertSame( array(), $result['rows'][ $unresolved_key ]['actions'] );
-		self::assertTrue( $result['rows']['404']['historical'] );
-		self::assertSame( array(), $result['rows']['404']['actions'] );
-		self::assertArrayNotHasKey( '404', $captured_projections );
+		self::assertSame( array( true, array(), true, array() ), array( $result['rows'][ $unresolved_key ]['historical'], $result['rows'][ $unresolved_key ]['actions'], $result['rows']['404']['historical'], $result['rows']['404']['actions'] ) );
 	}
 
 	public function test_project_page_builds_exact_repository_view_urls_and_local_release_summary(): void {
@@ -686,9 +621,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		foreach ( array( 'repository_view', 'repository_view_urls', 'repository_view_request_urls', 'repository_integration_summary' ) as $omitted_key ) {
 			self::assertArrayNotHasKey( $omitted_key, $result, $omitted_key );
 		}
-		self::assertSame( 'repositories', $result['provider_task'] );
-		self::assertSame( array( 'repositories', 'push-to-deploy' ), array_keys( $result['task_urls'] ) );
-		self::assertSame( array( 'repositories', 'push-to-deploy' ), array_keys( $result['task_request_urls'] ) );
+		self::assertSame( array( 'repositories', array( 'repositories', 'push-to-deploy' ), array( 'repositories', 'push-to-deploy' ) ), array( $result['provider_task'], array_keys( $result['task_urls'] ), array_keys( $result['task_request_urls'] ) ) );
 		self::assertStringContainsString( 'panel=repositories&repository=101', html_entity_decode( $result['provider_return_url'] ) );
 		self::assertStringNotContainsString( 'repository_view', $result['provider_return_url'] );
 	}
@@ -720,8 +653,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		) as $field => [ $suffix, $actual ] ) {
 			self::assertStringStartsWith( $network_base . $suffix, $actual, $field );
 		}
-		self::assertSame( 'admin.php?page=ran-booster&tab=gh&panel=repositories', $result['task_request_urls']['repositories'] );
-		self::assertSame( 'admin.php?page=ran-booster&tab=gh&panel=push-to-deploy', $result['task_request_urls']['push-to-deploy'] );
+		self::assertSame( array( 'admin.php?page=ran-booster&tab=gh&panel=repositories', 'admin.php?page=ran-booster&tab=gh&panel=push-to-deploy' ), array( $result['task_request_urls']['repositories'], $result['task_request_urls']['push-to-deploy'] ) );
 	}
 
 	public function test_repository_summary_uses_automatic_branch_aggregate_beyond_package_summary_cap(): void {
@@ -732,16 +664,18 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 		$result = $this->project_gh_page(
 			array(
-				array(
-					'target'                        => 'owner/capped',
-					'repository_id'                 => 'capped-42',
-					'source'                        => 'branch',
-					'package_references'            => array( 'owner/manual-1.php' ),
-					'branch_package_references'     => array( 'owner/manual-1.php' ),
-					'has_automatic_branch_consumer' => true,
-					'deployment_policies'           => self::policies( 1, 20 ),
-					'package_summaries'             => $summaries,
-					'package_summaries_omitted'     => 1,
+				self::repo_input(
+					'owner/capped',
+					'capped-42',
+					'branch',
+					array( 'owner/manual-1.php' ),
+					self::policies( 1, 20 ),
+					array(
+						'branch_package_references'     => array( 'owner/manual-1.php' ),
+						'has_automatic_branch_consumer' => true,
+						'package_summaries'             => $summaries,
+						'package_summaries_omitted'     => 1,
+					)
 				),
 			),
 			array(
@@ -762,27 +696,14 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 		);
 
 		$row = $result['repository_table_rows'][0];
-		self::assertCount( 20, $row['package_summaries'] );
-		self::assertSame( 1, $row['package_summaries_omitted'] );
-		self::assertFalse( $row['has_automatic_branch_consumer'] );
-		self::assertSame( 'Package inventory incomplete', $row['management_label'] );
-		self::assertSame( array(), $row['actions'] );
+		self::assertSame( array( 20, 1, false, 'Package inventory incomplete', array() ), array( count( $row['package_summaries'] ), $row['package_summaries_omitted'], $row['has_automatic_branch_consumer'], $row['management_label'], $row['actions'] ) );
 		self::assertArrayNotHasKey( 'repository_integration_summary', $result );
 	}
 
-	/** @return iterable<string, array{mixed, bool, string}> */
-	public static function settings_url_normalization_cases(): iterable {
-		yield 'empty string under DISALLOW_FILE_MODS' => array( '', false, '' );
-		yield 'null settings_url' => array( null, false, '' );
-		yield 'omitted settings_url' => array( null, true, '' );
-		yield 'valid https settings_url' => array(
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
-			false,
-			'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php',
-		);
-	}
-
-	#[DataProvider( 'settings_url_normalization_cases' )]
+	#[TestWith( array( '', false, '' ), 'empty string under DISALLOW_FILE_MODS' )]
+	#[TestWith( array( null, false, '' ), 'null settings_url' )]
+	#[TestWith( array( null, true, '' ), 'omitted settings_url' )]
+	#[TestWith( array( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php', false, 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&package=example%2Fexample.php' ), 'valid https settings_url' )]
 	public function test_package_summaries_normalizes_empty_and_valid_settings_urls( mixed $settings_url, bool $omit, string $expected ): void {
 		$summary = $this->summary( 'plugin', 'example/example.php', 'Example', 'branch', 'main', '', 'automatic' );
 		if ( $omit ) {
@@ -793,36 +714,28 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 		$result = $this->project_single_repository_page( null, true, array( $summary ) );
 		$row    = $result['repository_table_rows'][0];
-
-		self::assertSame( $expected, $row['package_summaries'][0]['settings_url'] );
-		self::assertSame( $expected, $result['automatic_branch_packages'][0]['settings_url'] );
+		self::assertSame( array( $expected, $expected ), array( $row['package_summaries'][0]['settings_url'], $result['automatic_branch_packages'][0]['settings_url'] ) );
 
 		if ( '' === $expected ) {
 			ob_start();
 			( new RepositoryTableRenderer() )->render( 'heading', array( $row ) );
 			( new RepositoryDetailRenderer() )->render( $row, 'GitHub', 'https://example.test/activity', true, '', null );
 			$html = (string) ob_get_clean();
-
 			self::assertStringContainsString( 'Example', $html );
 			self::assert_omits_all( $html, array( 'href=""', 'ran-booster-plugins&amp;package=' ) );
 		}
 	}
 
-	/** @return iterable<string, array{mixed, string}> */
-	public static function invalid_settings_url_cases(): iterable {
-		yield 'javascript scheme' => array( 'javascript:alert(1)', 'Repository URLs must be safe and absolute.' );
-		yield 'relative url' => array( '/wp-admin/admin.php?page=ran-booster-plugins', 'Repository URLs must be safe and absolute.' );
-		yield 'credentials in url' => array( 'https://user:pass@example.test/wp-admin/admin.php', 'Repository URLs must be safe and absolute.' );
-		yield 'whitespace only' => array( '   ', 'Repository URLs must be safe and absolute.' );
-		yield 'control character' => array( "https://example.test/wp-admin/admin.php\n", 'Repository display values must be bounded strings.' );
-		yield 'overlong url' => array( 'https://example.test/' . str_repeat( 'a', 2048 ), 'Repository display values must be bounded strings.' );
-		yield 'non-string value' => array( 123, 'Repository display values must be bounded strings.' );
-	}
-
-	#[DataProvider( 'invalid_settings_url_cases' )]
+	#[TestWith( array( 'javascript:alert(1)', 'Repository URLs must be safe and absolute.' ), 'javascript scheme' )]
+	#[TestWith( array( '/wp-admin/admin.php?page=ran-booster-plugins', 'Repository URLs must be safe and absolute.' ), 'relative url' )]
+	#[TestWith( array( 'https://user:pass@example.test/wp-admin/admin.php', 'Repository URLs must be safe and absolute.' ), 'credentials in url' )]
+	#[TestWith( array( '   ', 'Repository URLs must be safe and absolute.' ), 'whitespace only' )]
+	#[TestWith( array( "https://example.test/wp-admin/admin.php\n", 'Repository display values must be bounded strings.' ), 'control character' )]
+	#[TestWith( array( 123, 'Repository display values must be bounded strings.' ), 'non-string value' )]
+	#[TestWith( array( 'overlong', 'Repository display values must be bounded strings.' ), 'overlong url' )]
 	public function test_package_summaries_rejects_invalid_settings_urls( mixed $settings_url, string $expected_message ): void {
 		$summary                 = $this->summary( 'plugin', 'example/example.php', 'Example', 'branch', 'main', '', 'manual' );
-		$summary['settings_url'] = $settings_url;
+		$summary['settings_url'] = 'overlong' === $settings_url ? 'https://example.test/' . str_repeat( 'a', 2048 ) : $settings_url;
 
 		$this->expectException( LogicException::class );
 		$this->expectExceptionMessage( $expected_message );
@@ -833,6 +746,25 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	/** @param callable $filter */
 	private function add_rows_filter( callable $filter ): void {
 		$GLOBALS['ran_booster_documentation_test_filters']['ran_booster_provider_repository_rows'][] = $filter;
+	}
+
+	/**
+	 * @param list<string>            $package_references
+	 * @param array<string, int>|null $policies
+	 * @param array<string, mixed>    $extra
+	 * @return array<string, mixed>
+	 */
+	private static function repo_input( string $target, string $repository_id, string $source = 'branch', array $package_references = array( 'example/example.php' ), ?array $policies = null, array $extra = array() ): array {
+		return array_merge(
+			array(
+				'target'              => $target,
+				'repository_id'       => $repository_id,
+				'source'              => $source,
+				'package_references'  => $package_references,
+				'deployment_policies' => $policies ?? self::policies(),
+			),
+			$extra
+		);
 	}
 
 	/** @return array<string, int> */
@@ -919,11 +851,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	 * @param array<string, mixed>       $extra
 	 * @return array<string, mixed>
 	 */
-	private function project_gh_page(
-		array $repositories,
-		array $extra = array(),
-		?RepositoryWebhookManagementControls $webhook_management = null
-	): array {
+	private function project_gh_page( array $repositories, array $extra = array(), ?RepositoryWebhookManagementControls $webhook_management = null ): array {
 		return ( new ProviderRepositoryRowsNormalizer() )->project_page(
 			array_replace(
 				array(
@@ -969,17 +897,17 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 
 		return $this->project_gh_page(
 			array(
-				array(
-					'target'                        => 'example/example',
-					'repository_id'                 => '101',
-					'source'                        => 'branch',
-					'package_references'            => array( 'example/example.php' ),
-					'deployment_policies'           => $policies,
-					'automatic_count'               => $automatic ? 1 : 0,
-					'has_automatic_branch_consumer' => $automatic,
-					'package_summaries'             => $package_summaries,
-					'repository_url'                => 'https://github.com/example/example',
-					'webhook_settings_url'          => null,
+				self::repo_input(
+					'example/example',
+					'101',
+					policies: $policies,
+					extra: array(
+						'automatic_count'               => $automatic ? 1 : 0,
+						'has_automatic_branch_consumer' => $automatic,
+						'package_summaries'             => $package_summaries,
+						'repository_url'                => 'https://github.com/example/example',
+						'webhook_settings_url'          => null,
+					)
 				),
 			),
 			array(
@@ -1010,16 +938,15 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 	}
 
 	private function webhook_management_controls(): RepositoryWebhookManagementControls {
-		$plugins  = $this->createMock( PluginRepository::class );
-		$themes   = $this->createMock( ThemeRepository::class );
+		$plugins  = $this->createStub( PluginRepository::class );
+		$themes   = $this->createStub( ThemeRepository::class );
 		$secrets  = new SecretsFile( '/unused/normalizer-secrets.php', array() );
-		$database = $this->createMock( Database::class );
+		$database = $this->createStub( Database::class );
 		$state    = new WebhookStateStore(
 			static fn (): bool => true,
 			static function (): array {
 				$options = $GLOBALS['ran_booster_repository_webhook_management_test_options'] ?? array();
 				$exists  = is_array( $options ) && array_key_exists( WebhookStateStore::OPTION_NAME, $options );
-
 				return array(
 					'exists' => $exists,
 					'value'  => $exists ? $options[ WebhookStateStore::OPTION_NAME ] : array(),
@@ -1031,7 +958,7 @@ final class ProviderRepositoryRowsNormalizerTest extends TestCase {
 			new WebhookReadiness( $plugins, $themes, $secrets, $database ),
 			$state,
 			$secrets,
-			$this->createMock( AdminInteractionFacade::class ),
+			$this->createStub( AdminInteractionFacade::class ),
 			new ProviderRegistry(),
 			dirname( __DIR__, 2 ) . '/',
 			'https://example.test/wp-content/plugins/ran-booster/',

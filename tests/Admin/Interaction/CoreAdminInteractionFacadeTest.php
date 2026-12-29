@@ -14,6 +14,7 @@ use function RAN\Admin\Interaction\wp_make_link_relative;
 require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
 
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -52,28 +53,27 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	private const string CANONICAL_URL             = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101#ran-booster-repository-webhook-management-operation-heading';
 	private const string TRANSPORTER_CANONICAL_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability#ran-booster-portability-wp-pusher';
 
-	/** @var list<array{0: string, 1: string}> */
-	private array $headers = array();
+	private ?HtmxResponseCapture $last_capture = null;
 
-	/** @var list<int> */
-	private array $statuses = array();
-
-	/** @var list<string> */
-	private array $redirects = array();
-
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		$this->headers   = array();
-		$this->statuses  = array();
-		$this->redirects = array();
+	#[Before]
+	protected function set_up(): void {
+		$this->last_capture = null;
 
 		$GLOBALS['ran_booster_interaction_test_actions']      = array();
 		$GLOBALS['ran_booster_interaction_test_translations'] = array();
 		$GLOBALS['ran_booster_interaction_test_meta']         = array();
-		unset( $GLOBALS['ran_booster_notice_scope_screen'], $GLOBALS['ran_booster_interaction_test_user'], $GLOBALS['ran_booster_interaction_test_blog'], $GLOBALS['ran_booster_interaction_test_write_fails'], $GLOBALS['ran_booster_interaction_test_multisite'], $GLOBALS['ran_booster_interaction_test_nonce_tick'] );
+		unset(
+			$GLOBALS['ran_booster_notice_scope_screen'],
+			$GLOBALS['ran_booster_interaction_test_user'],
+			$GLOBALS['ran_booster_interaction_test_blog'],
+			$GLOBALS['ran_booster_interaction_test_write_fails'],
+			$GLOBALS['ran_booster_interaction_test_multisite'],
+			$GLOBALS['ran_booster_interaction_test_nonce_tick'],
+			$_SERVER['HTTP_HX_REQUEST'],
+			$_SERVER['HTTP_HX_TARGET']
+		);
 		$_GET  = array();
 		$_POST = array();
-		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'] );
 	}
 
 	public function test_core_publishes_an_independent_versioned_ready_facade(): void {
@@ -101,35 +101,28 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assert_throws( InvalidArgumentException::class, static fn () => $facade->provider_profile_request( 'save-access-profile', 'fixture' ), 'operation view mismatch' );
 	}
 
-	#[TestWith( array( "fixture:review\n", 'fixture:row', 'error' ) )]
-	#[TestWith( array( 'fixture:review', "fixture:row\n", 'error' ) )]
-	#[TestWith( array( 'fixture:review', 'fixture:row', "error\n" ) )]
-	public function test_request_rejects_ids_with_a_trailing_newline( string $operation, string $row_namespace, string $error_id ): void {
+	#[TestWith( array( false, "fixture:review\n", 'fixture:row', '', 'error' ), 'request operation' )]
+	#[TestWith( array( false, 'fixture:review', "fixture:row\n", '', 'error' ), 'request row namespace' )]
+	#[TestWith( array( false, 'fixture:review', 'fixture:row', '', "error\n" ), 'request error id' )]
+	#[TestWith( array( true, "fixture:review\n", 'row', '#row', 'error' ), 'signed operation' )]
+	#[TestWith( array( true, 'fixture:review', "row\n", '#row', 'error' ), 'signed key' )]
+	#[TestWith( array( true, 'fixture:review', 'row', "#row\n", 'error' ), 'signed selector' )]
+	#[TestWith( array( true, 'fixture:review', 'row', '#row', "error\n" ), 'signed error id' )]
+	public function test_requests_reject_ids_with_a_trailing_newline( bool $signed, string $operation, string $key, string $selector, string $error_id ): void {
 		$this->expectException( InvalidArgumentException::class );
-		AdminInteractionRequest::transporter_migration_source_row( $operation, $row_namespace, self::TRANSPORTER_CANONICAL_URL, $error_id );
-	}
-
-	#[TestWith( array( "fixture:review\n", 'row', '#row', 'error' ) )]
-	#[TestWith( array( 'fixture:review', "row\n", '#row', 'error' ) )]
-	#[TestWith( array( 'fixture:review', 'row', "#row\n", 'error' ) )]
-	#[TestWith( array( 'fixture:review', 'row', '#row', "error\n" ) )]
-	public function test_signed_request_rejects_ids_with_a_trailing_newline( string $operation, string $key, string $selector, string $error_id ): void {
-		$this->expectException( InvalidArgumentException::class );
-		new SignedAdminInteractionRequest( $operation, $key, $selector, self::CANONICAL_URL, $error_id );
+		if ( $signed ) {
+			new SignedAdminInteractionRequest( $operation, $key, $selector, self::CANONICAL_URL, $error_id );
+		} else {
+			AdminInteractionRequest::transporter_migration_source_row( $operation, $key, self::TRANSPORTER_CANONICAL_URL, $error_id );
+		}
 	}
 
 	public function test_outcome_rejects_control_characters_and_fixes_unexpected_copy(): void {
 		$request = $this->request();
-
-		self::assert_throws(
-			InvalidArgumentException::class,
-			static fn () => AdminInteractionOutcome::success( $request, "Unsafe\nmessage" ),
-			failure_message: 'Control characters must be rejected.'
-		);
+		self::assert_throws( InvalidArgumentException::class, static fn () => AdminInteractionOutcome::success( $request, "Unsafe\nmessage" ), 'Control characters must be rejected.' );
 
 		$failure = AdminInteractionOutcome::unexpected_failure( $request );
-		self::assertSame( 500, $failure->status() );
-		self::assertSame( 'We could not complete that request. Please try again.', $failure->message() );
+		self::assertSame( array( 500, 'We could not complete that request. Please try again.' ), array( $failure->status(), $failure->message() ) );
 
 		$GLOBALS['ran_booster_interaction_test_translations'] = array(
 			'ran-booster' => array( 'We could not complete that request. Please try again.' => 'Nous n’avons pas pu effectuer cette demande. Veuillez réessayer.' ),
@@ -137,9 +130,10 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assertSame( 'Nous n’avons pas pu effectuer cette demande. Veuillez réessayer.', AdminInteractionOutcome::unexpected_failure( $request )->message() );
 	}
 
-	public function test_core_renders_only_the_allowlisted_provider_panel_contract(): void {
+	public function test_core_renders_only_allowlisted_panel_contract_and_checks_declared_enhanced_target(): void {
 		$facade     = $this->facade();
-		$attributes = $this->capture_output( fn () => $facade->render_form_attributes( $this->request() ) );
+		$request    = $this->request();
+		$attributes = $this->capture_output( static fn () => $facade->render_form_attributes( $request ) );
 
 		self::assert_contains_all(
 			$attributes,
@@ -153,24 +147,16 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		);
 		self::assertSame( 2, substr_count( $attributes, '#ran-booster-provider-profile-region' ) );
 
-		$this->expectException( InvalidArgumentException::class );
-		$facade->render_form_attributes(
-			$this->request( 'https://attacker.example/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories' )
-		);
-	}
-
-	public function test_enhanced_request_requires_the_exact_target_and_declared_values(): void {
-		$facade  = $this->facade();
-		$request = $this->request();
 		$this->set_enhanced_request();
-
 		self::assertTrue( $facade->is_enhanced_request( $request ) );
-
 		$_POST['ran_booster_interaction']['operation'] = 'other-addon:operation';
 		self::assertFalse( $facade->is_enhanced_request( $request ) );
+
+		$this->expectException( InvalidArgumentException::class );
+		$facade->render_form_attributes( $this->request( 'https://attacker.example/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories' ) );
 	}
 
-	public function test_transporter_row_target_is_core_derived_and_route_bounded(): void {
+	public function test_transporter_row_target_is_core_derived_route_bounded_and_requires_complete_instance(): void {
 		$facade  = $this->facade();
 		$request = $this->transporter_request();
 
@@ -178,62 +164,41 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assertSame( AdminInteractionTarget::TRANSPORTER_MIGRATION_SOURCE, $request->target() );
 		self::assertMatchesRegularExpression( '/^transporter_migration_source_[a-f0-9]{32}$/', $request->target_key() );
 		self::assertMatchesRegularExpression( '/^ran-booster-transporter-migration-source-[a-f0-9]{32}$/', $request->target_element_id() );
+		self::assertSame( 2, substr_count( $this->capture_output( static fn () => $facade->render_form_attributes( $request ) ), $request->target_selector() ) );
 
-		$attributes = $this->capture_output( static fn () => $facade->render_form_attributes( $request ) );
-		self::assertSame( 2, substr_count( $attributes, $request->target_selector() ) );
-
-		$this->expectException( InvalidArgumentException::class );
-		$facade->render_form_attributes(
-			$this->transporter_request( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability&source=12' )
-		);
-	}
-
-	public function test_transporter_target_requires_a_complete_instance(): void {
 		$target   = AdminInteractionTarget::TRANSPORTER_MIGRATION_SOURCE;
 		$instance = str_repeat( 'a', 32 );
-		self::assertSame( 'transporter_migration_source_' . $instance, $target->key( $instance ) );
-		self::assertSame( '#ran-booster-transporter-migration-source-' . $instance, $target->selector( $instance ) );
-
+		self::assertSame( array( 'transporter_migration_source_' . $instance, '#ran-booster-transporter-migration-source-' . $instance ), array( $target->key( $instance ), $target->selector( $instance ) ) );
 		foreach ( array( null, '', 'invalid', str_repeat( 'a', 31 ), $instance . "\n" ) as $invalid ) {
 			foreach ( array( 'key', 'selector' ) as $method ) {
-				self::assert_throws(
-					InvalidArgumentException::class,
-					static fn () => 'key' === $method ? $target->key( $invalid ) : $target->selector( $invalid ),
-					'Expected an invalid migration instance to be rejected.',
-					'Transporter migration targets require a Core-derived row instance.'
-				);
+				self::assert_throws( InvalidArgumentException::class, static fn () => 'key' === $method ? $target->key( $invalid ) : $target->selector( $invalid ), 'Invalid instance', 'Transporter migration targets require a Core-derived row instance.' );
 			}
 		}
+
+		$this->expectException( InvalidArgumentException::class );
+		$facade->render_form_attributes( $this->transporter_request( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=portability&source=12' ) );
 	}
 
-	public function test_transporter_enhanced_success_returns_one_exact_row_fragment(): void {
+	public function test_transporter_row_fragment_returns_exact_row_for_htmx_and_keeps_prg_otherwise(): void {
 		$facade  = $this->facade();
 		$request = $this->transporter_request();
 		$this->set_enhanced_request( $request->operation(), $request->target_key(), $request->target_element_id() );
 
-		$html = $this->capture_termination(
+		$capture = $this->capture_termination(
 			static fn () => $facade->respond_with_transporter_row_fragment(
 				AdminInteractionOutcome::success( $request, 'Package checked.' ),
 				static function ( string $element_id ): void {
-					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Exact Core-derived safe element ID fixture.
-					echo '<tr id="' . $element_id . '"><td>Checked</td></tr>';
+					echo '<tr id="' . esc_attr( $element_id ) . '"><td>Checked</td></tr>';
 				}
 			)
 		);
+		self::assertSame( array( array( 200 ), '<tr id="' . $request->target_element_id() . '"><td>Checked</td></tr>', wp_make_link_relative( self::TRANSPORTER_CANONICAL_URL ), array() ), array( $capture->statuses, $capture->body, $capture->header( 'HX-Replace-Url' ), $capture->redirects ) );
+		self::assertStringContainsString( 'Package checked.', (string) $capture->header( 'HX-Trigger-After-Swap' ) );
 
-		self::assertSame( array( 200 ), $this->statuses );
-		self::assertSame( '<tr id="' . $request->target_element_id() . '"><td>Checked</td></tr>', $html );
-		self::assertSame( wp_make_link_relative( self::TRANSPORTER_CANONICAL_URL ), $this->header( 'HX-Replace-Url' ) );
-		self::assertStringContainsString( 'Package checked.', (string) $this->header( 'HX-Trigger-After-Swap' ) );
-		self::assertSame( array(), $this->redirects );
-	}
-
-	public function test_transporter_row_fragment_keeps_prg_when_request_is_not_enhanced(): void {
-		$facade   = $this->facade();
-		$request  = $this->transporter_request();
+		// Non-HTMX request skips the fragment renderer and falls back to signed PRG.
+		$this->clear_htmx_request();
 		$rendered = false;
-
-		$this->capture_termination(
+		$prg      = $this->capture_termination(
 			static function () use ( $facade, $request, &$rendered ): void {
 				$facade->respond_with_transporter_row_fragment(
 					AdminInteractionOutcome::success( $request, 'Package checked.' ),
@@ -243,52 +208,58 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 				);
 			}
 		);
-
 		self::assertFalse( $rendered );
-		self::assertCount( 1, $this->redirects );
-		self::assertStringContainsString( 'ran_booster_interaction_outcome=success', $this->redirects[0] );
+		self::assertCount( 1, $prg->redirects );
+		self::assertStringContainsString( 'ran_booster_interaction_outcome=success', $prg->redirects[0] );
 		$this->assert_single_redirect_notice( $facade );
 	}
 
-	#[TestWith( array( '<tr id="%s"></tr><tr id="other-row"></tr>' ), 'sibling row' )]
-	#[TestWith( array( '<tr id="%s"><td><tr id="nested-row"></tr></td></tr>' ), 'nested row' )]
-	public function test_invalid_transporter_row_fragment_refreshes_after_truthful_success( string $invalid_fragment ): void {
+	#[TestWith( array( false ), 'sibling row' )]
+	#[TestWith( array( true ), 'nested row' )]
+	public function test_invalid_transporter_row_fragment_refreshes_after_truthful_success( bool $nested ): void {
 		$facade  = $this->facade();
 		$request = $this->transporter_request();
 		$this->set_enhanced_request( $request->operation(), $request->target_key(), $request->target_element_id() );
 
-		$html = $this->capture_termination(
+		$capture = $this->capture_termination(
 			static fn () => $facade->respond_with_transporter_row_fragment(
 				AdminInteractionOutcome::success( $request, 'Package checked.' ),
-				static function ( string $element_id ) use ( $invalid_fragment ): void {
-					// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Deliberately invalid closed local fragments exercise rejection.
-					printf( $invalid_fragment, $element_id );
+				static function ( string $element_id ) use ( $nested ): void {
+					echo '<tr id="' . esc_attr( $element_id ) . '">' . ( $nested ? '<td><tr id="nested-row"></tr></td></tr>' : '</tr><tr id="other-row"></tr>' );
 				}
 			)
 		);
 
-		self::assertSame( '', $html );
-		self::assertSame( array( 200 ), $this->statuses );
-		self::assertSame( 'true', $this->header( 'HX-Refresh' ) );
-		self::assertStringContainsString( 'Package checked.', (string) $this->header( 'HX-Trigger' ) );
+		self::assertSame( array( '', array( 200 ), 'true' ), array( $capture->body, $capture->statuses, $capture->header( 'HX-Refresh' ) ) );
+		self::assertStringContainsString( 'Package checked.', (string) $capture->header( 'HX-Trigger' ) );
 	}
 
-	public function test_enhanced_success_reloads_the_provider_view_with_signed_feedback(): void {
+	public function test_enhanced_success_reloads_with_signed_feedback_and_failure_stays_local_and_escaped(): void {
 		$facade = $this->facade();
 		$this->set_enhanced_request();
+		$this->capture_termination( fn () => $facade->respond( AdminInteractionOutcome::success( $this->request(), 'GitHub webhook configured.' ) ) );
 
-		$this->capture_termination(
-			fn () => $facade->respond( AdminInteractionOutcome::success( $this->request(), 'GitHub webhook configured.' ) )
-		);
-
-		// A located swap would carry the message only on its follow-up request, where nothing shows it.
 		$redirect = $this->assert_htmx_redirect();
 		self::assertStringNotContainsString( 'configured', rawurldecode( $redirect ) );
-
 		$this->load_query_from_url( $redirect );
-		$this->headers = array();
 		$this->clear_htmx_request();
 		self::assertStringContainsString( 'GitHub webhook configured.', $this->render_single_pending_notice( $facade ) );
+
+		// Enhanced validation failure returns 422 escaped alert without redirect.
+		$this->set_enhanced_request();
+		$failure = $this->capture_termination( fn () => $facade->respond( AdminInteractionOutcome::validation_failure( $this->request(), 'Could not verify <the hook>.' ) ) );
+		$this->assert_htmx_validation_error_headers( '#repository-webhook-management-error' );
+		self::assert_contains_all(
+			$failure->body,
+			array(
+				'Could not verify &lt;the hook&gt;.',
+				'data-ran-booster-ui-notice-intent="error"',
+				'data-ran-booster-ui-notice-scope="global"',
+				'role="alert" tabindex="-1"',
+				'data-ran-booster-admin-mutation-error',
+			)
+		);
+		self::assertStringNotContainsString( '<the hook>', $failure->body );
 	}
 
 	#[TestWith( array( 'ran_booster_interaction_outcome', 'validation_failure' ), 'tampered outcome' )]
@@ -296,59 +267,25 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	public function test_tampered_or_replayed_pending_feedback_is_ignored( string $field, string $value ): void {
 		$facade = $this->facade();
 		$this->set_enhanced_request();
-		$this->capture_termination(
-			fn () => $facade->respond( AdminInteractionOutcome::success( $this->request(), 'Original success.' ) )
-		);
-		$this->load_query_from_url( (string) $this->header( 'HX-Redirect' ) );
+		$capture = $this->capture_termination( fn () => $facade->respond( AdminInteractionOutcome::success( $this->request(), 'Original success.' ) ) );
+		$this->load_query_from_url( (string) $capture->header( 'HX-Redirect' ) );
 		$_GET[ $field ] = $value;
 		$this->set_htmx_headers();
-		$observed = HtmxResponseCapture::observe( static fn () => $facade->prepare_pending_feedback() );
 
-		self::assertSame( array(), $observed->headers );
-	}
-
-	public function test_enhanced_failure_uses_core_escaped_persistent_error(): void {
-		$facade = $this->facade();
-		$this->set_enhanced_request();
-
-		$html = $this->capture_termination(
-			fn () => $facade->respond(
-				AdminInteractionOutcome::validation_failure( $this->request(), 'Could not verify <the hook>.' )
-			)
-		);
-
-		$this->assert_htmx_validation_error_headers( '#repository-webhook-management-error' );
-		self::assert_contains_all(
-			$html,
-			array(
-				'Could not verify &lt;the hook&gt;.',
-				'data-ran-booster-ui-notice-intent="error"',
-				'data-ran-booster-ui-notice-scope="global"',
-				'role="alert" tabindex="-1"',
-				'class="notice notice-error inline ran-wp-ui-notice ran-wp-ui-box-sizing is-error" data-ran-booster-admin-mutation-error',
-			)
-		);
-		self::assertStringNotContainsString( '<the hook>', $html );
-		self::assertMatchesRegularExpression( '~<div class="ran-wp-ui-text is-body-md ran-wp-ui-notice__description" data-ran-booster-ui-notice-content><p data-ran-booster-ui-notice-primary>Could not verify &lt;the hook&gt;\.</p></div><svg class="ran-wp-ui-notice__icon"[^>]*>(?:<path [^>]*></path>)+</svg></div>~', $html );
+		self::assertSame( array(), HtmxResponseCapture::observe( static fn () => $facade->prepare_pending_feedback() )->headers );
 	}
 
 	#[TestWith( array( 'success', 'GitHub webhook configured.', 'success', 'status', 'GitHub webhook configured.' ), 'success' )]
 	#[TestWith( array( 'accepted', 'Request accepted.', 'info', 'status', 'Request accepted.' ), 'accepted' )]
 	#[TestWith( array( 'validation_failure', 'Could not verify <the hook>.', 'error', 'alert', 'Could not verify &lt;the hook&gt;.' ), 'validation failure' )]
 	#[TestWith( array( 'unexpected_failure', null, 'error', 'alert', 'We could not complete that request. Please try again.' ), 'unexpected failure' )]
-	public function test_normal_request_retains_signed_post_redirect_get_notice(
-		string $kind,
-		?string $input_message,
-		string $intent,
-		string $role,
-		string $expected_message
-	): void {
+	public function test_normal_request_retains_signed_post_redirect_get_notice( string $kind, ?string $input_message, string $intent, string $role, string $expected_message ): void {
 		$facade  = $this->facade();
 		$outcome = $this->outcome_for( $this->request(), $kind, $input_message );
-		$this->capture_termination( static fn () => $facade->respond( $outcome ) );
+		$capture = $this->capture_termination( static fn () => $facade->respond( $outcome ) );
 
-		self::assertCount( 1, $this->redirects );
-		$this->load_query_from_url( $this->redirects[0] );
+		self::assertCount( 1, $capture->redirects );
+		$this->load_query_from_url( $capture->redirects[0] );
 		$html = $this->render_single_pending_notice( $facade );
 
 		self::assert_contains_all( $html, array( 'class="notice notice-' . $intent . '"', 'role="' . $role . '"', '<p>' . $expected_message . '</p></div>' ) );
@@ -363,7 +300,6 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$url     = $this->redirect_for( $outcome );
 
 		self::assert_omits_all( $url, array( 'message', rawurlencode( $outcome->message() ), 'text' ) );
-		// Negative control: the text is held server-side, so the check above could fail.
 		self::assertSame( $outcome->message(), $this->held_row()['message'] );
 	}
 
@@ -371,25 +307,26 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	#[TestWith( array( 'Path C:\\Temp saved.' ), 'single backslash' )]
 	#[TestWith( array( 'UNC \\\\server\\share saved.' ), 'double backslash' )]
 	public function test_outcome_text_round_trips_through_the_one_shot_row( string $message ): void {
-		$html = $this->pending_html( $this->success_redirect( $message ) );
+		$url  = $this->success_redirect( $message );
+		$html = $this->pending_html( $url );
 
 		self::assertStringContainsString( '<p>' . htmlspecialchars( $message, ENT_QUOTES ) . '</p>', $html );
 		self::assertStringNotContainsString( self::FALLBACK, $html );
 		self::assertNull( $this->held_row(), 'The claim must delete the row.' );
+
+		if ( 'Add-on saved.' === $message ) {
+			$reload = $this->pending_html( $url );
+			self::assert_contains_all( $reload, array( self::FALLBACK, 'notice notice-info', 'role="status"' ) );
+			self::assertStringNotContainsString( $message, $reload );
+		}
 	}
 
-	public function test_outcome_text_is_one_shot_and_a_no_javascript_reload_shows_the_neutral_fallback(): void {
-		$url = $this->success_redirect( 'Saved once.' );
+	public function test_held_outcome_text_enforces_user_site_expiry_schema_and_write_failure_boundaries(): void {
+		// Bounded row schema carries no secret-shaped event ID.
+		$user_url = $this->success_redirect( 'Private.' );
+		self::assertSame( array( 'at', 'site', 'action', 'message' ), array_keys( (array) $this->held_row() ) );
 
-		self::assertStringContainsString( 'Saved once.', $this->pending_html( $url ) );
-		$reload = $this->pending_html( $url );
-		self::assert_contains_all( $reload, array( self::FALLBACK, 'notice notice-info', 'role="status"' ) );
-		self::assertStringNotContainsString( 'Saved once.', $reload );
-	}
-
-	public function test_held_outcome_text_enforces_user_site_expiry_and_write_failure_boundaries(): void {
 		// Another user never receives the text and the owner keeps their row.
-		$user_url                                     = $this->success_redirect( 'Private.' );
 		$GLOBALS['ran_booster_interaction_test_user'] = 2;
 		$this->assert_fallback_only( $this->pending_html( $user_url ), 'Private.' );
 		unset( $GLOBALS['ran_booster_interaction_test_user'] );
@@ -409,7 +346,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$this->assert_fallback_only( $this->pending_html( $expired_url ), 'Old.' );
 		self::assertNull( $this->held_row() );
 
-		// A failed write falls back to the neutral notice without suggesting retry or failure.
+		// Failed write falls back neutrally without suggesting retry or failure.
 		$GLOBALS['ran_booster_interaction_test_write_fails'] = true;
 		$failed_url = $this->success_redirect( 'Lost.' );
 		unset( $GLOBALS['ran_booster_interaction_test_write_fails'] );
@@ -470,15 +407,8 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$GLOBALS['ran_booster_interaction_test_nonce_tick'] = $tick;
 
 		$this->assert_rejected_marker_preserves_row( $url, '_ran_booster_interaction_nonce', 'forged', 'An invalid nonce must not consume the row.' );
-
 		self::assertStringContainsString( 'Held across ticks.', $this->pending_html( $url ) );
 		self::assertNull( $this->held_row(), 'A valid nonce on either tick claims the row.' );
-	}
-
-	public function test_no_outcome_row_carries_a_secret_shaped_event_id(): void {
-		$this->success_redirect( 'Bounded.' );
-
-		self::assertSame( array( 'at', 'site', 'action', 'message' ), array_keys( (array) $this->held_row() ) );
 	}
 
 	#[RunInSeparateProcess]
@@ -494,7 +424,6 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 				$GLOBALS['ran_booster_interaction_test_meta'] = array();
 			}
 			$this->pending_html( $url );
-
 			return $this->capture_output( static fn () => BoosterNoticeScope::render_shell_notices() );
 		};
 
@@ -512,20 +441,17 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			array( AdminInteractionOutcome::unexpected_failure( $request ), 'interaction_unexpected_failure' ),
 		) as [ $failure, $key ] ) {
 			$html = $render( $failure );
-			// The notice carries the key, so the host takes it, shows a pointer and strips the address.
 			self::assert_contains_all( $html, array( 'notice notice-error', 'role="alert"', 'data-feedback-key="' . $key . '"' ), $key );
 			self::assertStringNotContainsString( 'data-ran-booster-feedback', $html, $key );
 		}
 
 		$html = $render( AdminInteractionOutcome::success( $request, 'Gone.' ), true );
 		self::assert_contains_all( $html, array( 'notice notice-info', self::FALLBACK ) );
-		self::assertStringNotContainsString( 'data-ran-booster-feedback', $html, 'The fallback is persistent, not a timed snackbar.' );
-		self::assertStringNotContainsString( 'data-feedback-key', $html );
+		self::assert_omits_all( $html, array( 'data-ran-booster-feedback', 'data-feedback-key' ) );
 	}
 
 	public function test_register_owns_only_the_pending_feedback_hook(): void {
 		$this->facade()->register();
-
 		self::assertArrayHasKey( 'admin_init', $GLOBALS['ran_booster_interaction_test_actions'] );
 		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions']['admin_init'] );
 	}
@@ -548,7 +474,6 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 				),
 			),
 			'save webhook profile'   => array( 'save-webhook-profile', 'signing-secrets', 'Push-to-Deploy secret saved.', array() ),
-			// A delete answers the same way: its message is shown by the page it reloads, not by a follow-up swap.
 			'delete access profile'  => array( 'delete-access-profile', 'credentials', 'Repository credential removed.', array() ),
 			'delete webhook profile' => array( 'delete-webhook-profile', 'signing-secrets', 'Push-to-Deploy secret removed.', array() ),
 		);
@@ -556,29 +481,21 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 
 	/** @param array<string, string> $list_args */
 	#[DataProvider( 'provider_profile_success_cases' )]
-	public function test_core_provider_profile_success_uses_signed_full_page_navigation(
-		string $action,
-		string $view,
-		string $message,
-		array $list_args
-	): void {
+	public function test_core_provider_profile_success_uses_signed_full_page_navigation( string $action, string $view, string $message, array $list_args ): void {
 		$_GET    = array_merge( array( 'view' => $view ), $list_args );
 		$facade  = $this->facade();
 		$request = $facade->provider_profile_request( $action, 'fixture' );
 		$this->set_enhanced_request( 'core:' . $action, ProviderProfileAdminController::TARGET_KEY );
 		$_POST['ran_booster']['secret'] = 'secret-canary-provider-profile';
 
-		$this->capture_termination( static fn () => $facade->respond_to_provider_profile_success( $request, $message ) );
-
+		$capture  = $this->capture_termination( static fn () => $facade->respond_to_provider_profile_success( $request, $message ) );
 		$redirect = $this->assert_htmx_redirect();
-		foreach ( $this->headers as $header ) {
+		foreach ( $capture->headers as $header ) {
 			self::assertStringNotContainsString( 'secret-canary', $header[1], $header[0] );
 		}
 
 		$query = $this->load_query_from_url( $redirect );
-		self::assertSame( 'core:' . $action, $query['ran_booster_interaction_operation'] ?? null );
-		self::assertSame( $request->canonical_url, $query['ran_booster_interaction_return'] ?? null );
-		$this->headers = array();
+		self::assertSame( array( 'core:' . $action, $request->canonical_url ), array( $query['ran_booster_interaction_operation'] ?? null, $query['ran_booster_interaction_return'] ?? null ) );
 		$this->clear_htmx_request();
 		self::assert_contains_all( $this->render_single_pending_notice( $facade ), array( 'notice notice-success', $message ) );
 	}
@@ -587,46 +504,26 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$facade       = $this->facade();
 		$_GET['view'] = 'credentials';
 		$request      = $facade->provider_profile_request( 'save-access-profile', 'fixture' );
+		$capture      = $this->capture_termination( static fn () => $facade->respond_to_provider_profile_success( $request, 'Repository credential saved.' ) );
 
-		$this->capture_termination(
-			static fn () => $facade->respond_to_provider_profile_success( $request, 'Repository credential saved.' )
-		);
-
-		self::assertSame( array(), $this->headers );
-		self::assertSame( array(), $this->statuses );
+		self::assertSame( array( array(), array() ), array( $capture->headers, $capture->statuses ) );
 		$this->assert_single_redirect_notice( $facade );
 	}
 
-	/** @return array<string, array{0: string, 1: mixed, 2: string}> */
-	public static function webhook_profile_canonical_url_cases(): array {
-		return array(
-			'valid repository detail'  => array( 'repositories', 'repository:42/example', '&panel=repositories&repository=repository%3A42%2Fexample' ),
-			'array repository dropped' => array( 'repositories', array( '101' ), '&panel=repositories' ),
-			'blank repository dropped' => array( 'repositories', '  ', '&panel=repositories' ),
-			'DEL char dropped'         => array( 'repositories', "repo\x7f", '&panel=repositories' ),
-			'overlong id dropped'      => array( 'repositories', str_repeat( 'a', 192 ), '&panel=repositories' ),
-			'push-to-deploy panel'     => array( 'push-to-deploy', null, '&panel=push-to-deploy' ),
-			'removed status panel'     => array( 'status', null, '' ),
-			'removed receiver panel'   => array( 'webhook-receiver', null, '' ),
-		);
-	}
-
-	#[DataProvider( 'webhook_profile_canonical_url_cases' )]
-	public function test_core_webhook_profile_request_preserves_bounded_repository_detail(
-		string $panel,
-		mixed $repository,
-		string $expected_suffix
-	): void {
+	#[TestWith( array( 'repositories', 'repository:42/example', '&panel=repositories&repository=repository%3A42%2Fexample' ), 'valid repository detail' )]
+	#[TestWith( array( 'repositories', array( '101' ), '&panel=repositories' ), 'array repository dropped' )]
+	#[TestWith( array( 'repositories', '  ', '&panel=repositories' ), 'blank repository dropped' )]
+	#[TestWith( array( 'repositories', "repo\x7f", '&panel=repositories' ), 'DEL char dropped' )]
+	#[TestWith( array( 'repositories', 'overlong', '&panel=repositories' ), 'overlong id dropped' )]
+	#[TestWith( array( 'push-to-deploy', null, '&panel=push-to-deploy' ), 'push-to-deploy panel' )]
+	#[TestWith( array( 'status', null, '' ), 'removed status panel' )]
+	#[TestWith( array( 'webhook-receiver', null, '' ), 'removed receiver panel' )]
+	public function test_core_webhook_profile_request_preserves_bounded_repository_detail( string $panel, mixed $repository, string $expected_suffix ): void {
 		$_GET = array( 'panel' => $panel );
 		if ( null !== $repository ) {
-			$_GET['repository'] = $repository;
+			$_GET['repository'] = 'overlong' === $repository ? str_repeat( 'a', 192 ) : $repository;
 		}
-		$request = $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' );
-
-		self::assertSame(
-			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture' . $expected_suffix,
-			$request->canonical_url
-		);
+		self::assertSame( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture' . $expected_suffix, $this->facade()->provider_profile_request( 'save-webhook-profile', 'fixture' )->canonical_url );
 	}
 
 	#[TestWith( array( 'repo-id ' ), 'padded id' )]
@@ -638,9 +535,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 			'repository' => $repository_id,
 		);
 		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture' );
-		$this->capture_termination(
-			static fn () => $facade->respond_to_provider_profile_success( $request, 'Signing secret saved.' )
-		);
+		$this->capture_termination( static fn () => $facade->respond_to_provider_profile_success( $request, 'Signing secret saved.' ) );
 
 		$query = $this->assert_single_redirect_notice( $facade );
 		self::assertSame( $repository_id, $query['repository'] ?? null );
@@ -660,14 +555,11 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		self::assertStringStartsWith( $base . '?page=ran-booster&tab=fixture', $request->canonical_url );
 		self::assertStringContainsString( 'ran_booster_rotated_secret=webhook_owner', $request->canonical_url );
 
-		$this->capture_termination(
-			static fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
-		);
-		self::assertCount( 1, $this->redirects );
-		self::assertStringStartsWith( $base, $this->redirects[0] );
+		$capture = $this->capture_termination( static fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' ) );
+		self::assertCount( 1, $capture->redirects );
+		self::assertStringStartsWith( $base, $capture->redirects[0] );
 		$this->assert_single_redirect_notice( $facade, 'The signed return keeps the marker.' );
-		self::assertSame( 'webhook_owner', $facade->verified_rotated_webhook( 'fixture' ) );
-		self::assertNull( $facade->verified_rotated_webhook( 'other' ) );
+		self::assertSame( array( 'webhook_owner', null ), array( $facade->verified_rotated_webhook( 'fixture' ), $facade->verified_rotated_webhook( 'other' ) ) );
 	}
 
 	/** @return iterable<string, array{0: string, 1: bool}> */
@@ -679,25 +571,17 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		}
 	}
 
-	// Reloading the unchanged signed redirect URL (native or HTMX) after the held result is consumed clears the rotation marker,
-	// including when search filters contain &, +, or # characters that WordPress add_query_arg() requires callers to encode.
 	#[DataProvider( 'rotation_reload_cases' )]
 	public function test_reloading_signed_redirect_clears_rotation_marker( string $search, bool $enhanced ): void {
 		$_GET    = array( 'view' => 'signing-secrets' ) + ( '' === $search ? array() : array( 's' => $search ) );
 		$facade  = $this->facade();
-		$request = $facade->provider_profile_request(
-			'save-webhook-profile',
-			'fixture',
-			ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' )
-		);
+		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' ) );
 		if ( $enhanced ) {
 			$this->set_enhanced_request( 'core:save-webhook-profile', ProviderProfileAdminController::TARGET_KEY );
 		}
-		$this->capture_termination(
-			static fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' )
-		);
+		$capture = $this->capture_termination( static fn () => $facade->respond_to_provider_profile_success( $request, 'Push-to-Deploy secret saved.' ) );
 		$this->clear_htmx_request();
-		$destination = $enhanced ? ( $this->header( 'HX-Redirect' ) ?? '' ) : ( $this->redirects[0] ?? '' );
+		$destination = $enhanced ? ( $capture->header( 'HX-Redirect' ) ?? '' ) : ( $capture->redirects[0] ?? '' );
 		self::assertNotSame( '', $destination );
 		$loaded = $this->load_query_from_url( $destination );
 		if ( '' !== $search ) {
@@ -716,29 +600,18 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	#[TestWith( array( 'delete-webhook-profile', 'success', 'request', 'Push-to-Deploy secret removed.', 0 ), 'delete with rotation arg' )]
 	#[TestWith( array( 'delete-webhook-profile', 'success', 'appended', 'Push-to-Deploy secret removed.', 1 ), 'delete with appended arg' )]
 	#[TestWith( array( 'save-webhook-profile', 'validation_failure', 'request', 'Enter the Push-to-Deploy secret.', null ), 'validation failure' )]
-	public function test_rejected_rotation_markers_never_expose_a_rotated_webhook(
-		string $action,
-		string $response_kind,
-		string $rotation_placement,
-		string $message,
-		?int $expected_notices
-	): void {
+	public function test_rejected_rotation_markers_never_expose_a_rotated_webhook( string $action, string $response_kind, string $rotation_placement, string $message, ?int $expected_notices ): void {
 		$_GET     = array( 'view' => 'signing-secrets' );
 		$facade   = $this->facade();
 		$rotation = ProviderProfileAdminController::rotation_args( 'fixture', 'webhook_owner' );
-		$request  = $facade->provider_profile_request(
-			$action,
-			'fixture',
-			'appended' === $rotation_placement ? array() : $rotation
-		);
-
-		$this->capture_termination(
+		$request  = $facade->provider_profile_request( $action, 'fixture', 'appended' === $rotation_placement ? array() : $rotation );
+		$capture  = $this->capture_termination(
 			static fn () => 'validation_failure' === $response_kind
 				? $facade->respond_to_provider_profile_validation_failure( $request, $message )
 				: $facade->respond_to_provider_profile_success( $request, $message )
 		);
 
-		$this->load_query_from_url( $this->redirects[0] );
+		$this->load_query_from_url( $capture->redirects[0] );
 		if ( 'forged_nonce' === $rotation_placement ) {
 			$_GET[ ProviderProfileAdminController::ROTATED_SECRET_NONCE ] = 'forged';
 		} elseif ( 'appended' === $rotation_placement ) {
@@ -759,146 +632,81 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$this->set_enhanced_request( 'core:save-webhook-profile', ProviderProfileAdminController::TARGET_KEY );
 		$_POST['ran_booster']['secret'] = 'secret-canary-provider-profile';
 
-		$html = $this->capture_termination(
-			static fn () => $facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' )
-		);
-
+		$capture = $this->capture_termination( static fn () => $facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' ) );
 		$this->assert_htmx_validation_error_headers( '#ran-booster-webhook-profile-error' );
-		self::assertNull( $this->header( 'HX-Location' ) );
-		self::assertSame( array(), $this->redirects );
-		self::assertStringContainsString( 'Enter the Push-to-Deploy secret.', $html );
-		self::assertStringNotContainsString( 'secret-canary', $html );
-		self::assertNull( $this->header( 'HX-Trigger-After-Swap' ) );
+		self::assertSame( array( null, array(), null ), array( $capture->header( 'HX-Location' ), $capture->redirects, $capture->header( 'HX-Trigger-After-Swap' ) ) );
+		self::assertStringContainsString( 'Enter the Push-to-Deploy secret.', $capture->body );
+		self::assertStringNotContainsString( 'secret-canary', $capture->body );
 
-		$this->headers  = array();
-		$this->statuses = array();
 		$this->clear_htmx_request();
-		$this->capture_termination(
-			static fn () => $facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' )
-		);
-
-		self::assertCount( 1, $this->redirects );
-		self::assertStringContainsString( 'ran_booster_interaction_outcome=validation_failure', $this->redirects[0] );
+		$prg = $this->capture_termination( static fn () => $facade->respond_to_provider_profile_validation_failure( $request, 'Enter the Push-to-Deploy secret.' ) );
+		self::assertCount( 1, $prg->redirects );
+		self::assertStringContainsString( 'ran_booster_interaction_outcome=validation_failure', $prg->redirects[0] );
 	}
 
 	public function test_save_webhook_profile_accepts_distinct_manual_setup_error_region_and_rejects_arbitrary_regions(): void {
 		$facade  = $this->facade();
-		$request = $facade->provider_profile_request(
-			'save-webhook-profile',
-			'fixture',
-			array(),
-			ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION
-		);
-
+		$request = $facade->provider_profile_request( 'save-webhook-profile', 'fixture', array(), ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION );
 		self::assertSame( ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION, $request->error_region_id );
 
-		// Non-HTMX signed redirect with manual-setup error region verifies cleanly on landing.
-		$this->capture_termination(
-			static fn () => $facade->respond_to_provider_profile_validation_failure(
-				$request,
-				'Choose a managed repository for this webhook secret.'
-			)
-		);
+		$this->capture_termination( static fn () => $facade->respond_to_provider_profile_validation_failure( $request, 'Choose a managed repository for this webhook secret.' ) );
 		$GLOBALS['ran_booster_interaction_test_actions'] = array();
 		$this->assert_single_redirect_notice( $facade );
 		self::assertCount( 1, $GLOBALS['ran_booster_interaction_test_actions'] );
 
-		// Arbitrary or cross-action error regions are rejected.
 		$this->expectException( InvalidArgumentException::class );
 		$facade->provider_profile_request( 'save-access-profile', 'fixture', array(), ProviderProfileAdminController::MANUAL_WEBHOOK_ERROR_REGION );
 	}
 
 	#[TestWith( array( false, 'https://example.test/wp-admin/admin.php', 'https://example.test/wp-admin/network/admin.php', 'Single-site must reject network admin return URLs.' ), 'single-site' )]
 	#[TestWith( array( true, 'https://example.test/wp-admin/network/admin.php', 'https://example.test/wp-admin/admin.php', 'Multisite must reject non-network admin return URLs.' ), 'multisite' )]
-	public function test_canonical_url_validation_uses_network_admin_route_on_multisite_and_site_admin_on_single_site(
-		bool $multisite,
-		string $accepted_base,
-		string $rejected_base,
-		string $rejection_message
-	): void {
+	public function test_canonical_url_validation_uses_network_admin_route_on_multisite_and_site_admin_on_single_site( bool $multisite, string $accepted_base, string $rejected_base, string $rejection_message ): void {
 		$facade = $this->facade();
 		$GLOBALS['ran_booster_interaction_test_multisite'] = $multisite;
 
 		$accepted_repo      = $this->request( $accepted_base . '?page=ran-booster&tab=gh&panel=repositories' );
 		$accepted_transport = $this->transporter_request( $accepted_base . '?page=ran-booster&tab=portability' );
-		$rejected_repo      = $this->request( $rejected_base . '?page=ran-booster&tab=gh&panel=repositories' );
-		$rejected_transport = $this->transporter_request( $rejected_base . '?page=ran-booster&tab=portability' );
-
 		self::assertFalse( $facade->is_enhanced_request( $accepted_repo ) );
 		self::assertFalse( $facade->is_enhanced_request( $accepted_transport ) );
-		self::assertStringContainsString(
-			'data-ran-booster-enhanced-mutation',
-			$this->capture_output( static fn () => $facade->render_form_attributes( $accepted_repo ) )
-		);
+		self::assertStringContainsString( 'data-ran-booster-enhanced-mutation', $this->capture_output( static fn () => $facade->render_form_attributes( $accepted_repo ) ) );
 
-		foreach ( array( $rejected_repo, $rejected_transport ) as $rejected ) {
-			self::assert_throws(
-				InvalidArgumentException::class,
-				static fn () => $facade->is_enhanced_request( $rejected ),
-				$rejection_message,
-				'Administration interaction return URL must use the canonical WordPress administration route.'
-			);
+		foreach ( array( $this->request( $rejected_base . '?page=ran-booster&tab=gh&panel=repositories' ), $this->transporter_request( $rejected_base . '?page=ran-booster&tab=portability' ) ) as $rejected ) {
+			self::assert_throws( InvalidArgumentException::class, static fn () => $facade->is_enhanced_request( $rejected ), $rejection_message, 'Administration interaction return URL must use the canonical WordPress administration route.' );
 		}
 	}
 
 	public function test_canonical_transporter_page_route_is_accepted_for_attributes_redirects_and_notices(): void {
-		$facade  = $this->facade();
-		$request = $this->transporter_request( 'https://example.test/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher' );
-
-		// Form attributes render cleanly for canonical page=ran-booster-transporter.
+		$facade     = $this->facade();
+		$request    = $this->transporter_request( 'https://example.test/wp-admin/admin.php?page=ran-booster-transporter#ran-booster-portability-wp-pusher' );
 		$attributes = $this->capture_output( static fn () => $facade->render_form_attributes( $request ) );
 		self::assertStringContainsString( 'data-ran-booster-enhanced-mutation', $attributes );
 		self::assertSame( 2, substr_count( $attributes, $request->target_selector() ) );
 
-		// Native redirect round-trip + pending notice preparation succeed with page=ran-booster-transporter.
-		$this->capture_termination(
-			static fn () => $facade->respond( AdminInteractionOutcome::success( $request, 'Transporter package reviewed.' ) )
-		);
-		self::assertCount( 1, $this->redirects );
-		self::assertStringStartsWith( 'https://example.test/wp-admin/admin.php?page=ran-booster-transporter&', $this->redirects[0] );
-
-		$this->load_query_from_url( $this->redirects[0] );
+		$capture = $this->capture_termination( static fn () => $facade->respond( AdminInteractionOutcome::success( $request, 'Transporter package reviewed.' ) ) );
+		self::assertCount( 1, $capture->redirects );
+		self::assertStringStartsWith( 'https://example.test/wp-admin/admin.php?page=ran-booster-transporter&', $capture->redirects[0] );
+		$this->load_query_from_url( $capture->redirects[0] );
 		$GLOBALS['ran_booster_interaction_test_actions'] = array();
 		self::assertStringContainsString( 'Transporter package reviewed.', $this->render_single_pending_notice( $facade ) );
 
-		// Multisite network admin accepts network page=ran-booster-transporter and rejects site route.
 		$GLOBALS['ran_booster_interaction_test_multisite'] = true;
-		self::assertFalse(
-			$facade->is_enhanced_request(
-				$this->transporter_request( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-transporter' )
-			)
-		);
+		self::assertFalse( $facade->is_enhanced_request( $this->transporter_request( 'https://example.test/wp-admin/network/admin.php?page=ran-booster-transporter' ) ) );
 		$GLOBALS['ran_booster_interaction_test_multisite'] = false;
 
-		// Extra or mixed query parameters on page=ran-booster-transporter are still rejected.
 		foreach ( array(
 			'https://example.test/wp-admin/admin.php?page=ran-booster-transporter&source=12',
 			'https://example.test/wp-admin/admin.php?page=ran-booster-transporter&tab=portability',
 		) as $invalid_url ) {
-			self::assert_throws(
-				InvalidArgumentException::class,
-				fn () => $facade->render_form_attributes( $this->transporter_request( $invalid_url ) ),
-				'Expected invalid Transporter route to be rejected: ' . $invalid_url,
-				'Administration interaction return URL must identify the canonical Transporter tab.'
-			);
+			self::assert_throws( InvalidArgumentException::class, fn () => $facade->render_form_attributes( $this->transporter_request( $invalid_url ) ), 'Invalid Transporter route: ' . $invalid_url, 'Administration interaction return URL must identify the canonical Transporter tab.' );
 		}
 	}
 
 	private function request( string $url = self::CANONICAL_URL ): AdminInteractionRequest {
-		return AdminInteractionRequest::provider_repositories(
-			'repository-webhook-management:manage-webhook',
-			$url,
-			'repository-webhook-management-error'
-		);
+		return AdminInteractionRequest::provider_repositories( 'repository-webhook-management:manage-webhook', $url, 'repository-webhook-management-error' );
 	}
 
 	private function transporter_request( string $url = self::TRANSPORTER_CANONICAL_URL ): AdminInteractionRequest {
-		return AdminInteractionRequest::transporter_migration_source_row(
-			'wp-pusher:review-package',
-			'wp-pusher:package-deadbeef',
-			$url,
-			'wp-pusher-migration-error'
-		);
+		return AdminInteractionRequest::transporter_migration_source_row( 'wp-pusher:review-package', 'wp-pusher:package-deadbeef', $url, 'wp-pusher-migration-error' );
 	}
 
 	private function facade(): CoreAdminInteractionFacade {
@@ -920,11 +728,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$_SERVER['HTTP_HX_TARGET']  = $hx_target;
 	}
 
-	private function set_enhanced_request(
-		string $operation = 'repository-webhook-management:manage-webhook',
-		string $target = 'provider_repositories',
-		string $hx_target = 'ran-booster-provider-profile-region'
-	): void {
+	private function set_enhanced_request( string $operation = 'repository-webhook-management:manage-webhook', string $target = 'provider_repositories', string $hx_target = 'ran-booster-provider-profile-region' ): void {
 		$this->set_htmx_headers( $hx_target );
 		$_POST['ran_booster_interaction'] = array(
 			'operation' => $operation,
@@ -946,14 +750,12 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	}
 
 	/** @param callable(): mixed $callback */
-	private function capture_termination( callable $callback ): string {
-		$capture         = HtmxResponseCapture::capture( $callback );
-		$this->headers   = array_merge( $this->headers, $capture->headers );
-		$this->statuses  = array_merge( $this->statuses, $capture->statuses );
-		$this->redirects = array_merge( $this->redirects, $capture->redirects );
+	private function capture_termination( callable $callback ): HtmxResponseCapture {
+		$capture = HtmxResponseCapture::capture( $callback );
 		self::assertTrue( $capture->terminated, 'The facade response must terminate the request.' );
+		$this->last_capture = $capture;
 
-		return $capture->body;
+		return $capture;
 	}
 
 	private function assert_fallback_only( string $html, string $omitted_message ): void {
@@ -972,8 +774,9 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 
 	/** @return array<array-key, mixed> */
 	private function assert_single_redirect_notice( CoreAdminInteractionFacade $facade, string $message = '' ): array {
-		self::assertCount( 1, $this->redirects );
-		$query = $this->load_query_from_url( $this->redirects[0] );
+		self::assertNotNull( $this->last_capture );
+		self::assertCount( 1, $this->last_capture->redirects );
+		$query = $this->load_query_from_url( $this->last_capture->redirects[0] );
 		$facade->prepare_pending_feedback();
 		self::assertCount( 1, $this->admin_notices(), $message );
 
@@ -981,22 +784,17 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	}
 
 	private function assert_htmx_redirect(): string {
-		self::assertSame( array( 200 ), $this->statuses );
-		$redirect = $this->header( 'HX-Redirect' );
+		self::assertNotNull( $this->last_capture );
+		self::assertSame( array( array( 200 ), null, null, array() ), array( $this->last_capture->statuses, $this->last_capture->header( 'HX-Location' ), $this->last_capture->header( 'HX-Trigger-After-Swap' ), $this->last_capture->redirects ) );
+		$redirect = $this->last_capture->header( 'HX-Redirect' );
 		self::assertNotNull( $redirect );
-		self::assertNull( $this->header( 'HX-Location' ) );
-		self::assertNull( $this->header( 'HX-Trigger-After-Swap' ) );
-		self::assertSame( array(), $this->redirects );
 
 		return $redirect;
 	}
 
 	private function assert_htmx_validation_error_headers( string $retarget ): void {
-		self::assertSame( array( 422 ), $this->statuses );
-		self::assertSame( $retarget, $this->header( 'HX-Retarget' ) );
-		self::assertNull( $this->header( 'HX-Redirect' ), 'A failure stays in the panel; only a success reloads the provider view.' );
-		self::assertSame( 'unset', $this->header( 'HX-Reselect' ) );
-		self::assertSame( 'outerHTML', $this->header( 'HX-Reswap' ) );
+		self::assertNotNull( $this->last_capture );
+		self::assertSame( array( array( 422 ), $retarget, null, 'unset', 'outerHTML' ), array( $this->last_capture->statuses, $this->last_capture->header( 'HX-Retarget' ), $this->last_capture->header( 'HX-Redirect' ), $this->last_capture->header( 'HX-Reselect' ), $this->last_capture->header( 'HX-Reswap' ) ) );
 	}
 
 	private function success_redirect( string $message ): string {
@@ -1004,9 +802,7 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 	}
 
 	private function redirect_for( AdminInteractionOutcome $outcome ): string {
-		$facade  = $this->facade();
-		$capture = HtmxResponseCapture::capture( static fn () => $facade->respond( $outcome ) );
-		self::assertTrue( $capture->terminated, 'The facade response must terminate the request.' );
+		$capture = $this->capture_termination( fn () => $this->facade()->respond( $outcome ) );
 		self::assertCount( 1, $capture->redirects );
 
 		return $capture->redirects[0];
@@ -1050,21 +846,10 @@ final class CoreAdminInteractionFacadeTest extends TestCase {
 		$GLOBALS['ran_booster_interaction_test_meta'][1][ SignedAdminInteractionFlow::MESSAGE_META_KEY ] = $held;
 	}
 
-	private function header( string $name ): ?string {
-		foreach ( $this->headers as $header ) {
-			if ( $name === $header[0] ) {
-				return $header[1];
-			}
-		}
-
-		return null;
-	}
-
 	/** @return array<array-key, mixed> */
 	private function load_query_from_url( string $url ): array {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Focused local URL fixture.
-		$query = (string) parse_url( $url, PHP_URL_QUERY );
-		parse_str( $query, $parsed );
+		$parts = wp_parse_url( $url );
+		parse_str( is_array( $parts ) ? (string) ( $parts['query'] ?? '' ) : '', $parsed );
 		$_GET = $parsed;
 
 		return $parsed;

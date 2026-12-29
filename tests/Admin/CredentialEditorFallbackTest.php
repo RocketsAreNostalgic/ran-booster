@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -20,10 +19,11 @@ use RAN\RepositoryProvider\{ProviderCode, ProviderCredentialPolicy, ProviderCred
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\{CredentialUsageReader, Database, PluginRepository, ThemeRepository};
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
-use RAN\Tests\Support\{CredentialUsageDatabase, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
+use RAN\Tests\Support\{CredentialUsageDatabase, DomXPathTrait, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 
 final class CredentialEditorFallbackTest extends TestCase {
+	use DomXPathTrait;
 
 	private const EMPTY_REQUEST = array(
 		'id'                => '',
@@ -87,7 +87,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		self::assertStringNotContainsString( 'DO-NOT-REUSE', $html );
 		self::assertStringNotContainsString( 'DROP-ME', $html );
 
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"][@hidden])' ) );
 		self::assertSame( 'Draft account', $xpath->evaluate( 'string(//input[@name="ran_booster[configuration][account]"]/@value)' ) );
 		self::assertSame( '', $xpath->evaluate( 'string(//input[@name="ran_booster[secret]"]/@value)' ) );
@@ -263,7 +263,7 @@ final class CredentialEditorFallbackTest extends TestCase {
 		self::assertSame( '', $form['expires_on'] );
 		self::assertSame( '', $form['provider_max'] );
 		self::assertFalse( $form['self_destruct'] );
-		$xpath = $this->xpath( $this->render( $form ) );
+		$xpath = self::dom_xpath( $this->render( $form ) );
 		self::assertSame( 'Replace repository credential', trim( (string) $xpath->evaluate( 'string(//*[@id="ran-booster-access-modal-title"])' ) ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@name="ran_booster[secret]"][@required][@autofocus])' ) );
 		self::assertSame( '1', $xpath->evaluate( 'string(//input[@name="ran_booster[require_secret]"]/@value)' ) );
@@ -474,15 +474,6 @@ final class CredentialEditorFallbackTest extends TestCase {
 
 	/** @param array<string, mixed> $request Native form request. */
 	private function render_xpath( array $request, ?string $error = null, bool $has_webhook_settings = false ): DOMXPath {
-		return $this->xpath( $this->render( $this->project( $request ), $error, $has_webhook_settings ) );
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-		return new DOMXPath( $document );
+		return self::dom_xpath( $this->render( $this->project( $request ), $error, $has_webhook_settings ) );
 	}
 }

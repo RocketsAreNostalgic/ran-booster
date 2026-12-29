@@ -11,10 +11,13 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ProviderProfileAdminController;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class ManualWebhookSetupViewTest extends TestCase {
+	use DomXPathTrait;
+
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function setUp(): void {
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -58,11 +61,7 @@ final class ManualWebhookSetupViewTest extends TestCase {
 		self::assertStringContainsString( 'value="__replace__" data-profile-id="wh_repo_1" data-profile-nonce="' . $rep_nonce . '"', $replace_html );
 		self::assertStringContainsString( 'name="ran_booster[target]" value="Owner/Repo" data-ran-booster-manual-secret-target', $replace_html );
 		self::assertStringContainsString( 'data-ran-booster-manual-secret-editor data-webhook-secret-tools data-copy-value-tools hidden>', $replace_html );
-		$dom = new \DOMDocument();
-		libxml_use_internal_errors( true );
-		$dom->loadHTML( '<?xml encoding="utf-8" ?>' . $replace_html );
-		libxml_clear_errors();
-		$xpath = new \DOMXPath( $dom );
+		$xpath = self::dom_xpath( $replace_html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-manual-webhook-secret" and @type="password" and @required])' ) );
 
 		// 2. Non-replaceable repository profile (e.g. Booster-created): omits New, Replace, and editable form.

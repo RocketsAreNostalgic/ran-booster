@@ -17,9 +17,7 @@ require_once __DIR__ . '/../../Activity/ActivityWordPressFunctions.php';
 require_once __DIR__ . '/../../Support/NonceFieldHttpFunctions.php';
 
 use ArrayObject;
-use DOMDocument;
 use DOMElement;
-use DOMXPath;
 use DomainException;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\After;
@@ -51,6 +49,7 @@ use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Tests\Support\HtmxResponseCapture;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
 use ReflectionMethod;
@@ -66,6 +65,7 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
+	use DomXPathTrait;
 
 	private const PLUGIN_PAGE = array(
 		'page'    => 'ran-booster-plugins',
@@ -1161,12 +1161,10 @@ final class ReleaseManagementPackageAdministrationTest extends TestCase {
 			list( $tracking, $controls ) = self::tracking_pair();
 			$tracking->candidate_list    = 'older' === $choice ? $this->switch_candidates( $version ) : $this->switch_candidates( '1.0.0', '2.0.0' );
 			$_GET                        = $this->query_of( $controls->process_admin_post_request( 'enable', $this->request( 'enable' ) ) ) + self::PLUGIN_PAGE;
-			$dom                         = new DOMDocument();
-			$dom->loadHTML( $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' ), LIBXML_NOERROR | LIBXML_NOWARNING );
-			$xpath   = new DOMXPath( $dom );
-			$forms   = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form' );
-			$consent = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @name="confirm_older_release" and @required]' );
-			$gates   = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @required and @data-ran-booster-switch-consent]' );
+			$xpath                       = self::dom_xpath( $this->render_section( $controls, new PackageProjection( 'branch' ), 'release_asset' ) );
+			$forms                       = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//form' );
+			$consent                     = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @name="confirm_older_release" and @required]' );
+			$gates                       = $xpath->query( '//div[@data-ran-booster-switch-confirmation]//input[@type="checkbox" and @required and @data-ran-booster-switch-consent]' );
 			self::assertInstanceOf( \DOMNodeList::class, $forms );
 			self::assertInstanceOf( \DOMNodeList::class, $consent );
 			self::assertInstanceOf( \DOMNodeList::class, $gates );

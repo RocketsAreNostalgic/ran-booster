@@ -12,8 +12,6 @@ namespace RAN\Tests\Admin\ReleaseManagement;
 require_once __DIR__ . '/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/Support/ReleaseManagementFixtures.php';
 
-use DOMDocument;
-use DOMXPath;
 use FilesystemIterator;
 use PHPUnit\Framework\Attributes\{Before, DataProvider, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
@@ -22,6 +20,7 @@ use RAN\Admin\ReleaseManagement\{ReleaseManagementControls, ReleaseManagementDis
 use RAN\RepositoryProvider\{RepositoryReleaseCandidate, RepositoryReleaseCandidateList};
 use RAN\Tests\Admin\ReleaseManagement\Support\{PackageProjection, ProspectiveReleaseFacadeDouble, ReleaseManagementFixture, ReleaseTrackingFacadeDouble};
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -30,6 +29,7 @@ use SplFileInfo;
 /** Verifies Core-owned release management hooks, assets, docs, HTMX fail-closed guards, and escaping. */
 final class ReleaseManagementControlsTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	#[Before]
 	public function reset_word_press(): void {
@@ -80,8 +80,8 @@ final class ReleaseManagementControlsTest extends TestCase {
 	public function test_both_picker_observation_regions_remain_outside_candidate_only_fieldsets(): void {
 		$display = new ReleaseManagementDisplay();
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			$status   = ReleaseManagementFixture::status( 'release_asset', $type );
-			$html     = self::capture_output(
+			$status = ReleaseManagementFixture::status( 'release_asset', $type );
+			$html   = self::capture_output(
 				static fn () => $display->render_managed_candidate_results(
 					array(
 						'code'       => 'no_releases',
@@ -99,9 +99,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 					'stable'
 				)
 			);
-			$document = new DOMDocument();
-			$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-			$xpath = new DOMXPath( $document );
+			$xpath  = self::dom_xpath( $html );
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-release-observations and @role="status"])' ), $type );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//fieldset//*[@data-ran-booster-release-observations])' ), $type );
 		}

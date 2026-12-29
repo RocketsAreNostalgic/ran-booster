@@ -162,9 +162,9 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		$xpath = $this->xpath( $html );
 
 		$this->assert_xpath_text( $xpath, 'Not used', '//tr[td/strong="Zero"]/td[@data-label="Used by"]/*[@data-ran-booster-badge][@data-ran-booster-badge-intent="none"]' );
-		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="Zero"]/td[@data-label="Used by"]//details' );
+		self::assert_xpath_count( 0, $xpath, '//tr[td/strong="Zero"]/td[@data-label="Used by"]//details' );
 
-		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="One"]/td[@data-label="Used by"]//details' );
+		self::assert_xpath_count( 0, $xpath, '//tr[td/strong="One"]/td[@data-label="Used by"]//details' );
 		$this->assert_xpath_text( $xpath, 'RAN Duplicate Detector', '//tr[td/strong="One"]/td[@data-label="Used by"]/a' );
 		self::assert_omits_all( $this->xpath_text( $xpath, '//tr[td/strong="One"]/td[@data-label="Used by"]' ), array( '1 package', 'Plugin:' ) );
 
@@ -272,11 +272,11 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 
 		$this->assert_xpath_text( $xpath, 'Not used', '//tr[td/strong="Zero secret"]/td[@data-label="Used by"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"]' );
 
-		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]//details' );
+		self::assert_xpath_count( 0, $xpath, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]//details' );
 		$this->assert_xpath_text( $xpath, 'acme/solo-repo', '//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a[@class="ran-booster-usage-list__locator"]' );
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
-			$this->xpath_raw( $xpath, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a/@href' )
+			self::xpath_string( $xpath, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]/a/@href' )
 		);
 		self::assertStringNotContainsString( '1 package', $this->xpath_text( $xpath, '//tr[td/strong="Single secret"]/td[@data-label="Used by"]' ) );
 		self::assertStringContainsString( '<span class="ran-booster-usage-list__locator-part">acme/</span><wbr><span class="ran-booster-usage-list__locator-part">solo-repo</span>', $html );
@@ -284,11 +284,11 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		$this->assert_xpath_text( $xpath, '2 repositories', '//tr[td/strong="Multi secret"]/td[@data-label="Used by"]/details[contains(@class,"ran-booster-usage-disclosure")]/summary' );
 		self::assertSame(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=102#ran-booster-repository-webhook-heading',
-			$this->xpath_raw( $xpath, '//tr[td/strong="Multi secret"]/td[@data-label="Used by"]//ul[@class="ran-booster-usage-disclosure__list"]/li[2]/a/@href' )
+			self::xpath_string( $xpath, '//tr[td/strong="Multi secret"]/td[@data-label="Used by"]//ul[@class="ran-booster-usage-disclosure__list"]/li[2]/a/@href' )
 		);
 		self::assertStringNotContainsString( '3 packages', $this->xpath_text( $xpath, '//tr[td/strong="Multi secret"]/td[@data-label="Used by"]' ) );
 
-		$this->assert_xpath_count( $xpath, 0.0, '//tr[td/strong="Releases secret"]/td[@data-label="Used by"]//details' );
+		self::assert_xpath_count( 0, $xpath, '//tr[td/strong="Releases secret"]/td[@data-label="Used by"]//details' );
 		$this->assert_xpath_text( $xpath, 'Not used', '//tr[td/strong="Releases secret"]/td[@data-label="Used by"]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="none"]' );
 		$this->assert_xpath_text( $xpath, 'Not used', '//select[@id="ran-booster-secret-status-filter"]/option[@value="not_used"]' );
 	}
@@ -303,10 +303,10 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 
 		$filtered_html  = $this->render_provider_view( $base + array( 'provider_list_state' => array( 'status' => 'not_used' ) ) );
 		$filtered_xpath = $this->xpath( $filtered_html );
-		$this->assert_xpath_count( $filtered_xpath, 1.0, '//select[@id="ran-booster-secret-status-filter"]/option[@value="not_used" and @selected]' );
-		$this->assert_xpath_count( $filtered_xpath, 1.0, '//tr[td/strong="Zero secret"]' );
-		$this->assert_xpath_count( $filtered_xpath, 1.0, '//tr[td/strong="Releases secret"]' );
-		$this->assert_xpath_count( $filtered_xpath, 0.0, '//tr[td/strong="Single secret"]' );
+		self::assert_xpath_count( 1, $filtered_xpath, '//select[@id="ran-booster-secret-status-filter"]/option[@value="not_used" and @selected]' );
+		self::assert_xpath_count( 1, $filtered_xpath, '//tr[td/strong="Zero secret"]' );
+		self::assert_xpath_count( 1, $filtered_xpath, '//tr[td/strong="Releases secret"]' );
+		self::assert_xpath_count( 0, $filtered_xpath, '//tr[td/strong="Single secret"]' );
 		self::assertStringContainsString( 'status=not_used', $filtered_html );
 
 		$ready_html = $this->render_provider_view( $base + array( 'provider_list_state' => array( 'status' => 'ready' ) ) );
@@ -446,7 +446,7 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		$auto_html  = $this->render_provider_view( $verified_base + array( 'provider_repositories' => self::auto_plugin_repositories() ) );
 		$auto_xpath = $this->xpath( $auto_html );
 		$auto_row   = '//li[contains(@class,"ran-booster-readiness-item") and contains(@class,"ran-booster-push-readiness__item") and contains(@class,"is-info")]';
-		$this->assert_xpath_count( $auto_xpath, 1.0, $auto_row . '[svg[contains(@class,"ran-booster-status-icon") and contains(@class,"is-info") and @aria-hidden="true"] and strong[normalize-space(.)="Packages set to Automatic"]]' );
+		self::assert_xpath_count( 1, $auto_xpath, $auto_row . '[svg[contains(@class,"ran-booster-status-icon") and contains(@class,"is-info") and @aria-hidden="true"] and strong[normalize-space(.)="Packages set to Automatic"]]' );
 		$this->assert_xpath_text( $auto_xpath, '1 package', $auto_row . '/span[@class="ran-booster-push-readiness__value"]' );
 		self::assertStringContainsString( '<a href="https://example.test/wp-admin/admin.php?page=ran-booster-plugins&amp;package=auto%2Fplugin.php">Auto Deploy Plugin</a>', $auto_html );
 	}
@@ -547,17 +547,17 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		);
 		$xpath = $this->xpath( $html );
 
-		self::assertSame( 'ran-booster-provider-task-tab-push-to-deploy', $this->xpath_raw( $xpath, '//section[@id="ran-booster-provider-task-panel"]/@aria-labelledby' ), $provider_label );
+		self::assertSame( 'ran-booster-provider-task-tab-push-to-deploy', self::xpath_string( $xpath, '//section[@id="ran-booster-provider-task-panel"]/@aria-labelledby' ), $provider_label );
 		$this->assert_xpath_text( $xpath, 'Push-to-Deploy', '//a[@id="ran-booster-provider-task-tab-push-to-deploy"]', $provider_label );
-		$this->assert_xpath_count( $xpath, 0.0, '//section[@id="ran-booster-provider-task-panel"]//h4[normalize-space(.)="Push-to-Deploy"]', $provider_label );
+		self::assert_xpath_count( 0, $xpath, '//section[@id="ran-booster-provider-task-panel"]//h4[normalize-space(.)="Push-to-Deploy"]', $provider_label );
 		self::assert_omits_all( $html, array( 'ran-booster-webhook-instructions-heading', 'This Git provider uses one shared receiver on this site.', 'public HTTPS address' ) );
 		self::assertStringContainsString( 'Updates a Branch package on this site when you push to its branch on ' . $provider_label . ', via a webhook trigger.', $html, $provider_label );
 		self::assertSame( 1, substr_count( $html, 'public HTTPS URL' ), $provider_label );
 		$this->assert_xpath_text( $xpath, 'Webhook receiver is not ready', '//span[@class="ran-booster-push-readiness-disclosure__summary"]', $provider_label );
 
-		$this->assert_xpath_count( $xpath, 0.0, '//div[@data-ran-booster-ui-disclosure="provider-push-readiness"]//dl', $provider_label );
-		$this->assert_xpath_count( $xpath, 4.0, self::ROW_BASE . '[contains(@class,"ran-booster-readiness-item")]', $provider_label );
-		$this->assert_xpath_count( $xpath, 4.0, self::ROW_BASE . '/svg[contains(@class,"ran-booster-status-icon") and @aria-hidden="true"]', $provider_label );
+		self::assert_xpath_count( 0, $xpath, '//div[@data-ran-booster-ui-disclosure="provider-push-readiness"]//dl', $provider_label );
+		self::assert_xpath_count( 4, $xpath, self::ROW_BASE . '[contains(@class,"ran-booster-readiness-item")]', $provider_label );
+		self::assert_xpath_count( 4, $xpath, self::ROW_BASE . '/svg[contains(@class,"ran-booster-status-icon") and @aria-hidden="true"]', $provider_label );
 
 		$expected_rows = array(
 			1 => array( 'Webhook receiver', 'Not ready for Git provider delivery', 'is-warning' ),
@@ -568,49 +568,49 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		foreach ( $expected_rows as $index => $row_spec ) {
 			$this->assert_xpath_text( $xpath, $row_spec[0], self::ROW_BASE . '[' . $index . ']/strong', $provider_label );
 			$this->assert_xpath_text( $xpath, $row_spec[1], self::ROW_BASE . '[' . $index . ']/span[@class="ran-booster-push-readiness__value"]', $provider_label );
-			$this->assert_xpath_count( $xpath, 1.0, self::ROW_BASE . '[' . $index . ']/svg[contains(@class,"' . $row_spec[2] . '")]', $provider_label );
+			self::assert_xpath_count( 1, $xpath, self::ROW_BASE . '[' . $index . ']/svg[contains(@class,"' . $row_spec[2] . '")]', $provider_label );
 		}
 
-		$this->assert_xpath_count(
+		self::assert_xpath_count(
+			1,
 			$xpath,
-			1.0,
 			'//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-receiver-panel="automated"]//div[@data-ran-booster-assistance-site-notice and contains(concat(" ", normalize-space(@class), " "), " notice-warning ") and contains(concat(" ", normalize-space(@class), " "), " is-warning ") and @data-ran-booster-ui-notice-intent="warning"]',
 			$provider_label
 		);
-		$this->assert_xpath_count(
+		self::assert_xpath_count(
+			0,
 			$xpath,
-			0.0,
 			'//div[@data-ran-booster-assistance-site-notice and (contains(concat(" ", normalize-space(@class), " "), " notice-info ") or contains(concat(" ", normalize-space(@class), " "), " is-info ") or @data-ran-booster-ui-notice-intent="info")]',
 			$provider_label
 		);
 		self::assert_in_order( $html, array( 'data-ran-booster-ui-disclosure="provider-push-readiness"', 'data-ran-booster-assistance-site-notice' ) );
 
 		$this->assert_xpath_text( $xpath, 'Manage webhook secrets', self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a', $provider_label );
-		self::assertStringContainsString( 'view=signing-secrets', $this->xpath_raw( $xpath, self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@href' ), $provider_label );
+		self::assertStringContainsString( 'view=signing-secrets', self::xpath_string( $xpath, self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@href' ), $provider_label );
 		$this->assert_xpath_text( $xpath, 'Set up a webhook', self::ROW_BASE . '[3]/div[@class="ran-booster-push-readiness__actions"]/a', $provider_label );
-		self::assertSame( '#ran-booster-receiver-setup', $this->xpath_raw( $xpath, self::ROW_BASE . '[3]/div[@class="ran-booster-push-readiness__actions"]/a/@href' ), $provider_label );
+		self::assertSame( '#ran-booster-receiver-setup', self::xpath_string( $xpath, self::ROW_BASE . '[3]/div[@class="ran-booster-push-readiness__actions"]/a/@href' ), $provider_label );
 		$this->assert_xpath_text( $xpath, 'Auto Deploy Plugin', self::ROW_BASE . '[4]/div[@class="ran-booster-push-readiness__actions"]//ul[@class="ran-booster-push-readiness__packages"]/li[1]/a', $provider_label );
 
 		$this->assert_xpath_text( $xpath, 'Repository (required)', '//label[@for="ran-booster-receiver-repository"]', $provider_label );
-		$this->assert_xpath_count( $xpath, 1.0, '//select[@id="ran-booster-receiver-repository" and @name="repository" and @required]', $provider_label );
+		self::assert_xpath_count( 1, $xpath, '//select[@id="ran-booster-receiver-repository" and @name="repository" and @required]', $provider_label );
 	}
 
 	public function test_push_to_deploy_readiness_rows_cover_ready_hard_failure_unassessed_over_limit_and_none_states(): void {
 		$ready_html  = $this->render_provider_view( array( 'webhook_assistance_readiness' => self::webhook_readiness( 'ready', self::CALLBACK_COM ) ) );
 		$ready_xpath = $this->xpath( $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'Ready for public HTTPS delivery', self::ROW_BASE . '[1]/span[@class="ran-booster-push-readiness__value"]' );
-		$this->assert_xpath_count( $ready_xpath, 1.0, self::ROW_BASE . '[1]/svg[contains(@class,"is-success")]' );
-		$this->assert_xpath_count( $ready_xpath, 1.0, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//header[@class="ran-booster-provider-section__header"][h4[@id="ran-booster-webhook-secrets-heading"]]/following-sibling::div[@class="ran-booster-provider-section__body"]' );
+		self::assert_xpath_count( 1, $ready_xpath, self::ROW_BASE . '[1]/svg[contains(@class,"is-success")]' );
+		self::assert_xpath_count( 1, $ready_xpath, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//header[@class="ran-booster-provider-section__header"][h4[@id="ran-booster-webhook-secrets-heading"]]/following-sibling::div[@class="ran-booster-provider-section__body"]' );
 		self::assertStringNotContainsString( 'public HTTPS address', $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'Add webhook secret', self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a' );
-		self::assertSame( 'webhook', $this->xpath_raw( $ready_xpath, self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@data-modal' ) );
+		self::assertSame( 'webhook', self::xpath_string( $ready_xpath, self::ROW_BASE . '[2]/div[@class="ran-booster-push-readiness__actions"]/a/@data-modal' ) );
 		$this->assert_xpath_text( $ready_xpath, "None yet. Set a Branch package's Updates to Automatic.", self::ROW_BASE . '[4]/span[@class="ran-booster-push-readiness__value"]' );
-		$this->assert_xpath_count( $ready_xpath, 1.0, self::ROW_BASE . '[4]/svg[contains(@class,"is-not-applicable")]' );
-		$this->assert_xpath_count( $ready_xpath, 0.0, self::ROW_BASE . '[4]//div[@class="ran-booster-push-readiness__actions"]' );
+		self::assert_xpath_count( 1, $ready_xpath, self::ROW_BASE . '[4]/svg[contains(@class,"is-not-applicable")]' );
+		self::assert_xpath_count( 0, $ready_xpath, self::ROW_BASE . '[4]//div[@class="ran-booster-push-readiness__actions"]' );
 		self::assertStringContainsString( 'ran-booster-push-readiness-disclosure" open>', $ready_html );
 		$this->assert_xpath_text( $ready_xpath, 'No webhook secret yet', '//span[@class="ran-booster-push-readiness-disclosure__summary"]' );
 		$this->assert_xpath_text( $ready_xpath, 'No Branch repositories', self::ROW_BASE . '[3]/span[@class="ran-booster-push-readiness__value"]' );
-		$this->assert_xpath_count( $ready_xpath, 0.0, self::ROW_BASE . '[3]//div[@class="ran-booster-push-readiness__actions"]' );
+		self::assert_xpath_count( 0, $ready_xpath, self::ROW_BASE . '[3]//div[@class="ran-booster-push-readiness__actions"]' );
 
 		$neutral_html = $this->render_provider_view(
 			array(
@@ -624,8 +624,8 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		$hard_xpath = $this->xpath(
 			$this->render_provider_view( array( 'webhook_assistance_readiness' => self::webhook_readiness( 'not_ready', self::CALLBACK_COM, array( 'database_unavailable' ) ) ) )
 		);
-		$this->assert_xpath_count( $hard_xpath, 1.0, self::ROW_BASE . '[1]/svg[contains(@class,"is-warning")]' );
-		$this->assert_xpath_count( $hard_xpath, 1.0, '//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-assistance-site-notice and @data-ran-booster-ui-notice-intent="warning"]' );
+		self::assert_xpath_count( 1, $hard_xpath, self::ROW_BASE . '[1]/svg[contains(@class,"is-warning")]' );
+		self::assert_xpath_count( 1, $hard_xpath, '//section[@id="ran-booster-receiver-setup"]//div[@data-ran-booster-assistance-site-notice and @data-ran-booster-ui-notice-intent="warning"]' );
 
 		$edge_profiles = array_map( static fn ( int $i ): array => self::webhook_profile( 'wh-' . $i, 'Secret ' . $i, 'repository', 'owner/repo-' . $i ), range( 1, 51 ) );
 		$edge_xpath    = $this->xpath(
@@ -637,9 +637,9 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 			)
 		);
 		$this->assert_xpath_text( $edge_xpath, 'Readiness not assessed', self::ROW_BASE . '[1]/span[@class="ran-booster-push-readiness__value"]' );
-		$this->assert_xpath_count( $edge_xpath, 1.0, self::ROW_BASE . '[1]/svg[contains(@class,"is-not-checked")]' );
+		self::assert_xpath_count( 1, $edge_xpath, self::ROW_BASE . '[1]/svg[contains(@class,"is-not-checked")]' );
 		$this->assert_xpath_text( $edge_xpath, 'Deliveries refused: over the secret limit', self::ROW_BASE . '[2]/span[@class="ran-booster-push-readiness__value"]' );
-		$this->assert_xpath_count( $edge_xpath, 1.0, self::ROW_BASE . '[2]/svg[contains(@class,"is-error")]' );
+		self::assert_xpath_count( 1, $edge_xpath, self::ROW_BASE . '[2]/svg[contains(@class,"is-error")]' );
 	}
 
 	public function test_push_to_deploy_overview_surfaces_last_rejected_intake_reason_and_utc_time(): void {
@@ -730,20 +730,8 @@ final class ProviderConnectionsReadinessTest extends TroubleshootingViewTestCase
 		return new ProviderRepositoryInventoryPresenter( new ProviderRegistry(), $this->createStub( SecretsFile::class ), $plugins, $themes );
 	}
 
-	private function xpath_raw( DOMXPath $xpath, string $expr ): string {
-		return (string) $xpath->evaluate( 'string(' . $expr . ')' );
-	}
-
-	private function xpath_text( DOMXPath $xpath, string $expr ): string {
-		return trim( $this->xpath_raw( $xpath, $expr ) );
-	}
-
 	private function assert_xpath_text( DOMXPath $xpath, string $expected, string $expr, string $message = '' ): void {
-		self::assertSame( $expected, $this->xpath_text( $xpath, $expr ), $message );
-	}
-
-	private function assert_xpath_count( DOMXPath $xpath, float $expected, string $expr, string $message = '' ): void {
-		self::assertSame( $expected, $xpath->evaluate( 'count(' . $expr . ')' ), $message );
+		self::assertSame( $expected, self::xpath_text( $xpath, $expr ), $message );
 	}
 
 	/** @return array<string, mixed> */

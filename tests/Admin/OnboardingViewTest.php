@@ -16,6 +16,7 @@ use RAN\Admin\OnboardingPresenter;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
@@ -24,6 +25,7 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 #[PreserveGlobalState( false )]
 final class OnboardingViewTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	private const array DASHBOARD_URLS = array(
 		'plugins_url'  => '/plugins',
@@ -149,7 +151,7 @@ final class OnboardingViewTest extends TestCase {
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
 
 		foreach ( array( 'pending_verification', 'manual_required', 'storage_needs_attention', 'unsupported' ) as $status ) {
-			$xpath = $this->xpath(
+			$xpath = self::dom_xpath(
 				$this->render_view(
 					null,
 					array(
@@ -268,12 +270,12 @@ final class OnboardingViewTest extends TestCase {
 			);
 			self::assertSame(
 				0.0,
-				$this->xpath( $render( false ) )->evaluate( 'count(//*[@id="ran-booster-overview-storage-site-origin-warning"])' ),
+				self::dom_xpath( $render( false ) )->evaluate( 'count(//*[@id="ran-booster-overview-storage-site-origin-warning"])' ),
 				$view
 			);
 
 			$mismatch_html = $render( true );
-			$mismatch      = $this->xpath( $mismatch_html );
+			$mismatch      = self::dom_xpath( $mismatch_html );
 			self::assertSame(
 				1.0,
 				$mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning" and @data-ran-booster-storage-site-origin-warning="overview" and not(@role)])' ),
@@ -374,12 +376,6 @@ final class OnboardingViewTest extends TestCase {
 			$summary['site_origin_mismatch'] = $site_origin_mismatch;
 		}
 		return $summary;
-	}
-
-	private function xpath( string $html ): \DOMXPath {
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
-		return new \DOMXPath( $document );
 	}
 
 	/**

@@ -9,11 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMElement;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Tests\Support\DomXPathTrait;
 
 /**
  * Verifies hidden inputs and bulk checkboxes across package, provider, and
@@ -22,6 +21,7 @@ use PHPUnit\Framework\TestCase;
  * non-double-encoding esc_attr().
  */
 final class HiddenIdentifierEntityEncodingTest extends TestCase {
+	use DomXPathTrait;
 
 	private const ADOPTION_SUFFIX = ':11111111-1111-4111-8111-111111111111';
 
@@ -500,13 +500,7 @@ PHP . "\n";
 	}
 
 	private function assert_input_round_trip( string $html, string $query, string $expected_value, int $expected_count = 1 ): void {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		$nodes = ( new DOMXPath( $document ) )->query( $query );
+		$nodes = self::dom_xpath( $html )->query( $query );
 		self::assertNotFalse( $nodes );
 		self::assertSame( $expected_count, $nodes->length, 'Unexpected node count for ' . $query );
 

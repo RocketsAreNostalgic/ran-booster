@@ -9,8 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin\DashboardRouting;
 
-use DOMDocument;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\AdminTabRegistry;
 use RAN\Admin\Component\RepositoryTableRenderer;
@@ -41,6 +39,7 @@ use RAN\Tests\Admin\RoutingDashboard;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\CredentialUsageDatabase;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Troubleshooting\LocalTroubleshootingService;
@@ -48,6 +47,7 @@ use RAN\Troubleshooting\TroubleshootingService;
 use RuntimeException;
 
 final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
+	use DomXPathTrait;
 
 	private const array REPOSITORIES_QUERY = array(
 		'tab'   => 'bb',
@@ -229,7 +229,7 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			unset( $_SERVER['REQUEST_METHOD'], $_SERVER['HTTP_HX_REQUEST'] );
 		}
 
-		$xpath = $this->xpath_of( $html );
+		$xpath = self::dom_xpath( $html );
 		$error = '//*[@id="ran-booster-access-profile-error"]';
 
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@id="ran-booster-credential-editor"]//form/*[1][@id="ran-booster-access-profile-error"])' ) );
@@ -900,15 +900,6 @@ final class DashboardProviderRouteTest extends DashboardIndexRoutingTestCase {
 			'ran_booster_repository_branch_check'  => $token,
 			'_ran_booster_repository_branch_nonce' => \RAN\wp_create_nonce( PackageAdminController::repository_branch_check_action( $package, 'plugin' ) ),
 		);
-	}
-
-	private function xpath_of( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-		return new DOMXPath( $document );
 	}
 
 	/** @param callable(): mixed $callback */

@@ -10,13 +10,14 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\ButtonClasses;
+use RAN\Tests\Support\DomXPathTrait;
 
 final class WebhookScopeAndInlineEditorTest extends TestCase {
+	use DomXPathTrait;
 
 	/**
 	 * Provides server/no-JS webhook scope selection cases for add, fallback, edit, and retry flows.
@@ -170,7 +171,7 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider/secret-field.php';
 		$html = (string) ob_get_clean();
 
-		$xpath = $this->xpath_for_html( $html );
+		$xpath = self::dom_xpath( $html );
 
 		self::assertSame(
 			ButtonClasses::secondary() . ' hide-if-no-js',
@@ -251,13 +252,6 @@ final class WebhookScopeAndInlineEditorTest extends TestCase {
 			$_GET = array();
 		}
 
-		return $this->xpath_for_html( $html );
-	}
-
-	private function xpath_for_html( string $html ): DOMXPath {
-		$doc = new DOMDocument();
-		$doc->loadHTML( '<!doctype html><html><body>' . $html . '</body></html>', LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new DOMXPath( $doc );
+		return self::dom_xpath( $html );
 	}
 }

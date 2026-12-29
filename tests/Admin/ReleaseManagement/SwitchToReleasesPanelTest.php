@@ -16,7 +16,6 @@ require_once __DIR__ . '/../../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../../Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 
-use DOMDocument;
 use DOMElement;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\Before;
@@ -26,6 +25,7 @@ use RAN\Admin\ReleaseManagement\{ReleaseManagementControls, ReleaseManagementDis
 use RAN\RepositoryProvider\{RepositoryReleaseCandidate, RepositoryReleaseCandidateList};
 use RAN\Tests\Admin\ReleaseManagement\Support\{PackageProjection, ReleaseManagementFixture, ReleaseTrackingFacadeDouble};
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Uninstall\LocalDataRemover;
 use RAN\WordPress\SwitchToReleasesCheckStore;
 use ReflectionClass;
@@ -33,6 +33,7 @@ use ReflectionClass;
 /** Verifies Switch to releases panel states, HTMX readiness checks, release choice consent, and transition dialogs. */
 final class SwitchToReleasesPanelTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	/** @var array<string, string> */
 	private const DEFAULT_NONCES = array(
@@ -460,9 +461,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 			array( '>Install 1.3.0 (latest)</button>', 'Same version: this replaces the installed files with the release.', '<strong>Install 1.3.0:</strong>' )
 		);
 
-		$dom = new DOMDocument();
-		$dom->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath        = new DOMXPath( $dom );
+		$xpath        = self::dom_xpath( $html );
 		$older_notice = $xpath->query( '//div[@data-ran-booster-switch-older-target]//div[@data-ran-booster-ui-notice-intent="warning" and contains(@class,"notice-warning") and contains(@class,"is-warning")]' );
 		self::assertNotFalse( $older_notice );
 		self::assertCount( 1, $older_notice );

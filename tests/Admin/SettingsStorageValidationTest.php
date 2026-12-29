@@ -4,19 +4,18 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
-use DOMElement;
-use DOMNodeList;
-use DOMXPath;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\SecretsStorageSetupPresenter;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
 final class SettingsStorageValidationTest extends TestCase {
+	use DomXPathTrait;
+
 	private const DOCUMENTATION_URL = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=documentation#ran-booster-credential-storage';
 	private const ACTION_URL        = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
 
@@ -41,7 +40,7 @@ final class SettingsStorageValidationTest extends TestCase {
 				'The encrypted credential file is missing.'
 			)
 		);
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		self::assertSame(
 			1.0,
@@ -52,7 +51,7 @@ final class SettingsStorageValidationTest extends TestCase {
 			trim( (string) $xpath->evaluate( 'string(//label[@for="ran-booster-reset-confirmation"])' ) )
 		);
 
-		$input = $this->first_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
+		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
 		self::assertSame( 'ran-booster-reset-confirmation-help', $input->getAttribute( 'aria-describedby' ) );
 		self::assertFalse( $input->hasAttribute( 'aria-invalid' ) );
 		self::assertFalse( $input->hasAttribute( 'autofocus' ) );
@@ -62,7 +61,7 @@ final class SettingsStorageValidationTest extends TestCase {
 			$input->getAttribute( 'data-error-message' )
 		);
 
-		$indicator = $this->first_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
+		$indicator = self::xpath_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
 		self::assertTrue( $indicator->hasAttribute( 'hidden' ) );
 		self::assertSame( 'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid', $indicator->getAttribute( 'class' ) );
 		self::assertSame( 'reset_confirmation', $indicator->getAttribute( 'data-ran-booster-field-error' ) );
@@ -86,9 +85,9 @@ final class SettingsStorageValidationTest extends TestCase {
 				'The empty-storage reset request is invalid. Review the current storage state and try again.'
 			)
 		);
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
-		$input = $this->first_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
+		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
 		self::assertSame( 'true', $input->getAttribute( 'aria-invalid' ) );
 		self::assertTrue( $input->hasAttribute( 'autofocus' ) );
 		self::assertSame(
@@ -96,7 +95,7 @@ final class SettingsStorageValidationTest extends TestCase {
 			$input->getAttribute( 'aria-describedby' )
 		);
 
-		$indicator = $this->first_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
+		$indicator = self::xpath_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
 		self::assertFalse( $indicator->hasAttribute( 'hidden' ) );
 		self::assertSame(
 			'Type ' . SecretsStorageProvisioner::RESET_CONFIRMATION . ' exactly to confirm resetting credential storage.',
@@ -195,7 +194,7 @@ final class SettingsStorageValidationTest extends TestCase {
 			),
 			null
 		);
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		self::assertSame(
 			1.0,
@@ -228,7 +227,7 @@ final class SettingsStorageValidationTest extends TestCase {
 			),
 			null
 		);
-		self::assertSame( 0.0, $this->xpath( $other_reason_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
+		self::assertSame( 0.0, self::dom_xpath( $other_reason_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
 
 		$with_recovery_html = $this->render_storage(
 			SecretsStorageProvisioningResult::storage_needs_attention(
@@ -244,7 +243,7 @@ final class SettingsStorageValidationTest extends TestCase {
 				'token'          => str_repeat( 'a', 64 ),
 			)
 		);
-		self::assertSame( 0.0, $this->xpath( $with_recovery_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
+		self::assertSame( 0.0, self::dom_xpath( $with_recovery_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
 	}
 
 	private function render_reset_storage( SecretsStorageProvisioningResult $result ): string {
@@ -276,21 +275,5 @@ final class SettingsStorageValidationTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/settings-storage.php';
 
 		return (string) ob_get_clean();
-	}
-
-	private function first_element( DOMXPath $xpath, string $query ): DOMElement {
-		$nodes = $xpath->query( $query );
-		self::assertInstanceOf( DOMNodeList::class, $nodes );
-		$element = $nodes->item( 0 );
-		self::assertInstanceOf( DOMElement::class, $element );
-
-		return $element;
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new DOMXPath( $document );
 	}
 }

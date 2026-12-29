@@ -13,7 +13,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\{CoreSelfUpdateDevelopmentNotice, DevelopmentSafetyNoticeController, PackagePagePresenter};
-use RAN\Tests\Support\{AssertsMarkupStrings, OptionsLeaseDatabase};
+use RAN\Tests\Support\{AssertsMarkupStrings, DomXPathTrait, OptionsLeaseDatabase};
 use RAN\Uninstall\LocalDataRemover;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 use ReflectionClassConstant;
@@ -24,6 +24,7 @@ require_once dirname( __DIR__ ) . '/Support/RepositoryAdminWordPressFunctions.ph
 /** Verifies local-development notice slots across onboarding, install screens, base shell, and dismissal storage. */
 final class LocalDevelopmentNoticeSlotTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	private const string LEARN_ACTION_PATTERN = '~<div class="ran-wp-ui-notice__actions" data-ran-booster-ui-notice-actions>\s*<a class="ran-wp-ui-text is-body-md ran-wp-ui-notice__action-link" href="https://example\.test/wp-admin/admin\.php\?page=ran-booster&amp;tab=documentation#ran-booster-file-protection">Learn about local development</a>\s*</div>~';
 
@@ -96,9 +97,7 @@ final class LocalDevelopmentNoticeSlotTest extends TestCase {
 			'onboarding slot order'
 		);
 
-		$document = new \DOMDocument();
-		$document->loadHTML( $onboarding_html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
+		$xpath = self::dom_xpath( $onboarding_html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[contains(@class,"ran-booster-onboarding")]/div[@data-ran-booster-development-safety])' ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class,"ran-booster-overview-grid")]//*[@data-ran-booster-development-safety])' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-development-safety', $this->render_onboarding( 'dashboard', true ), 'dashboard omits slot' );

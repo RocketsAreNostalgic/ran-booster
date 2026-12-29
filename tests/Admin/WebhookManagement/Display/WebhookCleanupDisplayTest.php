@@ -27,9 +27,12 @@ use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Webhook\WebhookStateStore;
 
 final class WebhookCleanupDisplayTest extends TestCase {
+	use DomXPathTrait;
+
 	#[Before]
 	protected function set_up_display_globals(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
@@ -74,9 +77,7 @@ final class WebhookCleanupDisplayTest extends TestCase {
 			self::assertNull( $panel['management_credential_id'], $label );
 			self::assertNull( $panel['interaction_request'], $label );
 
-			$document = new \DOMDocument();
-			$document->loadHTML( '<?xml encoding="utf-8" ?>' . $this->render_cleanup_view( $panel ), LIBXML_NOERROR | LIBXML_NOWARNING );
-			$xpath = new \DOMXPath( $document );
+			$xpath = self::dom_xpath( $this->render_cleanup_view( $panel ) );
 
 			// Unique IDs, disabled Remove button referencing visible (non-SR-only, non-hidden) <p> reason.
 			$seen_ids = array();

@@ -14,10 +14,12 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\{NoticeIcon, Popover};
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 
 /** Verifies Popover fallback markup, escaping, translation preservation, and visible decision-copy invariants. */
 final class PopoverTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function tearDown(): void {
@@ -270,9 +272,7 @@ final class PopoverTest extends TestCase {
 	 * @return array{0: list<string>, 1: string}
 	 */
 	private function partition_popover_text( string $html ): array {
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath = new \DOMXPath( $document );
+		$xpath = self::dom_xpath( $html );
 
 		$popover_nodes = $xpath->query( '//*[@data-ran-booster-popover-content]' );
 		self::assertInstanceOf( \DOMNodeList::class, $popover_nodes );

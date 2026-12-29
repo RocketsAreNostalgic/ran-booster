@@ -133,8 +133,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		$empty_xpath          = $this->xpath( $empty_html );
 
 		self::assertSame( 1, substr_count( $empty_html, self::PROVIDER_REASON ) );
-		self::assert_xpath_count( 1.0, $empty_xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
-		self::assert_xpath_count( 1.0, $empty_xpath, $public_lookup_submit );
+		self::assert_xpath_count( 1, $empty_xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
+		self::assert_xpath_count( 1, $empty_xpath, $public_lookup_submit );
 		self::assert_disabled_button( $empty_xpath, 'Add credential' );
 		self::assert_omits_all( $empty_html, array( 'ran-booster-open-credential-modal', 'ran-booster-credential-editor', 'save-access-profile', 'save-webhook-profile' ) );
 
@@ -145,8 +145,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		$populated_html  = $this->render_fixture_provider( 'overview', $this->saved_credentials(), $this->saved_webhooks() );
 		$populated_xpath = $this->xpath( $populated_html );
 		self::assertSame( 1, substr_count( $populated_html, self::PROVIDER_REASON ) );
-		self::assert_xpath_count( 1.0, $populated_xpath, '//a[normalize-space(.)="Manage credentials"]' );
-		self::assert_xpath_count( 1.0, $populated_xpath, $public_lookup_submit );
+		self::assert_xpath_count( 1, $populated_xpath, '//a[normalize-space(.)="Manage credentials"]' );
+		self::assert_xpath_count( 1, $populated_xpath, $public_lookup_submit );
 		self::assertStringNotContainsString( 'ran-booster-open-credential-modal', $populated_html );
 
 		$populated_push_html = $this->render_fixture_provider( 'overview', $this->saved_credentials(), $this->saved_webhooks(), task: 'push-to-deploy' );
@@ -169,8 +169,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 
 		self::assertSame( 1, substr_count( $html, self::PROVIDER_REASON ) );
 		self::assertSame( 1, substr_count( $html, 'Managed by deployment configuration' ) );
-		self::assert_xpath_count( 1.0, $xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
-		self::assert_xpath_count( 2.0, $xpath, '//form[input[@name="ran_booster[action]" and @value="validate-access-profile"]]//button[@type="submit" and not(@disabled)]' );
+		self::assert_xpath_count( 1, $xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
+		self::assert_xpath_count( 2, $xpath, '//form[input[@name="ran_booster[action]" and @value="validate-access-profile"]]//button[@type="submit" and not(@disabled)]' );
 		self::assert_disabled_buttons( $xpath, array( 'Add credential', 'Edit', 'Delete' ) );
 		self::assert_omits_all(
 			$html,
@@ -236,19 +236,19 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 
 		self::assert_contains_all( (string) $xpath->evaluate( 'string(//a[@data-require-secret="1"]/@href)' ), array( 'replace_credential=expired_cred', 'require_secret=1' ) );
 		self::assertStringContainsString( 'ran_booster_confirm=swap-credential', (string) $xpath->evaluate( 'string(//a[contains(@class,"ran-booster-open-swap-credential-modal")]/@href)' ) );
-		self::assert_xpath_count( 1.0, $xpath, '//a[@data-require-secret="1" and @data-id="expired_cred" and normalize-space(.)="Replace token"]' );
-		self::assert_xpath_count( 0.0, $xpath, '//a[@data-require-secret="1" and @data-id="healthy_cred"]' );
-		self::assert_xpath_count( 1.0, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="expired_cred" and normalize-space(.)="Swap consumers"]' );
-		self::assert_xpath_count( 0.0, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="healthy_cred"]' );
-		self::assert_xpath_count( 1.0, $xpath, '//*[@id="ran-booster-swap-access-modal"]' );
-		self::assert_xpath_count( 1.0, $xpath, '//section[@data-swap-credential-packages][@aria-labelledby="ran-booster-swap-credential-packages-title"]' );
-		self::assert_xpath_count( 0.0, $xpath, '//select[@id="ran-booster-swap-access-replacement"]/option[@value=":default"]' );
-		self::assert_xpath_count( 1.0, $xpath, '//*[@id="ran-booster-swap-access-profile-error"][@hidden][@tabindex="-1"][not(@role)]' );
-		self::assert_xpath_count( 1.0, $xpath, '//input[@id="ran-booster-delete-access-transfer-public-lookup"]' );
+		self::assert_xpath_count( 1, $xpath, '//a[@data-require-secret="1" and @data-id="expired_cred" and normalize-space(.)="Replace token"]' );
+		self::assert_xpath_count( 0, $xpath, '//a[@data-require-secret="1" and @data-id="healthy_cred"]' );
+		self::assert_xpath_count( 1, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="expired_cred" and normalize-space(.)="Swap consumers"]' );
+		self::assert_xpath_count( 0, $xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal") and @data-id="healthy_cred"]' );
+		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-swap-access-modal"]' );
+		self::assert_xpath_count( 1, $xpath, '//section[@data-swap-credential-packages][@aria-labelledby="ran-booster-swap-credential-packages-title"]' );
+		self::assert_xpath_count( 0, $xpath, '//select[@id="ran-booster-swap-access-replacement"]/option[@value=":default"]' );
+		self::assert_xpath_count( 1, $xpath, '//*[@id="ran-booster-swap-access-profile-error"][@hidden][@tabindex="-1"][not(@role)]' );
+		self::assert_xpath_count( 1, $xpath, '//input[@id="ran-booster-delete-access-transfer-public-lookup"]' );
 
 		// Standalone Swap consumers is omitted when only 1 configured credential exists even when in use.
 		$sole_xpath = $this->xpath( $render( array( $credentials[0] ), array( 'expired_cred' => array( 'usage' => $usage( 2 ) ) ) ) );
-		self::assert_xpath_count( 0.0, $sole_xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal")] | //table//a[normalize-space(.)="Swap consumers"]' );
+		self::assert_xpath_count( 0, $sole_xpath, '//a[contains(@class,"ran-booster-open-swap-credential-modal")] | //table//a[normalize-space(.)="Swap consumers"]' );
 
 		// Without CredentialAuthority (activate_plugins=false), Replace token, Swap consumers, and credential modals are omitted.
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'activate_plugins' => false );
@@ -275,8 +275,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 
 		self::assertSame( 1, substr_count( $html, self::PROVIDER_REASON ) );
 		self::assertSame( 1, substr_count( $html, 'Managed by deployment configuration' ) );
-		self::assert_xpath_count( 1.0, $xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
-		self::assert_xpath_count( 0.0, $xpath, '//form[input[@name="ran_booster[action]" and @value="delete-webhook-profile"]]' );
+		self::assert_xpath_count( 1, $xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
+		self::assert_xpath_count( 0, $xpath, '//form[input[@name="ran_booster[action]" and @value="delete-webhook-profile"]]' );
 		self::assert_disabled_buttons( $xpath, array( 'Add webhook secret', 'Edit', 'Delete' ) );
 		self::assert_omits_all(
 			$html,
@@ -682,15 +682,15 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		self::assertStringNotContainsString( 'ran-booster-secret-page-size', $at_html );
 		self::assert_capacity_note( $at_xpath, 'contains(., "Limit of 16 webhook secrets reached.") and contains(., "shared owner secret")' );
 		self::assert_disabled_button( $at_xpath, 'Add webhook secret', self::CAPACITY_NOTE );
-		self::assert_xpath_count( 1.0, $at_xpath, '//p[contains(@class,"ran-booster-page-heading__description")]' );
-		self::assert_xpath_count( 0.0, $at_xpath, '//button[not(@disabled) and normalize-space(.)="Add webhook secret"] | //a[normalize-space(.)="Add webhook secret"]' );
-		self::assert_xpath_count( 16.0, $at_xpath, '//a[@data-modal="webhook" and normalize-space(.)="Edit"]' );
+		self::assert_xpath_count( 1, $at_xpath, '//p[contains(@class,"ran-booster-page-heading__description")]' );
+		self::assert_xpath_count( 0, $at_xpath, '//button[not(@disabled) and normalize-space(.)="Add webhook secret"] | //a[normalize-space(.)="Add webhook secret"]' );
+		self::assert_xpath_count( 16, $at_xpath, '//a[@data-modal="webhook" and normalize-space(.)="Edit"]' );
 
 		// At limit + file mods disabled: both notices describe the disabled Add button.
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$locked_xpath = $this->xpath( $this->render_fixture_provider( 'signing-secrets', webhooks: $this->many_webhooks( 16 ) ) );
 		self::assert_capacity_note( $locked_xpath, 'contains(., "Limit of 16 webhook secrets reached.")' );
-		self::assert_xpath_count( 1.0, $locked_xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
+		self::assert_xpath_count( 1, $locked_xpath, '//*[@id="' . self::FILE_MODS_NOTICE . '"]' );
 		self::assert_disabled_button( $locked_xpath, 'Add webhook secret', self::FILE_MODS_NOTICE . ' ' . self::CAPACITY_NOTE );
 	}
 
@@ -706,8 +706,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 			$retired_html,
 			array( 'Retired scope secret', '<span>Retired-scope (no longer offered) · <span class="ran-booster-usage-list__locator-part">legacy</span></span>', '<span>16 of 16 secrets</span>' )
 		);
-		self::assert_xpath_count( 1.0, $retired_xpath, '//form[.//input[@name="ran_booster[id]" and @value="retired_scope_hook"]]//button[normalize-space(.)="Delete"]' );
-		self::assert_xpath_count( 0.0, $retired_xpath, '//button[@data-id="retired_scope_hook"] | //button[not(@disabled) and normalize-space(.)="Add webhook secret"]' );
+		self::assert_xpath_count( 1, $retired_xpath, '//form[.//input[@name="ran_booster[id]" and @value="retired_scope_hook"]]//button[normalize-space(.)="Delete"]' );
+		self::assert_xpath_count( 0, $retired_xpath, '//button[@data-id="retired_scope_hook"] | //button[not(@disabled) and normalize-space(.)="Add webhook secret"]' );
 		self::assert_disabled_button( $retired_xpath, 'Add webhook secret', self::CAPACITY_NOTE );
 
 		// 2. Overview links to retired-scope secrets instead of offering Add.
@@ -715,7 +715,7 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		$overview_html  = $this->render_fixture_provider( 'overview', webhooks: $all_retired, task: 'push-to-deploy' );
 		$overview_xpath = $this->xpath( $overview_html );
 		self::assert_manage_webhook_links( $overview_xpath, 'Retired-scope secrets count as rows, so Push-to-Deploy leads to them.' );
-		self::assert_xpath_count( 0.0, $overview_xpath, '//button[normalize-space(.)="Add webhook secret"]' );
+		self::assert_xpath_count( 0, $overview_xpath, '//button[normalize-space(.)="Add webhook secret"]' );
 		self::assertStringNotContainsString( 'data-modal="webhook"', $overview_html );
 
 		// 3. Repository-only provider keeps retired owner secrets at/above limit deletable without owner advice.
@@ -726,8 +726,8 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 				$repo_only_html,
 				array( '<span>' . $count . ' of 16 secrets</span>', '<span>Owner (no longer offered) · <span class="ran-booster-usage-list__locator-part">owner1</span></span>' )
 			);
-			self::assert_xpath_count( (float) $count, $repo_only_xpath, self::DELETE_WEBHOOK_BTN );
-			self::assert_xpath_count( 0.0, $repo_only_xpath, '//button[normalize-space(.)="Edit"]' );
+			self::assert_xpath_count( $count, $repo_only_xpath, self::DELETE_WEBHOOK_BTN );
+			self::assert_xpath_count( 0, $repo_only_xpath, '//button[normalize-space(.)="Edit"]' );
 			self::assert_disabled_button( $repo_only_xpath, 'Add webhook secret', self::CAPACITY_NOTE );
 			self::assert_capacity_note( $repo_only_xpath, 'normalize-space(.)="Limit of 16 webhook secrets reached. Remove a secret before adding another."' );
 		}
@@ -736,18 +736,18 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		$over_webhooks = $this->many_webhooks( 17 );
 		$no_scope_over = $this->xpath( $this->render_fixture_provider( 'overview', webhooks: $over_webhooks, scope_codes: array(), task: 'push-to-deploy' ) );
 		self::assert_manage_webhook_links( $no_scope_over );
-		self::assert_xpath_count( 0.0, $no_scope_over, '//button[normalize-space(.)="Add webhook secret"]' );
+		self::assert_xpath_count( 0, $no_scope_over, '//button[normalize-space(.)="Add webhook secret"]' );
 
 		$no_scope_html  = $this->render_fixture_provider( 'signing-secrets', webhooks: $over_webhooks, scope_codes: array() );
 		$no_scope_xpath = $this->xpath( $no_scope_html );
 		self::assertStringContainsString( '<span>17 of 16 secrets</span>', $no_scope_html );
-		self::assert_xpath_count( 17.0, $no_scope_xpath, self::DELETE_WEBHOOK_BTN );
-		self::assert_xpath_count( 0.0, $no_scope_xpath, '//button[normalize-space(.)="Edit" or normalize-space(.)="Add webhook secret"] | //*[@data-modal="webhook" or @id="' . self::CAPACITY_NOTE . '"]' );
+		self::assert_xpath_count( 17, $no_scope_xpath, self::DELETE_WEBHOOK_BTN );
+		self::assert_xpath_count( 0, $no_scope_xpath, '//button[normalize-space(.)="Edit" or normalize-space(.)="Add webhook secret"] | //*[@data-modal="webhook" or @id="' . self::CAPACITY_NOTE . '"]' );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$locked = $this->xpath( $this->render_fixture_provider( 'signing-secrets', webhooks: $over_webhooks, scope_codes: array() ) );
-		self::assert_disabled_button( $locked, 'Delete', self::FILE_MODS_NOTICE, 17.0 );
-		self::assert_xpath_count( 0.0, $locked, '//button[not(@disabled) and normalize-space(.)="Delete"] | //button[normalize-space(.)="Edit" or normalize-space(.)="Add webhook secret"]' );
+		self::assert_disabled_button( $locked, 'Delete', self::FILE_MODS_NOTICE, 17 );
+		self::assert_xpath_count( 0, $locked, '//button[not(@disabled) and normalize-space(.)="Delete"] | //button[normalize-space(.)="Edit" or normalize-space(.)="Add webhook secret"]' );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		self::assertStringNotContainsString( 'ran-booster-webhook-secrets-heading', $this->render_fixture_provider( 'overview', scope_codes: array(), task: 'push-to-deploy' ) );
@@ -1409,11 +1409,7 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 		return $notice;
 	}
 
-	private static function assert_xpath_count( float $expected, DOMXPath $xpath, string $query, string $message = '' ): void {
-		self::assertSame( $expected, $xpath->evaluate( 'count(' . $query . ')' ), '' !== $message ? $message : $query );
-	}
-
-	private static function assert_disabled_button( DOMXPath $xpath, string $label, string $described_by = self::FILE_MODS_NOTICE, float $expected = 1.0 ): void {
+	private static function assert_disabled_button( DOMXPath $xpath, string $label, string $described_by = self::FILE_MODS_NOTICE, int $expected = 1 ): void {
 		self::assert_xpath_count( $expected, $xpath, '//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="' . $described_by . '" and normalize-space(.)="' . $label . '"]' );
 	}
 
@@ -1425,12 +1421,12 @@ final class ProviderFileModsUnavailableViewTest extends TroubleshootingViewTestC
 	}
 
 	private static function assert_manage_webhook_links( DOMXPath $xpath, string $heading_message = '' ): void {
-		self::assert_xpath_count( 1.0, $xpath, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"]', $heading_message );
-		self::assert_xpath_count( 1.0, $xpath, '//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"]' );
+		self::assert_xpath_count( 1, $xpath, '//section[@aria-labelledby="ran-booster-webhook-secrets-heading"]//a[normalize-space(.)="Manage webhook secrets"]', $heading_message );
+		self::assert_xpath_count( 1, $xpath, '//ul[contains(@class,"ran-booster-push-readiness__list")]//a[normalize-space(.)="Manage webhook secrets"]' );
 	}
 
 	private static function assert_capacity_note( DOMXPath $xpath, string $predicate, string $message = '' ): void {
-		self::assert_xpath_count( 1.0, $xpath, '//p[contains(@class,"ran-booster-page-heading__description")]/span[@id="' . self::CAPACITY_NOTE . '" and ' . $predicate . ']', $message );
+		self::assert_xpath_count( 1, $xpath, '//p[contains(@class,"ran-booster-page-heading__description")]/span[@id="' . self::CAPACITY_NOTE . '" and ' . $predicate . ']', $message );
 	}
 
 	private static function remove_temp_dir( string $directory ): void {

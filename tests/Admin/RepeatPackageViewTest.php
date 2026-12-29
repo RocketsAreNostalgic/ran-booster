@@ -23,6 +23,7 @@ use RAN\Admin\PackageAdminController;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\ManagedRepository;
+use RAN\Tests\Support\DomXPathTrait;
 
 /**
  * Compact security and invariant coverage for package create, edit, index, and recovery views.
@@ -31,6 +32,7 @@ use RAN\ManagedRepository;
  * @phpstan-import-type PackageProviderSettings from ProviderSettingsPresenter
  */
 final class RepeatPackageViewTest extends TestCase {
+	use DomXPathTrait;
 
 	#[Before]
 	#[After]
@@ -105,12 +107,7 @@ final class RepeatPackageViewTest extends TestCase {
 			$html                                     = $this->render_edit( $package_view, $package, ProviderSettingsPresenter::package_choices( $base, 'gh', (string) $own ) );
 			self::assertStringNotContainsString( 'public_lookup_profile_id', $html );
 
-			$dom  = new \DOMDocument();
-			$prev = libxml_use_internal_errors( true );
-			$dom->loadHTML( $html );
-			libxml_clear_errors();
-			libxml_use_internal_errors( $prev );
-			$found  = ( new \DOMXPath( $dom ) )->query( '//select[@id="ran-booster-credential-id"]/option' );
+			$found  = self::dom_xpath( $html )->query( '//select[@id="ran-booster-credential-id"]/option' );
 			$values = array();
 			foreach ( false === $found ? array() : $found as $opt ) {
 				$values[] = $opt instanceof \DOMElement ? $opt->getAttribute( 'value' ) : null;

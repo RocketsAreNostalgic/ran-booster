@@ -15,12 +15,14 @@ use PHPUnit\Framework\TestCase;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 
 /**
  * Transporter's two migration hooks: per-callback containment, tile and flow pairing, and the chooser state they choose.
  */
 final class PortabilityMigrationHooksTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	private const MODES = 'ran_booster_portability_render_migration_modes';
 
@@ -59,7 +61,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 			'silent listener' => array( self::MODES => array( static function (): void {} ) ),
 		) as $label => $listeners ) {
 			[ $html ] = $this->render( $listeners );
-			$xpath    = $this->xpath( $html );
+			$xpath    = self::dom_xpath( $html );
 
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//*[contains(concat(" ", @class, " "), " ran-booster-portability__mode-options--native ")])' ), $label );
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options--migration")])' ), $label );
@@ -98,7 +100,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 				self::FLOWS => array( $this->flow_printer( 'fixture' ) ),
 			)
 		);
-		$xpath          = $this->xpath( $html );
+		$xpath          = self::dom_xpath( $html );
 
 		// Core passes no data; WordPress supplies its usual empty placeholder to a one-argument listener.
 		self::assertSame( array( '' ), $arguments );
@@ -120,7 +122,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 			)
 		);
 		self::assertSame( array(), $multi_log );
-		self::assertSame( 2.0, $this->xpath( $multi_html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode])' ) );
+		self::assertSame( 2.0, self::dom_xpath( $multi_html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode])' ) );
 		self::assertLessThan( (int) strpos( $multi_html, 'data-portability-mode="beta"' ), (int) strpos( $multi_html, 'data-portability-mode="alpha"' ) );
 		foreach ( array( 'alpha', 'beta' ) as $mode ) {
 			self::assertSame( 1, substr_count( $multi_html, 'id="ran-booster-portability-' . $mode . '"' ), $mode );
@@ -175,7 +177,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		self::assertTrue( $restored );
 		self::assertSame( array(), $dispatch_log );
 		// The late listener ran in the same pass and was contained like the others; the removed one never ran.
-		self::assertSame( 1.0, $this->xpath( $dispatch_html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="late"])' ) );
+		self::assertSame( 1.0, self::dom_xpath( $dispatch_html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="late"])' ) );
 		self::assertStringNotContainsString( 'data-portability-mode="removed"', $dispatch_html );
 
 		// A flow keeps its own nested field and heading IDs.
@@ -231,7 +233,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 			[ $html, $log ] = $this->render( array() );
 			unset( $GLOBALS['wp_filter']['all'], $GLOBALS['wp_filter'][ self::MODES ], $GLOBALS['wp_filter'][ self::FLOWS ] );
 			self::assertSame( array(), $log, 'all-hook add: ' . $label );
-			self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ), 'all-hook add: ' . $label );
+			self::assertSame( 1.0, self::dom_xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ), 'all-hook add: ' . $label );
 			self::assertSame( 1, substr_count( $html, 'id="ran-booster-portability-alpha"' ), 'all-hook add: ' . $label );
 
 			// Failing listener added from the all hook is contained.
@@ -319,7 +321,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 		);
 		self::assertSame( $level, ob_get_level() );
 		self::assertSame( array(), $log );
-		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ) );
+		self::assertSame( 1.0, self::dom_xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button[@data-portability-mode="alpha"])' ) );
 
 		// Buffer with a throwing handler is contained to its callback.
 		[ $html, $log ] = $this->render(
@@ -438,7 +440,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 				json_decode( $report, true ),
 				$label
 			);
-			$xpath = $this->xpath( $html );
+			$xpath = self::dom_xpath( $html );
 			$page  = (int) strpos( $html, '<section class="ran-booster-page-shell' );
 			// The rejected tile never joins the chooser; Create, Open and the healthy pair still render.
 			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-options")]//*[@data-portability-mode="stuck"])' ), $label );
@@ -531,7 +533,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 
 		foreach ( $mode_names as $label => list( $mode, $renders ) ) {
 			[ $html, $log ] = $this->render_pair( $mode );
-			self::assertSame( $renders ? 1.0 : 0.0, $this->xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button)' ), $label );
+			self::assertSame( $renders ? 1.0 : 0.0, self::dom_xpath( $html )->evaluate( 'count(//*[contains(@class, "ran-booster-portability__mode-group--migration")]/button)' ), $label );
 			self::assertSame( $renders ? array() : array( $this->dropped( 'modes', 'invalid' ), $this->dropped( 'flows', 'invalid' ) ), $log, $label );
 		}
 
@@ -573,7 +575,7 @@ final class PortabilityMigrationHooksTest extends TestCase {
 
 		$ids      = array();
 		$segments = array();
-		$id_nodes = $this->xpath( $this->render_portability_id_fixture() )->query( '//*[@id]' );
+		$id_nodes = self::dom_xpath( $this->render_portability_id_fixture() )->query( '//*[@id]' );
 		self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
 		foreach ( $id_nodes as $node ) {
 			self::assertInstanceOf( \DOMElement::class, $node );
@@ -741,13 +743,6 @@ final class PortabilityMigrationHooksTest extends TestCase {
 
 	private function dropped( string $kind, string $code ): string {
 		return '[ran-booster] portability extension markup dropped {"step":"portability_migration_' . $kind . '_render","outcome_code":"' . $code . '"}';
-	}
-
-	private function xpath( string $html ): \DOMXPath {
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new \DOMXPath( $document );
 	}
 
 	/**

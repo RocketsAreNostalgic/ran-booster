@@ -30,6 +30,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\CompleteWebhookManagementCapabilityProvider;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Webhook\WebhookStateStore;
 
 require_once dirname( __DIR__, 2 ) . '/RAN/Admin/DocumentationHookRenderer.php';
@@ -38,6 +39,7 @@ require_once dirname( __DIR__ ) . '/Support/WebhookManagementCapabilityProviders
 final class DocumentationViewTest extends TestCase {
 	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -137,7 +139,7 @@ final class DocumentationViewTest extends TestCase {
 		$this->push_sections( 'ran_booster_documentation_sections_before_about', $added );
 
 		$html  = $this->render_view( $this->provider_documentation() );
-		$xpath = $this->create_xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		// Only the first requested add-on disclosure opens, and no duplicate IDs exist anywhere in the DOM.
 		$open = $xpath->query( '//details[@name="ran-booster-documentation"][@open]' );
@@ -184,7 +186,7 @@ final class DocumentationViewTest extends TestCase {
 
 		$register_core_filters();
 		$baseline_html  = $this->render_view( $providers );
-		$baseline_xpath = $this->create_xpath( $baseline_html );
+		$baseline_xpath = self::dom_xpath( $baseline_html );
 		$baseline_ids   = $this->extract_unique_ids( $baseline_xpath );
 
 		self::assertContains( 'ran-booster-wp-pusher-migration', $baseline_ids );
@@ -284,7 +286,7 @@ final class DocumentationViewTest extends TestCase {
 		);
 
 		$attacked_html  = $this->render_view( $providers );
-		$attacked_xpath = $this->create_xpath( $attacked_html );
+		$attacked_xpath = self::dom_xpath( $attacked_html );
 		$attacked_ids   = $this->extract_unique_ids( $attacked_xpath );
 
 		self::assertStringNotContainsString( 'INJECTED_ADDON_MARKER', $attacked_html );
@@ -358,7 +360,7 @@ final class DocumentationViewTest extends TestCase {
 		$webhook_controls->documentation_sections( array(), 'gh', 'GitHub' );
 		$GLOBALS['ran_booster_documentation_test_filters'] = array();
 
-		$unregistered_ids = $this->extract_unique_ids( $this->create_xpath( $this->render_view( $providers ) ) );
+		$unregistered_ids = $this->extract_unique_ids( self::dom_xpath( $this->render_view( $providers ) ) );
 		self::assertNotContains( 'ran-booster-documentation-published-releases', $unregistered_ids );
 		self::assertNotContains( 'ran-booster-repository-webhook-management-guide-gh', $unregistered_ids );
 	}
@@ -440,7 +442,7 @@ final class DocumentationViewTest extends TestCase {
 		);
 
 		$html  = $this->render_view( $this->provider_documentation() );
-		$xpath = $this->create_xpath( $html );
+		$xpath = self::dom_xpath( $html );
 		$this->extract_unique_ids( $xpath );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//h3[@id="ran-booster-documentation-chapter-fixture-first-2"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//details[@id="ran-booster-documentation-chapter-fixture-first"])' ) );
@@ -534,7 +536,7 @@ final class DocumentationViewTest extends TestCase {
 		}
 
 		$html  = $this->render_view( $this->provider_documentation() );
-		$xpath = $this->create_xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		foreach (
 			array(
@@ -572,7 +574,7 @@ final class DocumentationViewTest extends TestCase {
 		);
 
 		$html  = $this->render_view( $this->provider_documentation() );
-		$xpath = $this->create_xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		$this->extract_unique_ids( $xpath );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//nav//a[@href="#ran-booster-fix-addon-paused"])' ) );
@@ -594,7 +596,7 @@ final class DocumentationViewTest extends TestCase {
 
 	public function test_deployment_recovery_article_covers_unconfirmed_deployments_and_maintenance(): void {
 		$html  = $this->render_view( $this->provider_documentation() );
-		$xpath = $this->create_xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		self::assertSame( 'When a deployment stops part-way', trim( (string) $xpath->evaluate( 'string(//h4[@id="ran-booster-deployment-recovery"])' ) ) );
 		self::assertSame( 3.0, $xpath->evaluate( 'count(//h4[@id="ran-booster-deployment-recovery"]/following-sibling::ol[1]/li)' ) );
@@ -758,13 +760,6 @@ final class DocumentationViewTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/documentation.php';
 
 		return (string) ob_get_clean();
-	}
-
-	private function create_xpath( string $html ): \DOMXPath {
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new \DOMXPath( $document );
 	}
 
 	/** @return list<string> */

@@ -22,6 +22,7 @@ use RAN\Admin\ReleaseManagement\ReleaseDiagnosticPresenter;
 use RAN\Admin\ReleaseManagement\ReleaseManagementDisplay;
 use RAN\Admin\ReleaseManagement\ReleaseSwitchWorkflowController;
 use RAN\Admin\ReleaseManagement\ReleaseTrackingOperations;
+use RAN\Deployment\DeploymentOutcome;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 
@@ -268,6 +269,76 @@ final class ReleaseWorkflowCollaboratorsTest extends TestCase {
 			} else {
 				unset( $GLOBALS['wp_version'] );
 			}
+		}
+	}
+
+	public function test_diagnostic_presenter_maps_all_updater_codes_and_rejection_reasons_without_generic_fallback(): void {
+		$presenter   = new ReleaseDiagnosticPresenter();
+		$generic     = 'Published release status needs attention.';
+		$generic_op  = 'The published release operation could not be completed.';
+		$render_help = static function ( string $code, string $reason = '', string $detail = '' ) use ( $presenter ): string {
+			ob_start();
+			$presenter->render_failure_help( $code, '', $reason, $detail );
+			return (string) ob_get_clean();
+		};
+
+		// 1. All 35 GitHub updater codes map to specific copy with expected documentation anchor and troubleshooting panel.
+		$github_buckets = array(
+			'ran-booster-release-requirements|logging' => array( 'github_updater_declaration_invalid', 'github_updater_repository_locator_invalid', 'github_updater_repository_identity_invalid', 'github_updater_maximum_artifact_bytes_invalid', 'github_updater_installed_header_missing', 'github_updater_installed_header_ambiguous', 'github_updater_installed_header_invalid', 'github_updater_installed_update_uri_mismatch', 'github_updater_release_incompatible' ),
+			'ran-booster-package-requirements|logging' => array( 'github_updater_installed_file_invalid', 'github_updater_installed_file_missing', 'github_updater_installed_file_unreadable', 'github_updater_installed_file_not_regular', 'github_updater_installed_file_symlink', 'github_updater_installed_file_outside_root', 'github_updater_installed_file_root_ambiguous', 'github_updater_installed_file_changed', 'github_updater_plugin_root_level_unsupported', 'github_updater_theme_header_file_invalid', 'github_updater_theme_nested_identity_unsupported' ),
+			'|logging'                                 => array( 'github_updater_provider_code_invalid', 'github_updater_release_channel_invalid', 'github_updater_update_policy_invalid', 'github_updater_credential_resolver_invalid', 'github_updater_unsupported_provider', 'github_updater_target_declaration_conflict', 'github_updater_target_composition_failed' ),
+			'ran-booster-requirements|installation'    => array( 'github_updater_installed_requirement_incompatible' ),
+			'ran-booster-release-runtime|installation' => array( 'github_updater_activation_boundary_missed', 'github_updater_runtime_environment_invalid', 'github_updater_runtime_selection_inactive', 'github_updater_runtime_load_failed', 'github_updater_runtime_handoff_invalid', 'github_updater_protocol_conflict_inactive', 'github_updater_status_unavailable' ),
+		);
+		$github_checked = 0;
+		foreach ( $github_buckets as $spec => $codes ) {
+			list( $anchor, $panel ) = explode( '|', $spec );
+			foreach ( $codes as $code ) {
+				++$github_checked;
+				self::assertNotSame( $generic, $presenter->diagnostic_message( $code ), $code );
+				$help = $render_help( $code );
+				self::assertStringNotContainsString( 'Ask the site administrator', $help, $code );
+				self::assertStringContainsString( 'tab=troubleshooting&amp;panel=' . $panel, $help, $code );
+				self::assertSame( '' !== $anchor, str_contains( $help, 'tab=documentation#' . $anchor ), $code );
+			}
+		}
+		self::assertSame( 35, $github_checked );
+
+		// 2. All 48 native updater failure codes avoid generic fallback; uncertain codes never advise retry.
+		$native_codes = array( 'acquisition_failed', 'acquisition_identity_invalid', 'archive_changed_before_extraction', 'archive_encrypted', 'archive_entry_limit', 'archive_entry_unreadable', 'archive_file_identity_mismatch', 'archive_header_duplicate', 'archive_header_missing', 'archive_header_unreadable', 'archive_metadata_identity_mismatch', 'archive_path_duplicate', 'archive_path_unsafe', 'archive_php_requirement_incompatible', 'archive_root_mismatch', 'archive_size_limit', 'archive_target_policy_invalid', 'archive_unreadable', 'archive_update_uri_mismatch', 'archive_version_mismatch', 'archive_wordpress_requirement_incompatible', 'archive_zip_extension_unavailable', 'binding_fence_lost', 'descriptor_admission_rejected', 'download_digest_mismatch', 'download_size_mismatch', 'installed_file_changed', 'installed_file_missing', 'installed_file_not_regular', 'installed_file_outside_root', 'installed_file_symlink', 'installed_file_unreadable', 'installed_header_ambiguous', 'installed_header_invalid', 'installed_header_missing', 'installed_requirement_incompatible', 'installed_update_uri_mismatch', 'outcome_uncertain', 'policy_blocked', 'remote_release_changed', 'runtime_liveness_lost', 'runtime_package_identity_invalid', 'staged_package_identity_invalid', 'target_is_working_copy', 'unverified_install_result', 'unverified_pre_download', 'unverified_pre_download_result', 'unverified_pre_install' );
+		self::assertCount( 48, $native_codes );
+		foreach ( $native_codes as $code ) {
+			self::assertNotSame( $generic, $presenter->diagnostic_message( $code ), $code );
+			self::assertNotSame( $generic_op, $presenter->result_message( $code, false, 'plugin', 'stable', null ), $code );
+		}
+		self::assertSame( DeploymentOutcome::message_for_code( 'restoration_uncertain' ), $presenter->diagnostic_message( 'outcome_uncertain' ) );
+		foreach ( array( 'outcome_uncertain', 'runtime_liveness_lost', 'descriptor_admission_rejected', 'unverified_install_result' ) as $uncertain ) {
+			$help = $render_help( $uncertain );
+			self::assertStringContainsString( 'Booster could not verify the final package state after the deployment.', $help, $uncertain );
+			self::assertStringContainsString( 'tab=documentation#ran-booster-deployment-recovery', $help, $uncertain );
+			self::assertStringNotContainsString( 'then retry', strtolower( $help ), $uncertain );
+		}
+
+		// 3. All 20 GitHub rejection reasons map to distinct non-generic copy and remedies; archive remedies never suggest re-upload.
+		$reasons  = array( 'digest_missing', 'download_digest_mismatch', 'package_asset_missing', 'package_asset_ambiguous', 'package_type_mismatch', 'package_header_missing', 'package_header_invalid', 'package_header_ambiguous', 'release_version_mismatch', 'release_version_invalid', 'package_update_uri_missing', 'package_update_uri_invalid', 'package_compatibility_invalid', 'package_archive_too_large', 'package_archive_size_invalid', 'package_archive_unreadable', 'package_archive_entry_limit', 'package_archive_path_unsafe', 'package_archive_path_duplicate', 'package_archive_root_invalid' );
+		$messages = array();
+		$remedies = array();
+		foreach ( $reasons as $reason ) {
+			$msg = $presenter->preflight_failure_message( 'release_unavailable', $reason, '' );
+			self::assertNotSame( 'Booster could not confirm an eligible published release for this track.', $msg, $reason );
+			self::assertNotSame( 'A published release was found, but it does not have exactly one package ZIP, or its header or Update URI does not match.', $msg, $reason );
+			$help = $render_help( 'release_unavailable', $reason, 'v2.0.0' );
+			self::assertSame( 1, preg_match( '/<strong>What to do:<\/strong>\s*([^<]+)<\/p>/', $help, $m ), $reason );
+			$messages[ $reason ] = $msg;
+			$remedies[ $reason ] = trim( html_entity_decode( $m[1] ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		}
+		self::assertCount( 20, array_unique( $messages ) );
+		self::assertCount( 20, array_unique( $remedies ) );
+		foreach ( array( 'digest_missing', 'download_digest_mismatch', 'package_asset_missing', 'package_asset_ambiguous', 'package_type_mismatch', 'package_archive_unreadable', 'package_archive_size_invalid', 'package_archive_too_large', 'package_archive_path_unsafe', 'package_archive_path_duplicate', 'package_archive_root_invalid', 'package_archive_entry_limit' ) as $archive_reason ) {
+			self::assertStringNotContainsString( 're-upload', strtolower( $remedies[ $archive_reason ] ?? '' ), $archive_reason );
+			$inspection = strtolower( $presenter->managed_inspection_rejection_message( $archive_reason ) );
+			self::assertStringContainsString( 'publish a new release version', $inspection, $archive_reason );
+			self::assertStringNotContainsString( 're-upload', $inspection, $archive_reason );
 		}
 	}
 }

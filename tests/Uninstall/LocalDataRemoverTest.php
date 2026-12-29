@@ -684,65 +684,11 @@ final class LocalDataRemoverTest extends TestCase {
 		$GLOBALS['ran_booster_uninstall_options']['unrelated_opt']   = 'keep';
 		$GLOBALS['ran_booster_uninstall_cache_deletes']              = array();
 
-		$database = new class( $this->database ) extends \wpdb {
-			public function __construct( private readonly UninstallDatabase $inner ) {
-				$this->prefix      = $inner->prefix;
-				$this->base_prefix = $inner->base_prefix;
-				$this->options     = $inner->options;
-				$this->sitemeta    = $inner->sitemeta;
-				$this->usermeta    = $inner->usermeta;
-			}
-
-			/**
-			 * @param string $query
-			 * @return int|bool
-			 */
-			public function query( $query ) {
-				$sql = (string) $query;
-				if ( 1 === preg_match( "/^DELETE FROM `wp_options` WHERE option_name LIKE '([^']+)%' AND CAST\\(option_name AS BINARY\\) LIKE CAST\\('([^']+)%' AS BINARY\\)$/", $sql, $matches )
-					&& $matches[1] === $matches[2] ) {
-					$this->inner->writes[] = $sql;
-					if ( null !== $this->inner->failure_contains && str_contains( $sql, $this->inner->failure_contains ) ) {
-						return false;
-					}
-					$prefix  = str_replace( array( '\\_', '\\%', '\\\\' ), array( '_', '%', '\\' ), stripslashes( $matches[1] ) );
-					$deleted = 0;
-					foreach ( array_keys( $GLOBALS['ran_booster_uninstall_options'] ) as $option_name ) {
-						if ( is_string( $option_name ) && str_starts_with( $option_name, $prefix ) ) {
-							unset( $GLOBALS['ran_booster_uninstall_options'][ $option_name ] );
-							++$deleted;
-						}
-					}
-
-					return $deleted;
-				}
-
-				$result            = $this->inner->query( $sql );
-				$this->last_result = $this->inner->last_result;
-				$this->last_error  = $this->inner->last_error;
-
-				return $result;
-			}
-
-			/** @param string $text */
-			public function esc_like( $text ): string {
-				return $this->inner->esc_like( $text );
-			}
-
-			/**
-			 * @param string $query
-			 * @param mixed  ...$args
-			 */
-			public function prepare( $query, ...$args ): mixed {
-				return $this->inner->prepare( $query, ...$args );
-			}
-		};
-
 		$remover = new TestableLocalDataRemover(
 			$this->secrets( null ),
 			new TemporaryDebugCapture( null ),
 			$this->createStub( WpConfigSecretsPathWriter::class ),
-			$database,
+			$this->database,
 			null
 		);
 		$remover->remove();

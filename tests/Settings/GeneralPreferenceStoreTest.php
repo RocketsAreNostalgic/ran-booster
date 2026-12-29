@@ -27,6 +27,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\InMemoryWpdb;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
 /**
@@ -51,8 +52,12 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		'RAN_BOOSTER_ADVISORIES',
 	);
 
-	private GeneralPreferenceDatabase $database;
+	private InMemoryWpdb $database;
 	private GeneralPreferenceStore $store;
+	private bool $fail_writes    = false;
+	private bool $fail_commit    = false;
+	private bool $in_transaction = false;
+	private int $fresh_reads     = 0;
 
 	#[Before]
 	protected function reset_case(): void {
@@ -70,8 +75,55 @@ final class GeneralPreferenceStoreTest extends TestCase {
 			$GLOBALS['ran_booster_uninstall_deleted_transients'],
 			$GLOBALS['ran_booster_uninstall_transients']
 		);
-		$this->database = new GeneralPreferenceDatabase();
-		$this->store    = new GeneralPreferenceStore();
+		$this->fail_writes        = false;
+		$this->fail_commit        = false;
+		$this->in_transaction     = false;
+		$this->fresh_reads        = 0;
+		$transaction_original     = null;
+		$prepared                 = array();
+		$database                 = new InMemoryWpdb();
+		$database->handle_prepare = static function ( string $query, array $arguments ) use ( &$prepared ): string {
+			$token              = $query . "\n#" . count( $prepared );
+			$prepared[ $token ] = $arguments;
+			return $token;
+		};
+		$database->handle_get_var = function ( string $query ): mixed {
+			if ( str_starts_with( $query, 'SELECT option_value FROM' ) ) {
+				++$this->fresh_reads;
+			}
+			return $GLOBALS['ran_booster_general_preference_raw'];
+		};
+		$database->handle_query   = function ( string $query ) use ( $database, &$prepared, &$transaction_original ): int|false {
+			$sql                 = explode( "\n", $query, 2 )[0];
+			$arguments           = $prepared[ $query ] ?? array();
+			$database->queries[] = $sql;
+			if ( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' === $sql && $this->in_transaction ) {
+				return false;
+			}
+			if ( 'START TRANSACTION' === $sql ) {
+				$this->in_transaction = true;
+				$transaction_original = $GLOBALS['ran_booster_general_preference_raw'];
+			} elseif ( 'COMMIT' === $sql ) {
+				if ( $this->fail_commit ) {
+					return false;
+				}
+				$this->in_transaction = false;
+			} elseif ( 'ROLLBACK' === $sql ) {
+				if ( $this->in_transaction ) {
+					$GLOBALS['ran_booster_general_preference_raw'] = $transaction_original;
+				}
+				$this->in_transaction = false;
+			} elseif ( $this->fail_writes && ( str_contains( $sql, 'INSERT INTO' ) || str_contains( $sql, 'UPDATE' ) ) ) {
+				return false;
+			} elseif ( str_contains( $sql, 'INSERT INTO' ) ) {
+				$GLOBALS['ran_booster_general_preference_raw'] = $arguments[2];
+			} elseif ( str_contains( $sql, 'UPDATE' ) && ( $GLOBALS['ran_booster_general_preference_raw'] ?? null ) === $arguments[3] ) {
+				$GLOBALS['ran_booster_general_preference_raw'] = $arguments[1];
+			}
+			return 1;
+		};
+		$this->database           = $database;
+		$this->store              = new GeneralPreferenceStore();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled test-only database boundary.
 		$GLOBALS['wpdb'] = $this->database;
 		// The stubs' default home is localhost; source overrides are only editable off a development site.
@@ -318,7 +370,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		$this->seed( array( 'history_rows' => 300 ) );
 		$GLOBALS['ran_booster_general_preference_cached_option'] = array( 'history_rows' => 400 );
 		$view = $this->store->view_snapshot();
-		self::assertSame( 1, $this->database->fresh_reads );
+		self::assertSame( 1, $this->fresh_reads );
 		self::assertSame( 300, $view['fields']['history_rows']['value'] );
 		self::assertSame( hash( 'sha256', \RAN\Settings\maybe_serialize( array( 'history_rows' => 300 ) ) ), $view['token'] );
 		$this->reset_case();
@@ -328,14 +380,14 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		$first = CoreSelfUpdatePolicy::detect( '/missing/ran-booster.php', '1.2.3' );
 		self::assertSame( 'auto', $first->diagnostics()['requested_mode'] );
 		self::assertSame( array(), $GLOBALS['ran_booster_general_preference_cache'], 'Ordinary bootstrap policy reads preserve the option cache.' );
-		self::assertSame( 0, $this->database->fresh_reads, 'Ordinary bootstrap policy reads preserve the cached option path.' );
+		self::assertSame( 0, $this->fresh_reads, 'Ordinary bootstrap policy reads preserve the cached option path.' );
 
 		$this->seed( array( 'self_update_discovery' => false ) );
 		self::assertTrue( $this->store->projection()['self_update_discovery']['value'] );
 
 		$second = CoreSelfUpdatePolicy::detect( '/missing/ran-booster.php', '1.2.3', true );
 		self::assertSame( 'disabled', $second->diagnostics()['requested_mode'] );
-		self::assertSame( 1, $this->database->fresh_reads, 'Explicit admission reads the persisted option directly.' );
+		self::assertSame( 1, $this->fresh_reads, 'Explicit admission reads the persisted option directly.' );
 		self::assertSame( array(), $GLOBALS['ran_booster_general_preference_cache'], 'Fresh admission does not evict alloptions.' );
 		$this->reset_case();
 
@@ -463,7 +515,7 @@ final class GeneralPreferenceStoreTest extends TestCase {
 
 		// Unchanged and failed writes are reported honestly.
 		self::assertSame( 'saved', $this->save_preferences( $this->submission() ) );
-		$this->database->fail_writes = true;
+		$this->fail_writes = true;
 		self::assertSame( 'failed', $this->save_preferences( $this->submission( array( 'history_rows' => '300' ) ) ) );
 		$this->reset_case();
 
@@ -623,24 +675,24 @@ final class GeneralPreferenceStoreTest extends TestCase {
 
 		// Failed write or commit does not advance metadata in rollback fixture.
 		$this->seed( array( 'history_rows' => 300 ) );
-		$original                    = $GLOBALS['ran_booster_general_preference_raw'];
-		$this->database->fail_writes = true;
+		$original          = $GLOBALS['ran_booster_general_preference_raw'];
+		$this->fail_writes = true;
 		self::assertSame( 'failed', $this->save_preferences( $this->submission() ) );
 		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
-		$this->database->fail_writes = false;
-		$this->database->fail_commit = true;
+		$this->fail_writes = false;
+		$this->fail_commit = true;
 		self::assertSame( 'failed', $this->save_preferences( $this->submission() ) );
 		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
 		$this->reset_case();
 
 		// Failed commit issues ROLLBACK and leaves the connection ready for the next save.
 		$this->seed( array( 'history_rows' => 300 ) );
-		$original                    = $GLOBALS['ran_booster_general_preference_raw'];
-		$this->database->queries     = array();
-		$this->database->fail_commit = true;
+		$original                = $GLOBALS['ran_booster_general_preference_raw'];
+		$this->database->queries = array();
+		$this->fail_commit       = true;
 		self::assertSame( 'failed', $this->save_preferences( $this->submission() ) );
 		self::assertSame( $original, $GLOBALS['ran_booster_general_preference_raw'] );
-		self::assertFalse( $this->database->in_transaction );
+		self::assertFalse( $this->in_transaction );
 
 		$commit_index   = array_search( 'COMMIT', $this->database->queries, true );
 		$rollback_index = array_search( 'ROLLBACK', $this->database->queries, true );
@@ -648,9 +700,9 @@ final class GeneralPreferenceStoreTest extends TestCase {
 		self::assertIsInt( $rollback_index );
 		self::assertGreaterThan( $commit_index, $rollback_index );
 
-		$this->database->fail_commit = false;
+		$this->fail_commit = false;
 		self::assertSame( 'saved', $this->save_preferences( $this->submission( array( 'history_days' => '14' ) ) ) );
-		self::assertFalse( $this->database->in_transaction );
+		self::assertFalse( $this->in_transaction );
 		self::assertSame( 14, $this->store->history_days() );
 		$this->reset_case();
 	}
@@ -920,70 +972,6 @@ final class GeneralPreferenceStoreTest extends TestCase {
 	 */
 	private static function gadget_wake_count(): mixed {
 		return $GLOBALS['ran_booster_general_preference_gadget_woken'] ?? null;
-	}
-}
-
-/** Narrow transactional database double modeling wp_options compare-and-set and rollback semantics. */
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Narrow database double kept with its sole consumer.
-final class GeneralPreferenceDatabase {
-	public string $options      = 'wp_options';
-	public string $last_error   = '';
-	public bool $fail_writes    = false;
-	public bool $fail_commit    = false;
-	public bool $in_transaction = false;
-	/** @var list<string> */
-	public array $queries                 = array();
-	private ?string $transaction_original = null;
-	public int $fresh_reads               = 0;
-	/** @var array<string, list<mixed>> */
-	private array $prepared = array();
-
-	public function prepare( string $query, mixed ...$arguments ): string {
-		$token                    = $query . "\n#" . count( $this->prepared );
-		$this->prepared[ $token ] = array_values( $arguments );
-		return $token;
-	}
-
-	public function get_var( string $query ): ?string {
-		if ( str_starts_with( $query, 'SELECT option_value FROM' ) ) {
-			++$this->fresh_reads;
-		}
-		return $GLOBALS['ran_booster_general_preference_raw'];
-	}
-
-	/** @return list<object> */
-	public function get_results(): array {
-		return array();
-	}
-
-	public function query( string $query ): int|false {
-		$sql             = explode( "\n", $query, 2 )[0];
-		$arguments       = $this->prepared[ $query ] ?? array();
-		$this->queries[] = $sql;
-		if ( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' === $sql && $this->in_transaction ) {
-			return false;
-		}
-		if ( 'START TRANSACTION' === $sql ) {
-			$this->in_transaction       = true;
-			$this->transaction_original = $GLOBALS['ran_booster_general_preference_raw'];
-		} elseif ( 'COMMIT' === $sql ) {
-			if ( $this->fail_commit ) {
-				return false;
-			}
-			$this->in_transaction = false;
-		} elseif ( 'ROLLBACK' === $sql ) {
-			if ( $this->in_transaction ) {
-				$GLOBALS['ran_booster_general_preference_raw'] = $this->transaction_original;
-			}
-			$this->in_transaction = false;
-		} elseif ( $this->fail_writes && ( str_contains( $sql, 'INSERT INTO' ) || str_contains( $sql, 'UPDATE' ) ) ) {
-			return false;
-		} elseif ( str_contains( $sql, 'INSERT INTO' ) ) {
-			$GLOBALS['ran_booster_general_preference_raw'] = $arguments[2];
-		} elseif ( str_contains( $sql, 'UPDATE' ) && ( $GLOBALS['ran_booster_general_preference_raw'] ?? null ) === $arguments[3] ) {
-			$GLOBALS['ran_booster_general_preference_raw'] = $arguments[1];
-		}
-		return 1;
 	}
 }
 

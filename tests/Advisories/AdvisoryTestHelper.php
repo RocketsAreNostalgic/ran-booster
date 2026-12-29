@@ -11,6 +11,7 @@ namespace RAN\Tests\Advisories;
 
 use PHPUnit\Framework\Assert;
 use RAN\Advisories\AdvisoryVerifier;
+use RAN\Tests\Support\InMemoryWpdb;
 
 /** Builds signed Ed25519 advisory fixtures, temporary plugin directories, and shared test lifecycle state. */
 final class AdvisoryTestHelper {
@@ -34,7 +35,7 @@ final class AdvisoryTestHelper {
 		$GLOBALS['ran_booster_storage_test_options']    = array();
 		$GLOBALS['ran_booster_advisories_test_filters'] = array();
 		self::clear_general_preference_globals();
-		self::set_wpdb( new \wpdb() );
+		self::set_wpdb( new InMemoryWpdb() );
 
 		return $snapshot;
 	}

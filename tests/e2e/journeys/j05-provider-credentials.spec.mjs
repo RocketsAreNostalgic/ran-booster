@@ -1,28 +1,23 @@
 /**
- * Golden Journey J05: Provider Credentials & First-Run Secure Storage (#1046).
+ * Golden Journey J05: Provider Credentials & First-Run Secure Storage (#1046, #1994).
  *
- * Full-suite journey (non-smoke) strictly gated to a fresh harness-owned
- * self-bootstrapped site with zero pre-existing credential storage/keys.
+ * Strictly gated to a fresh harness-owned self-bootstrapped site with zero
+ * pre-existing credential storage/keys.
  *
  * Verifies:
- * - Human click-path navigation (WP admin sidebar -> Booster -> GitHub).
- * - First-run Secure Storage provisioning triggered automatically on first
- *   credential save, verifying the encrypted sidecar file (`ran-booster-store.json`)
- *   is created outside ABSPATH with POSIX mode 0600 inside a 0700 directory and
- *   never contains plaintext secrets (without printing secrets or raw paths).
- * - `@wordpress/ui` Dialog for adding a GitHub credential: blank-submit and
- *   invalid-configuration/auto-removal validation error paths with `aria-invalid`,
- *   focus management, and `aria-describedby` validity messaging, followed by
- *   deterministic offline GitHub `/user` stub validation.
- * - Navigating via UI (`Manage credentials`) to GitHub -> Credentials, running
- *   HTMX inline `Validate`, editing/rotating the saved credential while
- *   preserving label/config across reload, and durable WP-CLI metadata readback.
- * - `@wordpress/ui` AlertDialog confirmation when deleting the synthetic
- *   credential (including the #1296 provider revocation note) and verifying
- *   removal in UI and encrypted store across reload.
- * - Scoped Axe WCAG 2.2 AA scans at key states (including `forcedColors: 'active'`),
- *   desktop & mobile zero horizontal overflow, zero blocked outbound WordPress
- *   HTTP API calls, zero console/page/PHP errors, and lossless teardown.
+ * - Full-suite lifecycle: human click-path navigation (WP admin sidebar ->
+ *   Booster -> GitHub), first-run Secure Storage provisioning on first save
+ *   (outside ABSPATH, 0600/0700 POSIX modes, zero plaintext tokens), `@wordpress/ui`
+ *   Dialog validation errors (`aria-invalid`, focus, `aria-describedby`), inline
+ *   HTMX `Validate`, edit/rotate persistence across reload, `@wordpress/ui`
+ *   AlertDialog delete confirmation (#1296 revocation note), Axe WCAG 2.2 AA
+ *   (`forcedColors: 'active'`), and mobile/desktop overflow.
+ * - PR smoke (`@smoke`): install-return Add/Replace credential redirects
+ *   preserving Repository access, `connect`/`relink` allowlisting (dropping path
+ *   traversal), and real updater-lock refusal landing UI + Release flow.
+ * - PR no-JS smoke (`@nojs-smoke @nojs`): native credential & webhook form
+ *   validation draft preservation without secret echo, native PRG delete confirm
+ *   step, and native updater-lock refusal + Release flow.
  */
 
 import { expect, test } from '@playwright/test';
@@ -59,10 +54,22 @@ const CREDENTIAL_OWNER = 'e2e-fixtures';
 const SYNTHETIC_TOKEN_INITIAL = `${'github_pat_'}${'e2e1'.repeat(10)}`;
 const SYNTHETIC_TOKEN_ROTATED = `${'github_pat_'}${'e2e2'.repeat(10)}`;
 
+const GH_SECRETS_PHP = `
+	$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
+	$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
+	$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), null );
+	$secrets  = new RAN\\Secrets\\SecretsFile(
+		provider_policies: $policies,
+		availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
+	);
+`;
+
 const SNAPSHOTTED_OPTIONS = [
 	'ran_booster_credential_expiry_observations',
 	'ran_booster_public_repository_lookup_profiles',
 	'ran_booster_repository_branch_check_evidence',
+	'auto_updater.lock',
+	'ran_booster_updater_lock_owner',
 ];
 
 /**
@@ -124,13 +131,7 @@ function inspectEncryptedStorePosture(scratchDir, forbiddenTokens) {
 				}
 			}
 			$key_present = null !== ( new RAN\\Secrets\\SiteKeyStore() )->load( false );
-			$gh_code     = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
-			$policies    = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
-			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), null );
-			$secrets     = new RAN\\Secrets\\SecretsFile(
-				provider_policies: $policies,
-				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
-			);
+			${GH_SECRETS_PHP}
 			$profiles    = $secrets->credential_profiles( $gh_code );
 			$summary     = array();
 			foreach ( $profiles as $profile_id => $profile ) {
@@ -197,13 +198,7 @@ function verifyStoredCredentialSecret(profileId, expectedToken, previousToken) {
 			if ( '' === $profile_id || '' === $expected || '' === $previous ) {
 				throw new RuntimeException( 'Missing profile ID or comparison tokens for stored secret verification.' );
 			}
-			$gh_code  = RAN\\RepositoryProvider\\ProviderCode::parse( 'gh' );
-			$policies = new RAN\\RepositoryProvider\\ProviderSecretPolicyCatalog();
-			$policies->register( $gh_code, new RAN\\BoosterGitHubProvider\\V1\\CredentialPolicy(), null );
-			$secrets  = new RAN\\Secrets\\SecretsFile(
-				provider_policies: $policies,
-				availability: new RAN\\Secrets\\SecretsRuntimeAvailability()
-			);
+			${GH_SECRETS_PHP}
 			$material = $secrets->credential_material( $gh_code, $profile_id );
 			$stored   = is_array( $material ) && is_string( $material['secret'] ?? null )
 				? $material['secret']
@@ -238,6 +233,34 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		didArmCleanup = false;
 	});
 
+	function setupJ05Harness(prefix, repositories = {}) {
+		const runtime = readRuntimeState();
+		test.skip(
+			!isHarnessOwnedSite(runtime),
+			'J05 Secure Storage provisioning and credential CRUD requires a fresh harness-owned self-bootstrapped site; refusing to mutate credential storage on an existing site.'
+		);
+
+		resetE2eLogs();
+		writeStubManifest({
+			user: {
+				login: 'e2e-bot',
+				fixture: `${prefix}-github-user`,
+				status: 200,
+			},
+			repositories,
+			raw_downloads: {},
+		});
+
+		const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS);
+		const priorMaxActivityId = readMaxActivityId();
+		const preparedStorage = prepareCleanHarnessStorage(runtime, prefix);
+		preTestMaxActivityId = priorMaxActivityId;
+		storageSnapshot = preparedStorage;
+		optionSnapshots = priorOptions;
+		didArmCleanup = true;
+		return runtime;
+	}
+
 	test.afterEach(() => {
 		const activityId = preTestMaxActivityId;
 		const shouldCleanupActivity = didArmCleanup;
@@ -252,13 +275,18 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 		const steps = [];
 		if (shouldCleanupActivity) {
 			steps.push([
-				'activity-cleanup',
+				'activity-cleanup-validate',
 				() =>
 					cleanupActivityRows(
 						activityId,
 						'credential.validate',
 						'gh'
 					),
+			]);
+			steps.push([
+				'activity-cleanup-delete',
+				() =>
+					cleanupActivityRows(activityId, 'credential.delete', 'gh'),
 			]);
 		}
 		if (currentStorageSnapshot) {
@@ -280,30 +308,7 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 	test('provisions first-run Secure Storage on credential save, validates dialog errors, edits/rotates, and deletes via AlertDialog', async ({
 		page,
 	}) => {
-		const runtime = readRuntimeState();
-		test.skip(
-			!isHarnessOwnedSite(runtime),
-			'J05 Secure Storage provisioning and credential CRUD requires a fresh harness-owned self-bootstrapped site; refusing to mutate credential storage on an existing site.'
-		);
-
-		resetE2eLogs();
-		writeStubManifest({
-			user: {
-				login: 'e2e-bot',
-				fixture: 'j05-github-user',
-				status: 200,
-			},
-			repositories: {},
-			raw_downloads: {},
-		});
-
-		const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS);
-		const priorMaxActivityId = readMaxActivityId();
-		const preparedStorage = prepareCleanHarnessStorage(runtime, 'j05');
-		preTestMaxActivityId = priorMaxActivityId;
-		storageSnapshot = preparedStorage;
-		optionSnapshots = priorOptions;
-		didArmCleanup = true;
+		const runtime = setupJ05Harness('j05');
 
 		const errors = trackBrowserErrors(page);
 		const phpLogOffset = capturePhpLogOffset();
@@ -682,6 +687,289 @@ test.describe('J05: Provider Credentials & First-Run Secure Storage', () => {
 			expect(entry).not.toHaveProperty('authorization');
 		}
 
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
+		errors.assertClean();
+	});
+
+	const btn = (root, name) => root.getByRole('button', { name, exact: true });
+	const link = (root, name) => root.getByRole('link', { name, exact: true });
+	const field = (root, name) => root.getByLabel(name);
+	const fillCred = async (root, label, secret) => {
+		await field(root, 'Label (required)').fill(label);
+		await field(root, 'Credential type').selectOption('fine-grained');
+		await field(root, 'Resource owner (required)').fill(CREDENTIAL_OWNER);
+		await fillSecretInput(
+			root.locator('#ran-booster-access-secret'),
+			secret
+		);
+	};
+
+	async function verifyLockRefusalAndRelease(page, triggerDelete, row) {
+		const token = wpEval(
+			'echo ( new RAN\\WordPress\\WordPressUpdaterLock() )->acquire();'
+		).trim();
+		expect(token).not.toBe('');
+		await triggerDelete();
+		const box = page.locator('#ran-booster-updater-lock-owner');
+		await expect(box).toBeVisible({ timeout: 15_000 });
+		await expect(
+			box.locator('input[name="ran_booster[lock_token]"]')
+		).toHaveValue(token);
+		await expect(row).toHaveCount(1);
+		await field(
+			box,
+			'I have confirmed that this operation has stopped.'
+		).check();
+		await btn(box, 'Release').click();
+		await expect(box).toHaveCount(0, { timeout: 15_000 });
+	}
+
+	test('preserves install-return add/replace access selection and renders updater-lock refusal with release flow @smoke', async ({
+		page,
+	}) => {
+		const repo = (name, isPrivate, sha) => ({
+			id: isPrivate ? 905101 : 905102,
+			name,
+			full_name: `e2e-fixtures/${name}`,
+			private: isPrivate,
+			default_branch: 'main',
+			html_url: `https://github.com/e2e-fixtures/${name}`,
+			owner: { login: 'e2e-fixtures' },
+			branches: { main: { sha: sha.repeat(40) } },
+			releases: [],
+		});
+		const runtime = setupJ05Harness('j05-smoke', {
+			'e2e-fixtures/private-plugin': repo('private-plugin', true, '1'),
+			'e2e-fixtures/public-theme': repo('public-theme', false, '2'),
+		});
+		const open = (q) =>
+			page.goto(`${runtime.baseUrl}/wp-admin/admin.php?${q}`, {
+				waitUntil: 'domcontentloaded',
+			});
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset();
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+
+		const submitReturn = async (
+			q,
+			secret,
+			{ add = false, inject } = {}
+		) => {
+			await open(`page=ran-booster&tab=gh&view=credentials&${q}`);
+			const form = page.locator('#ran-booster-access-profile-form');
+			await expect(form).toBeVisible();
+			if (add) {
+				await fillCred(form, 'E2E J05 Return', secret);
+			} else {
+				await fillSecretInput(
+					form.locator('#ran-booster-access-secret'),
+					secret
+				);
+			}
+			if (inject) {
+				await page.evaluate(inject);
+			}
+			const [res] = await Promise.all([
+				page.waitForResponse(
+					(r) =>
+						r.request().method() === 'POST' &&
+						r.url().includes('page=ran-booster')
+				),
+				btn(page, 'Save credential').click(),
+			]);
+			return res.headers()['hx-redirect'] || '';
+		};
+		const assertRedirect = (url, has, omits) => {
+			has.forEach((p) => expect(url).toContain(p));
+			omits.forEach((p) => expect(url).not.toContain(p));
+		};
+		const sel = page.locator('.ran-booster-credential-input');
+
+		// 1. Add credential from Install Plugin return sets credential_saved, preserves connect/repository, and selects it.
+		const addUrl = await submitReturn(
+			'add_credential=1&return_page=ran-booster-plugins-create&return_repository=e2e-fixtures%2Fprivate-plugin&return_connect=acme-plugin%2Facme-plugin.php',
+			SYNTHETIC_TOKEN_INITIAL,
+			{ add: true }
+		);
+		assertRedirect(
+			addUrl,
+			[
+				'page=ran-booster-plugins-create',
+				'credential_saved=',
+				'retry_lookup=1',
+				'connect=acme-plugin%2Facme-plugin.php',
+				'repository=e2e-fixtures%2Fprivate-plugin',
+			],
+			['return_mode=replace', SYNTHETIC_TOKEN_INITIAL]
+		);
+		await expect(
+			page.getByRole('heading', { name: 'Install new plugin', level: 2 })
+		).toBeVisible({ timeout: 20_000 });
+		const savedId = inspectEncryptedStorePosture(runtime.scratchDir, [
+			SYNTHETIC_TOKEN_INITIAL,
+			SYNTHETIC_TOKEN_ROTATED,
+		]).profiles[0].id;
+		await expect(sel).toHaveValue(savedId);
+
+		// 2. Replace credential from Install Theme return sets return_mode=replace, preserves relink, and keeps default access.
+		const encId = encodeURIComponent(savedId);
+		const replaceUrl = await submitReturn(
+			`replace_credential=${encId}&require_secret=1&return_page=ran-booster-themes-create&return_repository=e2e-fixtures%2Fpublic-theme&return_relink=acme-theme`,
+			SYNTHETIC_TOKEN_ROTATED
+		);
+		assertRedirect(
+			replaceUrl,
+			[
+				'page=ran-booster-themes-create',
+				'return_mode=replace',
+				'retry_lookup=1',
+				'relink=acme-theme',
+			],
+			['credential_saved=', SYNTHETIC_TOKEN_ROTATED]
+		);
+		await expect(
+			page.getByRole('heading', { name: 'Install new theme', level: 2 })
+		).toBeVisible({ timeout: 20_000 });
+		await expect(sel).toHaveValue('');
+
+		// 3. Traversal in return_connect is stripped; return_mode=replace suppresses credential_saved on Install Plugin.
+		const traversalUrl = await submitReturn(
+			`replace_credential=${encId}&require_secret=1&return_page=ran-booster-plugins-create`,
+			SYNTHETIC_TOKEN_INITIAL,
+			{
+				inject: () => {
+					const el = Object.assign(document.createElement('input'), {
+						type: 'hidden',
+						name: 'ran_booster[return_connect]',
+						value: '../evil.php',
+					});
+					document
+						.querySelector('#ran-booster-access-profile-form')
+						?.appendChild(el);
+				},
+			}
+		);
+		assertRedirect(
+			traversalUrl,
+			['return_mode=replace'],
+			['connect=', 'relink=', SYNTHETIC_TOKEN_INITIAL]
+		);
+		for (const [q, expected] of [
+			[`credential_saved=${encId}&return_mode=replace`, ''],
+			[`credential_saved=${encId}`, savedId],
+		]) {
+			await open(`page=ran-booster-plugins-create&${q}`);
+			await expect(sel).toHaveValue(expected);
+		}
+		errors.assertClean();
+
+		// 4. Held WordPressUpdaterLock refuses HTMX delete, renders #ran-booster-updater-lock-owner, and releases cleanly.
+		await open('page=ran-booster&tab=gh&view=credentials');
+		const row = page.getByRole('row').filter({ hasText: 'E2E J05 Return' });
+		const modalDelete = async () => {
+			await link(row, 'Delete').click();
+			const dlg = page.getByRole('alertdialog', {
+				name: 'Delete repository credential?',
+			});
+			await expect(dlg).toBeVisible();
+			await btn(dlg, 'Delete').click();
+		};
+		await verifyLockRefusalAndRelease(page, modalDelete, row);
+		await modalDelete();
+		await expect(row).toHaveCount(0, { timeout: 15_000 });
+
+		assertZeroBlockedOutbound();
+		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
+		expect(errors.pageErrors).toEqual([]);
+		expect(
+			errors.consoleErrors.filter((m) => !m.includes('status of 500'))
+		).toEqual([]);
+	});
+
+	test('preserves native credential and webhook draft validation without secret echo, PRG delete confirm, and lock refusal without JavaScript @nojs-smoke @nojs', async ({
+		page,
+	}) => {
+		const runtime = setupJ05Harness('j05-nojs');
+		const open = (q) =>
+			page.goto(`${runtime.baseUrl}/wp-admin/admin.php?${q}`, {
+				waitUntil: 'domcontentloaded',
+			});
+		const errors = trackBrowserErrors(page);
+		const phpLogOffset = capturePhpLogOffset();
+		await page.setViewportSize(VIEWPORTS.desktop);
+		await loginAsAdmin(page, runtime);
+
+		// 1. Native credential failure preserves safe draft fields and never echoes submitted secret.
+		await open('page=ran-booster&tab=gh&view=credentials&add_credential=1');
+		const ed = page.locator('#ran-booster-credential-editor');
+		const autoRm = field(
+			ed,
+			'Automatically remove this saved credential after this date'
+		);
+		await fillCred(ed, 'E2E J05 Native', SYNTHETIC_TOKEN_INITIAL);
+		await autoRm.check();
+		await btn(ed, 'Save credential').click();
+		await expect(ed).toHaveAttribute('data-credential-draft', 'true');
+		await expect(field(ed, 'Label (required)')).toHaveValue(
+			'E2E J05 Native'
+		);
+		await expect(field(ed, 'Resource owner (required)')).toHaveValue(
+			CREDENTIAL_OWNER
+		);
+		await expect(
+			ed.locator('#ran-booster-access-expires-on-error')
+		).toContainText(
+			'Enter an expiry / removal date before enabling automatic removal.'
+		);
+		await assertSecretInputEmpty(page, '#ran-booster-access-secret');
+		expect(await page.content()).not.toContain(SYNTHETIC_TOKEN_INITIAL);
+
+		// 2. Native save succeeds via PRG, stages delete confirm, surfaces lock refusal + Release, and deletes cleanly.
+		await autoRm.uncheck();
+		await fillSecretInput(
+			ed.locator('#ran-booster-access-secret'),
+			SYNTHETIC_TOKEN_INITIAL
+		);
+		await btn(ed, 'Save credential').click();
+		const row = page.getByRole('row').filter({ hasText: 'E2E J05 Native' });
+		await expect(row).toHaveCount(1);
+		const confirm = page.locator(
+			'[data-ran-booster-confirm-action="delete-credential"]'
+		);
+		const nativeDelete = async () => {
+			await link(row, 'Delete').click();
+			await expect(confirm).toContainText(
+				'Revoke the token at the Git provider'
+			);
+			await btn(confirm, 'Delete').click();
+		};
+		await verifyLockRefusalAndRelease(page, nativeDelete, row);
+		await nativeDelete();
+		await expect(row).toHaveCount(0);
+
+		// 3. Native webhook validation preserves draft label and never echoes secret canary.
+		await open(
+			'page=ran-booster&tab=gh&view=signing-secrets&add_webhook_secret=1'
+		);
+		const hook = page.locator('#ran-booster-webhook-editor');
+		await field(hook, 'Label (required)').fill('E2E J05 Native Hook');
+		await fillSecretInput(
+			hook.locator('#ran-booster-webhook-secret'),
+			'too-short-canary-j05'
+		);
+		await btn(hook, 'Save webhook secret').click();
+		await expect(hook).toHaveAttribute('data-webhook-draft', 'true');
+		await expect(field(hook, 'Label (required)')).toHaveValue(
+			'E2E J05 Native Hook'
+		);
+		await expect(
+			hook.locator('#ran-booster-webhook-target-error')
+		).toContainText('Enter the target for this webhook secret scope.');
+		await assertSecretInputEmpty(page, '#ran-booster-webhook-secret');
+		expect(await page.content()).not.toContain('too-short-canary-j05');
+
+		assertZeroBlockedOutbound();
 		await assertNoPhpErrors(page, { logOffset: phpLogOffset });
 		errors.assertClean();
 	});

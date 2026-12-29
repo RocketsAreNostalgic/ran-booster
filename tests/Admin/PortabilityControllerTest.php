@@ -1800,6 +1800,109 @@ PHP;
 		self::assertSame( array( 'DomainException', 'Listener failure.', true, $open, $shutdown, array( 'blueprint.export' ) ), json_decode( $result['stderr'], true, 4, JSON_THROW_ON_ERROR ) );
 	}
 
+	public function test_apply_announcement_propagates_listener_exceptions_verbatim_and_delivers_json_on_readback_failure(): void {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		$make_apply_fixture                      = function ( ActivityConnection $database, string $correlation_id ): array {
+			$plugins  = $this->default_plugins_stub();
+			$themes   = $this->default_themes_stub();
+			$provider = $this->createStub( RepositoryProvider::class );
+			$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://provider.example.test/', 'Owner' ) );
+			$provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repository', 'example', 'repository-id', false, 'main', null ) );
+			$activity    = new ActivityStore( $database, 'test_activity' );
+			$coordinator = $this->createMock( DeploymentCoordinator::class );
+			$coordinator->expects( self::once() )->method( 'execute_manual' )->willReturnCallback(
+				static fn (): array => ActivityStore::announce_after(
+					static function () use ( $activity, $correlation_id ): array {
+						self::assertTrue( $activity->complete( 1, 'failed', 'provider_unavailable' ) );
+						return array(
+							'status'         => 'failed',
+							'outcome_code'   => 'provider_unavailable',
+							'correlation_id' => $correlation_id,
+						);
+					}
+				)
+			);
+			$catalog    = new ProviderSecretPolicyCatalog();
+			$registry   = new ProviderRegistry( array( $provider ), $catalog );
+			$controller = $this->make_controller(
+				plugins: $plugins,
+				themes: $themes,
+				registry: $registry,
+				secrets: new SecretsFile( null, array(), $catalog ),
+				operations: $this->package_operations( $plugins, $themes, $coordinator, activity: $activity ),
+				activity: $activity
+			);
+			$blueprint  = new PackageBlueprint( array( $this->blueprint_package() ) );
+			$nonce      = $this->rendered_review_nonce( $this->preview_blueprint_html( $controller, $blueprint ), 0 );
+			return array( $controller, $blueprint, $nonce );
+		};
+		$run_apply                               = function ( array $fixture ): mixed {
+			return $this->with_uploaded_blueprint(
+				$fixture[1],
+				static function () use ( $fixture ): mixed {
+					$_POST = array(
+						'row'           => '0',
+						'review_action' => 'install',
+						'selected_rows' => array( '0' ),
+						'review_nonce'  => $fixture[2],
+					);
+					return $fixture[0]->handle_apply();
+				}
+			);
+		};
+		$failed_row                              = static fn ( string $correlation_id ): object => (object) array(
+			'correlation'      => $correlation_id,
+			'operation'        => 'install',
+			'provider'         => 'gh',
+			'subject_type'     => 'plugin',
+			'subject_identity' => 'example/example.php',
+			'status'           => 'failed',
+			'stage'            => '',
+			'reason'           => 'provider_unavailable',
+			'actor'            => '1',
+			'started_at'       => '2026-12-03 10:00:00',
+			'completed_at'     => ActivityConnection::WRITTEN,
+			'facts'            => '[]',
+			'provenance'       => 'core',
+		);
+
+		// 1. A throwing listener runs after the apply result is logged and propagates its preconstructed exception verbatim.
+		$db1               = new ActivityConnection();
+		$db1->read_results = array( array( $failed_row( str_repeat( 'b', 32 ) ) ) );
+		$fixture1          = $make_apply_fixture( $db1, str_repeat( 'b', 32 ) );
+		$heard             = new ArrayObject();
+		$preconstructed    = new DomainException( 'Preconstructed listener failure.' );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( $heard, $preconstructed ): void {
+			$heard->append( $record['operation'] . ' ' . $record['status'] . ' ' . $record['reason'] );
+			throw $preconstructed;
+		};
+		$this->start_log_capture();
+		$caught = self::assert_throws( DomainException::class, static fn (): mixed => $run_apply( $fixture1 ) );
+		$lines1 = $this->captured_log_lines();
+		$this->stop_log_capture();
+		self::assertSame( $preconstructed, $caught );
+		self::assertSame( array( 'package.install failed provider_unavailable' ), $heard->getArrayCopy() );
+		self::assertSame( array( '[ran-booster] Blueprint package apply finished. {"operation":"portability_apply","outcome_code":"failed","state":"none","package_slug":"example"}' ), $lines1 );
+
+		// 2. A throwing Activity readback during apply announcement still delivers the JSON response and logs the readback fault.
+		$db2               = new ActivityConnection();
+		$db2->read_failure = new RuntimeException( 'Activity readback unavailable.' );
+		$fixture2          = $make_apply_fixture( $db2, str_repeat( 'c', 32 ) );
+		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function (): void {
+			// Listener presence triggers ActivityStore::fire() readback.
+		};
+		$this->start_log_capture();
+		$response = $run_apply( $fixture2 );
+		$lines2   = $this->captured_log_lines();
+		$this->stop_log_capture();
+		self::assertIsArray( $response );
+		self::assertSame( array( true, 'failed' ), array( $response['success'] ?? null, $response['data']['status'] ?? null ) );
+		self::assertStringNotContainsString( 'Activity readback unavailable.', (string) ( $response['data']['message'] ?? '' ) );
+		self::assertCount( 2, $lines2 );
+		self::assertStringContainsString( 'Blueprint package apply finished.', $lines2[0] );
+		self::assertStringContainsString( 'An Activity action was not fired.', $lines2[1] );
+	}
+
 	/* =========================================================================
 	 * C8 (slice): CredentialAuthority + file_mods_disabled, archive refusals, apply_failure(), linked export 409/wp_die
 	 * ========================================================================= */
@@ -1862,6 +1965,7 @@ PHP;
 			'missing sodium'             => array( 'missing_sodium', 'Enable the PHP Sodium extension to use Blueprints that include credentials.', 'Enable the PHP Sodium extension to use Blueprints that include credentials.' ),
 			'legacy zip encryption'      => array( 'legacy_zip', 'This Blueprint uses an older format and must be exported again.', 'This Blueprint uses an older format and must be exported again.' ),
 			'malformed sealed no sodium' => array( 'malformed_sealed', 'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.', 'Booster could not apply this package. Review the Blueprint again and check repository access.' ),
+			'wrong password'             => array( 'wrong_password', 'Booster could not read this Blueprint. If it includes credentials, enter its ZIP password and try again.', 'Booster could not apply this package. Review the Blueprint again and check repository access.' ),
 		);
 	}
 
@@ -1882,17 +1986,29 @@ PHP;
 			$zip                = new ZipArchive();
 			self::assertTrue( $zip->open( $file, ZipArchive::CREATE | ZipArchive::OVERWRITE ) && $zip->addFromString( BlueprintArchive::SEALED_ENTRY, '{}' ) && $zip->close() );
 			$GLOBALS['ran_booster_test_without_blueprint_sodium'] = true;
+		} elseif ( 'wrong_password' === $mode ) {
+			$file              = $this->blueprint_archive( $this->credential_blueprint(), 'correct-horse-battery-staple' );
+			$_POST['password'] = 'wrong-password-value';
 		} else {
 			$file = $this->blueprint_archive( $this->credential_blueprint(), 'correct-horse-battery-staple' );
 			$GLOBALS['ran_booster_test_without_blueprint_sodium'] = true;
 		}
 		$this->set_uploaded_blueprint( $file );
 		$_POST['row'] = '0';
-		$controller   = $this->export_controller();
-		$preview      = $controller->handle_preview();
-		$apply        = $controller->handle_apply();
+		$secrets      = new PortabilityReadinessSpySecretsFile( false );
+		$controller   = $this->export_controller( $secrets );
+		$this->start_log_capture();
+		$preview = $controller->handle_preview();
+		$apply   = $controller->handle_apply();
+		$lines   = $this->captured_log_lines();
+		$this->stop_log_capture();
+
 		self::assertSame( array( false, 400, $preview_message ), array( $preview['success'], $preview['status'], $preview['data']['message'] ) );
 		self::assertSame( array( true, 'failed', $apply_message ), array( $apply['success'], $apply['data']['status'], $apply['data']['message'] ) );
+		if ( 'wrong_password' === $mode ) {
+			self::assertSame( array( 0, 0 ), array( $secrets->readiness_checks, $secrets->import_calls ) );
+			self::assert_omits_all( (string) wp_json_encode( array( $preview, $apply, $lines ) ), array( 'sentinel-portability-token', 'wrong-password-value' ) );
+		}
 	}
 
 	public function test_credential_authority_and_file_mods_gates_across_apply_preview_and_native_lookup(): void {

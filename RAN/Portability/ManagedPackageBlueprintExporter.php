@@ -215,10 +215,7 @@ final readonly class ManagedPackageBlueprintExporter {
 				throw LocalSecretStoreUnavailable::for_portability( $failure );
 			} catch ( \Throwable ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed administrator-safe copy verified by InvalidCredentialInput.
-				throw new InvalidCredentialInput(
-					InvalidCredentialInput::INVALID_CONFIGURATION,
-					'A selected repository credential must be reviewed and re-saved before export.'
-				);
+				throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'A selected repository credential must be reviewed and re-saved before export.' );
 			}
 			if ( ! is_array( $material ) || 'file' !== ( $material['source'] ?? null )
 				|| ( $material['provider'] ?? null ) !== $provider || true === ( $material['self_destruct'] ?? false ) ) {

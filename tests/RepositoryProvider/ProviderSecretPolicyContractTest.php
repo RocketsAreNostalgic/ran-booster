@@ -11,12 +11,13 @@ namespace RAN\Tests\RepositoryProvider;
 
 // Direct local filesystem operations verify sidecar policy and deactivation behavior.
 
+use Closure;
 use InvalidArgumentException;
 use LogicException;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\ProviderSettingsPresenter;
-use RAN\Logging\BoosterLogger;
-use RAN\Logging\TemporaryDebugCapture;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\Admin\WebhookScopeMetadata;
@@ -44,6 +45,8 @@ use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
@@ -56,129 +59,51 @@ use RuntimeException;
  * Verifies provider secret-policy registration atomicity, redaction, identity freezing, and sidecar boundaries.
  */
 final class ProviderSecretPolicyContractTest extends TestCase {
+	use AssertsExceptions;
+	use CapturesBoosterLog;
 	use TempDirectoryTrait;
 
-	public function test_policy_failure_leaves_both_registry_and_catalog_unchanged(): void {
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = new ProviderRegistry( array(), $catalog );
-		$code     = ProviderCode::parse( 'atomic-fixture' );
-		$provider = $this->create_atomic_policy_provider(
-			$code,
-			new ExternalFixtureCredentialPolicy( $code ),
-			new InertWebhookPolicy( ProviderCode::parse( 'gh' ) )
-		);
-
-		try {
-			$registry->register( $provider );
-			self::fail( 'A mismatched webhook policy must reject registration.' );
-		} catch ( InvalidProviderPolicy ) {
-			self::assertSame( array(), $registry->all() );
-		}
-
-		$this->assert_credential_policy_unavailable( $catalog, $code );
-		$this->assert_webhook_policy_unavailable( $catalog, $code );
-		$this->assert_valid_same_code_retry( $registry, $catalog, $code );
+	#[After]
+	protected function cleanup_log_capture(): void {
+		$this->stop_log_capture();
 	}
 
-	public function test_credential_policy_identity_failure_is_redacted_and_atomic(): void {
+	#[TestWith( array( 'mismatched_webhook', 'atomic-fixture', null, true, true ) )]
+	#[TestWith( array( 'credential_identity', 'atomic-fixture', 'The provider credential policy is unavailable.', true, true ) )]
+	#[TestWith( array( 'webhook_identity', 'atomic-fixture', 'The provider webhook policy is unavailable.', true, true ) )]
+	#[TestWith( array( 'webhook_metadata_only', 'missing-webhook', null, false, true ) )]
+	#[TestWith( array( 'credential_metadata_only', 'missing-credential', null, true, false ) )]
+	#[TestWith( array( 'metadata_failure', 'fixture', 'Repository provider metadata could not be supplied.', true, true ) )]
+	public function test_direct_registration_failures_are_redacted_atomic_and_retryable(
+		string $scenario,
+		string $provider_code,
+		?string $expected_message,
+		bool $check_credential_policy,
+		bool $check_webhook_policy
+	): void {
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array(), $catalog );
-		$code     = ProviderCode::parse( 'atomic-fixture' );
-		$policy   = $this->createStub( ProviderCredentialPolicy::class );
-		$policy->method( 'get_provider' )->willThrowException( new RuntimeException( 'credential-policy-token-canary' ) );
-		$provider = $this->create_atomic_policy_provider( $code, $policy, new InertWebhookPolicy( $code ) );
+		$code     = ProviderCode::parse( $provider_code );
+		$provider = $this->build_direct_failure_provider( $scenario, $code );
 
-		try {
-			$registry->register( $provider );
-			self::fail( 'A failing credential-policy identity must reject registration.' );
-		} catch ( InvalidProviderPolicy $exception ) {
-			self::assertSame( 'The provider credential policy is unavailable.', $exception->getMessage() );
+		$exception = self::assert_throws(
+			InvalidProviderPolicy::class,
+			static fn () => $registry->register( $provider ),
+			'Invalid direct registration must be rejected.',
+			$expected_message
+		);
+
+		if ( null !== $expected_message ) {
 			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
 			self::assertNull( $exception->getPrevious() );
-			self::assertSame( array(), $registry->all() );
 		}
-
-		$this->assert_credential_policy_unavailable( $catalog, $code );
-		$this->assert_webhook_policy_unavailable( $catalog, $code );
-		$this->assert_valid_same_code_retry( $registry, $catalog, $code );
-	}
-
-	public function test_webhook_policy_identity_failure_is_redacted_and_atomic(): void {
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = new ProviderRegistry( array(), $catalog );
-		$code     = ProviderCode::parse( 'atomic-fixture' );
-		$policy   = $this->createStub( ProviderWebhookPolicy::class );
-		$policy->method( 'get_provider' )->willThrowException( new RuntimeException( 'webhook-policy-path-canary' ) );
-		$provider = $this->create_atomic_policy_provider( $code, new ExternalFixtureCredentialPolicy( $code ), $policy );
-
-		try {
-			$registry->register( $provider );
-			self::fail( 'A failing webhook-policy identity must reject registration.' );
-		} catch ( InvalidProviderPolicy $exception ) {
-			self::assertSame( 'The provider webhook policy is unavailable.', $exception->getMessage() );
-			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
-			self::assertNull( $exception->getPrevious() );
-			self::assertSame( array(), $registry->all() );
+		self::assertSame( array(), $registry->all() );
+		if ( $check_credential_policy ) {
+			$this->assert_policy_unavailable( $catalog, $code, 'credential' );
 		}
-
-		$this->assert_credential_policy_unavailable( $catalog, $code );
-		$this->assert_webhook_policy_unavailable( $catalog, $code );
-		$this->assert_valid_same_code_retry( $registry, $catalog, $code );
-	}
-
-	public function test_webhook_metadata_without_the_optional_capability_is_rejected(): void {
-		$code     = ProviderCode::parse( 'missing-webhook' );
-		$provider = new StubRepositoryProvider(
-			new ProviderMetadata(
-				$code,
-				'Missing webhook',
-				'https://example.test/',
-				'Owner',
-				new ProviderAdminMetadata(
-					array(),
-					array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) )
-				)
-			)
-		);
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = new ProviderRegistry( array(), $catalog );
-
-		try {
-			$registry->register( $provider );
-			self::fail( 'Webhook metadata without a webhook policy must be rejected.' );
-		} catch ( InvalidProviderPolicy ) {
-			self::assertSame( array(), $registry->all() );
+		if ( $check_webhook_policy ) {
+			$this->assert_policy_unavailable( $catalog, $code, 'webhook' );
 		}
-
-		$this->assert_webhook_policy_unavailable( $catalog, $code );
-		$this->assert_valid_same_code_retry( $registry, $catalog, $code );
-	}
-
-	public function test_credential_metadata_without_the_optional_policy_is_rejected_atomically(): void {
-		$code     = ProviderCode::parse( 'missing-credential' );
-		$provider = new StubRepositoryProvider(
-			new ProviderMetadata(
-				$code,
-				'Missing credential policy',
-				'https://example.test/',
-				'Owner',
-				new ProviderAdminMetadata(
-					array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '' ) ),
-					array()
-				)
-			)
-		);
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = new ProviderRegistry( array(), $catalog );
-
-		try {
-			$registry->register( $provider );
-			self::fail( 'Credential metadata without a credential policy must be rejected.' );
-		} catch ( InvalidProviderPolicy ) {
-			self::assertSame( array(), $registry->all() );
-		}
-
-		$this->assert_credential_policy_unavailable( $catalog, $code );
 		$this->assert_valid_same_code_retry( $registry, $catalog, $code );
 	}
 
@@ -211,139 +136,79 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		self::assertFalse( ( new ReflectionClass( $provider ) )->implementsInterface( WebhookNormalizer::class ) );
 	}
 
-	public function test_credential_store_factory_failures_are_redacted_and_leave_registration_unchanged(): void {
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = $this->create_credential_registry(
-			$catalog,
-			null,
-			static function (): ProviderCredentialStore {
-				throw new RuntimeException( 'credential-store-token-canary' );
-			}
+	#[TestWith( array( 'store_factory_failure', null, false, null ) )]
+	#[TestWith( array( 'metadata_failure', null, true, null ) )]
+	#[TestWith( array( 'early_credential_read', 'The provider factory returned an invalid provider.', true, null ) )]
+	#[TestWith( array( 'identity_mismatch', null, true, 'other-fixture' ) )]
+	public function test_credential_store_registration_failures_are_redacted_and_retryable(
+		string $scenario,
+		?string $expected_message,
+		bool $check_fixture_policy,
+		?string $extra_unavailable_code
+	): void {
+		$catalog       = new ProviderSecretPolicyCatalog();
+		$store_factory = 'store_factory_failure' === $scenario
+			? static fn (): ProviderCredentialStore => throw new RuntimeException( 'credential-store-token-canary' )
+			: null;
+		$registry      = $this->create_credential_registry( $catalog, null, $store_factory );
+		$factory       = match ( $scenario ) {
+			'metadata_failure'      => static fn (): RepositoryProvider => new StubRepositoryProvider( static fn (): ProviderMetadata => throw new RuntimeException( 'provider-metadata-token-canary' ) ),
+			'early_credential_read' => static function ( ProviderCredentialStore $credentials ): ExternalFixtureProvider {
+				$credentials->credential_material();
+
+				return new ExternalFixtureProvider( 'fixture', $credentials );
+			},
+			'identity_mismatch'     => static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'other-fixture', $credentials ),
+			default                 => static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials ),
+		};
+
+		$exception = self::assert_throws(
+			InvalidProviderPolicy::class,
+			static fn () => $registry->register_with_credential_store( 'fixture', self::provider_factory( $factory ) ),
+			'Invalid credential-store registration must be rejected.',
+			$expected_message
 		);
 
-		try {
-			$registry->register_with_credential_store(
-				'fixture',
-				self::provider_factory(
-					static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials )
-				)
-			);
-			self::fail( 'A failing internal store factory must reject registration.' );
-		} catch ( InvalidProviderPolicy $exception ) {
-			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
+		self::assertStringNotContainsString( 'canary', $exception->getMessage() );
+		if ( 'identity_mismatch' !== $scenario ) {
 			self::assertNull( $exception->getPrevious() );
-			self::assertSame( array(), $registry->all() );
 		}
-
+		self::assertSame( array(), $registry->all() );
+		if ( $check_fixture_policy ) {
+			$this->assert_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ), 'credential' );
+		}
+		if ( null !== $extra_unavailable_code ) {
+			$this->assert_policy_unavailable( $catalog, ProviderCode::parse( $extra_unavailable_code ), 'credential' );
+		}
 		$this->assert_valid_same_code_retry( $registry, $catalog, ProviderCode::parse( 'fixture' ) );
 	}
 
 	public function test_external_provider_factory_failures_are_redacted_and_leave_registration_unchanged(): void {
-		$catalog     = new ProviderSecretPolicyCatalog();
-		$registry    = $this->create_credential_registry( $catalog );
-		$capture_dir = $this->make_temp_dir( 'ran-booster-provider-factory-log-' );
-		$capture     = new TemporaryDebugCapture( $capture_dir . '/secrets.json' );
-		$capture->start();
-		BoosterLogger::configure_capture( $capture );
-
-		try {
-			try {
-				$registry->register_with_credential_store(
-					'fixture',
-					self::provider_factory(
-						static function (): RepositoryProvider {
-							throw new RuntimeException( 'provider-factory-path-canary' );
-						}
-					)
-				);
-				self::fail( 'A failing external provider factory must reject registration.' );
-			} catch ( InvalidProviderPolicy $exception ) {
-				self::assertStringNotContainsString( 'canary', $exception->getMessage() );
-				self::assertNull( $exception->getPrevious() );
-				self::assertSame( array(), $registry->all() );
-			}
-
-			$lines = array_column( $capture->snapshot()['entries'], 'line' );
-			self::assertCount( 1, $lines );
-			self::assertStringContainsString( '"step":"provider_factory"', $lines[0] );
-			self::assertStringContainsString( '"provider":"fixture"', $lines[0] );
-			self::assertStringContainsString( '"provider_source":"addon"', $lines[0] );
-			self::assertStringNotContainsString( 'canary', $lines[0] );
-			self::assertStringNotContainsString( __FILE__, $lines[0] );
-		} finally {
-			BoosterLogger::configure_capture( null );
-			$capture->delete();
-			self::remove_tree( $capture_dir );
-		}
-
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
-		$this->assert_valid_same_code_retry( $registry, $catalog, ProviderCode::parse( 'fixture' ) );
-	}
-
-	public function test_provider_metadata_failure_leaves_catalog_and_registry_retryable(): void {
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = $this->create_credential_registry( $catalog );
-		$provider = $this->create_exploding_metadata_provider( 'provider-metadata-token-canary' );
+		$this->start_log_capture();
 
-		try {
-			$registry->register_with_credential_store(
+		$exception = self::assert_throws(
+			InvalidProviderPolicy::class,
+			static fn () => $registry->register_with_credential_store(
 				'fixture',
-				self::provider_factory( static fn (): RepositoryProvider => $provider )
-			);
-			self::fail( 'A provider with unavailable metadata must be rejected.' );
-		} catch ( InvalidProviderPolicy $exception ) {
-			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
-			self::assertNull( $exception->getPrevious() );
-			self::assertSame( array(), $registry->all() );
-		}
+				self::provider_factory( static fn (): RepositoryProvider => throw new RuntimeException( 'provider-factory-path-canary' ) )
+			),
+			'A failing external provider factory must reject registration.'
+		);
+		self::assertStringNotContainsString( 'canary', $exception->getMessage() );
+		self::assertNull( $exception->getPrevious() );
+		self::assertSame( array(), $registry->all() );
 
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
-		$this->assert_valid_same_code_retry( $registry, $catalog, ProviderCode::parse( 'fixture' ) );
-	}
+		$lines = $this->captured_log_lines();
+		self::assertCount( 1, $lines );
+		self::assertStringContainsString( '"step":"provider_factory"', $lines[0] );
+		self::assertStringContainsString( '"provider":"fixture"', $lines[0] );
+		self::assertStringContainsString( '"provider_source":"addon"', $lines[0] );
+		self::assertStringNotContainsString( 'canary', $lines[0] );
+		self::assertStringNotContainsString( __FILE__, $lines[0] );
 
-	public function test_direct_registration_metadata_failure_is_redacted_and_retryable(): void {
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = new ProviderRegistry( array(), $catalog );
-		$provider = $this->create_exploding_metadata_provider( 'direct-provider-metadata-token-canary' );
-
-		try {
-			$registry->register( $provider );
-			self::fail( 'Unavailable metadata must reject direct registration.' );
-		} catch ( InvalidProviderPolicy $exception ) {
-			self::assertSame( 'Repository provider metadata could not be supplied.', $exception->getMessage() );
-			self::assertStringNotContainsString( 'canary', $exception->getMessage() );
-			self::assertNull( $exception->getPrevious() );
-			self::assertSame( array(), $registry->all() );
-		}
-
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
-		$this->assert_webhook_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
-		$this->assert_valid_same_code_retry( $registry, $catalog, ProviderCode::parse( 'fixture' ) );
-	}
-
-	public function test_provider_factory_cannot_read_credentials_before_policy_registration(): void {
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = $this->create_credential_registry( $catalog );
-
-		try {
-			$registry->register_with_credential_store(
-				'fixture',
-				self::provider_factory(
-					static function ( ProviderCredentialStore $credentials ): ExternalFixtureProvider {
-						$credentials->credential_material();
-
-						return new ExternalFixtureProvider( 'fixture', $credentials );
-					}
-				)
-			);
-			self::fail( 'Credential reads during provider construction must be rejected.' );
-		} catch ( InvalidProviderPolicy $exception ) {
-			self::assertSame( 'The provider factory returned an invalid provider.', $exception->getMessage() );
-			self::assertNull( $exception->getPrevious() );
-			self::assertSame( array(), $registry->all() );
-		}
-
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
+		$this->assert_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ), 'credential' );
 		$this->assert_valid_same_code_retry( $registry, $catalog, ProviderCode::parse( 'fixture' ) );
 	}
 
@@ -364,16 +229,14 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 
 		$registry->register_with_credential_store(
 			'fixture',
-			self::provider_factory(
-				static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials )
-			)
+			self::provider_factory( static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials ) )
 		);
 		$registry->seal();
 
 		self::assertSame( 0, $issued );
 		self::assertSame( array(), $registry->all() );
 		self::assertArrayHasKey( 'fixture', $registry->conflicted_providers() );
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
+		$this->assert_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ), 'credential' );
 	}
 
 	public function test_sealed_credential_registration_rejects_before_either_factory_runs(): void {
@@ -391,8 +254,9 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		);
 		$registry->seal();
 
-		try {
-			$registry->register_with_credential_store(
+		self::assert_throws(
+			LogicException::class,
+			static fn () => $registry->register_with_credential_store(
 				'fixture',
 				self::provider_factory(
 					static function ( ProviderCredentialStore $credentials ) use ( &$provider_calls ): RepositoryProvider {
@@ -401,159 +265,80 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 						return new ExternalFixtureProvider( 'fixture', $credentials );
 					}
 				)
-			);
-			self::fail( 'A sealed registry must reject credential registration.' );
-		} catch ( LogicException $exception ) {
-			self::assertSame( 'Repository provider registration is closed.', $exception->getMessage() );
-			self::assertSame( 0, $credential_store_calls );
-			self::assertSame( 0, $provider_calls );
-			self::assertSame( array(), $registry->all() );
-		}
-
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
-		$this->assert_webhook_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
-	}
-
-	public function test_provider_factory_identity_mismatch_leaves_catalog_and_registry_unchanged(): void {
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = $this->create_credential_registry( $catalog );
-
-		try {
-			$registry->register_with_credential_store(
-				'fixture',
-				self::provider_factory(
-					static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'other-fixture', $credentials )
-				)
-			);
-			self::fail( 'A mismatched provider factory must reject registration.' );
-		} catch ( InvalidProviderPolicy ) {
-			self::assertSame( array(), $registry->all() );
-		}
-
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ) );
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'other-fixture' ) );
-		$this->assert_valid_same_code_retry( $registry, $catalog, ProviderCode::parse( 'fixture' ) );
+			),
+			'A sealed registry must reject credential registration.',
+			'Repository provider registration is closed.'
+		);
+		self::assertSame( 0, $credential_store_calls );
+		self::assertSame( 0, $provider_calls );
+		self::assertSame( array(), $registry->all() );
+		$this->assert_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ), 'credential' );
+		$this->assert_policy_unavailable( $catalog, ProviderCode::parse( 'fixture' ), 'webhook' );
 	}
 
 	public function test_provider_metadata_is_captured_once_before_atomic_registration(): void {
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$registry = $this->create_credential_registry( $catalog );
-		$provider = new class() extends StubRepositoryProvider implements ProviderCredentialPolicySupplier {
-			public int $metadata_calls = 0;
+		$catalog        = new ProviderSecretPolicyCatalog();
+		$registry       = $this->create_credential_registry( $catalog );
+		$metadata_calls = 0;
+		$provider       = $this->create_credential_policy_provider(
+			static function () use ( &$metadata_calls ): ProviderMetadata {
+				++$metadata_calls;
 
-			public function get_metadata(): ProviderMetadata {
-				++$this->metadata_calls;
-				$code = 1 === $this->metadata_calls ? 'fixture' : 'other-fixture';
-
-				return new ProviderMetadata(
-					ProviderCode::parse( $code ),
-					'Alternating fixture',
-					'https://example.test/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '', array() ) ),
-						array()
-					)
-				);
-			}
-
-			public function get_credential_policy(): ProviderCredentialPolicy {
-				return new ExternalFixtureCredentialPolicy( ProviderCode::parse( 'fixture' ) );
-			}
-		};
-
-		$registry->register_with_credential_store(
-			'fixture',
-			self::provider_factory( static fn (): RepositoryProvider => $provider )
+				return self::api_key_metadata( 1 === $metadata_calls ? 'fixture' : 'other-fixture', 'Alternating fixture' );
+			},
+			new ExternalFixtureCredentialPolicy( ProviderCode::parse( 'fixture' ) )
 		);
 
-		self::assertSame( 1, $provider->metadata_calls );
+		$registry->register_with_credential_store( 'fixture', self::provider_factory( static fn (): RepositoryProvider => $provider ) );
+
+		self::assertSame( 1, $metadata_calls );
 		self::assertSame( $provider, $registry->get( 'fixture' ) );
 		self::assertArrayNotHasKey( 'other-fixture', $registry->all() );
 		self::assertSame( 'fixture', $registry->metadata()['fixture']->code->value );
-		self::assertSame( 1, $provider->metadata_calls );
+		self::assertSame( 1, $metadata_calls );
 		self::assertSame( 'fixture', $catalog->credential_policy( 'fixture' )->get_provider()->value );
-		$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'other-fixture' ) );
+		$this->assert_policy_unavailable( $catalog, ProviderCode::parse( 'other-fixture' ), 'credential' );
 	}
 
 	public function test_credential_policy_identity_is_frozen_at_registration(): void {
-		$path     = $this->make_temp_dir( 'ran-booster-policy-drift-' ) . '/secrets.php';
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$policy   = new class() implements ProviderCredentialPolicy {
-			public int $provider_calls = 0;
+		$path           = $this->make_temp_dir( 'ran-booster-policy-drift-' ) . '/secrets.php';
+		$catalog        = new ProviderSecretPolicyCatalog();
+		$provider_calls = 0;
+		$policy         = $this->createStub( ProviderCredentialPolicy::class );
+		$policy->method( 'get_provider' )->willReturnCallback(
+			static function () use ( &$provider_calls ): ProviderCode {
+				++$provider_calls;
 
-			public function get_provider(): ProviderCode {
-				++$this->provider_calls;
-
-				return ProviderCode::parse( 1 === $this->provider_calls ? 'fixture' : 'other-fixture' );
+				return ProviderCode::parse( 1 === $provider_calls ? 'fixture' : 'other-fixture' );
 			}
-
-			public function normalize_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] mixed $secret ): array {
-				return array(
-					'label'         => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : 'Fixture',
-					'kind'          => 'api-key',
-					'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
-					'secret'        => is_string( $secret ) ? $secret : '',
-				);
-			}
-
-			public function get_constant_names(): array {
-				return array();
-			}
-
-			public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array {
-				unset( $constants );
-
-				return null;
-			}
-
-			public function validate_submitted_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] string $secret ): void {
-				unset( $metadata, $secret );
-			}
-		};
-		$provider = new class(
-			new ProviderMetadata(
-				ProviderCode::parse( 'fixture' ),
-				'Mutable policy fixture',
-				'https://example.test/',
-				'Owner',
-				new ProviderAdminMetadata(
-					array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '', array() ) ),
-					array()
-				)
-			),
-			$policy
-		) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier {
-			public function __construct( ProviderMetadata $metadata, private readonly ProviderCredentialPolicy $policy ) {
-				parent::__construct( $metadata );
-			}
-
-			public function get_credential_policy(): ProviderCredentialPolicy {
-				return $this->policy;
-			}
-		};
+		);
+		$policy->method( 'normalize_credential' )->willReturnCallback(
+			static fn ( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] mixed $secret ): array => array(
+				'label'         => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : 'Fixture',
+				'kind'          => 'api-key',
+				'configuration' => is_array( $metadata['configuration'] ?? null ) ? $metadata['configuration'] : array(),
+				'secret'        => is_string( $secret ) ? $secret : '',
+			)
+		);
+		$provider = $this->create_credential_policy_provider( self::api_key_metadata( 'fixture', 'Mutable policy fixture' ), $policy );
 		$registry = new ProviderRegistry( array( $provider ), $catalog );
 		$secrets  = SecretsFileTestFactory::create( $path, array(), $catalog );
 
-		try {
-			$secrets->save_credential(
-				'fixture',
-				'fixture_primary',
-				array(
-					'label'         => 'Fixture primary',
-					'kind'          => 'api-key',
-					'configuration' => array(),
-				),
-				'fixture-secret-canary'
-			);
+		$secrets->save_credential(
+			'fixture',
+			'fixture_primary',
+			array(
+				'label'         => 'Fixture primary',
+				'kind'          => 'api-key',
+				'configuration' => array(),
+			),
+			'fixture-secret-canary'
+		);
 
-			self::assertSame( 1, $policy->provider_calls );
-			self::assertArrayHasKey( 'fixture_primary', $secrets->credential_profiles( 'fixture' ) );
-			$this->assert_credential_policy_unavailable( $catalog, ProviderCode::parse( 'other-fixture' ) );
-			self::assertSame( $provider, $registry->get( 'fixture' ) );
-		} finally {
-			self::remove_tree( dirname( $path ) );
-		}
+		self::assertSame( 1, $provider_calls );
+		self::assertArrayHasKey( 'fixture_primary', $secrets->credential_profiles( 'fixture' ) );
+		$this->assert_policy_unavailable( $catalog, ProviderCode::parse( 'other-fixture' ), 'credential' );
+		self::assertSame( $provider, $registry->get( 'fixture' ) );
 	}
 
 	public function test_unknown_provider_access_fails_before_sidecar_inclusion(): void {
@@ -563,15 +348,13 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- The test controls the local fixture permissions at the secrets boundary.
 		chmod( $path, 0600 );
 
-		try {
-			$secrets = new SecretsFile( $path, array(), ShippedSecretPolicyCatalog::create() );
-			$secrets->credential_profiles( 'fixture' );
-			self::fail( 'An unsupported provider must fail before the sidecar is included.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Credential provider is not supported.', $exception->getMessage() );
-		} finally {
-			self::remove_tree( dirname( $path ) );
-		}
+		$secrets = new SecretsFile( $path, array(), ShippedSecretPolicyCatalog::create() );
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => $secrets->credential_profiles( 'fixture' ),
+			'An unsupported provider must fail before the sidecar is included.',
+			'Credential provider is not supported.'
+		);
 	}
 
 	public function test_deactivated_provider_records_remain_opaque_while_shipped_records_stay_usable(): void {
@@ -581,59 +364,52 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		$registry       = $this->create_credential_registry( $active_catalog, $active_secrets );
 		$registry->register_with_credential_store(
 			'fixture',
-			self::provider_factory(
-				static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials )
-			)
+			self::provider_factory( static fn ( ProviderCredentialStore $credentials ): ExternalFixtureProvider => new ExternalFixtureProvider( 'fixture', $credentials ) )
 		);
 
-		try {
-			$active_secrets->save_credential(
-				'fixture',
-				'fixture_primary',
-				array(
-					'label'         => 'Fixture primary',
-					'kind'          => 'api-key',
-					'configuration' => array( 'tenant' => 'ran-lab' ),
-				),
-				'fixture-secret-canary'
-			);
-			$active_secrets->save_credential(
-				'gh',
-				'github_primary',
-				array(
-					'label'         => 'GitHub primary',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				'github-secret-canary'
-			);
-			$before = $active_secrets->credential_material( 'fixture', 'fixture_primary' );
+		$active_secrets->save_credential(
+			'fixture',
+			'fixture_primary',
+			array(
+				'label'         => 'Fixture primary',
+				'kind'          => 'api-key',
+				'configuration' => array( 'tenant' => 'ran-lab' ),
+			),
+			'fixture-secret-canary'
+		);
+		$active_secrets->save_credential(
+			'gh',
+			'github_primary',
+			array(
+				'label'         => 'GitHub primary',
+				'kind'          => 'classic',
+				'configuration' => array( 'owner' => '' ),
+			),
+			'github-secret-canary'
+		);
+		$before = $active_secrets->credential_material( 'fixture', 'fixture_primary' );
 
-			$deactivated = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
-			$material    = $deactivated->credential_material( 'gh', 'github_primary' );
-			self::assertNotNull( $material );
-			self::assertSame( 'github-secret-canary', $material['secret'] );
-			$deactivated->save_credential(
-				'gh',
-				'github_primary',
-				array(
-					'label'         => 'GitHub renamed',
-					'kind'          => 'classic',
-					'configuration' => array( 'owner' => '' ),
-				),
-				null
-			);
-			$reactivated = SecretsFileTestFactory::create( $path, array(), $active_catalog );
-			$after       = $reactivated->credential_material( 'fixture', 'fixture_primary' );
+		$deactivated = SecretsFileTestFactory::create( $path, array(), ShippedSecretPolicyCatalog::create() );
+		$material    = $deactivated->credential_material( 'gh', 'github_primary' );
+		self::assertNotNull( $material );
+		self::assertSame( 'github-secret-canary', $material['secret'] );
+		$deactivated->save_credential(
+			'gh',
+			'github_primary',
+			array(
+				'label'         => 'GitHub renamed',
+				'kind'          => 'classic',
+				'configuration' => array( 'owner' => '' ),
+			),
+			null
+		);
+		$reactivated = SecretsFileTestFactory::create( $path, array(), $active_catalog );
 
-			self::assertSame( $before, $after );
-			self::assertSame( 'GitHub renamed', $deactivated->credential_profiles( 'gh' )['github_primary']['label'] );
-		} finally {
-			self::remove_tree( dirname( $path ) );
-		}
+		self::assertSame( $before, $reactivated->credential_material( 'fixture', 'fixture_primary' ) );
+		self::assertSame( 'GitHub renamed', $deactivated->credential_profiles( 'gh' )['github_primary']['label'] );
 	}
 
-	public function test_webhook_request_retains_only_provider_declared_headers_and_bounds_policy_size(): void {
+	public function test_webhook_request_retains_only_provider_declared_headers_and_enforces_policy_bounds(): void {
 		$request = new WebhookRequest(
 			ProviderCode::parse( 'gh' ),
 			'{}',
@@ -649,67 +425,50 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		self::assertNull( $request->get_header( 'x-event-key' ) );
 		self::assertNull( $request->get_header( 'authorization' ) );
 
-		$this->expectException( InvalidArgumentException::class );
-
-		new WebhookRequest(
-			ProviderCode::parse( 'gh' ),
-			'{}',
-			array(),
-			array_map( static fn ( int $index ): string => 'x-provider-' . $index, range( 1, 17 ) )
+		self::assert_throws(
+			InvalidArgumentException::class,
+			static fn () => new WebhookRequest(
+				ProviderCode::parse( 'gh' ),
+				'{}',
+				array(),
+				array_map( static fn ( int $index ): string => 'x-provider-' . $index, range( 1, 17 ) )
+			)
+		);
+		self::assert_throws(
+			InvalidArgumentException::class,
+			static fn () => new WebhookRequest(
+				ProviderCode::parse( 'gh' ),
+				'{}',
+				array( 'Authorization' => 'Bearer canary' ),
+				array( 'authorization' )
+			)
 		);
 	}
 
-	public function test_webhook_policy_cannot_retain_universal_sensitive_headers(): void {
-		$this->expectException( InvalidArgumentException::class );
+	private function build_direct_failure_provider( string $scenario, ProviderCode $code ): RepositoryProvider {
+		if ( 'metadata_failure' === $scenario ) {
+			return new StubRepositoryProvider( static fn (): ProviderMetadata => throw new RuntimeException( 'direct-provider-metadata-token-canary' ) );
+		}
+		if ( 'webhook_metadata_only' === $scenario || 'credential_metadata_only' === $scenario ) {
+			$admin = 'webhook_metadata_only' === $scenario
+				? new ProviderAdminMetadata( array(), array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) ) )
+				: new ProviderAdminMetadata( array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '' ) ), array() );
 
-		new WebhookRequest(
-			ProviderCode::parse( 'gh' ),
-			'{}',
-			array( 'Authorization' => 'Bearer canary' ),
-			array( 'authorization' )
-		);
-	}
+			return new StubRepositoryProvider( new ProviderMetadata( $code, 'Missing capability', 'https://example.test/', 'Owner', $admin ) );
+		}
 
-	/**
-	 * @param iterable<RepositoryProvider> $providers
-	 */
-	private function create_credential_registry(
-		ProviderSecretPolicyCatalog $catalog,
-		?SecretsFile $secrets = null,
-		?callable $credential_store_factory = null,
-		iterable $providers = array()
-	): ProviderRegistry {
-		$secrets ??= new SecretsFile( '/path/that/does/not/exist.php', array(), $catalog );
+		$credential_policy = new ExternalFixtureCredentialPolicy( $code );
+		$webhook_policy    = new InertWebhookPolicy( $code );
+		if ( 'mismatched_webhook' === $scenario ) {
+			$webhook_policy = new InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
+		} elseif ( 'credential_identity' === $scenario ) {
+			$credential_policy = $this->createStub( ProviderCredentialPolicy::class );
+			$credential_policy->method( 'get_provider' )->willThrowException( new RuntimeException( 'credential-policy-token-canary' ) );
+		} elseif ( 'webhook_identity' === $scenario ) {
+			$webhook_policy = $this->createStub( ProviderWebhookPolicy::class );
+			$webhook_policy->method( 'get_provider' )->willThrowException( new RuntimeException( 'webhook-policy-path-canary' ) );
+		}
 
-		return new ProviderRegistry(
-			$providers,
-			$catalog,
-			$credential_store_factory ?? static fn ( ProviderCode $code ): ProviderCredentialStore => $secrets->credentials_for( $code ),
-			static fn (): AuthenticatedWebhookDeliveryEvidenceReader => new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
-		);
-	}
-
-	/**
-	 * @param \Closure(ProviderCredentialStore): RepositoryProvider $build
-	 * @return \Closure(ProviderCredentialStore, AuthenticatedWebhookDeliveryEvidenceReader, ProviderRegistrationContext): RepositoryProvider
-	 */
-	private static function provider_factory( \Closure $build ): \Closure {
-		return static function (
-			ProviderCredentialStore $credentials,
-			AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
-			ProviderRegistrationContext $registration_context
-		) use ( $build ): RepositoryProvider {
-			unset( $delivery_evidence, $registration_context );
-
-			return $build( $credentials );
-		};
-	}
-
-	private function create_atomic_policy_provider(
-		ProviderCode $code,
-		ProviderCredentialPolicy $credential_policy,
-		ProviderWebhookPolicy $webhook_policy
-	): RepositoryProvider {
 		return new class(
 			new ProviderMetadata( $code, 'Atomic fixture', 'https://example.test/', 'Owner' ),
 			$credential_policy,
@@ -732,12 +491,7 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 			}
 
 			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
-				return new ProviderDiagnosticResult(
-					ProviderDiagnosticResult::WARNING,
-					'test.webhook.delivery_unverified',
-					'Test webhook delivery is not verified.',
-					'Use a provider test delivery.'
-				);
+				return new ProviderDiagnosticResult( ProviderDiagnosticResult::WARNING, 'test.webhook.delivery_unverified', 'Test webhook delivery is not verified.', 'Use a provider test delivery.' );
 			}
 
 			public function normalize_webhook( #[\SensitiveParameter] WebhookRequest $request ): WebhookEnvelope {
@@ -748,26 +502,71 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		};
 	}
 
-	private function create_exploding_metadata_provider( string $message ): RepositoryProvider {
-		return new StubRepositoryProvider( static fn (): ProviderMetadata => throw new RuntimeException( $message ) );
+	private static function api_key_metadata( string $code, string $label ): ProviderMetadata {
+		return new ProviderMetadata(
+			ProviderCode::parse( $code ),
+			$label,
+			'https://example.test/',
+			'Owner',
+			new ProviderAdminMetadata( array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '', array() ) ), array() )
+		);
 	}
 
-	private function assert_credential_policy_unavailable( ProviderSecretPolicyCatalog $catalog, ProviderCode $code ): void {
-		try {
-			$catalog->credential_policy( $code );
-			self::fail( 'Credential policy catalog must remain unchanged.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Credential provider is not supported.', $exception->getMessage() );
-		}
+	/** @param ProviderMetadata|(Closure(): ProviderMetadata) $metadata */
+	private function create_credential_policy_provider( ProviderMetadata|Closure $metadata, ProviderCredentialPolicy $policy ): RepositoryProvider {
+		return new class( $metadata, $policy ) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier {
+			/** @param ProviderMetadata|(Closure(): ProviderMetadata) $metadata */
+			public function __construct( ProviderMetadata|Closure $metadata, private readonly ProviderCredentialPolicy $policy ) {
+				parent::__construct( $metadata );
+			}
+
+			public function get_credential_policy(): ProviderCredentialPolicy {
+				return $this->policy;
+			}
+		};
 	}
 
-	private function assert_webhook_policy_unavailable( ProviderSecretPolicyCatalog $catalog, ProviderCode $code ): void {
-		try {
-			$catalog->webhook_policy( $code );
-			self::fail( 'Webhook policy catalog must remain unchanged.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Webhook provider is not supported.', $exception->getMessage() );
-		}
+	/** @param iterable<RepositoryProvider> $providers */
+	private function create_credential_registry(
+		ProviderSecretPolicyCatalog $catalog,
+		?SecretsFile $secrets = null,
+		?callable $credential_store_factory = null,
+		iterable $providers = array()
+	): ProviderRegistry {
+		$secrets ??= new SecretsFile( '/path/that/does/not/exist.php', array(), $catalog );
+
+		return new ProviderRegistry(
+			$providers,
+			$catalog,
+			$credential_store_factory ?? static fn ( ProviderCode $code ): ProviderCredentialStore => $secrets->credentials_for( $code ),
+			static fn (): AuthenticatedWebhookDeliveryEvidenceReader => new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+		);
+	}
+
+	/**
+	 * @param Closure(ProviderCredentialStore): RepositoryProvider $build
+	 * @return Closure(ProviderCredentialStore, AuthenticatedWebhookDeliveryEvidenceReader, ProviderRegistrationContext): RepositoryProvider
+	 */
+	private static function provider_factory( Closure $build ): Closure {
+		return static function (
+			ProviderCredentialStore $credentials,
+			AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
+			ProviderRegistrationContext $registration_context
+		) use ( $build ): RepositoryProvider {
+			unset( $delivery_evidence, $registration_context );
+
+			return $build( $credentials );
+		};
+	}
+
+	private function assert_policy_unavailable( ProviderSecretPolicyCatalog $catalog, ProviderCode $code, string $kind ): void {
+		$is_credential = 'credential' === $kind;
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => $is_credential ? $catalog->credential_policy( $code ) : $catalog->webhook_policy( $code ),
+			'Policy catalog must remain unchanged.',
+			$is_credential ? 'Credential provider is not supported.' : 'Webhook provider is not supported.'
+		);
 	}
 
 	private function assert_valid_same_code_retry(

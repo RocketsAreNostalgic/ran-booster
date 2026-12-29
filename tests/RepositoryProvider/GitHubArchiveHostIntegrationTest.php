@@ -1,4 +1,9 @@
 <?php
+/**
+ * Integration tests for GitHub archive preparation, branch-head checks, one-shot auth, and redirect scrubbing.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -20,6 +25,7 @@ use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\StaleDeployment;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\Tests\RepositoryProvider\Support\RepositoryResolverSecretsStub;
+use RAN\Tests\Support\AssertsExceptions;
 use RuntimeException;
 use stdClass;
 use function RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue;
@@ -29,10 +35,9 @@ use function RAN\RepositoryProvider\authenticated_archive_actions;
 use function RAN\RepositoryProvider\authenticated_archive_filters;
 use function RAN\RepositoryProvider\authenticated_archive_hooks_reset;
 
-/**
- * Verifies GitHub archive preparation, branch-head rechecking, one-shot auth, and redirect scrubbing.
- */
+/** Verifies GitHub archive preparation, branch-head rechecking, one-shot auth, and redirect scrubbing. */
 final class GitHubArchiveHostIntegrationTest extends TestCase {
+	use AssertsExceptions;
 
 	private const TOKEN        = 'github-resolution-token-canary';
 	private const COMMIT       = '0123456789abcdef0123456789abcdef01234567';
@@ -62,16 +67,9 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 	}
 
 	public function test_webhook_commit_checks_current_public_branch_before_preparing_immutable_archive(): void {
-		repository_resolver_http_queue(
-			array(
-				$this->repository_identity_response(),
-				$this->branch_response( 'release/candidate', strtoupper( self::COMMIT ) ),
-			)
-		);
+		repository_resolver_http_queue( array( $this->repository_identity_response(), $this->branch_response( 'release/candidate', strtoupper( self::COMMIT ) ) ) );
 		$secrets  = new RepositoryResolverSecretsStub();
-		$archive  = $this->provider( $secrets )->prepare_archive(
-			$this->archive_request( self::COMMIT, false, null, 'release/candidate' )
-		);
+		$archive  = $this->provider( $secrets )->prepare_archive( $this->archive_request( self::COMMIT, false, null, 'release/candidate' ) );
 		$requests = repository_resolver_http_requests();
 
 		self::assertSame( self::REPO_API . '/branches/release%2Fcandidate', $requests[1]['url'] );
@@ -86,16 +84,9 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 	}
 
 	public function test_private_webhook_head_resolution_uses_selected_credential_before_archive_authentication(): void {
-		repository_resolver_http_queue(
-			array(
-				$this->repository_identity_response( true ),
-				$this->branch_response( 'main', self::COMMIT ),
-			)
-		);
+		repository_resolver_http_queue( array( $this->repository_identity_response( true ), $this->branch_response( 'main', self::COMMIT ) ) );
 		$secrets  = $this->private_secrets();
-		$archive  = $this->provider( $secrets )->prepare_archive(
-			$this->archive_request( self::COMMIT, true, 'private-profile', 'main' )
-		);
+		$archive  = $this->provider( $secrets )->prepare_archive( $this->archive_request( self::COMMIT, true, 'private-profile', 'main' ) );
 		$requests = repository_resolver_http_requests();
 
 		self::assertSame( 'Bearer ' . self::TOKEN, $requests[0]['arguments']['headers']['Authorization'] );
@@ -103,47 +94,37 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		self::assertSame( array( 'private-profile', 'private-profile', 'private-profile' ), $secrets->lookups );
 		self::assertCount( 2, authenticated_archive_filters( 'http_request_args' ) );
 		self::assertCount( 1, authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK ) );
-
 		$archive->cleanup();
 		$this->assert_no_archive_hooks();
 	}
 
 	public function test_stale_webhook_commit_fails_before_archive_authentication_is_registered(): void {
-		repository_resolver_http_queue(
-			array(
-				$this->repository_identity_response( true ),
-				$this->branch_response( 'main', self::COMMIT ),
-			)
-		);
+		repository_resolver_http_queue( array( $this->repository_identity_response( true ), $this->branch_response( 'main', self::COMMIT ) ) );
 		$provider = $this->provider( $this->private_secrets() );
 
-		try {
-			$provider->prepare_archive( $this->archive_request( self::MOVED_COMMIT, true, 'private-profile', 'main' ) );
-			self::fail( 'A delayed GitHub webhook commit must not replace the current branch head.' );
-		} catch ( StaleDeployment $exception ) {
-			self::assertSame( 409, $exception->getCode() );
-			self::assertSame( 'The deployment event is stale because the configured branch has moved.', $exception->getMessage() );
-		}
-
+		$exception = self::assert_throws(
+			StaleDeployment::class,
+			fn () => $provider->prepare_archive( $this->archive_request( self::MOVED_COMMIT, true, 'private-profile', 'main' ) ),
+			'A delayed GitHub webhook commit must not replace the current branch head.',
+			'The deployment event is stale because the configured branch has moved.'
+		);
+		self::assertSame( 409, $exception->getCode() );
 		self::assertCount( 2, repository_resolver_http_requests() );
 		$this->assert_no_archive_hooks();
 	}
 
 	public function test_repository_identity_mismatch_fails_before_branch_lookup_or_archive_authentication(): void {
-		repository_resolver_http_queue(
-			array( $this->repository_identity_response( true, 'different-repository-id' ) )
-		);
+		repository_resolver_http_queue( array( $this->repository_identity_response( true, 'different-repository-id' ) ) );
 		$provider = $this->provider( $this->private_secrets() );
 
-		try {
-			$provider->prepare_archive( $this->archive_request( self::COMMIT, true, 'private-profile', 'main' ) );
-			self::fail( 'A repository identity mismatch must prevent deployment.' );
-		} catch ( ProviderRequestFailed $exception ) {
-			self::assertSame( 409, $exception->getCode() );
-			self::assertSame( 'repository_identity_changed', $exception->failure->reason );
-			self::assertSame( 'The repository provider request failed.', $exception->getMessage() );
-		}
-
+		$exception = self::assert_throws(
+			ProviderRequestFailed::class,
+			fn () => $provider->prepare_archive( $this->archive_request( self::COMMIT, true, 'private-profile', 'main' ) ),
+			'A repository identity mismatch must prevent deployment.',
+			'The repository provider request failed.'
+		);
+		self::assertSame( 409, $exception->getCode() );
+		self::assertSame( 'repository_identity_changed', $exception->failure->reason );
 		self::assertCount( 1, repository_resolver_http_requests() );
 		$this->assert_no_archive_hooks();
 	}
@@ -169,23 +150,23 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		repository_resolver_http_queue( $responses );
 		$provider = $this->provider( $this->private_secrets() );
 
-		try {
-			$provider->prepare_archive( $this->archive_request( self::COMMIT, true, 'private-profile', 'main' ) );
-			self::fail( 'A failed GitHub branch-head lookup must prevent deployment.' );
-		} catch ( ProviderRequestFailed $exception ) {
-			self::assertSame( $expected_reason, $exception->failure->reason );
-			self::assertSame( $expected_code, $exception->getCode() );
-			self::assertSame( 'The repository provider request failed.', $exception->getMessage() );
-			self::assertStringNotContainsString( self::TOKEN, $exception->getMessage() );
-			self::assertStringNotContainsString( 'upstream-response-canary', $exception->getMessage() );
-			// A trace prints string arguments cut to 15 characters, so the prefix is what a leaked argument would show.
-			$chain = '';
-			for ( $link = $exception; null !== $link; $link = $link->getPrevious() ) {
-				$chain .= $link->getMessage() . $link->getTraceAsString();
-			}
-			self::assertStringNotContainsString( substr( self::TOKEN, 0, 12 ), $chain );
-			self::assertStringNotContainsString( 'upstream-resp', $chain );
+		$exception = self::assert_throws(
+			ProviderRequestFailed::class,
+			fn () => $provider->prepare_archive( $this->archive_request( self::COMMIT, true, 'private-profile', 'main' ) ),
+			'A failed GitHub branch-head lookup must prevent deployment.',
+			'The repository provider request failed.'
+		);
+		self::assertSame( $expected_reason, $exception->failure->reason );
+		self::assertSame( $expected_code, $exception->getCode() );
+		self::assertStringNotContainsString( self::TOKEN, $exception->getMessage() );
+		self::assertStringNotContainsString( 'upstream-response-canary', $exception->getMessage() );
+		// A trace prints string arguments cut to 15 characters, so the prefix is what a leaked argument would show.
+		$chain = '';
+		for ( $link = $exception; null !== $link; $link = $link->getPrevious() ) {
+			$chain .= $link->getMessage() . $link->getTraceAsString();
 		}
+		self::assertStringNotContainsString( substr( self::TOKEN, 0, 12 ), $chain );
+		self::assertStringNotContainsString( 'upstream-resp', $chain );
 
 		$requests = repository_resolver_http_requests();
 		self::assertSame( $urls, array_column( $requests, 'url' ) );
@@ -198,9 +179,7 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		$this->assert_no_archive_hooks();
 	}
 
-	/**
-	 * @return array<string, array{mixed, int, string, 3?:int}>
-	 */
+	/** @return array<string, array{mixed, int, string, 3?:int}> */
 	public static function branch_head_failure_provider(): array {
 		return array(
 			'transport error'     => array( new RepositoryResolverWpError( 'http_request_failed' ), 504, 'transport_other' ),
@@ -223,49 +202,37 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 		);
 	}
 
-	public function test_manual_branch_resolves_once_to_an_immutable_git_hub_commit(): void {
-		repository_resolver_http_queue(
-			array(
-				$this->repository_identity_response(),
-				self::http_response( 200, strtoupper( self::COMMIT ) ),
-			)
-		);
-		$archive  = $this->provider( new RepositoryResolverSecretsStub() )
-			->prepare_archive( $this->archive_request( 'release', false ) );
-		$requests = repository_resolver_http_requests();
+	public function test_manual_branch_tag_and_commit_resolve_once_to_immutable_git_hub_commits(): void {
+		foreach ( array( 'release', 'v1.2.3', strtoupper( self::COMMIT ) ) as $ref ) {
+			repository_resolver_http_queue( array( $this->repository_identity_response(), self::http_response( 200, strtoupper( self::COMMIT ) ) ) );
+			$archive  = $this->provider( new RepositoryResolverSecretsStub() )->prepare_archive( $this->archive_request( $ref, false ) );
+			$requests = repository_resolver_http_requests();
 
-		self::assertCount( 2, $requests );
-		self::assertSame( self::REPO_API . '/zipball/' . self::COMMIT, $archive->get_url() );
-		self::assertSame( self::COMMIT, $archive->get_resolved_ref() );
-		self::assertSame( 'application/vnd.github.sha', $requests[1]['arguments']['headers']['Accept'] );
-		self::assertSame( 128, $requests[1]['arguments']['limit_response_size'] );
-		$archive->verify_current_head();
-		self::assertCount( 2, repository_resolver_http_requests() );
-		self::assertCount( 1, authenticated_archive_filters( 'http_request_args' ) );
-		$archive->cleanup();
-		$this->assert_no_archive_hooks();
+			self::assertCount( 2, $requests, $ref );
+			self::assertSame( self::REPO_API . '/zipball/' . self::COMMIT, $archive->get_url(), $ref );
+			self::assertSame( self::COMMIT, $archive->get_resolved_ref(), $ref );
+			self::assertSame( 'application/vnd.github.sha', $requests[1]['arguments']['headers']['Accept'], $ref );
+			self::assertSame( 128, $requests[1]['arguments']['limit_response_size'], $ref );
+			$archive->verify_current_head();
+			self::assertCount( 2, repository_resolver_http_requests(), $ref );
+			self::assertCount( 1, authenticated_archive_filters( 'http_request_args' ), $ref );
+			$archive->cleanup();
+			$this->assert_no_archive_hooks();
+		}
 	}
 
 	public function test_manual_ref_rejects_an_oversized_sha_only_response_at_the_bounded_http_layer(): void {
-		repository_resolver_http_queue(
-			array(
-				$this->repository_identity_response(),
-				self::http_response( 200, str_repeat( 'a', 200 ) ),
-			)
+		repository_resolver_http_queue( array( $this->repository_identity_response(), self::http_response( 200, str_repeat( 'a', 200 ) ) ) );
+
+		$exception = self::assert_throws(
+			ProviderRequestFailed::class,
+			fn () => $this->provider( new RepositoryResolverSecretsStub() )->prepare_archive( $this->archive_request( 'release', false ) ),
+			'An oversized SHA-only response must not be accepted as an immutable ref.',
+			'The repository provider request failed.'
 		);
-
-		try {
-			$this->provider( new RepositoryResolverSecretsStub() )
-				->prepare_archive( $this->archive_request( 'release', false ) );
-			self::fail( 'An oversized SHA-only response must not be accepted as an immutable ref.' );
-		} catch ( ProviderRequestFailed $exception ) {
-			self::assertSame( 502, $exception->getCode() );
-			self::assertSame( 'response_invalid', $exception->failure->reason );
-			self::assertSame( 'The repository provider request failed.', $exception->getMessage() );
-		}
-
-		$requests = repository_resolver_http_requests();
-		self::assertSame( 128, $requests[1]['arguments']['limit_response_size'] );
+		self::assertSame( 502, $exception->getCode() );
+		self::assertSame( 'response_invalid', $exception->failure->reason );
+		self::assertSame( 128, repository_resolver_http_requests()[1]['arguments']['limit_response_size'] );
 	}
 
 	public function test_automatic_archive_rechecks_the_branch_immediately_before_mutation(): void {
@@ -277,48 +244,27 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 				$this->branch_response( 'main', self::MOVED_COMMIT ),
 			)
 		);
-		$archive = $this->provider( new RepositoryResolverSecretsStub() )
-			->prepare_archive( $this->archive_request( self::COMMIT, false, null, 'main' ) );
+		$archive = $this->provider( new RepositoryResolverSecretsStub() )->prepare_archive( $this->archive_request( self::COMMIT, false, null, 'main' ) );
 
-		try {
-			$archive->verify_current_head();
-			self::fail( 'The second GitHub head check must reject a branch that moved before mutation.' );
-		} catch ( StaleDeployment $exception ) {
-			self::assertSame( 409, $exception->getCode() );
-		}
-
+		$exception = self::assert_throws(
+			StaleDeployment::class,
+			static fn () => $archive->verify_current_head(),
+			'The second GitHub head check must reject a branch that moved before mutation.'
+		);
+		self::assertSame( 409, $exception->getCode() );
 		self::assertCount( 4, repository_resolver_http_requests() );
-	}
-
-	public function test_manual_tag_and_commit_also_resolve_to_immutable_git_hub_commits(): void {
-		foreach ( array( 'v1.2.3', strtoupper( self::COMMIT ) ) as $ref ) {
-			repository_resolver_http_queue(
-				array(
-					$this->repository_identity_response(),
-					self::http_response( 200, strtoupper( self::COMMIT ) ),
-				)
-			);
-			$archive = $this->provider( new RepositoryResolverSecretsStub() )
-				->prepare_archive( $this->archive_request( $ref, false ) );
-
-			self::assertSame( self::COMMIT, $archive->get_resolved_ref(), $ref );
-			self::assertStringEndsWith( '/zipball/' . self::COMMIT, $archive->get_url(), $ref );
-			self::assertCount( 2, repository_resolver_http_requests(), $ref );
-			$archive->cleanup();
-		}
 	}
 
 	public function test_expected_branch_rejects_non_commit_ref_before_http_or_archive_authentication(): void {
 		$secrets  = $this->private_secrets();
 		$provider = $this->provider( $secrets );
 
-		try {
-			$provider->prepare_archive( $this->archive_request( 'main', true, 'private-profile', 'main' ) );
-			self::fail( 'An expected branch must be paired with an immutable commit.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 400, $exception->getCode() );
-		}
-
+		$exception = self::assert_throws(
+			RuntimeException::class,
+			fn () => $provider->prepare_archive( $this->archive_request( 'main', true, 'private-profile', 'main' ) ),
+			'An expected branch must be paired with an immutable commit.'
+		);
+		self::assertSame( 400, $exception->getCode() );
 		self::assertSame( array(), repository_resolver_http_requests() );
 		self::assertSame( array(), $secrets->lookups );
 		$this->assert_no_archive_hooks();
@@ -342,29 +288,23 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 
 		foreach ( $hostile as $candidate ) {
 			$arguments = $callback( array( 'headers' => array( 'Existing' => 'value' ) ), $candidate );
-
 			self::assertSame( array( 'Existing' => 'value' ), $arguments['headers'], $candidate );
 			self::assertCount( 2, authenticated_archive_filters( 'http_request_args' ), $candidate );
 		}
 
 		$arguments = $callback( array( 'headers' => array( 'Existing' => 'value' ) ), $url );
-
 		self::assertSame( 'value', $arguments['headers']['Existing'] );
 		self::assertSame( 'Bearer ' . self::TOKEN, $arguments['headers']['Authorization'] );
 		self::assertCount( 1, authenticated_archive_filters( 'http_request_args' ) );
 		self::assertCount( 1, authenticated_archive_actions( AuthenticatedPreparedArchive::REDIRECT_HOOK ) );
-		self::assertSame(
-			array( 'private-profile', 'private-profile', 'private-profile', 'private-profile' ),
-			$secrets->lookups
+		self::assertSame( array( 'private-profile', 'private-profile', 'private-profile', 'private-profile' ), $secrets->lookups );
+
+		$exception = self::assert_throws(
+			RuntimeException::class,
+			static fn () => $callback( array( 'headers' => array() ), $url ),
+			'Consumed GitHub archive authentication must not be inherited by a later request.'
 		);
-
-		try {
-			$callback( array( 'headers' => array() ), $url );
-			self::fail( 'Consumed GitHub archive authentication must not be inherited by a later request.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertStringNotContainsString( self::TOKEN, $exception->getMessage() );
-		}
-
+		self::assertStringNotContainsString( self::TOKEN, $exception->getMessage() );
 		$archive->cleanup();
 		$this->assert_no_archive_hooks();
 	}
@@ -382,20 +322,13 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 			'Existing'      => 'value',
 		);
 
-		call_user_func_array(
-			$redirect_callback,
-			array( &$location, &$unrelated_headers, null, array(), (object) array( 'url' => 'https://example.test/' ) )
-		);
+		$redirect_callback( $location, $unrelated_headers, null, array(), (object) array( 'url' => 'https://example.test/' ) );
 		self::assertArrayHasKey( 'Authorization', $unrelated_headers );
 
-		call_user_func_array(
-			$redirect_callback,
-			array( &$location, &$archive_headers, null, array( 'hooks' => new stdClass() ), (object) array( 'url' => $url ) )
-		);
+		$redirect_callback( $location, $archive_headers, null, array( 'hooks' => new stdClass() ), (object) array( 'url' => $url ) );
 		self::assertArrayNotHasKey( 'authorization', $archive_headers );
 		self::assertSame( 'value', $archive_headers['Existing'] );
 		self::assertStringNotContainsString( self::TOKEN, $location );
-
 		$archive->cleanup();
 		$this->assert_no_archive_hooks();
 	}
@@ -409,13 +342,9 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 				$this->branch_response( 'main', self::COMMIT ),
 			)
 		);
-		$archive = $this->provider( $this->private_secrets() )
-			->prepare_archive( $this->archive_request( self::COMMIT, true, 'private-profile', 'main' ) );
+		$archive = $this->provider( $this->private_secrets() )->prepare_archive( $this->archive_request( self::COMMIT, true, 'private-profile', 'main' ) );
 
-		authenticated_archive_filters( 'http_request_args' )[1]['callback'](
-			array( 'headers' => array() ),
-			$archive->get_url()
-		);
+		authenticated_archive_filters( 'http_request_args' )[1]['callback']( array( 'headers' => array() ), $archive->get_url() );
 		$archive->verify_current_head();
 		self::assertCount( 4, repository_resolver_http_requests() );
 
@@ -425,15 +354,8 @@ final class GitHubArchiveHostIntegrationTest extends TestCase {
 	}
 
 	private function private_immutable_archive( RepositoryResolverSecretsStub $secrets ): AuthenticatedPreparedArchive {
-		repository_resolver_http_queue(
-			array(
-				$this->repository_identity_response( true ),
-				self::http_response( 200, self::COMMIT ),
-			)
-		);
-		$archive = $this->provider( $secrets )
-			->prepare_archive( $this->archive_request( 'release', true, 'private-profile' ) );
-
+		repository_resolver_http_queue( array( $this->repository_identity_response( true ), self::http_response( 200, self::COMMIT ) ) );
+		$archive = $this->provider( $secrets )->prepare_archive( $this->archive_request( 'release', true, 'private-profile' ) );
 		self::assertInstanceOf( AuthenticatedPreparedArchive::class, $archive );
 
 		return $archive;

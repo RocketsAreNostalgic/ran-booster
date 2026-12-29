@@ -123,6 +123,45 @@ final class PortabilityFieldErrorCodeTest extends TestCase {
 		);
 	}
 
+	/** @return array<string, array{bool, ?string, ?string}> */
+	public static function export_password_acceptance_cases(): array {
+		return array(
+			'unprotected without credentials'      => array( false, null, null ),
+			'exact 20-char minimum variety'        => array( true, '01234567890123456789', '01234567890123456789' ),
+			'matching passphrase with credentials' => array( true, 'correct-horse-battery-staple', 'correct-horse-battery-staple' ),
+		);
+	}
+
+	#[DataProvider( 'export_password_acceptance_cases' )]
+	public function test_handle_export_accepts_unprotected_and_minimum_valid_passwords_without_password_error_code(
+		bool $include_credentials,
+		?string $password,
+		?string $confirmation
+	): void {
+		$GLOBALS['ran_booster_repository_admin_allowed']     = true;
+		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = true;
+		$_POST['response_format']                            = 'json';
+		$_POST['packages']                                   = array( 'plugin' => array( 'example/example.php' ) );
+		if ( $include_credentials ) {
+			$_POST['credentials'] = array( 'gh' => array( 'valid-profile' ) );
+		}
+		if ( null !== $password ) {
+			$_POST['password'] = $password;
+		}
+		if ( null !== $confirmation ) {
+			$_POST['password_confirmation'] = $confirmation;
+		}
+
+		$result = $this->controller()->handle_export();
+
+		self::assertIsArray( $result );
+		self::assertFalse( $result['success'] );
+		self::assertSame( 400, $result['status'] );
+		self::assertSame( 'The selected packages or repository credentials changed or are invalid. Reload this page and try again.', $result['data']['message'] );
+		self::assertArrayNotHasKey( 'code', $result['data'] );
+		self::assertArrayNotHasKey( 'field', $result['data'] );
+	}
+
 	public function test_handle_export_general_refusal_omits_field_error_routing_metadata(): void {
 		$GLOBALS['ran_booster_repository_admin_allowed']     = true;
 		$GLOBALS['ran_booster_repository_admin_nonce_valid'] = true;

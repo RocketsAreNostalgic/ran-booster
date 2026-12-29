@@ -255,6 +255,100 @@ final class PortabilityViewTest extends TestCase {
 		self::assert_omits_all( $review_html, array( 'Available to connect', '<script>' ) );
 	}
 
+	public function test_review_escapes_exact_selections_comparison_diffs_source_labels_and_requirement_dependencies(): void {
+		$html = $this->render_review_fragment(
+			array(
+				$this->row( 'Demo', 'demo/demo.php', 'adopt', 'Repository owner/<script>repo</script> verified.' ) + array(
+					'source'              => array(
+						'provider_label' => 'Git<Hub>',
+						'repository'     => 'owner/<script>repo</script>',
+						'kind'           => 'branch',
+						'branch'         => 'feat/<img src=x>',
+						'subdirectory'   => 'sub/<b>dir</b>',
+						'channel'        => null,
+					),
+					'repository_conflict' => true,
+					'comparison'          => array(
+						'state'               => 'different',
+						'differences'         => array( 'repository', 'source' ),
+						'current'             => array(
+							'repository' => '<script>current</script>',
+							'source'     => array(
+								'kind'   => 'branch',
+								'branch' => 'old<branch>',
+							),
+						),
+						'requested'           => array(
+							'repository' => '<img src=x>',
+							'source'     => array(
+								'kind'    => 'release_asset',
+								'channel' => 'stable',
+							),
+						),
+						'requested_selection' => array(
+							'commit'          => str_repeat( 'a', 40 ),
+							'release_id'      => 'release<id>',
+							'tag'             => 'tag<script>',
+							'version'         => '1.0.0<version>',
+							'artifact_id'     => 'artifact<id>',
+							'artifact_sha256' => str_repeat( 'b', 64 ),
+							'artifact_size'   => 1234,
+						),
+					),
+					'requirements'        => array(
+						'basis'        => 'installed_headers',
+						'checks'       => array(
+							'requires_php'       => 'failed',
+							'requires_wordpress' => 'not_supplied',
+						),
+						'dependencies' => array(
+							'<script>parent</script>' => 'missing',
+							'included'                => 'selected',
+						),
+					),
+				),
+				$this->row( 'Rel', 'rel/rel.php', 'install', 'Ready.' ) + array(
+					'source' => array(
+						'provider_label' => 'GitHub',
+						'repository'     => 'owner/rel',
+						'kind'           => 'release_asset',
+						'branch'         => null,
+						'subdirectory'   => null,
+						'channel'        => 'nightly<script>',
+					),
+				),
+			),
+			requirements_summary: array(
+				'requires_php' => array(
+					'minimum'      => '99.0',
+					'declared'     => 1,
+					'not_declared' => 0,
+					'missing'      => 1,
+				),
+			)
+		);
+
+		self::assert_contains_all(
+			$html,
+			array(
+				'Git&lt;Hub&gt;: owner/&lt;script&gt;repo&lt;/script&gt; · Branch: feat/&lt;img src=x&gt; · Subdirectory: sub/&lt;b&gt;dir&lt;/b&gt;',
+				'GitHub: owner/rel · Releases (nightly&lt;script&gt;)',
+				'&lt;script&gt;current&lt;/script&gt;',
+				'&lt;img src=x&gt;',
+				'<code>' . str_repeat( 'a', 40 ) . '</code>',
+				'<code>release&lt;id&gt;</code>',
+				'<code>tag&lt;script&gt;</code>',
+				'<code>1.0.0&lt;version&gt;</code>',
+				'<code>artifact&lt;id&gt;</code>',
+				'<code>' . str_repeat( 'b', 64 ) . '</code>',
+				'<code>1234</code>',
+				'<strong>PHP minimum</strong>: <code>99.0</code>.',
+				'&lt;script&gt;parent&lt;/script&gt;',
+			)
+		);
+		self::assert_omits_all( $html, array( '<script>', '<img src=x>', '<b>dir</b>', 'Releases (Stable)' ) );
+	}
+
 	public function test_controller_render_review_forwards_provider_extension_icons(): void {
 		$brand_path = 'M2 2h12v12H2z';
 		$providers  = new ProviderRegistry();
@@ -340,14 +434,16 @@ final class PortabilityViewTest extends TestCase {
 	}
 
 	/**
-	 * @param list<array<string, mixed>> $rows
-	 * @param list<array<string, mixed>> $credential_rows
-	 * @param list<int>|null             $selected_rows
+	 * @param list<array<string, mixed>>   $rows
+	 * @param list<array<string, mixed>>   $credential_rows
+	 * @param list<int>|null               $selected_rows
+	 * @param array<string, mixed>         $requirements_summary
 	 */
-	private function render_review_fragment( array $rows, array $credential_rows = array(), ?array $selected_rows = null ): string {
+	private function render_review_fragment( array $rows, array $credential_rows = array(), ?array $selected_rows = null, array $requirements_summary = array() ): string {
 		$vars = array(
-			'portability_review_rows'     => $rows,
-			'portability_credential_rows' => $credential_rows,
+			'portability_review_rows'          => $rows,
+			'portability_credential_rows'      => $credential_rows,
+			'portability_requirements_summary' => $requirements_summary,
 		) + ( null !== $selected_rows ? array( 'portability_selected_rows' => $selected_rows ) : array() );
 		return $this->render_template( 'portability-review.php', $vars );
 	}

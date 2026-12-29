@@ -22,6 +22,7 @@ use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PackageStorageOperation;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\ThemeNotFound;
+use RAN\Tests\Support\AssertsExceptions;
 use RuntimeException;
 
 /**
@@ -30,6 +31,7 @@ use RuntimeException;
  * Each phase runs in its own process because it defines the global WordPress functions.
  */
 final class PackageStorageFailureEarlyTranslationTest extends TestCase {
+	use AssertsExceptions;
 
 	/** @var array<string, string> */
 	private const STORAGE_FACTORIES = array(
@@ -87,15 +89,15 @@ final class PackageStorageFailureEarlyTranslationTest extends TestCase {
 		self::assertStringStartsWith( '[translated] ', $unverified );
 		self::assertStringContainsString( 'The saved state may have changed', $unverified );
 
-		foreach ( $this->domain_failure_messages() as $label => [ $actual, , $after ] ) {
-			self::assertSame( '[translated] ' . $after, $actual, $label );
+		foreach ( $this->domain_failure_messages() as $label => $entry ) {
+			self::assertSame( '[translated] ' . ( $entry[2] ?? $entry[1] ), $entry[0], $label );
 		}
 	}
 
 	/**
 	 * Build every domain failure message after global WordPress doubles are loaded.
 	 *
-	 * @return array<string, array{string, string, string}>
+	 * @return array<string, array{0: string, 1: string, 2?: string}>
 	 */
 	private function domain_failure_messages(): array {
 		$active_attempt = array(
@@ -107,11 +109,11 @@ final class PackageStorageFailureEarlyTranslationTest extends TestCase {
 		);
 
 		return array(
-			'database compatibility message'     => array( ( new DatabaseCompatibilityFailure( 'sqlite' ) )->getMessage(), DatabaseCompatibilityFailure::REQUIREMENT, DatabaseCompatibilityFailure::REQUIREMENT ),
-			'database compatibility requirement' => array( DatabaseCompatibilityFailure::translated_requirement(), DatabaseCompatibilityFailure::REQUIREMENT, DatabaseCompatibilityFailure::REQUIREMENT ),
-			'database lifecycle message'         => array( ( new DatabaseLifecycleFailure( 'missing_table' ) )->getMessage(), DatabaseLifecycleFailure::REQUIREMENT, DatabaseLifecycleFailure::REQUIREMENT ),
-			'database lifecycle summary'         => array( DatabaseLifecycleFailure::translated_summary(), DatabaseLifecycleFailure::SUMMARY, DatabaseLifecycleFailure::SUMMARY ),
-			'database lifecycle requirement'     => array( DatabaseLifecycleFailure::translated_requirement(), DatabaseLifecycleFailure::REQUIREMENT, DatabaseLifecycleFailure::REQUIREMENT ),
+			'database compatibility message'     => array( ( new DatabaseCompatibilityFailure( 'sqlite' ) )->getMessage(), DatabaseCompatibilityFailure::REQUIREMENT ),
+			'database compatibility requirement' => array( DatabaseCompatibilityFailure::translated_requirement(), DatabaseCompatibilityFailure::REQUIREMENT ),
+			'database lifecycle message'         => array( ( new DatabaseLifecycleFailure( 'missing_table' ) )->getMessage(), DatabaseLifecycleFailure::REQUIREMENT ),
+			'database lifecycle summary'         => array( DatabaseLifecycleFailure::translated_summary(), DatabaseLifecycleFailure::SUMMARY ),
+			'database lifecycle requirement'     => array( DatabaseLifecycleFailure::translated_requirement(), DatabaseLifecycleFailure::REQUIREMENT ),
 			'deployment unavailable'             => array( DeploymentStorageFailure::unavailable()->getMessage(), 'ran_booster_deployment_storage_unavailable', 'Booster could not safely store deployment state.' ),
 			'deployment inconsistent'            => array( DeploymentStorageFailure::inconsistent()->getMessage(), 'ran_booster_deployment_storage_inconsistent', 'Booster could not verify persisted deployment state.' ),
 			'deployment folder managed'          => array( DeploymentStorageFailure::folder_managed()->getMessage(), 'ran_booster_deployment_storage_inconsistent', 'Booster could not verify persisted deployment state.' ),
@@ -128,22 +130,11 @@ final class PackageStorageFailureEarlyTranslationTest extends TestCase {
 			'theme not found generic'            => array( ThemeNotFound::for_identifier()->getMessage(), 'ran_booster_theme_not_found', 'Theme not found.' ),
 			'theme not found named'              => array( ThemeNotFound::for_identifier( 'demo-theme' )->getMessage(), 'ran_booster_theme_not_found', 'Theme "demo-theme" not found.' ),
 			'unsupported runtime multisite'      => array( UnsupportedRuntimeException::multisite()->getMessage(), UnsupportedRuntimeException::ERROR_CODE, 'Booster managed operations are unavailable on WordPress Multisite.' ),
-			'guard self update blocked'          => array( $this->capture_runtime_message( static fn () => PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE ) ), 'ran_booster_self_update_blocked', 'Booster cannot manage its own plugin files.' ),
-			'guard target count exceeded'        => array( $this->capture_runtime_message( static fn () => PackageMutationGuard::assert_deployment_target_count( PackageMutationGuard::MAX_DEPLOYMENT_TARGETS + 1 ) ), 'ran_booster_target_count_exceeded', 'A webhook delivery matches too many managed packages.' ),
-			'credential usage db unavailable'    => array( $this->capture_runtime_message( static fn () => ( new CredentialUsageReader( new \stdClass() ) )->read( 'gh', 'cred_1' ) ), 'ran_booster_credential_usage_db_unavailable', 'Booster could not verify repository credential usage because database storage is unavailable.' ),
-			'credential reassign db unavailable' => array( $this->capture_runtime_message( static fn () => ( new CredentialUsageReader( new \stdClass() ) )->reassign( 'gh', 'cred_1', null ) ), 'ran_booster_credential_reassign_db_unavailable', 'Booster could not reassign connected packages because database storage is unavailable.' ),
+			'guard self update blocked'          => array( self::assert_throws( RuntimeException::class, static fn () => PackageMutationGuard::assert_plugin_file_allowed( PackageMutationGuard::BOOSTER_PLUGIN_FILE ) )->getMessage(), 'ran_booster_self_update_blocked', 'Booster cannot manage its own plugin files.' ),
+			'guard target count exceeded'        => array( self::assert_throws( RuntimeException::class, static fn () => PackageMutationGuard::assert_deployment_target_count( PackageMutationGuard::MAX_DEPLOYMENT_TARGETS + 1 ) )->getMessage(), 'ran_booster_target_count_exceeded', 'A webhook delivery matches too many managed packages.' ),
+			'credential usage db unavailable'    => array( self::assert_throws( RuntimeException::class, static fn () => ( new CredentialUsageReader( new \stdClass() ) )->read( 'gh', 'cred_1' ) )->getMessage(), 'ran_booster_credential_usage_db_unavailable', 'Booster could not verify repository credential usage because database storage is unavailable.' ),
+			'credential reassign db unavailable' => array( self::assert_throws( RuntimeException::class, static fn () => ( new CredentialUsageReader( new \stdClass() ) )->reassign( 'gh', 'cred_1', null ) )->getMessage(), 'ran_booster_credential_reassign_db_unavailable', 'Booster could not reassign connected packages because database storage is unavailable.' ),
 		);
-	}
-
-	/** @param callable(): mixed $callback */
-	private function capture_runtime_message( callable $callback ): string {
-		try {
-			$callback();
-		} catch ( RuntimeException $exception ) {
-			return $exception->getMessage();
-		}
-
-		self::fail( 'Expected RuntimeException to be thrown.' );
 	}
 
 	private function define_wordpress_functions( bool $init_has_run ): void {

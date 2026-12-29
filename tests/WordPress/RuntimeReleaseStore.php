@@ -1,4 +1,9 @@
 <?php
+/**
+ * In-memory ManagedReleaseStore test double recording source transitions and channel changes.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -8,20 +13,18 @@ use RAN\PackageSource;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
 
+/** Records managed release transitions and channel changes without database I/O. */
 final class RuntimeReleaseStore extends ManagedReleaseStore {
 
 	/** @var list<array<string, mixed>> */
 	public array $transitions = array();
-
 	/** @var list<array<string, mixed>> */
-	public array $channel_changes = array();
-
+	public array $channel_changes              = array();
 	public ?\Throwable $transition_failure     = null;
 	public ?\Throwable $channel_change_failure = null;
 
 	/** @param array<string, ManagedReleaseConfiguration> $configurations */
-	public function __construct( private array $configurations = array() ) {
-	}
+	public function __construct( private array $configurations = array() ) {}
 
 	public function configuration( string $type, string $identifier ): ?ManagedReleaseConfiguration {
 		return $this->configurations[ $type . "\0" . $identifier ] ?? null;
@@ -31,20 +34,9 @@ final class RuntimeReleaseStore extends ManagedReleaseStore {
 		$this->configurations[ $type . "\0" . $identifier ] = $configuration;
 	}
 
-	public function require_transition_ready(): void {
-	}
+	public function require_transition_ready(): void {}
 
-	public function transition(
-		string $type,
-		string $identifier,
-		PackageSource $expected_source,
-		int $expected_revision,
-		PackageSource $new_source,
-		?ManagedReleaseConfiguration $configuration,
-		int $user_id,
-		string $expected_adoption_token,
-		?string $branch = null
-	): bool {
+	public function transition( string $type, string $identifier, PackageSource $expected_source, int $expected_revision, PackageSource $new_source, ?ManagedReleaseConfiguration $configuration, int $user_id, string $expected_adoption_token, ?string $branch = null ): bool {
 		if ( null !== $this->transition_failure ) {
 			throw $this->transition_failure;
 		}
@@ -59,18 +51,10 @@ final class RuntimeReleaseStore extends ManagedReleaseStore {
 			'adoption_token'    => $expected_adoption_token,
 			'branch'            => $branch,
 		);
-
 		return true;
 	}
 
-	public function change_channel(
-		string $type,
-		string $identifier,
-		int $expected_revision,
-		string $channel,
-		int $user_id,
-		string $expected_adoption_token
-	): bool {
+	public function change_channel( string $type, string $identifier, int $expected_revision, string $channel, int $user_id, string $expected_adoption_token ): bool {
 		if ( null !== $this->channel_change_failure ) {
 			throw $this->channel_change_failure;
 		}
@@ -82,7 +66,6 @@ final class RuntimeReleaseStore extends ManagedReleaseStore {
 			'user_id'           => $user_id,
 			'adoption_token'    => $expected_adoption_token,
 		);
-
 		return true;
 	}
 }

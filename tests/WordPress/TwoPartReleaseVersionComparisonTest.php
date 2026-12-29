@@ -14,6 +14,7 @@ require_once __DIR__ . '/../Deployment/PackageMutationGuardWordPressFunctions.ph
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\ProspectiveReleaseResult;
 use RAN\Deployment\DeploymentPolicy;
@@ -30,12 +31,11 @@ use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-use RuntimeException;
 
 /** Verifies semantic two-part installed header comparison across prospective installs and native registrar announcements. */
 final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTestCase {
 
-	private const FINGERPRINT = 'v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+	private const string FINGERPRINT = 'v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 	/** @var list<TestReleaseArtifactCustody> */
 	private array $custodies = array();
@@ -64,20 +64,10 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 		$this->custodies = array();
 	}
 
-	/** @return array<string, array{string, ?DeploymentPolicy}> */
-	public static function fresh_install_two_part_cases(): array {
-		return array(
-			'new release install'      => array( 'install', null ),
-			'one-shot release install' => array( 'one_shot', null ),
-			'blueprint release apply'  => array( 'blueprint', DeploymentPolicy::DISABLED ),
-		);
-	}
-
-	#[DataProvider( 'fresh_install_two_part_cases' )]
-	public function test_fresh_release_install_flows_adopt_two_part_installed_header(
-		string $flow,
-		?DeploymentPolicy $expected_policy
-	): void {
+	#[TestWith( array( 'install', null ), 'new release install' )]
+	#[TestWith( array( 'one_shot', null ), 'one-shot release install' )]
+	#[TestWith( array( 'blueprint', DeploymentPolicy::DISABLED ), 'blueprint release apply' )]
+	public function test_fresh_release_install_flows_adopt_two_part_installed_header( string $flow, ?DeploymentPolicy $expected_policy ): void {
 		$facade = $this->prospective_harness();
 		$result = match ( $flow ) {
 			'install'   => $facade->install( 'plugin', self::repo_request(), '42', 'v1.2', self::FINGERPRINT, 'stable' ),
@@ -86,44 +76,23 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 			default     => self::fail( 'Unknown install flow: ' . $flow ),
 		};
 
-		self::assertTrue( $result->successful() );
-		self::assertSame( 'installed', $result->code() );
-		self::assertSame( self::NATIVE_PLUGIN, $result->data()['identifier'] ?? null );
-		self::assertSame( '1.2.0', $result->data()['version'] ?? null );
-		self::assertSame( 1, $this->install_calls );
-		self::assertSame( 1, $this->adoption_calls );
-		self::assertSame( PackageSource::RELEASE_ASSET, $this->adopted_package?->get_source() );
-		if ( null !== $expected_policy ) {
-			self::assertSame( $expected_policy, $this->adopted_package->get_deployment_policy() );
-		}
-		self::assertCount( 1, Recorder::fired() );
-		self::assertSame( 'v1.2', Recorder::fired()[0]['release_tag'] ?? null );
-	}
-
-	/** @return array<string, array{string, string}> */
-	public static function connect_two_part_cases(): array {
-		return array(
-			'upgrade from two-part 1.0 to two-part 1.2' => array( '1.0', '1.2' ),
-			'reinstall same two-part 1.2 header'        => array( '1.2', '1.2' ),
+		self::assertSame(
+			array( true, 'installed', self::NATIVE_PLUGIN, '1.2.0', 1, 1, PackageSource::RELEASE_ASSET, 1, 'v1.2' ),
+			array( $result->successful(), $result->code(), $result->data()['identifier'] ?? null, $result->data()['version'] ?? null, $this->install_calls, $this->adoption_calls, $this->adopted_package?->get_source(), count( Recorder::fired() ), Recorder::fired()[0]['release_tag'] ?? null )
 		);
+		if ( null !== $expected_policy ) {
+			self::assertSame( $expected_policy, $this->adopted_package?->get_deployment_policy() );
+		}
 	}
 
-	#[DataProvider( 'connect_two_part_cases' )]
-	public function test_connect_installed_copy_adopts_two_part_installed_header(
-		string $prior_installed_version,
-		string $updated_installed_version
-	): void {
-		$facade = $this->prospective_harness( $prior_installed_version, '1.2.0', true, $updated_installed_version, $prior_installed_version );
-		$result = $this->install_connected( $facade, false );
-
-		self::assertTrue( $result->successful() );
-		self::assertSame( 'connected', $result->code() );
-		self::assertSame( self::NATIVE_PLUGIN, $result->data()['identifier'] ?? null );
-		self::assertSame( '1.2.0', $result->data()['version'] ?? null );
-		self::assertSame( 1, $this->update_calls );
-		self::assertSame( 1, $this->adoption_calls );
-		self::assertCount( 1, Recorder::fired() );
-		self::assertSame( 'v1.2', Recorder::fired()[0]['release_tag'] ?? null );
+	#[TestWith( array( '1.0', '1.2' ), 'upgrade from two-part 1.0 to two-part 1.2' )]
+	#[TestWith( array( '1.2', '1.2' ), 'reinstall same two-part 1.2 header' )]
+	public function test_connect_installed_copy_adopts_two_part_installed_header( string $prior_installed_version, string $updated_installed_version ): void {
+		$result = $this->install_connected( $this->prospective_harness( $prior_installed_version, '1.2.0', true, $updated_installed_version, $prior_installed_version ), false );
+		self::assertSame(
+			array( true, 'connected', self::NATIVE_PLUGIN, '1.2.0', 1, 1, 1, 'v1.2' ),
+			array( $result->successful(), $result->code(), $result->data()['identifier'] ?? null, $result->data()['version'] ?? null, $this->update_calls, $this->adoption_calls, count( Recorder::fired() ), Recorder::fired()[0]['release_tag'] ?? null )
+		);
 	}
 
 	/** @return array<string, array{string, string}> */
@@ -141,25 +110,14 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 	}
 
 	#[DataProvider( 'fail_closed_version_mismatch_cases' )]
-	public function test_new_install_and_blueprint_apply_fail_closed_on_mismatched_or_invalid_headers(
-		string $release_version,
-		string $installed_version
-	): void {
-		$install = $this->prospective_harness( $installed_version, $release_version )
-			->install( 'plugin', self::repo_request(), '42', 'v1.2', self::FINGERPRINT, 'stable' );
-		$this->assert_failed_unmanaged( $install, $installed_version );
-
-		$blueprint = $this->install_blueprint( $this->prospective_harness( $installed_version, $release_version ) );
-		$this->assert_failed_unmanaged( $blueprint, $installed_version );
+	public function test_new_install_and_blueprint_apply_fail_closed_on_mismatched_or_invalid_headers( string $release_version, string $installed_version ): void {
+		$this->assert_failed_unmanaged( $this->prospective_harness( $installed_version, $release_version )->install( 'plugin', self::repo_request(), '42', 'v1.2', self::FINGERPRINT, 'stable' ), $installed_version );
+		$this->assert_failed_unmanaged( $this->install_blueprint( $this->prospective_harness( $installed_version, $release_version ) ), $installed_version );
 	}
 
 	#[DataProvider( 'fail_closed_version_mismatch_cases' )]
-	public function test_connect_installed_copy_fails_closed_on_mismatched_or_invalid_headers(
-		string $release_version,
-		string $installed_version
-	): void {
-		$facade = $this->prospective_harness( '1.0', $release_version, true, $installed_version, '1.0' );
-		$this->assert_failed_unmanaged( $this->install_connected( $facade, true ), $installed_version );
+	public function test_connect_installed_copy_fails_closed_on_mismatched_or_invalid_headers( string $release_version, string $installed_version ): void {
+		$this->assert_failed_unmanaged( $this->install_connected( $this->prospective_harness( '1.0', $release_version, true, $installed_version, '1.0' ), true ), $installed_version );
 	}
 
 	/** @return array<string, array{string, string, ?string, ?string}> */
@@ -176,39 +134,19 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 	}
 
 	#[DataProvider( 'registrar_release_tag_cases' )]
-	public function test_registrar_release_tag_announcement_follows_semantic_header_equality(
-		string $offer_header_version,
-		string $installed_header_version,
-		?string $expected_announced_version,
-		?string $expected_release_tag
-	): void {
+	public function test_registrar_release_tag_announcement_follows_semantic_header_equality( string $offer_header_version, string $installed_header_version, ?string $expected_announced_version, ?string $expected_release_tag ): void {
 		$installed                = new \ArrayObject( array( 'version' => '1.0' ) );
-		[ $registrar, , $facade ] = $this->native_plugin_registrar(
-			$this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ),
-			installed: $installed
-		);
-		$facade->replace_diagnostics(
-			array(
-				'candidate_validation' => array(
-					'code'                   => 'release_identity_verified',
-					'release_tag'            => 'v1.2',
-					'release_version'        => '1.2.0',
-					'package_header_version' => $offer_header_version,
-				),
-			)
-		);
+		[ $registrar, , $facade ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ), installed: $installed );
+		self::offer_release( $facade, '1.2.0', 'v1.2', $offer_header_version );
 
-		self::assertFalse( $registrar->authorize_native_download( false, 'package.zip', new \stdClass(), self::NATIVE_EXTRA ) );
-		self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) );
+		self::admit_and_fence( $registrar );
 		$owner                = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
 		$installed['version'] = $installed_header_version;
 		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'verified_success' );
 
 		self::assertCount( 1, Recorder::fired() );
-		self::assertSame( $expected_announced_version, Recorder::fired()[0]['version'] ?? null );
-		self::assertSame( '1.0', Recorder::fired()[0]['previous_version'] ?? null );
 		self::assertArrayHasKey( 'release_tag', Recorder::fired()[0] );
-		self::assertSame( $expected_release_tag, Recorder::fired()[0]['release_tag'] );
+		self::assertSame( array( $expected_announced_version, '1.0', $expected_release_tag ), array( Recorder::fired()[0]['version'] ?? null, Recorder::fired()[0]['previous_version'] ?? null, Recorder::fired()[0]['release_tag'] ) );
 	}
 
 	private static function repo_id(): string {
@@ -234,11 +172,7 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 	}
 
 	private function assert_failed_unmanaged( ProspectiveReleaseResult $result, string $expected_version ): void {
-		self::assertFalse( $result->successful() );
-		self::assertSame( 'installed_but_unmanaged', $result->code() );
-		self::assertSame( $expected_version, $result->data()['version'] ?? null );
-		self::assertSame( 0, $this->adoption_calls );
-		self::assertSame( array(), Recorder::fired() );
+		self::assertSame( array( false, 'installed_but_unmanaged', $expected_version, 0, array() ), array( $result->successful(), $result->code(), $result->data()['version'] ?? null, $this->adoption_calls, Recorder::fired() ) );
 	}
 
 	private function install_blueprint( NativeProspectiveReleaseFacade $facade ): ProspectiveReleaseResult {
@@ -249,20 +183,9 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 		return $facade->install( 'plugin', self::repo_request(), '42', 'v1.2', self::FINGERPRINT, 'stable', self::NATIVE_PLUGIN, DeploymentPolicy::MANUAL, true, $allow_downgrade, true );
 	}
 
-	/** Build a prospective release facade backed by lightweight in-memory plugin, executor, and artifact doubles. */
-	private function prospective_harness(
-		string $installed_version = '1.2',
-		string $release_version = '1.2.0',
-		bool $installed = false,
-		?string $updated_version = null,
-		?string $connect_version = null
-	): NativeProspectiveReleaseFacade {
+	private function prospective_harness( string $installed_version = '1.2', string $release_version = '1.2.0', bool $installed = false, ?string $updated_version = null, ?string $connect_version = null ): NativeProspectiveReleaseFacade {
 		$this->reset_harness_state( $installed, $installed_version );
-
-		$artifact_path = tempnam( sys_get_temp_dir(), 'ran-booster-two-part-' );
-		if ( false === $artifact_path ) {
-			throw new RuntimeException( 'The test release artifact could not be created.' );
-		}
+		$artifact_path = $this->make_temp_dir( 'ran-booster-two-part-' ) . '/artifact.zip';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test-only temporary artifact.
 		file_put_contents( $artifact_path, 'verified-release-archive' );
 		$custody           = TestReleaseArtifactCustody::from_path( $artifact_path, str_repeat( 'a', 40 ), $release_version );
@@ -288,6 +211,7 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 			}
 		);
 
+		$executor   = $this->createStub( WordPressCorePackageExecutor::class );
 		$on_install = function (): CorePackageExecutionResult {
 			++$this->install_calls;
 			$this->plugin_installed = true;
@@ -298,7 +222,6 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 			$this->plugin_version = $updated_version ?? $this->plugin_version;
 			return CorePackageExecutionResult::succeeded();
 		};
-		$executor   = $this->createStub( WordPressCorePackageExecutor::class );
 		foreach ( array( 'install_plugin', 'install_theme' ) as $method ) {
 			$executor->method( $method )->willReturnCallback( $on_install );
 		}
@@ -307,7 +230,7 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 		}
 
 		$registry     = $this->release_metadata_registry();
-		$make_inspect = static fn ( string $release_id, string $tag_name ): RepositoryReleaseInspection => new RepositoryReleaseInspection( $release_id, $tag_name, $release_version, str_repeat( 'a', 40 ), 'example', 'example.php', self::FINGERPRINT );
+		$make_inspect = static fn ( string $id, string $tag ): RepositoryReleaseInspection => new RepositoryReleaseInspection( $id, $tag, $release_version, str_repeat( 'a', 40 ), 'example', 'example.php', self::FINGERPRINT );
 		$envelope     = static fn ( string $code, mixed $value, string $cleanup ): array => array(
 			'ok'             => true,
 			'code'           => $code,
@@ -318,16 +241,16 @@ final class TwoPartReleaseVersionComparisonTest extends ManagedReleaseRuntimeTes
 			'fault'          => null,
 		);
 		$bridge       = ( new FakeProtocol13ReleaseBridge(
-			inspect_override: static function ( string $provider_code, string $target_type, string $locator, string $release_id, string $tag_name, string $channel, array $context ) use ( $make_inspect, $envelope ): array {
-				unset( $provider_code, $target_type, $locator, $channel );
-				return $envelope( 'release_inspected', FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $make_inspect( $release_id, $tag_name ) ), 'complete' );
+			inspect_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $c, array $ctx ) use ( $make_inspect, $envelope ): array {
+				unset( $p, $t, $l, $c );
+				return $envelope( 'release_inspected', FakeProtocol13ReleaseBridge::inspection_to_facts( $ctx, $make_inspect( $id, $tag ) ), 'complete' );
 			},
-			acquire_override: static function ( string $provider_code, string $target_type, string $locator, string $release_id, string $tag_name, string $channel, ?string $expected_fingerprint, array $context ) use ( $make_inspect, $envelope, $artifact_path, $custody ): array {
-				unset( $provider_code, $target_type, $locator, $channel, $expected_fingerprint );
+			acquire_override: static function ( string $p, string $t, string $l, string $id, string $tag, string $c, ?string $fp, array $ctx ) use ( $make_inspect, $envelope, $artifact_path, $custody ): array {
+				unset( $p, $t, $l, $c, $fp );
 				return $envelope(
 					'release_acquired',
 					array(
-						'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $context, $make_inspect( $release_id, $tag_name ), null, $artifact_path ),
+						'inspection' => FakeProtocol13ReleaseBridge::inspection_to_facts( $ctx, $make_inspect( $id, $tag ), null, $artifact_path ),
 						'artifact'   => $custody,
 					),
 					'retained'

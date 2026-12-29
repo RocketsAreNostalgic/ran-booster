@@ -49,12 +49,8 @@ final class ActivationRequirementsTest extends TestCase {
 
 	/** @return array<string, array{bool, bool, bool, ?\Throwable, int}> */
 	public static function returning_handler_provider(): array {
-		$cases = array();
-		foreach ( self::blocked_activation_provider() as $label => $row ) {
-			$cases[ $label ] = array_slice( $row, 0, 5 );
-		}
+		$cases               = array_map( static fn ( array $row ): array => array_slice( $row, 0, 5 ), self::blocked_activation_provider() );
 		$cases['unexpected'] = array( true, false, false, new \RuntimeException( 'private database detail' ), 1 );
-
 		return $cases;
 	}
 
@@ -65,23 +61,12 @@ final class ActivationRequirementsTest extends TestCase {
 		$GLOBALS['ran_booster_wp_pusher_active_plugins'] = $wp_pusher ? array( 'wppusher/wppusher.php' ) : array();
 		[ $booster, $database, $wakeup ]                 = $this->activation_fixture( $sodium, $multisite, $failure );
 
-		self::assertNull( $booster->activate() );
-		self::assertSame( $installs, $database->installs );
-		self::assertSame( 0, $wakeup->requests );
-		self::assertCount( 1, $GLOBALS['ran_booster_test_wp_die_messages'] );
+		self::assertSame( array( null, $installs, 0, 1 ), array( $booster->activate(), $database->installs, $wakeup->requests, count( $GLOBALS['ran_booster_test_wp_die_messages'] ) ) );
 		self::assertStringNotContainsString( 'private database detail', $GLOBALS['ran_booster_test_wp_die_messages'][0] );
 	}
 
 	#[DataProvider( 'blocked_activation_provider' )]
-	public function test_blocked_fresh_activation_stops_through_wp_die_before_wakeup(
-		bool $sodium,
-		bool $multisite,
-		bool $wp_pusher,
-		?\Throwable $failure,
-		int $expected_installs,
-		?string $expected_substring,
-		bool $exact_failure_message
-	): void {
+	public function test_blocked_fresh_activation_stops_through_wp_die_before_wakeup( bool $sodium, bool $multisite, bool $wp_pusher, ?\Throwable $failure, int $expected_installs, ?string $expected_substring, bool $exact_failure_message ): void {
 		$GLOBALS['ran_booster_wp_pusher_active_plugins'] = $wp_pusher ? array( 'wppusher/wppusher.php' ) : array();
 		[ $booster, $database, $wakeup ]                 = $this->activation_fixture( $sodium, $multisite, $failure );
 
@@ -91,17 +76,14 @@ final class ActivationRequirementsTest extends TestCase {
 		} elseif ( null !== $expected_substring ) {
 			self::assertStringContainsString( $expected_substring, $wp_die->getMessage() );
 		}
-		self::assertSame( $expected_installs, $database->installs );
-		self::assertSame( 0, $wakeup->requests );
+		self::assertSame( array( $expected_installs, 0 ), array( $database->installs, $wakeup->requests ) );
 	}
 
 	public function test_supported_activation_and_activity_schema_install_behavior(): void {
 		[ $booster, $database, $wakeup ] = $this->activation_fixture();
-		self::assertNull( $booster->activate() );
-		self::assertSame( 1, $database->installs );
-		self::assertSame( 1, $wakeup->requests );
+		self::assertSame( array( null, 1, 1 ), array( $booster->activate(), $database->installs, $wakeup->requests ) );
 
-		$activity = new class() {
+		$activity               = new class() {
 			public int $installs = 0;
 			public bool $ready   = false;
 			public function available(): bool {
@@ -112,13 +94,11 @@ final class ActivationRequirementsTest extends TestCase {
 				return false;
 			}
 		};
-
 		[ $booster, , $wakeup ] = $this->activation_fixture( activity: $activity );
 		$booster->activate();
 		$activity->ready = true;
 		$booster->activate();
-		self::assertSame( 1, $activity->installs );
-		self::assertSame( 2, $wakeup->requests );
+		self::assertSame( array( 1, 2 ), array( $activity->installs, $wakeup->requests ) );
 	}
 
 	public function test_retention_never_treats_an_inventory_failure_as_an_empty_site(): void {
@@ -136,13 +116,7 @@ final class ActivationRequirementsTest extends TestCase {
 			}
 		};
 		$plugins  = $this->createStub( PluginRepository::class );
-		$plugins->method( 'all_deployment_plugins' )->willReturnOnConsecutiveCalls(
-			self::throwException( new \RuntimeException( 'Inventory read failed.' ) ),
-			array(),
-			array(),
-			array(),
-			array()
-		);
+		$plugins->method( 'all_deployment_plugins' )->willReturnOnConsecutiveCalls( self::throwException( new \RuntimeException( 'Inventory read failed.' ) ), array(), array(), array(), array() );
 		$plugins->method( 'unavailable_managed_adoption_records' )->willReturn( array() );
 		$themes = $this->createMock( ThemeRepository::class );
 		$themes->expects( self::exactly( 4 ) )->method( 'all_deployment_themes' )->willReturn( array() );
@@ -150,13 +124,7 @@ final class ActivationRequirementsTest extends TestCase {
 
 		self::assert_throws( \RuntimeException::class, $booster->prune_activity( ... ), 'Unexpected inventory exceptions must propagate.', 'Inventory read failed.' );
 		self::assertSame( 0, $activity->prunes );
-
-		foreach ( array(
-			array( 0, 1 ),
-			array( 100, 21 ),
-			array( 7, 22 ),
-			array( false, 23 ),
-		) as [ $removed, $expected_prunes ] ) {
+		foreach ( array( array( 0, 1 ), array( 100, 21 ), array( 7, 22 ), array( false, 23 ) ) as [ $removed, $expected_prunes ] ) {
 			$activity->removed = $removed;
 			$booster->prune_activity();
 			self::assertSame( $expected_prunes, $activity->prunes );
@@ -178,18 +146,13 @@ final class ActivationRequirementsTest extends TestCase {
 				return 0;
 			}
 		};
-		$plugins      = $this->unavailable_repo_stub( PluginRepository::class, 'all_deployment_plugins', 'missing-plugin/missing-plugin.php', 'missing-plugin', 'gh', 'profile_missing', $plugin_token );
-		$themes       = $this->unavailable_repo_stub( ThemeRepository::class, 'all_deployment_themes', 'missing-theme', 'missing-theme', 'bb', null, $theme_token );
+		$this->booster_for_prune(
+			$activity,
+			$this->unavailable_repo_stub( PluginRepository::class, 'all_deployment_plugins', 'missing-plugin/missing-plugin.php', 'missing-plugin', 'gh', 'profile_missing', $plugin_token ),
+			$this->unavailable_repo_stub( ThemeRepository::class, 'all_deployment_themes', 'missing-theme', 'missing-theme', 'bb', null, $theme_token )
+		)->prune_activity();
 
-		$this->booster_for_prune( $activity, $plugins, $themes )->prune_activity();
-
-		self::assertSame(
-			array(
-				self::retention_context( 'plugin', 'missing-plugin/missing-plugin.php', $plugin_token ),
-				self::retention_context( 'theme', 'missing-theme', $theme_token ),
-			),
-			$activity->captured
-		);
+		self::assertSame( array( self::retention_context( 'plugin', 'missing-plugin/missing-plugin.php', $plugin_token ), self::retention_context( 'theme', 'missing-theme', $theme_token ) ), $activity->captured );
 	}
 
 	/** @return array{0: Booster, 1: Database&object{installs: int}, 2: object{requests: int}} */
@@ -218,7 +181,6 @@ final class ActivationRequirementsTest extends TestCase {
 		$container->bind( ActivityStore::class, $activity ?? new ActivityStore( new \stdClass() ) );
 		$container->bind( Database::class, $database );
 		$container->bind( WordPressWorkerWakeup::class, $wakeup );
-
 		$booster = new class( $container, $sodium, $multisite ) extends Booster {
 			public function __construct( CoreContainer $container, private readonly bool $sodium, private readonly bool $multisite ) {
 				parent::__construct( $container );

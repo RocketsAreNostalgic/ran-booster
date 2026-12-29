@@ -9,11 +9,11 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\CoreSelfUpdateNativeTarget;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RAN\WordPress\ReleaseUpdaterBootstrap;
@@ -23,6 +23,7 @@ use RAN\WPReleaseUpdater\V1\Runtime\SelectedRuntimeState;
 
 /** Exercises the real public release-updater lifecycle and extracted ran-booster.php admission guards in one isolated subprocess. */
 final class CoreSelfUpdateAdmissionTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private const string CORE_IDENTIFIER = 'ran-booster/ran-booster.php';
 	private const string CORE_REPO_ID    = '1319710173';
@@ -43,28 +44,11 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		if ( defined( 'WP_PLUGIN_DIR' ) && str_starts_with( WP_PLUGIN_DIR, $fixture_prefix ) ) {
 			$GLOBALS['ran_booster_queued_admission_fixture_root'] = WP_PLUGIN_DIR;
 		} elseif ( ! is_string( $GLOBALS['ran_booster_queued_admission_fixture_root'] ?? null ) ) {
-			$GLOBALS['ran_booster_queued_admission_fixture_root'] = $fixture_prefix . bin2hex( random_bytes( 16 ) );
+			$GLOBALS['ran_booster_queued_admission_fixture_root'] = $this->make_temp_dir( 'ran-booster-queued-admission-' );
 		}
 
 		require_once __DIR__ . '/CoreSelfUpdateAdmissionWordPressFunctions.php';
 		require_once $this->source_root . '/tests/Support/WPError.php';
-	}
-
-	#[After]
-	protected function tear_down_admission_fixture(): void {
-		if ( null === $this->installed_file ) {
-			return;
-		}
-		$file                 = $this->installed_file;
-		$this->installed_file = null;
-		if ( is_file( $file ) && ! is_link( $file ) ) {
-			self::assertTrue( unlink( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test owns this exact temporary copied source file.
-		}
-		foreach ( array( dirname( $file ), WP_PLUGIN_DIR ) as $directory ) {
-			if ( is_dir( $directory ) && ! is_link( $directory ) ) {
-				self::assertTrue( rmdir( $directory ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test owns these exact otherwise-empty temporary plugin directories.
-			}
-		}
 	}
 
 	#[RunInSeparateProcess]
@@ -75,13 +59,11 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		$this->assert_boundary( fenced: true );
 
 		$this->invoke_lifecycle( 'not-a-wordpress-version' );
-		self::assertFalse( $failed_target->status()->active );
-		self::assertSame( 'github_updater_runtime_environment_invalid', $failed_target->status()->failure_code );
+		self::assertSame( array( false, 'github_updater_runtime_environment_invalid' ), array( $failed_target->status()->active, $failed_target->status()->failure_code ) );
 		$this->assert_boundary( fenced: true );
 
 		// Phase 1 failed before runtime election; clearing broker/hook globals restores a clean pre-activation boundary for Phase 2.
-		self::assertFalse( class_exists( RequestProtocolValidator::class, false ) );
-		self::assertFalse( class_exists( SelectedRuntimeState::class, false ) );
+		self::assertSame( array( false, false ), array( class_exists( RequestProtocolValidator::class, false ), class_exists( SelectedRuntimeState::class, false ) ) );
 		unset( $GLOBALS['ran_wp_release_updater_v1_broker_p16'], $GLOBALS['ran_wp_release_updater_conflict_health_registered'] );
 		$GLOBALS['ran_booster_queued_admission_hooks'] = array();
 
@@ -92,7 +74,6 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		$this->assert_boundary( fenced: false );
 		$this->assert_descriptor_admission();
 
-		// Simulate the public runtime losing its request-local broker ownership after activation.
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound,WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate the public runtime losing its request-local broker ownership after activation.
 		$GLOBALS['ran_wp_release_updater_v1_broker_p16'] = new \stdClass();
 		self::assertFalse( $active_target->status()->active );
@@ -132,16 +113,7 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 
 		self::assertTrue( $admitted( $valid_descriptor ) );
 		self::assertFalse( $denied( $valid_descriptor ) );
-		self::assertFalse(
-			$admitted(
-				IdentityDescriptor::create(
-					array_merge(
-						array_diff_key( $valid_descriptor->to_array(), array( 'fingerprint' => true ) ),
-						array( 'repository_identity' => '9999999999' )
-					)
-				)
-			)
-		);
+		self::assertFalse( $admitted( IdentityDescriptor::create( array_merge( array_diff_key( $valid_descriptor->to_array(), array( 'fingerprint' => true ) ), array( 'repository_identity' => '9999999999' ) ) ) ) );
 
 		$descriptor_from_array = static function ( array $facts ): object {
 			return new class( $facts ) {
@@ -161,7 +133,6 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		);
 
 		self::assertTrue( $admitted( $descriptor_with( $sha256 ) ) );
-
 		foreach ( array(
 			'null descriptor'              => null,
 			'non-object descriptor'        => 'not-an-object',
@@ -205,11 +176,10 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 			self::assertIsInt( $offset, sprintf( 'ran-booster.php must contain %s after %s.', $start_token, $anchor ) );
 		}
 
-		$tokens = token_get_all( '<?php ' . substr( $this->source_contents, $offset ) );
 		$block  = '';
 		$depth  = 0;
 		$opened = false;
-		foreach ( $tokens as $token ) {
+		foreach ( token_get_all( '<?php ' . substr( $this->source_contents, $offset ) ) as $token ) {
 			$text   = is_array( $token ) ? $token[1] : $token;
 			$block .= $text;
 			if ( '{' === $text ) {
@@ -243,17 +213,10 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 
 	private function queued_target_with_fallback(): CoreSelfUpdateNativeTarget {
 		$this->set_wp_version( '7.0.0' );
-		$updater = ( new ManagedReleaseUpdaterRegistrar( ReleaseUpdaterBootstrap::register() ) )->plugin(
-			$this->installed_core_file(),
-			'RocketsAreNostalgic/ran-booster',
-			self::CORE_REPO_ID,
-			'github',
-			'prerelease',
-			'manual'
+		$target = new CoreSelfUpdateNativeTarget(
+			( new ManagedReleaseUpdaterRegistrar( ReleaseUpdaterBootstrap::register() ) )->plugin( $this->installed_core_file(), 'RocketsAreNostalgic/ran-booster', self::CORE_REPO_ID, 'github', 'prerelease', 'manual' )
 		);
-		$target  = new CoreSelfUpdateNativeTarget( $updater );
-		self::assertTrue( $target->register() );
-		self::assertFalse( $target->status()->active );
+		self::assertSame( array( true, false ), array( $target->register(), $target->status()->active ) );
 		$this->eval_production_block( $this->extract_production_block( "if ( function_exists( 'add_filter' ) ) {" ), $target );
 		return $target;
 	}
@@ -282,18 +245,14 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 		);
 		if ( ! $fenced ) {
 			$core = $extra( 'plugin', self::CORE_IDENTIFIER );
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $core ) );
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $core ) );
+			self::assertSame( array( $sentinel, $sentinel ), array( $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $core ), $this->fallback_filter( 'upgrader_pre_install', $sentinel, $core ) ) );
 			return;
 		}
 		foreach ( array(
 			'single plugin target' => $extra( 'plugin', self::CORE_IDENTIFIER ),
 			'bulk plugin targets'  => $extra( 'plugins', array( self::CORE_IDENTIFIER, 'unrelated/unrelated.php' ) ),
 		) as $label => $hook_extra ) {
-			foreach ( array(
-				$this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $hook_extra ),
-				$this->fallback_filter( 'upgrader_pre_install', $sentinel, $hook_extra ),
-			) as $result ) {
+			foreach ( array( $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/core.zip', new \stdClass(), $hook_extra ), $this->fallback_filter( 'upgrader_pre_install', $sentinel, $hook_extra ) ) as $result ) {
 				self::assertInstanceOf( \WP_Error::class, $result, $label );
 				self::assertSame( 'ran_booster_native_update_core_registration_unavailable', $result->get_error_code(), $label );
 			}
@@ -303,8 +262,7 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 			'unrelated theme update'  => $extra( 'theme', 'unrelated-theme', 'update', 'theme' ),
 			'install-plugin action'   => $extra( 'plugin', self::CORE_IDENTIFIER, 'install-plugin' ),
 		) as $label => $hook_extra ) {
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/unrelated.zip', new \stdClass(), $hook_extra ), $label );
-			self::assertSame( $sentinel, $this->fallback_filter( 'upgrader_pre_install', $sentinel, $hook_extra ), $label );
+			self::assertSame( array( $sentinel, $sentinel ), array( $this->fallback_filter( 'upgrader_pre_download', $sentinel, 'https://example.test/unrelated.zip', new \stdClass(), $hook_extra ), $this->fallback_filter( 'upgrader_pre_install', $sentinel, $hook_extra ) ), $label );
 		}
 	}
 
@@ -320,7 +278,7 @@ final class CoreSelfUpdateAdmissionTest extends TestCase {
 			return $this->installed_file;
 		}
 		$directory = WP_PLUGIN_DIR . '/ran-booster';
-		self::assertTrue( is_dir( $directory ) || mkdir( $directory, 0700, true ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only the bounded private test plugin fixture.
+		self::make_dir( $directory );
 		$file                 = $directory . '/ran-booster.php';
 		$this->installed_file = $file;
 		self::assertTrue( copy( $this->source_file(), $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.copy_copy -- Real updater requires a regular installed plugin file in the owned temporary fixture.

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for CoreUpdaterProof transient fixture identity and magic-property preservation.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,8 +11,11 @@ namespace RAN\Tests\WordPress;
 
 use Closure;
 use PHPUnit\Framework\TestCase;
+use RAN\Tests\Support\AssertsExceptions;
 
+/** Verifies CoreUpdaterProof plugin and theme transient fixtures preserve foreign object identity and readonly errors. */
 final class CoreUpdaterTransientFixtureTest extends TestCase {
+	use AssertsExceptions;
 
 	public function test_both_transient_fixtures_preserve_foreign_object_identity_and_magic_access(): void {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
@@ -24,46 +32,34 @@ final class CoreUpdaterTransientFixtureTest extends TestCase {
 					++$this->isset_calls;
 					return isset( $this->stored[ $name ] );
 				}
-
 				public function &__get( string $name ): mixed {
 					++$this->reads;
 					return $this->stored[ $name ];
 				}
-
 				public function __set( string $name, mixed $value ): void {
 					$this->writes[]        = $name;
 					$this->stored[ $name ] = $value;
 				}
 			};
-			self::assertSame( $foreign, $filter( $foreign ) );
-			self::assertSame( array( 'response' ), $foreign->writes );
-			self::assertSame( 'plugin' === $type ? 2 : 1, $foreign->reads );
-			self::assertSame( 1, $foreign->isset_calls );
+			self::assertSame( array( $foreign, array( 'response' ), 'plugin' === $type ? 2 : 1, 1 ), array( $filter( $foreign ), $foreign->writes, $foreign->reads, $foreign->isset_calls ) );
 			self::assertIsArray( $foreign->stored['response'] );
 			self::assertArrayHasKey( 'proof-item', $foreign->stored['response'] );
-			self::assertSame( $foreign, $filter( $foreign ) );
-			self::assertSame( array( 'response' ), $foreign->writes );
-			self::assertSame( 'plugin' === $type ? 5 : 3, $foreign->reads );
-			self::assertSame( 2, $foreign->isset_calls );
+			self::assertSame( array( $foreign, array( 'response' ), 'plugin' === $type ? 5 : 3, 2 ), array( $filter( $foreign ), $foreign->writes, $foreign->reads, $foreign->isset_calls ) );
+
 			foreach ( array( null, false ) as $malformed ) {
 				$invalid              = clone $foreign;
 				$invalid->stored      = array( 'response' => $malformed );
 				$invalid->writes      = array();
 				$invalid->reads       = 0;
 				$invalid->isset_calls = 0;
-				self::assertSame( $invalid, $filter( $invalid ) );
-				self::assertSame( array( 'response' ), $invalid->writes );
-				self::assertSame( ( 'plugin' === $type ? 2 : 1 ) + ( null === $malformed ? 0 : 1 ), $invalid->reads );
-				self::assertSame( 1, $invalid->isset_calls );
+				self::assertSame( array( $invalid, array( 'response' ), ( 'plugin' === $type ? 2 : 1 ) + ( null === $malformed ? 0 : 1 ), 1 ), array( $filter( $invalid ), $invalid->writes, $invalid->reads, $invalid->isset_calls ) );
 			}
 
 			$plain = (object) array(
 				'response' => array( 'retained' => 'keep' ),
 				'other'    => 'untouched',
 			);
-			self::assertSame( $plain, $filter( $plain ) );
-			self::assertSame( 'keep', $plain->response['retained'] );
-			self::assertSame( 'untouched', $plain->other );
+			self::assertSame( array( $plain, 'keep', 'untouched' ), array( $filter( $plain ), $plain->response['retained'], $plain->other ) );
 			self::assertInstanceOf( \stdClass::class, $filter( false ) );
 		}
 	}
@@ -72,23 +68,17 @@ final class CoreUpdaterTransientFixtureTest extends TestCase {
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			$foreign = new class() {
 				public readonly mixed $response;
-
 				public function __construct() {
 					$this->response = null;
 				}
 			};
-			try {
-				$this->filter( $type )( $foreign );
-				self::fail( 'A readonly foreign response must reject the existing write.' );
-			} catch ( \Error $failure ) {
-				self::assertStringContainsString( 'readonly property', $failure->getMessage() );
-			}
+			$failure = self::assert_throws( \Error::class, fn () => $this->filter( $type )( $foreign ), 'A readonly foreign response must reject the existing write.' );
+			self::assertStringContainsString( 'readonly property', $failure->getMessage() );
 		}
 	}
 
 	/** @return Closure(mixed): object */
 	private function filter( string $type ): Closure {
-
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read only the two real transient callbacks without running the disposable installed-site proof.
 		$source = file_get_contents( __DIR__ . '/core-updater-proof.php' );
 		self::assertIsString( $source );
@@ -111,7 +101,6 @@ final class CoreUpdaterTransientFixtureTest extends TestCase {
 		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Execute only the actual isolated callbacks; no WordPress bootstrap, filesystem mutation or installed proof is invoked.
 		$filter = eval( 'return ' . substr( $source, $start, $end - $start ) . "\n};" );
 		self::assertInstanceOf( Closure::class, $filter );
-
 		return $filter;
 	}
 }

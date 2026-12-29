@@ -1,21 +1,31 @@
 <?php
+/**
+ * Shared test release-provider double and Protocol 13/16 source bridge factory for WordPress managed-release suites.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderMetadata;
+use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
+use RAN\WordPress\ManagedReleaseSourceBridge;
 
+/** Configurable in-memory release provider and bridge builder for managed release runtime tests. */
 final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryReleaseSupport {
 	use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 
@@ -23,7 +33,6 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 	private \Closure $inspect;
 	/** @var \Closure(mixed ...): mixed */
 	private \Closure $target_factory;
-
 	private ?RepositoryReference $last_repository = null;
 
 	public function __construct(
@@ -35,22 +44,12 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 		private bool|\Throwable $collision = false
 	) {
 		$this->list_releases = null === $list_releases
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The release-runtime fixture callback retains the registered factory or provider callable signature while returning a controlled result.
-			? static fn ( string $type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList(
-				array( new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ) )
-			)
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Fixture callback matches provider signature.
+			? static fn ( string $type, RepositoryReference $repository, string $channel ): RepositoryReleaseCandidateList => new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-08-17T12:00:00Z', array( 'example.zip' ) ) ) )
 			: \Closure::fromCallable( $list_releases );
 		$this->inspect = null === $inspect
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- The release-runtime fixture callback retains the registered factory or provider callable signature while returning a controlled result.
-			? static fn ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection => new RepositoryReleaseInspection(
-				$release_id,
-				$tag,
-				'2.0.0',
-				str_repeat( 'a', 40 ),
-				'plugin' === $type ? 'example' : 'example-theme',
-				'plugin' === $type ? 'example.php' : 'style.css',
-				'v2:' . str_repeat( 'b', 64 )
-			)
+			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed,Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- Fixture callback matches provider signature.
+			? static fn ( string $type, RepositoryReference $repository, string $release_id, string $tag, string $channel ): RepositoryReleaseInspection => new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'plugin' === $type ? 'example' : 'example-theme', 'plugin' === $type ? 'example.php' : 'style.css', 'v2:' . str_repeat( 'b', 64 ) )
 			: \Closure::fromCallable( $inspect );
 		$this->target_factory = null === $target_factory
 			? static fn ( mixed ...$options ): RepositoryReleaseNativeTarget => new RuntimeUpdaterFacade( $options )
@@ -69,14 +68,9 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 		return '' === $tag ? '' : $this->expected_update_uri( $repository ) . '/releases/tag/' . rawurlencode( $tag );
 	}
 
-	public function list_releases(
-		RepositoryReference $repository,
-		array $conditional = array(),
-		bool $asset_binding = false
-	): array {
+	public function list_releases( RepositoryReference $repository, array $conditional = array(), bool $asset_binding = false ): array {
 		unset( $conditional, $asset_binding );
 		$this->last_repository = $repository;
-
 		return array(
 			'candidates' => array(
 				array(
@@ -94,14 +88,9 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 		);
 	}
 
-	public function resolve_release(
-		RepositoryReference $repository,
-		string $provider_release_id,
-		?string $expected_tag = null
-	): array {
+	public function resolve_release( RepositoryReference $repository, string $provider_release_id, ?string $expected_tag = null ): array {
 		$this->last_repository = $repository;
 		$tag                   = $expected_tag ?? 'v2.0.0';
-
 		return array(
 			'repository_identity' => (string) ( $repository->provider_repository_id ?? '123456789' ),
 			'release_identity'    => $provider_release_id,
@@ -129,22 +118,12 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 		return ( $this->list_releases )( $package_type, $repository, $channel );
 	}
 
-	public function inspect_fixture(
-		string $package_type,
-		RepositoryReference $repository,
-		string $provider_release_id,
-		string $tag,
-		string $channel
-	): RepositoryReleaseInspection {
+	public function inspect_fixture( string $package_type, RepositoryReference $repository, string $provider_release_id, string $tag, string $channel ): RepositoryReleaseInspection {
 		return ( $this->inspect )( $package_type, $repository, $provider_release_id, $tag, $channel );
 	}
 
 	public function has_collision(): bool {
-		if ( $this->collision instanceof \Throwable ) {
-			throw $this->collision;
-		}
-
-		return $this->collision;
+		return $this->collision instanceof \Throwable ? throw $this->collision : $this->collision;
 	}
 
 	/** @param array<string, mixed> $options */
@@ -154,264 +133,136 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 		$installed     = 'theme' === $package_type ? $package_root : $package_root . '/' . basename( $metadata_file );
 		$mapped        = array(
 			'targetType'        => $package_type,
-			'repository'        => new RepositoryReference(
-				(string) ( $options['repository'] ?? 'owner/example' ),
-				(string) ( $options['provider_repository_id'] ?? '123456789' ),
-				false,
-				null
-			),
+			'repository'        => new RepositoryReference( (string) ( $options['repository'] ?? 'owner/example' ), (string) ( $options['provider_repository_id'] ?? '123456789' ), false, null ),
 			'plugin_file'       => $metadata_file,
 			'pluginSlug'        => $package_root,
 			'installedIdentity' => $installed,
 			'channel'           => (string) ( $options['channel'] ?? 'stable' ),
 			'autoUpdatePolicy'  => (string) ( $options['deployment_policy'] ?? 'manual' ),
-		);
-		if ( 'theme' === $package_type ) {
-			$mapped['stylesheet'] = $installed;
-		}
-		$target = ( $this->target_factory )( ...$mapped );
-		if ( ! $target instanceof RepositoryReleaseNativeTarget ) {
-			throw new \RuntimeException( 'The fixture native target is invalid.' );
-		}
-
-		return $target;
+		) + ( 'theme' === $package_type ? array( 'stylesheet' => $installed ) : array() );
+		$target        = ( $this->target_factory )( ...$mapped );
+		return $target instanceof RepositoryReleaseNativeTarget ? $target : throw new \RuntimeException( 'The fixture native target is invalid.' );
 	}
 
-	/**
-	 * Build a real ManagedReleaseSourceBridge wired to any RuntimeReleaseProvider instances in $providers.
-	 */
-	public static function bridge( \RAN\RepositoryProvider\ProviderRegistry $providers ): \RAN\WordPress\ManagedReleaseSourceBridge {
+	/** Build a real ManagedReleaseSourceBridge wired to any RuntimeReleaseProvider instances in $providers. */
+	public static function bridge( ProviderRegistry $providers ): ManagedReleaseSourceBridge {
 		$find = static function ( string $runtime_provider ) use ( $providers ): ?self {
-			$code = 'github' === $runtime_provider ? 'gh' : $runtime_provider;
 			try {
-				$provider = $providers->get( $code );
+				$provider = $providers->get( 'github' === $runtime_provider ? 'gh' : $runtime_provider );
 			} catch ( \Throwable ) {
 				return null;
 			}
-
 			return $provider instanceof self ? $provider : null;
 		};
 
-		$runtime = new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
-			list_override: static function (
-				string $provider_code,
-				string $target_type,
-				string $locator,
-				string $channel,
-				array $context,
-				mixed $raw
-			) use ( $find ): array {
+		$runtime = new FakeProtocol13ReleaseBridge(
+			list_override: static function ( string $provider_code, string $target_type, string $locator, string $channel, array $context, mixed $raw ) use ( $find ): array {
 				$provider = $find( $provider_code );
 				if ( null === $provider ) {
-					if ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) ) {
-						return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'not_applicable' );
-					}
-
-					return array(
-						'ok'             => true,
-						'code'           => 'releases_listed',
-						'value'          => array(
-							'candidates'   => is_array( $raw['candidates'] ?? null ) ? $raw['candidates'] : array(),
-							'not_modified' => false,
-						),
-						'retry_after'    => null,
-						'cleanup_status' => 'not_applicable',
-						'rejections'     => null,
-						'fault'          => null,
-					);
-				}
-				try {
-					$reference  = $provider->last_repository ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
-					$list       = $provider->list_fixture( $target_type, $reference, $channel );
-					$candidates = array();
-					foreach ( $list->candidates as $candidate ) {
-						$candidates[] = array(
-							'release_identity'      => $candidate->provider_release_id,
-							'tag'                   => $candidate->tag,
-							'version'               => $candidate->version,
-							'prerelease'            => $candidate->prerelease,
-							'published_at'          => $candidate->published_at,
-							'expected_asset_names'  => $candidate->expected_asset_names,
-							'details_url'           => $provider->release_details_url( $reference, $candidate->tag ),
-							'artifact_identity'     => $candidate->artifact_identity,
-							'artifact_sha256'       => $candidate->artifact_sha256,
-							'publication_immutable' => $candidate->publication_immutable,
-							'provenance_verified'   => $candidate->provenance_verified,
-						);
-					}
-					$value = array(
-						'candidates'   => $candidates,
-						'not_modified' => false,
-					);
-					if ( null !== $list->search_exhausted || null !== $list->diagnostics ) {
-						$value['search_exhausted'] = $list->search_exhausted;
-						if ( is_array( $list->diagnostics ) ) {
-							$wire_drops = array();
-							foreach ( $list->diagnostics['drops'] as $drop ) {
-								$wire_drops[] = array(
-									'release_identity' => null,
-									'reason'           => $drop['reason'],
-									'tag'              => $drop['tag'],
-								);
-							}
-							$value['diagnostics'] = array(
-								'scanned_count' => $list->diagnostics['scanned_count'],
-								'dropped_count' => $list->diagnostics['dropped_count'],
-								'drops'         => $wire_drops,
-								'truncated'     => $list->diagnostics['truncated'],
-							);
-						} else {
-							$value['diagnostics'] = null;
-						}
-					}
-
-					return array(
-						'ok'             => true,
-						'code'           => 'releases_listed',
-						'value'          => $value,
-						'retry_after'    => null,
-						'cleanup_status' => 'not_applicable',
-						'rejections'     => null,
-						'fault'          => null,
-					);
-				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
-					throw $failure;
-				} catch ( \RAN\RepositoryProvider\RepositoryReleaseRejected $failure ) {
-					return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope(
-						\RAN\WordPress\ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						'complete'
-					);
-				} catch ( \RuntimeException $failure ) {
-					if ( 0 !== $failure->getCode() ) {
-						$code   = (int) $failure->getCode();
-						$reason = match ( $code ) {
-							401 => 'credential_rejected',
-							403 => 'permission_denied',
-							404 => 'repository_not_found_or_no_access',
-							429 => 'rate_limited',
-							default => 'http_5xx',
-						};
-						throw new \RAN\RepositoryProvider\ProviderRequestFailed(
-							new \RAN\RepositoryProvider\ProviderFailure( $reason, $code >= 400 && $code <= 599 ? $code : null ),
-							$failure
-						);
-					}
-
-					return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope(
-						\RAN\WordPress\ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, false ),
-						'not_applicable'
-					);
-				} catch ( \Throwable $failure ) {
-					return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope(
-						\RAN\WordPress\ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, false ),
-						'not_applicable'
-					);
-				}
-			},
-			inspect_override: static function (
-				string $provider_code,
-				string $target_type,
-				string $locator,
-				string $release_id,
-				string $tag,
-				string $channel,
-				array $context,
-				mixed $raw
-			) use ( $find ): array {
-				$provider = $find( $provider_code );
-				if ( null === $provider ) {
-					if ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) ) {
-						return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete' );
-					}
-
-					return array(
-						'ok'             => true,
-						'code'           => 'release_inspected',
-						'value'          => \RAN\Tests\Support\FakeProtocol13ReleaseBridge::inspection_facts( $context, $raw ),
-						'retry_after'    => null,
-						'cleanup_status' => 'complete',
-						'rejections'     => null,
-						'fault'          => null,
-					);
-				}
-				try {
-					$reference  = $provider->last_repository ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
-					$inspection = $provider->inspect_fixture( $target_type, $reference, $release_id, $tag, $channel );
-
-					return array(
-						'ok'             => true,
-						'code'           => 'release_inspected',
-						'value'          => array(
-							'release_identity'       => $inspection->provider_release_id,
-							'tag'                    => $inspection->tag,
-							'version'                => $inspection->version,
-							'commit_identity'        => $inspection->provider_commit_id,
-							'target_type'            => $target_type,
-							'channel'                => $channel,
-							'canonical_update_uri'   => (string) $context['canonical_update_uri'],
-							'repository_locator'     => $locator,
-							'repository_identity'    => (string) $context['repository_id'],
-							'package_root'           => $inspection->package_root,
-							'main_file'              => $inspection->main_file,
-							'fingerprint'            => $inspection->fingerprint,
-							'artifact_identity'      => $inspection->artifact_identity,
-							'artifact_sha256'        => $inspection->artifact_sha256,
-							'artifact_size'          => 1024,
-							'maximum_artifact_bytes' => (int) $context['maximum_artifact_bytes'],
-							'assurance_facts'        => array_filter(
-								array(
-									'publication_immutable' => $inspection->publication_immutable,
-									'provenance_verified' => $inspection->provenance_verified,
-								),
-								static fn ( mixed $value ): bool => null !== $value
+					return ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) )
+						? FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'not_applicable' )
+						: self::ok_envelope(
+							'releases_listed',
+							array(
+								'candidates'   => is_array( $raw['candidates'] ?? null ) ? $raw['candidates'] : array(),
+								'not_modified' => false,
 							),
-						),
-						'retry_after'    => null,
-						'cleanup_status' => 'complete',
-						'rejections'     => null,
-						'fault'          => null,
-					);
-				} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
-					throw $failure;
-				} catch ( \RAN\RepositoryProvider\RepositoryReleaseRejected $failure ) {
-					return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope(
-						\RAN\WordPress\ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						'complete'
-					);
-				} catch ( \RuntimeException $failure ) {
-					if ( 0 !== $failure->getCode() ) {
-						$code   = (int) $failure->getCode();
-						$reason = match ( $code ) {
-							401 => 'credential_rejected',
-							403 => 'permission_denied',
-							404 => 'repository_not_found_or_no_access',
-							429 => 'rate_limited',
-							default => 'http_5xx',
-						};
-						throw new \RAN\RepositoryProvider\ProviderRequestFailed(
-							new \RAN\RepositoryProvider\ProviderFailure( $reason, $code >= 400 && $code <= 599 ? $code : null ),
-							$failure
+							'not_applicable'
 						);
-					}
-
-					return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope(
-						\RAN\WordPress\ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, false ),
-						'not_applicable'
-					);
-				} catch ( \Throwable $failure ) {
-					return \RAN\Tests\Support\FakeProtocol13ReleaseBridge::failure_envelope(
-						\RAN\WordPress\ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ),
-						'complete'
-					);
 				}
+				return self::run_fixture_call(
+					static function () use ( $provider, $target_type, $locator, $channel, $context ): array {
+						$reference = $provider->last_repository ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
+						$list      = $provider->list_fixture( $target_type, $reference, $channel );
+						$value     = array(
+							'candidates'   => array_map(
+								static fn ( RepositoryReleaseCandidate $c ): array => array(
+									'release_identity'     => $c->provider_release_id,
+									'tag'                  => $c->tag,
+									'version'              => $c->version,
+									'prerelease'           => $c->prerelease,
+									'published_at'         => $c->published_at,
+									'expected_asset_names' => $c->expected_asset_names,
+									'details_url'          => $provider->release_details_url( $reference, $c->tag ),
+									'artifact_identity'    => $c->artifact_identity,
+									'artifact_sha256'      => $c->artifact_sha256,
+									'publication_immutable' => $c->publication_immutable,
+									'provenance_verified'  => $c->provenance_verified,
+								),
+								$list->candidates
+							),
+							'not_modified' => false,
+						);
+						if ( null !== $list->search_exhausted || null !== $list->diagnostics ) {
+							$value['search_exhausted'] = $list->search_exhausted;
+							$value['diagnostics']      = is_array( $list->diagnostics )
+								? array(
+									'scanned_count' => $list->diagnostics['scanned_count'],
+									'dropped_count' => $list->diagnostics['dropped_count'],
+									'drops'         => array_map(
+										static fn ( array $d ): array => array(
+											'release_identity' => null,
+											'reason' => $d['reason'],
+											'tag'    => $d['tag'],
+										),
+										$list->diagnostics['drops']
+									),
+									'truncated'     => $list->diagnostics['truncated'],
+								)
+								: null;
+						}
+						return self::ok_envelope( 'releases_listed', $value, 'not_applicable' );
+					},
+					false
+				);
+			},
+			inspect_override: static function ( string $provider_code, string $target_type, string $locator, string $release_id, string $tag, string $channel, array $context, mixed $raw ) use ( $find ): array {
+				$provider = $find( $provider_code );
+				if ( null === $provider ) {
+					return ( ! is_array( $raw ) || true !== ( $raw['ok'] ?? null ) )
+						? FakeProtocol13ReleaseBridge::failure_envelope( is_array( $raw ) ? $raw : array(), 'complete' )
+						: self::ok_envelope( 'release_inspected', FakeProtocol13ReleaseBridge::inspection_facts( $context, $raw ), 'complete' );
+				}
+				return self::run_fixture_call(
+					static function () use ( $provider, $target_type, $locator, $release_id, $tag, $channel, $context ): array {
+						$reference  = $provider->last_repository ?? new RepositoryReference( $locator, (string) $context['repository_id'], false, null );
+						$inspection = $provider->inspect_fixture( $target_type, $reference, $release_id, $tag, $channel );
+						return self::ok_envelope(
+							'release_inspected',
+							array(
+								'release_identity'       => $inspection->provider_release_id,
+								'tag'                    => $inspection->tag,
+								'version'                => $inspection->version,
+								'commit_identity'        => $inspection->provider_commit_id,
+								'target_type'            => $target_type,
+								'channel'                => $channel,
+								'canonical_update_uri'   => (string) $context['canonical_update_uri'],
+								'repository_locator'     => $locator,
+								'repository_identity'    => (string) $context['repository_id'],
+								'package_root'           => $inspection->package_root,
+								'main_file'              => $inspection->main_file,
+								'fingerprint'            => $inspection->fingerprint,
+								'artifact_identity'      => $inspection->artifact_identity,
+								'artifact_sha256'        => $inspection->artifact_sha256,
+								'artifact_size'          => 1024,
+								'maximum_artifact_bytes' => (int) $context['maximum_artifact_bytes'],
+								'assurance_facts'        => array_filter(
+									array(
+										'publication_immutable' => $inspection->publication_immutable,
+										'provenance_verified'   => $inspection->provenance_verified,
+									),
+									static fn ( mixed $v ): bool => null !== $v
+								),
+							),
+							'complete'
+						);
+					},
+					true
+				);
 			},
 			target_factory: static function ( string $type, array $options ) use ( $find ): object {
 				$provider = $find( (string) ( $options['runtime_provider'] ?? '' ) );
-				if ( null !== $provider ) {
-					return $provider->target_fixture( $type, $options );
-				}
-
-				return new RuntimeUpdaterFacade( $options );
+				return null !== $provider ? $provider->target_fixture( $type, $options ) : new RuntimeUpdaterFacade( $options );
 			},
 			has_registered_target: static function () use ( $providers ): bool {
 				foreach ( $providers->all() as $provider ) {
@@ -419,15 +270,55 @@ final class RuntimeReleaseProvider implements RepositoryProvider, RepositoryRele
 						return true;
 					}
 				}
-
 				return false;
 			}
 		);
 
 		return $runtime->bridge(
 			native_mutation_begin: static fn ( string $type, string $id ): string => $type . ':' . $id,
-			native_mutation_complete: static function (): void {
+			native_mutation_complete: static function (): void {}
+		);
+	}
+
+	/**
+	 * @param callable(): array<string, mixed> $callback
+	 * @return array<string, mixed>
+	 */
+	private static function run_fixture_call( callable $callback, bool $is_inspect ): array {
+		try {
+			return $callback();
+		} catch ( ProviderRequestFailed $failure ) {
+			throw $failure;
+		} catch ( RepositoryReleaseRejected $failure ) {
+			return FakeProtocol13ReleaseBridge::failure_envelope( ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, true ), 'complete' );
+		} catch ( \RuntimeException $failure ) {
+			if ( 0 !== $failure->getCode() ) {
+				$code   = (int) $failure->getCode();
+				$reason = match ( $code ) {
+					401 => 'credential_rejected',
+					403 => 'permission_denied',
+					404 => 'repository_not_found_or_no_access',
+					429 => 'rate_limited',
+					default => 'http_5xx',
+				};
+				throw new ProviderRequestFailed( new ProviderFailure( $reason, $code >= 400 && $code <= 599 ? $code : null ), $failure );
 			}
+			return FakeProtocol13ReleaseBridge::failure_envelope( ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, false ), 'not_applicable' );
+		} catch ( \Throwable $failure ) {
+			return FakeProtocol13ReleaseBridge::failure_envelope( ManagedReleaseSourceBridge::translate_exception_to_envelope( $failure, $is_inspect ), $is_inspect ? 'complete' : 'not_applicable' );
+		}
+	}
+
+	/** @return array<string, mixed> */
+	private static function ok_envelope( string $code, mixed $value, string $cleanup ): array {
+		return array(
+			'ok'             => true,
+			'code'           => $code,
+			'value'          => $value,
+			'retry_after'    => null,
+			'cleanup_status' => $cleanup,
+			'rejections'     => null,
+			'fault'          => null,
 		);
 	}
 }

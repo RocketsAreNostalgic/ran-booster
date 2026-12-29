@@ -11,6 +11,7 @@ namespace RAN\Tests\WordPress;
 
 use RAN\WordPress\WordPressUpdaterLock;
 
+/** Configurable in-memory WordPressUpdaterLock double for runtime release tests. */
 final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 
 	public int $acquires          = 0;
@@ -19,11 +20,9 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 	public bool $try_acquire_busy = false;
 	public bool $release_succeeds = true;
 	public ?\Closure $on_release  = null;
-
 	/** @var list<string> */
 	public array $releases = array();
-
-	public ?string $token = '1700000001';
+	public ?string $token  = '1700000001';
 
 	public function is_occupied( bool $include_expired = true ): bool {
 		unset( $include_expired );
@@ -32,7 +31,6 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 
 	public function current_token(): ?string {
 		++$this->token_reads;
-
 		return $this->token;
 	}
 
@@ -42,7 +40,6 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 		if ( $this->acquire_fails || $this->try_acquire_busy ) {
 			throw new \RuntimeException( 'busy' );
 		}
-
 		$this->token = '1700000002';
 		return '1700000002';
 	}
@@ -52,7 +49,6 @@ final class RuntimeUpdaterLock extends WordPressUpdaterLock {
 			( $this->on_release )( $token );
 		}
 		$this->releases[] = $token;
-
 		return $this->release_succeeds;
 	}
 }

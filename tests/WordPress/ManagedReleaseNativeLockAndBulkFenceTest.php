@@ -12,6 +12,7 @@ namespace RAN\Tests\WordPress;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use RAN\Activity\ActivityStore;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\Deployment\PackageInstalledAction;
@@ -20,14 +21,10 @@ use RAN\Package;
 use RAN\PackageSource;
 use RAN\Storage\PluginNotFound;
 use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
-use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
-use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 
 final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRuntimeTestCase {
-	use AssertsExceptions;
 
 	private const SELF_PLUGIN         = 'ran-booster/ran-booster.php';
 	private const AUTHORITY_CHANGED   = 'ran_booster_native_update_authority_changed';
@@ -40,7 +37,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		return array(
 			'single non-bulk verified' => array( new \stdClass(), self::NATIVE_EXTRA, self::NATIVE_EXTRA, 'verified_success', 1, 2 ),
 			'single non-bulk failed'   => array( self::failed_upgrader(), $backup_extra, $backup_extra, 'uncertain', null, null ),
-			'single-target bulk'       => array( self::failed_upgrader( self::bulk_fields( 1, 1 ) ), self::bulk_item_extra( self::NATIVE_PLUGIN, false ), self::bulk_complete_extra( array( self::NATIVE_PLUGIN ) ), 'uncertain', 1, null ),
+			'single-target bulk'       => array( self::failed_upgrader( self::bulk_upgrader( 1, 1 ) ), self::bulk_item_extra( self::NATIVE_PLUGIN, false ), self::bulk_complete_extra( array( self::NATIVE_PLUGIN ) ), 'uncertain', 1, null ),
 		);
 	}
 
@@ -58,12 +55,10 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 
 		$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
 		if ( null !== $expected_token_reads ) {
-			// Ownership is read before and after the authority reads.
 			self::assertSame( $expected_token_reads, $lock->token_reads );
 		}
 		$registrar->complete_native_mutation( $upgrader, $complete_extra );
 		self::assertSame( array(), $lock->releases );
-		// Only Release's private finalization after restoration may complete ownership.
 		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, $outcome );
 		self::assertSame( array( '1700000002' ), $lock->releases );
 	}
@@ -75,14 +70,12 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		$extra                = array_replace( self::NATIVE_EXTRA, array( 'temp_backup' => array( 'slug' => 'example' ) ) );
 		$upgrader             = self::failed_upgrader();
 		self::admit_and_fence( $registrar, $upgrader, $extra );
-		// WordPress may still restore a failed update, so its lock is released at shutdown.
 		$registrar->complete_native_mutation( $upgrader, $extra );
 		self::assertSame( array(), $lock->releases );
 		$this->seed_update_transient( 'plugin', self::NATIVE_PLUGIN );
 		[ $facade ] = $this->switch_facade( static fn (): string => 'failed' );
 		self::assertFalse( $facade->enable( 'plugin', self::NATIVE_PLUGIN, 1, 'stable' )->successful() );
 
-		// An outcome still held at shutdown, whose listener throws.
 		$seen = new \ArrayObject();
 		( new \ReflectionProperty( ActivityStore::class, 'held' ) )->setValue(
 			null,
@@ -96,7 +89,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			)
 		);
 
-		// Ordinary shutdown callbacks write the theme check's transient and finish other Booster work first.
 		foreach ( array( static fn () => ManagedReleaseTargetRegistrar::announce_update_checks( 'update_themes' ), static fn () => ActivityStore::announce_after( static fn (): null => null ) ) as $callback ) {
 			$GLOBALS['ran_booster_runtime_actions'][] = array(
 				'hook'     => 'shutdown',
@@ -105,7 +97,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			);
 		}
 
-		// WordPress runs shutdown callbacks by priority, then in the order they were added, until one throws.
 		$shutdown = array_values( array_filter( $GLOBALS['ran_booster_runtime_actions'], static fn ( array $action ): bool => 'shutdown' === $action['hook'] ) );
 		usort( $shutdown, static fn ( array $first, array $second ): int => $first['priority'] <=> $second['priority'] );
 		$GLOBALS['ran_booster_runtime_action'] = 'shutdown';
@@ -114,7 +105,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 	}
 
 	public function test_native_begin_and_completion_enforce_single_owner_valid_outcome_and_lock_release(): void {
-		// Second begin, unknown outcome, and wrong owner are all rejected without releasing the lock.
 		foreach ( array(
 			array( static fn ( ManagedReleaseTargetRegistrar $r ): string => $r->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN ), 'A second begin replaced the native owner.', 'Managed release native mutation already has an owner.', false ),
 			array( static fn ( ManagedReleaseTargetRegistrar $r, string $o ): null => $r->complete_provider_native_mutation( $o, 'plugin', self::NATIVE_PLUGIN, 'succeeded' ), 'An unknown outcome completed the native mutation.', 'Managed release native completion outcome is invalid.', false ),
@@ -134,7 +124,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 	}
 
 	public function test_native_release_and_switch_updates_announce_once_after_lock_release_and_never_on_failure(): void {
-		// Verified native release update announces once after lock release without leaking credentials.
 		$installed                     = new \ArrayObject( array( 'version' => '1.0.0' ) );
 		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, credential_id: 'credential-token-sentinel' ), installed: $installed );
 		$released                      = array();
@@ -167,8 +156,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			$upgrader               = (object) array( 'result' => 'failed' === $case ? new \WP_Error( 'install_failed', 'failed' ) : array() );
 			self::listen_lock_releases( $lock, $released );
 
-			self::assertFalse( self::download( $registrar, $upgrader ), $case );
-			// Another update lands before this one takes the updater lock; the replaced version is the one under the lock.
+			self::assertFalse( self::download_native( $registrar, $upgrader ), $case );
 			$installed['version'] = '1.1.0';
 			self::assertFalse( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), $case );
 			$owner                = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
@@ -193,20 +181,13 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		$branch                        = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 3 );
 		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $branch, installed: $installed );
 		self::offer_release( $facade );
-		self::assertTrue( $registrar->admit_switch( 'plugin', $branch, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ) );
+		self::assertTrue( $registrar->admit_switch( 'plugin', $branch, self::release_config(), 7 ) );
 		self::run_installed_mutation( $registrar, $installed );
 		self::assertSame( array( array( '1700000002' ), array( self::installed_release_context( 'switch', 'v2.0.0' ) ) ), array( $lock->releases, Recorder::fired() ) );
 	}
 
-	/** @return array<string, array{bool}> */
-	public static function provide_automatic_rollback_cases(): array {
-		return array(
-			'kept install'      => array( false ),
-			'rolled back by wp' => array( true ),
-		);
-	}
-
-	#[DataProvider( 'provide_automatic_rollback_cases' )]
+	#[TestWith( array( false ), 'kept install' )]
+	#[TestWith( array( true ), 'rolled back by wp' )]
 	public function test_automatic_release_updates_wait_for_wordpress_lock_release_and_skip_rolled_back_installs( bool $rolled_back ): void {
 		$GLOBALS['ran_booster_runtime_action'] = 'wp_maybe_auto_update';
 		$installed                             = new \ArrayObject( array( 'version' => '1.0.0' ) );
@@ -215,7 +196,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		self::run_installed_mutation( $registrar, $installed, (object) array( 'skin' => new \Automatic_Upgrader_Skin() ) );
 
 		if ( $rolled_back ) {
-			// WordPress's fatal-error check restores the earlier files before it deletes its lock.
 			$installed['version'] = '1.0.0';
 			Recorder::delete_option( 'auto_updater.lock' );
 			self::assertSame( array(), Recorder::fired() );
@@ -229,24 +209,17 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		self::assertSame( array( self::installed_release_context( 'update', 'v2.0.0' ) ), Recorder::fired() );
 	}
 
-	/** @return array<string, array{bool, string, int}> */
-	public static function provide_exact_release_announcement_cases(): array {
-		return array(
-			'chosen release installed'                   => array( false, 'update_completed', 1 ),
-			'switch installed'                           => array( true, 'update_completed', 1 ),
-			'chosen release with uncertain finalization' => array( false, 'lease_release_failed', 0 ),
-			'switch with uncertain finalization'         => array( true, 'lease_release_failed', 0 ),
-		);
-	}
-
-	#[DataProvider( 'provide_exact_release_announcement_cases' )]
+	#[TestWith( array( false, 'update_completed', 1 ), 'chosen release installed' )]
+	#[TestWith( array( true, 'update_completed', 1 ), 'switch installed' )]
+	#[TestWith( array( false, 'lease_release_failed', 0 ), 'chosen release with uncertain finalization' )]
+	#[TestWith( array( true, 'lease_release_failed', 0 ), 'switch with uncertain finalization' )]
 	public function test_exact_release_installs_announce_once_only_when_updater_reports_installed( bool $switching, string $code, int $announced ): void {
 		$installed                     = new \ArrayObject( array( 'version' => '1.0.0' ) );
 		$package                       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: $switching ? PackageSource::BRANCH : PackageSource::RELEASE_ASSET, source_revision: 3 );
 		[ $registrar, $lock, $facade ] = $this->native_plugin_registrar( $package, installed: $installed );
 		self::offer_release( $facade );
 		if ( $switching ) {
-			self::assertTrue( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ) );
+			self::assertTrue( $registrar->admit_switch( 'plugin', $package, self::release_config(), 7 ) );
 		}
 		$during                                 = new \ArrayObject();
 		$GLOBALS['ran_booster_read_only_check'] = array(
@@ -273,7 +246,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 	}
 
 	public function test_post_staging_authority_guard_target_and_lock_changes_refuse_native_begin(): void {
-		// Authority revision or deployment policy change after staging.
 		foreach ( array( 'source_revision', 'disabled' ) as $change ) {
 			$first                = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 			$changed              = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', 'disabled' === $change ? DeploymentPolicy::DISABLED : DeploymentPolicy::MANUAL, source_revision: 'source_revision' === $change ? 2 : 1 );
@@ -289,7 +261,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			self::assert_begin_refused( $registrar, $lock, 'Staging changed captured authority.', 'The managed release authority changed after staging.' );
 		}
 
-		// Mutation guard revoked by WP Pusher activation after staging.
 		[ $registrar, $lock ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
 		self::admit_and_fence( $registrar );
 		$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array( 'wppusher/wppusher.php' );
@@ -299,13 +270,11 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			unset( $GLOBALS['ran_booster_wp_pusher_active_plugins'] );
 		}
 
-		// Target becomes unavailable after staging.
 		[ $registrar, $lock, $target ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
 		self::admit_and_fence( $registrar );
 		$target->fail_diagnostics();
 		self::assert_begin_refused( $registrar, $lock, 'Unavailable target admitted.', 'The managed release authority changed after staging.' );
 
-		// Final authority read mutating the updater lock token cannot admit mutation.
 		$package              = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		$race                 = new class() {
 			public bool $after_staging       = false;
@@ -330,7 +299,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		$first   = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		$changed = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source_revision: 2 );
 
-		// Authority changed between download and pre-install releases the acquired manual lock.
 		$reads                = 0;
 		[ $registrar, $lock ] = $this->native_plugin_registrar(
 			$first,
@@ -338,41 +306,37 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 				return 0 === $reads++ ? $first : $changed;
 			}
 		);
-		self::assertFalse( self::download( $registrar ) );
-		self::assert_native_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), self::AUTHORITY_CHANGED );
+		self::assertFalse( self::download_native( $registrar ) );
+		self::assert_wp_error_code( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), self::AUTHORITY_CHANGED );
 		self::assertSame( array( '1700000002' ), $lock->releases );
 
-		// Authority changed after registration fails before acquiring any lock.
 		[ $registrar, $lock ] = $this->native_plugin_registrar( $first, $changed );
-		self::assert_native_error( self::download( $registrar ), self::AUTHORITY_CHANGED );
+		self::assert_wp_error_code( self::download_native( $registrar ), self::AUTHORITY_CHANGED );
 		self::assertSame( 0, $lock->acquires );
 
-		// WP Pusher conflict is rechecked before download and again before mutation.
 		foreach ( array( false, true ) as $after_download ) {
 			unset( $GLOBALS['ran_booster_wp_pusher_active_plugins'] );
 			[ $registrar, $lock ] = $this->native_plugin_registrar( $first );
 			if ( $after_download ) {
-				self::assertFalse( self::download( $registrar ) );
+				self::assertFalse( self::download_native( $registrar ) );
 			}
 			$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array( 'wppusher/wppusher.php' );
-			self::assert_native_error( $after_download ? $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) : self::download( $registrar ), self::AUTHORITY_CHANGED );
+			self::assert_wp_error_code( $after_download ? $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ) : self::download_native( $registrar ), self::AUTHORITY_CHANGED );
 			self::assertSame( array( 0, array() ), array( $lock->acquires, $lock->releases ) );
 		}
 		unset( $GLOBALS['ran_booster_wp_pusher_active_plugins'] );
 
-		// WP_Ajax_Upgrader_Skin uses manual lock acquisition rather than automatic classification.
 		[ $registrar, $lock ] = $this->native_plugin_registrar( $first );
 		self::admit_and_fence( $registrar, (object) array( 'skin' => new \WP_Ajax_Upgrader_Skin() ) );
 		self::assertSame( 1, $lock->acquires );
 
-		// Multi-target and malformed bulk updates fail closed.
 		[ $registrar ] = $this->native_plugin_registrar( $first );
 		foreach ( array(
 			array( 2, 1, 'Booster-managed release packages must be updated one at a time rather than in a bulk update.' ),
 			array( '1', 1, 'The managed package update is no longer authorized.' ),
 			array( 1, null, 'The managed package update is no longer authorized.' ),
 		) as [ $count, $current, $message ] ) {
-			self::assert_native_error( self::download( $registrar, (object) self::bulk_fields( $count, $current ), array( 'plugin' => self::NATIVE_PLUGIN ) ), self::UNSUPPORTED_CONTEXT, $message );
+			self::assert_wp_error_code( self::download_native( $registrar, self::bulk_upgrader( $count, $current ), array( 'plugin' => self::NATIVE_PLUGIN ) ), self::UNSUPPORTED_CONTEXT, $message );
 		}
 	}
 
@@ -381,24 +345,21 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		[ $registrar, $lock ] = $this->native_plugin_registrar( $package );
 		$upgrader             = (object) array( 'skin' => new \Automatic_Upgrader_Skin() );
 
-		// Supported wp_maybe_auto_update action is required before admission.
-		self::assert_native_error( self::download( $registrar, $upgrader ), self::UNSUPPORTED_CONTEXT );
+		self::assert_wp_error_code( self::download_native( $registrar, $upgrader ), self::UNSUPPORTED_CONTEXT );
 
 		$GLOBALS['ran_booster_runtime_action'] = 'wp_maybe_auto_update';
 		self::admit_and_fence( $registrar, $upgrader );
 		self::assertSame( array( 2, 0 ), array( $lock->token_reads, $lock->acquires ) );
 
-		// Completing an automatic update never releases WordPress's outer lock.
 		$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
 		$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, 'uncertain' );
 		self::assertSame( array( array(), '1700000001' ), array( $lock->releases, $lock->token ) );
 
-		// Missing or replaced outer token is rejected at fence without releasing it.
 		foreach ( array( null, 'replacement-outer-lock' ) as $replacement ) {
 			[ $registrar, $lock ] = $this->native_plugin_registrar( $package );
-			self::assertFalse( self::download( $registrar, $upgrader ) );
+			self::assertFalse( self::download_native( $registrar, $upgrader ) );
 			$lock->token = $replacement;
-			self::assert_native_error( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), self::AUTHORITY_CHANGED );
+			self::assert_wp_error_code( $registrar->fence_native_mutation( false, self::NATIVE_EXTRA ), self::AUTHORITY_CHANGED );
 			self::assertSame( array( 2, 0, array(), $replacement ), array( $lock->token_reads, $lock->acquires, $lock->releases, $lock->token ) );
 		}
 	}
@@ -409,20 +370,17 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
 		[ $registrar, $lock ] = $this->self_update_registrar( $plugins );
 
-		// Single-plugin upgrade (update.php?action=upgrade-plugin) passes through before replacement.
 		self::assertFalse( $registrar->authorize_native_download( false, 'ran-wp-release-updater:token', new \stdClass(), self::plugin_update_extra( self::SELF_PLUGIN ) ) );
 
-		// Single-plugin plugins.php AJAX Update now (Plugin_Upgrader::bulk_upgrade([booster]), WP_Ajax_Upgrader_Skin).
-		$ajax_upgrader = (object) array_replace( self::bulk_fields( 1, 1 ), array( 'skin' => new \WP_Ajax_Upgrader_Skin() ) );
+		$ajax_upgrader = self::bulk_upgrader( 1, 1, array( 'skin' => new \WP_Ajax_Upgrader_Skin() ) );
 		$bulk_extra    = self::bulk_item_extra( self::SELF_PLUGIN );
 		self::assertFalse( $registrar->authorize_native_download( false, 'ran-wp-release-updater:token', $ajax_upgrader, $bulk_extra ) );
 		self::assertTrue( $registrar->fence_native_mutation( true, $bulk_extra ) );
 		$registrar->complete_native_mutation( $ajax_upgrader, self::bulk_complete_extra( array( self::SELF_PLUGIN ) ) );
 		self::assertSame( array( 0, 0 ), array( $lock->token_reads, $lock->acquires ) );
 
-		// A second Booster self-update in the same PHP request fails closed immediately.
-		self::assert_native_error( $registrar->authorize_native_download( false, 'ran-wp-release-updater:token', $ajax_upgrader, $bulk_extra ), self::UNSUPPORTED_CONTEXT );
-		self::assert_native_error( $registrar->fence_native_mutation( true, $bulk_extra ), self::UNSUPPORTED_CONTEXT );
+		self::assert_wp_error_code( $registrar->authorize_native_download( false, 'ran-wp-release-updater:token', $ajax_upgrader, $bulk_extra ), self::UNSUPPORTED_CONTEXT );
+		self::assert_wp_error_code( $registrar->fence_native_mutation( true, $bulk_extra ), self::UNSUPPORTED_CONTEXT );
 	}
 
 	#[RunInSeparateProcess]
@@ -435,28 +393,23 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 		);
 		foreach ( $ordinary_orders as $order ) {
 			$GLOBALS['ran_booster_runtime_actions'] = array();
-			$plugins                                = $this->createStub( PluginRepository::class );
-			$plugins->method( 'all_deployment_plugins' )->willReturn( array() );
-			$plugins->method( 'booster_plugin_from_file' )->willThrowException( new PluginNotFound( 'Not managed' ) );
-			[ $registrar, $lock ] = $this->self_update_registrar( $plugins );
+			[ $registrar, $lock ]                   = $this->self_update_registrar( $this->stub_plugins( array(), new PluginNotFound( 'Not managed' ) ) );
 			$registrar->register();
-			$upgrader   = (object) self::bulk_fields( count( $order ) );
+			$upgrader   = self::bulk_upgrader( count( $order ), 0 );
 			$autoloaded = self::capture_post_replacement_ran_autoloads(
 				static function ( callable $arm_spy ) use ( $order, $upgrader, $registrar ): void {
 					foreach ( $order as $plugin ) {
 						++$upgrader->update_current;
 						$hook_extra = self::bulk_item_extra( $plugin );
-						self::assertSame( array( false, true ), array( self::download( $registrar, $upgrader, $hook_extra ), $registrar->fence_native_mutation( true, $hook_extra ) ), $plugin );
+						self::assertSame( array( false, true ), array( self::download_native( $registrar, $upgrader, $hook_extra ), $registrar->fence_native_mutation( true, $hook_extra ) ), $plugin );
 						if ( self::SELF_PLUGIN === $plugin ) {
-							// Arm the tripwire at the exact moment WordPress replaces ran-booster/ on disk.
 							self::assertSame( array( false, false ), array( class_exists( PackageMutationGuard::class, false ), class_exists( PackageInstalledAction::class, false ) ) );
 							$arm_spy();
 						}
 					}
 
-					// Exercise every post-replacement hook WordPress may fire during/after bulk_upgrade().
 					$registrar->complete_native_mutation( $upgrader, self::bulk_complete_extra( $order ) );
-					self::assertArrayHasKey( 'ordinary-c/ordinary-c.php', $registrar->suppress_unauthorized_plugin_offers( self::plugin_offers( array( 'ordinary-c/ordinary-c.php' ) ) )->response );
+					self::assertArrayHasKey( 'ordinary-c/ordinary-c.php', self::filter_offers( $registrar, array( 'ordinary-c/ordinary-c.php' ) )->response );
 					self::assertSame( array( true, false ), array( $registrar->block_working_copy_plugin_auto_update( true, (object) array( 'plugin' => 'ordinary-c/ordinary-c.php' ) ), $registrar->block_working_copy_plugin_auto_update( true, (object) array( 'plugin' => self::SELF_PLUGIN ) ) ) );
 					foreach ( $GLOBALS['ran_booster_runtime_actions'] as $entry ) {
 						if ( 'pre_set_site_transient_update_plugins' === $entry['hook'] ) {
@@ -466,8 +419,7 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 							$entry['callback']();
 						}
 					}
-					// A second self-update after replacement must fail closed with zero RAN\* autoloads.
-					self::assert_native_error( self::download( $registrar, $upgrader, array( 'plugin' => self::SELF_PLUGIN ) ), self::UNSUPPORTED_CONTEXT );
+					self::assert_wp_error_code( self::download_native( $registrar, $upgrader, array( 'plugin' => self::SELF_PLUGIN ) ), self::UNSUPPORTED_CONTEXT );
 				}
 			);
 			self::assertSame( array( array(), 0 ), array( $autoloaded, $lock->acquires ), 'No uncached RAN\\* class may be autoloaded after Booster replaces itself.' );
@@ -480,67 +432,48 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			$managed_release                        = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 			$managed_branch                         = $this->package( 'plugin', 'branch/branch.php', 'branch', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, repository_id: '987654321' );
 			$lookup_count                           = 0;
-			$plugins                                = $this->createStub( PluginRepository::class );
 			$all_managed                            = array(
 				self::NATIVE_PLUGIN => $managed_release,
 				'branch/branch.php' => $managed_branch,
 			);
-			$plugins->method( 'all_deployment_plugins' )->willReturnCallback(
-				static function ( ?PackageSource $source = null ) use ( $managed_release, $all_managed ): array {
-					return PackageSource::RELEASE_ASSET === $source ? array( self::NATIVE_PLUGIN => $managed_release ) : $all_managed;
-				}
-			);
-			$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
+			$plugins                                = $this->stub_plugins(
+				static fn ( ?PackageSource $source = null ): array => PackageSource::RELEASE_ASSET === $source ? array( self::NATIVE_PLUGIN => $managed_release ) : $all_managed,
 				static function ( string $file ) use ( &$lookup_count, $all_managed ): Package {
 					++$lookup_count;
 					return $all_managed[ $file ] ?? throw new PluginNotFound( 'Not managed' );
 				}
 			);
 
-			$store                = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
-			[ $registrar, $lock ] = $this->self_update_registrar( $plugins, $store, new RuntimeUpdaterFacade() );
+			[ $registrar, $lock ] = $this->self_update_registrar( $plugins, self::release_store(), new RuntimeUpdaterFacade() );
 			$registrar->register();
 			$lookups_at_replace = null;
-			$upgrader           = (object) self::bulk_fields( count( $order ) );
+			$upgrader           = self::bulk_upgrader( count( $order ), 0 );
 			$autoloaded         = self::capture_post_replacement_ran_autoloads(
 				static function ( callable $arm_spy ) use ( $order, $upgrader, $registrar, &$lookup_count, &$lookups_at_replace ): void {
 					foreach ( $order as $plugin ) {
 						++$upgrader->update_current;
 						$hook_extra = self::bulk_item_extra( $plugin );
-						$download   = self::download( $registrar, $upgrader, $hook_extra );
+						$download   = self::download_native( $registrar, $upgrader, $hook_extra );
 						if ( self::SELF_PLUGIN === $plugin ) {
 							self::assertSame( array( false, true ), array( $download, $registrar->fence_native_mutation( true, $hook_extra ) ), 'Booster self-update must be admitted in mixed bulk runs.' );
 							$lookups_at_replace = $lookup_count;
 							$arm_spy();
 						} else {
-							self::assert_native_error( $download, self::UNSUPPORTED_CONTEXT, 'Booster-managed release packages must be updated one at a time rather than in a bulk update.' );
+							self::assert_wp_error_code( $download, self::UNSUPPORTED_CONTEXT, 'Booster-managed release packages must be updated one at a time rather than in a bulk update.' );
 						}
 					}
 
-					// After Booster self-update, even a non-bulk managed release or branch package attempt fails closed with zero DB/autoload work.
 					$single_extra = self::plugin_update_extra( self::NATIVE_PLUGIN );
-					self::assert_native_error( self::download( $registrar, null, $single_extra ), self::UNSUPPORTED_CONTEXT, 'The managed package update is no longer authorized.' );
-					self::assert_native_error( self::download( $registrar, null, array_replace( $single_extra, array( 'plugin' => 'branch/branch.php' ) ) ), self::UNSUPPORTED_CONTEXT );
-					self::assert_native_error( $registrar->fence_native_mutation( true, $single_extra ), self::UNSUPPORTED_CONTEXT );
+					self::assert_wp_error_code( self::download_native( $registrar, null, $single_extra ), self::UNSUPPORTED_CONTEXT, 'The managed package update is no longer authorized.' );
+					self::assert_wp_error_code( self::download_native( $registrar, null, self::plugin_update_extra( 'branch/branch.php' ) ), self::UNSUPPORTED_CONTEXT );
+					self::assert_wp_error_code( $registrar->fence_native_mutation( true, $single_extra ), self::UNSUPPORTED_CONTEXT );
 
-					// Offer suppression strips managed packages without DB reads while leaving ordinary plugins untouched.
-					$offers = $registrar->suppress_unauthorized_plugin_offers( self::plugin_offers( array( self::NATIVE_PLUGIN, 'branch/branch.php', 'ordinary/ordinary.php' ) ) );
+					$offers = self::filter_offers( $registrar, array( self::NATIVE_PLUGIN, 'branch/branch.php', 'ordinary/ordinary.php' ) );
 					self::assertSame( array( array( 'ordinary/ordinary.php' ), false ), array( array_keys( $offers->response ), $registrar->block_working_copy_plugin_auto_update( true, (object) array( 'plugin' => self::NATIVE_PLUGIN ) ) ) );
 				}
 			);
 			self::assertSame( array( array(), $lookups_at_replace, 0 ), array( $autoloaded, $lookup_count, $lock->acquires ) );
 		}
-	}
-
-	/** @param array<string, mixed> $extra */
-	private static function download( ManagedReleaseTargetRegistrar $registrar, ?object $upgrader = null, array $extra = self::NATIVE_EXTRA ): mixed {
-		return $registrar->authorize_native_download( false, 'package.zip', $upgrader ?? new \stdClass(), $extra );
-	}
-
-	/** @param array<string, mixed> $extra */
-	private static function admit_and_fence( ManagedReleaseTargetRegistrar $registrar, ?object $upgrader = null, array $extra = self::NATIVE_EXTRA ): void {
-		self::assertFalse( self::download( $registrar, $upgrader, $extra ) );
-		self::assertFalse( $registrar->fence_native_mutation( false, $extra ) );
 	}
 
 	/** @param \ArrayObject<string, string> $installed */
@@ -569,42 +502,13 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 	private function staged_manual_update(): array {
 		[ $registrar, $lock ] = $this->native_plugin_registrar( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL ) );
 		self::admit_and_fence( $registrar );
-
 		return array( $registrar, $lock, $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN ) );
 	}
 
 	/** @return array{ManagedReleaseTargetRegistrar, RuntimeUpdaterLock} */
 	private function self_update_registrar( PluginRepository $plugins, ?RuntimeReleaseStore $store = null, ?RuntimeUpdaterFacade $facade = null ): array {
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'all_deployment_themes' )->willReturn( array() );
-		$lock           = new RuntimeUpdaterLock();
-		$target_factory = null === $facade ? null : static function ( mixed ...$options ) use ( $facade ): object {
-			unset( $options );
-			return $facade;
-		};
-
-		return array(
-			$this->registrar( $plugins, $themes, $store ?? new RuntimeReleaseStore(), $lock, $this->release_metadata_registry( target_factory: $target_factory ), self_plugin_identifier: self::SELF_PLUGIN ),
-			$lock,
-		);
-	}
-
-	/** @return array<string, mixed> */
-	private static function bulk_fields( int|string $count, ?int $current = 0 ): array {
-		return array(
-			'bulk'           => true,
-			'update_count'   => $count,
-			'update_current' => $current,
-		);
-	}
-
-	/** @return array<string, mixed> */
-	private static function plugin_update_extra( string $plugin ): array {
-		return array(
-			'action' => 'update',
-			'type'   => 'plugin',
-			'plugin' => $plugin,
-		);
+		$lock = new RuntimeUpdaterLock();
+		return array( $this->registrar( $plugins, $this->stub_themes(), $store ?? new RuntimeReleaseStore(), $lock, $this->release_metadata_registry( target_factory: null === $facade ? null : self::fixed_target_factory( $facade ) ), self_plugin_identifier: self::SELF_PLUGIN ), $lock );
 	}
 
 	/**
@@ -622,30 +526,14 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 
 	/** @return array<string, mixed> */
 	private static function bulk_item_extra( string $plugin, bool $include_dir = true ): array {
-		$backup = array( 'slug' => dirname( $plugin ) );
-		if ( $include_dir ) {
-			$backup['dir'] = 'plugins';
-		}
-
+		$backup = array( 'slug' => dirname( $plugin ) ) + ( $include_dir ? array( 'dir' => 'plugins' ) : array() );
 		return array(
 			'plugin'      => $plugin,
 			'temp_backup' => $backup,
 		);
 	}
 
-	/** @param list<string> $plugins */
-	private static function plugin_offers( array $plugins ): \stdClass {
-		$response = array();
-		foreach ( $plugins as $plugin ) {
-			$response[ $plugin ] = (object) array( 'plugin' => $plugin );
-		}
-
-		return (object) array( 'response' => $response );
-	}
-
 	/**
-	 * Runs a bulk-update scenario and returns any `RAN\*` classes autoloaded after `$arm_spy()` fires.
-	 *
 	 * @param callable(callable(): void): void $scenario
 	 * @return list<string>
 	 */
@@ -669,30 +557,18 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 				spl_autoload_unregister( $spy );
 			}
 		}
-
 		return $autoloaded;
 	}
 
-	/** @param array<string, mixed> $extra_fields */
-	private static function failed_upgrader( array $extra_fields = array() ): object {
-		return (object) array_replace(
-			array(
-				'result' => array(),
-				'skin'   => (object) array( 'result' => new \WP_Error( 'install_failed', 'failed' ) ),
-			),
-			$extra_fields
+	private static function failed_upgrader( ?\stdClass $extra = null ): object {
+		$fields = array(
+			'result' => array(),
+			'skin'   => (object) array( 'result' => new \WP_Error( 'install_failed', 'failed' ) ),
 		);
+		return (object) ( null === $extra ? $fields : array_replace( $fields, (array) $extra ) );
 	}
 
-	private static function assert_native_error( mixed $result, string $code, ?string $message = null ): void {
-		self::assertInstanceOf( \WP_Error::class, $result );
-		self::assertSame( $code, $result->get_error_code() );
-		if ( null !== $message ) {
-			self::assertSame( $message, $result->get_error_message() );
-		}
-	}
-
-	/** @return array<string, mixed> The context a managed release install announces for the native plugin. */
+	/** @return array<string, mixed> */
 	private static function installed_release_context( string $trigger, ?string $tag, string $version = '2.0.0' ): array {
 		return array(
 			'package_type'     => 'plugin',
@@ -706,19 +582,6 @@ final class ManagedReleaseNativeLockAndBulkFenceTest extends ManagedReleaseRunti
 			'branch'           => null,
 			'commit'           => null,
 			'release_tag'      => $tag,
-		);
-	}
-
-	private static function offer_release( RuntimeUpdaterFacade $facade, string $version = '2.0.0' ): void {
-		$facade->replace_diagnostics(
-			array(
-				'candidate_validation' => array(
-					'code'                   => 'release_identity_verified',
-					'release_tag'            => 'v' . $version,
-					'release_version'        => $version,
-					'package_header_version' => $version,
-				),
-			)
 		);
 	}
 }

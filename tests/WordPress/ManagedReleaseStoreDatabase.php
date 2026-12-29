@@ -1,4 +1,9 @@
 <?php
+/**
+ * Database and pinned-session mysqli test doubles for ManagedReleaseStore unit tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -11,35 +16,26 @@ namespace RAN\Tests\WordPress {
 	// phpcs:ignore WordPress.DB.RestrictedClasses.mysql__mysqli -- Test mysqli double lives beside ManagedReleaseStoreDatabase.
 	final class ManagedReleaseStoreMysqli extends \mysqli {
 		public int $test_thread_id = 41;
-
-		public function __construct( public readonly ManagedReleaseStoreDatabase $owner ) {
-		}
+		public function __construct( public readonly ManagedReleaseStoreDatabase $owner ) {}
 	}
 
+	/** In-memory wpdb double supporting ManagedReleaseStore CAS updates and source-guard queries. */
 	// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test database double stays paired with its mysqli handle double.
 	final class ManagedReleaseStoreDatabase extends \wpdb {
 
 		public bool $source_guard_unavailable = false;
-
 		/** @var list<string> */
 		public array $executed_queries = array();
-
 		/** @var list<string> */
 		public array $prepared_queries = array();
-
 		/** @var list<array<array-key, mixed>> */
-		public array $prepared_arguments = array();
-
-		public int $reads = 0;
-
+		public array $prepared_arguments  = array();
+		public int $reads                 = 0;
 		public bool $replace_after_update = false;
-
 		/** @var list<array<string, mixed>> Other packages managed from the same repository. */
 		public array $repository_others = array();
-
 		/** @var list<array{0: string, 1: array<string, mixed>, 2: array<string, mixed>}> */
 		public array $updates = array();
-
 		/** @var array<string, mixed> */
 		public $row = array();
 
@@ -70,20 +66,17 @@ namespace RAN\Tests\WordPress {
 		/**
 		 * @param string $query
 		 * @param mixed  ...$args
-		 * @return string
 		 */
 		public function prepare( $query, ...$args ): string {
 			$sql                        = (string) $query;
 			$this->prepared_queries[]   = $sql;
 			$this->prepared_arguments[] = $args;
-
 			return $sql;
 		}
 
 		/** @param string $query */
 		public function query( $query ): int {
 			$this->executed_queries[] = (string) $query;
-
 			return 1;
 		}
 
@@ -94,8 +87,7 @@ namespace RAN\Tests\WordPress {
 		 */
 		public function get_results( $query = null, $output = 'OBJECT' ): ?array {
 			unset( $output );
-			$sql = (string) $query;
-			if ( str_contains( $sql, 'provider_repository_id' ) ) {
+			if ( str_contains( (string) $query, 'provider_repository_id' ) ) {
 				if ( $this->source_guard_unavailable ) {
 					return null;
 				}
@@ -106,7 +98,6 @@ namespace RAN\Tests\WordPress {
 				return $rows;
 			}
 			++$this->reads;
-
 			return array( (object) $this->row );
 		}
 
@@ -129,7 +120,6 @@ namespace RAN\Tests\WordPress {
 			if ( $this->replace_after_update ) {
 				$this->row['adoption_token'] = 'gh:fixture-repository:22222222-2222-4222-8222-222222222222';
 			}
-
 			return 1;
 		}
 	}
@@ -142,12 +132,8 @@ namespace RAN\WordPress {
 	if ( ! function_exists( __NAMESPACE__ . '\\mysqli_thread_id' ) ) {
 		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.DB.RestrictedClasses.mysql__mysqli -- Intercepts only ManagedReleaseStoreMysqli doubles; real handles delegate to PHP.
 		function mysqli_thread_id( \mysqli $mysql ): int {
-			if ( $mysql instanceof ManagedReleaseStoreMysqli ) {
-				return $mysql->test_thread_id;
-			}
-
 			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_thread_id -- Delegate non-test handles to PHP.
-			return (int) \mysqli_thread_id( $mysql );
+			return $mysql instanceof ManagedReleaseStoreMysqli ? $mysql->test_thread_id : (int) \mysqli_thread_id( $mysql );
 		}
 	}
 
@@ -156,10 +142,8 @@ namespace RAN\WordPress {
 		function mysqli_query( \mysqli $mysql, string $query, int $result_mode = MYSQLI_STORE_RESULT ): \mysqli_result|bool {
 			if ( $mysql instanceof ManagedReleaseStoreMysqli ) {
 				$mysql->owner->query( $query );
-
 				return true;
 			}
-
 			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_query -- Delegate non-test handles to PHP.
 			return \mysqli_query( $mysql, $query, $result_mode );
 		}
@@ -168,12 +152,8 @@ namespace RAN\WordPress {
 	if ( ! function_exists( __NAMESPACE__ . '\\mysqli_errno' ) ) {
 		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.DB.RestrictedClasses.mysql__mysqli -- Intercepts only ManagedReleaseStoreMysqli doubles; real handles delegate to PHP.
 		function mysqli_errno( \mysqli $mysql ): int {
-			if ( $mysql instanceof ManagedReleaseStoreMysqli ) {
-				return 0;
-			}
-
 			// phpcs:ignore WordPress.DB.RestrictedFunctions.mysql_mysqli_errno -- Delegate non-test handles to PHP.
-			return \mysqli_errno( $mysql );
+			return $mysql instanceof ManagedReleaseStoreMysqli ? 0 : \mysqli_errno( $mysql );
 		}
 	}
 }

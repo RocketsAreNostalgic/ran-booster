@@ -30,18 +30,15 @@ use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\Storage\PluginNotFound;
-use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
-use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 
@@ -93,11 +90,13 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 	public function test_producer_shaped_candidate_validation_codes_complete_activity_and_project_into_messages_and_support_report(): void {
 		[ $registrar, , $connection ] = $this->recording_world();
-		foreach ( array(
+		$cases                        = array(
 			array( str_repeat( '1', 32 ), 'rejected', 'candidate_rejected', 'newer', '2.0.0', 'candidate_admission_rejected', 'The release candidate was not admitted for installation.', 'refresh_rejected' ),
 			array( str_repeat( '2', 32 ), 'failed', 'candidate_invalid', null, null, 'candidate_list_invalid', 'The available release list could not be validated.', 'refresh_check_failed' ),
 			array( str_repeat( '3', 32 ), 'succeeded', 'no_newer_candidate', 'same', '1.0.0', 'candidate_not_newer', 'The release candidate is not newer than the installed version.', 'release_current' ),
-		) as $index => [ $check_id, $status, $reason, $relationship, $candidate_version, $validation_code, $expected_message, $expected_check_code ] ) {
+			array( str_repeat( '4', 32 ), 'rejected', 'candidate_admission_rejected', 'newer', '2.0.0', 'candidate_admission_rejected', 'The release candidate was not admitted for installation.', 'refresh_rejected' ),
+		);
+		foreach ( $cases as $index => [ $check_id, $status, $reason, $relationship, $candidate_version, $validation_code, $expected_message, $expected_check_code ] ) {
 			self::record_native_check(
 				$registrar,
 				$check_id,
@@ -118,33 +117,15 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		}
 
 		$read_connection               = new ActivityConnection();
-		$read_connection->read_results = array( array_map( static fn ( array $row ): object => (object) $row, $connection->rows ) );
+		$read_connection->read_results = array( array_map( static fn ( array $row ): object => (object) $row, array_slice( $connection->rows, 0, 3 ) ) );
 		$records                       = json_decode( ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), activity: new ActivityStore( $read_connection ) ) )->generate( array() )['text'], true, 512, JSON_THROW_ON_ERROR )['sections']['activity']['data']['records'];
 		self::assertSame( array( 'candidate_admission_rejected', 'candidate_list_invalid', 'candidate_not_newer' ), array_column( $records, 'reason' ) );
 		self::assertSame( array( 'rejected', 'failed', 'succeeded' ), array_column( $records, 'status' ) );
 	}
 
-	public function test_direct_candidate_admission_rejected_reason_completes_activity_and_records_outcome(): void {
-		[ $registrar, , $connection ] = $this->recording_world();
-		self::record_native_check(
-			$registrar,
-			str_repeat( '4', 32 ),
-			array(
-				'status'                    => 'rejected',
-				'reason'                    => 'candidate_admission_rejected',
-				'relationship'              => 'newer',
-				'candidate_version'         => '2.0.0',
-				'candidate_validation_code' => 'candidate_admission_rejected',
-			)
-		);
-		self::assertSame( self::outcome( 'rejected', 'candidate_admission_rejected' ), $registrar->check_outcome( 'plugin', self::NATIVE_PLUGIN ) );
-		self::assertCount( 1, $connection->rows );
-		self::assertSame( array( 'rejected', 'candidate_admission_rejected' ), array( $connection->rows[0]['status'], $connection->rows[0]['reason'] ) );
-	}
-
 	public function test_inspect_candidate_preserves_all_20_concrete_rejection_details_and_provider_failures(): void {
 		$package   = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		$store     = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
+		$store     = self::release_store();
 		$rejection = (object) array( 'throwable' => null );
 		$throw_if  = static function () use ( $rejection ): void {
 			if ( $rejection->throwable instanceof \Throwable ) {
@@ -154,14 +135,12 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		$providers = $this->release_metadata_registry(
 			list_releases: static function () use ( $throw_if ): RepositoryReleaseCandidateList {
 				$throw_if();
-
-				return new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'example.zip' ) ) ) );
+				return self::candidate_list( self::candidate( published_at: '2026-01-01T00:00:00Z' ) );
 			},
 			inspect: static function ( string $type, RepositoryReference $repository, string $release_id, string $tag ) use ( $throw_if ): RepositoryReleaseInspection {
 				unset( $type, $repository );
 				$throw_if();
-
-				return new RepositoryReleaseInspection( $release_id, $tag, '2.0.0', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ) );
+				return self::inspection( $release_id, $tag );
 			}
 		);
 		$this->install_update_uri_fixture( 'plugin', self::NATIVE_PLUGIN );
@@ -176,9 +155,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			foreach ( $browser_checks as $operation => $run ) {
 				$ctx    = '' === $prefix ? $operation : $prefix . ':' . $operation;
 				$result = $run();
-				self::assertSame( 'unable_to_check', $result['code'], $ctx );
-				self::assertSame( $expected_data, $result['data'], $ctx );
-				self::assertSame( $expected_failure, $facade->lookup_provider_failure(), $ctx );
+				self::assertSame( array( 'unable_to_check', $expected_data, $expected_failure ), array( $result['code'], $result['data'], $facade->lookup_provider_failure() ), $ctx );
 				if ( null !== $extra ) {
 					$extra( $facade, $ctx );
 				}
@@ -207,8 +184,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$assert_browser( array( 'provider_failure' => $reason ), $reason, $reason );
 		}
 
-		$branch_package       = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 2 );
-		$branch_facade        = $this->runtime_plugin_facade( $branch_package, $providers, $store );
+		$branch_facade        = $this->runtime_plugin_facade( $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, source: PackageSource::BRANCH, source_revision: 2 ), $providers, $store );
 		$rejection->throwable = new ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) );
 		self::assert_preflight( $branch_facade->preflight( 'plugin', self::NATIVE_PLUGIN, 2, 'stable' ), ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, 'credential_expired' );
 		self::assertSame( 'credential_expired', $branch_facade->lookup_provider_failure() );
@@ -256,48 +232,41 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 	}
 
 	public function test_two_credential_branch_preflight_resets_lookup_failure_before_each_attempt(): void {
-		$package   = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, credential_id: 'package-profile', source: PackageSource::BRANCH, source_revision: 2 );
-		$state     = (object) array(
-			'attempts'              => array(),
-			'succeed_second_lookup' => false,
-		);
-		$providers = $this->release_metadata_registry(
-			list_releases: static function ( string $type, RepositoryReference $repository, string $channel ) use ( $state ): RepositoryReleaseCandidateList {
+		$package        = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, credential_id: 'package-profile', source: PackageSource::BRANCH, source_revision: 2 );
+		$attempts       = array();
+		$succeed_second = new \ArrayObject( array( false ) );
+		$providers      = $this->release_metadata_registry(
+			list_releases: static function ( string $type, RepositoryReference $repository, string $channel ) use ( &$attempts, $succeed_second ): RepositoryReleaseCandidateList {
 				unset( $type, $channel );
-				$state->attempts[] = $repository->credential_id;
+				$attempts[] = $repository->credential_id;
 				if ( 'package-profile' === $repository->credential_id ) {
 					throw new \RuntimeException( 'Upstream', 503 );
 				}
-				if ( ! $state->succeed_second_lookup ) {
-					throw new \RuntimeException( 'Unexpected', 0 );
+				if ( true === $succeed_second[0] ) {
+					return self::candidate_list( self::candidate( published_at: '2026-01-01T00:00:00Z' ) );
 				}
-
-				return new RepositoryReleaseCandidateList( array( new RepositoryReleaseCandidate( '101', 'v2.0.0', '2.0.0', false, '2026-01-01T00:00:00Z', array( 'example.zip' ) ) ) );
+				throw new \RuntimeException( 'Unexpected', 0 );
 			}
 		);
 		$this->install_update_uri_fixture( 'plugin', self::NATIVE_PLUGIN );
 		$facade              = $this->runtime_plugin_facade( $package, $providers, public_lookup_profile: static fn (): string => 'public-profile' );
-		$assert_clean_lookup = static function () use ( $facade, $state ): void {
-			self::assertSame( array( null, null, null ), array( $facade->lookup_provider_failure(), $facade->lookup_rate_limit(), $facade->anonymous_rate_limit_provider() ) );
-			self::assertSame( array( 'package-profile', 'public-profile' ), $state->attempts );
+		$assert_clean_lookup = static function () use ( $facade, &$attempts ): void {
+			self::assertSame( array( null, null, null, array( 'package-profile', 'public-profile' ) ), array( $facade->lookup_provider_failure(), $facade->lookup_rate_limit(), $facade->anonymous_rate_limit_provider(), $attempts ) );
 		};
 
 		self::assert_preflight( $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 2, 'stable' ), ReleaseTrackingPreflight::PREFLIGHT_UNAVAILABLE, 'provider_unavailable' );
 		$assert_clean_lookup();
 
-		$state->attempts              = array();
-		$state->succeed_second_lookup = true;
-		$recovered                    = $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 2, 'stable' );
-		self::assertNotNull( $recovered );
-		self::assertTrue( $recovered->ready() );
+		$attempts          = array();
+		$succeed_second[0] = true;
+		self::assertTrue( $facade->preflight( 'plugin', self::NATIVE_PLUGIN, 2, 'stable' )?->ready() );
 		$assert_clean_lookup();
 	}
 
 	public function test_native_download_and_mutation_fence_catches_log_secret_free_exceptions(): void {
-		$registrar = new ManagedReleaseTargetRegistrar( $this->stub_plugins( single: new \RuntimeException( 'ghp_secret_snapshot_failure_1234567890' ) ), $this->createStub( ThemeRepository::class ), new RuntimeReleaseStore(), new RuntimeUpdaterLock(), new ProviderRegistry() );
+		$registrar = new ManagedReleaseTargetRegistrar( $this->stub_plugins( single: new \RuntimeException( 'ghp_secret_snapshot_failure_1234567890' ) ), $this->stub_themes(), new RuntimeReleaseStore(), new RuntimeUpdaterLock(), new ProviderRegistry() );
 		$this->assert_native_authority_error( $registrar->authorize_native_download( false, 'token', new \stdClass(), self::NATIVE_EXTRA ) );
 		$this->assert_native_authority_error( $registrar->fence_native_mutation( true, self::NATIVE_EXTRA ) );
-
 		$lines = $this->captured_log_lines();
 		self::assertCount( 2, $lines );
 		self::assertStringContainsString( '"step":"authorize_native_download"', $lines[0] );
@@ -309,7 +278,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		}
 	}
 
-	public function test_unmanaged_and_removed_targets_do_not_create_native_check_history(): void {
+	public function test_unmanaged_removed_and_stale_targets_do_not_invent_check_history(): void {
 		$package                    = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		$removed                    = false;
 		$reads                      = 0;
@@ -317,11 +286,10 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$package,
 			static function () use ( $package, &$removed, &$reads ): Package {
 				++$reads;
-				// @phpstan-ignore if.alwaysFalse (This callback runs again after the captured flag changes below.)
+				// @phpstan-ignore if.alwaysFalse (Callback runs again after $removed flips below.)
 				if ( $removed ) {
 					throw new PluginNotFound();
 				}
-
 				return $package;
 			}
 		);
@@ -333,17 +301,13 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		$removed                     = true;
 		$event['installed_identity'] = self::NATIVE_PLUGIN;
 		$registrar->activity_check_started( $event );
-		self::assertSame( $before + 1, $reads );
-		self::assertSame( array(), $connection->inserted );
-	}
+		self::assertSame( array( $before + 1, array() ), array( $reads, $connection->inserted ) );
 
-	public function test_native_refresh_and_stale_registration_do_not_invent_check_history(): void {
-		$package                             = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
 		$replacement                         = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL, uuid: '22222222-2222-4222-8222-222222222222' );
-		[ $registrar, $connection, $target ] = $this->activity_world( $package, $replacement );
+		[ $stale_reg, $stale_conn, $target ] = $this->activity_world( $package, $replacement );
 		$target->refresh();
-		$registrar->activity_check_started( self::check_started_event( str_repeat( 'a', 32 ) ) );
-		self::assertSame( array(), $connection->inserted );
+		$stale_reg->activity_check_started( self::check_started_event( str_repeat( 'a', 32 ) ) );
+		self::assertSame( array(), $stale_conn->inserted );
 	}
 
 	public function test_activity_check_completed_persists_multi_rejections_and_replays_readiness_without_provider_calls(): void {
@@ -360,12 +324,10 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 
 		$last_check = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
 		self::assertIsArray( $last_check );
-		self::assertSame( array( 'rejected', 'candidate_rejected' ), array( $last_check['status'], $last_check['reason'] ) );
-		self::assertSame( array( 'package_update_uri_invalid', 'release_version_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ), $last_check['rejections'] ?? null );
+		self::assertSame( array( 'rejected', 'candidate_rejected', array( 'package_update_uri_invalid', 'release_version_mismatch', 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) ), array( $last_check['status'], $last_check['reason'], $last_check['rejections'] ?? null ) );
 
 		$readiness = $this->project_readiness( $last_check );
-		self::assertSame( array( false, '4 of 8 ready', 'is-pending', false ), array( $readiness['is_ready'], $readiness['badge_label'], $readiness['gates'][4]['state'], $readiness['gates'][4]['passed'] ) );
-		self::assertSame( array( 'is-error', 'is-error', 'is-error', 'The release ZIP requires a different WordPress and PHP version.' ), array( $readiness['gates'][5]['state'], $readiness['gates'][6]['state'], $readiness['gates'][7]['state'], $readiness['gates'][7]['message'] ) );
+		self::assertSame( array( false, '4 of 8 ready', 'is-pending', false, 'is-error', 'is-error', 'is-error', 'The release ZIP requires a different WordPress and PHP version.' ), array( $readiness['is_ready'], $readiness['badge_label'], $readiness['gates'][4]['state'], $readiness['gates'][4]['passed'], $readiness['gates'][5]['state'], $readiness['gates'][6]['state'], $readiness['gates'][7]['state'], $readiness['gates'][7]['message'] ) );
 
 		self::record_native_check(
 			$registrar,
@@ -411,11 +373,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$last = $registrar->last_check( 'plugin', self::NATIVE_PLUGIN );
 			self::assertIsArray( $last );
 			self::assertSame( 'rejected', $last['status'] );
-			if ( null === $expected_rejections ) {
-				self::assertArrayNotHasKey( 'rejections', $last );
-			} else {
-				self::assertSame( $expected_rejections, $last['rejections'] ?? null );
-			}
+			null === $expected_rejections ? self::assertArrayNotHasKey( 'rejections', $last ) : self::assertSame( $expected_rejections, $last['rejections'] ?? null );
 		}
 	}
 
@@ -424,22 +382,18 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 	public function test_native_release_updates_failures_and_secret_free_boundary_logs(): void {
 		[ $registrar, $connection ] = $this->activity_world();
 		$log_offset                 = count( $this->captured_log_lines() );
-		$hook_extra                 = array_replace( self::NATIVE_EXTRA, array( 'temp_backup' => array( 'slug' => 'example' ) ) );
+		$hook_extra                 = self::NATIVE_EXTRA + array( 'temp_backup' => array( 'slug' => 'example' ) );
 		$upgrader                   = (object) array(
 			'bulk'   => false,
 			'skin'   => (object) array( 'result' => null ),
 			'result' => null,
 		);
-
 		foreach ( array( 'verified_success', 'uncertain' ) as $outcome ) {
-			self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ), $outcome );
-			self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ), $outcome );
-			$owner = $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN );
-			$registrar->complete_provider_native_mutation( $owner, 'plugin', self::NATIVE_PLUGIN, $outcome );
+			self::assertSame( array( false, false ), array( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ), $registrar->fence_native_mutation( false, $hook_extra ) ), $outcome );
+			$registrar->complete_provider_native_mutation( $registrar->begin_provider_native_mutation( 'plugin', self::NATIVE_PLUGIN ), 'plugin', self::NATIVE_PLUGIN, $outcome );
 		}
 
-		self::assertFalse( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ) );
-		self::assertFalse( $registrar->fence_native_mutation( false, $hook_extra ) );
+		self::assertSame( array( false, false ), array( $registrar->authorize_native_download( false, 'https://example.test/release.zip', $upgrader, $hook_extra ), $registrar->fence_native_mutation( false, $hook_extra ) ) );
 		$registrar->complete_native_mutation(
 			(object) array(
 				'bulk'   => false,
@@ -449,8 +403,6 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			$hook_extra
 		);
 		$this->run_shutdown_rechecks();
-
-		self::assertCount( 3, $connection->inserted );
 		self::assertSame( array( 'package.update', 'package.update', 'package.update' ), array_column( $connection->inserted, 'operation' ) );
 		$joined = implode( "\n", array_slice( $this->captured_log_lines(), $log_offset ) );
 		foreach ( array( 'native release download authorized', 'native release mutation handoff', '"outcome_code":"update_completed"', '"outcome_code":"outcome_uncertain"', '"outcome_code":"shutdown_restore_deferred"', '"source_code":"copy_failed"', 'native release deferred lock released', '"package_slug":"example"', '"provider":"gh"' ) as $expected_fragment ) {
@@ -481,15 +433,16 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 						}
 					}
 					: ( $automatic ? new \Automatic_Upgrader_Skin() : (object) array( 'result' => null ) );
-				$case_upgrader = (object) array(
-					'bulk'           => 'bulk_skin_error' === $mode,
-					'update_count'   => 1,
-					'update_current' => 1,
-					'skin'           => $skin,
-					'result'         => $result,
+				$case_upgrader = self::bulk_upgrader(
+					1,
+					1,
+					array(
+						'bulk'   => 'bulk_skin_error' === $mode,
+						'skin'   => $skin,
+						'result' => $result,
+					)
 				);
 				$extra         = 'bulk_skin_error' === $mode ? array( 'plugin' => self::NATIVE_PLUGIN ) : self::NATIVE_EXTRA;
-
 				self::assertFalse( $case_registrar->authorize_native_download( false, 'https://example.test/release.zip', $case_upgrader, $extra ), $label );
 				if ( 'fenced_complete' === $mode ) {
 					self::assertFalse( $case_registrar->fence_native_mutation( false, $extra ), $label );
@@ -507,9 +460,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 					);
 				}
 				$this->run_shutdown_rechecks();
-
-				self::assertCount( 1, $case_connection->rows, $label );
-				self::assertSame( array( 'package.update', 'failed', 'upgrader_failed' ), array( $case_connection->rows[0]['operation'], $case_connection->rows[0]['status'], $case_connection->rows[0]['reason'] ), $label );
+				self::assertSame( array( 1, 'package.update', 'failed', 'upgrader_failed' ), array( count( $case_connection->rows ), $case_connection->rows[0]['operation'], $case_connection->rows[0]['status'], $case_connection->rows[0]['reason'] ), $label );
 				$captured_logs = implode( "\n", array_slice( $this->captured_log_lines(), $case_log_offset ) );
 				if ( 'bulk_skin_error' === $mode ) {
 					self::assertStringContainsString( '"source_code":"download_failed"', $captured_logs, $label );
@@ -541,11 +492,10 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				},
 			);
 			unset( $GLOBALS['ran_booster_read_only_check'], $GLOBALS['ran_booster_activity_fired'] );
-
 			try {
 				[ $registrar, $connection ] = $this->in_memory_activity_world( $package );
 				if ( $switching ) {
-					self::assertTrue( $registrar->admit_switch( 'plugin', $package, new ManagedReleaseConfiguration( 'example', 'example.php' ), 7 ), $label );
+					self::assertTrue( $registrar->admit_switch( 'plugin', $package, self::release_config(), 7 ), $label );
 				}
 				if ( 'withdraw_only' === $report_status ) {
 					$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
@@ -563,11 +513,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 						$registrar->withdraw_switch( 'plugin', self::NATIVE_PLUGIN );
 					}
 				}
-
-				self::assertCount( 1, $connection->rows, $label );
-				self::assertSame( array( $expected_operation, $expected_status, $expected_reason ), array( $connection->rows[0]['operation'], $connection->rows[0]['status'], 'incomplete' === $expected_status ? $connection->rows[0]['stage'] : $connection->rows[0]['reason'] ), $label );
-				self::assertCount( 1, $heard, $label );
-				self::assertSame( array( $expected_operation, 'incomplete' === $expected_status ? 'needs_attention' : $expected_status, $expected_reason ), array( $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null ), $label );
+				self::assertSame( array( 1, $expected_operation, $expected_status, $expected_reason, 1, $expected_operation, 'incomplete' === $expected_status ? 'needs_attention' : $expected_status, $expected_reason ), array( count( $connection->rows ), $connection->rows[0]['operation'], $connection->rows[0]['status'], 'incomplete' === $expected_status ? $connection->rows[0]['stage'] : $connection->rows[0]['reason'], count( $heard ), $heard[0]['operation'] ?? null, $heard[0]['status'] ?? null, $heard[0]['reason'] ?? null ), $label );
 			} finally {
 				unset( $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_activity_fired'], $GLOBALS['ran_booster_read_only_check'] );
 			}
@@ -577,7 +523,6 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 	public function test_managed_release_compatibility_versions_flow_end_to_end_to_rendered_review_dialog(): void {
 		require_once dirname( __DIR__ ) . '/Admin/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
 		$package = $this->package( 'plugin', self::NATIVE_PLUGIN, 'example', DeploymentPolicy::MANUAL );
-		$store   = new RuntimeReleaseStore( array( "plugin\0" . self::NATIVE_PLUGIN => new ManagedReleaseConfiguration( 'example', 'example.php' ) ) );
 		/** @var list<array{reason:string,detail:?string}> $rejections */
 		$rejections = array();
 		$bridge     = ( new FakeProtocol13ReleaseBridge(
@@ -591,7 +536,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 				);
 			}
 		) )->bridge();
-		$facade     = $this->runtime_plugin_facade( $package, $this->release_metadata_registry(), $store, release_bridge: $bridge );
+		$facade     = $this->runtime_plugin_facade( $package, $this->release_metadata_registry(), self::release_store(), release_bridge: $bridge );
 		$operations = new ManagedReleaseBrowserOperations( $facade );
 		$display    = new ReleaseManagementDisplay();
 		$scope      = $facade->nonce_action( 'inspect_candidate', 'plugin', self::NATIVE_PLUGIN, 1, 'stable' );
@@ -630,29 +575,24 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 		}
 	}
 
-	public function test_activity_check_completed_records_every_release_failure_code_and_completes_activity(): void {
+	public function test_activity_check_completed_records_every_release_failure_code_and_preserves_failure_causes_secret_free(): void {
 		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Runtime/ReleaseFailure.php';
 		$codes = ( new \ReflectionClass( ReleaseFailure::class ) )->getConstant( 'CODES' );
 		self::assertIsArray( $codes );
 		self::assertCount( 16, $codes );
+		self::assertSame( array_values( array_diff( ReleaseFailure::FAULT_REASONS, array( 'not_modified' ) ) ), ManagedReleaseTargetRegistrar::CHECK_FAULT_REASONS );
+		foreach ( ManagedReleaseTargetRegistrar::CHECK_FAULT_REASONS as $fault_code ) {
+			$projected = DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( array( 'diagnostic_code' => $fault_code ) ) );
+			self::assertArrayHasKey( 'Failure cause', $projected, $fault_code );
+			self::assertNotSame( $fault_code, $projected['Failure cause'], $fault_code );
+		}
 
 		[ $registrar, , $connection ] = $this->recording_world();
 		foreach ( $codes as $index => $code ) {
 			self::assertIsString( $code );
 			self::record_native_check( $registrar, sprintf( '%032x', $index + 1 ), self::outcome( 'failed', $code ) );
 			self::assertSame( self::outcome( 'failed', $code ), $registrar->check_outcome( 'plugin', self::NATIVE_PLUGIN ), $code );
-			self::assertCount( $index + 1, $connection->rows, $code );
 			self::assertSame( array( 'failed', $code ), array( $connection->rows[ $index ]['status'] ?? null, $connection->rows[ $index ]['reason'] ?? null ), $code );
-		}
-	}
-
-	public function test_check_completed_v1_preserves_failure_causes_not_modified_and_readiness_secret_free(): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Runtime/ReleaseFailure.php';
-		self::assertSame( array_values( array_diff( ReleaseFailure::FAULT_REASONS, array( 'not_modified' ) ) ), ManagedReleaseTargetRegistrar::CHECK_FAULT_REASONS );
-		foreach ( ManagedReleaseTargetRegistrar::CHECK_FAULT_REASONS as $fault_code ) {
-			$projected = DeploymentOutcomeMessage::activity_facts( (string) wp_json_encode( array( 'diagnostic_code' => $fault_code ) ) );
-			self::assertArrayHasKey( 'Failure cause', $projected, $fault_code );
-			self::assertNotSame( $fault_code, $projected['Failure cause'], $fault_code );
 		}
 
 		[ $registrar, , $connection ] = $this->recording_world();
@@ -691,8 +631,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			self::assertStringNotContainsString( $secret, $raw_facts );
 			$decoded = json_decode( $raw_facts, true );
 			self::assertIsArray( $decoded );
-			self::assertSame( $exp_fault, $decoded['diagnostic_code'] ?? null );
-			self::assertSame( $exp_label, DeploymentOutcomeMessage::activity_facts( $raw_facts )['Failure cause'] ?? null );
+			self::assertSame( array( $exp_fault, $exp_label ), array( $decoded['diagnostic_code'] ?? null, DeploymentOutcomeMessage::activity_facts( $raw_facts )['Failure cause'] ?? null ) );
 
 			$readiness = $this->project_readiness(
 				array(
@@ -702,8 +641,7 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 					'checked_at' => 1700000000,
 				)
 			);
-			self::assertFalse( $readiness['is_ready'] );
-			self::assertSame( $gate_state, $readiness['gates'][ $gate_idx ]['state'] );
+			self::assertSame( array( false, $gate_state ), array( $readiness['is_ready'], $readiness['gates'][ $gate_idx ]['state'] ) );
 		}
 
 		$record_fault    = static fn ( string $id, string $in_status, string $in_reason, ?string $fault_reason = null ) => self::record_native_check(
@@ -766,12 +704,6 @@ final class ManagedReleaseActivityAndCheckEnvelopeTest extends ManagedReleaseRun
 			'status' => $status,
 			'reason' => $reason,
 		);
-	}
-
-	private static function assert_preflight( ?ReleaseTrackingPreflight $preflight, string $code, string $reason, string $message = '' ): void {
-		self::assertNotNull( $preflight, $message );
-		self::assertSame( $code, $preflight->code(), $message );
-		self::assertSame( $reason, $preflight->reason_code(), $message );
 	}
 
 	/**

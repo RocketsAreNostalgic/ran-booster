@@ -9,10 +9,9 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
-use FilesystemIterator;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use RAN\AbstractPackage;
@@ -47,6 +46,7 @@ use RAN\Storage\ThemeNotFound;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseStore;
@@ -60,8 +60,6 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseAdapter;
 use RAN\WPReleaseUpdater\V1\Dependency\TemporaryArchive;
 use RAN\WPReleaseUpdater\V1\WordPress\InstallAttempt;
 use RAN\WPReleaseUpdater\V1\WordPress\NativePackageUpdater;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionProperty;
@@ -72,6 +70,7 @@ use ZipArchive;
 
 /** Verifies ManagedReleaseTargetRegistrar request-context gating, deferred registration, offer caching, and self-update guards. */
 final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private const string SELF_PLUGIN     = 'ran-booster/ran-booster.php';
 	private const string SELF_REPO       = 'RocketsAreNostalgic/ran-booster';
@@ -87,15 +86,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		'action' => 'update',
 		'type'   => 'plugin',
 	);
-
-	/** @return iterable<string, array{string, string, bool, bool}> */
-	public static function constant_update_context_provider(): iterable {
-		yield 'cron constant' => array( 'cron_constant', 'DOING_CRON', false, true );
-		yield 'ajax constant' => array( 'ajax_constant', 'DOING_AJAX', true, false );
-		yield 'wp-cli' => array( 'wp_cli', 'WP_CLI', true, true );
-		yield 'xmlrpc' => array( 'xmlrpc', 'XMLRPC_REQUEST', true, true );
-		yield 'alternate cron' => array( 'alternate_cron', 'ALTERNATE_WP_CRON', true, true );
-	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
@@ -160,9 +150,15 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			self::assertNotContains( 'ran_wp_release_updater_check_completed_v1', $hooks, $label );
 
 			$unmanaged = self::plugin_update_extra( 'unmanaged/unmanaged.php' );
-			self::assertFalse( $harness['registrar']->authorize_native_download( false, 'unmanaged.zip', new stdClass(), $unmanaged ), $label );
-			self::assertTrue( $harness['registrar']->fence_native_mutation( true, $unmanaged ), $label );
-			self::assertFalse( $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', self::bulk_upgrader( 1 ), self::plugin_update_extra( self::SELF_PLUGIN ) ), $label );
+			self::assertSame(
+				array( false, true, false ),
+				array(
+					$harness['registrar']->authorize_native_download( false, 'unmanaged.zip', new stdClass(), $unmanaged ),
+					$harness['registrar']->fence_native_mutation( true, $unmanaged ),
+					$harness['registrar']->authorize_native_download( false, 'ran-booster.zip', self::bulk_upgrader( 1 ), self::plugin_update_extra( self::SELF_PLUGIN ) ),
+				),
+				$label
+			);
 			if ( 0 < $target_count ) {
 				$managed = self::plugin_update_extra( 'plugin-1/plugin-1.php' );
 				self::assert_wp_error_code( $harness['registrar']->authorize_native_download( false, 'managed.zip', new stdClass(), $managed ), 'ran_booster_native_update_authority_changed', $label );
@@ -181,13 +177,12 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 					if ( is_object( $transient ) && isset( $transient->response ) && is_array( $transient->response ) ) {
 						unset( $transient->response[ $blocked ] );
 					}
-
 					return $transient;
 				},
 				10
 			);
 		};
-		$lazy_harness                           = $this->build_harness(
+		$harness                                = $this->build_harness(
 			2,
 			true,
 			true,
@@ -198,8 +193,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				}
 			}
 		);
-		$lazy_harness['registrar']->register();
-		$this->assert_registration_counts( $lazy_harness, 0, 'lazy before read' );
+		$harness['registrar']->register();
+		$this->assert_registration_counts( $harness, 0, 'lazy before read' );
 		self::assertLessThan( 10, $this->hook_entry( 'site_transient_update_plugins', PHP_INT_MIN )['priority'] );
 		self::assertLessThan( 10, $this->hook_entry( 'site_transient_update_themes', PHP_INT_MIN )['priority'] );
 		$this->hook_entry( 'site_transient_update_plugins', PHP_INT_MAX );
@@ -207,10 +202,9 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 		$plugin_transient = self::offer_transient( array( 'branch-plugin/branch-plugin.php', 'plugin-1/plugin-1.php', 'updater-blocked/updater-blocked.php', 'unauthorized-release/unauthorized-release.php', 'unrelated/unrelated.php' ) );
 		$filtered_plugins = $this->apply_filters_in_priority_order( 'site_transient_update_plugins', $plugin_transient );
-		self::assertSame( $plugin_transient, $filtered_plugins );
-		self::assertSame( 1, $runs['plugin_runs'] );
+		self::assertSame( array( $plugin_transient, 1 ), array( $filtered_plugins, $runs['plugin_runs'] ) );
 		self::assert_offer_keys( $filtered_plugins->response, array( 'plugin-1/plugin-1.php', 'unrelated/unrelated.php' ), array( 'updater-blocked/updater-blocked.php', 'branch-plugin/branch-plugin.php', 'unauthorized-release/unauthorized-release.php' ) );
-		$this->assert_registration_counts( $lazy_harness, 2, 'lazy plugin read' );
+		$this->assert_registration_counts( $harness, 2, 'lazy plugin read' );
 		$lazy_hooks = array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' );
 		self::assertContains( 'ran_wp_release_updater_check_started_v1', $lazy_hooks );
 		self::assertContains( 'ran_wp_release_updater_check_completed_v1', $lazy_hooks );
@@ -220,10 +214,9 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 		$theme_transient = self::offer_transient( array( 'branch-theme', 'theme-2', 'updater-blocked-theme', 'unrelated-theme' ) );
 		$filtered_themes = $this->apply_filters_in_priority_order( 'site_transient_update_themes', $theme_transient );
-		self::assertSame( $theme_transient, $filtered_themes );
-		self::assertSame( 1, $runs['theme_runs'] );
+		self::assertSame( array( $theme_transient, 1 ), array( $filtered_themes, $runs['theme_runs'] ) );
 		self::assert_offer_keys( $filtered_themes->response, array( 'theme-2', 'unrelated-theme' ), array( 'updater-blocked-theme', 'branch-theme' ) );
-		$this->assert_registration_counts( $lazy_harness, 2, 'lazy theme read' );
+		$this->assert_registration_counts( $harness, 2, 'lazy theme read' );
 
 		$register_deferred = function (): array {
 			$GLOBALS['ran_booster_runtime_actions'] = array();
@@ -267,7 +260,11 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	#[DataProvider( 'constant_update_context_provider' )]
+	#[TestWith( array( 'cron_constant', 'DOING_CRON', false, true ), 'cron constant' )]
+	#[TestWith( array( 'ajax_constant', 'DOING_AJAX', true, false ), 'ajax constant' )]
+	#[TestWith( array( 'wp_cli', 'WP_CLI', true, true ), 'wp-cli' )]
+	#[TestWith( array( 'xmlrpc', 'XMLRPC_REQUEST', true, true ), 'xmlrpc' )]
+	#[TestWith( array( 'alternate_cron', 'ALTERNATE_WP_CRON', true, true ), 'alternate cron' )]
 	public function test_update_capable_constant_contexts_register_all_eligible_targets( string $context, string $constant, bool $define_cron_function, bool $define_ajax_function ): void {
 		$this->load_runtime_shims( false, false, false, $define_cron_function, $define_ajax_function );
 		self::define_runtime_constant( $constant, true );
@@ -289,18 +286,14 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		);
 		$GLOBALS['ran_booster_header_read_count'] = 0;
 		require dirname( __DIR__, 2 ) . '/ran-booster.php';
-		self::assertSame( 'multisite_unsupported', constant( 'RAN_BOOSTER_RUNTIME_MODE' ) );
-		self::assertSame( 0, $GLOBALS['ran_booster_header_read_count'] );
+		self::assertSame( array( 'multisite_unsupported', 0 ), array( constant( 'RAN_BOOSTER_RUNTIME_MODE' ), $GLOBALS['ran_booster_header_read_count'] ) );
 	}
 
 	public function test_installation_facts_and_base_view_reuse_bootstrap_plugin_headers_without_disk_reads(): void {
-		$keys  = array( 'ran_booster_test_file_data_calls', 'ran_booster_support_header_reads', 'ran_booster_admin_view_year', 'ran_booster_admin_view_plugin_headers' );
-		$saved = array();
-		foreach ( $keys as $key ) {
-			if ( array_key_exists( $key, $GLOBALS ) ) {
-				$saved[ $key ] = $GLOBALS[ $key ];
-			}
-		}
+		$saved_file   = $GLOBALS['ran_booster_test_file_data_calls'] ?? null;
+		$saved_header = $GLOBALS['ran_booster_support_header_reads'] ?? null;
+		$saved_year   = $GLOBALS['ran_booster_admin_view_year'] ?? null;
+		$saved_view   = $GLOBALS['ran_booster_admin_view_plugin_headers'] ?? null;
 
 		try {
 			$GLOBALS['ran_booster_test_file_data_calls']      = array();
@@ -312,9 +305,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'version'    => '9.9.9-disk',
 			);
 
-			self::assertSame( '1.0.0-beta.51', ( new InstallationFacts( new ProviderRegistry(), installed_version: '1.0.0-beta.51' ) )->core()['installed_version'] );
-			self::assertSame( array(), $GLOBALS['ran_booster_test_file_data_calls'] );
-			self::assertSame( array(), $GLOBALS['ran_booster_support_header_reads'] );
+			self::assertSame( array( '1.0.0-beta.51', array(), array() ), array( ( new InstallationFacts( new ProviderRegistry(), installed_version: '1.0.0-beta.51' ) )->core()['installed_version'], $GLOBALS['ran_booster_test_file_data_calls'], $GLOBALS['ran_booster_support_header_reads'] ) );
 
 			$plugin_headers = array(
 				'author'     => 'Bootstrap Author',
@@ -339,27 +330,20 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$dashboard = ( new ReflectionClass( Dashboard::class ) )->newInstanceWithoutConstructor();
 			$dashboard->set_plugin_headers( $plugin_headers );
 			$version_method = new ReflectionMethod( Dashboard::class, 'plugin_version' );
-			self::assertSame( '1.0.0-beta.51', $version_method->invoke( $dashboard ) );
-			self::assertSame( array(), $GLOBALS['ran_booster_test_file_data_calls'] );
+			self::assertSame( array( '1.0.0-beta.51', array() ), array( $version_method->invoke( $dashboard ), $GLOBALS['ran_booster_test_file_data_calls'] ) );
 			foreach ( array( array( 'author' => 'Partial Only' ), array( 'version' => '' ) ) as $partial ) {
 				$dashboard->set_plugin_headers( $partial );
 				self::assertSame( '9.9.9-disk', $version_method->invoke( $dashboard ) );
 			}
 		} finally {
-			foreach ( $keys as $key ) {
-				unset( $GLOBALS[ $key ] );
-			}
-			if ( array_key_exists( 'ran_booster_test_file_data_calls', $saved ) ) {
-				$GLOBALS['ran_booster_test_file_data_calls'] = $saved['ran_booster_test_file_data_calls'];
-			}
-			if ( array_key_exists( 'ran_booster_support_header_reads', $saved ) ) {
-				$GLOBALS['ran_booster_support_header_reads'] = $saved['ran_booster_support_header_reads'];
-			}
-			if ( array_key_exists( 'ran_booster_admin_view_year', $saved ) ) {
-				$GLOBALS['ran_booster_admin_view_year'] = $saved['ran_booster_admin_view_year'];
-			}
-			if ( array_key_exists( 'ran_booster_admin_view_plugin_headers', $saved ) ) {
-				$GLOBALS['ran_booster_admin_view_plugin_headers'] = $saved['ran_booster_admin_view_plugin_headers'];
+			$GLOBALS['ran_booster_test_file_data_calls']      = $saved_file;
+			$GLOBALS['ran_booster_support_header_reads']      = $saved_header;
+			$GLOBALS['ran_booster_admin_view_year']           = $saved_year;
+			$GLOBALS['ran_booster_admin_view_plugin_headers'] = $saved_view;
+			foreach ( array( 'ran_booster_test_file_data_calls', 'ran_booster_support_header_reads', 'ran_booster_admin_view_year', 'ran_booster_admin_view_plugin_headers' ) as $key ) {
+				if ( null === $GLOBALS[ $key ] ) {
+					unset( $GLOBALS[ $key ] );
+				}
 			}
 		}
 	}
@@ -372,8 +356,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		$harness  = $this->build_harness( 2 );
 		$upgrader = self::bulk_upgrader( 2 );
 		$harness['registrar']->register();
-		self::assertFalse( $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', $upgrader, self::SELF_PRE_INSTALL ) );
-		self::assertTrue( $harness['registrar']->fence_native_mutation( true, self::SELF_PRE_INSTALL ) );
+		self::assertSame( array( false, true ), array( $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', $upgrader, self::SELF_PRE_INSTALL ), $harness['registrar']->fence_native_mutation( true, self::SELF_PRE_INSTALL ) ) );
 
 		$autoloaded = self::capture_ran_autoloads(
 			function () use ( $harness, $upgrader ): void {
@@ -384,8 +367,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 						'dir'  => 'plugins',
 					),
 				);
-				self::assertFalse( $harness['registrar']->authorize_native_download( false, 'unmanaged.zip', $upgrader, $ordinary ) );
-				self::assertTrue( $harness['registrar']->fence_native_mutation( true, $ordinary ) );
+				self::assertSame( array( false, true ), array( $harness['registrar']->authorize_native_download( false, 'unmanaged.zip', $upgrader, $ordinary ), $harness['registrar']->fence_native_mutation( true, $ordinary ) ) );
 				self::assert_wp_error_code( $harness['registrar']->authorize_native_download( false, 'managed.zip', $upgrader, array( 'plugin' => 'plugin-1/plugin-1.php' ) ), 'ran_booster_native_update_unsupported_context' );
 				self::assert_wp_error_code( $harness['registrar']->authorize_native_download( false, 'ran-booster.zip', $upgrader, self::SELF_PRE_INSTALL ), 'ran_booster_native_update_unsupported_context' );
 
@@ -403,33 +385,29 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_self_update_gates_discovery_and_preserves_staging_verification_through_shutdown(): void {
-		$plugin_root       = sys_get_temp_dir() . '/ran-booster-self-update-' . bin2hex( random_bytes( 6 ) );
+		$plugin_root       = $this->make_temp_dir( 'ran-booster-self-update-' );
 		$bitbucket_catalog = array_values( array_filter( Booster::extension_declarations( false ), static fn ( array $entry ): bool => 'ran-booster-bitbucket/ran-booster-bitbucket.php' === ( $entry['plugin'] ?? null ) ) )[0] ?? null;
 		self::assertIsArray( $bitbucket_catalog );
 		$bitbucket_version = (string) $bitbucket_catalog['release_version'];
 		$bitbucket_uri     = (string) $bitbucket_catalog['canonical_update_uri'];
 
-		try {
-			$this->write_fixture_file( $plugin_root . '/managed-private/managed-private.php', self::plugin_header( 'Managed Private', '1.0.0', 'https://github.com/owner/managed-private' ) );
-			$this->write_fixture_file( $plugin_root . '/ran-booster/ran-booster.php', self::plugin_header( 'RAN Booster', '1.0.0', self::SELF_UPDATE_URI ) );
-			$this->write_fixture_file( $plugin_root . '/ran-booster-bitbucket/ran-booster-bitbucket.php', self::plugin_header( 'Bitbucket Cloud', '0.0.1', $bitbucket_uri ) );
-			self::ensure_directory( $plugin_root . '/secrets' );
+		$this->write_fixture_file( $plugin_root . '/managed-private/managed-private.php', self::plugin_header( 'Managed Private', '1.0.0', 'https://github.com/owner/managed-private' ) );
+		$this->write_fixture_file( $plugin_root . '/ran-booster/ran-booster.php', self::plugin_header( 'RAN Booster', '1.0.0', self::SELF_UPDATE_URI ) );
+		$this->write_fixture_file( $plugin_root . '/ran-booster-bitbucket/ran-booster-bitbucket.php', self::plugin_header( 'Bitbucket Cloud', '0.0.1', $bitbucket_uri ) );
+		self::make_dir( $plugin_root . '/secrets' );
 
-			foreach ( (array) ( $bitbucket_catalog['required_apis'] ?? array() ) as $marker => $api_version ) {
-				if ( is_string( $marker ) ) {
-					self::define_runtime_constant( $marker, $api_version );
-				}
+		foreach ( (array) ( $bitbucket_catalog['required_apis'] ?? array() ) as $marker => $api_version ) {
+			if ( is_string( $marker ) ) {
+				self::define_runtime_constant( $marker, $api_version );
 			}
-			self::define_runtime_constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $plugin_root . '/secrets' );
-			$this->load_wp_hook_and_extension_shims( $plugin_root, (string) $bitbucket_catalog['repository'], (string) $bitbucket_catalog['repository_id'], $bitbucket_version, (string) $bitbucket_catalog['asset_sha256'], $bitbucket_uri );
-
-			// Phase 1 MUST run first on a cold process before any unlatched discovery loads PackageMutationGuard or WpPusherCoexistencePolicy.
-			$this->assert_post_latch_discovery_for_managed_and_extension_targets( $bitbucket_version, $bitbucket_uri, true );
-			$this->assert_post_latch_discovery_for_managed_and_extension_targets( $bitbucket_version, $bitbucket_uri, false );
-			$this->assert_self_update_preserves_staging_verification_and_shutdown_finalization( $plugin_root );
-		} finally {
-			self::remove_tree( $plugin_root );
 		}
+		self::define_runtime_constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $plugin_root . '/secrets' );
+		$this->load_wp_hook_and_extension_shims( $plugin_root, (string) $bitbucket_catalog['repository'], (string) $bitbucket_catalog['repository_id'], $bitbucket_version, (string) $bitbucket_catalog['asset_sha256'], $bitbucket_uri );
+
+		// Phase 1 MUST run first on a cold process before any unlatched discovery loads PackageMutationGuard or WpPusherCoexistencePolicy.
+		$this->assert_post_latch_discovery_for_managed_and_extension_targets( $bitbucket_version, $bitbucket_uri, true );
+		$this->assert_post_latch_discovery_for_managed_and_extension_targets( $bitbucket_version, $bitbucket_uri, false );
+		$this->assert_self_update_preserves_staging_verification_and_shutdown_finalization( $plugin_root );
 	}
 
 	private function assert_self_update_preserves_staging_verification_and_shutdown_finalization( string $plugin_root ): void {
@@ -441,12 +419,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		[ $wpdb, $self_updater, $staged_root, $staged_dir, $upgrader, $lock_token ] = $this->begin_self_update_attempt( $booster_dir, $release_zip, $plugin_root . '/staged', '2.0.0', 2, $other_dir );
 		$pending = ( new ReflectionProperty( $self_updater, 'attempt' ) )->getValue( $self_updater );
 		self::assertInstanceOf( InstallAttempt::class, $pending );
-		self::assertTrue( $pending->extraction_admitted );
-		self::assertFalse( $pending->staging_verified() );
-		self::assertTrue( $this->apply_wp_filter( 'upgrader_pre_install', true, self::SELF_HOOK_EXTRA ) );
-		self::assertFalse( $pending->staging_verified() );
-		self::assertSame( $staged_dir, $this->apply_wp_filter( 'upgrader_source_selection', $staged_dir, $staged_root, $upgrader, self::SELF_HOOK_EXTRA ) );
-		self::assertTrue( $pending->staging_verified() );
+		self::assertSame( array( true, false, true, false, $staged_dir, true ), array( $pending->extraction_admitted, $pending->staging_verified(), $this->apply_wp_filter( 'upgrader_pre_install', true, self::SELF_HOOK_EXTRA ), $pending->staging_verified(), $this->apply_wp_filter( 'upgrader_source_selection', $staged_dir, $staged_root, $upgrader, self::SELF_HOOK_EXTRA ), $pending->staging_verified() ) );
 
 		$this->write_fixture_file( $booster_dir . '/ran-booster.php', self::plugin_header( 'RAN Booster', '2.0.0', self::SELF_UPDATE_URI ) );
 		self::assert_wp_error_code( $this->apply_wp_filter( 'upgrader_pre_download', false, 'ran-wp-release-updater:v1:repeat', $upgrader, self::SELF_HOOK_EXTRA ), 'ran_booster_native_update_unsupported_context' );
@@ -476,14 +449,11 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'plugins' => array( self::SELF_PLUGIN ),
 			)
 		);
-		self::assertTrue( $pending->completion_observed );
-		$status_before = $self_updater->status();
-		self::assertNull( $status_before['last_native_outcome'] );
+		self::assertSame( array( true, null ), array( $pending->completion_observed, $self_updater->status()['last_native_outcome'] ) );
 		self::assert_wp_error_code( $this->apply_wp_filter( 'upgrader_pre_download', false, 'invalid-token', $upgrader, self::plugin_update_extra( 'other-plugin/other-plugin.php' ) ), 'ran_wp_release_updater_unverified_pre_download' );
 
 		$this->do_wp_action( 'shutdown' );
-		$status_after = $self_updater->status();
-		$outcome      = $status_after['last_native_outcome'];
+		$outcome = $self_updater->status()['last_native_outcome'];
 		self::assertIsArray( $outcome );
 		self::assertSame( array( 'verified_success', '2.0.0', null, 1 ), array( $outcome['outcome'], $outcome['version'], $wpdb->lock_value, $wpdb->delete_count ) );
 
@@ -500,11 +470,10 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		$plugin_reads    = 0;
 		$theme_reads     = 0;
 		$authority_reads = 0;
-		/** @var bool $fail_inventory */
-		$fail_inventory = false;
-		$branch_plugin  = $this->stub_package( 'branch-plugin/branch-plugin.php', 'branch-plugin', '300001', 1, PackageSource::BRANCH );
-		$stale_release  = $this->stub_package( 'stale-plugin/stale-plugin.php', 'stale-plugin', '300002', 2 );
-		$registrar      = $this->make_registrar(
+		$fail_inventory  = false;
+		$branch_plugin   = $this->stub_package( 'branch-plugin/branch-plugin.php', 'branch-plugin', '300001', 1, PackageSource::BRANCH );
+		$stale_release   = $this->stub_package( 'stale-plugin/stale-plugin.php', 'stale-plugin', '300002', 2 );
+		$registrar       = $this->make_registrar(
 			$this->stub_plugin_repository(
 				array(
 					'branch-plugin/branch-plugin.php' => $branch_plugin,
@@ -603,7 +572,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			),
 			on_adopt: static function ( Plugin $plugin ) use ( &$managed, $id ): PackageMutationResult {
 				$managed[ $id ] = $plugin;
-
 				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
 			}
 		);
@@ -616,10 +584,8 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertArrayHasKey( $id, $this->filter_offers( $built['registrar'], array( $id ) ) );
 		self::assertSame( 1, $inventory_reads );
 
-		$removals   = new PackageRemovalService( $plugin_repo, $theme_repo, $this->createStub( PackageRemovalGateway::class ), null, $lock );
-		$operations = new PackageOperationService( $plugin_repo, $theme_repo, $this->createStub( DeploymentCoordinator::class ), $removals, $lock, $built['guard'] );
+		$operations = new PackageOperationService( $plugin_repo, $theme_repo, $this->createStub( DeploymentCoordinator::class ), new PackageRemovalService( $plugin_repo, $theme_repo, $this->createStub( PackageRemovalGateway::class ), null, $lock ), $lock, $built['guard'] );
 		self::assertSame( 'linked', $operations->execute( PackageOperation::for_package_install( 'plugin', 'gh', 'owner/linked-plugin', 'main', '100042', 'picker', null, false, DeploymentPolicy::MANUAL, 'linked-plugin', null, true, $id ) )['status'] );
-
 		self::assertArrayNotHasKey( $id, $this->filter_offers( $built['registrar'], array( $id ) ) );
 		self::assertSame( 2, $inventory_reads );
 	}
@@ -712,17 +678,13 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$this->apply_wp_filter( 'plugins_update_check_locales', array( 'en_US' ) );
 			$offer = $this->check_github_offer( '0.0.1', $bitbucket_uri, 'ran-booster-bitbucket/ran-booster-bitbucket.php' );
 			self::assertIsArray( $offer );
-			self::assertSame( $bitbucket_version, $offer['version'] ?? null );
-			self::assertCount( 3, $GLOBALS['ran_booster_test_http_requests'] );
+			self::assertSame( array( $bitbucket_version, 3 ), array( $offer['version'] ?? null, count( $GLOBALS['ran_booster_test_http_requests'] ) ) );
 			return;
 		}
 
-		self::assertFalse( class_exists( PackageMutationGuard::class, false ) );
-		self::assertFalse( class_exists( WpPusherCoexistencePolicy::class, false ) );
-
+		self::assertSame( array( false, false ), array( class_exists( PackageMutationGuard::class, false ), class_exists( WpPusherCoexistencePolicy::class, false ) ) );
 		$upgrader = self::bulk_upgrader( 1 );
-		self::assertFalse( $this->apply_wp_filter( 'upgrader_pre_download', false, 'ran-booster.zip', $upgrader, self::SELF_PRE_INSTALL ) );
-		self::assertTrue( $this->apply_wp_filter( 'upgrader_pre_install', true, self::SELF_PRE_INSTALL ) );
+		self::assertSame( array( false, true ), array( $this->apply_wp_filter( 'upgrader_pre_download', false, 'ran-booster.zip', $upgrader, self::SELF_PRE_INSTALL ), $this->apply_wp_filter( 'upgrader_pre_install', true, self::SELF_PRE_INSTALL ) ) );
 
 		$captured = (object) array(
 			'managed'   => 'unset',
@@ -772,7 +734,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		self::assertIsArray( $captured->transient->response );
 		self::assert_offer_keys( $captured->transient->response, array( 'ordinary/ordinary.php' ), array( 'managed-private/managed-private.php', 'ran-booster-bitbucket/ran-booster-bitbucket.php' ) );
 		self::assertSame( array( false, false, false, false, 0, array(), array() ), array( $captured->managed, $captured->extension, $captured->auto_mgmt, $captured->auto_ext, $wpdb->site_key_reads, $GLOBALS['ran_booster_test_http_requests'], $autoloaded ) );
-
 		self::assertNull( $container->make( SecretsFile::class )->credentials_for( 'gh' )->credential_material( 'cred-1' ) );
 		self::assertGreaterThan( 0, $wpdb->site_key_reads );
 	}
@@ -862,13 +823,10 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	/** @param array{registrar: ManagedReleaseTargetRegistrar, guard_db: RepositorySourceGuardDatabase, counts: array{plugin_list:int,theme_list:int,config_reads:int,created_targets:int}} $harness */
 	private function assert_registration_counts( array $harness, int $expected_targets, string $label, bool $check_guard_and_config = false ): void {
 		$expected_lists = 0 === $expected_targets ? 0 : 1;
-		self::assertSame( $expected_lists, $harness['counts']['plugin_list'], $label );
-		self::assertSame( $expected_lists, $harness['counts']['theme_list'], $label );
+		self::assertSame( array( $expected_lists, $expected_lists, $expected_targets ), array( $harness['counts']['plugin_list'], $harness['counts']['theme_list'], $harness['counts']['created_targets'] ), $label );
 		if ( 0 === $expected_targets || $check_guard_and_config ) {
-			self::assertSame( $expected_targets, $harness['guard_db']->reads, $label );
-			self::assertSame( $expected_targets, $harness['counts']['config_reads'], $label );
+			self::assertSame( array( $expected_targets, $expected_targets ), array( $harness['guard_db']->reads, $harness['counts']['config_reads'] ), $label );
 		}
-		self::assertSame( $expected_targets, $harness['counts']['created_targets'], $label );
 	}
 
 	private static function assert_wp_error_code( mixed $actual, string $expected_code, string $message = '' ): void {
@@ -879,13 +837,19 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	/** @param array{registrar: ManagedReleaseTargetRegistrar, guard_db: RepositorySourceGuardDatabase, counts: array{plugin_list:int,theme_list:int,config_reads:int,created_targets:int}} $harness */
 	private function assert_eager_update_capable_registration( array $harness, string $context ): void {
 		$this->assert_registration_counts( $harness, 2, $context, true );
-		self::assertNotNull( $harness['registrar']->target( 'plugin', 'plugin-1/plugin-1.php' ), $context );
-		self::assertNotNull( $harness['registrar']->target( 'theme', 'theme-2' ), $context );
+		foreach ( array(
+			'plugin-1/plugin-1.php' => 'plugin',
+			'theme-2'               => 'theme',
+		) as $id => $type ) {
+			self::assertNotNull( $harness['registrar']->target( $type, $id ), $context );
+		}
 		$hooks = array_column( $GLOBALS['ran_booster_runtime_actions'], 'hook' );
-		self::assertNotContains( 'rest_api_init', $hooks, $context );
-		self::assertNotContains( 'rest_pre_dispatch', $hooks, $context );
-		self::assertContains( 'site_transient_update_plugins', $hooks, $context );
-		self::assertContains( 'site_transient_update_themes', $hooks, $context );
+		foreach ( array( 'rest_api_init', 'rest_pre_dispatch' ) as $absent ) {
+			self::assertNotContains( $absent, $hooks, $context );
+		}
+		foreach ( array( 'site_transient_update_plugins', 'site_transient_update_themes' ) as $present ) {
+			self::assertContains( $present, $hooks, $context );
+		}
 	}
 
 	/**
@@ -904,7 +868,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		if ( null !== $on_adopt ) {
 			$repo->method( 'adopt' )->willReturnCallback( $on_adopt );
 		}
-
 		return $repo;
 	}
 
@@ -918,7 +881,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		$repo  = $this->createStub( ThemeRepository::class );
 		$repo->method( 'all_deployment_themes' )->willReturnCallback( $this->inventory_callback( $all_themes, $release_themes, $inventory_reads, $fail ) );
 		$repo->method( 'booster_theme_from_stylesheet' )->willReturnCallback( self::lookup_callback( $all_themes, ThemeNotFound::class, $reads ) );
-
 		return $repo;
 	}
 
@@ -933,7 +895,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				++$reads;
 			}
 			$map = is_callable( $all ) ? $all() : $all;
-
 			return $map[ $identifier ] ?? throw new $not_found( 'Not found' );
 		};
 	}
@@ -954,7 +915,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			if ( PackageSource::RELEASE_ASSET !== $source && $fail ) {
 				throw new RuntimeException( 'inventory read failed' );
 			}
-
 			return is_callable( $all ) ? $all() : $all;
 		};
 	}
@@ -974,7 +934,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			$GLOBALS['ran_booster_runtime_actions'] = array();
 			$registrar->register();
 		}
-
 		return array(
 			'registrar' => $registrar,
 			'guard_db'  => $guard_db,
@@ -991,11 +950,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				'new_version' => '2.0.0',
 			);
 		}
-
-		return (object) ( null === $last_checked ? array( 'response' => $response ) : array(
-			'response'     => $response,
-			'last_checked' => $last_checked,
-		) );
+		return (object) ( array( 'response' => $response ) + ( null === $last_checked ? array() : array( 'last_checked' => $last_checked ) ) );
 	}
 
 	private static function bulk_upgrader( int $update_count ): stdClass {
@@ -1045,7 +1000,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		} finally {
 			spl_autoload_unregister( $spy );
 		}
-
 		return $autoloaded;
 	}
 
@@ -1156,48 +1110,38 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 					++$this->site_key_reads;
 				}
 				$index = 0;
-
 				return (string) preg_replace_callback(
 					'/%[is]/',
 					static function ( array $m ) use ( $args, &$index ): string {
 						$val = (string) ( $args[ $index++ ] ?? '' );
-
 						return '%i' === $m[0] ? $val : "'" . $val . "'";
 					},
 					$query
 				);
 			}
-
 			public function query( string $sql ): int {
 				if ( str_contains( $sql, SiteKeyStore::OPTION_NAME ) ) {
 					$this->last_error  = '';
 					$this->last_result = array();
-
 					return 0;
 				}
 				if ( null === $this->lock_value && str_starts_with( $sql, 'INSERT IGNORE INTO ' ) && 1 === preg_match( "/VALUES \('auto_updater\.lock', '([^']+)', 'off'\)/", $sql, $m ) ) {
 					$this->lock_value = $m[1];
-
 					return 1;
 				}
 				if ( null !== $this->lock_value && str_starts_with( $sql, 'DELETE FROM ' ) && 1 === preg_match( "/CAST\(option_value AS BINARY\) = '([^']+)'/", $sql, $m ) && hash_equals( $this->lock_value, $m[1] ) ) {
 					$this->lock_value = null;
 					++$this->delete_count;
-
 					return 1;
 				}
-
 				return 0;
 			}
-
 			public function get_row( string $sql ): ?object {
 				return str_contains( $sql, 'auto_updater.lock' ) && null !== $this->lock_value ? (object) array( 'option_value' => $this->lock_value ) : null;
 			}
-
 			/** @return list<object> */
 			public function get_results( mixed $sql ): array {
 				unset( $sql );
-
 				return array();
 			}
 		};
@@ -1205,10 +1149,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 
 	private function create_fixture_plugin_zip( string $zip_path, string $entry_path, string $contents ): string {
 		$zip = new ZipArchive();
-		self::assertTrue( $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
-		self::assertTrue( $zip->addFromString( $entry_path, $contents ) );
-		self::assertTrue( $zip->close() );
-
+		self::assertTrue( $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) && $zip->addFromString( $entry_path, $contents ) && $zip->close() );
 		return $zip_path;
 	}
 
@@ -1248,7 +1189,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			public function __construct( private ?string $release_zip, private ?IdentityDescriptor $descriptor ) {}
 			public function list_releases( array $conditional = array() ): array {
 				unset( $conditional );
-
 				return array(
 					'not_modified'     => false,
 					'search_exhausted' => false,
@@ -1263,16 +1203,12 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			}
 			public function inspect( string $release_identity, ?string $expected_tag = null ): IdentityDescriptor {
 				unset( $release_identity, $expected_tag );
-
 				return $this->descriptor ?? throw new RuntimeException( 'Not used in this test.' );
 			}
 			public function acquire( IdentityDescriptor $descriptor ): TemporaryArtifact {
-				if ( null === $this->release_zip ) {
-					throw new RuntimeException( 'Not used in this test.' );
-				}
-				$copy = dirname( $this->release_zip ) . '/acquired-' . bin2hex( random_bytes( 6 ) ) . '.zip';
-				copy( $this->release_zip, $copy );
-
+				$release_zip = $this->release_zip ?? throw new RuntimeException( 'Not used in this test.' );
+				$copy        = dirname( $release_zip ) . '/acquired-' . bin2hex( random_bytes( 6 ) ) . '.zip';
+				copy( $release_zip, $copy );
 				return new TemporaryArtifact( $copy, $descriptor->to_array()['artifact_sha256'], TemporaryArchive::read_stat( $copy ) ?? throw new RuntimeException( 'Unable to stat acquired fixture archive.' ) );
 			}
 		};
@@ -1319,7 +1255,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			operation_guard: static fn (): bool => true
 		);
 		self::assertInstanceOf( NativePackageUpdater::class, $updater );
-
 		return $updater;
 	}
 
@@ -1339,16 +1274,9 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 		return "<?php\n/**\n * Plugin Name: {$name}\n * Version: {$version}\n * Update URI: {$update_uri}\n */\n";
 	}
 
-	private static function ensure_directory( string $directory ): void {
-		if ( ! is_dir( $directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated fixture directory in sys_get_temp_dir().
-			self::assertTrue( mkdir( $directory, 0700, true ) );
-		}
-	}
-
 	private function write_fixture_file( string $path, string $contents ): void {
-		self::ensure_directory( dirname( $path ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated fixture file in sys_get_temp_dir().
+		self::make_dir( dirname( $path ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated fixture file in temp dir.
 		self::assertSame( strlen( $contents ), file_put_contents( $path, $contents ) );
 	}
 
@@ -1362,25 +1290,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	private function do_wp_action( string $hook, mixed ...$args ): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- Dispatches WordPress-owned lifecycle hooks in isolated test process.
 		do_action( $hook, ...$args );
-	}
-
-	private static function remove_tree( string $directory ): void {
-		if ( ! is_dir( $directory ) || is_link( $directory ) ) {
-			return;
-		}
-		$directories = array();
-		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $directory, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $item ) {
-			if ( ! $item->isLink() && $item->isDir() ) {
-				$directories[] = $item->getPathname();
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test fixture cleanup in sys_get_temp_dir().
-				self::assertTrue( unlink( $item->getPathname() ) );
-			}
-		}
-		foreach ( array_merge( $directories, array( $directory ) ) as $dir_path ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup in sys_get_temp_dir().
-			self::assertTrue( rmdir( $dir_path ) );
-		}
 	}
 
 	/** @return array{hook:string,callback:callable,priority:int,acceptedArgs:int} */
@@ -1434,12 +1343,7 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 	 * @return array{registrar: ManagedReleaseTargetRegistrar, guard_db: RepositorySourceGuardDatabase, counts: array{plugin_list:int,theme_list:int,config_reads:int,created_targets:int}}
 	 */
 	private function build_harness( int $target_count, bool $include_branch_packages = false, bool $include_unauthorized_release = false, ?callable $on_target_created = null ): array {
-		$counts  = array(
-			'plugin_list'     => 0,
-			'theme_list'      => 0,
-			'config_reads'    => 0,
-			'created_targets' => 0,
-		);
+		$counts  = array_fill_keys( array( 'plugin_list', 'theme_list', 'config_reads', 'created_targets' ), 0 );
 		$plugins = array();
 		$themes  = array();
 		$configs = array();
@@ -1480,7 +1384,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 			public function __construct( private array $configurations, private array &$counts ) {}
 			public function configuration( string $type, string $identifier ): ?ManagedReleaseConfiguration {
 				++$this->counts['config_reads'];
-
 				return $this->configurations[ $type . "\0" . $identifier ] ?? null;
 			}
 		};
@@ -1489,7 +1392,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				$all_plugins,
 				release_plugins: static function () use ( &$counts, $plugins ): array {
 					++$counts['plugin_list'];
-
 					return $plugins;
 				}
 			),
@@ -1497,7 +1399,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				$all_themes,
 				release_themes: static function () use ( &$counts, $themes ): array {
 					++$counts['theme_list'];
-
 					return $themes;
 				}
 			),
@@ -1509,7 +1410,6 @@ final class ManagedReleaseTargetRegistrarContextTest extends TestCase {
 				if ( null !== $on_target_created ) {
 					$on_target_created();
 				}
-
 				return new RuntimeUpdaterFacade();
 			},
 			self_plugin: self::SELF_PLUGIN

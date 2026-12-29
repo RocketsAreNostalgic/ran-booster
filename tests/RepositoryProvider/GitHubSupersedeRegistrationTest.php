@@ -24,10 +24,12 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\Tests\Support\StubRepositoryProvider;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /** A plugin supersedes the bundled GitHub module for the request; a failed or conflicting claim leaves GitHub unavailable. */
 final class GitHubSupersedeRegistrationTest extends TestCase {
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private int $bundled_calls = 0;
 
@@ -269,7 +271,7 @@ final class GitHubSupersedeRegistrationTest extends TestCase {
 		self::assertFalse( function_exists( 'plugin_basename' ) );
 		require_once __DIR__ . '/GitHubSupersedeWordPressFunctions.php';
 
-		$root         = sys_get_temp_dir() . '/ran-claimant-attribution-' . bin2hex( random_bytes( 6 ) );
+		$root         = $this->make_temp_dir( 'ran-claimant-attribution-' );
 		$plugins_dir  = $root . '/plugins';
 		$supplier_dir = $root . '/dev/supplier';
 		$neighbor_dir = $root . '/dev/supplier-neighbor';
@@ -289,7 +291,7 @@ PHP;
 
 		try {
 			foreach ( array( $plugins_dir, $supplier_dir, $neighbor_dir, $target_dir ) as $dir ) {
-				$this->make_dir( $dir );
+				self::make_dir( $dir );
 			}
 			$supplier_file = $supplier_dir . '/plugin.php';
 			$neighbor_file = $neighbor_dir . '/plugin.php';
@@ -352,7 +354,7 @@ PHP;
 			self::assertSame( 'symlink-github', $wrapped_registry->github_supplier() );
 			self::assertSame( array( 'symlink-github' ), $wrapped_registry->github_claimants() );
 		} finally {
-			$this->remove_tree( $root );
+			self::remove_tree( $root );
 		}
 	}
 
@@ -399,7 +401,7 @@ PHP;
 	private function provider_in_namespace( string $provider_namespace, string $short_name ): RepositoryProvider {
 		$suffix     = bin2hex( random_bytes( 6 ) );
 		$class_base = $short_name . '_' . $suffix;
-		$file       = sys_get_temp_dir() . '/ran-gh-ns-guard-' . $suffix . '.php';
+		$file       = $this->make_temp_dir( 'ran-gh-ns-guard-' ) . '/' . $class_base . '.php';
 		$code       = <<<PHP
 <?php
 declare(strict_types=1);
@@ -422,7 +424,7 @@ PHP;
 
 			return $instance;
 		} finally {
-			$this->remove_tree( $file );
+			self::remove_tree( dirname( $file ) );
 		}
 	}
 
@@ -471,34 +473,8 @@ PHP;
 		return new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( $code ), $label, $url_base, 'Owner' ) );
 	}
 
-	private function make_dir( string $dir ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable isolated attribution fixture directory.
-		self::assertTrue( mkdir( $dir, 0700, true ) );
-	}
-
 	private function write_file( string $path, string $content ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable isolated fixture file.
 		self::assertSame( strlen( $content ), file_put_contents( $path, $content ) );
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
-			return;
-		}
-		if ( is_link( $path ) || ! is_dir( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up disposable test fixture file or symlink without traversing link targets.
-			self::assertTrue( unlink( $path ) );
-			return;
-		}
-		$entries = scandir( $path );
-		self::assertIsArray( $entries );
-		foreach ( $entries as $entry ) {
-			if ( '.' === $entry || '..' === $entry ) {
-				continue;
-			}
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable test fixture directory.
-		self::assertTrue( rmdir( $path ) );
 	}
 }

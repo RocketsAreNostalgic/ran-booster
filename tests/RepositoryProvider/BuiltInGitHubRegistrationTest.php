@@ -82,6 +82,7 @@ use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\Tests\RepositoryProvider\Support\RepositoryResolverSecretsStub;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseStore;
@@ -106,6 +107,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class BuiltInGitHubRegistrationTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private const DEFAULT_MAX_ARTIFACT_BYTES = 52_428_800;
 
@@ -629,7 +631,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_multi_rejection_flows_end_to_end_through_switch_check_and_display(): void {
-		$plugin_dir = sys_get_temp_dir() . '/ran-switch-e2e-' . bin2hex( random_bytes( 6 ) );
+		$plugin_dir = $this->make_temp_dir( 'ran-switch-e2e-' );
 		try {
 			[ $provider, $facade, $bridge ] = $this->real_github_switch_world( $plugin_dir );
 
@@ -690,14 +692,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			self::assertStringContainsString( 'The release ZIP requires WordPress 99.0 (this site runs WordPress 6.8.0). The release ZIP requires PHP 99.0 (this site runs PHP ', $html );
 			self::assertStringContainsString( 'Fix the 3 failed items, then Recheck.', $html );
 		} finally {
-			$this->remove_temp_tree( $plugin_dir );
+			self::remove_tree( $plugin_dir );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_wrong_folder_with_header_failures_does_not_mark_zip_folder_passed(): void {
-		$plugin_dir = sys_get_temp_dir() . '/ran-switch-wrong-e2e-' . bin2hex( random_bytes( 6 ) );
+		$plugin_dir = $this->make_temp_dir( 'ran-switch-wrong-e2e-' );
 		try {
 			[ , $facade ] = $this->real_github_switch_world( $plugin_dir );
 
@@ -736,14 +738,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			self::assertSame( 'is-error', $readiness['gates'][7]['state'] );
 			self::assertSame( 'The release ZIP requires a different WordPress and PHP version.', $readiness['gates'][7]['message'] );
 		} finally {
-			$this->remove_temp_tree( $plugin_dir );
+			self::remove_tree( $plugin_dir );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_terminal_invalid_asset_size_preserves_sibling_digest_missing_end_to_end(): void {
-		$plugin_dir = sys_get_temp_dir() . '/ran-switch-size-e2e-' . bin2hex( random_bytes( 6 ) );
+		$plugin_dir = $this->make_temp_dir( 'ran-switch-size-e2e-' );
 		try {
 			[ , $facade ] = $this->real_github_switch_world( $plugin_dir );
 
@@ -782,14 +784,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$html = $this->render_release_settings( 'branch', $status, kept_switch_check: $stored, switch_releases_open: true );
 			self::assertStringContainsString( 'The release ZIP has no published digest.', $html );
 		} finally {
-			$this->remove_temp_tree( $plugin_dir );
+			self::remove_tree( $plugin_dir );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_managed_check_multi_rejection_persists_and_renders_without_extra_http(): void {
-		$plugin_dir = sys_get_temp_dir() . '/ran-managed-e2e-' . bin2hex( random_bytes( 6 ) );
+		$plugin_dir = $this->make_temp_dir( 'ran-managed-e2e-' );
 		try {
 			[ , $registrar, $facade, $connection ] = $this->real_github_managed_world( $plugin_dir );
 
@@ -857,14 +859,14 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			self::assertStringContainsString( 'class="ran-booster-readiness-item is-pending" data-ran-booster-readiness-gate="zip_folder"', $html );
 			self::assertCount( $http_calls_after_check, $GLOBALS['ran_booster_test_safe_http_requests'] );
 		} finally {
-			$this->remove_temp_tree( $plugin_dir );
+			self::remove_tree( $plugin_dir );
 		}
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_managed_check_header_multi_rejection_renders_all_gates_without_marking_zip_folder_passed(): void {
-		$plugin_dir = sys_get_temp_dir() . '/ran-managed-headers-e2e-' . bin2hex( random_bytes( 6 ) );
+		$plugin_dir = $this->make_temp_dir( 'ran-managed-headers-e2e-' );
 		try {
 			[ , $registrar, $facade, $connection ] = $this->real_github_managed_world( $plugin_dir );
 
@@ -1037,7 +1039,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			self::assertCount( $http_calls_after_check, $GLOBALS['ran_booster_test_safe_http_requests'] );
 			self::assertSame( $adapter_calls_after_check, $adapter->calls );
 		} finally {
-			$this->remove_temp_tree( $plugin_dir );
+			self::remove_tree( $plugin_dir );
 		}
 	}
 
@@ -1259,10 +1261,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WordPress plugin root for the fixture.
 			define( 'WP_PLUGIN_DIR', $plugin_dir );
 		}
-		if ( ! is_dir( $plugin_dir . '/example' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp plugin fixture directory.
-			mkdir( $plugin_dir . '/example', 0700, true );
-		}
+		self::make_dir( $plugin_dir . '/example' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create isolated installed plugin header fixture.
 		file_put_contents(
 			$plugin_dir . '/example/example.php',
@@ -1610,44 +1609,16 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		);
 	}
 
-	private function remove_temp_tree( string $directory ): void {
-		if ( ! is_link( $directory ) && is_dir( $directory ) ) {
-			$items = scandir( $directory );
-			if ( is_array( $items ) ) {
-				foreach ( $items as $item ) {
-					if ( '.' !== $item && '..' !== $item ) {
-						$this->remove_temp_tree( $directory . '/' . $item );
-					}
-				}
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up test-owned temp fixture directory.
-			rmdir( $directory );
-			return;
-		}
-		if ( is_link( $directory ) || is_file( $directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up test-owned temp fixture file or symlink.
-			unlink( $directory );
-		}
-	}
-
 	private function zip_bytes( string $entry_path, string $contents ): string {
-		$path = tempnam( sys_get_temp_dir(), 'ran-zip-' );
-		self::assertIsString( $path );
-		try {
-			$zip = new \ZipArchive();
-			self::assertTrue( true === $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
-			self::assertTrue( $zip->addFromString( $entry_path, $contents ) );
-			self::assertTrue( $zip->close() );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local test-owned ZIP bytes.
-			$bytes = file_get_contents( $path );
-			self::assertIsString( $bytes );
+		$path = $this->make_temp_dir( 'ran-zip-' ) . '/archive.zip';
+		$zip  = new \ZipArchive();
+		self::assertTrue( true === $zip->open( $path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE ) );
+		self::assertTrue( $zip->addFromString( $entry_path, $contents ) );
+		self::assertTrue( $zip->close() );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local test-owned ZIP bytes.
+		$bytes = file_get_contents( $path );
+		self::assertIsString( $bytes );
 
-			return $bytes;
-		} finally {
-			if ( is_link( $path ) || is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up local test-owned ZIP fixture.
-				unlink( $path );
-			}
-		}
+		return $bytes;
 	}
 }

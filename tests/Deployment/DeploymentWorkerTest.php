@@ -38,10 +38,13 @@ use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Storage\Database;
 use RAN\Tests\Activity\ActivityConnection;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 use Throwable;
 
 final class DeploymentWorkerTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
 	/** @var list<int> */
@@ -349,10 +352,8 @@ final class DeploymentWorkerTest extends TestCase {
 	}
 
 	private function captured_log_lines(): string {
-		$directory = sys_get_temp_dir() . '/ran-booster-worker-log-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		mkdir( $directory, 0700 );
-		$capture = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => strtotime( '2026-07-23T12:00:00Z' ) );
+		$directory = $this->make_temp_dir( 'ran-booster-worker-log-' );
+		$capture   = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => strtotime( '2026-07-23T12:00:00Z' ) );
 		$capture->start();
 		BoosterLogger::configure_capture( $capture );
 		try {
@@ -361,18 +362,6 @@ final class DeploymentWorkerTest extends TestCase {
 			return implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
 		} finally {
 			BoosterLogger::configure_capture( null );
-			if ( ! is_link( $directory ) && is_dir( $directory ) ) {
-				$entries = scandir( $directory );
-				foreach ( is_array( $entries ) ? array_diff( $entries, array( '.', '..' ) ) : array() as $entry ) {
-					$path = $directory . '/' . $entry;
-					if ( is_link( $path ) || is_file( $path ) ) {
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-						unlink( $path );
-					}
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-				rmdir( $directory );
-			}
 		}
 	}
 

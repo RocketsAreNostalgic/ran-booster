@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Deployment;
 
-use FilesystemIterator;
 use PHPUnit\Framework\Attributes\{After, Before, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
 use RAN\{AdoptionIdentity, ManagedRepository, Package, PackageOperation, PackageOperationService, PackageSource, Plugin, Theme};
@@ -21,19 +20,19 @@ use RAN\Secrets\SecretsFile;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\{Database, PackageMutationResult, PackageStorageFailure, PackageStorageOperation, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeNotFound, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
-use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase};
+use RAN\Tests\Support\{AssertsExceptions, RepositorySourceGuardDatabase, TempDirectoryTrait};
 use RAN\Webhook\{SignedWebhookVerifier, WebhookProcessor};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-use SplFileInfo;
 use WP_Theme;
 use ZipArchive;
 
 /** Real admission, archive acquisition and branch execution; WordPress mutation is observed at its executor seam. */
 final class InstalledPackageSlugRoutesTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const ADOPTION_TOKEN = 'gh:R_example:11111111-1111-4111-8111-111111111111';
 
@@ -61,12 +60,9 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 		require_once $tests . '/Storage/StorageTestEnvironment.php';
 		require_once $tests . '/Support/RepositoryAdminWordPressFunctions.php';
 		require_once $tests . '/Activity/ActivityWordPressFunctions.php';
-		$this->directory = sys_get_temp_dir() . '/installed-slug-' . bin2hex( random_bytes( 8 ) );
-		foreach ( array( $this->directory, ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {
-			if ( ! is_dir( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only isolated PHPUnit fixture directories.
-				self::assertTrue( mkdir( $path, 0700, true ) );
-			}
+		$this->directory = $this->make_temp_dir( 'installed-slug-' );
+		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, get_theme_root() ) as $path ) {
+			self::make_dir( $path );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated empty WordPress bootstrap fixture.
 		file_put_contents( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
@@ -78,7 +74,6 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 	#[After]
 	protected function tear_down_installed_slug_routes_fixture(): void {
 		$this->clear_globals( false );
-		$this->remove_tree( $this->directory );
 	}
 
 	#[RunInSeparateProcess]
@@ -565,22 +560,5 @@ final class InstalledPackageSlugRoutesTest extends TestCase {
 			$executor->expects( self::never() )->method( self::anything() );
 		}
 		return new DeploymentCoordinator( $this->attempts, $this->plugins, $this->themes, $this->providers, new WordPressWorkerWakeup( $this->attempts ), $this->directory . '/.maintenance', new WordPressUpdaterLock(), source_guard: $this->source_guard, branch_executor: $executor );
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		foreach ( new FilesystemIterator( $path ) as $item ) {
-			self::assertInstanceOf( SplFileInfo::class, $item );
-			if ( $item->isDir() && ! $item->isLink() ) {
-				$this->remove_tree( $item->getPathname() );
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test's private fixtures.
-				unlink( $item->getPathname() );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test's private fixtures.
-		rmdir( $path );
 	}
 }

@@ -18,11 +18,13 @@ use RAN\Deployment\DeploymentAttemptRepository;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Internal\CoreContainer;
 use RAN\Logging\TemporaryDebugCapture;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once __DIR__ . '/../Activity/ActivityWordPressFunctions.php';
 
 /** Covers queue scheduling and the plugin lifecycle that starts and stops it. */
 final class WordPressWorkerWakeupTest extends TestCase {
+	use TempDirectoryTrait;
 
 	#[Before]
 	protected function set_up(): void {
@@ -123,32 +125,18 @@ final class WordPressWorkerWakeupTest extends TestCase {
 	}
 
 	public function test_deactivation_stops_and_retains_the_temporary_debug_capture(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-deactivation-capture-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable focused fixture setup.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		try {
-			$capture              = new TemporaryDebugCapture( $directory . '/secrets.json' );
-			[ $booster, $wakeup ] = $this->plugin( capture: $capture );
-			$capture->start();
-			self::assertTrue( $capture->append( '[ran-booster] retained during deactivation' ) );
+		$directory            = $this->make_temp_dir( 'ran-booster-deactivation-capture-' );
+		$capture              = new TemporaryDebugCapture( $directory . '/secrets.json' );
+		[ $booster, $wakeup ] = $this->plugin( capture: $capture );
+		$capture->start();
+		self::assertTrue( $capture->append( '[ran-booster] retained during deactivation' ) );
 
-			$booster->deactivate();
+		$booster->deactivate();
 
-			$snapshot = $capture->snapshot();
-			self::assertSame( 'retained', $snapshot['state'] );
-			self::assertCount( 1, $snapshot['entries'] );
-			self::assertSame( 1, $wakeup->clears );
-		} finally {
-			foreach ( new \FilesystemIterator( $directory ) as $file ) {
-				$path = (string) $file;
-				if ( is_link( $path ) || is_file( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable focused fixture cleanup.
-					unlink( $path );
-				}
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable focused fixture cleanup.
-			rmdir( $directory );
-		}
+		$snapshot = $capture->snapshot();
+		self::assertSame( 'retained', $snapshot['state'] );
+		self::assertCount( 1, $snapshot['entries'] );
+		self::assertSame( 1, $wakeup->clears );
 	}
 
 	public function test_activation_failure_uses_safe_actionable_wp_die_and_does_not_request_wakeup(): void {

@@ -36,7 +36,7 @@ use RAN\{ManagedRepository, Package, PackageSource, Plugin, Theme};
 use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive as ProviderPreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider};
 use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
-use RAN\Tests\Support\{PackageInstalledActionRecorder as Recorder, RepositorySourceGuardDatabase, StubRepositoryProvider};
+use RAN\Tests\Support\{PackageInstalledActionRecorder as Recorder, RepositorySourceGuardDatabase, StubRepositoryProvider, TempDirectoryTrait};
 use RAN\Tests\WordPress\RuntimeReleaseStore;
 use RAN\Troubleshooting\{InstallationFacts, SupportReport};
 use RAN\WordPress\{ManagedReleaseTargetRegistrar, WordPressUpdaterLock};
@@ -51,6 +51,8 @@ use ZipArchive;
 
 /** Contracts for Return to Branch preview, atomic execution, lock safety, cache eviction, and secret-free troubleshooting logs. */
 final class ReturnToBranchExecutionTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private const string COMMIT_A  = 'abcdef1234567890abcdef1234567890abcdef12';
 	private const string COMMIT_B  = '1234567890abcdef1234567890abcdef12345678';
 	private const string PLUGIN_ID = 'example/example.php';
@@ -66,15 +68,12 @@ final class ReturnToBranchExecutionTest extends TestCase {
 
 	#[Before]
 	protected function prepare_fixture(): void {
-		$work_root          = sys_get_temp_dir() . '/ran-booster-return-test-' . bin2hex( random_bytes( 6 ) );
+		$work_root          = $this->make_temp_dir( 'ran-booster-return-test-' );
 		$this->temp_root    = $work_root . '/admitted';
 		$this->fixture_root = $work_root . '/fixtures';
 		$this->capture_root = $work_root . '/capture';
 		foreach ( array( $this->temp_root, $this->fixture_root, $this->capture_root, ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_CONTENT_DIR . '/themes', WP_PLUGIN_DIR, get_theme_root() ) as $dir ) {
-			if ( ! is_dir( $dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated per-test fixture and WordPress temp directories.
-				mkdir( $dir, 0700, true );
-			}
+			self::make_dir( $dir );
 		}
 		if ( ! file_exists( ABSPATH . 'wp-admin/includes/file.php' ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Empty WordPress file.php stub for preflight require_once.

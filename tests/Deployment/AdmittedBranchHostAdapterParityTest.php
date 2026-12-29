@@ -35,7 +35,7 @@ use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive as ProviderPreparedA
 use RAN\Storage\{Database, PackageMutationResult, PackageStorageOperation, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\{EmptyAuthenticatedWebhookDeliveryEvidenceReader, RepositoryResolverSecretsStub};
 use RAN\Tests\Storage\StorageTestWpdb;
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, CapturesBoosterLog, PackageInstalledActionRecorder as Recorder, PackageStorageTestRepository, RepositorySourceGuardDatabase, StubRepositoryProvider};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, CapturesBoosterLog, PackageInstalledActionRecorder as Recorder, PackageStorageTestRepository, RepositorySourceGuardDatabase, StubRepositoryProvider, TempDirectoryTrait};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\{BranchDeploymentRunner, BranchFailure, BranchTarget, FailureReason, Outcome};
@@ -53,6 +53,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private const MAXIMUM_ARTIFACT_BYTES = 1048576;
 	private const TOKEN_SENTINEL         = 'sntl-cred-7c1d';
@@ -72,8 +73,6 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	private int $random_byte = 1;
 	private mixed $previous_activity_options;
 	private bool $had_activity_options;
-	/** @var list<string> */
-	private array $fixtures = array();
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -91,7 +90,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		unset( $GLOBALS['ran_booster_admitted_http_request_args'], $GLOBALS['ran_booster_admitted_http_guards'] );
 		\RAN\RepositoryProvider\authenticated_archive_hooks_reset();
 		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_PLUGIN_DIR, \get_theme_root(), (string) $GLOBALS['ran_booster_admitted_temp_root'] ) as $dir ) {
-			$this->ensure_directory( $dir );
+			self::make_dir( $dir );
 		}
 		if ( ! file_exists( ABSPATH . 'wp-admin/includes/file.php' ) ) {
 			$this->write_file( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
@@ -114,8 +113,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		} else {
 			unset( $GLOBALS['ran_booster_activity_options'] );
 		}
-		array_map( $this->delete_file( ... ), array_merge( $this->fixtures, array( WP_PLUGIN_DIR . '/.git' ) ) );
-		array_map( $this->remove_tree( ... ), array( (string) ( $GLOBALS['ran_booster_admitted_temp_root'] ?? '' ) . '/ran-booster-branch-updater', \get_theme_root() . '/example', WP_PLUGIN_DIR . '/example', WP_PLUGIN_DIR . '/new-branch' ) );
+		array_map( self::remove_tree( ... ), array( WP_PLUGIN_DIR . '/.git', (string) ( $GLOBALS['ran_booster_admitted_temp_root'] ?? '' ) . '/ran-booster-branch-updater', \get_theme_root() . '/example', WP_PLUGIN_DIR . '/example', WP_PLUGIN_DIR . '/new-branch' ) );
 		unset( $GLOBALS['wpdb'], $GLOBALS['ran_booster_worker_doing_cron'], $GLOBALS['ran_booster_package_mutation_guard_multisite'], $GLOBALS['ran_booster_package_mutation_guard_file_mods'], $GLOBALS['ran_booster_admitted_filesystem_method'], $GLOBALS['ran_booster_admitted_http_calls'], $GLOBALS['ran_booster_admitted_sleeps'], $GLOBALS['ran_booster_admitted_http_responses'], $GLOBALS['ran_booster_admitted_http_request_args'], $GLOBALS['ran_booster_admitted_http_guards'], $GLOBALS['ran_booster_admitted_download_fixture'], $GLOBALS['ran_booster_admitted_temp_root'] );
 		\RAN\RepositoryProvider\authenticated_archive_hooks_reset();
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array() );
@@ -166,7 +164,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	public function test_working_copy_refusal_lock_commit_and_journal_boundaries( string $scenario ): void {
 		$this->enable_activity();
 		if ( 'lock_storage' === $scenario || 'lock_release' === $scenario ) {
-			$this->ensure_directory( WP_PLUGIN_DIR . '/example/.git' );
+			self::make_dir( WP_PLUGIN_DIR . '/example/.git' );
 			$adapter                             = $this->update_adapter( $this->archive_provider(), with_fixture: true );
 			$is_storage                          = 'lock_storage' === $scenario;
 			$this->database->fail_query_contains = $is_storage ? 'DELETE FROM `wp_options`' : null;
@@ -209,7 +207,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	#[TestWith( array( 'cron_webhook' ) )]
 	public function test_working_copy_refusal_manual_deadlock_rollback_and_cron_settlement( string $mode ): void {
 		$this->enable_activity();
-		$this->ensure_directory( WP_PLUGIN_DIR . '/example/.git' );
+		self::make_dir( WP_PLUGIN_DIR . '/example/.git' );
 		$this->download_fixture( 'example' );
 		$executor = new ParityCoreExecutor();
 		if ( 'cron_webhook' === $mode ) {
@@ -833,7 +831,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 				unset( $url );
 				if ( is_string( $arguments['filename'] ?? null ) ) {
 					$replaced_path = $arguments['filename'];
-					$this->delete_file( $replaced_path );
+					self::remove_tree( $replaced_path );
 				}
 			};
 		}
@@ -842,7 +840,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 			$lines   = $this->capture_with_logs( fn (): string => $this->deploy( $adapter ) )[1];
 		} finally {
 			if ( is_string( $replaced_path ) ) {
-				$this->delete_file( $replaced_path );
+				self::remove_tree( $replaced_path );
 			}
 		}
 		$facts   = $this->activity_facts();
@@ -913,14 +911,14 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	public function test_live_prepared_archive_temp_directory_failure_maps_to_archive_temporary_file_failed(): void {
 		$archive_root = (string) $GLOBALS['ran_booster_admitted_temp_root'] . '/ran-booster-branch-updater';
-		$this->remove_tree( $archive_root );
+		self::remove_tree( $archive_root );
 		$this->write_file( $archive_root, 'occupied' );
 		try {
 			$archive = new ParityProviderArchive( self::COMMIT_A );
 			$this->assert_prepare_fails( $this->update_adapter( new ParityRepositoryProvider( $archive ), with_fixture: true ), DeploymentOutcome::CODE_ARCHIVE_TEMPORARY_FILE_FAILED, 'Unsafe staging dir must fail.' );
 			self::assertSame( 1, $archive->cleanup_calls );
 		} finally {
-			$this->delete_file( $archive_root );
+			self::remove_tree( $archive_root );
 		}
 	}
 
@@ -993,7 +991,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 		$subdirectory    = null;
 		$source_revision = 1;
 		if ( 'missing_disk' === $trigger ) {
-			$this->remove_tree( $plugin_dir );
+			self::remove_tree( $plugin_dir );
 		} elseif ( 'broken_disk' === $trigger ) {
 			$this->write_file( $plugin_dir . '/example.php', '' );
 		} elseif ( 'new_commit' === $trigger ) {
@@ -1195,7 +1193,7 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	private function seed_intact_plugin_file(): void {
 		$dir = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example';
-		$this->ensure_directory( $dir );
+		self::make_dir( $dir );
 		$this->write_file( $dir . '/example.php', "<?php\n/*\nPlugin Name: Example\nVersion: 1.0.0\n*/\n" );
 	}
 
@@ -1252,16 +1250,13 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 
 	/** @param array<string, string> $entries */
 	private function write_zip_fixture( array $entries ): string {
-		$path = tempnam( sys_get_temp_dir(), 'ran-booster-parity-' );
-		self::assertIsString( $path );
-		$this->delete_file( $path );
-		$zip = new ZipArchive();
+		$path = $this->make_temp_dir( 'ran-booster-parity-' ) . '/fixture.zip';
+		$zip  = new ZipArchive();
 		self::assertTrue( true === $zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
 		foreach ( $entries as $entry_path => $contents ) {
 			$zip->addFromString( $entry_path, $contents );
 		}
 		$zip->close();
-		$this->fixtures[]                                 = $path;
 		$GLOBALS['ran_booster_admitted_download_fixture'] = $path;
 		return $path;
 	}
@@ -1295,40 +1290,6 @@ final class AdmittedBranchHostAdapterParityTest extends TestCase {
 	private function write_file( string $path, string $contents ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O seeds isolated test fixtures.
 		self::assertNotFalse( file_put_contents( $path, $contents ) );
-	}
-
-	private function delete_file( string $path ): void {
-		if ( is_link( $path ) || file_exists( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O removes isolated test fixtures.
-			unlink( $path );
-		}
-	}
-
-	private function ensure_directory( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O creates isolated test directories.
-		if ( ! is_dir( $path ) && ! mkdir( $path, 0777, true ) && ! is_dir( $path ) ) {
-			throw new RuntimeException( 'Unable to create parity test directory.' );
-		}
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path ) {
-			return;
-		}
-		if ( is_link( $path ) || ! is_dir( $path ) ) {
-			$this->delete_file( $path );
-			return;
-		}
-		$items = scandir( $path );
-		if ( false !== $items ) {
-			foreach ( $items as $item ) {
-				if ( '.' !== $item && '..' !== $item ) {
-					$this->remove_tree( $path . DIRECTORY_SEPARATOR . $item );
-				}
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O cleans isolated test directories.
-		rmdir( $path );
 	}
 }
 

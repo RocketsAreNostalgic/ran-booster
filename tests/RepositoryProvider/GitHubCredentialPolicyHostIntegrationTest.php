@@ -1,10 +1,14 @@
 <?php
+/**
+ * Integration tests for GitHub credential policy validation and redaction at the encrypted store boundary.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
 
-use DirectoryIterator;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -20,10 +24,12 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsRuntimeAvailability;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
 /** Exercises GitHub credential validation and redaction at the encrypted store boundary. */
 final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private ?string $directory = null;
 
@@ -35,9 +41,7 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 
 	/** @return array{SecretsFile, string, ProviderSecretPolicyCatalog} */
 	private function temporary_store(): array {
-		$directory = sys_get_temp_dir() . '/ran-booster-github-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated encrypted store without a WordPress filesystem runtime.
-		self::assertTrue( mkdir( $directory, 0700 ) );
+		$directory       = $this->make_temp_dir( 'ran-booster-github-' );
 		$this->directory = $directory;
 		$path            = $directory . '/secrets.json';
 		$catalog         = self::github_catalog();
@@ -45,31 +49,13 @@ final class GitHubCredentialPolicyHostIntegrationTest extends TestCase {
 		return array( SecretsFileTestFactory::create( $path, array(), $catalog ), $path, $catalog );
 	}
 
-	/** Remove store artifacts, including hidden files, without following links. */
+	/** Reset the in-memory site key for this test's temporary store. */
 	#[After]
 	protected function remove_temporary_store(): void {
-		$directory = $this->directory;
-		if ( null === $directory ) {
-			return;
+		if ( null !== $this->directory ) {
+			InMemorySiteKeyStore::reset( $this->directory . '/secrets.json' );
+			$this->directory = null;
 		}
-
-		InMemorySiteKeyStore::reset( $directory . '/secrets.json' );
-		if ( is_link( $directory ) || ! is_dir( $directory ) ) {
-			return;
-		}
-
-		foreach ( new DirectoryIterator( $directory ) as $file ) {
-			if ( $file->isDot() ) {
-				continue;
-			}
-			$entry = $file->getPathname();
-			if ( is_link( $entry ) || is_file( $entry ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only entries in this test's private store.
-				unlink( $entry );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty test-owned directory.
-		rmdir( $directory );
 	}
 
 	/** @return array{label: string, kind: string, configuration: array{owner: string}} */

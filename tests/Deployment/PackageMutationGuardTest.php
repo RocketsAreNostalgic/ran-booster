@@ -16,7 +16,7 @@ use PHPUnit\Framework\Attributes\{After, Before, DataProvider, PreserveGlobalSta
 use PHPUnit\Framework\TestCase;
 use RAN\{ManagedRepository, PackageOperation, PackageSource, Plugin};
 use RAN\Deployment\{DeploymentCheckFailure, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, PackageMutationGuard, PackageSnapshotMatcher};
-use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\{AssertsExceptions, TempDirectoryTrait};
 use ReflectionMethod;
 use RuntimeException;
 
@@ -24,6 +24,7 @@ use RuntimeException;
 final class PackageMutationGuardTest extends TestCase {
 
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const ADOPTION_TOKEN     = 'gh:42:11111111-1111-4111-8111-111111111111';
 	private const ALT_ADOPTION_TOKEN = 'gh:42:22222222-2222-4222-8222-222222222222';
@@ -152,27 +153,18 @@ final class PackageMutationGuardTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_install_destination_state_returns_null_for_unreadable_plugin_root_containing_partial_directory(): void {
 		self::assertFalse( defined( 'WP_PLUGIN_DIR' ) );
-		$root    = sys_get_temp_dir() . '/ran-booster-guard-unreadable-' . bin2hex( random_bytes( 6 ) );
+		$root    = $this->make_temp_dir( 'ran-booster-guard-unreadable-' );
 		$partial = $root . '/partial-plugin';
-		try {
-			self::make_dir( $root );
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR under a disposable unreadable root.
-			define( 'WP_PLUGIN_DIR', $root );
-			self::assertFalse( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
-			self::make_dir( $partial );
-			self::assertTrue( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
-			self::set_mode( $root, 0000 );
-			if ( is_readable( $root ) ) {
-				self::markTestSkipped( 'chmod 0000 remains readable under the current user (e.g. root).' );
-			}
-			self::assertNull( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
-		} finally {
-			if ( is_dir( $root ) ) {
-				self::set_mode( $root, 0700 );
-			}
-			self::remove_path( $partial );
-			self::remove_path( $root );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Isolated process defines WP_PLUGIN_DIR under a disposable unreadable root.
+		define( 'WP_PLUGIN_DIR', $root );
+		self::assertFalse( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
+		self::make_dir( $partial );
+		self::assertTrue( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
+		self::set_mode( $root, 0000 );
+		if ( is_readable( $root ) ) {
+			self::markTestSkipped( 'chmod 0000 remains readable under the current user (e.g. root).' );
 		}
+		self::assertNull( PackageMutationGuard::install_destination_state( 'plugin', 'partial-plugin' ) );
 	}
 
 	public function test_mixed_case_plugin_destination_entries_collide_on_case_sensitive_scan(): void {
@@ -196,30 +188,26 @@ final class PackageMutationGuardTest extends TestCase {
 	}
 
 	public function test_pre_install_blocker_enforces_shared_local_checks_in_priority_order(): void {
-		$maintenance = sys_get_temp_dir() . '/ran-booster-guard-maint-' . bin2hex( random_bytes( 6 ) );
-		$dangling    = sys_get_temp_dir() . '/ran-booster-guard-dangling-' . bin2hex( random_bytes( 6 ) );
+		$dir         = $this->make_temp_dir( 'ran-booster-guard-maint-' );
+		$maintenance = $dir . '/.maintenance';
+		$dangling    = $dir . '/dangling';
 		$yes         = static fn (): bool => true;
 		$no          = static fn (): bool => false;
-		try {
-			self::write_file( $maintenance, '<?php $upgrading = time();' );
-			self::assertTrue( symlink( sys_get_temp_dir() . '/ran-booster-missing-' . bin2hex( random_bytes( 6 ) ), $dangling ) );
-			foreach ( array(
-				array( 'file_mods_disabled', false, 'RAN-Booster', 'ran-booster/ran-booster.php', true, true, $yes, $yes, true, $maintenance ),
-				array( 'self_update_blocked', true, 'RAN-Booster', 'RAN-Booster/other.php', true, true, $yes, $yes, true, $maintenance ),
-				array( 'self_update_blocked', true, 'other', 'ran-booster/ran-booster.php', false, false, null, null, false, null ),
-				array( 'destination_exists', true, 'example', 'example/example.php', false, true, $yes, $yes, true, $maintenance ),
-				array( 'unresolved_attempt', true, 'example', 'example/example.php', false, true, $no, $yes, true, $maintenance ),
-				array( 'maintenance_active', true, 'example', 'example/example.php', false, true, $no, $no, true, $maintenance ),
-				array( null, true, 'example', 'example/example.php', true, true, $no, $no, true, $maintenance . '-absent' ),
-			) as [ $expected, $file_mods, $folder, $identifier, $check_file_mods, $check_destination, $destination_exists, $unresolved_attempt, $check_maintenance, $maintenance_path ] ) {
-				$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods;
-				self::assertSame( $expected, PackageMutationGuard::pre_install_blocker( 'plugin', $folder, PackageSource::RELEASE_ASSET, $identifier, $check_file_mods, $check_destination, $destination_exists, $unresolved_attempt, $check_maintenance, $maintenance_path ) );
-			}
-			self::assertTrue( PackageMutationGuard::maintenance_active( $dangling ) );
-		} finally {
-			self::remove_path( $maintenance );
-			self::remove_path( $dangling );
+		self::write_file( $maintenance, '<?php $upgrading = time();' );
+		self::assertTrue( symlink( $dir . '/missing', $dangling ) );
+		foreach ( array(
+			array( 'file_mods_disabled', false, 'RAN-Booster', 'ran-booster/ran-booster.php', true, true, $yes, $yes, true, $maintenance ),
+			array( 'self_update_blocked', true, 'RAN-Booster', 'RAN-Booster/other.php', true, true, $yes, $yes, true, $maintenance ),
+			array( 'self_update_blocked', true, 'other', 'ran-booster/ran-booster.php', false, false, null, null, false, null ),
+			array( 'destination_exists', true, 'example', 'example/example.php', false, true, $yes, $yes, true, $maintenance ),
+			array( 'unresolved_attempt', true, 'example', 'example/example.php', false, true, $no, $yes, true, $maintenance ),
+			array( 'maintenance_active', true, 'example', 'example/example.php', false, true, $no, $no, true, $maintenance ),
+			array( null, true, 'example', 'example/example.php', true, true, $no, $no, true, $maintenance . '-absent' ),
+		) as [ $expected, $file_mods, $folder, $identifier, $check_file_mods, $check_destination, $destination_exists, $unresolved_attempt, $check_maintenance, $maintenance_path ] ) {
+			$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = $file_mods;
+			self::assertSame( $expected, PackageMutationGuard::pre_install_blocker( 'plugin', $folder, PackageSource::RELEASE_ASSET, $identifier, $check_file_mods, $check_destination, $destination_exists, $unresolved_attempt, $check_maintenance, $maintenance_path ) );
 		}
+		self::assertTrue( PackageMutationGuard::maintenance_active( $dangling ) );
 	}
 
 	public function test_package_snapshot_matcher_matches_and_rejects_every_field_across_all_three_shapes(): void {
@@ -350,24 +338,16 @@ final class PackageMutationGuardTest extends TestCase {
 		);
 		$paths   = array_map( static fn ( string $name ): string => $root . '/' . $name, $entries );
 		try {
-			self::make_dir( $root, allow_existing: true );
+			self::make_dir( $root );
 			self::make_dir( $paths['folder'] );
 			self::write_file( $paths['file'] );
 			self::assertTrue( symlink( $root . '/' . $prefix . ( $mixed_case ? '-Missing' : '-missing' ), $paths['link'] ) );
 			$callback( $root, $prefix, $entries );
 		} finally {
 			foreach ( $paths as $path ) {
-				self::remove_path( $path );
+				self::remove_tree( $path );
 			}
 		}
-	}
-
-	private static function make_dir( string $path, bool $allow_existing = false ): void {
-		if ( $allow_existing && is_dir( $path ) ) {
-			return;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable fixture directory owned by this test.
-		self::assertTrue( mkdir( $path, 0700, true ) );
 	}
 
 	private static function write_file( string $path, string $contents = '' ): void {
@@ -378,17 +358,5 @@ final class PackageMutationGuardTest extends TestCase {
 	private static function set_mode( string $path, int $mode ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restrict or restore disposable fixture permissions.
 		self::assertTrue( chmod( $path, $mode ) );
-	}
-
-	private static function remove_path( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files or links owned by this test.
-			self::assertTrue( unlink( $path ) );
-			return;
-		}
-		if ( is_dir( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable fixture directories owned by this test.
-			self::assertTrue( rmdir( $path ) );
-		}
 	}
 }

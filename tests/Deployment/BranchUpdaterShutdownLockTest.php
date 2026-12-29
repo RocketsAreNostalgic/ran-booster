@@ -2,7 +2,7 @@
 /**
  * Contract tests for Branch updater shutdown lock deferral, fatal recovery, and secret-free boundary logging.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -37,7 +37,7 @@ use RAN\RepositoryProvider\{
 };
 use RAN\Storage\{Database, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeRepository};
 use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
-use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog, StubRepositoryProvider};
+use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog, StubRepositoryProvider, TempDirectoryTrait};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, FailureReason};
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
@@ -52,6 +52,7 @@ use ZipArchive;
 final class BranchUpdaterShutdownLockTest extends TestCase {
 	use AssertsExceptions;
 	use CapturesBoosterLog;
+	use TempDirectoryTrait;
 
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $attempts;
@@ -220,12 +221,12 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		self::assertFalse( $this->lock->is_occupied() );
 
 		$plugin_dir = WP_PLUGIN_DIR . '/second';
-		$this->ensure_dir( $plugin_dir );
+		self::make_dir( $plugin_dir );
 		$attempt2 = $this->running_update( 'second' );
 
 		$this->adapter( $attempt2 )->with_lock(
 			function () use ( $plugin_dir ): string {
-				$this->remove_tree( $plugin_dir );
+				self::remove_tree( $plugin_dir );
 				$this->fire_copy_failed( $this->plugin_hook_extra( 'second/second.php', $this->plugin_temp_backup( 'second' ) ) );
 
 				return DeploymentOutcome::CODE_RESTORATION_UNCERTAIN;
@@ -361,11 +362,11 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 
 		// 1. Fatal shutdown retains lock when target directory is missing (moved to temp backup before fatal).
 		$missing_dir = WP_PLUGIN_DIR . '/fatal-missing';
-		$this->ensure_dir( $missing_dir );
+		self::make_dir( $missing_dir );
 		$this->adapter( $this->running_update( 'fatal-missing' ) )
 			->with_lock(
 				function () use ( $missing_dir ): void {
-					$this->remove_tree( $missing_dir );
+					self::remove_tree( $missing_dir );
 					$this->fire_shutdown();
 					self::assertTrue( $this->lock->is_occupied(), 'Fatal shutdown must retain lock when the target directory is missing.' );
 				}
@@ -373,8 +374,8 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		self::assertFalse( $this->lock->is_occupied() );
 
 		// 2. Fatal shutdown retains lock while upgrade-temp-backup survives, even when target directory exists.
-		$this->ensure_dir( WP_PLUGIN_DIR . '/fatal-backup' );
-		$this->ensure_dir( WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/fatal-backup' );
+		self::make_dir( WP_PLUGIN_DIR . '/fatal-backup' );
+		self::make_dir( WP_CONTENT_DIR . '/upgrade-temp-backup/plugins/fatal-backup' );
 		$this->adapter( $this->running_update( 'fatal-backup' ) )
 			->with_lock(
 				function (): void {
@@ -385,7 +386,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		self::assertFalse( $this->lock->is_occupied() );
 
 		// 3. Fatal shutdown releases lock when target is intact and no surviving backup remains.
-		$this->ensure_dir( WP_PLUGIN_DIR . '/fatal-clean' );
+		self::make_dir( WP_PLUGIN_DIR . '/fatal-clean' );
 		$clean_adapter = $this->adapter( $this->running_update( 'fatal-clean' ) );
 		$caught        = self::assert_throws(
 			BranchFailure::class,
@@ -406,7 +407,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$this->reset_scenario_state();
 		$this->start_log_capture();
 		try {
-			$this->ensure_dir( WP_PLUGIN_DIR . '/fatal-retained' );
+			self::make_dir( WP_PLUGIN_DIR . '/fatal-retained' );
 			$this->adapter( $this->running_update( 'fatal-retained' ) )
 				->with_lock(
 					function (): void {
@@ -505,9 +506,9 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 	private function prepare_fixture(): void {
 		require_once __DIR__ . '/BranchUpdaterShutdownLockWordPressFunctions.php';
 
-		$this->temp_root = sys_get_temp_dir() . '/ran-booster-shutdown-lock-' . bin2hex( random_bytes( 8 ) );
+		$this->temp_root = $this->make_temp_dir( 'ran-booster-shutdown-lock-' );
 		foreach ( array( ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR ) as $directory ) {
-			$this->ensure_dir( $directory );
+			self::make_dir( $directory );
 		}
 		if ( str_contains( ABSPATH, 'ran-booster-branch-shutdown-lock-' ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Empty wp-admin/includes/file.php stub for preflight require_once.
@@ -530,7 +531,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			$GLOBALS['wp_current_filter']
 		);
 		if ( '' !== $this->temp_root ) {
-			$this->remove_tree( $this->temp_root );
+			self::remove_tree( $this->temp_root );
 			$this->temp_root = '';
 		}
 		foreach ( array( 'ABSPATH', 'WP_CONTENT_DIR', 'WP_PLUGIN_DIR' ) as $constant ) {
@@ -539,7 +540,7 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 			}
 			$path = constant( $constant );
 			if ( is_string( $path ) && str_contains( $path, 'ran-booster-branch-shutdown-lock-' ) ) {
-				$this->remove_tree( rtrim( $path, '/\\' ) );
+				self::remove_tree( rtrim( $path, '/\\' ) );
 			}
 		}
 	}
@@ -575,14 +576,14 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		$this->unreadable_plugins = array();
 		$this->plugins            = $this->plugin_repository();
 
-		$this->remove_tree( $this->temp_root );
-		$this->ensure_dir( $this->temp_root );
+		self::remove_tree( $this->temp_root );
+		self::make_dir( $this->temp_root );
 		if ( str_contains( WP_CONTENT_DIR, 'ran-booster-branch-shutdown-lock-' ) ) {
-			$this->remove_tree( WP_CONTENT_DIR . '/upgrade-temp-backup' );
+			self::remove_tree( WP_CONTENT_DIR . '/upgrade-temp-backup' );
 		}
 		if ( str_contains( WP_PLUGIN_DIR, 'ran-booster-branch-shutdown-lock-' ) ) {
-			$this->remove_tree( WP_PLUGIN_DIR );
-			$this->ensure_dir( WP_PLUGIN_DIR );
+			self::remove_tree( WP_PLUGIN_DIR );
+			self::make_dir( WP_PLUGIN_DIR );
 		}
 	}
 
@@ -865,34 +866,5 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		self::assertTrue( $zip->close() );
 
 		return $path;
-	}
-
-	private function ensure_dir( string $path ): void {
-		if ( ! is_dir( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated per-test WordPress fixture directory.
-			self::assertTrue( mkdir( $path, 0700, true ) );
-		}
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
-			return;
-		}
-		if ( ! is_dir( $path ) || is_link( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test fixture cleanup.
-			self::assertTrue( unlink( $path ) );
-
-			return;
-		}
-		$entries = scandir( $path, SCANDIR_SORT_NONE );
-		if ( is_array( $entries ) ) {
-			foreach ( $entries as $entry ) {
-				if ( '.' !== $entry && '..' !== $entry ) {
-					$this->remove_tree( $path . '/' . $entry );
-				}
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup.
-		self::assertTrue( rmdir( $path ) );
 	}
 }

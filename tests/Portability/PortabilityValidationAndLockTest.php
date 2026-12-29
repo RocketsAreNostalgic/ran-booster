@@ -9,9 +9,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Portability;
 
-use FilesystemIterator;
 use InvalidArgumentException;
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -52,6 +50,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionClass;
 use RuntimeException;
@@ -59,34 +58,13 @@ use stdClass;
 use Throwable;
 
 final class PortabilityValidationAndLockTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private string $directory = '';
 
 	#[Before]
 	protected function set_up(): void {
-		$directory = sys_get_temp_dir() . '/ran-booster-portability-val-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private fixture storage.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$this->directory = $directory;
-	}
-
-	#[After]
-	protected function tear_down(): void {
-		if ( '' !== $this->directory ) {
-			$this->remove_tree( $this->directory );
-		}
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture files and links without following them.
-			unlink( $path );
-		} elseif ( is_dir( $path ) ) {
-			foreach ( new FilesystemIterator( $path, FilesystemIterator::SKIP_DOTS ) as $entry ) {
-				$this->remove_tree( $entry instanceof \SplFileInfo ? $entry->getPathname() : $entry );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
-			rmdir( $path );
-		}
+		$this->directory = $this->make_temp_dir( 'ran-booster-portability-val-' );
 	}
 
 	/** @return iterable<string, array{string}> */

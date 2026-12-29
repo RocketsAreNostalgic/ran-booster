@@ -30,6 +30,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Tests\RANBoosterTestCase;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 use stdClass;
 use wpdb;
@@ -43,6 +44,7 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
+	use TempDirectoryTrait;
 
 	private const PACKAGES_TABLE         = 'wp_ran_booster_packages';
 	private const ATTEMPTS_TABLE         = 'wp_ran_booster_deployment_attempts';
@@ -1633,24 +1635,14 @@ final class DatabaseSchemaMigrationTest extends RANBoosterTestCase {
 		self::assertFalse( defined( 'WP_CONTENT_DIR' ) );
 		require_once __DIR__ . '/DatabaseDropInWpdb.php';
 
-		$content_dir = sys_get_temp_dir() . '/ran-booster-db-dropin-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary WP_CONTENT_DIR fixture.
-		self::assertTrue( mkdir( $content_dir, 0700 ) );
+		$content_dir = $this->make_temp_dir( 'ran-booster-db-dropin-' );
 		$drop_in     = $content_dir . '/db.php';
 		$real_target = $content_dir . '/real-db.php';
-		try {
-			if ( null !== $initial_drop_in_source ) {
-				self::write_fixture_file( $drop_in, $initial_drop_in_source );
-			}
-			define( 'WP_CONTENT_DIR', $content_dir );
-			$test( $drop_in, $real_target );
-		} finally {
-			foreach ( array( $drop_in, $real_target ) as $path ) {
-				self::remove_fixture_file( $path );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up disposable WP_CONTENT_DIR.
-			self::assertTrue( rmdir( $content_dir ) );
+		if ( null !== $initial_drop_in_source ) {
+			self::write_fixture_file( $drop_in, $initial_drop_in_source );
 		}
+		define( 'WP_CONTENT_DIR', $content_dir );
+		$test( $drop_in, $real_target );
 	}
 
 	private static function write_fixture_file( string $path, string $contents ): void {

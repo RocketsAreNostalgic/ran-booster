@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Secrets;
 
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -27,12 +26,14 @@ use RAN\Secrets\WpConfigPathWriteException;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /**
  * Verifies fail-closed native I/O, zero-inode rejection, @-silenced warning faults, and open_basedir silence across RAN\Secrets.
  */
 final class SecretsFileStatFailureTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const string CANDIDATE_SUFFIX  = '/.ran-booster/0123456789abcdef0123456789abcdef/ran-booster-store.json';
 	private const string WP_CONFIG_FIXTURE = "<?php\n/* That's all, stop editing! Happy publishing. */\n";
@@ -41,17 +42,6 @@ final class SecretsFileStatFailureTest extends TestCase {
 		'kind'          => 'classic',
 		'configuration' => array(),
 	);
-
-	/** @var list<string> */
-	private array $temp_dirs = array();
-
-	#[After]
-	protected function cleanup_temp_dirs(): void {
-		foreach ( array_reverse( $this->temp_dirs ) as $directory ) {
-			$this->remove_tree( $directory );
-		}
-		$this->temp_dirs = array();
-	}
 
 	public function test_replace_ciphertext_never_falls_back_to_system_temp_directory(): void {
 		$pattern = sys_get_temp_dir() . '/.ran-booster-*';
@@ -81,7 +71,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 	public function test_zero_inode_is_rejected_in_handle_and_delete_identity_checks(): void {
 		require __DIR__ . '/ZeroInodeStatFunctions.php';
 
-		$path = $this->create_private_temp_dir( 'ran-booster-zero-ino-' ) . '/secrets.lock';
+		$path = $this->make_temp_dir( 'ran-booster-zero-ino-' ) . '/secrets.lock';
 		self::write_file( $path, '', 0600 );
 		$handle = self::open_handle( $path, 'r+b' );
 
@@ -120,7 +110,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 			self::markTestSkipped( 'Root processes bypass 0000 read permissions on fopen().' );
 		}
 
-		$directory  = $this->create_private_temp_dir( 'ran-booster-io-warn-' );
+		$directory  = $this->make_temp_dir( 'ran-booster-io-warn-' );
 		$store_path = $directory . ( 'lstat_missing_dir' === $mode ? '/missing/secrets.json' : '/secrets.json' );
 		try {
 			$secrets = 'rename' === $mode
@@ -183,7 +173,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 	}
 
 	private function assert_posix_locked_file_warning_faults(): void {
-		$directory = $this->create_private_temp_dir( 'ran-booster-posix-warn-' );
+		$directory = $this->make_temp_dir( 'ran-booster-posix-warn-' );
 		$path      = $directory . '/target.json';
 		self::write_file( $path, '{}', 0600 );
 		$handle = self::open_handle( $path, 'rb' );
@@ -209,7 +199,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 	}
 
 	private function assert_encrypted_secrets_store_warning_faults(): void {
-		$directory = $this->create_private_temp_dir( 'ran-booster-store-warn-' );
+		$directory = $this->make_temp_dir( 'ran-booster-store-warn-' );
 		$path      = $directory . '/secrets.json';
 
 		// 1. has_file_at() @lstat failure must fail closed without array-offset or path-bearing warnings.
@@ -244,7 +234,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 
 		// 3. restore_previous_ciphertext() @lstat and @unlink failures on first-write rollback.
 		foreach ( array( 'lstat', 'unlink' ) as $rollback_op ) {
-			$rollback_dir     = $this->create_private_temp_dir( 'ran-booster-rollback-warn-' );
+			$rollback_dir     = $this->make_temp_dir( 'ran-booster-rollback-warn-' );
 			$rollback_path    = $rollback_dir . '/secrets.json';
 			$fault_config     = self::fs_fault( $rollback_op, exact: $rollback_path, skip: 'lstat' === $rollback_op ? 1 : null, limit: 1 );
 			$rollback_secrets = $this->create_replace_hook_secrets_file(
@@ -298,7 +288,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 	}
 
 	private function assert_posix_filesystem_probe_warning_faults(): void {
-		$directory = $this->create_private_temp_dir( 'ran-booster-probe-warn-' );
+		$directory = $this->make_temp_dir( 'ran-booster-probe-warn-' );
 		$probe     = new PosixFilesystemProbe();
 		$candidate = $directory . self::CANDIDATE_SUFFIX;
 		$faults    = array(
@@ -326,11 +316,11 @@ final class SecretsFileStatFailureTest extends TestCase {
 	}
 
 	private function assert_resolver_warning_faults(): void {
-		$directory    = $this->create_private_temp_dir( 'ran-booster-resolver-warn-' );
+		$directory    = $this->make_temp_dir( 'ran-booster-resolver-warn-' );
 		$wp           = $directory . '/account/site/public';
 		$tmp_boundary = $directory . '/tmp-boundary';
-		self::ensure_dir( $wp . '/wp-content/plugins/ran-booster', true );
-		self::ensure_dir( $tmp_boundary );
+		self::make_dir( $wp . '/wp-content/plugins/ran-booster' );
+		self::make_dir( $tmp_boundary );
 		$resolver  = new PrivateLocationCandidateResolver( $tmp_boundary );
 		$candidate = $directory . '/account' . self::CANDIDATE_SUFFIX;
 
@@ -344,7 +334,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 	}
 
 	private function assert_wp_config_writer_warning_faults(): void {
-		$directory = $this->create_private_temp_dir( 'ran-booster-writer-warn-' );
+		$directory = $this->make_temp_dir( 'ran-booster-writer-warn-' );
 		$config    = $directory . '/wp-config.php';
 		$target    = $directory . self::CANDIDATE_SUFFIX;
 		self::write_file( $config, self::WP_CONFIG_FIXTURE, 0600 );
@@ -368,15 +358,15 @@ final class SecretsFileStatFailureTest extends TestCase {
 	}
 
 	private function assert_provisioner_warning_faults(): void {
-		$directory    = $this->create_private_temp_dir( 'ran-booster-provisioner-warn-' );
+		$directory    = $this->make_temp_dir( 'ran-booster-provisioner-warn-' );
 		$wp           = $directory . '/account/site/public';
 		$candidate    = $directory . '/account' . self::CANDIDATE_SUFFIX;
 		$store_dir    = dirname( $candidate );
 		$config       = $wp . '/wp-config.php';
 		$tmp_boundary = $directory . '/tmp-boundary';
-		self::ensure_dir( $wp . '/wp-content/plugins/ran-booster', true );
-		self::ensure_dir( $store_dir, true );
-		self::ensure_dir( $tmp_boundary );
+		self::make_dir( $wp . '/wp-content/plugins/ran-booster' );
+		self::make_dir( $store_dir );
+		self::make_dir( $tmp_boundary );
 		self::write_file( $config, self::WP_CONFIG_FIXTURE );
 
 		$configured = $this->create_provisioner_fixture( $wp, $config, $candidate, $tmp_boundary, true );
@@ -401,7 +391,7 @@ final class SecretsFileStatFailureTest extends TestCase {
 	private function assert_open_basedir_restrictions_stay_silent(): void {
 		self::assertArrayNotHasKey( 'ran_booster_fs_warn_fault', $GLOBALS );
 
-		$allowed   = $this->create_private_temp_dir( 'ran-booster-obd-allowed-' );
+		$allowed   = $this->make_temp_dir( 'ran-booster-obd-allowed-' );
 		$forbidden = '/ran-booster-obd-forbidden-' . bin2hex( random_bytes( 6 ) );
 		$candidate = $forbidden . self::CANDIDATE_SUFFIX;
 		$repo_root = (string) realpath( dirname( __DIR__, 2 ) );
@@ -627,24 +617,9 @@ final class SecretsFileStatFailureTest extends TestCase {
 		};
 	}
 
-	private function create_private_temp_dir( string $prefix ): string {
-		$root = realpath( sys_get_temp_dir() );
-		self::assertIsString( $root );
-		$directory = $root . '/' . $prefix . bin2hex( random_bytes( 8 ) );
-		self::ensure_dir( $directory );
-		$this->temp_dirs[] = $directory;
-
-		return $directory;
-	}
-
 	private static function error_reporting_level( ?int $level = null ): int {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting, WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Manage error_reporting(E_ALL) and read-only @-suppression mask checks during warning capture.
 		return error_reporting( $level );
-	}
-
-	private static function ensure_dir( string $directory, bool $recursive = false ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable 0700 fixture directory owned by this test.
-		self::assertTrue( mkdir( $directory, 0700, $recursive ) );
 	}
 
 	private static function write_file( string $path, string $contents, ?int $mode = null ): void {
@@ -677,28 +652,5 @@ final class SecretsFileStatFailureTest extends TestCase {
 	private static function delete_file( string $path ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable fixture file owned by this test.
 		self::assertTrue( unlink( $path ) );
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path || ( ! is_link( $path ) && ! file_exists( $path ) ) ) {
-			return;
-		}
-		if ( is_link( $path ) ) {
-			self::delete_file( $path );
-			return;
-		}
-		if ( ! is_dir( $path ) ) {
-			self::assertTrue( self::set_mode( $path, 0600 ) );
-			self::delete_file( $path );
-			return;
-		}
-		self::assertTrue( self::set_mode( $path, 0700 ) );
-		$entries = scandir( $path );
-		self::assertIsArray( $entries );
-		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable directory owned by this test.
-		self::assertTrue( rmdir( $path ) );
 	}
 }

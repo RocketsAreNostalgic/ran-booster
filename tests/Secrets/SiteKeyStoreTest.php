@@ -24,6 +24,7 @@ use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 use SensitiveParameterValue;
 use stdClass;
@@ -34,6 +35,7 @@ use Throwable;
 final class SiteKeyStoreTest extends TestCase {
 
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	public const string KEY     = '12345678901234567890123456789012';
 	private const string WINNER = 'abcdefghijklmnopqrstuvwxyzABCDEF';
@@ -44,9 +46,6 @@ final class SiteKeyStoreTest extends TestCase {
 	/** @var array{bool, mixed}|null */
 	private ?array $saved_wpdb = null;
 
-	/** @var list<string> */
-	private array $temp_directories = array();
-
 	private static function encode_key( #[\SensitiveParameter] string $raw_key ): string {
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Exercise the exact canonical base64 representation of the 32-byte site key.
 		return base64_encode( $raw_key );
@@ -54,15 +53,6 @@ final class SiteKeyStoreTest extends TestCase {
 
 	private static function canonical_serialized( #[\SensitiveParameter] string $raw_key ): string {
 		return 'a:1:{s:3:"key";s:44:"' . self::encode_key( $raw_key ) . '";}';
-	}
-
-	private function create_temp_directory( string $prefix ): string {
-		$directory = sys_get_temp_dir() . '/' . $prefix . '-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable native directory topology for filesystem/security fixtures.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		$this->temp_directories[] = $directory;
-
-		return $directory;
 	}
 
 	/** @internal Local fixture I/O seam for SiteKeyStoreTest and its inline atomic-file double. */
@@ -124,21 +114,6 @@ final class SiteKeyStoreTest extends TestCase {
 			}
 			unset( $GLOBALS['EZSQL_ERROR'], $GLOBALS['ran_booster_attempt_cache_deletes'], $GLOBALS['ran_booster_bootstrap_actions'], $GLOBALS['ran_booster_bootstrap_filters'] );
 		}
-
-		foreach ( array_splice( $this->temp_directories, 0 ) as $directory ) {
-			if ( ! is_dir( $directory ) ) {
-				continue;
-			}
-			$entries = scandir( $directory );
-			self::assertIsArray( $entries );
-			foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-				$entry_path = $directory . '/' . $entry;
-				self::assertTrue( is_file( $entry_path ) || is_link( $entry_path ) );
-				self::assertTrue( self::unlink_file( $entry_path ) );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the disposable fixture directory created by this test.
-			self::assertTrue( rmdir( $directory ) );
-		}
 	}
 
 	public function test_absent_option_does_not_create_akey(): void {
@@ -188,7 +163,7 @@ final class SiteKeyStoreTest extends TestCase {
 			self::markTestSkipped( 'The PCNTL extension is required for the first-key race proof.' );
 		}
 
-		$directory = $this->create_temp_directory( 'ran-booster-key-race' );
+		$directory = $this->make_temp_dir( 'ran-booster-key-race-' );
 		$key_path  = $directory . '/option-value';
 		$barrier   = $directory . '/start';
 		$children  = array();
@@ -684,7 +659,7 @@ final class SiteKeyStoreTest extends TestCase {
 	}
 
 	public function test_transient_key_read_failure_and_mismatched_key_preserve_existing_key_and_encrypted_store(): void {
-		$root                = $this->create_temp_directory( 'ran-booster-key-custody' );
+		$root                = $this->make_temp_dir( 'ran-booster-key-custody-' );
 		$path                = $root . '/ran-booster-store.json';
 		$database            = $this->bind_synthetic_database();
 		$secrets             = new SecretsFile( $path, array(), ShippedSecretPolicyCatalog::create(), new SiteKeyStore() );

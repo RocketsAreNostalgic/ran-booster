@@ -29,6 +29,7 @@ use RAN\Secrets\SiteKeyStore;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /**
  * Verifies runtime availability, retention, deletion, and CLI/cron store operations for SecretsFile.
@@ -36,9 +37,7 @@ use RAN\Tests\Support\AssertsExceptions;
 final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 
 	use AssertsExceptions;
-
-	/** @var list<string> */
-	private array $temp_dirs = array();
+	use TempDirectoryTrait;
 
 	/** @var list<string> */
 	private array $reset_keys = array();
@@ -49,11 +48,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 			InMemorySiteKeyStore::reset( $path );
 		}
 		$this->reset_keys = array();
-
-		foreach ( array_reverse( $this->temp_dirs ) as $directory ) {
-			$this->remove_tree( $directory );
-		}
-		$this->temp_dirs = array();
 	}
 
 	/** @return array<string, array{string, string, string, ?string}> */
@@ -936,11 +930,7 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 	}
 
 	private function temp_dir( string $prefix ): string {
-		$root = (string) realpath( sys_get_temp_dir() ) . '/ran-booster-' . $prefix . '-' . bin2hex( random_bytes( 8 ) );
-		self::make_dir( $root );
-		$this->temp_dirs[] = $root;
-
-		return $root;
+		return $this->make_temp_dir( 'ran-booster-' . $prefix . '-' );
 	}
 
 	private function key_store( string $path ): InMemorySiteKeyStore {
@@ -1119,11 +1109,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		}
 	}
 
-	private static function make_dir( string $directory ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $directory, 0700, true ) );
-	}
-
 	private static function write_fixture( string $path, string $contents, ?int $mode = null, ?int $mtime = null ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact disposable fixture bytes to exercise native filesystem boundaries.
 		self::assertNotFalse( file_put_contents( $path, $contents ) );
@@ -1188,30 +1173,6 @@ final class SecretsFileRuntimeAvailabilityTest extends TestCase {
 		self::close_handle( $probe, ! $locked );
 
 		return $locked;
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path || ( ! is_link( $path ) && ! file_exists( $path ) ) ) {
-			return;
-		}
-		if ( is_link( $path ) || is_file( $path ) ) {
-			if ( ! is_link( $path ) && 0 === ( (int) fileperms( $path ) & 0200 ) ) {
-				self::set_mode( $path, 0600 );
-			}
-			self::unlink_fixture( $path );
-
-			return;
-		}
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		$entries = scandir( $path );
-		self::assertIsArray( $entries );
-		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		self::assertTrue( rmdir( $path ) );
 	}
 
 	private function secrets( bool $sodium, bool $multisite ): SecretsFile {

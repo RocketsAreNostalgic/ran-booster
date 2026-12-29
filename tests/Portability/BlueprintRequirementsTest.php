@@ -9,11 +9,13 @@ use PHPUnit\Framework\TestCase;
 use RAN\Portability\BlueprintPackage;
 use RAN\Portability\BlueprintRequirements;
 use RAN\Portability\PackageBlueprint;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once __DIR__ . '/BlueprintRequirementsWordPressFunctions.php';
 
 #[CoversClass( BlueprintRequirements::class )]
 final class BlueprintRequirementsTest extends TestCase {
+	use TempDirectoryTrait;
 
 	#[\PHPUnit\Framework\Attributes\Before]
 	protected function prepare_headers(): void {
@@ -27,15 +29,6 @@ final class BlueprintRequirementsTest extends TestCase {
 
 	#[\PHPUnit\Framework\Attributes\After]
 	protected function remove_headers(): void {
-		$directory = sys_get_temp_dir() . '/ran-blueprint-requirements/child';
-		if ( is_file( $directory . '/style.css' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable test files use native filesystem operations without loading WordPress.
-			unlink( $directory . '/style.css' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable test files use native filesystem operations without loading WordPress.
-			rmdir( $directory );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable test files use native filesystem operations without loading WordPress.
-			rmdir( dirname( $directory ) );
-		}
 		unset( $GLOBALS['ran_booster_blueprint_read_failure'], $GLOBALS['ran_booster_blueprint_headers'], $GLOBALS['ran_booster_wp_pusher_plugins'], $GLOBALS['ran_booster_blueprint_active'], $GLOBALS['ran_booster_blueprint_themes'], $GLOBALS['wp_version'] );
 	}
 
@@ -216,8 +209,8 @@ final class BlueprintRequirementsTest extends TestCase {
 	/** @param array<string,string> $headers */
 	private function headers( array $headers ): void {
 		$directory = sys_get_temp_dir() . '/ran-blueprint-requirements/child';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable test files use native filesystem operations without loading WordPress.
-		mkdir( $directory, 0700, true );
+		self::make_dir( $directory );
+		$this->track_temp_path( dirname( $directory ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable test files use native filesystem operations without loading WordPress.
 		file_put_contents( $directory . '/style.css', '/* local test header */' );
 		$GLOBALS['ran_booster_blueprint_headers'][ $directory . '/style.css' ] = $headers;

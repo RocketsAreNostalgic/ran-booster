@@ -11,15 +11,16 @@ namespace RAN\Tests\Secrets;
 
 // Test fixtures deliberately exercise native filesystem semantics.
 
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PrivateLocationCandidateResolver;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /**
  * Verifies private secrets location discovery and configured-path boundary enforcement.
  */
 final class PrivateLocationCandidateResolverTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $root;
 	private string $temporary_boundary;
@@ -30,26 +31,14 @@ final class PrivateLocationCandidateResolverTest extends TestCase {
 
 	#[Before]
 	protected function set_up_fixture(): void {
-		$suffix                   = bin2hex( random_bytes( 6 ) );
-		$this->root               = sys_get_temp_dir() . '/ran-booster-location-' . $suffix;
-		$this->temporary_boundary = sys_get_temp_dir() . '/ran-booster-temporary-boundary-' . $suffix;
+		$this->root               = $this->make_temp_dir( 'ran-booster-location-' );
+		$this->temporary_boundary = $this->make_temp_dir( 'ran-booster-temporary-boundary-' );
 		$this->make_dir( $this->root . '/account/site/public/wp-content/plugins/ran-booster' );
 		$this->make_dir( $this->root . '/account/site/.git' );
-		$this->make_dir( $this->temporary_boundary );
-
-		$resolved_root = realpath( $this->root );
-		self::assertIsString( $resolved_root );
-		$this->root      = $resolved_root;
 		$this->wordpress = $this->root . '/account/site/public';
 		$this->content   = $this->wordpress . '/wp-content';
 		$this->plugin    = $this->content . '/plugins/ran-booster';
 		$this->resolver  = new PrivateLocationCandidateResolver( $this->temporary_boundary );
-	}
-
-	#[After]
-	protected function tear_down_fixture(): void {
-		$this->remove( $this->root );
-		$this->remove( $this->temporary_boundary );
 	}
 
 	public function test_suggests_randomized_128_bit_site_specific_path_outside_repository_and_web_roots(): void {
@@ -295,11 +284,6 @@ final class PrivateLocationCandidateResolverTest extends TestCase {
 		return array( $wordpress, $content, $plugin );
 	}
 
-	private function make_dir( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $path, 0700, true ) );
-	}
-
 	private function set_mode( string $path, int $mode ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits required by the private-path security assertion.
 		self::assertTrue( chmod( $path, $mode ) );
@@ -307,25 +291,6 @@ final class PrivateLocationCandidateResolverTest extends TestCase {
 
 	private function make_symlink( string $target, string $link ): void {
 		self::assertTrue( symlink( $target, $link ) );
-	}
-
-	private function remove( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-			unlink( $path );
-			return;
-		}
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		$entries = scandir( $path );
-		foreach ( false === $entries ? array() : $entries as $entry ) {
-			if ( '.' !== $entry && '..' !== $entry ) {
-				$this->remove( $path . '/' . $entry );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $path );
 	}
 
 	private function fingerprint(): string {

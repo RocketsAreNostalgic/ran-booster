@@ -19,6 +19,7 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\Database;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
 use RAN\Tests\Support\CredentialUsageDatabase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
 require_once __DIR__ . '/StorageTestWpdb.php';
@@ -26,6 +27,7 @@ require_once __DIR__ . '/StorageTestWpdb.php';
 /** Verifies fail-closed credential usage queries, admission checks, and atomic reassignments. */
 final class CredentialUsageReaderTest extends TestCase {
 	use AssertsNoPhpWarnings;
+	use TempDirectoryTrait;
 
 	#[Before]
 	#[After]
@@ -378,7 +380,7 @@ final class CredentialUsageReaderTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_a_theme_is_installed_only_with_a_stylesheet_under_its_own_registered_root(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$base = sys_get_temp_dir() . '/ran-booster-credential-usage-' . bin2hex( random_bytes( 8 ) );
+		$base = $this->make_temp_dir( 'ran-booster-credential-usage-' );
 		try {
 			self::make_dir( $base . '/secondary/registered' );
 			self::make_dir( $base . '/themes/empty' );
@@ -395,26 +397,6 @@ final class CredentialUsageReaderTest extends TestCase {
 			self::assertSame( array( false, true ), array_column( $usage['packages'], 'installed' ) );
 		} finally {
 			unset( $GLOBALS['ran_booster_credential_usage_theme_roots'] );
-			self::remove_tree( $base );
-		}
-	}
-
-	private static function make_dir( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Disposable theme roots.
-		self::assertTrue( mkdir( $path, 0700, true ) );
-	}
-
-	/** Remove only the disposable tree, including hidden entries, without following links. */
-	private static function remove_tree( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Disposable theme fixture.
-			unlink( $path );
-		} elseif ( is_dir( $path ) ) {
-			foreach ( new \FilesystemIterator( $path ) as $entry ) {
-				self::remove_tree( $entry instanceof \SplFileInfo ? $entry->getPathname() : $entry );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Disposable theme fixture.
-			rmdir( $path );
 		}
 	}
 

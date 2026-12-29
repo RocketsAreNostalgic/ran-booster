@@ -12,35 +12,30 @@ require_once __DIR__ . '/fixtures/shared-host-functions.php';
 use PHPUnit\Framework\Attributes\{After, Before};
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\PrivateLocationCandidateResolver;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /**
  * Verifies shared-host ancestor ownership and HTTP/CLI parity for private secrets paths.
  */
 final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $root;
 	private string $temporary_boundary;
 
 	#[Before]
 	protected function set_up(): void {
-		$suffix                   = bin2hex( random_bytes( 6 ) );
-		$this->root               = sys_get_temp_dir() . '/ran-booster-shared-host-' . $suffix;
-		$this->temporary_boundary = sys_get_temp_dir() . '/ran-booster-shared-host-temp-' . $suffix;
-		self::make_dir(
-			$this->root . '/account/site/public/wp-content/plugins/ran-booster',
-			$this->root . '/account/site/.git',
-			$this->root . '/account/private/ran-booster',
-			$this->temporary_boundary
-		);
-		$this->root = (string) realpath( $this->root );
+		$this->root               = $this->make_temp_dir( 'ran-booster-shared-host-' );
+		$this->temporary_boundary = $this->make_temp_dir( 'ran-booster-shared-host-temp-' );
+		self::make_dir( $this->root . '/account/site/public/wp-content/plugins/ran-booster' );
+		self::make_dir( $this->root . '/account/site/.git' );
+		self::make_dir( $this->root . '/account/private/ran-booster' );
 	}
 
 	#[After]
 	protected function tear_down(): void {
 		unset( $GLOBALS['ran_booster_shared_host_stat'] );
 		unset( $GLOBALS['ran_booster_shared_host_identity'] );
-		$this->remove( $this->root );
-		$this->remove( $this->temporary_boundary );
 	}
 
 	public function test_accepts_ahost_managed_group_writable_ancestor_outside_the_php_identity(): void {
@@ -198,34 +193,8 @@ final class PrivateLocationCandidateResolverSharedHostTest extends TestCase {
 		);
 	}
 
-	private static function make_dir( string ...$paths ): void {
-		foreach ( $paths as $path ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-			self::assertTrue( mkdir( $path, 0700, true ) );
-		}
-	}
-
 	private static function set_mode( string $path, int $mode ): bool {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native POSIX permission bits on non-symlink fixture directories.
 		return ! is_link( $path ) && file_exists( $path ) && chmod( $path, $mode );
-	}
-
-	/** Unlink symlinks directly and keep teardown assertion-free. */
-	private function remove( string $path ): void {
-		if ( is_link( $path ) || ! is_dir( $path ) ) {
-			if ( is_link( $path ) || file_exists( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-				unlink( $path );
-			}
-			return;
-		}
-		$entries = self::set_mode( $path, 0700 ) ? scandir( $path ) : false;
-		if ( is_array( $entries ) ) {
-			foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-				$this->remove( $path . '/' . $entry );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-			rmdir( $path );
-		}
 	}
 }

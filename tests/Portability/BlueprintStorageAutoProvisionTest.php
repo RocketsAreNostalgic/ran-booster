@@ -59,6 +59,7 @@ use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 
@@ -71,6 +72,8 @@ require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.p
  * Verifies read-only Blueprint preview, first-write storage auto-provisioning, and fail-closed boundaries.
  */
 final class BlueprintStorageAutoProvisionTest extends TestCase {
+	use TempDirectoryTrait;
+
 	// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Keep fixture token split so secret scanners do not treat it as a live PAT.
 	private const CLASSIC_TOKEN = 'ghp_' . 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 
@@ -92,10 +95,9 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 
 	#[Before]
 	protected function set_up(): void {
-		$this->root                  = sys_get_temp_dir() . '/ran-booster-bp-autoprovision-' . bin2hex( random_bytes( 8 ) );
+		$this->root                  = $this->make_temp_dir( 'ran-booster-bp-autoprovision-' );
 		$this->candidate_path        = $this->root . '/auto-leaf/secrets.json';
 		$this->reset_key_store_paths = array( $this->candidate_path );
-		$this->make_dir( $this->root );
 		InMemorySiteKeyStore::reset( $this->candidate_path );
 
 		$this->previous_file_mods = $GLOBALS['ran_booster_package_mutation_guard_file_mods'] ?? null;
@@ -128,7 +130,6 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 		foreach ( $this->reset_key_store_paths as $path ) {
 			InMemorySiteKeyStore::reset( $path );
 		}
-		$this->remove_tree( $this->root );
 	}
 
 	public function test_fresh_site_review_is_read_only_and_allows_temporary_credential_verification(): void {
@@ -795,45 +796,5 @@ final class BlueprintStorageAutoProvisionTest extends TestCase {
 
 	private function lookup_blueprint(): PackageBlueprint {
 		return $this->single_package_blueprint( 'Lookup token', array(), true, true );
-	}
-
-	private function make_dir( string $directory ): void {
-		if ( is_dir( $directory ) ) {
-			return;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable test fixture directory.
-		if ( ! mkdir( $directory, 0700, true ) && ! is_dir( $directory ) ) {
-			throw new RuntimeException( 'Unable to create test fixture directory: ' . $directory );
-		}
-	}
-
-	private function remove_tree( string $directory ): void {
-		$files = array();
-		$dirs  = array();
-		if ( is_link( $directory ) ) {
-			$files[] = $directory;
-		} elseif ( is_dir( $directory ) ) {
-			$entries = new \RecursiveIteratorIterator(
-				new \RecursiveDirectoryIterator( $directory, \FilesystemIterator::SKIP_DOTS ),
-				\RecursiveIteratorIterator::CHILD_FIRST
-			);
-			foreach ( $entries as $entry ) {
-				if ( $entry->isLink() || ! $entry->isDir() ) {
-					$files[] = $entry->getPathname();
-				} else {
-					$dirs[] = $entry->getPathname();
-				}
-			}
-			$dirs[] = $directory;
-		}
-
-		foreach ( $files as $file ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its disposable files and symlinks.
-			unlink( $file );
-		}
-		foreach ( $dirs as $dir ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test cleanup removes only its disposable directories.
-			rmdir( $dir );
-		}
 	}
 }

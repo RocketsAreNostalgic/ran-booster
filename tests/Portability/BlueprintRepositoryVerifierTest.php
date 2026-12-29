@@ -10,8 +10,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Portability;
 
 use Closure;
-use FilesystemIterator;
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -35,32 +33,22 @@ use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
 use RuntimeException;
-use SplFileInfo;
 
 #[CoversClass( BlueprintRepositoryVerifier::class )]
 final class BlueprintRepositoryVerifierTest extends TestCase {
+	use TempDirectoryTrait;
+
 	private string $directory = '';
 	private string $path      = '';
 
 	#[Before]
 	protected function set_up(): void {
-		$this->directory = sys_get_temp_dir() . '/ran-booster-portability-' . bin2hex( random_bytes( 8 ) );
+		$this->directory = $this->make_temp_dir( 'ran-booster-portability-' );
 		$this->path      = $this->directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-	}
-
-	#[After]
-	protected function tear_down(): void {
-		if ( '' === $this->directory ) {
-			return;
-		}
-		$this->remove_tree( $this->directory );
-		$this->directory = '';
-		$this->path      = '';
 	}
 
 	public function test_api_four_selected_install_is_verified_in_preview_and_apply(): void {
@@ -702,21 +690,5 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 	private function read_secrets_file(): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture bytes for the non-persistence assertion without WordPress filesystem indirection.
 		return (string) file_get_contents( $this->path );
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( is_link( $path ) || is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-			unlink( $path );
-			return;
-		}
-		if ( ! is_dir( $path ) ) {
-			return;
-		}
-		foreach ( new FilesystemIterator( $path, FilesystemIterator::SKIP_DOTS ) as $entry ) {
-			$this->remove_tree( $entry instanceof SplFileInfo ? $entry->getPathname() : $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		rmdir( $path );
 	}
 }

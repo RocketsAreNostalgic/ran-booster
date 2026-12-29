@@ -35,6 +35,7 @@ use RAN\Secrets\SecretsRuntimeAvailability;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Secrets\SiteKeyStore;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Webhook\SignedWebhookVerifier;
 use RuntimeException;
 
@@ -47,6 +48,7 @@ use RuntimeException;
 final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const DEFAULT_CHANNEL  = 'default';
 	private const ISOLATED_CHANNEL = 'isolated';
@@ -66,26 +68,20 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 
 	#[Before]
 	protected function set_up_fixture(): void {
-		$this->directory     = sys_get_temp_dir() . '/ran-booster-canonical-policy-' . bin2hex( random_bytes( 8 ) );
+		$this->directory     = $this->make_temp_dir( 'ran-booster-canonical-policy-' );
 		$this->path          = $this->directory . '/ran-booster-store.json';
 		$this->extra_paths   = array();
 		$this->policy_events = array();
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the disposable native directory topology used by the filesystem/security fixture.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-		$this->key_store = new InMemorySiteKeyStore( $this->path );
-		$this->codec     = new EncryptedSecretsEnvelopeCodec();
-		$this->policies  = $this->catalog();
-		$this->secrets   = $this->new_secrets( array(), $this->policies );
+		$this->key_store     = new InMemorySiteKeyStore( $this->path );
+		$this->codec         = new EncryptedSecretsEnvelopeCodec();
+		$this->policies      = $this->catalog();
+		$this->secrets       = $this->new_secrets( array(), $this->policies );
 	}
 
 	#[After]
 	protected function tear_down_fixture(): void {
 		foreach ( array_merge( array( $this->path ), $this->extra_paths ) as $path ) {
-			$this->remove_store_files( $path );
-		}
-		if ( is_dir( $this->directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-			rmdir( $this->directory );
+			InMemorySiteKeyStore::reset( $path );
 		}
 	}
 
@@ -981,16 +977,6 @@ final class SecretsFileCanonicalPolicyCharacterizationTest extends TestCase {
 		$this->extra_paths[] = $path;
 
 		return new SecretsFile( $path, array(), $policies ?? $this->policies, new InMemorySiteKeyStore( $path ), $this->codec );
-	}
-
-	private function remove_store_files( string $path ): void {
-		InMemorySiteKeyStore::reset( $path );
-		foreach ( array( $path, $path . '.lock' ) as $file ) {
-			if ( is_file( $file ) || is_link( $file ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-				unlink( $file );
-			}
-		}
 	}
 
 	private function save_alpha_record( SecretsFile $target, string $kind, string $id, string $label, ?string $secret ): string {

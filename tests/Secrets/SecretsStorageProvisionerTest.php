@@ -26,6 +26,7 @@ use RAN\Secrets\SiteKeyStore;
 use RAN\Secrets\WpConfigPathWriteException;
 use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\Support\AssertsExceptions;
+use RAN\Tests\Support\TempDirectoryTrait;
 
 /**
  * Verifies encrypted secrets storage provisioning, provenance, validation, recovery, and reset flows.
@@ -34,6 +35,7 @@ use RAN\Tests\Support\AssertsExceptions;
 #[CoversClass( SecretsStorageProvisioningResult::class )]
 final class SecretsStorageProvisionerTest extends TestCase {
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const string DEFAULT_WP_CONFIG = "<?php\n\ndefine( 'DB_NAME', 'example' );\n\n/* That's all, stop editing! Happy publishing. */\n";
 	private const string BOOSTER_MARKER    = '/* RAN Booster encrypted secrets storage. */';
@@ -49,18 +51,12 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	protected function set_up(): void {
 		require_once __DIR__ . '/SecretsStorageWordPressFunctions.php';
 		$this->set_translations();
-		$suffix                   = bin2hex( random_bytes( 8 ) );
-		$this->root               = sys_get_temp_dir() . '/ran-booster-provisioner-' . $suffix;
-		$this->temporary_boundary = sys_get_temp_dir() . '/ran-booster-temporary-boundary-' . $suffix;
-		$this->make_dir( $this->root );
-		$this->make_dir( $this->temporary_boundary );
-		$canonical_root = realpath( $this->root );
-		self::assertIsString( $canonical_root );
-		$this->root           = $canonical_root;
-		$this->wordpress_root = $this->root . '/wordpress';
-		$this->config_path    = $this->wordpress_root . '/wp-config.php';
-		$this->auto_base      = $this->root . '/private/.ran-booster';
-		$this->candidate      = $this->leaf_path( '0123456789abcdef' );
+		$this->root               = $this->make_temp_dir( 'ran-booster-provisioner-' );
+		$this->temporary_boundary = $this->make_temp_dir( 'ran-booster-temporary-boundary-' );
+		$this->wordpress_root     = $this->root . '/wordpress';
+		$this->config_path        = $this->wordpress_root . '/wp-config.php';
+		$this->auto_base          = $this->root . '/private/.ran-booster';
+		$this->candidate          = $this->leaf_path( '0123456789abcdef' );
 
 		$this->make_dir( $this->wordpress_root . '/wp-content/plugins/ran-booster' );
 		$this->make_dir( $this->root . '/private' );
@@ -70,8 +66,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	#[After]
 	protected function tear_down(): void {
 		unset( $GLOBALS['ran_booster_secrets_test_translations'], $GLOBALS['ran_booster_shared_host_stat'], $GLOBALS['ran_booster_cli_selected_config'] );
-		$this->remove_tree( $this->root );
-		$this->remove_tree( $this->temporary_boundary );
 	}
 
 	#[RunInSeparateProcess]
@@ -1348,11 +1342,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$GLOBALS['wpdb'] = $wpdb;
 	}
 
-	private function make_dir( string $path, int $mode = 0700 ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable native directory topology for filesystem/security fixtures.
-		self::assertTrue( mkdir( $path, $mode, true ) );
-	}
-
 	private function write_file( string $path, string $contents, ?int $mode = null ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact disposable fixture bytes to exercise native filesystem boundaries.
 		self::assertNotFalse( file_put_contents( $path, $contents ) );
@@ -1520,24 +1509,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$this->seed_store_pair( $path, '{}' );
 
 		return $path;
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path || ! ( is_link( $path ) || file_exists( $path ) ) ) {
-			return;
-		}
-		if ( is_link( $path ) || is_file( $path ) ) {
-			self::assertTrue( $this->unlink_path( $path ) );
-			return;
-		}
-		$this->set_mode( $path, 0700 );
-		$entries = scandir( $path );
-		self::assertIsArray( $entries );
-		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		self::assertTrue( rmdir( $path ) );
 	}
 }
 

@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace RAN\Tests\Portability;
 
 use InvalidArgumentException;
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
@@ -41,6 +40,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
 
@@ -48,6 +48,7 @@ require_once __DIR__ . '/../Support/InMemoryPublicRepositoryLookupProfileStore.p
 
 /** Apply of one reviewed public lookup decision, apart from any package row. */
 final class PublicLookupApplyTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $path = '';
 
@@ -63,7 +64,7 @@ final class PublicLookupApplyTest extends TestCase {
 
 	#[Before]
 	protected function set_up(): void {
-		$this->path    = sys_get_temp_dir() . '/ran-booster-lookup-' . bin2hex( random_bytes( 8 ) ) . '.php';
+		$this->path    = $this->make_temp_dir( 'ran-booster-lookup-' ) . '/secrets.php';
 		$this->secrets = SecretsFileTestFactory::create( $this->path, array(), ShippedSecretPolicyCatalog::create() );
 		$this->lookups = new InMemoryPublicRepositoryLookupProfileStore();
 		$this->secrets->save_credential(
@@ -76,18 +77,6 @@ final class PublicLookupApplyTest extends TestCase {
 			),
 			'saved-secret'
 		);
-	}
-
-	#[After]
-	protected function tear_down(): void {
-		if ( '' !== $this->path ) {
-			foreach ( array( $this->path, $this->path . '.lock' ) as $file ) {
-				if ( is_link( $file ) || is_file( $file ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test cleanup removes only its unique temporary sidecar.
-					unlink( $file );
-				}
-			}
-		}
 	}
 
 	public function test_import_sets_the_lookup_then_invalidates_public_checks_and_is_idempotent(): void {

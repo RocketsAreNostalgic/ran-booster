@@ -373,7 +373,8 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 								_n( 'Used by %d package', 'Used by %d packages', $package_count, 'ran-booster' ),
 								$package_count
 							);
-							$package_indexes = implode( ' ', array_map( static fn ( array $package ): string => (string) ( $package['index'] ?? '' ), $packages ) );
+							$package_indexes  = implode( ' ', array_map( static fn ( array $package ): string => (string) ( $package['index'] ?? '' ), $packages ) );
+							$description_link = null;
 							if ( $available ) {
 								$description = __( 'The Git provider permissions for this credential have not been assessed.', 'ran-booster' );
 							} elseif ( 'self_destruct' === ( $credential['reason'] ?? null ) ) {
@@ -382,6 +383,15 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 								$description = '' === $destroy_on ? __( 'Booster will automatically remove this saved credential.', 'ran-booster' ) : sprintf( __( 'Booster will automatically remove this saved credential on %s.', 'ran-booster' ), $destroy_on );
 							} elseif ( 'unassociated' === ( $credential['reason'] ?? null ) ) {
 								$description = __( 'No Booster-managed plugin or theme uses this credential.', 'ran-booster' );
+							} elseif ( 'non_canonical' === ( $credential['reason'] ?? null ) ) {
+								$description      = __( 'This saved credential needs to be reviewed and re-saved before it can be exported.', 'ran-booster' );
+								$description_link = \RAN\Admin\ProviderTabLinks::credential_link(
+									null,
+									$provider_code,
+									null,
+									/* translators: %s: Git provider label. */
+									sprintf( __( 'Review in %s Credentials', 'ran-booster' ), $provider_label )
+								);
 							} else {
 								$description = 'configuration' === ( $credential['reason'] ?? null ) ? __( 'This credential is supplied by site configuration.', 'ran-booster' ) : __( 'This saved credential no longer exists.', 'ran-booster' );
 							}
@@ -438,7 +448,7 @@ $portability_ajax_url = wp_make_link_relative( admin_url( 'admin-ajax.php' ) );
 								<?php if ( $available ) : ?>
 									<span class="screen-reader-text" id="<?php echo esc_attr( $reason_id ); ?>"><?php echo esc_html( $description ); ?></span>
 								<?php else : ?>
-									<p class="description ran-booster-portability__credential-reason" id="<?php echo esc_attr( $reason_id ); ?>"><?php echo esc_html( $description ); ?></p>
+									<p class="description ran-booster-portability__credential-reason" id="<?php echo esc_attr( $reason_id ); ?>"><?php echo \RAN\Admin\ProviderTabLinks::message_with_credential_link_html( $description, $description_link ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- ProviderTabLinks escapes both message text and the authorized http(s) anchor. ?></p>
 								<?php endif; ?>
 							</li>
 						<?php endforeach; ?>

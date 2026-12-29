@@ -554,7 +554,9 @@ final readonly class ProviderSettingsPresenter {
 			if ( array() === $profile_ids ) {
 				continue;
 			}
-			$credentials = array();
+			$has_file      = array() !== array_filter( $profiles, static fn ( array $profile ): bool => 'file' === ( $profile['source'] ?? null ) );
+			$non_canonical = $has_file ? array_flip( $this->secrets->non_canonical_credential_ids( $code ) ) : array();
+			$credentials   = array();
 			foreach ( $profile_ids as $id ) {
 				$profile       = $profiles[ $id ] ?? null;
 				$has_profile   = is_array( $profile );
@@ -564,7 +566,14 @@ final readonly class ProviderSettingsPresenter {
 				$source        = is_string( $record['source'] ?? null ) ? $record['source'] : '';
 				$self_destruct = ! empty( $record['self_destruct'] );
 				$lookup        = $has_profile && (string) $id === $lookup_id;
-				$reason        = ! $has_profile ? 'missing' : ( 'file' !== $source ? 'configuration' : ( $self_destruct ? 'self_destruct' : ( array() === $packages && ! $lookup ? 'unassociated' : '' ) ) );
+				$reason        = match ( true ) {
+					! $has_profile                     => 'missing',
+					'file' !== $source                 => 'configuration',
+					$self_destruct                     => 'self_destruct',
+					array() === $packages && ! $lookup => 'unassociated',
+					isset( $non_canonical[ $id ] )     => 'non_canonical',
+					default                            => '',
+				};
 				$credentials[] = array(
 					'id'            => $has_profile ? $id : '',
 					'label'         => is_string( $record['label'] ?? null ) ? $record['label'] : '',

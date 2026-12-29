@@ -12,8 +12,11 @@ namespace RAN\Portability;
 use InvalidArgumentException;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
+use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\WordPress\ManagedReleaseStore;
@@ -43,6 +46,10 @@ final readonly class ManagedPackageBlueprintExporter {
 	 * @param list<array{type:string,identifier:string}>|null $package_selection
 	 * @param list<array{type:string,identifier:string,issues:array<string,string>}>|null $report
 	 * @param-out list<array{type:string,identifier:string,issues:array<string,string>}> $report
+	 * @throws InvalidArgumentException    When the package or credential selection is invalid.
+	 * @throws PackageStorageFailure       When managed package storage cannot be read safely.
+	 * @throws LocalSecretStoreUnavailable When encrypted credential storage is unavailable.
+	 * @throws InvalidCredentialInput      When a selected stored credential fails current-policy canonical revalidation.
 	 */
 	public function export( array $credential_selection = array(), ?array $package_selection = null, ?array &$report = null ): PackageBlueprint {
 		$report      = array();
@@ -190,15 +197,25 @@ final readonly class ManagedPackageBlueprintExporter {
 			}
 			$matched[ $key ] = true;
 
-			try {
-				if ( ! $storage_checked ) {
+			if ( ! $storage_checked ) {
+				try {
 					$this->secrets->assert_managed_storage_ready();
 					$storage_checked = true;
+				} catch ( \Throwable $failure ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught at the admin boundary.
+					throw LocalSecretStoreUnavailable::for_portability( $failure );
 				}
+			}
+			try {
 				$material = $materials[ $key ] ??= $this->secrets->credential_material( $provider, $credential_id );
-			} catch ( \Throwable $failure ) {
+			} catch ( LocalSecretStoreUnavailable $failure ) {
+				throw $failure;
+			} catch ( SecretsStorageUnavailable $failure ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The typed exception is caught at the admin boundary.
 				throw LocalSecretStoreUnavailable::for_portability( $failure );
+			} catch ( \Throwable ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed administrator-safe copy verified by InvalidCredentialInput.
+				throw new InvalidCredentialInput( InvalidCredentialInput::INVALID_CONFIGURATION, 'A selected repository credential must be reviewed and re-saved before export.' );
 			}
 			if ( ! is_array( $material ) || 'file' !== ( $material['source'] ?? null )
 				|| ( $material['provider'] ?? null ) !== $provider || true === ( $material['self_destruct'] ?? false ) ) {

@@ -25,6 +25,7 @@ use RAN\Portability\PackageBlueprint;
 use RAN\Portability\PortabilityApplicationService;
 use RAN\Portability\TargetPackageAction;
 use RAN\Portability\TargetPackageReason;
+use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\Runtime\RuntimeSupport;
 use RAN\Secrets\CredentialAuthority;
 use RAN\Secrets\SecretsFile;
@@ -118,6 +119,21 @@ final readonly class PortabilityController {
 				$failure,
 				link_template: $template,
 				link_url: current_user_can( 'manage_options' ) ? $this->storage_settings_url() : null
+			);
+		} catch ( InvalidCredentialInput $failure ) {
+			$provider_code = 1 === count( $credentials ) ? (string) array_key_first( $credentials ) : '';
+			$link          = '' !== $provider_code && ( null === $this->links || $this->links->available( $provider_code ) )
+				? ProviderTabLinks::credential_link( $this->links, $provider_code )
+				: null;
+			/* translators: 1: opening link tag to the provider's Credentials tab, or nothing; 2: closing link tag, or nothing. */
+			$template = __( 'A selected repository credential needs to be reviewed and re-saved in %1$sCredentials settings%2$s before it can be exported.', 'ran-booster' );
+			return $this->export_failure(
+				sprintf( $template, '', '' ),
+				409,
+				'export',
+				$failure,
+				link_template: $template,
+				link_url: $link['url'] ?? null
 			);
 		} catch ( PackageStorageFailure $failure ) {
 			return $this->export_failure( $failure->getMessage(), $failure->is_database_unsupported() ? 503 : 500, 'export', $failure );

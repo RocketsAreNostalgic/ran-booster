@@ -17,14 +17,11 @@ use Error;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\CredentialPolicy as GitHubCredentialPolicy;
 use RAN\Deployment\DeploymentCoordinator;
-use RAN\ManagedRepository;
-use RAN\PackageOperationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
-use RAN\PackageRemoval\PackageRemovalService;
-use RAN\Plugin;
 use RAN\Portability\BlueprintArchive;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintCredentialAction;
@@ -54,10 +51,10 @@ use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Secrets\InMemorySiteKeyStore;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use RuntimeException;
@@ -67,7 +64,6 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	use AssertsExceptions;
 	use TempDirectoryTrait;
 
-	private const CLASSIC_SUFFIX   = 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
 	private const ARCHIVE_PASSWORD = 'correct-horse-battery-staple';
 	private const CONFLICT_MESSAGE = 'A portability credential conflicts with an existing target credential.';
 
@@ -105,10 +101,10 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	}
 
 	public function test_blueprint_v1_reencrypts_imported_credential_and_retains_it_after_alater_package_failure(): void {
-		$classic_token  = self::fixture_token( self::CLASSIC_SUFFIX );
+		$classic_token  = PortabilityTestFixtures::classic_token();
 		$source_secrets = $this->gh_secrets( $this->source_path, $source_key_store );
 		$target_secrets = $this->gh_secrets( $this->target_path, $target_key_store );
-		self::save_gh_classic( $source_secrets, 'source-credential', $classic_token );
+		PortabilityTestFixtures::save_credential( $source_secrets, 'source-credential', $classic_token );
 
 		$blueprint = $this->exporter( $source_secrets )->export( array( 'gh' => array( 'source-credential' ) ) );
 		$imported  = $this->roundtrip_archive( $blueprint );
@@ -140,9 +136,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertNull( $target_key_store->load() );
 
 		$first           = $imported->packages[0];
-		$managed_package = Plugin::from_wp_array( $first->identifier, array( 'Name' => $first->display_name ) );
-		$managed_package->set_repository( new ManagedRepository( $first->provider, $first->repository, $first->provider_repository_id, $first->branch, true, 'missing-source-profile' ) );
-		$managed_package->set_subdirectory( $first->subdirectory );
+		$managed_package = PortabilityTestFixtures::managed_plugin( $first->identifier, $first->display_name, $first->repository, $first->provider_repository_id, 'missing-source-profile', true, $first->subdirectory, $first->provider, $first->branch );
 
 		$managed_files = new ArrayObject( array( $first->identifier => true ) );
 		$plugins       = $this->createStub( PluginRepository::class );
@@ -158,15 +152,9 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 			self::throwException( new RuntimeException( 'Controlled deployment failure.' ) ),
 			self::throwException( new Error( 'Controlled deployment failure.' ) )
 		);
-		$lock        = new WordPressUpdaterLock();
-		$operations  = new PackageOperationService( $plugins, $themes, $deployments, new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $lock ), $lock );
+		$operations  = PortabilityTestFixtures::operations_service( $plugins, $themes, $deployments, $this->createStub( PackageRemovalGateway::class ), new WordPressUpdaterLock() );
 		$application = new PortabilityApplicationService( new BlueprintReviewer( $plugins, $themes ), $verifier, $operations, $target_secrets );
-		$decisions   = array(
-			0 => array(
-				'action'    => BlueprintCredentialAction::IMPORT,
-				'target_id' => null,
-			),
-		);
+		$decisions   = PortabilityTestFixtures::IMPORT_DECISIONS;
 		self::assertSame( TargetPackageAction::MANAGED, $application->review( $imported, $decisions )[0]->action );
 		self::assertFileDoesNotExist( $this->target_path );
 
@@ -215,7 +203,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertIsString( $source_key );
 		self::assertIsString( $target_key );
 		self::assertNotSame( $source_key, $target_key );
-		$envelope = self::read_bytes( $this->target_path );
+		$envelope = PortabilityTestFixtures::read_bytes( $this->target_path );
 		self::assertStringNotContainsString( $classic_token, $envelope );
 		foreach ( array( $source_key, $target_key ) as $key ) {
 			self::assertStringNotContainsString( self::b64( $key ), $envelope );
@@ -225,12 +213,12 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	}
 
 	public function test_reexport_with_rotated_secret_keeps_portable_id_and_refuses_silent_overwrite(): void {
-		$classic_token  = self::fixture_token( self::CLASSIC_SUFFIX );
-		$rotated_token  = self::fixture_token( 'ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210abcd' );
+		$classic_token  = PortabilityTestFixtures::classic_token();
+		$rotated_token  = PortabilityTestFixtures::fixture_token( 'ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210abcd' );
 		$source_secrets = $this->gh_secrets( $this->source_path );
 		$target_secrets = $this->gh_secrets( $this->target_path );
 
-		self::save_gh_classic( $source_secrets, 'source-credential', $classic_token );
+		PortabilityTestFixtures::save_credential( $source_secrets, 'source-credential', $classic_token );
 		$exporter       = $this->exporter( $source_secrets );
 		$first_imported = $this->roundtrip_archive( $exporter->export( array( 'gh' => array( 'source-credential' ) ) ) );
 		$target_id      = $target_secrets->import_credentials_if_absent( $first_imported, $first_imported->credentials[0] )[0];
@@ -244,7 +232,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertSame( $tag, $target_secrets->credential_material_tag( 'gh', $target_id ) );
 
 		// Rotating only the source secret keeps the exact artifact identity and refuses silent overwrite on the target.
-		self::save_gh_classic( $source_secrets, 'source-credential', $rotated_token );
+		PortabilityTestFixtures::save_credential( $source_secrets, 'source-credential', $rotated_token );
 		$rotated_imported = $this->roundtrip_archive( $exporter->export( array( 'gh' => array( 'source-credential' ) ) ) );
 		self::assertSame( $first_imported->artifact_identity(), $rotated_imported->artifact_identity() );
 		self::assert_import_conflict( $target_secrets, $rotated_imported, array( $rotated_imported->credentials[0] ), 'Expected a re-exported blueprint with a rotated secret to fail closed on import.' );
@@ -252,26 +240,21 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertSame( array( $target_id ), array_keys( $target_secrets->credential_profiles( 'gh' ) ) );
 	}
 
-	/** @return iterable<string, array{int}> */
-	public static function blueprint_versions(): iterable {
-		yield 'v2' => array( 2 );
-		yield 'v3' => array( 3 );
-	}
-
-	#[DataProvider( 'blueprint_versions' )]
+	#[TestWith( array( 2 ), 'v2' )]
+	#[TestWith( array( 3 ), 'v3' )]
 	public function test_numeric_string_labels_and_themes_keep_secret_free_portable_ids_across_v2_and_v3_and_fail_closed_on_rotation( int $version ): void {
-		$token_01     = self::fixture_token( 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz01AA' );
-		$token_01_rot = self::fixture_token( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01BB' );
-		$token_1      = self::fixture_token( 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm11AA' );
-		$token_1_rot  = self::fixture_token( 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy11BB' );
+		$token_01     = PortabilityTestFixtures::fixture_token( 'zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz01AA' );
+		$token_01_rot = PortabilityTestFixtures::fixture_token( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01BB' );
+		$token_1      = PortabilityTestFixtures::fixture_token( 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm11AA' );
+		$token_1_rot  = PortabilityTestFixtures::fixture_token( 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy11BB' );
 		$packages     = self::numeric_theme_packages( 'owner' );
 		$build        = static fn ( string $secret_1, string $secret_01 ): PackageBlueprint => PackageBlueprint::from_json(
-			self::with_blueprint_version(
+			PortabilityTestFixtures::with_blueprint_version(
 				( new PackageBlueprint(
 					$packages,
 					array(
-						self::gh_credential( '1', $secret_1, array( self::package_ref( 'theme', '1' ) ) ),
-						self::gh_credential( '01', $secret_01, array( self::package_ref( 'theme', '01' ) ) ),
+						self::gh_credential( '1', $secret_1, array( PortabilityTestFixtures::package_ref( 'theme', '1' ) ) ),
+						self::gh_credential( '01', $secret_01, array( PortabilityTestFixtures::package_ref( 'theme', '01' ) ) ),
 					)
 				) )->canonical_json(),
 				$version
@@ -305,12 +288,12 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	public function test_shared_label_credentials_for_distinct_packages_export_roundtrip_and_project_distinct_portable_ids(): void {
 		$source_secrets  = $this->gh_secrets( $this->source_path );
 		$target_secrets  = $this->gh_secrets( $this->target_path );
-		$token_a         = self::fixture_token( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1111' );
-		$token_b         = self::fixture_token( 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2222' );
-		$token_a_rotated = self::fixture_token( 'cccccccccccccccccccccccccccccccccccc3333' );
+		$token_a         = PortabilityTestFixtures::fixture_token( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1111' );
+		$token_b         = PortabilityTestFixtures::fixture_token( 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2222' );
+		$token_a_rotated = PortabilityTestFixtures::fixture_token( 'cccccccccccccccccccccccccccccccccccc3333' );
 
-		self::save_gh_classic( $source_secrets, 'source-a', $token_a, 'Agency GitHub token' );
-		self::save_gh_classic( $source_secrets, 'source-b', $token_b, 'Agency GitHub token' );
+		PortabilityTestFixtures::save_credential( $source_secrets, 'source-a', $token_a, label: 'Agency GitHub token' );
+		PortabilityTestFixtures::save_credential( $source_secrets, 'source-b', $token_b, label: 'Agency GitHub token' );
 		$exporter = $this->exporter(
 			$source_secrets,
 			array(
@@ -331,7 +314,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		$tag_b = $target_secrets->credential_material_tag( 'gh', $ids[1] );
 
 		// Rotate only source-a's secret; both IDs stay unchanged and re-import fails closed without overwriting either credential.
-		self::save_gh_classic( $source_secrets, 'source-a', $token_a_rotated, 'Agency GitHub token' );
+		PortabilityTestFixtures::save_credential( $source_secrets, 'source-a', $token_a_rotated, label: 'Agency GitHub token' );
 		$rotated_imported = $this->roundtrip_archive( $exporter->export( array( 'gh' => array( 'source-a', 'source-b' ) ) ) );
 		self::assertSame( $imported->artifact_identity(), $rotated_imported->artifact_identity() );
 		self::assertSame( $ids, $this->target_gh_secrets( 'shared-label-fresh' )->import_credentials_if_absent( $rotated_imported, ...$rotated_imported->credentials ) );
@@ -341,84 +324,99 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assert_stored_secret( $target_secrets, $ids[1], $token_b, $tag_b );
 	}
 
-	public function test_legacy_writer_v2_and_sealed_v3_archives_import_and_keep_secret_free_portable_ids(): void {
-		$fine_token     = self::fixture_token( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1111', 'github_pat_' );
-		$fine_rotated   = self::fixture_token( 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2222', 'github_pat_' );
-		$classic_token  = self::fixture_token( 'cccccccccccccccccccccccccccccccccccc3333' );
-		$lookup_token   = self::fixture_token( 'dddddddddddddddddddddddddddddddddddd4444' );
-		$lookup_rotated = self::fixture_token( 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5555' );
-
-		$cases = array(
-			// Legacy `<=>` sorts 'Alpha' (fine-grained, owner 'acme') before 'Zeta' (classic, owner ''); canonical `strcmp()` reverses them.
-			array(
-				'legacy-v2',
-				2,
-				new PackageBlueprint(
-					array(
-						new BlueprintPackage( 'plugin', 'alpha/alpha.php', 'Alpha', 'gh', 'repo-a', 'acme/alpha', 'main', null ),
-						new BlueprintPackage( 'plugin', 'zeta/zeta.php', 'Zeta', 'gh', 'repo-z', 'acme/zeta', 'main', null ),
-					),
-					array(
-						self::gh_credential( 'Alpha', $fine_token, array( self::package_ref( 'plugin', 'alpha/alpha.php' ) ), 'fine-grained', 'acme' ),
-						self::gh_credential( 'Zeta', $classic_token, array( self::package_ref( 'plugin', 'zeta/zeta.php' ) ) ),
-					)
-				),
-				array( 'Zeta', 'Alpha' ),
-				0,
-				$fine_token,
-				$fine_rotated,
-				array( false, false ),
-			),
-			// Legacy `<=>` places 6-key 'Package token' before 7-key 'Lookup token'; canonical `strcmp()` reverses them.
-			array(
-				'legacy-v3',
-				3,
-				new PackageBlueprint(
-					array( new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repo-1', 'acme/example', 'main', null ) ),
-					array(
-						self::gh_credential( 'Lookup token', $lookup_token, array(), public_lookup: true ),
-						self::gh_credential( 'Package token', $classic_token, array( self::package_ref( 'plugin', 'example/example.php' ) ) ),
-					)
-				),
-				array( 'Lookup token', 'Package token' ),
-				1,
-				$lookup_token,
-				$lookup_rotated,
-				array( false, true ),
-			),
+	/**
+	 * @param list<string> $canonical_labels
+	 * @param list<bool>   $expected_public_lookup
+	 */
+	#[DataProvider( 'legacy_sealed_archive_cases' )]
+	public function test_legacy_writer_v2_and_sealed_v3_archives_import_and_keep_secret_free_portable_ids(
+		string $slug,
+		int $version,
+		PackageBlueprint $blueprint,
+		array $canonical_labels,
+		int $rotated_index,
+		string $secret,
+		string $rotated_secret,
+		array $expected_public_lookup
+	): void {
+		$legacy_json = self::rewrite_wire_json(
+			PortabilityTestFixtures::with_blueprint_version( $blueprint->canonical_json(), $version ),
+			static function ( array $decoded ) use ( $canonical_labels ): array {
+				self::assertIsArray( $decoded['credentials'] ?? null );
+				self::assertSame( $canonical_labels, array_column( $decoded['credentials'], 'label' ) );
+				$decoded['credentials'] = array_reverse( $decoded['credentials'] );
+				return $decoded;
+			}
 		);
-
-		foreach ( $cases as [ $slug, $version, $blueprint, $canonical_labels, $rotated_index, $secret, $rotated_secret, $expected_public_lookup ] ) {
-			$legacy_json = self::rewrite_wire_json(
-				self::with_blueprint_version( $blueprint->canonical_json(), $version ),
-				static function ( array $decoded ) use ( $canonical_labels ): array {
-					self::assertIsArray( $decoded['credentials'] ?? null );
-					self::assertSame( $canonical_labels, array_column( $decoded['credentials'], 'label' ) );
-					$decoded['credentials'] = array_reverse( $decoded['credentials'] );
-					return $decoded;
-				}
-			);
-			$read_legacy = $this->assert_sealed_legacy_rotation_fails_closed(
-				$slug,
-				$legacy_json,
-				str_replace( $secret, $rotated_secret, $legacy_json ),
-				$rotated_index,
-				$secret,
-				'Expected rotated secret in ' . $slug . ' archive to fail closed on re-import.'
-			);
-			self::assertSame( $expected_public_lookup, array_map( static fn ( BlueprintCredential $c ): bool => $c->public_lookup, $read_legacy->credentials ) );
-		}
+		$read_legacy = $this->assert_sealed_legacy_rotation_fails_closed(
+			$slug,
+			$legacy_json,
+			str_replace( $secret, $rotated_secret, $legacy_json ),
+			$rotated_index,
+			$secret,
+			'Expected rotated secret in ' . $slug . ' archive to fail closed on re-import.'
+		);
+		self::assertSame( $expected_public_lookup, array_map( static fn ( BlueprintCredential $c ): bool => $c->public_lookup, $read_legacy->credentials ) );
 	}
 
-	#[DataProvider( 'blueprint_versions' )]
+	/** @return iterable<string, array{string, int, PackageBlueprint, list<string>, int, string, string, list<bool>}> */
+	public static function legacy_sealed_archive_cases(): iterable {
+		$fine_token     = PortabilityTestFixtures::fixture_token( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1111', 'github_pat_' );
+		$fine_rotated   = PortabilityTestFixtures::fixture_token( 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2222', 'github_pat_' );
+		$classic_token  = PortabilityTestFixtures::fixture_token( 'cccccccccccccccccccccccccccccccccccc3333' );
+		$lookup_token   = PortabilityTestFixtures::fixture_token( 'dddddddddddddddddddddddddddddddddddd4444' );
+		$lookup_rotated = PortabilityTestFixtures::fixture_token( 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5555' );
+
+		// Legacy `<=>` sorts 'Alpha' (fine-grained, owner 'acme') before 'Zeta' (classic, owner ''); canonical `strcmp()` reverses them.
+		yield 'legacy-v2' => array(
+			'legacy-v2',
+			2,
+			new PackageBlueprint(
+				array(
+					PortabilityTestFixtures::package( identifier: 'alpha/alpha.php', display_name: 'Alpha', provider_repository_id: 'repo-a', repository: 'acme/alpha' ),
+					PortabilityTestFixtures::package( identifier: 'zeta/zeta.php', display_name: 'Zeta', provider_repository_id: 'repo-z', repository: 'acme/zeta' ),
+				),
+				array(
+					self::gh_credential( 'Alpha', $fine_token, array( PortabilityTestFixtures::package_ref( 'plugin', 'alpha/alpha.php' ) ), 'fine-grained', 'acme' ),
+					self::gh_credential( 'Zeta', $classic_token, array( PortabilityTestFixtures::package_ref( 'plugin', 'zeta/zeta.php' ) ) ),
+				)
+			),
+			array( 'Zeta', 'Alpha' ),
+			0,
+			$fine_token,
+			$fine_rotated,
+			array( false, false ),
+		);
+
+		// Legacy `<=>` places 6-key 'Package token' before 7-key 'Lookup token'; canonical `strcmp()` reverses them.
+		yield 'legacy-v3' => array(
+			'legacy-v3',
+			3,
+			new PackageBlueprint(
+				array( PortabilityTestFixtures::package( display_name: 'Example', provider_repository_id: 'repo-1', repository: 'acme/example' ) ),
+				array(
+					self::gh_credential( 'Lookup token', $lookup_token, array(), public_lookup: true ),
+					self::gh_credential( 'Package token', $classic_token, array( PortabilityTestFixtures::package_ref() ) ),
+				)
+			),
+			array( 'Lookup token', 'Package token' ),
+			1,
+			$lookup_token,
+			$lookup_rotated,
+			array( false, true ),
+		);
+	}
+
+	#[TestWith( array( 2 ), 'v2' )]
+	#[TestWith( array( 3 ), 'v3' )]
 	public function test_legacy_writer_numeric_theme_binding_archives_match_canonical_exports( int $version ): void {
-		$classic_token  = self::fixture_token( 'cccccccccccccccccccccccccccccccccccc3333' );
-		$lookup_rotated = self::fixture_token( 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5555' );
+		$classic_token  = PortabilityTestFixtures::fixture_token( 'cccccccccccccccccccccccccccccccccccc3333' );
+		$lookup_rotated = PortabilityTestFixtures::fixture_token( 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee5555' );
 		$blueprint      = new PackageBlueprint(
 			self::numeric_theme_packages( 'acme' ),
-			array( self::gh_credential( 'Shared numeric theme token', $classic_token, array( self::package_ref( 'theme', '1' ), self::package_ref( 'theme', '01' ) ) ) )
+			array( self::gh_credential( 'Shared numeric theme token', $classic_token, array( PortabilityTestFixtures::package_ref( 'theme', '1' ), PortabilityTestFixtures::package_ref( 'theme', '01' ) ) ) )
 		);
-		$new_json       = self::with_blueprint_version( $blueprint->canonical_json(), $version );
+		$new_json       = PortabilityTestFixtures::with_blueprint_version( $blueprint->canonical_json(), $version );
 		$legacy_json    = self::rewrite_wire_json(
 			$new_json,
 			static function ( array $decoded ) use ( $version ): array {
@@ -455,33 +453,11 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		$registry = new ProviderRegistry( array(), $catalog );
 		$registry->register( $this->selfhosted_provider() );
 
-		$target_secrets    = new SecretsFile( $this->target_path, array(), $catalog, new InMemorySiteKeyStore( $this->target_path ), $this->codec );
-		$assert_selfhosted = static function ( string $id, string $instance_url, #[\SensitiveParameter] string $secret, ?string $expected_tag = null ) use ( $target_secrets ): void {
-			$material = $target_secrets->credential_material( 'selfhosted', $id );
-			self::assertIsArray( $material );
-			self::assertSame( $instance_url, $material['configuration']['instance_url'] ?? null );
-			self::assertSame( $secret, $material['secret'] );
-			if ( null !== $expected_tag ) {
-				self::assertSame( $expected_tag, $target_secrets->credential_material_tag( 'selfhosted', $id ) );
-			}
-		};
-		$save_selfhosted   = static function ( string $id, string $instance_url, #[\SensitiveParameter] string $secret ) use ( $target_secrets ): void {
-			$target_secrets->save_credential(
-				'selfhosted',
-				$id,
-				array(
-					'label'         => 'Corporate instance',
-					'kind'          => 'pat',
-					'configuration' => array( 'instance_url' => $instance_url ),
-				),
-				$secret
-			);
-		};
-
-		$save_selfhosted( 'cred_saved', 'https://git.corp.example', 'saved-target-secret-canary' );
+		$target_secrets = new SecretsFile( $this->target_path, array(), $catalog, new InMemorySiteKeyStore( $this->target_path ), $this->codec );
+		PortabilityTestFixtures::save_credential( $target_secrets, 'cred_saved', 'saved-target-secret-canary', 'selfhosted', 'Corporate instance', 'pat', array( 'instance_url' => 'https://git.corp.example' ) );
 		$saved_tag  = $target_secrets->credential_material_tag( 'selfhosted', 'cred_saved' );
-		$package    = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'selfhosted', 'repo-42', 'acme/example', 'main', null );
-		$credential = new BlueprintCredential( 'selfhosted', 'Corporate instance', 'pat', array( 'instance_url' => 'https://git.attacker.example' ), 'blueprint-supplied-secret-canary', array( self::package_ref( 'plugin', 'example/example.php' ) ) );
+		$package    = PortabilityTestFixtures::package( display_name: 'Example', provider: 'selfhosted', provider_repository_id: 'repo-42', repository: 'acme/example' );
+		$credential = PortabilityTestFixtures::credential( 'selfhosted', 'Corporate instance', 'pat', array( 'instance_url' => 'https://git.attacker.example' ), 'blueprint-supplied-secret-canary' );
 		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
 
 		// 1. Selecting TARGET during Blueprint verification uses the already-saved credential without altering its host.
@@ -492,20 +468,20 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 			'cred_saved'
 		);
 		self::assertSame( TargetPackageAction::INSTALL, $verified->action );
-		$assert_selfhosted( 'cred_saved', 'https://git.corp.example', 'saved-target-secret-canary', $saved_tag );
+		self::assert_stored_secret( $target_secrets, 'cred_saved', 'saved-target-secret-canary', $saved_tag, 'selfhosted', 'https://git.corp.example' );
 
 		// 2. Importing a Blueprint credential always creates a separate portable_* record carrying its own secret, leaving cred_saved untouched.
 		$imported_ids = $target_secrets->import_credentials_if_absent( $blueprint, $credential );
 		self::assertCount( 1, $imported_ids );
 		self::assertStringStartsWith( 'portable_', $imported_ids[0] );
 		self::assertNotSame( 'cred_saved', $imported_ids[0] );
-		$assert_selfhosted( 'cred_saved', 'https://git.corp.example', 'saved-target-secret-canary' );
-		$assert_selfhosted( $imported_ids[0], 'https://git.attacker.example', 'blueprint-supplied-secret-canary' );
+		self::assert_stored_secret( $target_secrets, 'cred_saved', 'saved-target-secret-canary', provider: 'selfhosted', expected_instance_url: 'https://git.corp.example' );
+		self::assert_stored_secret( $target_secrets, $imported_ids[0], 'blueprint-supplied-secret-canary', provider: 'selfhosted', expected_instance_url: 'https://git.attacker.example' );
 
 		// 3. If a previously imported portable_* record was changed on the target site, re-importing the Blueprint fails closed without overwriting its host.
-		$save_selfhosted( $imported_ids[0], 'https://git.verified.example', 'rotated-target-secret-canary' );
+		PortabilityTestFixtures::save_credential( $target_secrets, $imported_ids[0], 'rotated-target-secret-canary', 'selfhosted', 'Corporate instance', 'pat', array( 'instance_url' => 'https://git.verified.example' ) );
 		self::assert_import_conflict( $target_secrets, $blueprint, array( $credential ), 'Re-importing a Blueprint credential must fail closed when the existing portable record differs.' );
-		$assert_selfhosted( $imported_ids[0], 'https://git.verified.example', 'rotated-target-secret-canary' );
+		self::assert_stored_secret( $target_secrets, $imported_ids[0], 'rotated-target-secret-canary', provider: 'selfhosted', expected_instance_url: 'https://git.verified.example' );
 	}
 
 	private function assert_storage_reset_state( InMemorySiteKeyStore $key_store ): void {
@@ -520,12 +496,22 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		self::assertSame( self::CONFLICT_MESSAGE, $failure->getMessage() );
 	}
 
-	private static function assert_stored_secret( SecretsFile $store, string $id, #[\SensitiveParameter] string $expected_secret, ?string $expected_tag = null ): void {
-		$material = $store->credential_material( 'gh', $id );
+	private static function assert_stored_secret(
+		SecretsFile $store,
+		string $id,
+		#[\SensitiveParameter] string $expected_secret,
+		?string $expected_tag = null,
+		string $provider = 'gh',
+		?string $expected_instance_url = null
+	): void {
+		$material = $store->credential_material( $provider, $id );
 		self::assertIsArray( $material );
 		self::assertSame( $expected_secret, $material['secret'] );
+		if ( null !== $expected_instance_url ) {
+			self::assertSame( $expected_instance_url, $material['configuration']['instance_url'] ?? null );
+		}
 		if ( null !== $expected_tag ) {
-			self::assertSame( $expected_tag, $store->credential_material_tag( 'gh', $id ) );
+			self::assertSame( $expected_tag, $store->credential_material_tag( $provider, $id ) );
 		}
 	}
 
@@ -579,47 +565,17 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		return $this->gh_secrets( $this->root . '/target/' . $name . '.json' );
 	}
 
-	private static function save_gh_classic( SecretsFile $secrets, string $id, #[\SensitiveParameter] string $secret, string $label = 'Portable credential' ): void {
-		$secrets->save_credential(
-			'gh',
-			$id,
-			array(
-				'label'         => $label,
-				'kind'          => 'classic',
-				'configuration' => array(),
-			),
-			$secret
-		);
-	}
-
-	/** @return array{type:string,identifier:string} */
-	private static function package_ref( string $type, string $identifier ): array {
-		return array(
-			'type'       => $type,
-			'identifier' => $identifier,
-		);
-	}
-
 	/** @return list<BlueprintPackage> */
 	private static function numeric_theme_packages( string $owner ): array {
 		return array(
-			new BlueprintPackage( 'theme', '1', 'Theme One', 'gh', 'repo-1', $owner . '/theme-1', 'main', null ),
-			new BlueprintPackage( 'theme', '01', 'Theme Zero One', 'gh', 'repo-01', $owner . '/theme-01', 'main', null ),
+			PortabilityTestFixtures::package( 'theme', '1', 'Theme One', provider_repository_id: 'repo-1', repository: $owner . '/theme-1' ),
+			PortabilityTestFixtures::package( 'theme', '01', 'Theme Zero One', provider_repository_id: 'repo-01', repository: $owner . '/theme-01' ),
 		);
 	}
 
 	/** @param list<array{type:string,identifier:string}> $packages */
 	private static function gh_credential( string $label, #[\SensitiveParameter] string $secret, array $packages, string $kind = 'classic', string $owner = '', bool $public_lookup = false ): BlueprintCredential {
-		return new BlueprintCredential( 'gh', $label, $kind, array( 'owner' => $owner ), $secret, $packages, $public_lookup );
-	}
-
-	// Keep fixture token prefixes split from suffixes so credential scanners do not flag them as live PATs.
-	private static function fixture_token( string $suffix, string $prefix = 'ghp_' ): string {
-		return $prefix . $suffix;
-	}
-
-	private static function with_blueprint_version( string $canonical_json, int $version ): string {
-		return 2 === $version ? str_replace( '"version":3', '"version":2', $canonical_json ) : $canonical_json;
+		return PortabilityTestFixtures::credential( 'gh', $label, $kind, array( 'owner' => $owner ), $secret, $packages, $public_lookup );
 	}
 
 	/** @param callable(array<string, mixed>): array<string, mixed> $mutate */
@@ -627,18 +583,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		$decoded = json_decode( $canonical_json, true, flags: JSON_THROW_ON_ERROR );
 		self::assertIsArray( $decoded );
 
-		return self::encode_json( $mutate( $decoded ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-	}
-
-	/** @param array<string, mixed> $payload */
-	private static function encode_json( array $payload, int $flags = JSON_UNESCAPED_SLASHES ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Produces exact wire/envelope JSON bytes for portability fixtures.
-		return json_encode( $payload, JSON_THROW_ON_ERROR | $flags );
-	}
-
-	private static function read_bytes( string $path ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture bytes for envelope assertions without WordPress filesystem indirection.
-		return (string) file_get_contents( $path );
+		return PortabilityTestFixtures::encode_json( $mutate( $decoded ) );
 	}
 
 	private static function b64( string $bytes ): string {
@@ -671,11 +616,11 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 			'salt'     => self::b64( self::$sealed_archive_key['salt'] ),
 			'nonce'    => self::b64( $nonce ),
 		);
-		$ciphertext           = sodium_crypto_aead_xchacha20poly1305_ietf_encrypt( $json, self::encode_json( $header ), $nonce, self::$sealed_archive_key['key'] );
+		$ciphertext           = sodium_crypto_aead_xchacha20poly1305_ietf_encrypt( $json, PortabilityTestFixtures::encode_json( $header, JSON_UNESCAPED_SLASHES ), $nonce, self::$sealed_archive_key['key'] );
 		$header['ciphertext'] = self::b64( $ciphertext );
 		$zip                  = new ZipArchive();
 		self::assertTrue( $zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
-		self::assertTrue( $zip->addFromString( BlueprintArchive::SEALED_ENTRY, self::encode_json( $header ) ) );
+		self::assertTrue( $zip->addFromString( BlueprintArchive::SEALED_ENTRY, PortabilityTestFixtures::encode_json( $header, JSON_UNESCAPED_SLASHES ) ) );
 		self::assertTrue( $zip->close() );
 	}
 
@@ -687,9 +632,7 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 		);
 		$packages = array();
 		foreach ( $specs as $identifier => [ $display_name, $repository, $repository_id, $credential_id ] ) {
-			$package = Plugin::from_wp_array( $identifier, array( 'Name' => $display_name ) );
-			$package->set_repository( new ManagedRepository( 'gh', $repository, $repository_id, 'main', true, $credential_id ) );
-			$packages[ $identifier ] = $package;
+			$packages[ $identifier ] = PortabilityTestFixtures::managed_plugin( $identifier, $display_name, $repository, $repository_id, $credential_id );
 		}
 		$plugins = $this->createStub( PluginRepository::class );
 		$themes  = $this->createStub( ThemeRepository::class );
@@ -700,15 +643,14 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 	}
 
 	private function selfhosted_provider(): RepositoryProvider {
-		return new class() implements RepositoryProvider, ProviderCredentialPolicySupplier, ProviderCredentialPolicy {
-			use SuppliesProviderDiagnostics;
+		$field    = new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://git.corp.example', '', true );
+		$kind     = new CredentialKindMetadata( 'pat', 'Personal access token', 'Token', 'tok_...', array( $field ) );
+		$metadata = new ProviderMetadata( ProviderCode::parse( 'selfhosted' ), 'Self Hosted', 'https://git.corp.example/', 'Owner', new ProviderAdminMetadata( array( $kind ), array() ) );
 
-			public function get_metadata(): ProviderMetadata {
-				$field = new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://git.corp.example', '', true );
-				$kind  = new CredentialKindMetadata( 'pat', 'Personal access token', 'Token', 'tok_...', array( $field ) );
-				return new ProviderMetadata( ProviderCode::parse( 'selfhosted' ), 'Self Hosted', 'https://git.corp.example/', 'Owner', new ProviderAdminMetadata( array( $kind ), array() ) );
-			}
-
+		return new class(
+			$metadata,
+			resolve_repository: static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor( ProviderCode::parse( 'selfhosted' ), $request->locator, 'example', 'repo-42', true, 'main', $request->credential_id ),
+		) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier, ProviderCredentialPolicy {
 			public function get_credential_policy(): ProviderCredentialPolicy {
 				return $this;
 			}
@@ -737,10 +679,6 @@ final class EncryptedStoreBlueprintIntegrationTest extends TestCase {
 
 			public function validate_submitted_credential( array $metadata, #[\SensitiveParameter] string $secret ): void {
 				unset( $metadata, $secret );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				return new RepositoryDescriptor( ProviderCode::parse( 'selfhosted' ), $request->locator, 'example', 'repo-42', true, 'main', $request->credential_id );
 			}
 		};
 	}

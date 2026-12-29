@@ -13,13 +13,13 @@ use Closure;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\Portability\PortabilityCandidate;
 use RAN\BoosterGitHubProvider\V1\CredentialPolicy as GitHubCredentialPolicy;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintCredentialAction;
-use RAN\Portability\BlueprintPackage;
 use RAN\Portability\BlueprintPlanItem;
 use RAN\Portability\BlueprintRepositoryVerifier;
 use RAN\Portability\TargetPackageAction;
@@ -65,7 +65,8 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		}
 	}
 
-	#[DataProvider( 'unsupported_selected_installs' )]
+	#[TestWith( array( 1, 40 ), 'provider lacks historical archive' )]
+	#[TestWith( array( 2, 64 ), 'GitHub cannot accept SHA256' )]
 	public function test_selected_install_capability_refuses_before_credential_or_provider_access( int $archive_api, int $commit_length ): void {
 		$provider = $this->mock_github_provider( $archive_api );
 		$provider->expects( self::never() )->method( 'resolve_repository' );
@@ -81,13 +82,8 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		}
 	}
 
-	/** @return iterable<string,array{int,int}> */
-	public static function unsupported_selected_installs(): iterable {
-		yield 'provider lacks historical archive' => array( 1, 40 );
-		yield 'GitHub cannot accept SHA256' => array( 2, 64 );
-	}
-
-	#[DataProvider( 'anonymous_retryable_status_provider' )]
+	#[TestWith( array( 404 ), 'access failure (404)' )]
+	#[TestWith( array( 429 ), 'rate limit (429)' )]
 	public function test_it_retries_an_anonymous_failure_with_a_temporary_credential_without_persisting_it( int $anonymous_status ): void {
 		[$verifier, $provider, $secrets] = $this->verifier( $anonymous_status, 'repository-id' );
 		$result                          = $verifier->verify( $this->install_item(), $this->credential(), BlueprintCredentialAction::IMPORT );
@@ -95,16 +91,8 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertSame( TargetPackageAction::INSTALL, $result->action );
 		self::assertSame( TargetPackageReason::NONE, $result->reason );
 		self::assertSame( array( $provider->temporary_credential_id ), $provider->credential_ids );
-		self::assertNotNull( $provider->temporary_credential_id );
-		self::assertNull( $secrets->credential_material( 'gh', $provider->temporary_credential_id ) );
-		self::assertSame( array(), $secrets->credential_profiles( 'gh' ) );
+		self::assert_temporary_credential_cleaned( $secrets, 'gh', $provider->temporary_credential_id );
 		self::assertFileDoesNotExist( $this->path );
-	}
-
-	/** @return iterable<string,array{int}> */
-	public static function anonymous_retryable_status_provider(): iterable {
-		yield 'access failure (404)' => array( 404 );
-		yield 'rate limit (429)' => array( 429 );
 	}
 
 	public function test_release_callback_observes_an_imported_temporary_credential_without_persisting_it(): void {
@@ -124,7 +112,7 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 					'label'         => 'Imported credential',
 					'kind'          => 'classic',
 					'configuration' => array(),
-					'secret'        => self::classic_token(),
+					'secret'        => PortabilityTestFixtures::classic_token(),
 					'source'        => 'temporary',
 					'immutable'     => true,
 				),
@@ -142,7 +130,8 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertSame( array(), $secrets->credential_profiles( 'gh' ) );
 	}
 
-	#[DataProvider( 'identity_mismatch_modes' )]
+	#[TestWith( array( false ), 'anonymous lookup' )]
+	#[TestWith( array( true ), 'imported credential' )]
 	public function test_repository_identity_mismatch_blocks_without_invoking_release_callback( bool $with_import_credential ): void {
 		[$verifier] = $this->verifier( 0, 'different-repository-id' );
 		$called     = false;
@@ -160,12 +149,6 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertFalse( $called );
 	}
 
-	/** @return iterable<string,array{bool}> */
-	public static function identity_mismatch_modes(): iterable {
-		yield 'anonymous lookup' => array( false );
-		yield 'imported credential' => array( true );
-	}
-
 	/** @param array<string, string> $configuration */
 	#[DataProvider( 'transferred_provider_credential_provider' )]
 	public function test_transferred_credential_verification_is_provider_neutral( string $provider_code, string $kind, array $configuration, string $secret ): void {
@@ -177,35 +160,32 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		);
 		self::assertSame( TargetPackageAction::INSTALL, $result->action );
 		self::assertCount( 1, $provider->credential_ids );
-		self::assertNotNull( $provider->temporary_credential_id );
-		self::assertNull( $secrets->credential_material( $provider_code, $provider->temporary_credential_id ) );
-		self::assertSame( array(), $secrets->credential_profiles( $provider_code ) );
+		self::assert_temporary_credential_cleaned( $secrets, $provider_code, $provider->temporary_credential_id );
 	}
 
 	/** @return iterable<string, array{string,string,array<string,string>,string}> */
 	public static function transferred_provider_credential_provider(): iterable {
-		yield 'GitHub classic' => array( 'gh', 'classic', array( 'owner' => '' ), self::classic_token() );
-		yield 'GitHub fine-grained' => array( 'gh', 'fine-grained', array( 'owner' => 'RocketsAreNostalgic' ), implode( '', array( 'github_pat_', 'abcdefghijklmnopqrstuvwxyz0123456789ABCD' ) ) );
+		yield 'GitHub classic' => array( 'gh', 'classic', array( 'owner' => '' ), PortabilityTestFixtures::classic_token() );
+		yield 'GitHub fine-grained' => array( 'gh', 'fine-grained', array( 'owner' => 'RocketsAreNostalgic' ), PortabilityTestFixtures::fixture_token( 'abcdefghijklmnopqrstuvwxyz0123456789ABCD', 'github_pat_' ) );
 		yield 'Bitbucket API token' => array( 'bb', 'api-token', array( 'account_email' => 'canary@example.test' ), 'sentinel-bitbucket-portability-token' );
 	}
 
 	public function test_transferred_material_is_attempted_before_an_explicit_target_credential_without_preview_persistence(): void {
 		[$verifier, $provider, $secrets] = $this->verifier( 404, 'repository-id' );
 		$this->save_github_credential( $secrets );
-		$before = $this->read_secrets_file();
+		$before = PortabilityTestFixtures::read_bytes( $this->path );
 		$result = $verifier->verify( $this->install_item(), $this->credential(), BlueprintCredentialAction::IMPORT, 'target-pat' );
 
 		self::assertSame( TargetPackageAction::INSTALL, $result->action );
 		self::assertSame( TargetPackageReason::NONE, $result->reason );
-		self::assertNotNull( $provider->temporary_credential_id );
 		self::assertSame( array( $provider->temporary_credential_id ), $provider->credential_ids );
 		self::assertNotSame( 'target-pat', $provider->temporary_credential_id );
-		self::assertNull( $secrets->credential_material( 'gh', $provider->temporary_credential_id ) );
-		self::assertSame( array( 'target-pat' ), array_keys( $secrets->credential_profiles( 'gh' ) ) );
-		self::assertSame( $before, $this->read_secrets_file() );
+		self::assert_temporary_credential_cleaned( $secrets, 'gh', $provider->temporary_credential_id, array( 'target-pat' ) );
+		self::assertSame( $before, PortabilityTestFixtures::read_bytes( $this->path ) );
 	}
 
-	#[DataProvider( 'repository_privacy_provider' )]
+	#[TestWith( array( false ), 'public' )]
+	#[TestWith( array( true ), 'private' )]
 	public function test_it_preserves_an_associated_credential_for_public_and_private_repositories( bool $is_private ): void {
 		[$verifier, $provider] = $this->verifier( 0, 'repository-id', $is_private );
 		$repository_private    = null;
@@ -215,12 +195,6 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertSame( array( $provider->temporary_credential_id ), $provider->credential_ids );
 		self::assertNotNull( $provider->temporary_credential_id );
 		self::assertSame( $is_private, $repository_private );
-	}
-
-	/** @return iterable<string, array{bool}> */
-	public static function repository_privacy_provider(): iterable {
-		yield 'public' => array( false );
-		yield 'private' => array( true );
 	}
 
 	public function test_it_leaves_a_package_only_public_repository_anonymous(): void {
@@ -233,26 +207,28 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertFalse( $repository_private );
 	}
 
-	#[DataProvider( 'blocked_credential_decision_cases' )]
-	public function test_invalid_missing_or_unbound_credentials_block_without_provider_attempt( int $anonymous_failure, bool $managed, ?string $credential_identifier, ?string $credential_secret, ?BlueprintCredentialAction $action, ?string $target_credential_id ): void {
+	#[TestWith( array( 0, false, 'example/example.php', 'expired-token', BlueprintCredentialAction::IMPORT, null ), 'invalid transferred credential' )]
+	#[TestWith( array( 0, false, null, null, null, 'deleted-profile' ), 'missing target choice on package-only row' )]
+	#[TestWith( array( 404, true, 'other/other.php', null, BlueprintCredentialAction::IMPORT, null ), 'managed row import bound to another package' )]
+	#[TestWith( array( 404, false, 'other/other.php', null, BlueprintCredentialAction::IMPORT, null ), 'install import bound to another package' )]
+	#[TestWith( array( 0, false, 'example/example.php', null, null, null ), 'credential-bearing row without decision' )]
+	#[TestWith( array( 0, false, 'example/example.php', null, BlueprintCredentialAction::LEAVE, null ), 'credential-bearing row with leave decision' )]
+	public function test_invalid_missing_or_unbound_credentials_block_without_provider_attempt(
+		int $anonymous_failure,
+		bool $managed,
+		?string $credential_identifier,
+		?string $credential_secret,
+		?BlueprintCredentialAction $action,
+		?string $target_credential_id
+	): void {
 		[$verifier, $provider] = $this->verifier( $anonymous_failure, 'repository-id' );
 		$item                  = $managed ? $this->managed_item() : $this->install_item();
-		$credential            = null === $credential_identifier ? null : $this->credential( $credential_identifier, $credential_secret ?? self::classic_token() );
+		$credential            = null === $credential_identifier ? null : $this->credential( $credential_identifier, $credential_secret ?? PortabilityTestFixtures::classic_token() );
 		$result                = $verifier->verify( $item, $credential, $action, $target_credential_id );
 
 		self::assertSame( TargetPackageAction::BLOCKED, $result->action );
 		self::assertSame( TargetPackageReason::CREDENTIAL_REQUIRED, $result->reason );
 		self::assertSame( array(), $provider->credential_ids );
-	}
-
-	/** @return iterable<string, array{int,bool,string|null,string|null,BlueprintCredentialAction|null,string|null}> */
-	public static function blocked_credential_decision_cases(): iterable {
-		yield 'invalid transferred credential' => array( 0, false, 'example/example.php', 'expired-token', BlueprintCredentialAction::IMPORT, null );
-		yield 'missing target choice on package-only row' => array( 0, false, null, null, null, 'deleted-profile' );
-		yield 'managed row import bound to another package' => array( 404, true, 'other/other.php', null, BlueprintCredentialAction::IMPORT, null );
-		yield 'install import bound to another package' => array( 404, false, 'other/other.php', null, BlueprintCredentialAction::IMPORT, null );
-		yield 'credential-bearing row without decision' => array( 0, false, 'example/example.php', null, null, null );
-		yield 'credential-bearing row with leave decision' => array( 0, false, 'example/example.php', null, BlueprintCredentialAction::LEAVE, null );
 	}
 
 	public function test_it_does_not_resolve_managed_or_protected_rows(): void {
@@ -283,7 +259,8 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertFileDoesNotExist( $this->path );
 	}
 
-	#[DataProvider( 'explicit_target_credential_cases' )]
+	#[TestWith( array( false ), 'package-only target profile' )]
+	#[TestWith( array( true ), 'carried credential target choice' )]
 	public function test_explicit_target_credential_is_used_and_forwarded_to_release_review( bool $with_carried_credential ): void {
 		[$verifier, $provider, $secrets] = $this->verifier( 404, 'repository-id' );
 		$this->save_github_credential( $secrets );
@@ -305,28 +282,13 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertSame( 'target-pat', $provider->temporary_credential_id );
 	}
 
-	/** @return iterable<string,array{bool}> */
-	public static function explicit_target_credential_cases(): iterable {
-		yield 'package-only target profile' => array( false );
-		yield 'carried credential target choice' => array( true );
-	}
-
 	public function test_wrong_provider_target_choice_blocks_without_any_fallback(): void {
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$secrets  = SecretsFileTestFactory::create( $this->path, array(), $catalog );
 		$provider = new TemporaryCredentialProvider( $secrets->credentials_for( 'gh' ), 404, 'repository-id' );
 		$registry = new ProviderRegistry( array( $provider ), $catalog );
 		$catalog->register( ProviderCode::parse( 'bb' ), new TemporaryProviderCredentialPolicy( ProviderCode::parse( 'bb' ) ), null );
-		$secrets->save_credential(
-			'bb',
-			'wrong-provider-profile',
-			array(
-				'label'         => 'Wrong provider token',
-				'kind'          => 'api-token',
-				'configuration' => array( 'account_email' => 'canary@example.test' ),
-			),
-			'sentinel-bitbucket-portability-token'
-		);
+		PortabilityTestFixtures::save_credential( $secrets, 'wrong-provider-profile', 'sentinel-bitbucket-portability-token', 'bb', 'Wrong provider token', 'api-token', array( 'account_email' => 'canary@example.test' ) );
 
 		$verifier = new BlueprintRepositoryVerifier( $registry, $secrets );
 		$carried  = $verifier->verify( $this->install_item(), $this->credential(), BlueprintCredentialAction::TARGET, 'wrong-provider-profile' );
@@ -439,7 +401,10 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertFileDoesNotExist( $this->path );
 	}
 
-	#[DataProvider( 'anonymous_failure_block_cases' )]
+	#[TestWith( array( 404, false, TargetPackageReason::CREDENTIAL_REQUIRED ), 'access failure without credentials' )]
+	#[TestWith( array( 429, true, TargetPackageReason::CREDENTIAL_REQUIRED ), 'rate limit with saved target credential' )]
+	#[TestWith( array( 429, false, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE ), 'rate limit without credentials' )]
+	#[TestWith( array( 502, false, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE ), 'temporary provider failure' )]
 	public function test_anonymous_provider_failures_block_with_the_expected_reason( int $status, bool $has_saved_target, TargetPackageReason $expected_reason ): void {
 		[$verifier, $provider, $secrets] = $this->verifier( $status, 'repository-id' );
 		if ( $has_saved_target ) {
@@ -450,14 +415,6 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertSame( TargetPackageAction::BLOCKED, $result->action );
 		self::assertSame( $expected_reason, $result->reason );
 		self::assertSame( array( null ), $provider->credential_ids );
-	}
-
-	/** @return iterable<string, array{int,bool,TargetPackageReason}> */
-	public static function anonymous_failure_block_cases(): iterable {
-		yield 'access failure without credentials' => array( 404, false, TargetPackageReason::CREDENTIAL_REQUIRED );
-		yield 'rate limit with saved target credential' => array( 429, true, TargetPackageReason::CREDENTIAL_REQUIRED );
-		yield 'rate limit without credentials' => array( 429, false, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE );
-		yield 'temporary provider failure' => array( 502, false, TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE );
 	}
 
 	public function test_preview_reuses_128_successful_rows_but_next_preview_and_apply_are_fresh(): void {
@@ -491,7 +448,7 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		self::assertCount( 1, $provider->credential_ids );
 		self::assertSame( array(), $secrets->credential_profiles( 'gh' ) );
 		self::assertNull( $secrets->credential_material( 'gh', $provider->temporary_credential_id ) );
-		self::assertSame( TargetPackageReason::CREDENTIAL_REQUIRED, $preview->verify( $this->install_item(), $this->credential( secret: self::classic_token( true ) ), BlueprintCredentialAction::IMPORT )->reason );
+		self::assertSame( TargetPackageReason::CREDENTIAL_REQUIRED, $preview->verify( $this->install_item(), $this->credential( secret: PortabilityTestFixtures::classic_token( true ) ), BlueprintCredentialAction::IMPORT )->reason );
 		self::assertCount( 2, $provider->credential_ids );
 	}
 
@@ -503,7 +460,7 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 			self::assertSame( TargetPackageAction::INSTALL, $preview->verify( $this->install_item(), null, null, $id )->action );
 		}
 		self::assertCount( 2, $provider->credential_ids );
-		$this->save_github_credential( $secrets, 'one', self::classic_token( true ) );
+		$this->save_github_credential( $secrets, 'one', PortabilityTestFixtures::classic_token( true ) );
 		self::assertSame( TargetPackageReason::REPOSITORY_ACCESS_FAILED, $preview->verify( $this->install_item(), null, null, 'one' )->reason );
 		self::assertCount( 3, $provider->credential_ids );
 	}
@@ -617,16 +574,11 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		}
 	}
 
-	/** Keep fixture token prefixes split from bodies so secret scanners never treat them as live PATs. */
-	private static function classic_token( bool $rotated = false ): string {
-		return implode( '', array( 'ghp_', $rotated ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd' : 'abcdefghijklmnopqrstuvwxyz0123456789ABCD' ) );
-	}
-
 	/** @return array{BlueprintRepositoryVerifier, TemporaryCredentialProvider, SecretsFile} */
 	private function verifier( int $anonymous_failure, string $provider_repository_id, bool $is_private = false, string $provider_code = 'gh', ?string $accepted_secret = null, ?callable $clock = null ): array {
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$secrets  = SecretsFileTestFactory::create( $this->path, array(), $catalog );
-		$provider = new TemporaryCredentialProvider( $secrets->credentials_for( $provider_code ), $anonymous_failure, $provider_repository_id, $is_private, $provider_code, 'gh' === $provider_code ? 'GitHub' : 'Bitbucket', $accepted_secret ?? self::classic_token() );
+		$provider = new TemporaryCredentialProvider( $secrets->credentials_for( $provider_code ), $anonymous_failure, $provider_repository_id, $is_private, $provider_code, 'gh' === $provider_code ? 'GitHub' : 'Bitbucket', $accepted_secret ?? PortabilityTestFixtures::classic_token() );
 		return array( new BlueprintRepositoryVerifier( new ProviderRegistry( array( $provider ), $catalog ), $secrets, $clock ), $provider, $secrets );
 	}
 
@@ -642,21 +594,16 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 	}
 
 	private function save_github_credential( SecretsFile $secrets, string $id = 'target-pat', ?string $secret = null ): void {
-		$secrets->save_credential(
-			'gh',
-			$id,
-			array(
-				'label'         => 'Target PAT',
-				'kind'          => 'classic',
-				'configuration' => array(),
-			),
-			$secret ?? self::classic_token()
-		);
+		PortabilityTestFixtures::save_credential( $secrets, $id, $secret ?? PortabilityTestFixtures::classic_token(), label: 'Target PAT' );
 	}
 
 	/** @param array{commit:string}|null $selection */
 	private function install_item( string $provider = 'gh', string $identifier = 'example/example.php', string $repository_id = 'repository-id', string $repository = 'owner/repository', ?ManagedReleaseConfiguration $release_configuration = null, ?array $selection = null ): BlueprintPlanItem {
-		return new BlueprintPlanItem( new BlueprintPackage( 'plugin', $identifier, 'Example', $provider, $repository_id, $repository, null === $release_configuration ? 'main' : '', null, $release_configuration, $selection ), TargetPackageAction::INSTALL, TargetPackageReason::NONE );
+		return new BlueprintPlanItem(
+			PortabilityTestFixtures::package( 'plugin', $identifier, 'Example', $provider, $repository_id, $repository, null === $release_configuration ? 'main' : '', null, $release_configuration, $selection ),
+			TargetPackageAction::INSTALL,
+			TargetPackageReason::NONE
+		);
 	}
 
 	private function managed_item(): BlueprintPlanItem {
@@ -665,19 +612,14 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 
 	/** @param array<string, string> $configuration */
 	private function credential( string $identifier = 'example/example.php', ?string $secret = null, string $provider = 'gh', string $kind = 'classic', array $configuration = array( 'owner' => '' ) ): BlueprintCredential {
-		return new BlueprintCredential(
-			$provider,
-			'Imported credential',
-			$kind,
-			$configuration,
-			$secret ?? self::classic_token(),
-			array(
-				array(
-					'type'       => 'plugin',
-					'identifier' => $identifier,
-				),
-			),
-		);
+		return PortabilityTestFixtures::credential( $provider, 'Imported credential', $kind, $configuration, $secret ?? PortabilityTestFixtures::classic_token(), array( PortabilityTestFixtures::package_ref( 'plugin', $identifier ) ) );
+	}
+
+	/** @param list<string> $expected_profiles */
+	private static function assert_temporary_credential_cleaned( SecretsFile $secrets, string $provider_code, ?string $temporary_id, array $expected_profiles = array() ): void {
+		self::assertNotNull( $temporary_id );
+		self::assertNull( $secrets->credential_material( $provider_code, $temporary_id ) );
+		self::assertSame( $expected_profiles, array_keys( $secrets->credential_profiles( $provider_code ) ) );
 	}
 
 	/** @return Closure(): float */
@@ -685,10 +627,5 @@ final class BlueprintRepositoryVerifierTest extends TestCase {
 		return static function () use ( &$now ): float {
 			return $now;
 		};
-	}
-
-	private function read_secrets_file(): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture bytes for the non-persistence assertion without WordPress filesystem indirection.
-		return (string) file_get_contents( $this->path );
 	}
 }

@@ -7,160 +7,102 @@ namespace RAN\Tests;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminIcon;
 
-// CLI-only release contract tests intentionally use direct local file/process primitives.
-
+/**
+ * Verifies release-packaging policy, manifests, scripts, and attribution contracts
+ * using direct local file and process primitives.
+ */
 final class ReleasePlatformContractTest extends TestCase {
 	private const RUNTIME_PACKAGING_POLICY = array(
 		'rocketsarenostalgic/booster-github'     => array(
 			'repository'   => 'RocketsAreNostalgic/ran-booster-github',
 			'archive_root' => 'vendor/rocketsarenostalgic/booster-github',
-			'surfaces'     => array(
-				array(
-					'path' => 'LICENSE',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'languages',
-					'kind' => 'directory',
-				),
-				array(
-					'path' => 'src',
-					'kind' => 'directory',
-				),
-			),
+			'surfaces'     => array( 'file:LICENSE', 'directory:languages', 'directory:src' ),
 			'build_role'   => null,
 		),
 		'rocketsarenostalgic/updater-support'    => array(
 			'repository'   => 'RocketsAreNostalgic/ran-updater-support',
 			'archive_root' => 'vendor/rocketsarenostalgic/updater-support',
-			'surfaces'     => array(
-				array(
-					'path' => 'LICENSE',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'src',
-					'kind' => 'directory',
-				),
-			),
+			'surfaces'     => array( 'file:LICENSE', 'directory:src' ),
 			'build_role'   => null,
 		),
 		'rocketsarenostalgic/wp-branch-updater'  => array(
 			'repository'   => 'RocketsAreNostalgic/ran-wp-branch-updater',
 			'archive_root' => 'vendor/rocketsarenostalgic/wp-branch-updater',
-			'surfaces'     => array(
-				array(
-					'path' => 'LICENSE',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'src',
-					'kind' => 'directory',
-				),
-			),
+			'surfaces'     => array( 'file:LICENSE', 'directory:src' ),
 			'build_role'   => null,
 		),
 		'rocketsarenostalgic/wp-release-updater' => array(
 			'repository'   => 'RocketsAreNostalgic/ran-wp-release-updater',
 			'archive_root' => 'vendor/rocketsarenostalgic/wp-release-updater',
-			'surfaces'     => array(
-				array(
-					'path' => 'LICENSE',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'bootstrap.php',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'json-manifest.php',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'runtime-copy.json',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'runtime.php',
-					'kind' => 'file',
-				),
-				array(
-					'path' => 'src',
-					'kind' => 'directory',
-				),
-			),
+			'surfaces'     => array( 'file:LICENSE', 'file:bootstrap.php', 'file:json-manifest.php', 'file:runtime-copy.json', 'file:runtime.php', 'directory:src' ),
 			'build_role'   => 'neutral-updater',
 		),
 	);
 
 	public function test_composer_declares_the_zip_runtime_requirement(): void {
-		$composer = $this->read_json( dirname( __DIR__ ) . '/composer.json' );
+		$composer = $this->read_repo_json( 'composer.json' );
 
 		self::assertSame( '*', $composer['require']['ext-zip'] ?? null );
 	}
 
 	public function test_runtime_packaging_policy_owns_the_exact_package_set_and_surfaces(): void {
-		$policy = $this->read_packaging_policy();
+		$policy = $this->read_repo_json( 'runtime-packaging-policy.json' );
 
 		self::assertSame( 'ran-booster-runtime-packaging', $policy['schema'] ?? null );
 		self::assertSame( 1, $policy['schema_version'] ?? null );
-		self::assertIsArray( $policy['packages'] ?? null );
 
-		$actual = array();
-		foreach ( $policy['packages'] as $record ) {
-			self::assertIsArray( $record );
-			$name = $record['name'] ?? null;
-			self::assertIsString( $name );
-			$actual[ $name ] = array(
+		$expected = array_map(
+			static fn( array $record ): array => array(
+				'repository'   => $record['repository'],
+				'archive_root' => $record['archive_root'],
+				'surfaces'     => array_map(
+					static function ( string $spec ): array {
+						list( $kind, $path ) = explode( ':', $spec, 2 );
+						return array(
+							'path' => $path,
+							'kind' => $kind,
+						);
+					},
+					$record['surfaces']
+				),
+				'build_role'   => $record['build_role'],
+			),
+			self::RUNTIME_PACKAGING_POLICY
+		);
+
+		$actual = array_map(
+			static fn( array $record ): array => array(
 				'repository'   => $record['repository'] ?? null,
 				'archive_root' => $record['archive_root'] ?? null,
 				'surfaces'     => $record['surfaces'] ?? null,
 				'build_role'   => $record['build_role'] ?? null,
-			);
-		}
+			),
+			$this->index_by_name( $policy['packages'] ?? null )
+		);
 
-		self::assertSame( self::RUNTIME_PACKAGING_POLICY, $actual );
+		self::assertSame( $expected, $actual );
 	}
 
 	public function test_composer_lock_pins_exactly_the_policy_approved_packages(): void {
-		$lock   = $this->read_json( dirname( __DIR__ ) . '/composer.lock' );
-		$policy = $this->read_packaging_policy();
+		$lock           = $this->read_repo_json( 'composer.lock' );
+		$policy         = $this->read_repo_json( 'runtime-packaging-policy.json' );
+		$by_name        = $this->index_by_name( $lock['packages'] ?? null );
+		$policy_by_name = $this->index_by_name( $policy['packages'] ?? null );
 
-		$packages = is_array( $lock['packages'] ?? null )
-			? $lock['packages']
-			: array();
-		self::assertCount( count( self::RUNTIME_PACKAGING_POLICY ), $packages );
-
-		$by_name = array();
-		foreach ( $packages as $package ) {
-			self::assertIsArray( $package );
-			$name = $package['name'] ?? null;
-			self::assertIsString( $name );
-			self::assertArrayNotHasKey( $name, $by_name );
-			$by_name[ $name ] = $package;
-		}
-
-		$policy_by_name = $this->policy_by_name( $policy );
+		self::assertCount( count( self::RUNTIME_PACKAGING_POLICY ), $by_name );
 		self::assertSame( array_keys( $policy_by_name ), array_keys( $by_name ) );
 
-		$version_pattern = '/^v?[0-9]+\.[0-9]+\.[0-9]+'
-			. '(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/D';
+		$version_pattern = '/^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/D';
 		foreach ( $policy_by_name as $name => $record ) {
 			$package    = $by_name[ $name ];
 			$repository = $record['repository'] ?? null;
+			$reference  = $package['source']['reference'] ?? null;
 			self::assertIsString( $repository );
-			$reference = $package['source']['reference'] ?? null;
 			self::assertIsString( $reference );
 			self::assertMatchesRegularExpression( '/^[0-9a-f]{40}$/D', $reference );
-			self::assertMatchesRegularExpression(
-				$version_pattern,
-				(string) ( $package['version'] ?? '' )
-			);
+			self::assertMatchesRegularExpression( $version_pattern, (string) ( $package['version'] ?? '' ) );
 			self::assertSame( 'git', $package['source']['type'] ?? null );
-			self::assertSame(
-				'https://github.com/' . $repository . '.git',
-				$package['source']['url'] ?? null
-			);
+			self::assertSame( 'https://github.com/' . $repository . '.git', $package['source']['url'] ?? null );
 			self::assertSame( 'zip', $package['dist']['type'] ?? null );
 			self::assertSame( $reference, $package['dist']['reference'] ?? null );
 			self::assertSame(
@@ -171,10 +113,7 @@ final class ReleasePlatformContractTest extends TestCase {
 	}
 
 	public function test_runtime_dependency_verifier_accepts_current_lock_and_policy(): void {
-		$result = $this->run_runtime_dependency_verifier(
-			dirname( __DIR__ ) . '/composer.lock',
-			dirname( __DIR__ ) . '/runtime-packaging-policy.json'
-		);
+		$result = $this->run_verifier_with_overrides();
 
 		self::assertSame( 0, $result['exit'], $result['stderr'] );
 		$records = array_filter( explode( "\n", trim( $result['stdout'] ) ) );
@@ -182,25 +121,14 @@ final class ReleasePlatformContractTest extends TestCase {
 	}
 
 	public function test_runtime_dependency_packaging_projection_has_stable_typed_fields(): void {
-		$lock   = $this->read_json( dirname( __DIR__ ) . '/composer.lock' );
-		$policy = $this->read_packaging_policy();
-		$result = $this->run_runtime_dependency_verifier(
-			dirname( __DIR__ ) . '/composer.lock',
-			dirname( __DIR__ ) . '/runtime-packaging-policy.json',
-			true
-		);
+		$lock   = $this->read_repo_json( 'composer.lock' );
+		$result = $this->run_verifier_with_overrides( null, null, array( '--packaging' ) );
 		self::assertSame( 0, $result['exit'], $result['stderr'] );
 
-		$lock_by_name = array();
-		foreach ( $lock['packages'] as $package ) {
-			self::assertIsArray( $package );
-			$name = $package['name'] ?? null;
-			self::assertIsString( $name );
-			$lock_by_name[ $name ] = $package;
-		}
-
-		$records = array_filter( explode( "\n", trim( $result['stdout'] ) ) );
+		$lock_by_name = $this->index_by_name( $lock['packages'] ?? null );
+		$records      = array_filter( explode( "\n", trim( $result['stdout'] ) ) );
 		self::assertCount( count( self::RUNTIME_PACKAGING_POLICY ), $records );
+
 		$seen_neutral_updater = false;
 		foreach ( $records as $line ) {
 			$fields = explode( "\t", $line );
@@ -212,9 +140,8 @@ final class ReleasePlatformContractTest extends TestCase {
 			self::assertSame( $lock_by_name[ $name ]['source']['reference'] ?? null, $reference );
 			self::assertSame( $expected['repository'], $repository );
 			self::assertSame( $expected['archive_root'], $root );
-			self::assertSame( $this->surface_specs( $expected['surfaces'] ), $surface_specs );
-			$expected_role = $expected['build_role'] ?? '-';
-			self::assertSame( $expected_role, $role );
+			self::assertSame( implode( ',', $expected['surfaces'] ), $surface_specs );
+			self::assertSame( $expected['build_role'] ?? '-', $role );
 			if ( 'neutral-updater' === $role ) {
 				self::assertFalse( $seen_neutral_updater );
 				$seen_neutral_updater = true;
@@ -224,215 +151,154 @@ final class ReleasePlatformContractTest extends TestCase {
 	}
 
 	public function test_runtime_dependency_verifier_rejects_unexpected_package_at_the_same_count(): void {
-		$lock = $this->read_json( dirname( __DIR__ ) . '/composer.lock' );
+		$lock = $this->read_repo_json( 'composer.lock' );
 		self::assertIsArray( $lock['packages'] ?? null );
 		self::assertIsArray( $lock['packages'][0] ?? null );
 		$lock['packages'][0]['name'] = 'rocketsarenostalgic/unexpected-runtime';
-		$path                        = $this->write_temporary_json( $lock );
 
-		try {
-			$result = $this->run_runtime_dependency_verifier(
-				$path,
-				dirname( __DIR__ ) . '/runtime-packaging-policy.json'
-			);
-			self::assertNotSame( 0, $result['exit'] );
-			self::assertStringContainsString( 'unexpected production package', $result['stderr'] );
-		} finally {
-			$this->remove_temporary_file( $path );
-		}
+		$result = $this->run_verifier_with_overrides( $lock );
+		self::assertNotSame( 0, $result['exit'] );
+		self::assertStringContainsString( 'unexpected production package', $result['stderr'] );
 	}
 
 	public function test_runtime_dependency_verifier_rejects_repository_drift(): void {
-		$policy = $this->read_packaging_policy();
+		$policy = $this->read_repo_json( 'runtime-packaging-policy.json' );
 		self::assertIsArray( $policy['packages'][0] ?? null );
 		$policy['packages'][0]['repository'] = 'RocketsAreNostalgic/not-the-locked-package';
-		$path                                = $this->write_temporary_json( $policy );
 
-		try {
-			$result = $this->run_runtime_dependency_verifier(
-				dirname( __DIR__ ) . '/composer.lock',
-				$path
-			);
-			self::assertNotSame( 0, $result['exit'] );
-		} finally {
-			$this->remove_temporary_file( $path );
-		}
+		$result = $this->run_verifier_with_overrides( null, $policy );
+		self::assertNotSame( 0, $result['exit'] );
 	}
 
 	public function test_runtime_dependency_verifier_rejects_nested_surface_policy(): void {
-		$policy = $this->read_packaging_policy();
+		$policy = $this->read_repo_json( 'runtime-packaging-policy.json' );
 		self::assertIsArray( $policy['packages'][0] ?? null );
 		self::assertIsArray( $policy['packages'][0]['surfaces'][0] ?? null );
 		$policy['packages'][0]['surfaces'][0]['path'] = 'nested/LICENSE';
-		$path = $this->write_temporary_json( $policy );
 
-		try {
-			$result = $this->run_runtime_dependency_verifier(
-				dirname( __DIR__ ) . '/composer.lock',
-				$path
-			);
-			self::assertNotSame( 0, $result['exit'] );
-			self::assertStringContainsString( 'invalid top-level surface', $result['stderr'] );
-		} finally {
-			$this->remove_temporary_file( $path );
-		}
+		$result = $this->run_verifier_with_overrides( null, $policy );
+		self::assertNotSame( 0, $result['exit'] );
+		self::assertStringContainsString( 'invalid top-level surface', $result['stderr'] );
 	}
 
 	public function test_release_scripts_consume_the_shared_typed_packaging_projection(): void {
-		foreach ( array( 'build-release.sh', 'verify-release.sh' ) as $script_name ) {
-			$script = $this->read_text( dirname( __DIR__ ) . '/scripts/' . $script_name );
-			self::assertStringContainsString( 'runtime-packaging-policy.json', $script );
-			self::assertStringContainsString( 'scripts/verify-runtime-dependencies.php', $script );
-			self::assertStringContainsString( '--packaging', $script );
-			self::assertStringContainsString( 'package_roots=()', $script );
-			self::assertStringContainsString( 'package_surface_specs=()', $script );
-			self::assertStringContainsString( 'surface_kind=${surface_spec%%:*}', $script );
-			self::assertStringNotContainsString( 'updater_repository=', $script );
-			self::assertStringNotContainsString(
-				'dcd9ce2ca20769dc35d6b6bfd46042c17aa53bd3',
-				$script
-			);
+		foreach ( array( 'scripts/build-release.sh', 'scripts/verify-release.sh' ) as $script_path ) {
+			$script = $this->read_repo_text( $script_path );
+			self::assert_contains_all( $script, array( 'runtime-packaging-policy.json', 'scripts/verify-runtime-dependencies.php', '--packaging', 'package_roots=()', 'package_surface_specs=()', 'surface_kind=${surface_spec%%:*}' ) );
+			self::assert_contains_none( $script, array( 'updater_repository=', 'dcd9ce2ca20769dc35d6b6bfd46042c17aa53bd3' ) );
 		}
 	}
 
 	public function test_release_scripts_preserve_surface_kinds_and_reject_symlinks(): void {
-		$root = dirname( __DIR__ ) . '/scripts/';
-		foreach ( array( 'build-release.sh', 'verify-release.sh' ) as $script_name ) {
-			$script = $this->read_text( $root . $script_name );
-			self::assertStringContainsString( 'verify-runtime-dependencies.php" --verify-install', $script );
-		}
-		$dependency_verifier = $this->read_text( $root . 'verify-runtime-dependencies.php' );
-		self::assertStringContainsString( 'surface is missing or changed kind', $dependency_verifier );
-		self::assertStringContainsString( 'directory surface contains an empty directory', $dependency_verifier );
-		self::assertStringContainsString( 'package root is missing or symbolic', $dependency_verifier );
-		self::assertStringContainsString( 'directory surface contains a symbolic link', $dependency_verifier );
-		self::assertStringContainsString( '-type l -print -quit | grep -q .', $this->read_text( $root . 'build-release.sh' ) );
-		self::assertStringContainsString( 'release archive must not contain symbolic links', $this->read_text( $root . 'verify-release.sh' ) );
+		self::assert_contains_all( $this->read_repo_text( 'scripts/build-release.sh' ), array( 'verify-runtime-dependencies.php" --verify-install', '-type l -print -quit | grep -q .' ) );
+		self::assert_contains_all( $this->read_repo_text( 'scripts/verify-release.sh' ), array( 'verify-runtime-dependencies.php" --verify-install', 'release archive must not contain symbolic links' ) );
+		self::assert_contains_all(
+			$this->read_repo_text( 'scripts/verify-runtime-dependencies.php' ),
+			array(
+				'surface is missing or changed kind',
+				'directory surface contains an empty directory',
+				'package root is missing or symbolic',
+				'directory surface contains a symbolic link',
+			)
+		);
 	}
 
 	public function test_core_release_file_manifest_does_not_duplicate_package_surfaces(): void {
-		$manifest = $this->read_text( dirname( __DIR__ ) . '/release-files.txt' );
+		$manifest = $this->read_repo_text( 'release-files.txt' );
 		self::assertStringNotContainsString( 'vendor/rocketsarenostalgic/', $manifest );
 		self::assertStringContainsString( 'runtime-packaging-policy.json', $manifest );
 	}
 
 	public function test_the_generated_built_with_record_is_declared_built_and_verified(): void {
-		$root = dirname( __DIR__ );
-		self::assertStringContainsString( 'ran-booster-packages.json', $this->read_text( $root . '/release-files.txt' ) );
-		$builder  = $this->read_text( $root . '/scripts/build-release.sh' );
-		$verifier = $this->read_text( $root . '/scripts/verify-release.sh' );
-		self::assertStringContainsString( '"$stage_root/ran-booster-packages.json"', $builder );
-		self::assertStringContainsString( 'ran-booster-built-with', $builder );
-		self::assertStringContainsString( "'ran-booster-packages.json'", $verifier );
-		self::assertStringContainsString( 'ran-booster-built-with', $verifier );
-		self::assertStringContainsString( "'ran-booster/ran-booster-packages.json'", $verifier );
-		self::assertStringContainsString( 'installed built-with package record does not match composer.lock', $verifier );
-		self::assertStringNotContainsString( 'ran-booster-packages.json', $this->read_text( $root . '/.gitattributes' ), 'The record is generated only; it is never a source file.' );
+		self::assertStringContainsString( 'ran-booster-packages.json', $this->read_repo_text( 'release-files.txt' ) );
+		self::assert_contains_all( $this->read_repo_text( 'scripts/build-release.sh' ), array( '"$stage_root/ran-booster-packages.json"', 'ran-booster-built-with' ) );
+		self::assert_contains_all(
+			$this->read_repo_text( 'scripts/verify-release.sh' ),
+			array(
+				"'ran-booster-packages.json'",
+				'ran-booster-built-with',
+				"'ran-booster/ran-booster-packages.json'",
+				'installed built-with package record does not match composer.lock',
+			)
+		);
+		self::assertStringNotContainsString( 'ran-booster-packages.json', $this->read_repo_text( '.gitattributes' ), 'The record is generated only; it is never a source file.' );
 	}
 
 	public function test_quality_keeps_packaging_policy_in_the_repository_owned_archive_boundary(): void {
-		$quality = $this->read_text( dirname( __DIR__ ) . '/.github/workflows/quality.yml' );
-		$release = $this->read_text( dirname( __DIR__ ) . '/.github/workflows/release-please.yml' );
-		$builder = $this->read_text( dirname( __DIR__ ) . '/scripts/build-release.sh' );
+		$quality = $this->read_repo_text( '.github/workflows/quality.yml' );
+		$release = $this->read_repo_text( '.github/workflows/release-please.yml' );
+		$builder = $this->read_repo_text( 'scripts/build-release.sh' );
 
 		self::assertStringContainsString( 'bash scripts/build-release.sh', $quality );
-		self::assertStringContainsString( 'runtime-packaging-policy.json', $builder );
-		self::assertStringContainsString( 'scripts/verify-runtime-dependencies.php', $builder );
+		self::assert_contains_all( $builder, array( 'runtime-packaging-policy.json', 'scripts/verify-runtime-dependencies.php' ) );
 		self::assertStringNotContainsString( 'runtime-packaging-policy.json', $release );
-		self::assertStringNotContainsString( 'for trust_path in \\', $quality );
-		self::assertStringNotContainsString( 'Check out locked neutral updater source', $quality );
-		self::assertStringNotContainsString( 'dcd9ce2ca20769dc35d6b6bfd46042c17aa53bd3', $quality );
+		self::assert_contains_none( $quality, array( 'for trust_path in \\', 'Check out locked neutral updater source', 'dcd9ce2ca20769dc35d6b6bfd46042c17aa53bd3' ) );
 	}
 
 	public function test_disposable_lifecycle_fixture_uses_the_vendored_updaters_stable_user_agent(): void {
-		$release_updater_path = $this->neutral_updater_archive_root();
-		$updater              = $this->read_text(
-			dirname( __DIR__ )
-				. '/' . $release_updater_path
-				. '/src/Provider/GitHub/GitHubReleaseSource.php'
-		);
-		$fixture              = $this->read_text(
-			dirname( __DIR__ )
-				. '/tests/Integration/phase-4.4-core-disposable-harness.php'
-		);
+		$updater = $this->read_repo_text( $this->neutral_updater_archive_root() . '/src/Provider/GitHub/GitHubReleaseSource.php' );
+		$fixture = $this->read_repo_text( 'tests/Integration/phase-4.4-core-disposable-harness.php' );
 
-		self::assertMatchesRegularExpression(
-			"/'User-Agent'\\s*=>\\s*'ran-wp-release-updater'/",
-			$updater
-		);
-		self::assertStringContainsString(
-			"'ran-wp-release-updater' !== ( \$headers['User-Agent'] ?? null )",
-			$fixture
-		);
+		self::assertMatchesRegularExpression( "/'User-Agent'\\s*=>\\s*'ran-wp-release-updater'/", $updater );
+		self::assertStringContainsString( "'ran-wp-release-updater' !== ( \$headers['User-Agent'] ?? null )", $fixture );
 	}
 
 	public function test_release_verifier_requires_the_supported_core_and_policy_driven_runtime_proofs(): void {
-		$script = $this->read_text( dirname( __DIR__ ) . '/scripts/verify-release.sh' );
-
-		foreach ( array(
-			"define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );",
-			"define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );",
-			"define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 );",
-			"define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', PortabilityFacade::API_VERSION );",
-			'public const API_VERSION = 6;',
-			'runtime-packaging-policy.json',
-			'compare_runtime_package',
-			'package_surface_specs',
-		) as $marker ) {
-			self::assertStringContainsString( $marker, $script );
-		}
+		self::assert_contains_all(
+			$this->read_repo_text( 'scripts/verify-release.sh' ),
+			array(
+				"define( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 );",
+				"define( 'RAN_BOOSTER_ADDON_API_VERSION', 18 );",
+				"define( 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 3 );",
+				"define( 'RAN_BOOSTER_PORTABILITY_API_VERSION', PortabilityFacade::API_VERSION );",
+				'public const API_VERSION = 6;',
+				'runtime-packaging-policy.json',
+				'compare_runtime_package',
+				'package_surface_specs',
+			)
+		);
 	}
 
 	public function test_builder_verifies_the_archive_before_publishing_it_to_the_build_directory(): void {
-		$script = $this->read_text( dirname( __DIR__ ) . '/scripts/build-release.sh' );
+		$script = $this->read_repo_text( 'scripts/build-release.sh' );
 
-		$verify = strpos(
-			$script,
-			'bash "$script_dir/verify-release.sh" "$tmp_archive" '
-				. '"$expected_version" "$commit"'
-		);
-		$move   = strpos(
-			$script,
-			'mv -f "$tmp_archive" "$build_dir/$archive_name"'
-		);
+		$verify = strpos( $script, 'bash "$script_dir/verify-release.sh" "$tmp_archive" "$expected_version" "$commit"' );
+		$move   = strpos( $script, 'mv -f "$tmp_archive" "$build_dir/$archive_name"' );
 		self::assertIsInt( $verify );
 		self::assertIsInt( $move );
 		self::assertTrue( $verify < $move );
 	}
 
 	public function test_release_archive_ships_notice_and_readme_with_third_party_attributions(): void {
-		$root     = dirname( __DIR__ );
 		$manifest = array_values(
 			array_filter(
-				array_map( 'trim', explode( "\n", $this->read_text( $root . '/release-files.txt' ) ) ),
+				array_map( 'trim', explode( "\n", $this->read_repo_text( 'release-files.txt' ) ) ),
 				static fn( string $line ): bool => '' !== $line && ! str_starts_with( $line, '#' )
 			)
 		);
 		self::assertContains( 'NOTICE.md', $manifest );
 		self::assertContains( 'readme.txt', $manifest );
 
-		$verifier = $this->read_text( $root . '/scripts/verify-release.sh' );
-		self::assertStringContainsString( "'NOTICE.md'", $verifier );
-		self::assertStringContainsString( "'readme.txt'", $verifier );
-		self::assertStringContainsString( "'ran-booster/NOTICE.md'", $verifier );
+		self::assert_contains_all(
+			$this->read_repo_text( 'scripts/verify-release.sh' ),
+			array( "'NOTICE.md'", "'readme.txt'", "'ran-booster/NOTICE.md'" )
+		);
 
-		$admin_icon_source = $this->read_text( $root . '/RAN/Admin/Component/AdminIcon.php' );
+		$admin_icon_source = $this->read_repo_text( 'RAN/Admin/Component/AdminIcon.php' );
 		self::assertSame( 1, preg_match( '/private const array FILLED_16_PATHS = array\((.*?)\n\t\);/s', $admin_icon_source, $filled_block ) );
 		preg_match_all( '/^\t\t\'([a-z0-9-]+)\'\s+=>\s+array\(/m', $filled_block[1] ?? '', $filled_matches );
-		$filled_16_keys = array_values(
+		$octicons_keys = array_values(
 			array_filter(
 				$filled_matches[1],
 				static fn( string $key ): bool => str_contains( AdminIcon::markup( $key ), 'viewBox="0 0 16 16"' )
 			)
 		);
-		self::assertContains( 'repo', $filled_16_keys );
-		$octicons_keys  = $filled_16_keys;
+		self::assertContains( 'repo', $octicons_keys );
 		$octicons_count = count( $octicons_keys );
 		self::assertSame( 30, $octicons_count );
 
-		$notice = $this->normalize_prose_whitespace( $this->read_text( $root . '/NOTICE.md' ) );
-		$readme = $this->normalize_prose_whitespace( $this->read_text( $root . '/readme.txt' ) );
-
+		$notice          = $this->normalize_prose_whitespace( $this->read_repo_text( 'NOTICE.md' ) );
+		$readme          = $this->normalize_prose_whitespace( $this->read_repo_text( 'readme.txt' ) );
 		$shared_required = array(
 			'Rockets Are Nostalgic™',
 			'RAN Booster™',
@@ -452,111 +318,107 @@ final class ReleasePlatformContractTest extends TestCase {
 			'NOTICE.md'  => $notice,
 			'readme.txt' => $readme,
 		) as $file_name => $document ) {
-			foreach ( $shared_required as $expected ) {
-				self::assertStringContainsString( $expected, $document, $file_name . ' must retain required attribution/notice text: ' . $expected );
-			}
+			self::assert_contains_all( $document, $shared_required, $file_name . ' must retain required attribution/notice text: ' );
 			self::assertStringNotContainsString( 'mark-github', $document, $file_name . ' must not retain retired mark-github attribution.' );
 		}
 
-		foreach ( $octicons_keys as $glyph_key ) {
-			self::assertStringContainsString( '`' . $glyph_key . '`', $notice );
-		}
-		foreach ( self::RUNTIME_PACKAGING_POLICY as $record ) {
-			self::assertStringContainsString( $record['archive_root'] . '/LICENSE', $notice );
-		}
-		self::assertStringContainsString( 'assets/lib/ran-booster-wp-ui-static.css', $notice );
-		self::assertStringContainsString( 'assets/lib/ran-booster-wpds-tokens.css', $notice );
-		self::assertStringContainsString( 'Permission is hereby granted, free of charge', $notice );
+		self::assert_contains_all(
+			$notice,
+			array_merge(
+				array_map( static fn( string $key ): string => '`' . $key . '`', $octicons_keys ),
+				array_map( static fn( array $record ): string => $record['archive_root'] . '/LICENSE', array_values( self::RUNTIME_PACKAGING_POLICY ) ),
+				array(
+					'assets/lib/ran-booster-wp-ui-static.css',
+					'assets/lib/ran-booster-wpds-tokens.css',
+					'Permission is hereby granted, free of charge',
+				)
+			)
+		);
 	}
 
 	public function test_public_notice_and_guide_docs_enforce_trademark_and_readme_guardrails(): void {
-		$root   = dirname( __DIR__ );
-		$readme = $this->normalize_prose_whitespace( $this->read_text( $root . '/readme.txt' ) );
+		$readme = $this->normalize_prose_whitespace( $this->read_repo_text( 'readme.txt' ) );
 
-		self::assertStringContainsString( 'RAN Booster by Rockets Are Nostalgic', $readme );
-		self::assertStringContainsString( 'Notices & trademarks:', $readme );
-		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/NOTICE.md', $readme );
-		self::assertStringContainsString( 'Booster ignores the retired exact-file constant', $readme );
+		self::assert_contains_all(
+			$readme,
+			array(
+				'RAN Booster by Rockets Are Nostalgic',
+				'Notices & trademarks:',
+				'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/NOTICE.md',
+				'Booster ignores the retired exact-file constant',
+			)
+		);
 
-		foreach ( array(
-			'NOTICE.md',
-			'readme.txt',
-			'README.md',
-			'CONTRIBUTING.md',
-			'docs/custom-git-vendors.md',
-		) as $doc_path ) {
-			$doc_text = $this->read_text( $root . '/' . $doc_path );
+		foreach ( array( 'NOTICE.md', 'readme.txt', 'README.md', 'CONTRIBUTING.md', 'docs/custom-git-vendors.md' ) as $doc_path ) {
+			$doc_text = $this->read_repo_text( $doc_path );
 			self::assertStringNotContainsString( 'TRADEMARKS.md', $doc_text, $doc_path . ' must not link to unpublished TRADEMARKS.md.' );
 			self::assertStringNotContainsString( '®', $doc_text, $doc_path . ' must use ™ only and never ®.' );
 		}
 	}
 
 	public function test_core_manifests_declare_consistent_gpl_2_or_later_license(): void {
-		$root     = dirname( __DIR__ );
-		$plugin   = $this->read_text( $root . '/ran-booster.php' );
-		$composer = $this->read_json( $root . '/composer.json' );
-		$readme   = $this->read_text( $root . '/readme.txt' );
+		$plugin   = $this->read_repo_text( 'ran-booster.php' );
+		$composer = $this->read_repo_json( 'composer.json' );
+		$readme   = $this->read_repo_text( 'readme.txt' );
 
 		self::assertMatchesRegularExpression( '/^[ \t]*\*[ \t]*License:[ \t]*GPL-2\.0-or-later[ \t]*$/m', $plugin );
 		self::assertSame( 'GPL-2.0-or-later', $composer['license'] ?? null );
 		self::assertMatchesRegularExpression( '/^License:[ \t]*GPL-2\.0-or-later[ \t]*$/m', $readme );
 	}
 
-	/**
-	 * @return array<string, mixed>
-	 */
-	private function read_packaging_policy(): array {
-		return $this->read_json( dirname( __DIR__ ) . '/runtime-packaging-policy.json' );
+	private function repo_path( string $relative ): string {
+		return dirname( __DIR__ ) . '/' . $relative;
+	}
+
+	private function read_repo_text( string $relative ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+		$text = file_get_contents( $this->repo_path( $relative ) );
+		self::assertIsString( $text );
+		return $text;
 	}
 
 	/**
-	 * @param array<string, mixed> $policy
+	 * @return array<string, mixed>
+	 */
+	private function read_repo_json( string $relative ): array {
+		$document = json_decode( $this->read_repo_text( $relative ), true, 512, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $document );
+		return $document;
+	}
+
+	/**
+	 * @param mixed $records
 	 * @return array<string, array<string, mixed>>
 	 */
-	private function policy_by_name( array $policy ): array {
+	private function index_by_name( mixed $records ): array {
+		self::assertIsArray( $records );
 		$by_name = array();
-		foreach ( $policy['packages'] as $record ) {
+		foreach ( $records as $record ) {
 			self::assertIsArray( $record );
 			$name = $record['name'] ?? null;
 			self::assertIsString( $name );
+			self::assertArrayNotHasKey( $name, $by_name );
 			$by_name[ $name ] = $record;
 		}
 		return $by_name;
 	}
 
 	/**
-	 * @param array<int, array{path: string, kind: string}> $surfaces
+	 * @param array<int, string> $needles
 	 */
-	private function surface_specs( array $surfaces ): string {
-		return implode(
-			',',
-			array_map(
-				static fn( array $surface ): string => $surface['kind'] . ':' . $surface['path'],
-				$surfaces
-			)
-		);
+	private static function assert_contains_all( string $haystack, array $needles, string $message_prefix = '' ): void {
+		foreach ( $needles as $needle ) {
+			self::assertStringContainsString( $needle, $haystack, '' !== $message_prefix ? $message_prefix . $needle : '' );
+		}
 	}
 
 	/**
-	 * @return array<string, mixed>
+	 * @param array<int, string> $needles
 	 */
-	private function read_json( string $path ): array {
-		$document = json_decode(
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-			(string) file_get_contents( $path ),
-			true,
-			512,
-			JSON_THROW_ON_ERROR
-		);
-		self::assertIsArray( $document );
-		return $document;
-	}
-
-	private function read_text( string $path ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		$text = file_get_contents( $path );
-		self::assertIsString( $text );
-		return $text;
+	private static function assert_contains_none( string $haystack, array $needles, string $message = '' ): void {
+		foreach ( $needles as $needle ) {
+			self::assertStringNotContainsString( $needle, $haystack, $message );
+		}
 	}
 
 	private function normalize_prose_whitespace( string $text ): string {
@@ -566,11 +428,8 @@ final class ReleasePlatformContractTest extends TestCase {
 	}
 
 	private function neutral_updater_archive_root(): string {
-		foreach ( $this->read_packaging_policy()['packages'] as $record ) {
-			if (
-				is_array( $record )
-				&& 'neutral-updater' === ( $record['build_role'] ?? null )
-			) {
+		foreach ( $this->index_by_name( $this->read_repo_json( 'runtime-packaging-policy.json' )['packages'] ?? null ) as $record ) {
+			if ( 'neutral-updater' === ( $record['build_role'] ?? null ) ) {
 				$root = $record['archive_root'] ?? null;
 				self::assertIsString( $root );
 				return $root;
@@ -580,47 +439,68 @@ final class ReleasePlatformContractTest extends TestCase {
 	}
 
 	/**
+	 * @param array<string, mixed>|null $lock
+	 * @param array<string, mixed>|null $policy
+	 * @param array<int, string>        $extra_args
 	 * @return array{exit: int, stdout: string, stderr: string}
 	 */
-	private function run_runtime_dependency_verifier(
-		string $lock_path,
-		string $policy_path,
-		bool $packaging = false
+	private function run_verifier_with_overrides(
+		?array $lock = null,
+		?array $policy = null,
+		array $extra_args = array()
 	): array {
-		$command = array(
-			PHP_BINARY,
-			dirname( __DIR__ ) . '/scripts/verify-runtime-dependencies.php',
-		);
-		if ( $packaging ) {
-			$command[] = '--packaging';
-		}
-		$command[] = $lock_path;
-		$command[] = $policy_path;
+		$temp_files  = array();
+		$lock_path   = $this->repo_path( 'composer.lock' );
+		$policy_path = $this->repo_path( 'runtime-packaging-policy.json' );
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- The isolated contract test must execute the real verifier process and inspect its exit status.
-		$process = proc_open(
-			$command,
-			array(
-				1 => array( 'pipe', 'w' ),
-				2 => array( 'pipe', 'w' ),
-			),
-			$pipes
-		);
-		self::assertIsResource( $process );
-		$stdout = stream_get_contents( $pipes[1] );
-		$stderr = stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		fclose( $pipes[2] );
-		$exit = proc_close( $process );
-		self::assertIsString( $stdout );
-		self::assertIsString( $stderr );
-		return array(
-			'exit'   => $exit,
-			'stdout' => $stdout,
-			'stderr' => $stderr,
-		);
+		try {
+			if ( null !== $lock ) {
+				$lock_path    = $this->write_temporary_json( $lock );
+				$temp_files[] = $lock_path;
+			}
+			if ( null !== $policy ) {
+				$policy_path  = $this->write_temporary_json( $policy );
+				$temp_files[] = $policy_path;
+			}
+
+			$command = array_merge(
+				array( PHP_BINARY, $this->repo_path( 'scripts/verify-runtime-dependencies.php' ) ),
+				$extra_args,
+				array( $lock_path, $policy_path )
+			);
+
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- The isolated contract test must execute the real verifier process and inspect its exit status.
+			$process = proc_open(
+				$command,
+				array(
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				),
+				$pipes
+			);
+			self::assertIsResource( $process );
+			$stdout = stream_get_contents( $pipes[1] );
+			$stderr = stream_get_contents( $pipes[2] );
+			foreach ( $pipes as $pipe ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+				fclose( $pipe );
+			}
+			$exit = proc_close( $process );
+			self::assertIsString( $stdout );
+			self::assertIsString( $stderr );
+			return array(
+				'exit'   => $exit,
+				'stdout' => $stdout,
+				'stderr' => $stderr,
+			);
+		} finally {
+			foreach ( $temp_files as $path ) {
+				if ( is_file( $path ) && ! is_link( $path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
+					unlink( $path );
+				}
+			}
+		}
 	}
 
 	/**
@@ -629,23 +509,10 @@ final class ReleasePlatformContractTest extends TestCase {
 	private function write_temporary_json( array $document ): string {
 		$path = tempnam( sys_get_temp_dir(), 'ran-booster-runtime-policy-' );
 		self::assertIsString( $path );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON encodes the isolated fixture without requiring WordPress bootstrap.
+		$json = json_encode( $document, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR ) . "\n";
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		$bytes = file_put_contents(
-			$path,
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON encodes the isolated fixture without requiring WordPress bootstrap.
-			json_encode(
-				$document,
-				JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
-			) . "\n"
-		);
-		self::assertIsInt( $bytes );
+		self::assertIsInt( file_put_contents( $path, $json ) );
 		return $path;
-	}
-
-	private function remove_temporary_file( string $path ): void {
-		if ( is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-			unlink( $path );
-		}
 	}
 }

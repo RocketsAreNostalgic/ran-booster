@@ -10,57 +10,33 @@ declare(strict_types=1);
 namespace RAN\Tests\Troubleshooting;
 
 use Closure;
-use PHPUnit\Framework\Attributes\After;
-use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\{After, DataProvider, PreserveGlobalState, RunInSeparateProcess, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
-use RAN\Logging\BoosterLogger;
-use RAN\Logging\TemporaryDebugCapture;
+use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
-use RAN\RepositoryProvider\InvalidCredentialInput;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnosticRequest;
-use RAN\RepositoryProvider\ProviderDiagnosticResult;
-use RAN\RepositoryProvider\ProviderDiagnostics;
-use RAN\RepositoryProvider\ProviderMetadata;
-use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
-use RAN\RepositoryProvider\ProviderWebhookPolicy;
-use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\RepositoryProvider\{InvalidCredentialInput, ProviderCode, ProviderDiagnosticRequest, ProviderDiagnosticResult, ProviderDiagnostics, ProviderMetadata, ProviderRegistry, ProviderSecretPolicyCatalog, ProviderWebhookPolicy, RepositoryProvider, WebhookEnvelope, WebhookNormalizer, WebhookRequest};
 use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
-use RAN\RepositoryProvider\WebhookEnvelope;
-use RAN\RepositoryProvider\WebhookNormalizer;
-use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\SecretsFile;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Tests\Activity\ActivityConnection;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
-use RAN\Tests\Secrets\InMemorySiteKeyStore;
-use RAN\Tests\Secrets\SecretsFileTestFactory;
-use RAN\Tests\Support\AssertsExceptions;
-use RAN\Tests\Support\AssertsNoPhpWarnings;
-use RAN\Troubleshooting\InstallationFacts;
-use RAN\Troubleshooting\LocalTroubleshootingService;
-use RAN\Troubleshooting\SupportReport;
-use RAN\Troubleshooting\TroubleshootingService;
+use RAN\Tests\Secrets\{InMemorySiteKeyStore, SecretsFileTestFactory};
+use RAN\Tests\Support\{AssertsExceptions, AssertsNoPhpWarnings, StubRepositoryProvider, TempDirectoryTrait};
+use RAN\Troubleshooting\{InstallationFacts, LocalTroubleshootingService, SupportReport, TroubleshootingService};
 use RAN\Webhook\WebhookStateStore;
 use RuntimeException;
 use stdClass;
 use Throwable;
 
-require_once dirname( __DIR__ ) . '/Activity/ActivityConnection.php';
 require_once dirname( __DIR__ ) . '/Activity/ActivityWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-require_once __DIR__ . '/DiagnosticRunMemory.php';
-require_once __DIR__ . '/DiagnosticRunFixture.php';
 
 /** Contracts for TroubleshootingService sweeps, passive context, retention, activity, and failure redaction. */
 final class TroubleshootingServiceTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsNoPhpWarnings;
+	use TempDirectoryTrait;
 
 	/** @var list<string> */
 	private const LOCAL_CODES = array( 'local.one', 'local.two', 'local.three', 'local.four', 'local.five' );
@@ -88,20 +64,11 @@ final class TroubleshootingServiceTest extends TestCase {
 		$service                  = $this->service( array( $this->provider( runs: $provider_runs, reject_metadata: $reject_metadata ) ) );
 		$form                     = $service->form_payload();
 		$reject_metadata          = true;
-		$form['core_self_update'] = array(
-			'requested_mode' => 'auto',
-			'effective_mode' => 'disabled',
-			'reason'         => 'source_installation',
-			'last_check'     => 0,
-			'marker_version' => '1.0.0-beta.1',
-		);
+		$form['core_self_update'] = TroubleshootingTestFixtures::assoc( requested_mode: 'auto', effective_mode: 'disabled', reason: 'source_installation', last_check: 0, marker_version: '1.0.0-beta.1' );
 
 		$payload = $service->with_installation_context( $form );
-		self::assertSame( 0, $provider_runs );
-		self::assertFalse( $payload['ran'] );
-		self::assertSame( $form['core_self_update'], $payload['core_self_update'] );
+		self::assertSame( array( 0, false, $form['core_self_update'], '1970-01-01T00:00:00+00:00' ), array( $provider_runs, $payload['ran'], $payload['core_self_update'], $payload['installation_details']['Core updates']['Last check (UTC)'] ) );
 		self::assertArrayNotHasKey( 'GitHub provider', $payload['installation_details'] );
-		self::assertSame( '1970-01-01T00:00:00+00:00', $payload['installation_details']['Core updates']['Last check (UTC)'] );
 		self::assertArrayNotHasKey( 'Next check (UTC)', $payload['installation_details']['Core updates'] );
 		foreach ( $payload['installation_details'] as $heading => $rows ) {
 			self::assertStringContainsString( "\n" . $heading . "\n", $payload['report'], $heading );
@@ -114,19 +81,17 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( $payload, $service->with_installation_context( $payload ) );
 
 		$form['ran']            = true;
-		$form['results']        = array( $this->diagnostic_result( 'local.snapshot' )->to_array() );
+		$form['results']        = array( self::diagnostic_result( 'local.snapshot' )->to_array() );
 		$form['partial']        = true;
 		$form['partial_reason'] = 'provider_unavailable';
 		$ran                    = $service->with_installation_context( $form );
 		self::assertStringContainsString( 'Partial: yes', $ran['report'] );
 		self::assertStringContainsString( '[pass] local.snapshot | The check completed safely.', $ran['report'] );
-		self::assertSame( $payload['installation_details'], $ran['installation_details'] );
-		self::assertSame( 0, $provider_runs );
+		self::assertSame( array( $payload['installation_details'], 0 ), array( $ran['installation_details'], $provider_runs ) );
 
 		$empty_service = $this->service( array(), $this->local_fixture( array() ) );
 		$missing       = $empty_service->with_installation_context( $empty_service->form_payload() );
-		self::assertSame( 'Unavailable', $missing['installation_details']['Diagnostic Git provider']['Git provider'] );
-		self::assertFalse( $missing['ran'] );
+		self::assertSame( array( 'Unavailable', false ), array( $missing['installation_details']['Diagnostic Git provider']['Git provider'], $missing['ran'] ) );
 	}
 
 	public function test_valid_provider_identities_core_update_values_and_dev_versions_are_projected(): void {
@@ -141,7 +106,7 @@ final class TroubleshootingServiceTest extends TestCase {
 			$form['core_self_update']  = $core_self_update;
 			$rows                      = $service->with_installation_context( $form )['installation_details'];
 			self::assertSame( array( $label, $code ), array( $rows['Diagnostic Git provider']['Git provider'], $rows['Diagnostic Git provider']['Git provider code'] ), $code );
-			$this->assert_rows_same( $rows['Core updates'], $expected_core, $code );
+			TroubleshootingTestFixtures::assert_fields( $rows['Core updates'], $expected_core, $code );
 		}
 
 		$service = $this->service();
@@ -185,10 +150,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		$selected                  = is_string( $hostile ) ? $hostile : 'gh';
 		$form['selected_provider'] = $selected;
 		$form['providers']         = array( $selected => is_string( $hostile ) ? $hostile : 'Authorization: Bearer Canary12345678' );
-		$form['core_self_update']  = array_fill_keys( array_keys( self::CORE_UPDATE_SAMPLES ), $hostile ) + array(
-			'last_check' => '123456',
-			'secret'     => 'core-secret-canary',
-		);
+		$form['core_self_update']  = array_fill_keys( array_keys( self::CORE_UPDATE_SAMPLES ), $hostile ) + TroubleshootingTestFixtures::assoc( last_check: '123456', secret: 'core-secret-canary' );
 		$payload                   = $service->with_installation_context( $form );
 		$details                   = $payload['installation_details'];
 
@@ -196,9 +158,8 @@ final class TroubleshootingServiceTest extends TestCase {
 		if ( is_string( $hostile ) ) {
 			self::assertSame( 'Unavailable', $details['Diagnostic Git provider']['Git provider code'] );
 		}
-		$this->assert_rows_same( $details['Core updates'], array_fill_keys( array_merge( array_column( self::CORE_UPDATE_SAMPLES, 0 ), array( 'Last check (UTC)' ) ), 'Unavailable' ) );
-		$needles = is_string( $hostile ) && '' !== $hostile ? array( 'canary', 'private-owner/private-repository', $hostile ) : array( 'canary', 'private-owner/private-repository' );
-		$this->assert_strings_absent( $needles, $payload['report'] );
+		TroubleshootingTestFixtures::assert_fields( $details['Core updates'], array_fill_keys( array_merge( array_column( self::CORE_UPDATE_SAMPLES, 0 ), array( 'Last check (UTC)' ) ), 'Unavailable' ) );
+		TroubleshootingTestFixtures::assert_none_contained( is_string( $hostile ) && '' !== $hostile ? array( 'canary', 'private-owner/private-repository', $hostile ) : array( 'canary', 'private-owner/private-repository' ), $payload['report'] );
 		self::assertSame( $payload['report'], $service->with_installation_context( $payload )['report'] );
 	}
 
@@ -207,15 +168,10 @@ final class TroubleshootingServiceTest extends TestCase {
 		$service                  = $this->service( array( $this->provider( runs: $provider_runs, reject_metadata: $reject_metadata ) ) );
 		$form                     = $service->form_payload();
 		$reject_metadata          = true;
-		$form['core_self_update'] = array(
-			'last_successful_check' => 1699999000,
-			'last_check_outcome'    => 'failed',
-			'last_check_code'       => 'check_failed',
-			'check_cooldown_until'  => 1700000300,
-		);
+		$form['core_self_update'] = TroubleshootingTestFixtures::assoc( last_successful_check: 1699999000, last_check_outcome: 'failed', last_check_code: 'check_failed', check_cooldown_until: 1700000300 );
 		$labels                   = array( 'Last successful operator check (UTC)', 'Last operator check outcome', 'Last operator check code', 'Operator check cooldown until (UTC)' );
 		$rows                     = $service->with_installation_context( $form )['installation_details']['Core updates'];
-		$this->assert_fields( $rows, $labels, array( gmdate( 'c', 1699999000 ), 'failed', 'check_failed', gmdate( 'c', 1700000300 ) ) );
+		self::assert_fields( $rows, $labels, array( gmdate( 'c', 1699999000 ), 'failed', 'check_failed', gmdate( 'c', 1700000300 ) ) );
 		self::assertArrayNotHasKey( 'Next check (UTC)', $rows );
 
 		foreach ( array( 'success', 'skipped', 'unknown', 'rejected' ) as $outcome ) {
@@ -223,20 +179,15 @@ final class TroubleshootingServiceTest extends TestCase {
 			self::assertSame( $outcome, $service->with_installation_context( $form )['installation_details']['Core updates']['Last operator check outcome'], $outcome );
 		}
 
-		$form['core_self_update'] = array(
-			'last_successful_check' => 0,
-			'check_cooldown_until'  => 253402300800,
-			'last_check_outcome'    => 'injected',
-			'last_check_code'       => '/private/path',
-		);
+		$form['core_self_update'] = TroubleshootingTestFixtures::assoc( last_successful_check: 0, check_cooldown_until: 253402300800, last_check_outcome: 'injected', last_check_code: '/private/path' );
 		$payload                  = $service->with_installation_context( $form );
-		$this->assert_rows_same( $payload['installation_details']['Core updates'], array_fill_keys( $labels, 'Unavailable' ) );
+		TroubleshootingTestFixtures::assert_fields( $payload['installation_details']['Core updates'], array_fill_keys( $labels, 'Unavailable' ) );
 		self::assertStringNotContainsString( '/private/path', $payload['report'] );
 		self::assertSame( 0, $provider_runs );
 	}
 
 	public function test_activity_captures_actor_before_provider_work(): void {
-		$activity = $this->activity_store( $connection );
+		$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
 
 		$GLOBALS['ran_booster_package_operation_user_id'] = 17;
 		unset( $GLOBALS['ran_booster_feedback_test'] );
@@ -252,7 +203,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_activity_records_status_counts_using_registered_metadata_without_leaking_secrets(): void {
-		$activity        = $this->activity_store( $connection );
+		$activity        = TroubleshootingTestFixtures::activity_store( connection: $connection );
 		$reject_metadata = false;
 		$provider        = $this->provider(
 			'gh',
@@ -269,28 +220,27 @@ final class TroubleshootingServiceTest extends TestCase {
 		$payload         = ( new TroubleshootingService( $this->local_fixture(), $registry, activity: $activity ) )->diagnose( 'gh', 'credential-canary', 'private-owner/private-repository' );
 
 		self::assertCount( 8, $payload['results'] );
-		self::assertFalse( $payload['partial'] );
-		self::assertSame( 1, $provider_runs );
+		self::assertSame( array( false, 1 ), array( $payload['partial'], $provider_runs ) );
 		self::assertCount( 1, $connection->inserted );
-		$this->assert_fields( $connection->inserted[0], array( 'provider', 'subject_identity', 'subject_type', 'adoption_token' ), array( 'gh', 'gh', 'provider', null ) );
-		$writes = $this->activity_updates( $connection );
+		TroubleshootingTestFixtures::assert_assoc( $connection->inserted[0], provider: 'gh', subject_identity: 'gh', subject_type: 'provider', adoption_token: null );
+		$writes = self::activity_updates( $connection );
 		self::assertCount( 1, $writes );
 		self::assertSame( array( 'failed', 'diagnostics.failed' ), array_slice( $writes[0]['args'], 0, 2 ) );
-		$counts = $this->decode_json( (string) $writes[0]['args'][4] );
+		$counts = TroubleshootingTestFixtures::decode_json( (string) $writes[0]['args'][4] );
 		self::assertCount( 5, $counts );
-		$this->assert_fields( $counts, array( 'diagnostic_failed', 'diagnostic_not_configured', 'diagnostic_passed', 'diagnostic_warning', 'partial_reason' ), array( 1, 1, 5, 1, null ) );
+		TroubleshootingTestFixtures::assert_assoc( $counts, diagnostic_failed: 1, diagnostic_not_configured: 1, diagnostic_passed: 5, diagnostic_warning: 1, partial_reason: null );
 		$recorded = wp_json_encode( array( $connection->prepared, $connection->inserted ) );
 		self::assertIsString( $recorded );
-		$this->assert_strings_absent( array( 'private-exception-canary', 'credential-canary', 'private-owner/private-repository', 'Remote check failed.' ), $recorded );
+		TroubleshootingTestFixtures::assert_none_contained( array( 'private-exception-canary', 'credential-canary', 'private-owner/private-repository', 'Remote check failed.' ), $recorded );
 	}
 
 	public function test_partial_and_failed_storage_leave_diagnostic_budget_and_payload_unchanged(): void {
-		$activity = $this->activity_store( $connection );
-		$provider = $this->provider( 'gh', fn ( ProviderDiagnosticRequest $request ): array => $this->exhaust_remote_calls( $request ), runs: $provider_runs );
+		$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
+		$provider = $this->provider( 'gh', static fn ( ProviderDiagnosticRequest $request ): array => self::exhaust_remote_calls( $request ), runs: $provider_runs );
 		$service  = $this->service( array( $provider ), activity: $activity );
 		$payload  = $service->diagnose( 'gh', null, null );
 		self::assertSame( 'remote_calls_exhausted', $payload['partial_reason'] );
-		$writes = $this->activity_updates( $connection );
+		$writes = self::activity_updates( $connection );
 		self::assertSame( 'diagnostics.partial', $writes[0]['args'][1] );
 		self::assertStringContainsString( 'remote_calls_exhausted', (string) $writes[0]['args'][4] );
 		$connection->fail_insert = true;
@@ -300,16 +250,15 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_warning_and_not_configured_remain_distinct_from_passed(): void {
 		foreach ( array( array( 'pass', 'succeeded', 'diagnostics.passed' ), array( 'warning', 'rejected', 'diagnostics.warning' ), array( 'not_configured', 'skipped', 'diagnostics.not_configured' ) ) as [ $result_status, $status, $reason ] ) {
-			$activity = $this->activity_store( $connection );
+			$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
 			$provider = $this->provider( 'gh', static fn (): array => array( new ProviderDiagnosticResult( $result_status, 'gh.check', 'The check completed.', 'Review configuration.' ) ) );
 			$this->service( array( $provider ), activity: $activity )->diagnose( 'gh', null, null );
-			$writes = $this->activity_updates( $connection );
-			self::assertSame( array( $status, $reason, '' ), array_slice( $writes[0]['args'], 0, 3 ), $result_status );
+			self::assertSame( array( $status, $reason, '' ), array_slice( self::activity_updates( $connection )[0]['args'], 0, 3 ), $result_status );
 		}
 	}
 
 	public function test_passive_form_unexpected_failure_and_missing_provider_preserve_activity_boundaries(): void {
-		$activity  = $this->activity_store( $connection );
+		$activity  = TroubleshootingTestFixtures::activity_store( connection: $connection );
 		$exception = new RuntimeException( 'unexpected-private-canary' );
 		$provider  = $this->provider( runs: $provider_runs );
 		$service   = $this->service( array( $provider ), $this->local_fixture( on_run: static fn () => throw $exception ), activity: $activity );
@@ -317,15 +266,12 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertFalse( $service->form_payload()['ran'] );
 		self::assertCount( 0, $connection->inserted );
 		self::assertSame( $exception, self::assert_throws( RuntimeException::class, static fn (): array => $service->diagnose( 'gh', null, null ) ) );
-		self::assertSame( array(), $this->activity_updates( $connection ) );
-		self::assertSame( 'incomplete', $connection->inserted[0]['status'] );
-		self::assertSame( 0, $provider_runs );
+		self::assertSame( array( array(), 'incomplete', 0 ), array( self::activity_updates( $connection ), $connection->inserted[0]['status'], $provider_runs ) );
 
-		$missing_activity = $this->activity_store( $missing_connection );
+		$missing_activity = TroubleshootingTestFixtures::activity_store( connection: $missing_connection );
 		$missing_payload  = $this->service( array(), activity: $missing_activity )->diagnose( 'unknown-provider', null, null );
-		self::assertSame( 'provider_unavailable', $missing_payload['partial_reason'] );
+		self::assertSame( array( 'provider_unavailable', array() ), array( $missing_payload['partial_reason'], $missing_connection->inserted ) );
 		self::assertNotEmpty( $missing_payload['results'] );
-		self::assertSame( array(), $missing_connection->inserted );
 	}
 
 	public function test_form_payload_uses_safe_credential_labels_without_running_local_or_provider_checks(): void {
@@ -350,15 +296,11 @@ final class TroubleshootingServiceTest extends TestCase {
 		);
 		$payload  = $this->service( array( $provider ), $local, secrets: $secrets )->form_payload();
 
-		self::assertFalse( $payload['ran'] );
-		self::assertSame( array( 'gh' => 'GitHub fixture' ), $payload['providers'] );
-		self::assertSame( array( 'gh' ), array_keys( $payload['credentials'] ) );
+		self::assertSame( array( false, array( 'gh' => 'GitHub fixture' ), array( 'gh' ), 0, 0 ), array( $payload['ran'], $payload['providers'], array_keys( $payload['credentials'] ), $local_runs, $provider_runs ) );
 		self::assertCount( 1, $payload['credentials']['gh'] );
-		self::assertSame( array( 'id', 'label' ), array_keys( $payload['credentials']['gh'][0] ) );
-		self::assertSame( array( 'site-private', 'Site private access' ), array_values( $payload['credentials']['gh'][0] ) );
+		self::assertSame( array( array( 'id', 'label' ), array( 'site-private', 'Site private access' ) ), array( array_keys( $payload['credentials']['gh'][0] ), array_values( $payload['credentials']['gh'][0] ) ) );
 		self::assertArrayNotHasKey( 'configuration', $payload['credentials']['gh'][0] );
 		self::assertArrayNotHasKey( 'secret', $payload['credentials']['gh'][0] );
-		self::assertSame( array( 0, 0 ), array( $local_runs, $provider_runs ) );
 	}
 
 	public function test_runs_only_the_selected_provider_and_preserves_deterministic_order(): void {
@@ -366,53 +308,37 @@ final class TroubleshootingServiceTest extends TestCase {
 		$idle     = $this->provider( 'bb', runs: $idle_runs );
 		$payload  = $this->service( array( $selected, $idle ) )->diagnose( 'gh', 'private-profile', 'owner/repository' );
 
-		self::assertFalse( $payload['partial'] );
-		self::assertSame( array( 1, 0 ), array( $selected_runs, $idle_runs ) );
+		self::assertSame( array( false, 1, 0 ), array( $payload['partial'], $selected_runs, $idle_runs ) );
 		self::assertSame( array_merge( self::LOCAL_CODES, array( 'gh.connectivity', 'gh.credential' ) ), array_column( $payload['results'], 'code' ) );
-		$this->assert_strings_absent( array( 'private-profile', 'owner/repository' ), $payload['report'] );
+		TroubleshootingTestFixtures::assert_none_contained( array( 'private-profile', 'owner/repository' ), $payload['report'] );
 	}
 
-	/** @return array<string, array{string, ?string, string, int, string, bool, bool}> */
-	public static function pre_provider_partial_cases(): array {
-		return array(
-			'invalid provider'      => array( 'unknown-provider', null, 'provider_unavailable', 5, '', false, false ),
-			'malformed credential'  => array( 'gh', str_repeat( 'a', 129 ), 'provider_results_invalid', 5, 'gh', false, false ),
-			'local partial'         => array( 'gh', null, 'local_incomplete', 1, 'gh', true, false ),
-			'deadline before local' => array( 'gh', null, 'deadline_exhausted', 5, 'gh', false, true ),
-		);
-	}
-
-	#[DataProvider( 'pre_provider_partial_cases' )]
+	#[TestWith( array( 'unknown-provider', null, 'provider_unavailable', 5, '', false, false ), 'invalid provider' )]
+	#[TestWith( array( 'gh', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'provider_results_invalid', 5, 'gh', false, false ), 'malformed credential' )]
+	#[TestWith( array( 'gh', null, 'local_incomplete', 1, 'gh', true, false ), 'local partial' )]
+	#[TestWith( array( 'gh', null, 'deadline_exhausted', 5, 'gh', false, true ), 'deadline before local' )]
 	public function test_pre_provider_guard_stops_before_provider_work_with_partial_state( string $provider_arg, ?string $credential_id, string $expected_reason, int $expected_count, string $expected_selected, bool $local_partial, bool $expire_during_local ): void {
 		$now      = 0.0;
 		$provider = $this->provider( runs: $provider_runs );
 		$local    = $this->local_fixture(
-			$local_partial ? $this->diagnostic_results( 'local.multisite' ) : $this->local_results(),
+			$local_partial ? self::diagnostic_results( 'local.multisite' ) : self::local_results(),
 			$local_partial,
 			$expire_during_local ? static function () use ( &$now ): void {
 				$now = 11.0;
 			} : null
 		);
-		$payload  = $this->service( array( $provider ), $local, $expire_during_local ? $this->clock( $now ) : null )->diagnose( $provider_arg, $credential_id, null );
-
+		$payload  = $this->service( array( $provider ), $local, $expire_during_local ? self::clock( $now ) : null )->diagnose( $provider_arg, $credential_id, null );
 		self::assertSame( array( true, $expected_reason, $expected_selected, 0 ), array( $payload['partial'], $payload['partial_reason'], $payload['selected_provider'], $provider_runs ) );
 		self::assertCount( $expected_count, $payload['results'] );
 	}
 
-	/** @return array<string, array{bool, int}> */
-	public static function caught_remote_budget_cases(): array {
-		return array(
-			'translated into result'         => array( false, 6 ),
-			'followed by provider exception' => array( true, 5 ),
-		);
-	}
-
-	#[DataProvider( 'caught_remote_budget_cases' )]
+	#[TestWith( array( false, 6 ), 'translated into result' )]
+	#[TestWith( array( true, 5 ), 'followed by provider exception' )]
 	public function test_caught_sixth_claim_records_remote_budget_exhaustion( bool $throw_after_catch, int $expected_count ): void {
 		$observed_calls = null;
 		$provider       = $this->provider(
 			'gh',
-			function ( ProviderDiagnosticRequest $request ) use ( $throw_after_catch, &$observed_calls ): array {
+			static function ( ProviderDiagnosticRequest $request ) use ( $throw_after_catch, &$observed_calls ): array {
 				for ( $index = 0; $index < 6; ++$index ) {
 					try {
 						$request->claim_remote_call();
@@ -423,7 +349,7 @@ final class TroubleshootingServiceTest extends TestCase {
 						}
 					}
 				}
-				return $this->diagnostic_results( 'gh.connectivity' );
+				return self::diagnostic_results( 'gh.connectivity' );
 			}
 		);
 		$payload        = $this->service( array( $provider ) )->diagnose( 'gh', null, null );
@@ -432,38 +358,31 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertStringNotContainsString( 'canary', $payload['report'] );
 	}
 
-	/** @return array<string, array{list<string>, bool, 'none'|'diagnose'|'readiness', ?string, int, ?string, int}> */
-	public static function provider_limit_and_webhook_slot_cases(): array {
-		return array(
-			'clamps provider output without displacing local rows'  => array( array( 'gh.one', 'gh.two', 'gh.three', 'gh.four' ), false, 'none', 'result_limit_exhausted', 8, null, 0 ),
-			'discards provider rows returned after deadline'        => array( array( 'gh.late' ), false, 'diagnose', 'deadline_exhausted', 5, null, 0 ),
-			'webhook readiness uses final slot and shares deadline' => array( array( 'gh.connectivity', 'gh.credential' ), true, 'readiness', 'deadline_exhausted', 8, 'gh.webhook', 1 ),
-			'webhook readiness skipped when provider fills limit'   => array( array( 'gh.one', 'gh.two', 'gh.three' ), true, 'none', null, 8, null, 0 ),
-		);
-	}
-
 	/**
 	 * @param list<string>                  $provider_codes
 	 * @param 'none'|'diagnose'|'readiness' $expire_during
 	 */
-	#[DataProvider( 'provider_limit_and_webhook_slot_cases' )]
+	#[TestWith( array( array( 'gh.one', 'gh.two', 'gh.three', 'gh.four' ), false, 'none', 'result_limit_exhausted', 8, null, 0 ), 'clamps provider output without displacing local rows' )]
+	#[TestWith( array( array( 'gh.late' ), false, 'diagnose', 'deadline_exhausted', 5, null, 0 ), 'discards provider rows returned after deadline' )]
+	#[TestWith( array( array( 'gh.connectivity', 'gh.credential' ), true, 'readiness', 'deadline_exhausted', 8, 'gh.webhook', 1 ), 'webhook readiness uses final slot and shares deadline' )]
+	#[TestWith( array( array( 'gh.one', 'gh.two', 'gh.three' ), true, 'none', null, 8, null, 0 ), 'webhook readiness skipped when provider fills limit' )]
 	public function test_provider_limits_deadlines_and_webhook_readiness_slots( array $provider_codes, bool $with_webhook, string $expire_during, ?string $expected_reason, int $expected_count, ?string $expected_last_code, int $expected_readiness_runs ): void {
 		$now            = 0.0;
 		$readiness_runs = 0;
 		$diagnose       = 'diagnose' === $expire_during
-			? function () use ( &$now, $provider_codes ): array {
+			? static function () use ( &$now, $provider_codes ): array {
 				$now = 11.0;
-				return $this->diagnostic_results( ...$provider_codes );
+				return self::diagnostic_results( ...$provider_codes );
 			}
 			: $provider_codes;
 		$readiness      = 'readiness' === $expire_during
-			? function () use ( &$now ): ProviderDiagnosticResult {
+			? static function () use ( &$now ): ProviderDiagnosticResult {
 				$now = 11.0;
-				return $this->diagnostic_result( 'gh.webhook' );
+				return self::diagnostic_result( 'gh.webhook' );
 			}
 			: null;
 		$provider       = $with_webhook ? $this->webhook_provider( $provider_codes, $readiness, $readiness_runs ) : $this->provider( 'gh', $diagnose );
-		$payload        = $this->service( array( $provider ), clock: 'none' === $expire_during ? null : $this->clock( $now ) )->diagnose( 'gh', null, null );
+		$payload        = $this->service( array( $provider ), clock: 'none' === $expire_during ? null : self::clock( $now ) )->diagnose( 'gh', null, null );
 		$codes          = array_column( $payload['results'], 'code' );
 
 		self::assertSame( array( null !== $expected_reason, $expected_reason, $expected_readiness_runs ), array( $payload['partial'], $payload['partial_reason'], $readiness_runs ) );
@@ -475,7 +394,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_wrong_prefix_and_duplicate_provider_results_are_safely_rejected(): void {
-		foreach ( array( array( 'wrong prefix', $this->diagnostic_results( 'bb.wrong' ) ), array( 'duplicate code', $this->diagnostic_results( 'gh.same', 'gh.same' ) ), array( 'non-result item', array( 'not-a-result' ) ) ) as [ $case, $provider_results ] ) {
+		foreach ( array( array( 'wrong prefix', self::diagnostic_results( 'bb.wrong' ) ), array( 'duplicate code', self::diagnostic_results( 'gh.same', 'gh.same' ) ), array( 'non-result item', array( 'not-a-result' ) ) ) as [ $case, $provider_results ] ) {
 			$payload = $this->service( array( $this->provider( 'gh', static fn (): array => $provider_results ) ) )->diagnose( 'gh', null, null );
 			self::assertSame( 'provider_results_invalid', $payload['partial_reason'], $case );
 			self::assertSame( self::LOCAL_CODES, array_slice( array_column( $payload['results'], 'code' ), 0, 5 ), $case );
@@ -483,23 +402,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	public function test_retained_webhook_rejection_does_not_crowd_out_webhook_readiness_or_bleed_across_providers(): void {
-		$storage      = array(
-			'exists' => false,
-			'value'  => array(),
-		);
-		$store        = new WebhookStateStore(
-			static function ( string $option, mixed $expected, mixed $replacement, bool $was_present ) use ( &$storage ): bool {
-				unset( $option, $expected, $was_present );
-				$storage = array(
-					'exists' => true,
-					'value'  => $replacement,
-				);
-				return true;
-			},
-			static function () use ( &$storage ): array {
-				return $storage;
-			}
-		);
+		$store        = TroubleshootingTestFixtures::in_memory_webhook_store();
 		$provider     = $this->webhook_provider( array( 'gh.connectivity', 'gh.credential' ), readiness_runs: $readiness_runs );
 		$service      = $this->service( array( $provider ), $this->local_fixture( webhook_state: $store ) );
 		$assert_phase = static function ( string $label, int $expected_count, int $expected_readiness, bool $expect_rejection ) use ( $service, &$readiness_runs ): void {
@@ -521,7 +424,7 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_retained_server_results_survive_navigation_without_repeating_diagnostics(): void {
 		$this->allow_active_support_capabilities();
-		$runs     = $this->retained_runs( $memory );
+		$runs     = self::retained_runs( $memory );
 		$provider = $this->provider(
 			'gh',
 			static fn (): array => array(
@@ -530,29 +433,25 @@ final class TroubleshootingServiceTest extends TestCase {
 			),
 			runs: $provider_runs
 		);
-		$second   = $this->provider( 'bb', fn ( ProviderDiagnosticRequest $request ): array => $this->exhaust_remote_calls( $request ), runs: $second_runs );
+		$second   = $this->provider( 'bb', static fn ( ProviderDiagnosticRequest $request ): array => self::exhaust_remote_calls( $request ), runs: $second_runs );
 		$local    = $this->local_fixture( runs: $local_runs );
 		$service  = $this->service( array( $provider, $second ), $local, retained_runs: $runs );
 
 		$immediate = $service->diagnose( 'gh', 'credential-canary', 'private-owner/private-repository' );
-		$this->assert_rows_same( $immediate, array( 'retention_available' => true ) );
-		self::assertSame( 'Private project prose canary.', $immediate['results'][5]['message'] );
+		self::assertSame( array( true, 'Private project prose canary.' ), array( $immediate['retention_available'] ?? false, $immediate['results'][5]['message'] ) );
 
 		$partial = $service->diagnose( 'bb', null, null );
-		$this->assert_fields( $partial, array( 'partial_reason', 'retention_available' ), array( 'remote_calls_exhausted', true ) );
+		TroubleshootingTestFixtures::assert_assoc( $partial, partial_reason: 'remote_calls_exhausted', retention_available: true );
 		self::assertCount( 2, $runs->available()['runs'] );
 		self::assertSame( array( 'fail', 'provider.check' ), array( $runs->available()['runs'][0]['results'][5]['status'], $runs->available()['runs'][0]['results'][6]['code'] ) );
 
 		$reloaded       = new DiagnosticRunFixture( $memory );
 		$reloaded->time = $runs->time;
 		$captured       = $this->support_service( array( $provider, $second ), $local, $reloaded )->generate_support_report( array() );
-		$data           = $this->report_diagnostics( $captured['text'] )['retained'];
-		self::assertSame(
-			array( 'Included', 'gh.credential.invalid', true, true, 'remote_calls_exhausted' ),
-			array( $data['state'], $data['runs'][0]['results'][5]['code'], $data['runs'][0]['credential_selected'], $data['runs'][1]['partial'], $data['runs'][1]['partial_reason'] )
-		);
+		$data           = self::report_diagnostics( $captured['text'] )['retained'];
+		self::assertSame( array( 'Included', 'gh.credential.invalid', true, true, 'remote_calls_exhausted' ), array( $data['state'], $data['runs'][0]['results'][5]['code'], $data['runs'][0]['credential_selected'], $data['runs'][1]['partial'], $data['runs'][1]['partial_reason'] ) );
 		self::assertIsString( $memory->raw );
-		$this->assert_strings_absent( array( 'canary', 'private-owner/private-repository', 'gh.privatecanary' ), $memory->raw, $captured['text'] );
+		TroubleshootingTestFixtures::assert_none_contained( array( 'canary', 'private-owner/private-repository', 'gh.privatecanary' ), $memory->raw, $captured['text'] );
 		self::assertSame( array( 2, 2, 2 ), array( $provider_runs, $second_runs, $local_runs ) );
 	}
 
@@ -561,18 +460,16 @@ final class TroubleshootingServiceTest extends TestCase {
 		$requests = array();
 		$first    = $this->recording_provider( 'gh', $requests, array( 'gh.basic' ), runs: $first_runs );
 		$second   = $this->recording_provider( 'bb', $requests, array( 'bb.basic' ), runs: $second_runs );
-		$runs     = $this->retained_runs( $memory );
+		$runs     = self::retained_runs( $memory );
 		$local    = $this->local_fixture( support_runs: $support_runs );
 		$report   = $this->support_service( array( $first, $second ), $local, $runs )->generate_support_report( array() )['text'];
 
-		self::assertSame( array( 1, 1, 1 ), array( $support_runs, $first_runs, $second_runs ) );
+		self::assertSame( array( 1, 1, 1, null ), array( $support_runs, $first_runs, $second_runs, $memory->raw ) );
 		self::assertCount( 2, $requests );
 		foreach ( $requests as $index => $request ) {
-			self::assertNull( $request->get_credential_id(), 'request #' . $index );
-			self::assertNull( $request->get_repository(), 'request #' . $index );
+			self::assertSame( array( null, null ), array( $request->get_credential_id(), $request->get_repository() ), 'request #' . $index );
 		}
-		self::assertNull( $memory->raw );
-		$data = $this->report_diagnostics( $report )['fresh'];
+		$data = self::report_diagnostics( $report )['fresh'];
 		self::assertSame( 'completed', $data['state'] );
 		self::assertEqualsCanonicalizing( array( 'GitHub', 'Bitbucket Cloud' ), array_column( $data['providers'], 'provider' ) );
 	}
@@ -580,13 +477,13 @@ final class TroubleshootingServiceTest extends TestCase {
 	public function test_support_capture_stops_after_local_partial_and_exports_provider_failure_states(): void {
 		$this->allow_active_support_capabilities();
 		$provider = $this->provider( 'gh', static fn (): array => throw new RuntimeException( 'provider-private-canary' ), runs: $provider_runs );
-		$local    = $this->local_fixture( $this->diagnostic_results( 'local.partial' ), true, support_runs: $support_runs );
-		$diag     = $this->report_diagnostics( $this->support_service( array( $provider ), $local )->generate_support_report( array() )['text'] );
+		$local    = $this->local_fixture( self::diagnostic_results( 'local.partial' ), true, support_runs: $support_runs );
+		$diag     = self::report_diagnostics( $this->support_service( array( $provider ), $local )->generate_support_report( array() )['text'] );
 		self::assertSame( array( 1, 0, 'local_incomplete', array() ), array( $support_runs, $provider_runs, $diag['fresh']['state'], $diag['fresh']['providers'] ) );
 		self::assertContains( 'local_incomplete', $diag['coverage_reasons'] );
 
 		$report = $this->support_service( array( $provider ) )->generate_support_report( array() )['text'];
-		$diag   = $this->report_diagnostics( $report );
+		$diag   = self::report_diagnostics( $report );
 		self::assertSame( 'provider_unavailable', $diag['fresh']['providers'][0]['state'] );
 		self::assertContains( 'provider_unavailable', $diag['coverage_reasons'] );
 		self::assertStringNotContainsString( 'provider-private-canary', $report );
@@ -602,14 +499,14 @@ final class TroubleshootingServiceTest extends TestCase {
 				$provider       = $this->provider( 'gh', static fn (): array => throw new RuntimeException( 'provider-secret-canary Authorization: Bearer token123', 88 ), runs: $provider_runs );
 
 				$local_report  = $this->support_service( array( $provider ), $throwing_local, capture: $capture, report_clock: $clock )->generate_support_report( array() )['text'];
-				$local_decoded = $this->decode_json( $local_report );
+				$local_decoded = TroubleshootingTestFixtures::decode_json( $local_report );
 				self::assertSame( array( 'local_incomplete', 0 ), array( $local_decoded['sections']['diagnostics']['data']['fresh']['state'], $provider_runs ) );
 				self::assertCount( 1, $local_decoded['sections']['logging']['data']['entries'] );
 				$entry = $local_decoded['sections']['logging']['data']['entries'][0];
 				self::assertSame( array( 'local diagnostic operation failed', 'support_report_local_diagnostics', '77' ), array( $entry['message'], $entry['step'], $entry['cause'] ) );
 
 				$provider_report  = $this->support_service( array( $provider ), capture: $capture, report_clock: $clock )->generate_support_report( array() )['text'];
-				$provider_decoded = $this->decode_json( $provider_report );
+				$provider_decoded = TroubleshootingTestFixtures::decode_json( $provider_report );
 				self::assertSame( 'provider_unavailable', $provider_decoded['sections']['diagnostics']['data']['fresh']['providers'][0]['state'] );
 				self::assertCount( 2, $provider_decoded['sections']['logging']['data']['entries'] );
 				$entry = $provider_decoded['sections']['logging']['data']['entries'][1];
@@ -617,7 +514,7 @@ final class TroubleshootingServiceTest extends TestCase {
 
 				$raw_capture = implode( "\n", array_column( $capture->snapshot()['entries'], 'line' ) );
 				self::assertStringContainsString( '"provider":"gh"', $raw_capture );
-				$this->assert_strings_absent( array( 'local-secret-canary', 'provider-secret-canary', '/var/www/wp-config.php', 'ghp_secret1234567890', 'Authorization', 'token123' ), $raw_capture, $local_report, $provider_report );
+				TroubleshootingTestFixtures::assert_none_contained( array( 'local-secret-canary', 'provider-secret-canary', '/var/www/wp-config.php', 'ghp_secret1234567890', 'Authorization', 'token123' ), $raw_capture, $local_report, $provider_report );
 				self::assertStringNotContainsString( 'RuntimeException', $provider_report );
 			}
 		);
@@ -628,12 +525,10 @@ final class TroubleshootingServiceTest extends TestCase {
 		$this->with_temp_capture(
 			'ran-fresh-support-ro-path-canary-',
 			function ( TemporaryDebugCapture $capture, string $directory ): void {
-				$throwing_local = $this->local_fixture( on_support_run: static fn () => throw new RuntimeException( 'local-secret-canary ' . __FILE__, 77 ) );
-				$service        = $this->support_service( array(), $throwing_local, capture: $capture, report_clock: static fn (): float => 1700000000.0 );
-				$report         = self::assert_no_php_warnings( static fn (): string => $service->generate_support_report( array() )['text'] );
-
-				self::assertSame( 'local_incomplete', $this->report_diagnostics( $report )['fresh']['state'] );
-				$this->assert_strings_absent( array( $directory, 'ran-fresh-support-ro-path-canary', 'local-secret-canary' ), $report );
+				$service = $this->support_service( array(), $this->local_fixture( on_support_run: static fn () => throw new RuntimeException( 'local-secret-canary ' . __FILE__, 77 ) ), capture: $capture, report_clock: static fn (): float => 1700000000.0 );
+				$report  = self::assert_no_php_warnings( static fn (): string => $service->generate_support_report( array() )['text'] );
+				self::assertSame( 'local_incomplete', self::report_diagnostics( $report )['fresh']['state'] );
+				TroubleshootingTestFixtures::assert_none_contained( array( $directory, 'ran-fresh-support-ro-path-canary', 'local-secret-canary' ), $report );
 			},
 			read_only: true
 		);
@@ -641,23 +536,22 @@ final class TroubleshootingServiceTest extends TestCase {
 
 	public function test_retention_failure_or_scope_change_preserves_immediate_diagnostics(): void {
 		foreach ( array( array( 'storage refuses write', true, false ), array( 'scope changes mid-run', false, true ) ) as [ $case, $refuse_storage, $mutate_scope ] ) {
-			$runs     = $this->retained_runs( $memory, refuse: $refuse_storage );
+			$runs     = self::retained_runs( $memory, refuse: $refuse_storage );
 			$provider = $this->provider(
 				'gh',
-				function () use ( $runs, $mutate_scope ): array {
+				static function () use ( $runs, $mutate_scope ): array {
 					if ( $mutate_scope ) {
 						$runs->identity = array(
 							'site' => 1,
 							'user' => 2,
 						);
 					}
-					return $this->diagnostic_results( 'gh.check' );
+					return self::diagnostic_results( 'gh.check' );
 				}
 			);
 			$service  = $this->service( array( $provider ), retained_runs: $runs );
 			$result   = $service->diagnose( 'gh', null, null );
-			$this->assert_fields( $result, array( 'retention_available', 'ran' ), array( false, true ), $case );
-			self::assertSame( array( 'gh.check', null ), array( $result['results'][5]['code'], $memory->raw ), $case );
+			self::assertSame( array( false, true, 'gh.check', null ), array( $result['retention_available'] ?? null, $result['ran'], $result['results'][5]['code'], $memory->raw ), $case );
 			self::assertCount( 6, $result['results'], $case );
 
 			if ( $refuse_storage ) {
@@ -674,10 +568,7 @@ final class TroubleshootingServiceTest extends TestCase {
 		$reject_metadata = true;
 		$service         = new TroubleshootingService( $this->local_fixture( runs: $local_runs ), $registry, secrets: $this->secrets_fixture( array(), profile_reads: $profile_reads, maintenance_reads: $maintenance_reads ) );
 
-		[ $facts, $options_read ] = $this->record_option_reads(
-			static fn (): array => $service->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) )
-		);
-
+		[ $facts, $options_read ] = self::record_option_reads( static fn (): array => $service->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) ) );
 		self::assertSame( array( array(), array( 'status' => 'not_checked' ), 'Not set', false, null ), array( $facts['credentials'], $facts['storage'], $facts['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'], $facts['ran'], $facts['github_supplier'] ) );
 		self::assertArrayHasKey( 'PHP', $facts['environment'] );
 		foreach ( array( 'RAN_BOOSTER_PROVIDER_API_VERSION', 'RAN_BOOSTER_ADDON_API_VERSION', 'RAN_BOOSTER_ADMIN_INTERACTION_API_VERSION', 'RAN_BOOSTER_PORTABILITY_API_VERSION', 'RAN_BOOSTER_RUNTIME_MODE' ) as $constant ) {
@@ -689,53 +580,42 @@ final class TroubleshootingServiceTest extends TestCase {
 		self::assertSame( array( 0, 0 ), array( $provider_runs, $maintenance_reads ) );
 	}
 
-	/** @return array<string, array{mixed, string}> */
-	public static function installation_failure_email_constant_cases(): array {
-		return array(
-			'true constant'  => array( true, 'Enabled; source=code; locked' ),
-			'false constant' => array( false, 'Disabled; source=code; locked' ),
-			'invalid string' => array( 'yes', 'Invalid; effective default Enabled' ),
-		);
-	}
-
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	#[DataProvider( 'installation_failure_email_constant_cases' )]
+	#[TestWith( array( true, 'Enabled; source=code; locked' ), 'true constant' )]
+	#[TestWith( array( false, 'Disabled; source=code; locked' ), 'false constant' )]
+	#[TestWith( array( 'yes', 'Invalid; effective default Enabled' ), 'invalid string' )]
 	public function test_installation_payload_reports_deployment_failure_emails_constant_without_reading_preferences_option( mixed $constant_value, string $expected ): void {
 		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', $constant_value );
-		[ $facts, $options_read ] = $this->record_option_reads(
-			fn (): array => $this->service( array() )->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) )
-		);
-
+		[ $facts, $options_read ] = self::record_option_reads( fn (): array => $this->service( array() )->installation_payload( array( 'message' => null ), array( 'status' => 'not_checked' ) ) );
 		self::assertSame( $expected, $facts['environment']['RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS'] );
 		self::assertNotContains( GeneralPreferenceStore::OPTION_NAME, $options_read );
 	}
 
 	public function test_retained_implementation_attribution_does_not_change_with_replacement_class(): void {
-		$runs = $this->retained_runs();
+		$runs = self::retained_runs();
 		$this->service( array( $this->provider() ), retained_runs: $runs )->diagnose( 'gh', null, null );
-
 		$attribution = $runs->available()['runs'][0]['implementation'];
 		$current     = new InstallationFacts( new ProviderRegistry( array( $this->webhook_provider( array( 'gh.connectivity' ) ) ) ) );
 		self::assertNotSame( $attribution, $current->implementation( 'gh' ) );
 
 		$report = ( new SupportReport( $current, $runs ) )->generate( array() );
 		self::assertStringContainsString( 'Implementation 1', $report['text'] );
-		self::assertSame( 'Implementation 2', $this->report_diagnostics( $report['text'] )['retained']['runs'][0]['implementation'] );
+		self::assertSame( 'Implementation 2', self::report_diagnostics( $report['text'] )['retained']['runs'][0]['implementation'] );
 		self::assertStringNotContainsString( $attribution, $report['text'] );
 		self::assertSame( $attribution, $runs->available()['runs'][0]['implementation'] );
 	}
 
 	public function test_missing_report_collector_returns_valid_json_without_active_checks(): void {
 		$report = $this->service( array( $this->provider( runs: $provider_runs ) ), $this->local_fixture( support_runs: $support_runs ) )->generate_support_report( array() );
-		$data   = $this->decode_json( $report['text'] );
+		$data   = TroubleshootingTestFixtures::decode_json( $report['text'] );
 		self::assertSame( array( 2, 'Unavailable', array(), 0, 0 ), array( $data['schema_version'], $data['coverage'], $data['sections'], $support_runs, $provider_runs ) );
 		self::assertMatchesRegularExpression( '/^ran-booster-support-\d{8}-\d{6}\.json$/', $report['filename'] );
 	}
 
 	public function test_omitted_provider_runs_core_and_all_registered_providers_with_retention_and_activity(): void {
-		$activity    = $this->activity_store( $connection );
-		$runs        = $this->retained_runs();
+		$activity    = TroubleshootingTestFixtures::activity_store( connection: $connection );
+		$runs        = self::retained_runs();
 		$gh_requests = array();
 		$bb_requests = array();
 		$github      = $this->recording_provider( 'gh', $gh_requests, array( 'gh.connectivity' ), runs: $github_runs );
@@ -743,68 +623,55 @@ final class TroubleshootingServiceTest extends TestCase {
 		$service     = $this->service( array( $github, $bitbucket ), $this->local_fixture( runs: $local_runs ), activity: $activity, retained_runs: $runs );
 
 		self::assertSame( '', $service->form_payload()['selected_provider'], 'Multi-provider form defaults to all registered providers.' );
-
-		// Submitting a credential or repository across multiple providers without picking a provider returns a validation error and preserves input.
-		$this->assert_fields(
-			$service->diagnose( null, 'cross-provider-cred', 'owner/typed-repo' ),
-			array( 'ran', 'selected_provider', 'credential_id', 'repository', 'validation_error' ),
-			array( false, '', 'cross-provider-cred', 'owner/typed-repo', 'Choose a Git provider before checking a saved credential or repository.' )
-		);
+		TroubleshootingTestFixtures::assert_assoc( $service->diagnose( null, 'cross-provider-cred', 'owner/typed-repo' ), ran: false, selected_provider: '', credential_id: 'cross-provider-cred', repository: 'owner/typed-repo', validation_error: 'Choose a Git provider before checking a saved credential or repository.' );
 		self::assertSame( array( 0, 0, 0, array(), array() ), array( $local_runs, $github_runs, $bitbucket_runs, $connection->inserted, $runs->available()['runs'] ) );
 
-		// Multi-provider sweep without optional inputs runs Core once and checks every registered provider.
 		$payload = $service->diagnose( null, null, null );
-		$this->assert_fields( $payload, array( 'ran', 'partial', 'selected_provider', 'retention_available' ), array( true, false, '', true ) );
+		TroubleshootingTestFixtures::assert_assoc( $payload, ran: true, partial: false, selected_provider: '', retention_available: true );
 		self::assertSame( array( 1, 1, 1 ), array( $local_runs, $github_runs, $bitbucket_runs ) );
 		foreach ( array( array( 'gh', $gh_requests[0] ), array( 'bb', $bb_requests[0] ) ) as [ $code, $request ] ) {
-			self::assertNull( $request->get_credential_id(), $code );
-			self::assertNull( $request->get_repository(), $code );
+			self::assertSame( array( null, null ), array( $request->get_credential_id(), $request->get_repository() ), $code );
 		}
 		self::assertSame( array_merge( self::LOCAL_CODES, array( 'bb.connectivity', 'gh.connectivity' ) ), array_column( $payload['results'], 'code' ) );
 		self::assertCount( 2, $runs->available()['runs'] );
 		self::assertSame( array( 'bb', 'gh' ), array_column( $connection->inserted, 'provider' ) );
 
-		// Mid-sweep deadline exhaustion preserves an uncontacted provider's prior retained run and logs no false Activity failure for it.
 		$now                              = 100.0;
 		$slow_bitbucket                   = $this->provider(
 			'bb',
-			function () use ( &$now ): array {
+			static function () use ( &$now ): array {
 				$now += ProviderDiagnosticRequest::MAX_SECONDS + 1.0;
-				return $this->diagnostic_results( 'bb.connectivity' );
+				return self::diagnostic_results( 'bb.connectivity' );
 			},
 			runs: $slow_bb_runs
 		);
 		$uncontacted_github               = $this->provider( 'gh', array( 'gh.connectivity' ), runs: $uncontacted_gh_runs );
-		[ $deadline_runs, $prior_gh_run ] = $this->assert_sweep_budget_skips_uncontacted( 'gh', $uncontacted_github, $uncontacted_gh_runs, array( $uncontacted_github, $slow_bitbucket ), 'deadline_exhausted', array( 'bb' ), $this->clock( $now ) );
+		[ $deadline_runs, $prior_gh_run ] = $this->assert_sweep_budget_skips_uncontacted( 'gh', $uncontacted_github, $uncontacted_gh_runs, array( $uncontacted_github, $slow_bitbucket ), 'deadline_exhausted', array( 'bb' ), self::clock( $now ) );
 		self::assertSame( 1, $slow_bb_runs );
-		self::assertArrayHasKey( 'bb', $this->runs_by_provider( $deadline_runs ) );
+		self::assertArrayHasKey( 'bb', self::runs_by_provider( $deadline_runs ) );
 
-		// Early local_incomplete stops before any provider starts and leaves prior retained runs and Activity untouched.
-		$local_fail_activity = $this->activity_store( $local_fail_connection );
-		$local_fail_payload  = $this->service( array( $uncontacted_github, $slow_bitbucket ), $this->local_fixture( $this->diagnostic_results( 'local.one' ), partial: true ), activity: $local_fail_activity, retained_runs: $deadline_runs )->diagnose( null );
-		self::assertSame( array( 'local_incomplete', array(), $prior_gh_run ), array( $local_fail_payload['partial_reason'], $local_fail_connection->inserted, $this->runs_by_provider( $deadline_runs )['gh'] ) );
+		$local_fail_activity = TroubleshootingTestFixtures::activity_store( connection: $local_fail_connection );
+		$local_fail_payload  = $this->service( array( $uncontacted_github, $slow_bitbucket ), $this->local_fixture( self::diagnostic_results( 'local.one' ), partial: true ), activity: $local_fail_activity, retained_runs: $deadline_runs )->diagnose( null );
+		self::assertSame( array( 'local_incomplete', array(), $prior_gh_run ), array( $local_fail_payload['partial_reason'], $local_fail_connection->inserted, self::runs_by_provider( $deadline_runs )['gh'] ) );
 
-		// Exhausting the shared 20-call sweep cap skips remaining providers without touching their retained runs or Activity.
 		$pe_fixture   = $this->provider( 'pe', array( 'pe.connectivity' ), runs: $pe_runs );
 		$call_burners = array_map(
 			fn ( string $code ): RepositoryProvider => $this->provider(
 				$code,
-				function ( ProviderDiagnosticRequest $request ) use ( $code ): array {
-					$this->exhaust_remote_calls( $request, ProviderDiagnosticRequest::MAX_REMOTE_CALLS );
-					return $this->diagnostic_results( $code . '.connectivity' );
+				static function ( ProviderDiagnosticRequest $request ) use ( $code ): array {
+					self::exhaust_remote_calls( $request, ProviderDiagnosticRequest::MAX_REMOTE_CALLS );
+					return self::diagnostic_results( $code . '.connectivity' );
 				}
 			),
 			array( 'pa', 'pb', 'pc', 'pd' )
 		);
 		$this->assert_sweep_budget_skips_uncontacted( 'pe', $pe_fixture, $pe_runs, array_merge( $call_burners, array( $pe_fixture ) ), 'remote_calls_exhausted', array( 'pa', 'pb', 'pc', 'pd' ) );
 
-		// Single registered provider resolves cleanly when provider is omitted and preserves credential/repo targeting.
 		$single_requests = array();
 		$single_payload  = $this->service( array( $this->recording_provider( 'gh', $single_requests, array( 'gh.credential' ) ) ) )->diagnose( null, 'sole-cred', 'owner/repo' );
 		self::assertSame( array( 'gh', 'sole-cred', 'owner/repo' ), array( $single_payload['selected_provider'], $single_requests[0]->get_credential_id(), $single_requests[0]->get_repository() ) );
 
-		// Zero registered providers returns local results cleanly with provider_unavailable and zero Activity rows.
-		$empty_activity = $this->activity_store( $empty_connection );
+		$empty_activity = TroubleshootingTestFixtures::activity_store( connection: $empty_connection );
 		$empty_payload  = $this->service( array(), activity: $empty_activity )->diagnose( null, null, null );
 		self::assertSame( array( 'provider_unavailable', array() ), array( $empty_payload['partial_reason'], $empty_connection->inserted ) );
 		self::assertCount( 5, $empty_payload['results'] );
@@ -831,54 +698,37 @@ final class TroubleshootingServiceTest extends TestCase {
 			$catalog->register( $provider_code, new StandardCredentialPolicy( $provider_code, $classic_kind, constant_names: array( $constant ), from_constants: $resolver ), null );
 		}
 
-		$this->with_temp_dir(
-			'ran-booster-troubleshooting-invalid-const-',
-			array( 'secrets.json', 'secrets.json.lock' ),
-			function ( string $directory ) use ( $catalog, $leaked_token, $gh_error, $gh_remediation ): void {
-				$path = $directory . '/secrets.json';
-				try {
-					$saved_id = SecretsFileTestFactory::create( $path, array(), $catalog )->save_credential(
-						'gh',
-						null,
-						array(
-							'label'         => 'Saved classic token',
-							'kind'          => 'classic',
-							'configuration' => array(),
-						),
-						'ghp_' . str_repeat( 'a', 36 ),
-						true
-					);
-					$secrets  = SecretsFileTestFactory::create(
-						$path,
-						array(
-							'RAN_BOOSTER_GH_TOKEN' => false,
-							'RAN_BOOSTER_BB_TOKEN' => $leaked_token,
-						),
-						$catalog
-					);
-					$service  = $this->service( array( $this->provider( 'gh', array( 'gh.credential.not_configured' ) ), $this->provider( 'bb', array( 'bb.credential.not_configured' ) ) ), secrets: $secrets );
-					$gh_creds = $service->form_payload()['credentials']['gh'] ?? null;
-					self::assertIsArray( $gh_creds );
-					self::assertCount( 1, $gh_creds );
-					self::assertSame( array( 'id', 'label' ), array_keys( $gh_creds[0] ) );
-					self::assertSame( array( $saved_id, 'Saved classic token' ), array_values( $gh_creds[0] ) );
+		$path = $this->make_temp_dir( 'ran-booster-troubleshooting-invalid-const-' ) . '/secrets.json';
+		try {
+			$saved_id = SecretsFileTestFactory::create( $path, array(), $catalog )->save_credential( 'gh', null, TroubleshootingTestFixtures::assoc( label: 'Saved classic token', kind: 'classic', configuration: array() ), 'ghp_' . str_repeat( 'a', 36 ), true );
+			$secrets  = SecretsFileTestFactory::create(
+				$path,
+				array(
+					'RAN_BOOSTER_GH_TOKEN' => false,
+					'RAN_BOOSTER_BB_TOKEN' => $leaked_token,
+				),
+				$catalog
+			);
+			$service  = $this->service( array( $this->provider( 'gh', array( 'gh.credential.not_configured' ) ), $this->provider( 'bb', array( 'bb.credential.not_configured' ) ) ), secrets: $secrets );
+			$gh_creds = $service->form_payload()['credentials']['gh'] ?? null;
+			self::assertIsArray( $gh_creds );
+			self::assertCount( 1, $gh_creds );
+			self::assertSame( array( array( 'id', 'label' ), array( $saved_id, 'Saved classic token' ) ), array( array_keys( $gh_creds[0] ), array_values( $gh_creds[0] ) ) );
 
-					$constant_warnings = static fn ( array $payload ): array => array_values( array_filter( $payload['results'], static fn ( array $row ): bool => 'local.credential_constant.invalid' === $row['code'] ) );
-					$warnings          = $constant_warnings( $service->diagnose( 'gh' ) );
-					self::assertCount( 1, $warnings );
-					self::assertSame( array( ProviderDiagnosticResult::WARNING, $gh_error, $gh_remediation ), array( $warnings[0]['status'], $warnings[0]['message'], $warnings[0]['remediation'] ) );
+			$constant_warnings = static fn ( array $payload ): array => array_values( array_filter( $payload['results'], static fn ( array $row ): bool => 'local.credential_constant.invalid' === $row['code'] ) );
+			$warnings          = $constant_warnings( $service->diagnose( 'gh' ) );
+			self::assertCount( 1, $warnings );
+			self::assertSame( array( ProviderDiagnosticResult::WARNING, $gh_error, $gh_remediation ), array( $warnings[0]['status'], $warnings[0]['message'], $warnings[0]['remediation'] ) );
 
-					$sweep          = $service->diagnose( null );
-					$sweep_warnings = $constant_warnings( $sweep );
-					self::assertCount( 2, $sweep_warnings );
-					self::assertSame( array( 'Provider credential constants could not be validated.', $gh_error ), array_column( $sweep_warnings, 'message' ) );
-					self::assertSame( array( 'Fix or remove RAN_BOOSTER_BB_TOKEN in wp-config.php, or use a saved credential instead.', $gh_remediation ), array_column( $sweep_warnings, 'remediation' ) );
-					$this->assert_strings_absent( array( $leaked_token, 'Hostile provider failure' ), $sweep['report'], $sweep_warnings[0]['message'] );
-				} finally {
-					InMemorySiteKeyStore::reset( $path );
-				}
-			}
-		);
+			$sweep          = $service->diagnose( null );
+			$sweep_warnings = $constant_warnings( $sweep );
+			self::assertCount( 2, $sweep_warnings );
+			self::assertSame( array( 'Provider credential constants could not be validated.', $gh_error ), array_column( $sweep_warnings, 'message' ) );
+			self::assertSame( array( 'Fix or remove RAN_BOOSTER_BB_TOKEN in wp-config.php, or use a saved credential instead.', $gh_remediation ), array_column( $sweep_warnings, 'remediation' ) );
+			TroubleshootingTestFixtures::assert_none_contained( array( $leaked_token, 'Hostile provider failure' ), $sweep['report'], $sweep_warnings[0]['message'] );
+		} finally {
+			InMemorySiteKeyStore::reset( $path );
+		}
 	}
 
 	private function allow_active_support_capabilities(): void {
@@ -887,17 +737,30 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	/** @return list<ProviderDiagnosticResult> */
-	private function local_results(): array {
-		return $this->diagnostic_results( ...self::LOCAL_CODES );
+	private static function local_results(): array {
+		return self::diagnostic_results( ...self::LOCAL_CODES );
 	}
 
 	/** @return list<ProviderDiagnosticResult> */
-	private function diagnostic_results( string ...$codes ): array {
-		return array_map( fn ( string $code ): ProviderDiagnosticResult => $this->diagnostic_result( $code ), array_values( $codes ) );
+	private static function diagnostic_results( string ...$codes ): array {
+		return array_map( static fn ( string $code ): ProviderDiagnosticResult => self::diagnostic_result( $code ), array_values( $codes ) );
 	}
 
-	private function diagnostic_result( string $code ): ProviderDiagnosticResult {
+	private static function diagnostic_result( string $code ): ProviderDiagnosticResult {
 		return new ProviderDiagnosticResult( ProviderDiagnosticResult::PASSED, $code, 'The check completed safely.', 'No action is required.' );
+	}
+
+	/** @param Closure(ProviderDiagnosticRequest): array<int, mixed> $on_run */
+	private static function diagnostics_stub( Closure $on_run ): ProviderDiagnostics {
+		return new class( $on_run ) implements ProviderDiagnostics {
+			/** @param Closure(ProviderDiagnosticRequest): array<int, mixed> $on_run */
+			public function __construct( private readonly Closure $on_run ) {}
+			public function diagnose( ProviderDiagnosticRequest $request ): array {
+				/** @var list<ProviderDiagnosticResult> $results */
+				$results = ( $this->on_run )( $request );
+				return $results;
+			}
+		};
 	}
 
 	/**
@@ -909,11 +772,10 @@ final class TroubleshootingServiceTest extends TestCase {
 		$runs         = 0;
 		$support_runs = 0;
 		$response     = array(
-			'results' => $results ?? $this->local_results(),
+			'results' => $results ?? self::local_results(),
 			'partial' => $partial,
 		);
-
-		$hook = static function ( int &$counter, ?Closure $callback ): Closure {
+		$hook         = static function ( int &$counter, ?Closure $callback ): Closure {
 			return static function () use ( &$counter, $callback ): void {
 				++$counter;
 				if ( null !== $callback ) {
@@ -927,12 +789,10 @@ final class TroubleshootingServiceTest extends TestCase {
 			public function __construct( private readonly array $response, private readonly Closure $run_hook, private readonly Closure $support_hook, ?WebhookStateStore $webhook_state ) {
 				parent::__construct( new SecretsFile( '/unused/ran-booster-troubleshooting.php', array() ), webhook_state: $webhook_state );
 			}
-
 			public function diagnose(): array {
 				( $this->run_hook )();
 				return $this->response;
 			}
-
 			public function diagnose_for_support_report(): array {
 				( $this->support_hook )();
 				return $this->response;
@@ -948,7 +808,6 @@ final class TroubleshootingServiceTest extends TestCase {
 	private function secrets_fixture( array $profiles, ?int &$profile_reads = null, ?int &$maintenance_reads = null ): SecretsFile {
 		$profile_reads     = 0;
 		$maintenance_reads = 0;
-
 		return new class(
 			$profiles,
 			static function () use ( &$profile_reads ): void {
@@ -962,22 +821,18 @@ final class TroubleshootingServiceTest extends TestCase {
 			public function __construct( private readonly array $profiles, private readonly Closure $on_profile, private readonly Closure $on_maintenance ) {
 				parent::__construct( '/unused/ran-booster-troubleshooting-secrets.php', array() );
 			}
-
 			public function verify_and_secure(): bool {
 				( $this->on_maintenance )();
 				throw new RuntimeException( 'Standing facts must not authenticate or secure storage.' );
 			}
-
 			public function recovery_credentials_fit_at( string $path ): bool {
 				unset( $path );
 				( $this->on_maintenance )();
 				throw new RuntimeException( 'Standing facts must not inspect recovery storage.' );
 			}
-
 			public function credential_profiles( ProviderCode|string $provider ): array {
 				( $this->on_profile )();
 				$code = $provider instanceof ProviderCode ? $provider->value : $provider;
-
 				return isset( $this->profiles[ $code ] ) ? array( $this->profiles[ $code ]['id'] => $this->profiles[ $code ] ) : array();
 			}
 		};
@@ -991,39 +846,24 @@ final class TroubleshootingServiceTest extends TestCase {
 		$runs     = 0;
 		$callback = match ( true ) {
 			$diagnose instanceof Closure => $diagnose,
-			is_array( $diagnose )        => fn (): array => $this->diagnostic_results( ...$diagnose ),
+			is_array( $diagnose )        => static fn (): array => self::diagnostic_results( ...$diagnose ),
 			default                      => static fn (): array => array(),
 		};
 
-		return new class(
-			$code,
-			static function ( ProviderDiagnosticRequest $request ) use ( &$runs, $callback ): array {
-				++$runs;
-				return $callback( $request );
-			},
-			static function () use ( &$reject_metadata ): void {
+		return new StubRepositoryProvider(
+			static function () use ( $code, &$reject_metadata ): ProviderMetadata {
 				if ( $reject_metadata ) {
 					throw new RuntimeException( 'Metadata callback must not run after registration.' );
 				}
-			}
-		) implements RepositoryProvider, ProviderDiagnostics {
-			use SuppliesProviderManualCapabilities;
-
-			public function __construct( private readonly string $code, private readonly Closure $on_run, private readonly Closure $on_meta ) {}
-
-			public function get_metadata(): ProviderMetadata {
-				( $this->on_meta )();
-				return new ProviderMetadata( ProviderCode::parse( $this->code ), 'GitHub fixture', 'https://example.test/', 'Owner' );
-			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				return $this;
-			}
-
-			public function diagnose( ProviderDiagnosticRequest $request ): array {
-				return ( $this->on_run )( $request );
-			}
-		};
+				return new ProviderMetadata( ProviderCode::parse( $code ), 'GitHub fixture', 'https://example.test/', 'Owner' );
+			},
+			self::diagnostics_stub(
+				static function ( ProviderDiagnosticRequest $request ) use ( &$runs, $callback ): array {
+					++$runs;
+					return $callback( $request );
+				}
+			)
+		);
 	}
 
 	/**
@@ -1034,9 +874,9 @@ final class TroubleshootingServiceTest extends TestCase {
 	private function recording_provider( string $code, array &$requests, array $codes, ?int &$runs = null ): RepositoryProvider {
 		return $this->provider(
 			$code,
-			function ( ProviderDiagnosticRequest $request ) use ( &$requests, $codes ): array {
+			static function ( ProviderDiagnosticRequest $request ) use ( &$requests, $codes ): array {
 				$requests[] = $request;
-				return $this->diagnostic_results( ...$codes );
+				return self::diagnostic_results( ...$codes );
 			},
 			runs: $runs
 		);
@@ -1048,40 +888,25 @@ final class TroubleshootingServiceTest extends TestCase {
 	 */
 	private function webhook_provider( array $codes, ?Closure $readiness = null, ?int &$readiness_runs = null ): RepositoryProvider {
 		$readiness_runs = 0;
-		$readiness_fn   = $readiness ?? fn (): ProviderDiagnosticResult => $this->diagnostic_result( 'gh.webhook' );
+		$readiness_fn   = $readiness ?? static fn (): ProviderDiagnosticResult => self::diagnostic_result( 'gh.webhook' );
 
 		return new class(
-			fn (): array => $this->diagnostic_results( ...$codes ),
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub fixture', 'https://example.test/', 'Owner' ),
+			self::diagnostics_stub( static fn (): array => self::diagnostic_results( ...$codes ) ),
 			static function () use ( &$readiness_runs, $readiness_fn ): ProviderDiagnosticResult {
 				++$readiness_runs;
 				return $readiness_fn();
 			}
-		) implements RepositoryProvider, ProviderDiagnostics, WebhookNormalizer {
-			use SuppliesProviderManualCapabilities;
-
-			public function __construct( private readonly Closure $diagnose, private readonly Closure $on_readiness ) {}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub fixture', 'https://example.test/', 'Owner' );
+		) extends StubRepositoryProvider implements WebhookNormalizer {
+			public function __construct( ProviderMetadata $metadata, ProviderDiagnostics $diagnostics, private readonly Closure $on_readiness ) {
+				parent::__construct( $metadata, $diagnostics );
 			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				return $this;
-			}
-
-			public function diagnose( ProviderDiagnosticRequest $request ): array {
-				unset( $request );
-				return ( $this->diagnose )();
-			}
-
 			public function get_webhook_policy(): ProviderWebhookPolicy {
 				return new InertWebhookPolicy( ProviderCode::parse( 'gh' ) );
 			}
-
 			public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
 				return ( $this->on_readiness )();
 			}
-
 			public function normalize_webhook( WebhookRequest $request ): WebhookEnvelope {
 				unset( $request );
 				return WebhookEnvelope::ignored();
@@ -1090,7 +915,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	}
 
 	/** @return Closure(): float */
-	private function clock( float &$now ): Closure {
+	private static function clock( float &$now ): Closure {
 		return static function () use ( &$now ): float {
 			return $now;
 		};
@@ -1104,30 +929,20 @@ final class TroubleshootingServiceTest extends TestCase {
 	/** @param list<RepositoryProvider> $providers */
 	private function support_service( array $providers, ?LocalTroubleshootingService $local = null, ?DiagnosticRunFixture $retained_runs = null, ?TemporaryDebugCapture $capture = null, ?Closure $report_clock = null ): TroubleshootingService {
 		$registry = new ProviderRegistry( $providers );
-
 		return new TroubleshootingService( $local ?? $this->local_fixture(), $registry, retained_runs: $retained_runs, support_report: new SupportReport( new InstallationFacts( $registry ), $retained_runs, capture: $capture, clock: $report_clock ) );
 	}
 
-	/** @param-out ActivityConnection $connection */
-	private function activity_store( ?ActivityConnection &$connection = null ): ActivityStore {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
-		$connection                              = new ActivityConnection();
-
-		return new ActivityStore( $connection );
-	}
-
 	/** @return list<array{sql: string, args: list<mixed>}> */
-	private function activity_updates( ActivityConnection $connection ): array {
+	private static function activity_updates( ActivityConnection $connection ): array {
 		return array_values( array_filter( $connection->prepared, static fn ( array $query ): bool => str_starts_with( $query['sql'], 'UPDATE ' ) ) );
 	}
 
 	/** @param-out DiagnosticRunMemory $memory */
-	private function retained_runs( ?DiagnosticRunMemory &$memory = null, bool $refuse = false ): DiagnosticRunFixture {
+	private static function retained_runs( ?DiagnosticRunMemory &$memory = null, bool $refuse = false ): DiagnosticRunFixture {
 		$memory         = new DiagnosticRunMemory();
 		$memory->refuse = $refuse;
 		$runs           = new DiagnosticRunFixture( $memory );
 		$runs->time     = microtime( true ) + 10.0;
-
 		return $runs;
 	}
 
@@ -1137,59 +952,38 @@ final class TroubleshootingServiceTest extends TestCase {
 	 * @return array{0: DiagnosticRunFixture, 1: array<string, mixed>}
 	 */
 	private function assert_sweep_budget_skips_uncontacted( string $skipped_code, RepositoryProvider $skipped_provider, int &$skipped_runs, array $sweep_providers, string $reason, array $expected_inserted, ?Closure $clock = null ): array {
-		$activity = $this->activity_store( $connection );
-		$runs     = $this->retained_runs();
+		$activity = TroubleshootingTestFixtures::activity_store( connection: $connection );
+		$runs     = self::retained_runs();
 		self::assertFalse( $this->service( array( $skipped_provider ), retained_runs: $runs )->diagnose( $skipped_code )['partial'] );
-		$prior_run = $this->runs_by_provider( $runs )[ $skipped_code ] ?? null;
+		$prior_run = self::runs_by_provider( $runs )[ $skipped_code ] ?? null;
 		self::assertNotNull( $prior_run );
 		self::assertFalse( $prior_run['partial'] );
 		$skipped_runs = 0;
 
 		$payload = $this->service( $sweep_providers, clock: $clock, activity: $activity, retained_runs: $runs )->diagnose( null );
-		$this->assert_fields( $payload, array( 'ran', 'partial', 'partial_reason', 'skipped_providers' ), array( true, true, $reason, array( 'GitHub fixture' ) ) );
+		TroubleshootingTestFixtures::assert_assoc( $payload, ran: true, partial: true, partial_reason: $reason, skipped_providers: array( 'GitHub fixture' ) );
 		self::assertSame( array( 0, $expected_inserted ), array( $skipped_runs, array_column( $connection->inserted, 'provider' ) ) );
-		self::assertSame( $prior_run, $this->runs_by_provider( $runs )[ $skipped_code ] ?? null, 'Uncontacted provider must keep its prior good retained diagnostic run.' );
+		self::assertSame( $prior_run, self::runs_by_provider( $runs )[ $skipped_code ] ?? null, 'Uncontacted provider must keep its prior good retained diagnostic run.' );
 
 		return array( $runs, $prior_run );
 	}
 
 	/** @return array<string, array<string, mixed>> */
-	private function runs_by_provider( DiagnosticRunFixture $store ): array {
+	private static function runs_by_provider( DiagnosticRunFixture $store ): array {
 		return array_column( $store->available()['runs'], null, 'provider' );
 	}
 
 	/** @return list<ProviderDiagnosticResult> */
-	private function exhaust_remote_calls( ProviderDiagnosticRequest $request, int $calls = 6 ): array {
+	private static function exhaust_remote_calls( ProviderDiagnosticRequest $request, int $calls = 6 ): array {
 		for ( $index = 0; $index < $calls; ++$index ) {
 			$request->claim_remote_call();
 		}
-
 		return array();
 	}
 
 	/** @return array<string, mixed> */
-	private function decode_json( string $json ): array {
-		$decoded = json_decode( $json, true, 512, JSON_THROW_ON_ERROR );
-		self::assertIsArray( $decoded );
-
-		return $decoded;
-	}
-
-	/** @return array<string, mixed> */
-	private function report_diagnostics( string $json ): array {
-		return $this->decode_json( $json )['sections']['diagnostics']['data'];
-	}
-
-	/**
-	 * @param array<string, mixed> $actual
-	 * @param array<string, mixed> $expected
-	 */
-	private function assert_rows_same( array $actual, array $expected, string $context = '' ): void {
-		$prefix = '' === $context ? '' : $context . ': ';
-		foreach ( $expected as $key => $value ) {
-			self::assertArrayHasKey( $key, $actual, $prefix . $key );
-			self::assertSame( $value, $actual[ $key ], $prefix . $key );
-		}
+	private static function report_diagnostics( string $json ): array {
+		return TroubleshootingTestFixtures::decode_json( $json )['sections']['diagnostics']['data'];
 	}
 
 	/**
@@ -1197,17 +991,8 @@ final class TroubleshootingServiceTest extends TestCase {
 	 * @param list<string>         $keys
 	 * @param list<mixed>          $expected
 	 */
-	private function assert_fields( array $actual, array $keys, array $expected, string $context = '' ): void {
-		$this->assert_rows_same( $actual, array_combine( $keys, $expected ), $context );
-	}
-
-	/** @param list<string> $needles */
-	private function assert_strings_absent( array $needles, string ...$haystacks ): void {
-		foreach ( $needles as $needle ) {
-			foreach ( $haystacks as $index => $haystack ) {
-				self::assertStringNotContainsString( $needle, $haystack, 'haystack #' . $index . ': ' . $needle );
-			}
-		}
+	private static function assert_fields( array $actual, array $keys, array $expected, string $context = '' ): void {
+		TroubleshootingTestFixtures::assert_fields( $actual, array_combine( $keys, $expected ), $context );
 	}
 
 	/**
@@ -1215,7 +1000,7 @@ final class TroubleshootingServiceTest extends TestCase {
 	 * @param callable(): T $action
 	 * @return array{0: T, 1: list<string>}
 	 */
-	private function record_option_reads( callable $action ): array {
+	private static function record_option_reads( callable $action ): array {
 		$options_read                                    = array();
 		$previous                                        = $GLOBALS['ran_booster_storage_test_option_read'] ?? null;
 		$GLOBALS['ran_booster_storage_test_option_read'] = static function ( string $option ) use ( &$options_read ): void {
@@ -1232,53 +1017,19 @@ final class TroubleshootingServiceTest extends TestCase {
 		}
 	}
 
-	/** @param list<string> $cleanup_files */
-	private function with_temp_dir( string $prefix, array $cleanup_files, callable $callback, ?string $chmod_restore = null ): void {
-		$directory = sys_get_temp_dir() . '/' . $prefix . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated test fixture directory.
-		self::assertTrue( mkdir( $directory, 0700 ) );
-		try {
-			$callback( $directory );
-		} finally {
-			foreach ( $cleanup_files as $name ) {
-				$path = $directory . '/' . $name;
-				if ( ! is_file( $path ) && ! is_link( $path ) ) {
-					continue;
-				}
-				if ( null !== $chmod_restore && $name === $chmod_restore ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writability before removing the isolated fixture file.
-					chmod( $path, 0600 );
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only isolated test fixture files.
-				unlink( $path );
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the isolated test fixture directory.
-				rmdir( $directory );
-			}
-		}
-	}
-
 	private function with_temp_capture( string $prefix, callable $callback, bool $read_only = false ): void {
-		$this->with_temp_dir(
-			$prefix,
-			array( 'ran-booster-debug.php', 'ran-booster-debug.php.lock' ),
-			static function ( string $directory ) use ( $callback, $read_only ): void {
-				$capture_path = $directory . '/ran-booster-debug.php';
-				$capture      = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => 1700000000 );
-				try {
-					$capture->start();
-					if ( $read_only ) {
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the existing capture readable but unwritable to exercise write-failure silence.
-						self::assertTrue( chmod( $capture_path, 0444 ) );
-					}
-					BoosterLogger::configure_capture( $capture );
-					$callback( $capture, $directory );
-				} finally {
-					BoosterLogger::configure_capture( null );
-				}
-			},
-			chmod_restore: $read_only ? 'ran-booster-debug.php' : null
-		);
+		$directory = $this->make_temp_dir( $prefix );
+		$capture   = new TemporaryDebugCapture( $directory . '/secrets.json', static fn (): int => 1700000000 );
+		try {
+			$capture->start();
+			if ( $read_only ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the existing capture readable but unwritable to exercise write-failure silence.
+				self::assertTrue( chmod( $directory . '/ran-booster-debug.php', 0444 ) );
+			}
+			BoosterLogger::configure_capture( $capture );
+			$callback( $capture, $directory );
+		} finally {
+			BoosterLogger::configure_capture( null );
+		}
 	}
 }

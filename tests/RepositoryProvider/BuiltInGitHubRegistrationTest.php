@@ -311,10 +311,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		self::assertSame( '#1f2328', $metadata->extension->primary_color );
 		self::assertSame( '#526576', $metadata->extension->secondary_color );
 
-		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
-		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
-		self::assertInstanceOf( \Closure::class, $artifact_limit_supplier );
-		self::assertSame( PackageArtifactLimit::resolve(), $artifact_limit_supplier() );
+		self::assertSame( PackageArtifactLimit::resolve(), $this->artifact_limit_supplier( $container )() );
 
 		$first_controls  = $container->make( RepositoryWebhookManagementControls::class );
 		$second_controls = $container->make( RepositoryWebhookManagementControls::class );
@@ -330,11 +327,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		[ $container ] = $this->boot_core_container();
 		$container->make( ProviderRegistry::class )->seal();
-		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
-		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
 
-		self::assertInstanceOf( \Closure::class, $artifact_limit_supplier );
-		self::assertSame( $configured_limit, $artifact_limit_supplier() );
+		self::assertSame( $configured_limit, $this->artifact_limit_supplier( $container )() );
 	}
 
 	#[RunInSeparateProcess]
@@ -345,15 +339,13 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		[ $container ] = $this->boot_core_container();
 		$container->make( ProviderRegistry::class )->seal();
-		$provider                = $container->make( ProviderRegistry::class )->get( 'gh' );
-		$bridge                  = $container->make( ManagedReleaseSourceBridge::class );
-		$artifact_limit_supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
+		$provider = $container->make( ProviderRegistry::class )->get( 'gh' );
+		$supplier = $this->artifact_limit_supplier( $container );
 
 		self::assertInstanceOf( GitHubProvider::class, $provider );
-		self::assertInstanceOf( \Closure::class, $artifact_limit_supplier );
 
 		$this->expectException( \InvalidArgumentException::class );
-		$artifact_limit_supplier();
+		$supplier();
 	}
 
 	public function test_bundled_git_hub_lists_branches_via_live_branch_lister_capability(): void {
@@ -424,11 +416,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 	public function test_bundled_git_hub_preserves_one_shot_assurance_type_mismatch_and_identity_changed(): void {
 		$updater  = $this->boot_real_broker( $this->release_management_support_files() );
 		$provider = $this->create_github_provider();
-		$bridge   = new ManagedReleaseSourceBridge(
-			new ManagedReleaseUpdaterRegistrar( $updater ),
-			static fn (): int => self::DEFAULT_MAX_ARTIFACT_BYTES,
-			static fn (): bool => true
-		);
+		$bridge   = $this->managed_release_bridge( $updater );
 
 		$listed_zip  = $this->zip_bytes(
 			'example/example.php',
@@ -674,15 +662,10 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			self::assertSame( '99.0', $result['requires_wordpress'] ?? null );
 
 			$status    = $facade->status( 'plugin', 'example/example.php' );
-			$readiness = PackageStatusProjection::release_readiness(
+			$readiness = $this->project_release_readiness(
 				'switch_panel',
-				'plugin',
-				$status->eligibility(),
 				$status,
-				null,
-				DeploymentPolicy::MANUAL,
-				null,
-				array(
+				switch_check: array(
 					'checked'            => true,
 					'failure_reason'     => $result['failure_reason'],
 					'failure_reasons'    => $result['failure_reasons'],
@@ -733,15 +716,10 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			self::assertSame( self::HEADER_MULTI_REJECTIONS, $result['failure_reasons'] );
 
 			$status    = $facade->status( 'plugin', 'example/example.php' );
-			$readiness = PackageStatusProjection::release_readiness(
+			$readiness = $this->project_release_readiness(
 				'switch_panel',
-				'plugin',
-				$status->eligibility(),
 				$status,
-				null,
-				DeploymentPolicy::MANUAL,
-				null,
-				array(
+				switch_check: array(
 					'checked'         => true,
 					'failure_reason'  => $result['failure_reason'],
 					'failure_reasons' => $result['failure_reasons'],
@@ -785,15 +763,10 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			self::assertSame( array( 'invalid_release', 'digest_missing' ), $result['failure_reasons'] );
 
 			$status    = $facade->status( 'plugin', 'example/example.php' );
-			$readiness = PackageStatusProjection::release_readiness(
+			$readiness = $this->project_release_readiness(
 				'switch_panel',
-				'plugin',
-				$status->eligibility(),
 				$status,
-				null,
-				DeploymentPolicy::MANUAL,
-				null,
-				array(
+				switch_check: array(
 					'checked'         => true,
 					'failure_reason'  => $result['failure_reason'],
 					'failure_reasons' => $result['failure_reasons'],
@@ -867,14 +840,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 			// 3. Fresh package-page projection and ReleaseManagementDisplay render must make ZERO additional provider/HTTP calls.
 			$status    = $facade->status( 'plugin', 'example/example.php' );
-			$readiness = PackageStatusProjection::release_readiness(
-				'package_page',
-				'plugin',
-				$status->eligibility(),
-				$status,
-				$last_check,
-				DeploymentPolicy::MANUAL
-			);
+			$readiness = $this->project_release_readiness( 'package_page', $status, $last_check );
 			self::assertFalse( $readiness['is_ready'] );
 			self::assertSame( '3 of 8 ready', $readiness['badge_label'] );
 			self::assertSame( 'single_zip', $readiness['gates'][3]['key'] );
@@ -1047,14 +1013,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 			// 3. Fresh package-page render from stored last_check makes ZERO additional provider/HTTP calls, displays all Group 6 failures together, and never marks Gate 5 (zip_folder) passed.
 			$status    = $facade->status( 'plugin', 'example/example.php' );
-			$readiness = PackageStatusProjection::release_readiness(
-				'package_page',
-				'plugin',
-				$status->eligibility(),
-				$status,
-				$last_check,
-				DeploymentPolicy::MANUAL
-			);
+			$readiness = $this->project_release_readiness( 'package_page', $status, $last_check );
 			self::assertFalse( $readiness['is_ready'] );
 			self::assertSame( '4 of 8 ready', $readiness['badge_label'] );
 			self::assertSame( 'zip_folder', $readiness['gates'][4]['key'] );
@@ -1107,11 +1066,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			}
 		};
 		$provider    = $this->create_github_provider( $credentials );
-		$bridge      = new ManagedReleaseSourceBridge(
-			new ManagedReleaseUpdaterRegistrar( $updater ),
-			static fn (): int => self::DEFAULT_MAX_ARTIFACT_BYTES,
-			static fn (): bool => true
-		);
+		$bridge      = $this->managed_release_bridge( $updater );
 		$ref         = new RepositoryReference( 'acme/plugin', '12345', true, 'cred_private' );
 
 		$zip_bytes  = $this->zip_bytes(
@@ -1315,16 +1270,61 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		);
 	}
 
+	private function artifact_limit_supplier( CoreContainer $container ): \Closure {
+		$bridge   = $container->make( ManagedReleaseSourceBridge::class );
+		$supplier = ( new \ReflectionProperty( ManagedReleaseSourceBridge::class, 'maximum_artifact_bytes' ) )->getValue( $bridge );
+		self::assertInstanceOf( \Closure::class, $supplier );
+
+		return $supplier;
+	}
+
+	private function managed_release_bridge(
+		object $updater,
+		?\Closure $native_mutation_begin = null,
+		?\Closure $native_mutation_complete = null
+	): ManagedReleaseSourceBridge {
+		return new ManagedReleaseSourceBridge(
+			new ManagedReleaseUpdaterRegistrar( $updater ),
+			static fn (): int => self::DEFAULT_MAX_ARTIFACT_BYTES,
+			static fn (): bool => true,
+			native_mutation_begin: $native_mutation_begin,
+			native_mutation_complete: $native_mutation_complete
+		);
+	}
+
+	private function sealed_github_registry( GitHubProvider $provider ): ProviderRegistry {
+		$registry = new ProviderRegistry( array( $provider ) );
+		$registry->seal();
+
+		return $registry;
+	}
+
+	private function memory_switch_check_store(): SwitchToReleasesCheckStore {
+		return new class() extends SwitchToReleasesCheckStore {
+			/** @var array<string, mixed> */
+			public array $records = array();
+
+			/** @return array<array-key, mixed> */
+			protected function read_option(): array {
+				return $this->records;
+			}
+
+			protected function write_option( mixed $expected, array $records ): bool {
+				if ( $expected !== $this->records ) {
+					return false;
+				}
+				$this->records = $records;
+				return true;
+			}
+		};
+	}
+
 	/** @return array{0: GitHubProvider, 1: NativeReleaseTrackingFacade, 2: ManagedReleaseSourceBridge} */
 	private function real_github_switch_world( string $plugin_dir ): array {
 		$this->create_installed_plugin_fixture( $plugin_dir );
 		$updater  = $this->boot_real_broker( $this->release_management_support_files() );
 		$provider = $this->create_github_provider();
-		$bridge   = new ManagedReleaseSourceBridge(
-			new ManagedReleaseUpdaterRegistrar( $updater ),
-			static fn (): int => self::DEFAULT_MAX_ARTIFACT_BYTES,
-			static fn (): bool => true
-		);
+		$bridge   = $this->managed_release_bridge( $updater );
 
 		$package = new class() extends AbstractPackage {
 			public function __construct() {
@@ -1349,48 +1349,13 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
-		$themes   = $this->createStub( ThemeRepository::class );
-		$store    = new ManagedReleaseStore();
-		$lock     = $this->createStub( WordPressUpdaterLock::class );
-		$registry = new ProviderRegistry( array( $provider ) );
-		$registry->seal();
-		$guard           = $this->create_empty_source_guard();
-		$registrar       = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, release_bridge: $bridge );
-		$branch_evidence = new class() extends RepositoryBranchCheckEvidenceStore {
-			/** @var array<string, mixed> */
-			public array $records = array();
-
-			/** @return array<array-key, mixed> */
-			protected function read_option(): array {
-				return $this->records;
-			}
-
-			protected function write_option( mixed $expected, array $records ): bool {
-				if ( $expected !== $this->records ) {
-					return false;
-				}
-				$this->records = $records;
-				return true;
-			}
-		};
-		$check_store     = new class( $branch_evidence ) extends SwitchToReleasesCheckStore {
-			/** @var array<string, mixed> */
-			public array $records = array();
-
-			/** @return array<array-key, mixed> */
-			protected function read_option(): array {
-				return $this->records;
-			}
-
-			protected function write_option( mixed $expected, array $records ): bool {
-				if ( $expected !== $this->records ) {
-					return false;
-				}
-				$this->records = $records;
-				return true;
-			}
-		};
-		$facade          = new NativeReleaseTrackingFacade(
+		$themes    = $this->createStub( ThemeRepository::class );
+		$store     = new ManagedReleaseStore();
+		$lock      = $this->createStub( WordPressUpdaterLock::class );
+		$registry  = $this->sealed_github_registry( $provider );
+		$guard     = $this->create_empty_source_guard();
+		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, release_bridge: $bridge );
+		$facade    = new NativeReleaseTrackingFacade(
 			$plugins,
 			$themes,
 			$store,
@@ -1398,7 +1363,7 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$lock,
 			$registry,
 			source_guard: $guard,
-			switch_check_store: $check_store,
+			switch_check_store: $this->memory_switch_check_store(),
 			release_bridge: $bridge
 		);
 
@@ -1420,12 +1385,10 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 
 		$provider = $this->create_github_provider();
-		$bridge   = new ManagedReleaseSourceBridge(
-			new ManagedReleaseUpdaterRegistrar( $updater ),
-			static fn (): int => self::DEFAULT_MAX_ARTIFACT_BYTES,
-			static fn (): bool => true,
-			native_mutation_begin: static fn (): string => '1700000001',
-			native_mutation_complete: static function (): void {
+		$bridge   = $this->managed_release_bridge(
+			$updater,
+			static fn (): string => '1700000001',
+			static function (): void {
 			}
 		);
 
@@ -1456,9 +1419,8 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			}
 		};
 
-		$lock     = $this->createStub( WordPressUpdaterLock::class );
-		$registry = new ProviderRegistry( array( $provider ) );
-		$registry->seal();
+		$lock       = $this->createStub( WordPressUpdaterLock::class );
+		$registry   = $this->sealed_github_registry( $provider );
 		$guard      = $this->create_empty_source_guard();
 		$connection = new InMemoryActivityConnection();
 		$activity   = new ActivityStore( $connection );
@@ -1560,6 +1522,30 @@ final class BuiltInGitHubRegistrationTest extends TestCase {
 			$this->http_response( 200, $release_json ),
 			$this->http_response( 200, str_repeat( 'b', 40 ) ),
 			$this->http_stream_response( $zip_bytes ),
+		);
+	}
+
+	/**
+	 * @param 'package_page'|'switch_panel'                                                                   $surface
+	 * @param array{id: int, status: string, reason: string, checked_at: int, rejections?: list<string>}|null $last_check
+	 * @param array{checked?: bool, failure_reason?: string, failure_reasons?: list<string>, requires_php?: string, requires_wordpress?: string} $switch_check
+	 * @return array{is_ready: bool, passed_count: int, total_count: int, badge_label: string, gates: list<array{key: string, label: string, state: 'is-error'|'is-neutral'|'is-ok'|'is-pending'|'is-warning', passed: bool, message: string, fix_url: string|null, fix_label: string|null}>}
+	 */
+	private function project_release_readiness(
+		string $surface,
+		ReleaseTrackingStatus $status,
+		?array $last_check = null,
+		array $switch_check = array()
+	): array {
+		return PackageStatusProjection::release_readiness(
+			$surface,
+			'plugin',
+			$status->eligibility(),
+			$status,
+			$last_check,
+			DeploymentPolicy::MANUAL,
+			null,
+			$switch_check
 		);
 	}
 

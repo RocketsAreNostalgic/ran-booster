@@ -1,28 +1,12 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-portability.js', import.meta.url),
-	'utf8'
-);
-
-function loadInitPortabilityExportDownload() {
-	const start = source.indexOf('\tfunction initPortabilityExportDownload()');
-	assert.notEqual(start, -1, 'initPortabilityExportDownload must exist.');
-	let depth = 0;
-	for (let i = source.indexOf('{', start); i < source.length; i++) {
-		if (source[i] === '{') {
-			depth += 1;
-		} else if (source[i] === '}' && --depth === 0) {
-			return Function(
-				'__',
-				`"use strict"; return (${source.slice(start, i + 1)});`
-			)((msg) => msg);
-		}
-	}
-	assert.fail('initPortabilityExportDownload must be complete.');
-}
+const source = readAsset('ran-booster-portability.js');
+const loadInitExport = () =>
+	loadFunction(source, 'initPortabilityExportDownload', {
+		__: (msg) => msg,
+	});
 
 const zipResponse = (headers = {}) => {
 	const merged = { 'content-type': 'application/zip', ...headers };
@@ -122,7 +106,7 @@ async function runExport(responses, locationHref = null) {
 	};
 
 	try {
-		loadInitPortabilityExportDownload()();
+		loadInitExport()();
 		const snapshots = [];
 		for (let i = 0; i < queue.length; i++) {
 			await onSubmit({
@@ -159,12 +143,11 @@ async function runExport(responses, locationHref = null) {
 }
 
 test('Blueprint export download allowlists valid server filenames and rejects traversal or forged Content-Disposition headers', async () => {
-	const validFilenames = [
+	for (const filename of [
 		`20261028-100000_${'a'.repeat(200)}${'b'.repeat(13)}_ran_booster_blueprint.zip`,
 		'20261028-100000_utf8-42c39c434845522e6465_ran_booster_blueprint.zip',
 		'20261028-100000_ipv6---ffff-192021_ran_booster_blueprint.zip',
-	];
-	for (const filename of validFilenames) {
+	]) {
 		const r = await runExport(
 			zipResponse({
 				'content-disposition': `attachment; filename="${filename}"`,
@@ -176,7 +159,7 @@ test('Blueprint export download allowlists valid server filenames and rejects tr
 		assert.deepEqual(r.revoked, ['blob:blueprint']);
 	}
 
-	const invalidDispositions = [
+	for (const disposition of [
 		'',
 		'attachment; filename="../../secret.zip"',
 		'attachment; filename="20261028-100000_example.com_ran_booster_blueprint.zip"',
@@ -184,8 +167,7 @@ test('Blueprint export download allowlists valid server filenames and rejects tr
 		'attachment; filename="20261028-100000_examplecom_ran_booster_blueprint.zip"; filename="other.zip"',
 		`attachment; filename="20261028-100000_${'a'.repeat(214)}_ran_booster_blueprint.zip"`,
 		'attachment; filename="20261028-100000_examplecom_ran_booster_blueprint.zip"\r\nX-Forged: true',
-	];
-	for (const disposition of invalidDispositions) {
+	]) {
 		const r = await runExport(
 			zipResponse({ 'content-disposition': disposition })
 		);
@@ -209,11 +191,13 @@ test('Blueprint requirement warning header reports warning only for bounded posi
 	}
 
 	for (const count of [null, '0', '-1', '129', '1.5', '01', '1x', '1e2']) {
-		const headers =
-			count === null
-				? {}
-				: { 'x-ran-blueprint-requirement-warnings': count };
-		const r = await runExport(zipResponse(headers));
+		const r = await runExport(
+			zipResponse(
+				count === null
+					? {}
+					: { 'x-ran-blueprint-requirement-warnings': count }
+			)
+		);
 		assert.equal(r.messageHidden, true);
 		assert.equal(r.toasts.length, 1);
 		assert.equal(r.toasts[0].intent, 'success');
@@ -269,7 +253,7 @@ test('Blueprint export error renders structured same-origin and relative admin l
 });
 
 test('Blueprint export error falls back to plain text when link metadata is missing, mismatched, unsafe, or cross-origin', async () => {
-	const rejected = [
+	for (const entry of [
 		null,
 		['javascript:alert(1)'],
 		['data:text/html,<script>alert(1)</script>'],
@@ -278,9 +262,7 @@ test('Blueprint export error falls back to plain text when link metadata is miss
 		['https://example.test/wp-admin/admin.php\u0007'],
 		['https://evil.test/wp-admin/admin.php'],
 		[STORAGE_URL, 'Phrase not in message'],
-	];
-
-	for (const entry of rejected) {
+	]) {
 		const link = entry
 			? { url: entry[0], label: entry[1] ?? STORAGE_LABEL }
 			: null;

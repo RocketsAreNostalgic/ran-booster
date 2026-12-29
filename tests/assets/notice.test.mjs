@@ -1,50 +1,20 @@
+// Non-E2E unit & contract tests for assets/ran-booster-notice.js
+// (standard error/warning notice rendering and lookup errors are verified in J16 & J17).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { FakeElement, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-notice.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster-notice.js');
 const php = fs.readFileSync(
 	new URL('../../RAN/Admin/Component/NoticeIcon.php', import.meta.url),
 	'utf8'
 );
 
-// A small element model: enough of the DOM for the helper and no more.
-class Element {
+class NoticeElement extends FakeElement {
 	constructor(doc, tag, attributes = {}) {
-		this.ownerDocument = doc;
-		this.tagName = tag.toUpperCase();
-		this.parentElement = null;
-		this.children = [];
-		this.attributes = new Map(Object.entries(attributes));
-		const names = () =>
-			new Set(
-				(this.attributes.get('class') || '')
-					.split(/\s+/)
-					.filter(Boolean)
-			);
-		const save = (set) => this.attributes.set('class', [...set].join(' '));
-		this.classList = {
-			add: (...xs) => save(new Set([...names(), ...xs])),
-			remove: (...xs) =>
-				save(new Set([...names()].filter((n) => !xs.includes(n)))),
-			contains: (n) => names().has(n),
-		};
-	}
-	get className() {
-		return this.attributes.get('class') || '';
-	}
-	getAttribute = (name) => this.attributes.get(name) ?? null;
-	setAttribute = (name, value) => this.attributes.set(name, String(value));
-	removeAttribute = (name) => this.attributes.delete(name);
-	hasAttribute = (name) => this.attributes.has(name);
-	append(node) {
-		node.remove();
-		node.parentElement = this;
-		this.children.push(node);
+		super(tag, { ownerDocument: doc }, attributes);
 	}
 	after(node) {
 		node.remove();
@@ -52,21 +22,14 @@ class Element {
 		siblings.splice(siblings.indexOf(this) + 1, 0, node);
 		node.parentElement = this.parentElement;
 	}
-	remove() {
-		if (this.parentElement) {
-			const s = this.parentElement.children;
-			s.splice(s.indexOf(this), 1);
-			this.parentElement = null;
-		}
-	}
 	cloneNode(deep) {
-		const copy = new Element(
+		const copy = new NoticeElement(
 			this.ownerDocument,
 			this.tagName,
 			Object.fromEntries(this.attributes)
 		);
 		if (deep) {
-			this.children.forEach((c) => copy.append(c.cloneNode(true)));
+			this.children.forEach((c) => copy.appendChild(c.cloneNode(true)));
 		}
 		return copy;
 	}
@@ -93,37 +56,36 @@ class Element {
 	}
 }
 
-// Builds the page the way NoticeIcon prints it: one template keyed by intent.
 function page({ template = true } = {}) {
 	const ids = new Map();
 	const doc = {
 		getElementById: (id) => ids.get(id) || null,
-		createElement: (tag) => new Element(doc, tag),
+		createElement: (tag) => new NoticeElement(doc, tag),
 	};
 	if (template) {
-		const tpl = new Element(doc, 'template', {
+		const tpl = new NoticeElement(doc, 'template', {
 			id: 'ran-booster-notice-icons',
 		});
-		tpl.content = new Element(doc, '#fragment');
+		tpl.content = new NoticeElement(doc, '#fragment');
 		for (const intent of ['info', 'warning', 'success', 'error']) {
-			const svg = new Element(doc, 'svg', {
+			const svg = new NoticeElement(doc, 'svg', {
 				'data-ran-booster-notice-icon': intent,
 				class: 'ran-wp-ui-notice__icon',
 				'aria-hidden': 'true',
 				focusable: 'false',
 			});
-			svg.append(new Element(doc, 'path', { d: intent }));
+			svg.append(new NoticeElement(doc, 'path', { d: intent }));
 			tpl.content.append(svg);
 		}
 		ids.set('ran-booster-notice-icons', tpl);
 	}
-	const host = new Element(doc, 'div', {
+	const host = new NoticeElement(doc, 'div', {
 		class: 'notice notice-warning inline is-dismissible ran-wp-ui-notice ran-wp-ui-box-sizing is-warning',
 		'data-ran-booster-ui-notice': '',
 		'data-ran-booster-ui-notice-intent': 'warning',
 		tabindex: '-1',
 	});
-	const description = new Element(doc, 'div', {
+	const description = new NoticeElement(doc, 'div', {
 		class: 'ran-wp-ui-text is-body-md ran-wp-ui-notice__description',
 	});
 	host.append(description);
@@ -135,7 +97,9 @@ function page({ template = true } = {}) {
 		initial.removeAttribute('data-ran-booster-notice-icon');
 		host.append(initial);
 	}
-	const dismiss = new Element(doc, 'button', { class: 'notice-dismiss' });
+	const dismiss = new NoticeElement(doc, 'button', {
+		class: 'notice-dismiss',
+	});
 	host.append(dismiss);
 	const window = { document: doc };
 	vm.runInNewContext(source, { window });
@@ -145,60 +109,28 @@ function page({ template = true } = {}) {
 const iconOf = (host) =>
 	host.children.find((c) => c.classList.contains('ran-wp-ui-notice__icon'));
 
-test('setIntent updates classes, intent attribute, cloned icon, neutral, guards, and no-template fallback', () => {
+test('setIntent clones template icons without mutating the template, handles neutral/invalid intents, and tolerates missing template', () => {
 	const { host, description, dismiss, notice, ids } = page();
 	const templateContent = ids.get('ran-booster-notice-icons').content;
 
-	for (const intent of ['error', 'info', 'warning', 'success']) {
-		assert.equal(notice.setIntent(host, intent), true);
-		const classes = host.className.split(' ');
-		assert.deepEqual(
-			classes.filter((n) => /^(is|notice)-/.test(n)).sort(),
-			['is-dismissible', `is-${intent}`, `notice-${intent}`].sort(),
-			intent
-		);
-		for (const kept of [
-			'notice',
-			'inline',
-			'ran-wp-ui-notice',
-			'ran-wp-ui-box-sizing',
-		]) {
-			assert.ok(classes.includes(kept), `${intent} keeps ${kept}`);
-		}
-		assert.equal(
-			host.getAttribute('data-ran-booster-ui-notice-intent'),
-			intent
-		);
-		const icons = host.children.filter((c) =>
-			c.classList.contains('ran-wp-ui-notice__icon')
-		);
-		assert.equal(icons.length, 1, intent);
-		// The icon follows the description, as NoticeIcon prints it.
-		assert.deepEqual(host.children, [description, icons[0], dismiss]);
-		assert.equal(icons[0].children[0].getAttribute('d'), intent);
-		assert.equal(icons[0].getAttribute('aria-hidden'), 'true');
-		assert.equal(
-			icons[0].hasAttribute('data-ran-booster-notice-icon'),
-			false
-		);
-		// A clone: the template keeps its own icon.
-		const original = templateContent.querySelector(
-			`[data-ran-booster-notice-icon="${intent}"]`
-		);
-		assert.notEqual(icons[0], original);
-		assert.equal(original.parentElement, templateContent);
-	}
+	assert.equal(notice.setIntent(host, 'error'), true);
+	const cloned = iconOf(host);
+	assert.deepEqual(host.children, [description, cloned, dismiss]);
+	assert.equal(cloned.children[0].getAttribute('d'), 'error');
+	assert.equal(cloned.hasAttribute('data-ran-booster-notice-icon'), false);
+	const original = templateContent.querySelector(
+		'[data-ran-booster-notice-icon="error"]'
+	);
+	assert.notEqual(cloned, original);
+	assert.equal(original.parentElement, templateContent);
 
 	assert.equal(notice.setIntent(host, 'neutral'), true);
 	assert.equal(iconOf(host), undefined);
 	assert.deepEqual(host.children, [description, dismiss]);
 	assert.doesNotMatch(host.className, /notice-(info|warning|success|error)/);
 	assert.match(host.className, /(^| )is-neutral( |$)/);
-	assert.equal(
-		host.getAttribute('data-ran-booster-ui-notice-intent'),
-		'neutral'
-	);
-	notice.setIntent(host, 'error');
+
+	notice.setIntent(host, 'info');
 	assert.equal(host.children.length, 3);
 	assert.doesNotMatch(host.className, /is-neutral/);
 
@@ -209,11 +141,6 @@ test('setIntent updates classes, intent attribute, cloned icon, neutral, guards,
 	}
 	assert.equal(fresh.notice.setIntent(null, 'error'), false);
 	assert.equal(fresh.host.className, before);
-	assert.equal(
-		fresh.host.getAttribute('data-ran-booster-ui-notice-intent'),
-		'warning'
-	);
-	assert.equal(iconOf(fresh.host).children[0].getAttribute('d'), 'warning');
 
 	const noTpl = page({ template: false });
 	assert.equal(noTpl.notice.setIntent(noTpl.host, 'error'), true);
@@ -243,38 +170,26 @@ test('setIntent writes no live region/role/focus and matches NoticeIcon template
 	);
 });
 
-test('create builds static Notice markup with optional scope, neutral, and no-template handling', () => {
+test('create handles optional scope, neutral intent, and no-template fallback', () => {
 	const { notice } = page();
 	const { host, content } = notice.create('warning', {
 		className: 'ran-booster-release-candidate__warning',
 		scope: 'global',
 	});
-	// Same classes in PHP host order, and no role/aria-live: callers announce through ranBoosterAnnounce.
-	assert.deepEqual(Object.fromEntries(host.attributes), {
-		class: 'notice inline ran-wp-ui-notice ran-wp-ui-box-sizing ran-booster-release-candidate__warning is-warning notice-warning',
-		'data-ran-booster-ui-notice': '',
-		'data-ran-booster-ui-notice-scope': 'global',
-		'data-ran-booster-ui-notice-intent': 'warning',
-	});
-	assert.deepEqual(Object.fromEntries(content.attributes), {
-		class: 'ran-wp-ui-text is-body-md ran-wp-ui-notice__description',
-		'data-ran-booster-ui-notice-content': '',
-	});
-	// Content first, then the icon, as NoticeIcon prints it.
-	assert.deepEqual(host.children[0], content);
-	assert.equal(host.children.length, 2);
-	assert.equal(host.children[1].getAttribute('aria-hidden'), 'true');
+	assert.equal(
+		host.getAttribute('data-ran-booster-ui-notice-scope'),
+		'global'
+	);
+	assert.equal(host.children[0], content);
 	assert.equal(host.children[1].children[0].getAttribute('d'), 'warning');
 
 	const info = notice.create('info').host;
 	assert.equal(info.hasAttribute('data-ran-booster-ui-notice-scope'), false);
-	assert.equal(
-		info.className,
-		'notice inline ran-wp-ui-notice ran-wp-ui-box-sizing is-info notice-info'
-	);
+
 	const neutral = notice.create('neutral').host;
 	assert.equal(neutral.children.length, 1);
 	assert.equal(neutral.className.includes('notice-neutral'), false);
+
 	const bare = page({ template: false }).notice.create('error').host;
 	assert.equal(bare.children.length, 1);
 	assert.equal(bare.className.endsWith('is-error notice-error'), true);

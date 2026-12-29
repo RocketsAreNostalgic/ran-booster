@@ -1,0 +1,299 @@
+// Shared one-way helpers for lightweight asset tests in tests/assets/.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+export const readAsset = (relativePath) =>
+	fs.readFileSync(
+		new URL(`../../assets/${relativePath}`, import.meta.url),
+		'utf8'
+	);
+
+export function extractFunctionSource(
+	source,
+	name,
+	{ indent = null, async: isAsync = null } = {}
+) {
+	const signatures =
+		indent !== null
+			? [`${indent}${isAsync ? 'async ' : ''}function ${name}(`]
+			: [
+					`\tfunction ${name}(`,
+					`\tasync function ${name}(`,
+					`function ${name}(`,
+					`async function ${name}(`,
+				];
+	let start = -1;
+	for (const signature of signatures) {
+		start = source.indexOf(signature);
+		if (start !== -1) {
+			break;
+		}
+	}
+	assert.notEqual(start, -1, `Function ${name} must exist.`);
+
+	const lineStart = source.lastIndexOf('\n', start) + 1;
+	const lineIndent = source.slice(lineStart).match(/^[ \t]*/)[0];
+	if (lineIndent) {
+		const closing = `\n${lineIndent}}\n`;
+		const end = source.indexOf(closing, start);
+		if (end !== -1) {
+			return source.slice(start, end + closing.length - 1);
+		}
+	}
+	let depth = 0;
+	for (let i = source.indexOf('{', start); i < source.length; i++) {
+		if (source[i] === '{') {
+			depth += 1;
+		} else if (source[i] === '}' && --depth === 0) {
+			return source.slice(start, i + 1);
+		}
+	}
+	assert.fail(`Function ${name} must be complete.`);
+}
+
+export function loadFunction(source, name, dependencies = {}, options = {}) {
+	const fnSource = extractFunctionSource(source, name, options);
+	return Function(
+		...Object.keys(dependencies),
+		`"use strict"; return (${fnSource});`
+	)(...Object.values(dependencies));
+}
+
+export function sprintf(template, ...args) {
+	let index = 0;
+	return template.replace(/%(?:(\d+)\$)?[ds]/g, (_, pos) => {
+		const value = pos ? args[Number(pos) - 1] : args[index++];
+		return String(value ?? '');
+	});
+}
+
+export function createWpStub({ doc = null, i18n = {} } = {}) {
+	return {
+		domReady(callback) {
+			if (doc?.readyState === 'loading') {
+				doc.addEventListener('DOMContentLoaded', callback, {
+					once: true,
+				});
+				return;
+			}
+			callback();
+		},
+		i18n: {
+			__: (text) => text,
+			_x: (text) => text,
+			_n: (single, plural, count) => (count === 1 ? single : plural),
+			_nx: (single, plural, count) => (count === 1 ? single : plural),
+			sprintf,
+			...i18n,
+		},
+	};
+}
+
+export class TestCustomEvent {
+	constructor(type, init = {}) {
+		this.type = type;
+		this.bubbles = Boolean(init.bubbles);
+		this.detail = init.detail;
+	}
+}
+
+export class FakeElement {
+	constructor(tagName = 'div', props = {}, attrs = {}) {
+		this.tagName = tagName.toUpperCase();
+		this.attributes = new Map(Object.entries(attrs));
+		this.children = [];
+		this.parentElement = null;
+		this.dataset = {};
+		this.hidden = false;
+		this.disabled = false;
+		this.checked = false;
+		this.value = '';
+		this.textContent = '';
+		this._connected = true;
+		this.focusCount = 0;
+		this.focusOptions = null;
+		this.style = {};
+		this._listeners = new Map();
+		const { selectors, closestMap, matchers, ...rest } = props;
+		this._selectors = selectors ?? null;
+		this._closestMap = closestMap ?? null;
+		this._matchers = matchers ?? null;
+		const readClasses = () =>
+			new Set(
+				(this.attributes.get('class') || '')
+					.split(/\s+/)
+					.filter(Boolean)
+			);
+		const writeClasses = (set) =>
+			this.attributes.set('class', [...set].join(' '));
+		this.classList = {
+			add: (...names) =>
+				writeClasses(new Set([...readClasses(), ...names])),
+			remove: (...names) =>
+				writeClasses(
+					new Set(
+						[...readClasses()].filter((n) => !names.includes(n))
+					)
+				),
+			toggle: (name, force) => {
+				const set = readClasses();
+				const next =
+					force === undefined ? !set.has(name) : Boolean(force);
+				set[next ? 'add' : 'delete'](name);
+				writeClasses(set);
+			},
+			contains: (name) => readClasses().has(name),
+		};
+		Object.assign(this, rest);
+	}
+	get parentNode() {
+		return this.parentElement;
+	}
+	set parentNode(node) {
+		this.parentElement = node;
+	}
+	get isConnected() {
+		return this._connected;
+	}
+	set isConnected(value) {
+		this._connected = Boolean(value);
+	}
+	get className() {
+		return this.attributes.get('class') || '';
+	}
+	set className(value) {
+		this.attributes.set('class', String(value));
+	}
+	hasAttribute(name) {
+		return this.attributes.has(name);
+	}
+	getAttribute(name) {
+		return this.attributes.get(name) ?? null;
+	}
+	setAttribute(name, value) {
+		this.attributes.set(name, String(value));
+	}
+	removeAttribute(name) {
+		this.attributes.delete(name);
+	}
+	toggleAttribute(name, force) {
+		const next =
+			force === undefined ? !this.attributes.has(name) : Boolean(force);
+		if (name === 'hidden') {
+			this.hidden = next;
+		}
+		if (next) {
+			this.attributes.set(name, '');
+		} else {
+			this.attributes.delete(name);
+		}
+	}
+	addEventListener(type, fn, opts) {
+		const list = this._listeners.get(type) ?? [];
+		list.push({ fn, once: Boolean(opts?.once) });
+		this._listeners.set(type, list);
+	}
+	fire(type, event = {}) {
+		const list = this._listeners.get(type) ?? [];
+		this._listeners.set(
+			type,
+			list.filter((entry) => !entry.once)
+		);
+		list.forEach((entry) => entry.fn(event));
+		return event;
+	}
+	click() {
+		return this.fire('click', {
+			button: 0,
+			defaultPrevented: false,
+			preventDefault() {
+				this.defaultPrevented = true;
+			},
+		});
+	}
+	focus(options = null) {
+		this.focusCount += 1;
+		this.focusOptions = options;
+	}
+	select() {}
+	appendChild(node) {
+		node.remove?.();
+		node.parentElement = this;
+		this.children.push(node);
+		return node;
+	}
+	append(...nodes) {
+		nodes.forEach((node) => this.appendChild(node));
+	}
+	remove() {
+		if (this.parentElement) {
+			const siblings = this.parentElement.children;
+			const index = siblings.indexOf(this);
+			if (index !== -1) {
+				siblings.splice(index, 1);
+			}
+			this.parentElement = null;
+		}
+	}
+	replaceChildren(...nodes) {
+		this.children.forEach((node) => {
+			if (node && typeof node === 'object' && 'parentElement' in node) {
+				node.parentElement = null;
+			}
+		});
+		this.children = [];
+		nodes.forEach((node) => {
+			if (node && typeof node === 'object') {
+				node.remove?.();
+				node.parentElement = this;
+			}
+			this.children.push(node);
+		});
+	}
+	contains(node) {
+		return (
+			node === this ||
+			this.children.some((child) => child.contains?.(node))
+		);
+	}
+	matches(selector) {
+		return Boolean(this._matchers?.[selector]?.(this));
+	}
+	closest(selector) {
+		if (this._closestMap) {
+			return this._closestMap[selector] ?? null;
+		}
+		for (let node = this; node; node = node.parentElement) {
+			if (node.matches?.(selector)) {
+				return node;
+			}
+		}
+		return null;
+	}
+	querySelector(selector) {
+		if (this._selectors) {
+			return this._selectors[selector] ?? null;
+		}
+		return this.querySelectorAll(selector)[0] ?? null;
+	}
+	querySelectorAll(selector) {
+		const match = this._matchers?.[selector];
+		if (!match) {
+			return [];
+		}
+		const out = [];
+		const walk = (node) => {
+			for (const child of node.children) {
+				if (match(child)) {
+					out.push(child);
+				}
+				walk(child);
+			}
+		};
+		walk(this);
+		return out;
+	}
+}
+
+export const makeEl = (props = {}, attrs = {}) =>
+	new FakeElement('div', props, attrs);

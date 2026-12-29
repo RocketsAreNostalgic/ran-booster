@@ -1,29 +1,30 @@
 // Behavioral tests for assets/ran-booster-release-management.js readiness disclosure
 // session persistence and same-origin POST URL enforcement.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createWpStub, FakeElement, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-release-management.js', import.meta.url),
-	'utf8'
-);
-
+const source = readAsset('ran-booster-release-management.js');
 const KEY_ATTR = 'data-ran-booster-readiness-session-key';
 const KEY_SEL = `[${KEY_ATTR}]`;
 const TRIGGER_SEL = '[role="button"][aria-expanded]';
 const FALLBACK_SEL =
 	':scope > details[data-ran-booster-ui-disclosure-fallback]';
 
-class MockElement {
-	constructor(tagName, attrs = {}) {
-		this.tagName = tagName.toUpperCase();
-		this.children = [];
-		this.parentNode = null;
-		this.attributes = new Map(Object.entries(attrs));
-		this.listeners = new Map();
-		this._open = this.attributes.has('open');
+const MATCHERS = {
+	[KEY_SEL]: (el) => el.hasAttribute(KEY_ATTR),
+	[TRIGGER_SEL]: (el) =>
+		el.getAttribute('role') === 'button' &&
+		el.hasAttribute('aria-expanded'),
+	[`${KEY_SEL} ${TRIGGER_SEL}`]: (el) =>
+		el.matches(TRIGGER_SEL) && Boolean(el.closest(KEY_SEL)),
+};
+
+class ReadinessElement extends FakeElement {
+	constructor(tag, attrs = {}) {
+		super(tag, { matchers: MATCHERS }, attrs);
+		this._open = this.hasAttribute('open');
 	}
 	get open() {
 		return this._open;
@@ -36,52 +37,12 @@ class MockElement {
 			this.attributes.delete('open');
 		}
 	}
-	append(...nodes) {
-		for (const node of nodes) {
-			node.parentNode = this;
-			this.children.push(node);
-		}
-	}
 	setAttribute(name, value) {
-		this.attributes.set(name, String(value));
+		super.setAttribute(name, value);
 		if (name === 'open') {
 			this._open = true;
 		}
 	}
-	getAttribute = (name) => this.attributes.get(name) ?? null;
-	hasAttribute = (name) => this.attributes.has(name);
-	addEventListener(type, fn) {
-		this.listeners.set(type, [...(this.listeners.get(type) || []), fn]);
-	}
-	dispatch(type, event = {}) {
-		for (const fn of this.listeners.get(type) || []) {
-			fn({ target: this, ...event, type });
-		}
-	}
-	matches(sel) {
-		if (sel === KEY_SEL) {
-			return this.hasAttribute(KEY_ATTR);
-		}
-		if (sel === TRIGGER_SEL) {
-			return (
-				this.getAttribute('role') === 'button' &&
-				this.hasAttribute('aria-expanded')
-			);
-		}
-		if (sel === `${KEY_SEL} ${TRIGGER_SEL}`) {
-			return this.matches(TRIGGER_SEL) && Boolean(this.closest(KEY_SEL));
-		}
-		return false;
-	}
-	closest(sel) {
-		for (let cur = this; cur; cur = cur.parentNode) {
-			if (cur.matches(sel)) {
-				return cur;
-			}
-		}
-		return null;
-	}
-	querySelector = (sel) => this.querySelectorAll(sel)[0] || null;
 	querySelectorAll(sel) {
 		if (sel === FALLBACK_SEL) {
 			return this.children.filter(
@@ -90,17 +51,7 @@ class MockElement {
 					c.hasAttribute('data-ran-booster-ui-disclosure-fallback')
 			);
 		}
-		const out = [];
-		const walk = (node) => {
-			for (const child of node.children) {
-				if (child.matches(sel)) {
-					out.push(child);
-				}
-				walk(child);
-			}
-		};
-		walk(this);
-		return out;
+		return super.querySelectorAll(sel);
 	}
 	click() {
 		if (this.matches(TRIGGER_SEL)) {
@@ -109,7 +60,7 @@ class MockElement {
 				this.getAttribute('aria-expanded') === 'true' ? 'false' : 'true'
 			);
 		}
-		this.dispatch('click');
+		return this.fire('click', { target: this, type: 'click' });
 	}
 }
 
@@ -120,22 +71,13 @@ function createHarness(
 		origin: 'https://example.test',
 	}
 ) {
-	const root = new MockElement('body');
-	const docListeners = new Map();
-	const documentObj = {
-		readyState: 'complete',
-		body: root,
-		addEventListener(type, fn) {
-			docListeners.set(type, [...(docListeners.get(type) || []), fn]);
-		},
-		dispatch(type, event = {}) {
-			for (const fn of docListeners.get(type) || []) {
-				fn({ ...event, type });
-			}
-		},
-		querySelector: (sel) => root.querySelector(sel),
-		querySelectorAll: (sel) => root.querySelectorAll(sel),
-	};
+	const root = new ReadinessElement('body');
+	const documentObj = new ReadinessElement('document');
+	documentObj.readyState = 'complete';
+	documentObj.body = root;
+	documentObj.querySelector = (sel) => root.querySelector(sel);
+	documentObj.querySelectorAll = (sel) => root.querySelectorAll(sel);
+	const wp = createWpStub();
 	const context = vm.createContext({
 		window: {
 			document: documentObj,
@@ -151,13 +93,7 @@ function createHarness(
 		Array,
 		Boolean,
 		Error,
-		wp: {
-			i18n: {
-				__: (t) => t,
-				_n: (s, p, n) => (n === 1 ? s : p),
-				sprintf: (t) => t,
-			},
-		},
+		wp,
 	});
 	return {
 		root,
@@ -179,8 +115,8 @@ function makeMemoryStorage() {
 }
 
 function makeNativeHost(key, defaultOpen) {
-	const host = new MockElement('div', { [KEY_ATTR]: key });
-	const details = new MockElement('details', {
+	const host = new ReadinessElement('div', { [KEY_ATTR]: key });
+	const details = new ReadinessElement('details', {
 		'data-ran-booster-ui-disclosure-fallback': '',
 	});
 	details.open = defaultOpen;
@@ -190,7 +126,7 @@ function makeNativeHost(key, defaultOpen) {
 		details,
 		toggle(open) {
 			details.open = open;
-			details.dispatch('toggle');
+			details.fire('toggle', { target: details, type: 'toggle' });
 		},
 	};
 }
@@ -215,7 +151,6 @@ test('readiness session hold persists manual toggles per key, handles mounted tr
 	assert.equal(held('release:plugin:a/a.php'), '0');
 	assert.equal(held('branch:theme:alpha'), '1');
 
-	// Reload in the same session: held keys override server defaults; unheld keys keep theirs.
 	const rel2 = makeNativeHost('release:plugin:a/a.php', true);
 	const br2 = makeNativeHost('branch:theme:alpha', false);
 	const other = makeNativeHost('release:plugin:b/b.php', true);
@@ -224,20 +159,20 @@ test('readiness session hold persists manual toggles per key, handles mounted tr
 	assert.equal(br2.details.open, true);
 	assert.equal(other.details.open, true);
 
-	// Mounted CollapsibleCard trigger persists its toggled aria-expanded state asynchronously.
-	const mHost = new MockElement('div', { [KEY_ATTR]: 'release:theme:t25' });
-	const trigger = new MockElement('div', {
+	const mHost = new ReadinessElement('div', {
+		[KEY_ATTR]: 'release:theme:t25',
+	});
+	const trigger = new ReadinessElement('div', {
 		role: 'button',
 		'aria-expanded': 'true',
 	});
 	mHost.append(trigger);
 	const mounted = mount(storage, mHost);
 	trigger.click();
-	mounted.documentObj.dispatch('click', { target: trigger });
+	mounted.documentObj.fire('click', { target: trigger, type: 'click' });
 	await Promise.resolve();
 	assert.equal(held('release:theme:t25'), '0');
 
-	// Throwing sessionStorage never breaks init or toggle handlers and preserves server defaults.
 	const broken = createHarness({
 		getItem() {
 			throw new Error('SecurityError');
@@ -257,24 +192,25 @@ test('server-rendered open and programmatic restore toggle events do not latch a
 	const { held, storage } = makeMemoryStorage();
 	const key = 'release:plugin:a/a.php';
 
-	// Browser post-parse toggle on a server-rendered <details open> must not write a session hold.
 	const initial = makeNativeHost(key, true);
 	mount(storage, initial.host);
-	initial.details.dispatch('toggle');
+	initial.details.fire('toggle', { target: initial.details, type: 'toggle' });
 	assert.equal(held(key), undefined);
 
 	const ready = makeNativeHost(key, false);
 	mount(storage, ready.host);
 	assert.equal(ready.details.open, false);
 
-	// Explicit user open latches, and browser toggle after programmatic restore remains a no-op.
 	ready.toggle(true);
 	assert.equal(held(key), '1');
 
 	const restored = makeNativeHost(key, false);
 	mount(storage, restored.host);
 	assert.equal(restored.details.open, true);
-	restored.details.dispatch('toggle');
+	restored.details.fire('toggle', {
+		target: restored.details,
+		type: 'toggle',
+	});
 	assert.equal(held(key), '1');
 });
 
@@ -309,7 +245,6 @@ test('sameOriginPostUrl returns normalized same-origin http/https href and fails
 		assert.equal(sameOriginHttps(input), expected);
 	}
 
-	// Rejects cross-origin, scheme-mismatched, non-HTTP(S), empty, and malformed URLs.
 	for (const rejected of [
 		'https://other.example/wp-admin/admin-ajax.php',
 		'//other.example/wp-admin/admin-ajax.php',
@@ -326,7 +261,6 @@ test('sameOriginPostUrl returns normalized same-origin http/https href and fails
 		assert.equal(sameOriginHttps(rejected), '');
 	}
 
-	// Accepts same-origin http: when the page is served over http:, rejects https:, and fails closed on invalid base or opaque origin.
 	const sameOriginHttp = loadSameOrigin({
 		href: 'http://example.test/wp-admin/admin.php',
 		origin: 'http://example.test',

@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createWpStub, makeEl, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-secure-inputs.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster-secure-inputs.js');
 
 test('support report download uses UTF-8 JSON, rejects traversal or non-JSON filenames, and revokes its blob URL', async () => {
 	for (const [filename, expectedDownload] of [
@@ -18,16 +15,11 @@ test('support report download uses UTF-8 JSON, rejects traversal or non-JSON fil
 		['ran-booster-support-20261031-123456.txt', 'ran-booster-support.json'],
 		['', 'ran-booster-support.json'],
 	]) {
-		const listeners = new Map();
 		const blobs = [];
 		const revoked = [];
 		const links = [];
 		const input = { dataset: {}, value: '{\n  "message": "café 報告"\n}' };
-		const status = {
-			textContent: '',
-			classList: { add() {}, remove() {} },
-			dataset: {},
-		};
+		const status = makeEl();
 		const button = {
 			dataset: { supportReportFilename: filename },
 			closest: () => ({
@@ -37,9 +29,8 @@ test('support report download uses UTF-8 JSON, rejects traversal or non-JSON fil
 						: status,
 			}),
 		};
-		const document = {
+		const document = makeEl({
 			readyState: 'loading',
-			addEventListener: (name, callback) => listeners.set(name, callback),
 			body: { appendChild: (link) => links.push(link) },
 			createElement: () => ({
 				click() {
@@ -49,19 +40,8 @@ test('support report download uses UTF-8 JSON, rejects traversal or non-JSON fil
 					this.removed = true;
 				},
 			}),
-		};
-		const wp = {
-			domReady(callback) {
-				if (document.readyState === 'loading') {
-					document.addEventListener('DOMContentLoaded', callback, {
-						once: true,
-					});
-					return;
-				}
-				callback();
-			},
-			i18n: { __: (value) => value },
-		};
+		});
+		const wp = createWpStub({ doc: document });
 		vm.runInNewContext(source, {
 			wp,
 			Blob,
@@ -77,7 +57,7 @@ test('support report download uses UTF-8 JSON, rejects traversal or non-JSON fil
 				},
 			},
 		});
-		await listeners.get('click')({
+		await document.fire('click', {
 			target: {
 				closest: (selector) =>
 					selector === '[data-support-report-download]'

@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMElement;
 use DOMNodeList;
 use DOMXPath;
@@ -22,9 +21,11 @@ use RAN\Admin\PackagePagePresenter;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Plugin;
+use RAN\Tests\Support\DomXPathTrait;
 
 /** Markup and translation contract for opt-in busy labels and status regions on slow package actions. */
 final class PackageBusyLabelContractTest extends TestCase {
+	use DomXPathTrait;
 
 	private const STATUS_XPATH = '//*[@role="status" and @aria-live="polite" and @data-ran-booster-submit-busy-status]';
 
@@ -208,10 +209,7 @@ final class PackageBusyLabelContractTest extends TestCase {
 			ob_end_clean();
 		}
 
-		$document = new DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new DOMXPath( $document );
+		return self::dom_xpath( $html );
 	}
 
 	private function make_plugin(): Plugin {
@@ -243,10 +241,6 @@ final class PackageBusyLabelContractTest extends TestCase {
 					+ array_fill_keys( array( 'credentialed_public_browse', 'provider_default_public_lookup_profile' ), false ),
 			),
 		);
-	}
-
-	private static function assert_xpath_count( int $expected, DOMXPath $xpath, string $expression, string $message = '' ): void {
-		self::assertSame( (float) $expected, $xpath->evaluate( 'count(' . $expression . ')' ), $message );
 	}
 
 	private function button_containing( string $source, string $marker ): string {

@@ -17,6 +17,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\{CredentialUsageReader, Database, PluginRepository, ThemeRepository};
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
 use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionProperty;
@@ -26,6 +27,7 @@ require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunc
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class SettingsPageTest extends TestCase {
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function setUp(): void {
@@ -298,12 +300,7 @@ final class SettingsPageTest extends TestCase {
 	}
 
 	public static function xpath_of( string $html ): \DOMXPath {
-		$dom             = new \DOMDocument();
-		$previous_errors = libxml_use_internal_errors( true );
-		$dom->loadHTML( '<?xml encoding="UTF-8">' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous_errors );
-		return new \DOMXPath( $dom );
+		return self::dom_xpath( $html );
 	}
 
 	/** @param list<Plugin>|PluginRepository $plugins */

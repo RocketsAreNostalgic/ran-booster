@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -31,6 +30,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\Support\CredentialUsageDatabase;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
 use RAN\Theme;
@@ -38,6 +38,7 @@ use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 
 final class PackageEditProviderLinksTest extends TestCase {
+	use DomXPathTrait;
 
 	private const ASIDE = '//aside[contains(@class, "ran-booster-package-summary")]';
 
@@ -98,14 +99,14 @@ final class PackageEditProviderLinksTest extends TestCase {
 			$working_copy
 		);
 
-		$xpath     = $this->xpath( $html );
+		$xpath     = self::dom_xpath( $html );
 		$heading   = '//header[contains(@class, "ran-booster-package-settings__heading") and contains(@class, "ran-booster-identity-header")]';
 		$title_row = $heading . '/div[contains(@class, "ran-booster-identity-header__title-row")]';
 		$meta_row  = $heading . '/div[contains(@class, "ran-booster-identity-header__meta")]';
 
-		self::assert_xpath_count( 1.0, $xpath, $heading . '/span[contains(@class, "ran-booster-identity-mark")]' );
-		self::assert_xpath_count( 1.0, $xpath, $title_row . '/h2[contains(@class, "ran-booster-page-heading__title")][normalize-space()="Edit Example Package"]' );
-		self::assert_xpath_count( $working_copy ? 1.0 : 0.0, $xpath, $title_row . '/*[contains(@class, "ran-wp-ui-badge")]' );
+		self::assert_xpath_count( 1, $xpath, $heading . '/span[contains(@class, "ran-booster-identity-mark")]' );
+		self::assert_xpath_count( 1, $xpath, $title_row . '/h2[contains(@class, "ran-booster-page-heading__title")][normalize-space()="Edit Example Package"]' );
+		self::assert_xpath_count( $working_copy ? 1 : 0, $xpath, $title_row . '/*[contains(@class, "ran-wp-ui-badge")]' );
 		self::assertSame( $provider_label, self::xpath_text( $xpath, $meta_row . '//span[contains(@class, "screen-reader-text")][1]' ) );
 		self::assertSame( 'owner/example', self::xpath_text( $xpath, $meta_row . '//code[1]' ) );
 		self::assertStringNotContainsString( '<Git>', $html );
@@ -125,9 +126,9 @@ final class PackageEditProviderLinksTest extends TestCase {
 			true
 		);
 
-		$xpath     = $this->xpath( $html );
+		$xpath     = self::dom_xpath( $html );
 		$title_row = '//header[contains(@class, "ran-booster-package-settings__heading")]/div[contains(@class, "ran-booster-identity-header__title-row")]';
-		self::assert_xpath_count( 2.0, $xpath, $title_row . '/*[contains(@class, "ran-wp-ui-badge")]' );
+		self::assert_xpath_count( 2, $xpath, $title_row . '/*[contains(@class, "ran-wp-ui-badge")]' );
 		self::assertSame( 'temporarily-offline', self::xpath_text( $xpath, $title_row . '/*[contains(@class, "ran-wp-ui-badge")][1]' ) );
 		self::assertSame( 'medium', self::xpath_text( $xpath, $title_row . '/*[contains(@class, "ran-wp-ui-badge")][1]/@data-ran-booster-badge-intent' ) );
 		self::assertSame( 'Working copy', self::xpath_text( $xpath, $title_row . '/*[contains(@class, "ran-wp-ui-badge")][2]' ) );
@@ -164,18 +165,18 @@ final class PackageEditProviderLinksTest extends TestCase {
 		$repo_detail = $base_admin . '?page=ran-booster&tab=' . rawurlencode( $provider_code ) . '&panel=repositories&repository=repo-42';
 		$provider_pg = $base_admin . '?page=ran-booster&tab=' . rawurlencode( $provider_code );
 		$push_setup  = $repo_detail . '#ran-booster-repository-webhook-heading';
-		$xpath       = $this->xpath( $html );
+		$xpath       = self::dom_xpath( $html );
 
 		self::assert_xpath_count(
-			1.0,
+			1,
 			$xpath,
 			self::ASIDE . '//p[contains(@class, "ran-booster-package-summary__meta") and count(.//a)=1]/a[@class="ran-booster-repository-link" and @href="' . $repository_url_base . 'owner/example" and @target="_blank" and @rel="noopener noreferrer"]'
 		);
 		self::assert_standalone_link( $xpath, $repo_detail, 'Manage repository' );
 		self::assert_standalone_link( $xpath, $provider_pg, 'Open ' . $provider_label . ' settings' );
-		self::assert_xpath_count( 0.0, $xpath, self::ASIDE . '//*[contains(@class, "ran-booster-package-summary__meta")]/br' );
-		self::assert_xpath_count( 1.0, $xpath, self::ASIDE . '//a[@href="' . $push_setup . '" and normalize-space()="No push received yet"]' );
-		self::assert_xpath_count( 1.0, $xpath, self::ASIDE . '//a[normalize-space()="' . ( 'plugin' === $type ? 'Open WordPress Plugins' : 'Open WordPress Themes' ) . '"]' );
+		self::assert_xpath_count( 0, $xpath, self::ASIDE . '//*[contains(@class, "ran-booster-package-summary__meta")]/br' );
+		self::assert_xpath_count( 1, $xpath, self::ASIDE . '//a[@href="' . $push_setup . '" and normalize-space()="No push received yet"]' );
+		self::assert_xpath_count( 1, $xpath, self::ASIDE . '//a[normalize-space()="' . ( 'plugin' === $type ? 'Open WordPress Plugins' : 'Open WordPress Themes' ) . '"]' );
 	}
 
 	/** @return iterable<string, array{0: array<string, mixed>}> */
@@ -273,27 +274,27 @@ final class PackageEditProviderLinksTest extends TestCase {
 			$this->provider_settings( $case['provider'], $case['label'], $case['url_base'], $case['available'] ),
 			$readiness
 		);
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
-		self::assert_xpath_count( 0.0, $xpath, self::ASIDE . '//*[contains(@class, "ran-booster-package-summary__meta")]/br' );
+		self::assert_xpath_count( 0, $xpath, self::ASIDE . '//*[contains(@class, "ran-booster-package-summary__meta")]/br' );
 
 		if ( null === $case['external_href'] ) {
-			self::assert_xpath_count( 1.0, $xpath, self::ASIDE . '//code[normalize-space()="owner/example"]' );
-			self::assert_xpath_count( 0.0, $xpath, self::ASIDE . '//a[@class="ran-booster-repository-link"]' );
+			self::assert_xpath_count( 1, $xpath, self::ASIDE . '//code[normalize-space()="owner/example"]' );
+			self::assert_xpath_count( 0, $xpath, self::ASIDE . '//a[@class="ran-booster-repository-link"]' );
 		} else {
-			self::assert_xpath_count( 1.0, $xpath, self::ASIDE . '//a[@class="ran-booster-repository-link" and @href="' . $case['external_href'] . '"]' );
+			self::assert_xpath_count( 1, $xpath, self::ASIDE . '//a[@class="ran-booster-repository-link" and @href="' . $case['external_href'] . '"]' );
 		}
 
 		if ( null === $case['manage_href'] ) {
-			self::assert_xpath_count( 0.0, $xpath, self::ASIDE . '//a[normalize-space()="Manage repository"]' );
+			self::assert_xpath_count( 0, $xpath, self::ASIDE . '//a[normalize-space()="Manage repository"]' );
 		} else {
-			self::assert_xpath_count( 1.0, $xpath, self::ASIDE . '//a[@href="' . $case['manage_href'] . '" and normalize-space()="Manage repository"]' );
+			self::assert_xpath_count( 1, $xpath, self::ASIDE . '//a[@href="' . $case['manage_href'] . '" and normalize-space()="Manage repository"]' );
 		}
 
 		if ( null === $case['settings_href'] ) {
-			self::assert_xpath_count( 0.0, $xpath, self::ASIDE . '//a[contains(normalize-space(), "settings")]' );
+			self::assert_xpath_count( 0, $xpath, self::ASIDE . '//a[contains(normalize-space(), "settings")]' );
 		} else {
-			self::assert_xpath_count( 1.0, $xpath, self::ASIDE . '//a[@href="' . $case['settings_href'] . '" and normalize-space()="' . $case['settings_label'] . '"]' );
+			self::assert_xpath_count( 1, $xpath, self::ASIDE . '//a[@href="' . $case['settings_href'] . '" and normalize-space()="' . $case['settings_label'] . '"]' );
 		}
 
 		if ( ! $case['available'] ) {
@@ -305,17 +306,17 @@ final class PackageEditProviderLinksTest extends TestCase {
 		$first = $this->make_plugin( 'alpha/alpha.php', 'Alpha Plugin', 'fixture', 'owner/repo-a', 'repo-42' );
 		$other = $this->make_plugin( 'beta/beta.php', 'Beta Plugin', 'fixture', 'owner/repo-b', 'repo-42' );
 
-		$conflicting_xpath = $this->xpath( $this->render_dashboard_plugin_edit( array( $first, $other ), 'alpha/alpha.php' ) );
+		$conflicting_xpath = self::dom_xpath( $this->render_dashboard_plugin_edit( array( $first, $other ), 'alpha/alpha.php' ) );
 		self::assert_xpath_count(
-			1.0,
+			1,
 			$conflicting_xpath,
 			self::ASIDE . '//p[contains(@class, "ran-booster-package-summary__meta") and count(.//a)=1]/a[@class="ran-booster-repository-link" and @href="https://fixtures.example.test/owner/repo-a"]'
 		);
-		self::assert_xpath_count( 0.0, $conflicting_xpath, self::ASIDE . '//a[normalize-space()="Manage repository"]' );
+		self::assert_xpath_count( 0, $conflicting_xpath, self::ASIDE . '//a[normalize-space()="Manage repository"]' );
 		self::assert_standalone_link( $conflicting_xpath, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture', 'Open Fixture provider settings' );
 
 		// Control: without a conflicting package, the same non-webhook provider renders Manage repository.
-		$clean_xpath = $this->xpath( $this->render_dashboard_plugin_edit( array( $first ), 'alpha/alpha.php' ) );
+		$clean_xpath = self::dom_xpath( $this->render_dashboard_plugin_edit( array( $first ), 'alpha/alpha.php' ) );
 		self::assert_standalone_link( $clean_xpath, 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=fixture&panel=repositories&repository=repo-42', 'Manage repository' );
 	}
 
@@ -560,29 +561,11 @@ final class PackageEditProviderLinksTest extends TestCase {
 		return $plugin;
 	}
 
-	private static function assert_xpath_count( float $expected, DOMXPath $xpath, string $query ): void {
-		self::assertSame( $expected, $xpath->evaluate( 'count(' . $query . ')' ) );
-	}
-
 	private static function assert_standalone_link( DOMXPath $xpath, string $href, string $label ): void {
 		self::assert_xpath_count(
-			1.0,
+			1,
 			$xpath,
 			self::ASIDE . '//*[contains(@class, "ran-booster-package-summary__meta") and contains(@class, "ran-booster-standalone-link-row") and count(.//a)=1]/a[@href="' . $href . '" and not(@target) and normalize-space()="' . $label . '"]'
 		);
-	}
-
-	private static function xpath_text( DOMXPath $xpath, string $query ): string {
-		return trim( (string) $xpath->evaluate( 'string(' . $query . ')' ) );
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		return new DOMXPath( $document );
 	}
 }

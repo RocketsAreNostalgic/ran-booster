@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
@@ -34,12 +33,14 @@ use RAN\Storage\CredentialUsageReader;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionMethod;
 
 #[RunTestsInSeparateProcesses]
 final class PortabilityViewTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -235,7 +236,7 @@ final class PortabilityViewTest extends TestCase {
 		$rows = array_map( fn ( int $i ): array => $this->row( 'Package ' . $i, 'package-' . $i . '/package.php', 'install', 'Ready' ), range( 0, 127 ) );
 		self::assertSame( 128, substr_count( $this->render_view( $rows ), 'data-portability-row="' ) );
 
-		$xpath = $this->xpath( $this->render_review_fragment( array_slice( $rows, 0, 2 ), selected_rows: array() ) );
+		$xpath = self::dom_xpath( $this->render_review_fragment( array_slice( $rows, 0, 2 ), selected_rows: array() ) );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//input[@name="selected_rows[]" and @checked])' ) );
 	}
 
@@ -457,18 +458,12 @@ final class PortabilityViewTest extends TestCase {
 		return (string) ob_get_clean();
 	}
 
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		return new DOMXPath( $document );
-	}
-
 	/**
 	 * @param list<array<string, mixed>> $rows
 	 * @param array<string, mixed>       $extra
 	 */
 	private function render_native_review_xpath( array $rows, string $review_html, array $extra = array() ): DOMXPath {
-		return $this->xpath(
+		return self::dom_xpath(
 			$this->render_view(
 				native_state: array(
 					'portability_native_review_html'     => $review_html,

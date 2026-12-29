@@ -9,14 +9,13 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
-use DOMXPath;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Admin\PackageStatusProjection;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Plugin;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Theme;
 
 /**
@@ -26,6 +25,7 @@ use RAN\Theme;
  * control characters and double-encoding HTML attributes (#1533).
  */
 final class OpaqueRepositoryIdRerenderTest extends TestCase {
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -237,7 +237,7 @@ PHP;
 	}
 
 	private function assert_provider_repository_id_hidden_input( string $html, string $expected_id, string $context ): void {
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 		$query = '//input[@type="hidden" and @name="ran_booster[provider_repository_id]"]';
 		self::assertSame( 1.0, $xpath->evaluate( 'count(' . $query . ')' ), $context );
 		self::assertSame( $expected_id, (string) $xpath->evaluate( 'string(' . $query . '/@value)' ), $context );
@@ -380,15 +380,5 @@ PHP;
 				),
 			),
 		);
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		return new DOMXPath( $document );
 	}
 }

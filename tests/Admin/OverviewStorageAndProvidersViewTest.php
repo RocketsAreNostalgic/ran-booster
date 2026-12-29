@@ -15,11 +15,13 @@ use PHPUnit\Framework\TestCase;
 use RAN\Admin\GitHubSupplierNotice;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class OverviewStorageAndProvidersViewTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
@@ -82,7 +84,7 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 				)
 			)
 		);
-		$xpath                                    = self::xpath( $unadmitted );
+		$xpath                                    = self::dom_xpath( $unadmitted );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]/a[@href="/gh" and normalize-space(.)="GitHub"])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//*[@data-ran-booster-ui-disclosure="overview-attention"]//p[contains(@class,"ran-booster-overview-attention__system")]//a[contains(@href,"plugins.php?s=RAN%20Booster")])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//span[contains(@class,"ran-booster-overview-provider-origin") and contains(normalize-space(.),"Unavailable")])' ) );
@@ -137,7 +139,7 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 				'settings' => $settings_html,
 			) as $surface => $html ) {
 				$context = "{$status} ({$surface})";
-				$xpath   = self::xpath( $html );
+				$xpath   = self::dom_xpath( $html );
 				$hosts   = $xpath->query( '//span[@data-ran-booster-storage-status]' );
 				self::assertInstanceOf( \DOMNodeList::class, $hosts, $context );
 				self::assertCount( 1, $hosts, $context );
@@ -147,13 +149,6 @@ final class OverviewStorageAndProvidersViewTest extends TestCase {
 				self::assertSame( $expected_intent, $host->getAttribute( 'data-ran-booster-badge-intent' ), $context );
 			}
 		}
-	}
-
-	private static function xpath( string $html ): \DOMXPath {
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new \DOMXPath( $document );
 	}
 
 	/**

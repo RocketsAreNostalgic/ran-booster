@@ -9,16 +9,16 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
-use DOMXPath;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\ProviderManagementTableRenderer;
+use RAN\Tests\Support\DomXPathTrait;
 
 /** Contracts for ProviderManagementTableRenderer schemas, accessibility hooks, result rows, and pagination controls. */
 final class ProviderManagementTableRendererTest extends TestCase {
+	use DomXPathTrait;
 
 	/**
 	 * @param list<string> $expected_columns
@@ -43,7 +43,7 @@ final class ProviderManagementTableRendererTest extends TestCase {
 				echo '<form data-test-toolbar></form>';
 			}
 		);
-		$xpath            = $this->xpath( $html );
+		$xpath            = self::dom_xpath( $html );
 		$column_count     = count( $expected_columns );
 
 		self::assertSame( $expected_columns, $rendered_columns );
@@ -106,7 +106,7 @@ final class ProviderManagementTableRendererTest extends TestCase {
 				default  => null,
 			}
 		);
-		$xpath       = $this->xpath( $html );
+		$xpath       = self::dom_xpath( $html );
 
 		self::assertSame( array( 'hidden', 'shown' ), $result_rows );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[contains(@class,"ran-booster-collection__toolbar")])' ) );
@@ -155,7 +155,7 @@ final class ProviderManagementTableRendererTest extends TestCase {
 				'next_url'         => 'https://example.test/list?paged=3&mode=<unsafe>',
 			)
 		);
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		self::assertStringContainsString( '21 &lt;items&gt;', $html );
 		self::assertStringContainsString( 'Page 2 &amp; 3', $html );
@@ -215,7 +215,7 @@ final class ProviderManagementTableRendererTest extends TestCase {
 	#[TestWith( array( 2 ) )]
 	#[TestWith( array( 3 ) )]
 	public function test_page_controls_have_named_chevrons_and_only_available_destinations_are_links( int $current ): void {
-		$xpath = $this->xpath(
+		$xpath = self::dom_xpath(
 			$this->render(
 				ProviderManagementTableRenderer::WEBHOOK,
 				array(),
@@ -303,18 +303,5 @@ final class ProviderManagementTableRendererTest extends TestCase {
 			ob_end_clean();
 			throw $error;
 		}
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		try {
-			self::assertTrue( $document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET ) );
-		} finally {
-			libxml_clear_errors();
-			libxml_use_internal_errors( $previous );
-		}
-
-		return new DOMXPath( $document );
 	}
 }

@@ -19,6 +19,7 @@ use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
@@ -27,6 +28,7 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 #[PreserveGlobalState( false )]
 final class SettingsStorageViewTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	private const array BASE_STORAGE = array(
 		'candidate_path'      => '/private/.ran-booster/01/ran-booster-store.json',
@@ -192,20 +194,20 @@ final class SettingsStorageViewTest extends TestCase {
 		);
 
 		$html  = $render( $status );
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@novalidate and @data-ran-booster-storage-reset-form and input[@name="ran_booster[action]" and @value="reset-database-key"] and input[@name="ran_booster[reset_confirmation]" and @required and @pattern="' . SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION . '"]]/button[@type="submit" and .="Reset database key"])' ) );
 		self::assertStringContainsString( 'value="ran-booster-reset-database-key"', $html );
 		self::assertStringNotContainsString( 'adopt-secure-storage', $html );
 
-		$invalid = $this->xpath( $render( SecretsStorageProvisioningResult::manual_required( 'storage_reset_request_invalid', 'Invalid.' ) ) );
+		$invalid = self::dom_xpath( $render( SecretsStorageProvisioningResult::manual_required( 'storage_reset_request_invalid', 'Invalid.' ) ) );
 		self::assertSame( 1.0, $invalid->evaluate( 'count(//input[@id="ran-booster-reset-confirmation" and @aria-invalid="true" and @autofocus])' ) );
 
-		$failed = $this->xpath( $render( SecretsStorageProvisioningResult::manual_required( 'storage_reset_failed', 'Failed.' ), 'storage_reset_failed', 'Failed <script>x</script>.' ) );
+		$failed = self::dom_xpath( $render( SecretsStorageProvisioningResult::manual_required( 'storage_reset_failed', 'Failed.' ), 'storage_reset_failed', 'Failed <script>x</script>.' ) );
 		self::assertSame( 1.0, $failed->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open]//*[@id="ran-booster-storage-error" and @data-feedback-key="storage_reset_failed" and @role="alert"])' ) );
 		self::assertStringNotContainsString( '<script>', (string) $failed->document->saveHTML() );
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
-		$disabled = $this->xpath( $render( $status ) );
+		$disabled = self::dom_xpath( $render( $status ) );
 		self::assertSame( 1.0, $disabled->evaluate( 'count(//button[@disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and .="Reset database key"])' ) );
 		self::assertSame( 0.0, $disabled->evaluate( 'count(//form[input[@value="reset-database-key"]])' ) );
 	}
@@ -271,7 +273,7 @@ final class SettingsStorageViewTest extends TestCase {
 	#[DataProvider( 'file_mods_disabled_cases' )]
 	public function test_storage_view_omits_mutation_forms_and_nonces_when_file_mods_disabled( array $payload, string $button_label, array $forbidden ): void {
 		$html = $this->render_storage( $payload );
-		self::assertSame( 1.0, $this->xpath( $html )->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="' . $button_label . '"])' ) );
+		self::assertSame( 1.0, self::dom_xpath( $html )->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="' . $button_label . '"])' ) );
 		self::assert_omits_all( $html, $forbidden );
 	}
 
@@ -296,7 +298,7 @@ final class SettingsStorageViewTest extends TestCase {
 		bool $expect_warning,
 		bool $expect_card_open
 	): void {
-		$xpath = $this->xpath(
+		$xpath = self::dom_xpath(
 			$this->render_storage(
 				array(
 					'status'         => $status,
@@ -381,12 +383,6 @@ final class SettingsStorageViewTest extends TestCase {
 		$denied = $render( false );
 		self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check Troubleshooting → Installation for storage details and next steps.', $denied );
 		self::assertStringNotContainsString( 'panel=installation', $denied );
-	}
-
-	private function xpath( string $html ): \DOMXPath {
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
-		return new \DOMXPath( $document );
 	}
 
 	/**

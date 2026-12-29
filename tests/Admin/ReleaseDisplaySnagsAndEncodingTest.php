@@ -12,7 +12,6 @@ namespace RAN\Tests\Admin;
 require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementWordPressFunctions.php';
 require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementFixtures.php';
 
-use DOMDocument;
 use DOMElement;
 use DOMXPath;
 use PHPUnit\Framework\Attributes\Before;
@@ -26,8 +25,10 @@ use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
+use RAN\Tests\Support\DomXPathTrait;
 
 final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
+	use DomXPathTrait;
 
 	#[Before]
 	public function reset_word_press(): void {
@@ -59,10 +60,10 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 			return (string) ob_get_clean();
 		};
 
-		$unloaded_xpath = $this->xpath( $render() );
+		$unloaded_xpath = self::dom_xpath( $render() );
 		self::assertCount( 0, $tracking->calls, 'Unloaded page render must not call provider.' );
 		$trigger = '//noscript//a[@data-ran-booster-managed-release-no-js-list]';
-		self::assert_xpath_count( 1.0, $unloaded_xpath, $trigger );
+		self::assert_xpath_count( 1, $unloaded_xpath, $trigger );
 		self::assertSame( 'List published releases', trim( (string) $unloaded_xpath->evaluate( 'string(' . $trigger . ')' ) ) );
 		self::assertSame( ButtonClasses::secondary( false, true ), (string) $unloaded_xpath->evaluate( 'string(' . $trigger . '/@class)' ) );
 
@@ -88,12 +89,12 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		self::assertSame( 'list_candidates', $tracking->calls[0][0] );
 		self::assertMatchesRegularExpression( '/<details id="ran-booster-release-track-settings"[^>]* open>/', $loaded_html );
 
-		$loaded_xpath = $this->xpath( $loaded_html );
-		self::assert_xpath_count( 0.0, $loaded_xpath, '//a[@data-ran-booster-managed-release-no-js-list]' );
-		self::assert_xpath_count( 0.0, $loaded_xpath, '//*[@data-ran-booster-managed-release-no-js-note]' );
+		$loaded_xpath = self::dom_xpath( $loaded_html );
+		self::assert_xpath_count( 0, $loaded_xpath, '//a[@data-ran-booster-managed-release-no-js-list]' );
+		self::assert_xpath_count( 0, $loaded_xpath, '//*[@data-ran-booster-managed-release-no-js-note]' );
 		self::assertStringNotContainsString( 'Enable JavaScript to browse and review individual published releases here, or use Check now above.', $loaded_html );
-		self::assert_xpath_count( 1.0, $loaded_xpath, '//noscript/fieldset[@class="ran-booster-release-candidates" and @disabled]' );
-		self::assert_xpath_count( 2.0, $loaded_xpath, '//noscript/fieldset[@class="ran-booster-release-candidates" and @disabled]//input[@type="radio" and @name="ran_booster_browse_candidate" and @disabled]' );
+		self::assert_xpath_count( 1, $loaded_xpath, '//noscript/fieldset[@class="ran-booster-release-candidates" and @disabled]' );
+		self::assert_xpath_count( 2, $loaded_xpath, '//noscript/fieldset[@class="ran-booster-release-candidates" and @disabled]//input[@type="radio" and @name="ran_booster_browse_candidate" and @disabled]' );
 		self::assertStringContainsString( '1.2.0', $loaded_html );
 		self::assertStringContainsString( '1.1.0-beta.1', $loaded_html );
 	}
@@ -116,7 +117,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 				)
 			)
 		);
-		$href         = (string) $this->xpath( $enabled_html )->evaluate( 'string(//noscript//a[@data-ran-booster-managed-release-no-js-list]/@href)' );
+		$href         = (string) self::dom_xpath( $enabled_html )->evaluate( 'string(//noscript//a[@data-ran-booster-managed-release-no-js-list]/@href)' );
 		self::assertNotSame( '', $href );
 		$parsed = self::parse_trigger_url( $href );
 		self::assertSame( 'ran-booster-release-track-settings', $parsed['fragment'] );
@@ -139,7 +140,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		);
 		self::assertSame(
 			'Adds alpha, beta and release-candidate builds to the releases below and to update offers. Saves when changed. Nothing installs until you choose a release.',
-			trim( (string) $this->xpath( $managed_html )->evaluate( 'string(//p[@id="ran-booster-release-track-description"])' ) )
+			trim( (string) self::dom_xpath( $managed_html )->evaluate( 'string(//p[@id="ran-booster-release-track-description"])' ) )
 		);
 
 		$branch_pkg  = new PackageProjection( 'branch', 'plugin' );
@@ -148,7 +149,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		);
 		self::assertSame(
 			'Adds alpha, beta and release-candidate builds to the release offered here and to update offers.',
-			trim( (string) $this->xpath( $branch_html )->evaluate( 'string(//p[@id="ran-booster-release-track-description"])' ) )
+			trim( (string) self::dom_xpath( $branch_html )->evaluate( 'string(//p[@id="ran-booster-release-track-description"])' ) )
 		);
 		self::assertStringNotContainsString( 'Saves when changed.', $branch_html );
 
@@ -157,7 +158,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		);
 		self::assertSame(
 			'Preview also includes alpha, beta and release-candidate builds. Drafts remain excluded.',
-			trim( (string) $this->xpath( $create_html )->evaluate( 'string(//p[@id="ran-booster-release-channel-description-plugin"])' ) )
+			trim( (string) self::dom_xpath( $create_html )->evaluate( 'string(//p[@id="ran-booster-release-channel-description-plugin"])' ) )
 		);
 		self::assertStringNotContainsString( 'Saves when changed.', $create_html );
 	}
@@ -320,7 +321,7 @@ PHP;
 		self::assertIsString( $result['switch_html'] );
 		self::assertIsString( $result['return_html'] );
 
-		$switch_xpath = $this->xpath( $result['switch_html'] );
+		$switch_xpath = self::dom_xpath( $result['switch_html'] );
 		foreach ( array(
 			'expected_identifier'        => $identifier,
 			'confirmed_release_identity' => $release_identity,
@@ -331,7 +332,7 @@ PHP;
 			$this->assert_hidden_input_round_trips( $result['switch_html'], $switch_xpath, $name, $expected );
 		}
 
-		$return_xpath = $this->xpath( $result['return_html'] );
+		$return_xpath = self::dom_xpath( $result['return_html'] );
 		foreach ( array(
 			'expected_identifier'    => $identifier,
 			'confirmed_branch'       => $branch_name,
@@ -393,19 +394,5 @@ PHP;
 		$render();
 
 		return (string) ob_get_clean();
-	}
-
-	private static function assert_xpath_count( float $expected, DOMXPath $xpath, string $query ): void {
-		self::assertSame( $expected, $xpath->evaluate( 'count(' . $query . ')' ) );
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		return new DOMXPath( $document );
 	}
 }

@@ -10,9 +10,7 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMElement;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -26,11 +24,13 @@ use RAN\Admin\ProviderSettingsPresenter;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Contracts for enhanced modal template and native confirm connected-package disambiguation. */
 final class ProviderCredentialDeleteViewTest extends TestCase {
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
@@ -461,13 +461,7 @@ PHP;
 
 	/** @return list<array{tag: string, text: string, href: ?string}> */
 	private function extract_package_items( string $html ): array {
-		$document = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		$xpath = new DOMXPath( $document );
+		$xpath = self::dom_xpath( $html );
 		$nodes = $xpath->query( '//ul[contains(@class, "ran-booster-delete-credential-package-list")]/li/*' );
 		$items = array();
 		if ( false === $nodes ) {

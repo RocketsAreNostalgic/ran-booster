@@ -10,14 +10,14 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\Tests\Support\DomXPathTrait;
 
 /** Verifies rendered views expose the container hierarchy matched by 25-admin-primitives.css. */
 final class InvalidFieldBorderContractTest extends TestCase {
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -38,7 +38,7 @@ final class InvalidFieldBorderContractTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/WordPressPluginApi.php';
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
-		$portability = $this->xpath( $this->render_portability() );
+		$portability = self::dom_xpath( $this->render_portability() );
 		$flow        = '//*[' . self::has_class( 'ran-booster-portability__flow' ) . ']';
 		$export_form = $flow . '//form[' . self::has_class( 'ran-booster-portability__export-form' ) . ']';
 		$upload_form = $flow . '//form[' . self::has_class( 'ran-booster-portability__upload' ) . ']';
@@ -53,7 +53,7 @@ final class InvalidFieldBorderContractTest extends TestCase {
 			$portability->evaluate( 'count(' . $import . '//p[' . self::has_class( 'ran-wp-ui-validity-indicator' ) . '])' )
 		);
 
-		$manual      = $this->xpath( $this->render_manual_setup() );
+		$manual      = self::dom_xpath( $this->render_manual_setup() );
 		$secret_form = '//form[' . self::has_class( 'ran-booster-manual-setup__secret-form' ) . ']';
 		self::assertSame( 1.0, $manual->evaluate( 'count(' . $secret_form . ')' ) );
 		self::assertGreaterThanOrEqual(
@@ -96,13 +96,6 @@ final class InvalidFieldBorderContractTest extends TestCase {
 		require dirname( __DIR__, 2 ) . '/views/provider/manual-setup.php';
 
 		return (string) ob_get_clean();
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$document = new DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new DOMXPath( $document );
 	}
 
 	private static function has_class( string $class_name ): string {

@@ -15,10 +15,12 @@ use RAN\Admin\PackagePagePresenter;
 use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Plugin;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Theme;
 
 /** Verifies Danger Zone unlink remains available while delete form gating matches PackageAdminController. */
 final class PackageDangerZoneCapabilityTest extends TestCase {
+	use DomXPathTrait;
 
 	/**
 	 * @return array<string, array{
@@ -154,9 +156,7 @@ final class PackageDangerZoneCapabilityTest extends TestCase {
 
 			ob_start();
 			require dirname( __DIR__, 2 ) . '/views/packages/danger-zone.php';
-			$document = new \DOMDocument();
-			$document->loadHTML( '<?xml encoding="utf-8" ?>' . (string) ob_get_clean(), LIBXML_NOERROR | LIBXML_NOWARNING );
-			$xpath = new \DOMXPath( $document );
+			$xpath = self::dom_xpath( (string) ob_get_clean() );
 
 			// Unlink form remains available regardless of delete gate state.
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-unlink-form]//button[@type="submit" and not(@disabled)])' ) );

@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use DOMDocument;
 use DOMXPath;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\AdminStatusSummaryRenderer;
@@ -22,6 +21,7 @@ use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once __DIR__ . '/WebhookManagement/Display/WebhookDisplayModelWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Deployment/AttemptRepositoryDatabase.php';
@@ -39,6 +39,7 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 abstract class TroubleshootingViewTestCase extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
 	protected function setUp(): void {
@@ -185,16 +186,7 @@ abstract class TroubleshootingViewTestCase extends TestCase {
 	}
 
 	protected function xpath( string $html ): DOMXPath {
-		$document        = new DOMDocument();
-		$previous_errors = libxml_use_internal_errors( true );
-		try {
-			self::assertTrue( $document->loadHTML( '<?xml encoding="utf-8" ?>' . $html ) );
-		} finally {
-			libxml_clear_errors();
-			libxml_use_internal_errors( $previous_errors );
-		}
-
-		return new DOMXPath( $document );
+		return self::dom_xpath( $html );
 	}
 
 	/** @param list<string> $needles */

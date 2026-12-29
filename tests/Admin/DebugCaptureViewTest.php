@@ -11,11 +11,13 @@ namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 /** Security, escaping, redaction, and configuration contracts for views/debug-capture.php. */
 final class DebugCaptureViewTest extends TestCase {
+	use DomXPathTrait;
 
 	public function test_states_escape_timestamps_and_content_redact_secrets_and_require_nonces(): void {
 		$inactive = $this->render_view(
@@ -32,7 +34,7 @@ final class DebugCaptureViewTest extends TestCase {
 		foreach ( array( '/private/site', 'inactive-secret-canary', 'ignored-time', 'ignored-delete-time', 'value="stop"', 'value="delete"' ) as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $inactive );
 		}
-		$inactive_xpath = $this->xpath( $inactive );
+		$inactive_xpath = self::dom_xpath( $inactive );
 		self::assertSame(
 			"define( 'WP_DEBUG', true );\ndefine( 'WP_DEBUG_LOG', true );\ndefine( 'WP_DEBUG_DISPLAY', false );",
 			trim( (string) $inactive_xpath->evaluate( 'string(//details[@id="ran-booster-logging-details"]//textarea)' ) )
@@ -65,7 +67,7 @@ final class DebugCaptureViewTest extends TestCase {
 		self::assertStringContainsString( 'data-confirm-intent="irreversible"', $delete_forms[0] );
 		self::assertStringNotContainsString( 'data-ran-booster-enhanced-mutation', $delete_forms[0] );
 		self::assertStringNotContainsString( 'hx-', $delete_forms[0] );
-		$active_xpath = $this->xpath( $active );
+		$active_xpath = self::dom_xpath( $active );
 		self::assertSame( 1.0, $active_xpath->evaluate( 'count(//*[contains(@class,"ran-booster-debug-capture__footer") and @role="group" and @data-ran-booster-success-feedback])' ) );
 		self::assertSame( 1.0, $active_xpath->evaluate( 'count(//form[contains(@class,"ran-booster-debug-capture__delete")]//span[@role="status" and @aria-live="polite" and @data-ran-booster-submit-busy-status])' ) );
 
@@ -186,16 +188,9 @@ final class DebugCaptureViewTest extends TestCase {
 	}
 
 	private function assert_empty_capture_field( string $html ): void {
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//textarea[@id="ran-booster-debug-capture-content" and @readonly and @rows="10" and @placeholder="No Booster events have been captured yet."])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@data-copy-value-button and @disabled])' ) );
-	}
-
-	private function xpath( string $html ): \DOMXPath {
-		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new \DOMXPath( $document );
 	}
 
 	public function test_logging_details_escape_configured_capture_path(): void {

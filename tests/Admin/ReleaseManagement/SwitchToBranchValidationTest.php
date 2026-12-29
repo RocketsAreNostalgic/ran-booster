@@ -15,10 +15,6 @@ require_once __DIR__ . '/../../Storage/StorageTestEnvironment.php';
 require_once __DIR__ . '/../../Activity/ActivityConnection.php';
 require_once __DIR__ . '/../../Activity/ActivityWordPressFunctions.php';
 
-use DOMDocument;
-use DOMElement;
-use DOMNodeList;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -27,8 +23,10 @@ use RAN\Admin\ReleaseManagement\ReleaseManagementControls;
 use RAN\Tests\Admin\ReleaseManagement\Support\PackageProjection;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
 use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
+use RAN\Tests\Support\DomXPathTrait;
 
 final class SwitchToBranchValidationTest extends TestCase {
+	use DomXPathTrait;
 
 	private const INVALID_BRANCH_MESSAGE = 'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.';
 
@@ -56,15 +54,15 @@ final class SwitchToBranchValidationTest extends TestCase {
 		);
 		[, $controls, $package] = $this->fixture();
 
-		$xpath = $this->xpath( $this->render_release_section( $controls, $package ) );
+		$xpath = self::dom_xpath( $this->render_release_section( $controls, $package ) );
 
-		$input = $this->first_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
+		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
 		self::assertSame( 'ran-booster-release-return-branch-hint', $input->getAttribute( 'aria-describedby' ) );
 		self::assertSame( 'ran-booster-return-target-branch-error', $input->getAttribute( 'data-error-target' ) );
 		self::assertFalse( $input->hasAttribute( 'aria-invalid' ) );
 		self::assertFalse( $input->hasAttribute( 'autofocus' ) );
 
-		$indicator = $this->first_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' );
+		$indicator = self::xpath_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' );
 		self::assertTrue( $indicator->hasAttribute( 'hidden' ) );
 		self::assertSame( 'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid', $indicator->getAttribute( 'class' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-return-target-branch-error"]/svg[contains(@class,"ran-wp-ui-validity-indicator__icon")])' ) );
@@ -82,7 +80,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 			'lookup status' => '//p[@data-ran-booster-return-lookup-status]',
 			'picker status' => '//div[@data-ran-booster-branch-picker-status]',
 		) as $label => $query ) {
-			$host = $this->first_element( $xpath, $query );
+			$host = self::xpath_element( $xpath, $query );
 			self::assertTrue( $host->hasAttribute( 'hidden' ), $label );
 			self::assertFalse( $host->hasAttribute( 'role' ), $label );
 			self::assertFalse( $host->hasAttribute( 'aria-live' ), $label );
@@ -192,13 +190,13 @@ final class SwitchToBranchValidationTest extends TestCase {
 		$failed_url = $this->post_return_to_branch( $controls, $tracking, 'develop' );
 		self::assertStringEndsWith( '#ran-booster-advanced-source-settings', $failed_url );
 		$failed_html = $this->render_from_redirect( $controls, $package, $failed_url );
-		$xpath       = $this->xpath( $failed_html );
+		$xpath       = self::dom_xpath( $failed_html );
 
-		$input = $this->first_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
+		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
 		self::assertFalse( $input->hasAttribute( 'aria-invalid' ) );
 		self::assertFalse( $input->hasAttribute( 'autofocus' ) );
 		self::assertSame( 'ran-booster-release-return-branch-hint', $input->getAttribute( 'aria-describedby' ) );
-		self::assertTrue( $this->first_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' )->hasAttribute( 'hidden' ) );
+		self::assertTrue( self::xpath_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' )->hasAttribute( 'hidden' ) );
 		self::assertSame(
 			1.0,
 			$xpath->evaluate( 'count(//div[@data-ran-booster-return-step="choose"]//div[@data-ran-booster-release-notices]//div[contains(@class,"notice-error")])' )
@@ -209,11 +207,11 @@ final class SwitchToBranchValidationTest extends TestCase {
 		$tracking->return_lookup_result = null;
 		$ok_url                         = $this->post_return_to_branch( $controls, $tracking, 'develop' );
 		self::assertStringEndsWith( '#ran-booster-advanced-source-settings', $ok_url );
-		$ok_xpath = $this->xpath( $this->render_from_redirect( $controls, $package, $ok_url ) );
+		$ok_xpath = self::dom_xpath( $this->render_from_redirect( $controls, $package, $ok_url ) );
 
-		self::assertFalse( $this->first_element( $ok_xpath, '//input[@id="ran-booster-return-target-branch"]' )->hasAttribute( 'aria-invalid' ) );
-		self::assertTrue( $this->first_element( $ok_xpath, '//p[@id="ran-booster-return-target-branch-error"]' )->hasAttribute( 'hidden' ) );
-		$status = $this->first_element( $ok_xpath, '//p[@data-ran-booster-return-lookup-status]' );
+		self::assertFalse( self::xpath_element( $ok_xpath, '//input[@id="ran-booster-return-target-branch"]' )->hasAttribute( 'aria-invalid' ) );
+		self::assertTrue( self::xpath_element( $ok_xpath, '//p[@id="ran-booster-return-target-branch-error"]' )->hasAttribute( 'hidden' ) );
+		$status = self::xpath_element( $ok_xpath, '//p[@data-ran-booster-return-lookup-status]' );
 		self::assertFalse( $status->hasAttribute( 'hidden' ) );
 		self::assertStringContainsString( 'is-ok', $status->getAttribute( 'class' ) );
 		self::assertSame( 'Branch develop found @ abcdef1.', trim( (string) $ok_xpath->evaluate( 'string(//p[@data-ran-booster-return-lookup-status])' ) ) );
@@ -260,11 +258,11 @@ final class SwitchToBranchValidationTest extends TestCase {
 	}
 
 	private function assert_target_branch_field_error( string $html, string $expected_message, bool $expect_autofocus = true ): void {
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//details[@id="ran-booster-switch-to-branch" and @open])' ) );
 
-		$input = $this->first_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
+		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
 		self::assertSame( 'true', $input->getAttribute( 'aria-invalid' ) );
 		self::assertSame( $expect_autofocus, $input->hasAttribute( 'autofocus' ) );
 		self::assertSame(
@@ -272,7 +270,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 			$input->getAttribute( 'aria-describedby' )
 		);
 
-		$indicator = $this->first_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' );
+		$indicator = self::xpath_element( $xpath, '//p[@id="ran-booster-return-target-branch-error"]' );
 		self::assertFalse( $indicator->hasAttribute( 'hidden' ) );
 		self::assertSame( 'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid', $indicator->getAttribute( 'class' ) );
 		self::assertSame( $expected_message, trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-return-target-branch-error"])' ) ) );
@@ -306,24 +304,5 @@ final class SwitchToBranchValidationTest extends TestCase {
 		}
 
 		return $out;
-	}
-
-	private function xpath( string $html ): DOMXPath {
-		$doc      = new DOMDocument( '1.0', 'UTF-8' );
-		$previous = libxml_use_internal_errors( true );
-		$doc->loadHTML( '<?xml encoding="utf-8" ?><html><body>' . $html . '</body></html>' );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		return new DOMXPath( $doc );
-	}
-
-	private function first_element( DOMXPath $xpath, string $query ): DOMElement {
-		$nodes = $xpath->query( $query );
-		self::assertInstanceOf( DOMNodeList::class, $nodes );
-		$node = $nodes->item( 0 );
-		self::assertInstanceOf( DOMElement::class, $node, 'Expected element for XPath: ' . $query );
-
-		return $node;
 	}
 }

@@ -35,6 +35,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CompleteWebhookManagementCapabilityProvider;
+use RAN\Tests\Support\DomXPathTrait;
 use RAN\Tests\Support\UnnormalizedWebhookManagementCapabilityProvider;
 use RAN\Webhook\WebhookStateStore;
 
@@ -45,6 +46,7 @@ require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
  */
 final class RepositoryWebhookManagementControlsTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	private const string RETURN_URL        = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&panel=repositories&repository=101';
 	private const string HOOKS_URL         = 'https://fixture-provider.example.test/owner%2Frepo/settings/hooks';
@@ -376,7 +378,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 
 		$_GET  = self::result_query( $result_code, 'upsert', 'failed' );
 		$html  = $this->render_setup( $controls );
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 
 		$select_nodes = $xpath->query( '//select[@id="' . $select_id . '"]' );
 		self::assertInstanceOf( \DOMNodeList::class, $select_nodes );
@@ -615,7 +617,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		self::assert_omits_all( $ready['html'], self::FORBIDDEN_CONTROLS );
 		self::assert_omits_all( $ready['html'], array( 'id="' . self::SITE_NOTICE_ID . '"', 'data-ran-booster-manual-setup-source', 'ran-booster-card-footer' ) );
 
-		$ready_xpath = $this->xpath( $ready['html'] );
+		$ready_xpath = self::dom_xpath( $ready['html'] );
 		$all_buttons = $ready_xpath->query( '//button' );
 		self::assertInstanceOf( \DOMNodeList::class, $all_buttons );
 		self::assertSame( 1, $all_buttons->length, 'Expected exactly one button (Remove)' );
@@ -640,7 +642,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			array( 'Published-release packages ignore pushes; no Branch package currently uses this repository webhook.', 'public HTTPS URL', 'Manage repo webhooks on GitHub' )
 		);
 		self::assert_omits_all( $blocked_html, self::FORBIDDEN_CONTROLS );
-		$this->assert_button_state( $this->xpath( $blocked_html ), 'Remove', true, self::SITE_NOTICE_ID );
+		$this->assert_button_state( self::dom_xpath( $blocked_html ), 'Remove', true, self::SITE_NOTICE_ID );
 	}
 
 	/** @return iterable<string, array{array<string, CredentialProfile>, list<string>}> */
@@ -718,7 +720,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				);
 				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $fresh_html );
 
-				$fresh_xpath = $this->xpath( $fresh_html );
+				$fresh_xpath = self::dom_xpath( $fresh_html );
 				$this->assert_button_state( $fresh_xpath, 'Manual setup', false );
 				foreach ( array( 'Set up', 'Validate', 'Remove' ) as $label ) {
 					$this->assert_button_state( $fresh_xpath, $label, true, null, $label . ' must stay disabled without credentials.' );
@@ -736,7 +738,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				self::assert_contains_all( $constant_html, array( 'is not set up yet — saving your first secret creates secure storage.', 'Env token (fine_grained)' ) );
 				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $constant_html );
 
-				$constant_xpath = $this->xpath( $constant_html );
+				$constant_xpath = self::dom_xpath( $constant_html );
 				foreach ( array( 'Set up', 'Manual setup' ) as $enabled_label ) {
 					$this->assert_button_state( $constant_xpath, $enabled_label, false, null, $enabled_label . ' must be enabled.' );
 				}
@@ -755,7 +757,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 				self::assertStringNotContainsStringIgnoringCase( 'unavailable', $no_authority_html );
 				self::assertStringContainsString( 'You are not permitted to manage this repository webhook.', $no_authority_html );
 
-				$no_auth_xpath = $this->xpath( $no_authority_html );
+				$no_auth_xpath = self::dom_xpath( $no_authority_html );
 				foreach ( self::ALL_FOUR_BUTTONS as $label ) {
 					$this->assert_button_state( $no_auth_xpath, $label, true, null, $label . ' must be disabled without credential authority.' );
 				}
@@ -887,7 +889,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 					storage_failure: $failure,
 					provisioning_status: $provisioning_status
 				);
-				$xpath    = $this->xpath( $this->render_setup( $controls, has_branch_consumer: false ) );
+				$xpath    = self::dom_xpath( $this->render_setup( $controls, has_branch_consumer: false ) );
 
 				// Every id attribute in the rendered card must be unique.
 				$id_nodes = $xpath->query( '//*[@id]' );
@@ -962,7 +964,7 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 			)
 		);
 		$manual_html  = $this->render_setup( $controls, has_webhook_settings: true );
-		$manual_xpath = $this->xpath( $manual_html );
+		$manual_xpath = self::dom_xpath( $manual_html );
 		self::assertSame( 'Shared org hook', trim( (string) $manual_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret]//strong)' ) ) );
 		self::assertStringContainsString( 'Owner · owner', (string) $manual_xpath->evaluate( 'string(//*[@data-ran-booster-repository-webhook-secret])' ) );
 		self::assertSame(
@@ -1240,15 +1242,8 @@ final class RepositoryWebhookManagementControlsTest extends TestCase {
 		}
 	}
 
-	private function xpath( string $html ): \DOMXPath {
-		$document = new \DOMDocument();
-		$document->loadHTML( '<?xml encoding="utf-8" ?>' . $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-
-		return new \DOMXPath( $document );
-	}
-
 	private function assert_all_buttons_blocked_by_site_notice( string $html, string $context = '' ): void {
-		$xpath = $this->xpath( $html );
+		$xpath = self::dom_xpath( $html );
 		foreach ( self::ALL_FOUR_BUTTONS as $label ) {
 			$message = '' !== $context ? $context . ': ' . $label : $label;
 			$this->assert_button_state( $xpath, $label, true, self::SITE_NOTICE_ID, $message );

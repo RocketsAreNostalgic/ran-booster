@@ -17,11 +17,13 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Tests\Support\AssertsMarkupStrings;
+use RAN\Tests\Support\DomXPathTrait;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class PackageIndexNoticePlacementTest extends TestCase {
 	use AssertsMarkupStrings;
+	use DomXPathTrait;
 
 	#[Before]
 	public function reset_translations(): void {
@@ -344,9 +346,7 @@ final class PackageIndexNoticePlacementTest extends TestCase {
 			self::assertMatchesRegularExpression( '/>' . $label . '(?:<span[^>]*><\/span>)?<\/a>/', $html, $label );
 		}
 
-		$document = new \DOMDocument();
-		$document->loadHTML( $html, LIBXML_NOERROR | LIBXML_NOWARNING );
-		$xpath    = new \DOMXPath( $document );
+		$xpath    = self::dom_xpath( $html );
 		$selected = $xpath->query( '//nav//a[@aria-current="page"]' );
 		self::assertNotFalse( $selected );
 		self::assertCount( 1, $selected );

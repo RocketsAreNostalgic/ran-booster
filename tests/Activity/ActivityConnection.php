@@ -1,4 +1,9 @@
 <?php
+/**
+ * Scripted wpdb double for ActivityStore schema, read-failure, and write-race tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

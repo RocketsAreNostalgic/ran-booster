@@ -1,4 +1,9 @@
 <?php
+/**
+ * In-memory wpdb double modeling Booster's uninstall preflight checks and cleanup writes.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,6 +11,7 @@ namespace RAN\Tests\Uninstall;
 
 use RAN\Tests\Support\InMemoryWpdb;
 
+/** Models options, sitemeta, usermeta, custody predicates, and table drops for LocalDataRemover tests. */
 final class UninstallDatabase extends InMemoryWpdb {
 
 	/** Optional override to simulate an unexpected table-name row returned by information_schema. */

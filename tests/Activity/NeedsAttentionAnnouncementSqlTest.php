@@ -1,4 +1,9 @@
 <?php
+/**
+ * SQLite-backed SQL proof that same-second needs-attention revisions announce once.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

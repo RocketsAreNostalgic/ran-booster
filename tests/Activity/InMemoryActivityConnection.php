@@ -1,4 +1,9 @@
 <?php
+/**
+ * Row-backed wpdb double executing ActivityStore insert, completion, discard, and summary queries in memory.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

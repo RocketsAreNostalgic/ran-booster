@@ -1,4 +1,9 @@
 <?php
+/**
+ * SQLite-backed SQL proof that ActivityStore pruning preserves unresolved deployment rows.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

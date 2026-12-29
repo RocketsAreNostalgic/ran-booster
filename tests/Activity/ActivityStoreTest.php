@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ActivityStore schema verification, writes, pruning, and announcement invariants.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

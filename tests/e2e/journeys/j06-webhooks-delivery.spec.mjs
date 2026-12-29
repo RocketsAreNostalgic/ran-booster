@@ -1344,6 +1344,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 
 			const errors = trackBrowserErrors(page);
 			const phpLogOffset = capturePhpLogOffset(runtime);
+			await page.emulateMedia({ reducedMotion: 'reduce' });
 			await page.setViewportSize(VIEWPORTS.desktop);
 
 			await loginAsAdmin(page, runtime);

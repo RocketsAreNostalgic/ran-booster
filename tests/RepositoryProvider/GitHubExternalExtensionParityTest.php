@@ -1,5 +1,11 @@
 <?php
 
+/**
+ * Verify provider composition and release limits across bundled and separately prefixed GitHub packages.
+ *
+ * @package RAN\Booster
+ */
+
 declare(strict_types=1);
 
 namespace RAN\Tests\RepositoryProvider;
@@ -16,13 +22,11 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Booster;
-use RAN\BoosterServiceProvider;
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
+use RAN\BoosterServiceProvider;
 use RAN\Internal\CoreContainer;
 use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
-use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
@@ -32,13 +36,13 @@ use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
-use RAN\Secrets\SecretsFile;
 use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
 use RuntimeException;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Exercise both suppliers against the same public provider contracts. */
 final class GitHubExternalExtensionParityTest extends TestCase {
 	private const ARTIFACT_LIMIT = 67_108_864;
 
@@ -104,59 +108,37 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 		}
 	}
 
+	/** Check the configured limit through the bundled service graph. */
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_bundled_git_hub_passes_the_same_configured_limit_to_release_operations(): void {
 		define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', self::ARTIFACT_LIMIT );
 
-		$updater   = new Phase5BundledReleaseUpdater();
+		$updater   = $this->release_recorder();
 		$container = new CoreContainer();
 		$runtime   = new Booster( $container );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Core composition requires the WordPress table prefix.
 		$GLOBALS['wpdb'] = new \RAN\Tests\RepositoryProvider\HostSelectionDatabase();
 
-		( new BoosterServiceProvider() )->register( $container, $runtime, $updater, $GLOBALS['wpdb']->basename );
-
-		$container->make( ProviderRegistry::class )->seal();
-		$provider = $container->make( ProviderRegistry::class )->get( 'gh' );
-		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
-		$bridge = $container->make( ManagedReleaseSourceBridge::class );
 		try {
-			$bridge->list_release_candidates(
-				'gh',
-				$provider,
-				'plugin',
-				new RepositoryReference( 'RocketsAreNostalgic/example-plugin', '987654321', false, null ),
-				'stable'
-			);
-			self::fail( 'The inert recorder must not produce a release listing.' );
-		} catch ( RuntimeException ) {
-			self::assertNotNull( $updater->release_arguments );
-		}
+			( new BoosterServiceProvider() )->register( $container, $runtime, $updater, $GLOBALS['wpdb']->basename );
 
-		self::assertSame(
-			array(
-				'plugin',
-				'RocketsAreNostalgic/example-plugin',
-				'987654321',
-				'github',
-				'stable',
-				null,
-				self::ARTIFACT_LIMIT,
-			),
-			$updater->release_arguments
-		);
+			$container->make( ProviderRegistry::class )->seal();
+			$provider = $container->make( ProviderRegistry::class )->get( 'gh' );
+			self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
+			$bridge = $container->make( ManagedReleaseSourceBridge::class );
+			$this->assert_release_limit( $bridge, $provider, $updater );
+		} finally {
+			unset( $GLOBALS['wpdb'] );
+		}
 	}
 
+	/** Verify the fixture entrypoint and its public registration contract. */
 	public function test_fixture_declares_native_dependency_and_uses_only_public_composition_surfaces(): void {
-		$root = dirname( __DIR__ ) . '/fixtures/ran-booster-github-provider-extension';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the local fixture or source bytes whose exact contents this test verifies.
-		$entrypoint = file_get_contents( $root . '/ran-booster-github-provider-extension.php' );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the local fixture or source bytes whose exact contents this test verifies.
-		$plugin = file_get_contents( $root . '/src/Plugin.php' );
+		$root       = dirname( __DIR__ ) . '/fixtures/ran-booster-github-provider-extension';
+		$entrypoint = $this->read_file_bytes( $root . '/ran-booster-github-provider-extension.php' );
+		$plugin     = $this->read_file_bytes( $root . '/src/Plugin.php' );
 
-		self::assertIsString( $entrypoint );
-		self::assertIsString( $plugin );
 		self::assertStringContainsString( 'Requires Plugins: ran-booster', $entrypoint );
 		self::assertStringNotContainsString( 'vendor/autoload.php', $entrypoint );
 		self::assertStringContainsString( "require_once dirname( __DIR__ ) . '/vendor/autoload.php';", $plugin );
@@ -243,12 +225,17 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 
 	private function prove_external_release_limit( object $provider ): void {
 		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
-		$updater = new Phase5BundledReleaseUpdater();
+		$updater = $this->release_recorder();
 		$bridge  = new ManagedReleaseSourceBridge(
 			new ManagedReleaseUpdaterRegistrar( $updater ),
 			static fn (): int => self::ARTIFACT_LIMIT
 		);
 
+		$this->assert_release_limit( $bridge, $provider, $updater );
+	}
+
+	/** @param object{release_arguments: array<array-key, mixed>|null} $updater */
+	private function assert_release_limit( ManagedReleaseSourceBridge $bridge, RepositoryReleaseSupport $provider, object $updater ): void {
 		try {
 			$bridge->list_release_candidates(
 				'gh',
@@ -257,7 +244,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 				new RepositoryReference( 'RocketsAreNostalgic/example-plugin', '987654321', false, null ),
 				'stable'
 			);
-			self::fail( 'The inert updater recorder must not produce a release listing.' );
+			self::fail( 'The inert recorder must not produce a release listing.' );
 		} catch ( RuntimeException ) {
 			self::assertNotNull( $updater->release_arguments );
 		}
@@ -297,9 +284,7 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 			if ( ! $file->isFile() || 'php' !== $file->getExtension() ) {
 				continue;
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the local fixture or source bytes whose exact contents this test verifies.
-			$source = file_get_contents( $file->getPathname() );
-			self::assertIsString( $source );
+			$source = $this->read_file_bytes( $file->getPathname() );
 			foreach ( $forbidden as $namespace ) {
 				self::assertStringNotContainsString( $namespace, $source, $file->getPathname() );
 			}
@@ -307,10 +292,8 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 	}
 
 	private function assert_self_update_is_provider_independent(): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the local fixture or source bytes whose exact contents this test verifies.
-		$bootstrap = file_get_contents( dirname( __DIR__, 2 ) . '/ran-booster.php' );
-		self::assertIsString( $bootstrap );
-		$start = strpos( $bootstrap, '$core_policy         = static fn' );
+		$bootstrap = $this->read_file_bytes( dirname( __DIR__, 2 ) . '/ran-booster.php' );
+		$start     = strpos( $bootstrap, '$core_policy         = static fn' );
 		self::assertIsInt( $start );
 		$end = strpos( $bootstrap, '$ran_booster_container->bind(', $start );
 		self::assertIsInt( $end );
@@ -324,16 +307,14 @@ final class GitHubExternalExtensionParityTest extends TestCase {
 	}
 
 	private function registry( int $artifact_limit ): ProviderRegistry {
-		$credentials = new Phase5CredentialStore();
-		$delivery    = new Phase5DeliveryEvidenceReader();
+		$credentials = $this->createStub( ProviderCredentialStore::class );
+		$delivery    = $this->createStub( AuthenticatedWebhookDeliveryEvidenceReader::class );
 
 		return new ProviderRegistry(
 			array(),
 			new ProviderSecretPolicyCatalog(),
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-			static fn ( ProviderCode $code ): ProviderCredentialStore => $credentials,
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Provider registration and dependency callbacks retain the production callback arguments; this fixture supplies a controlled provider or service.
-			static fn ( ProviderCode $code ): AuthenticatedWebhookDeliveryEvidenceReader => $delivery,
+			static fn (): ProviderCredentialStore => $credentials,
+			static fn (): AuthenticatedWebhookDeliveryEvidenceReader => $delivery,
 			new ProviderRegistrationContext( static fn (): int => $artifact_limit ),
 			bundled_github_factory: static fn (): never => throw new \LogicException( 'A claimed gh must never build the bundled module.' )
 		);
@@ -384,8 +365,7 @@ spl_autoload_register(
 	}
 );
 PHP;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only the local test-owned fixture bytes exercised by this contract.
-		self::assertNotFalse( file_put_contents( $root . '/vendor/autoload.php', $autoload ) );
+		$this->write_file_bytes( $root . '/vendor/autoload.php', $autoload );
 
 		return $root;
 	}
@@ -398,9 +378,7 @@ PHP;
 			if ( ! $item->isFile() || 'php' !== $item->getExtension() ) {
 				continue;
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Rewrite only copied test-owned temporary vendor files to simulate build-time prefixing.
-			$source = file_get_contents( $item->getPathname() );
-			self::assertIsString( $source );
+			$source   = $this->read_file_bytes( $item->getPathname() );
 			$prefixed = str_replace(
 				array(
 					'RAN\\BoosterGitHubProvider\\V1',
@@ -412,15 +390,13 @@ PHP;
 				),
 				$source
 			);
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only the prefixed test-owned temporary vendor file.
-			self::assertNotFalse( file_put_contents( $item->getPathname(), $prefixed ) );
+			$this->write_file_bytes( $item->getPathname(), $prefixed );
 		}
 	}
 
 	private function copy_tree( string $source, string $destination ): void {
 		self::assertDirectoryExists( $source );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create this isolated test-owned fixture directory without a WordPress filesystem runtime.
-		self::assertTrue( is_dir( $destination ) || mkdir( $destination, 0700, true ) );
+		$this->ensure_directory( $destination );
 
 		$iterator = new \RecursiveIteratorIterator(
 			new \RecursiveDirectoryIterator( $source, \FilesystemIterator::SKIP_DOTS ),
@@ -431,27 +407,46 @@ PHP;
 			$relative = substr( $item->getPathname(), strlen( $source ) + 1 );
 			$target   = $destination . '/' . $relative;
 			if ( $item->isDir() ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create this isolated test-owned fixture directory without a WordPress filesystem runtime.
-				self::assertTrue( is_dir( $target ) || mkdir( $target, 0700, true ) );
+				$this->ensure_directory( $target );
 			} else {
 				self::assertTrue( copy( $item->getPathname(), $target ) );
 			}
 		}
 	}
 
+	private function read_file_bytes( string $path ): string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local source and fixture bytes.
+		$contents = file_get_contents( $path );
+		self::assertIsString( $contents );
+		return $contents;
+	}
+
+	private function write_file_bytes( string $path, string $contents ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only copied fixture files.
+		self::assertSame( strlen( $contents ), file_put_contents( $path, $contents ) );
+	}
+
+	private function ensure_directory( string $directory ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only private fixture directories.
+		self::assertTrue( is_dir( $directory ) || mkdir( $directory, 0700, true ) );
+	}
+
+	/** Remove fixture entries without following even a dangling root link. */
 	private function remove_tree( string $root ): void {
+		if ( is_link( $root ) || is_file( $root ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only fixture files and links.
+			unlink( $root );
+			return;
+		}
 		if ( ! is_dir( $root ) ) {
 			return;
 		}
-		$iterator = new \RecursiveIteratorIterator(
-			new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ),
-			\RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $iterator as $item ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir,WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this test-owned temporary fixture during cleanup.
-			$item->isDir() ? rmdir( $item->getPathname() ) : unlink( $item->getPathname() );
+		foreach ( new \DirectoryIterator( $root ) as $item ) {
+			if ( ! $item->isDot() ) {
+				$this->remove_tree( $item->getPathname() );
+			}
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this test-owned temporary fixture during cleanup.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
 		rmdir( $root );
 	}
 
@@ -466,68 +461,42 @@ PHP;
 			'body'     => json_encode( $body, JSON_THROW_ON_ERROR ),
 		);
 	}
-}
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class Phase5CredentialStore implements ProviderCredentialStore {
-	public function credential_profiles(): array {
-		return array();
-	}
-
-	public function credential_material( ?string $id = null ): ?array {
-		unset( $id );
-
-		return null;
-	}
-
-	public function has_webhook_profile(): bool {
-		return false;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class Phase5DeliveryEvidenceReader implements AuthenticatedWebhookDeliveryEvidenceReader {
-	public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
-		return null;
-	}
-
-	public function has_webhook_profile(): bool {
-		return false;
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This concrete test collaborator stays beside the contract it exercises.
-final class Phase5BundledReleaseUpdater {
-	/** @var array<array-key, mixed>|null */
-	public ?array $release_arguments = null;
-
-	public function with_operation_guard( callable $guard ): self {
-		unset( $guard );
-		return $this;
-	}
-	public function with_native_mutation_callbacks( callable $begin, callable $complete ): self {
-		unset( $begin, $complete );
-		return $this;
-	}
-	public function with_release_source( string $source_identity, string $web_origin, callable $list_releases, callable $resolve_release, ?string $canonical_update_uri = null ): self {
-		unset( $source_identity, $web_origin, $list_releases, $resolve_release, $canonical_update_uri );
-		return $this;
-	}
-	public function releases( mixed ...$arguments ): object {
-		$this->release_arguments = $arguments;
-
+	/** @return object{release_arguments: array<array-key, mixed>|null} */
+	private function release_recorder(): object {
 		return new class() {
-			/** @return array{ok:false,code:string,value:null,retry_after:null,cleanup_status:string,rejections:null,fault:null} */
-			public function list(): array {
-				return array(
-					'ok'             => false,
-					'code'           => 'runtime_not_ready',
-					'value'          => null,
-					'retry_after'    => null,
-					'cleanup_status' => 'not_applicable',
-					'rejections'     => null,
-					'fault'          => null,
-				);
+			/** @var array<array-key, mixed>|null */
+			public ?array $release_arguments = null;
+
+			public function with_operation_guard( callable $guard ): self {
+				unset( $guard );
+				return $this;
+			}
+			public function with_native_mutation_callbacks( callable $begin, callable $complete ): self {
+				unset( $begin, $complete );
+				return $this;
+			}
+			public function with_release_source( string $source_identity, string $web_origin, callable $list_releases, callable $resolve_release, ?string $canonical_update_uri = null ): self {
+				unset( $source_identity, $web_origin, $list_releases, $resolve_release, $canonical_update_uri );
+				return $this;
+			}
+			public function releases( #[\SensitiveParameter] mixed ...$arguments ): object {
+				$this->release_arguments = $arguments;
+
+				return new class() {
+					/** @return array{ok:false,code:string,value:null,retry_after:null,cleanup_status:string,rejections:null,fault:null} */
+					public function list(): array {
+						return array(
+							'ok'             => false,
+							'code'           => 'runtime_not_ready',
+							'value'          => null,
+							'retry_after'    => null,
+							'cleanup_status' => 'not_applicable',
+							'rejections'     => null,
+							'fault'          => null,
+						);
+					}
+				};
 			}
 		};
 	}

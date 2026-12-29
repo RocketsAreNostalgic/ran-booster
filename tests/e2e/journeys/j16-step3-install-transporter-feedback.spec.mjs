@@ -30,11 +30,16 @@ import {
 	restoreHarnessStorage,
 } from '../helpers/harness-state.mjs';
 import {
+	buildStubRepository,
+	cleanupDisposablePlugins,
+	mutateDisposablePackageRow,
+	seedDisposablePlugins,
+} from '../helpers/journey-fixtures.mjs';
+import {
 	assertZeroBlockedOutbound,
 	loginAsAdmin,
 	resetE2eLogs,
 	trackBrowserErrors,
-	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
 import { readRuntimeState } from '../helpers/wp-env.mjs';
@@ -49,16 +54,14 @@ const SECOND_REPO = `e2e-fixtures/${SECOND_REPO_SLUG}`;
 const SECOND_REPO_ID = '916102';
 const BLUEPRINT_ZIP_NAME = 'j16-blueprint.zip';
 
+const J16_SLUG_PATTERN = '/\\Ae2e-j16-[a-z0-9-]+\\z/';
+
 function blueprintZipPath(runtime) {
 	return path.join(runtime.fixturesDir, BLUEPRINT_ZIP_NAME);
 }
 
 function unmanageSeededPlugin() {
-	wpEval(`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$wpdb->delete( ran_booster_table_name(), array( 'package' => '${PLUGIN_FILE}' ) );
-	`);
+	mutateDisposablePackageRow({ package: PLUGIN_FILE, delete: true });
 }
 
 async function assertAdoptedNotice(importSection) {
@@ -71,93 +74,56 @@ async function assertAdoptedNotice(importSection) {
 	await expect(adoptedNotice).toContainText('Connected: deployment disabled');
 }
 
-const DISPOSABLE_GUARD_PHP = `
-	$site_root   = realpath( ABSPATH );
-	$plugin_root = realpath( WP_PLUGIN_DIR );
-	$marker      = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-	if ( false === $site_root || false === $plugin_root || is_link( WP_PLUGIN_DIR )
-		|| $plugin_root !== $site_root . '/wp-content/plugins'
-		|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-		|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-		throw new RuntimeException( 'Refusing to modify fixtures outside a verified disposable site.' );
-	}
-`;
-
 function seedFixture() {
 	const runtime = readRuntimeState();
-	wpEval(
-		`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-		$dir = $plugin_root . '/${PLUGIN_SLUG}';
-		if ( ! is_dir( $dir ) ) {
-			mkdir( $dir, 0755, true );
-		}
-		file_put_contents(
-			$dir . '/${PLUGIN_SLUG}.php',
-			'<' . "?php\\n/*\\nPlugin Name: ${PLUGIN_NAME}\\nVersion: 1.0.0\\n*/\\n"
-		);
-		$wpdb->delete( $table, array( 'package' => '${PLUGIN_FILE}' ) );
-		$inserted = $wpdb->insert(
-			$table,
-			array(
-				'package'                 => '${PLUGIN_FILE}',
-				'repository'              => '${PLUGIN_REPO}',
-				'branch'                  => 'main',
-				'package_type'            => 1,
-				'deployment_policy'       => 'manual',
-				'source'                  => 'branch',
-				'source_revision'         => 1,
-				'provider'                => 'gh',
-				'provider_repository_id'  => '${PLUGIN_REPO_ID}',
-				'adoption_token'          => RAN\\AdoptionIdentity::create( 'gh', '${PLUGIN_REPO_ID}' ),
-				'private'                 => 0,
-			)
-		);
-		if ( false === $inserted ) {
-			throw new RuntimeException( 'Failed to seed J16 plugin row: ' . $wpdb->last_error );
-		}
-		delete_option( 'ran_booster_debug_capture' );
-		wp_clean_plugins_cache( true );
-		$zip_path = (string) getenv( 'E2E_J16_BLUEPRINT_ZIP' );
-		if ( '' !== $zip_path ) {
-			$pkg = new RAN\\Portability\\BlueprintPackage( 'plugin', '${PLUGIN_FILE}', '${PLUGIN_NAME}', 'gh', '${PLUGIN_REPO_ID}', '${PLUGIN_REPO}', 'main', null );
-			( new RAN\\Portability\\BlueprintArchive() )->write_to( $zip_path, new RAN\\Portability\\PackageBlueprint( array( $pkg ) ), null );
-		}
-	`,
-		{ E2E_J16_BLUEPRINT_ZIP: blueprintZipPath(runtime) }
-	);
+	seedDisposablePlugins({
+		slugPattern: J16_SLUG_PATTERN,
+		plugins: [
+			{
+				slug: PLUGIN_SLUG,
+				name: PLUGIN_NAME,
+				minimalHeaders: true,
+				managedRow: {
+					repository: PLUGIN_REPO,
+					providerRepositoryId: PLUGIN_REPO_ID,
+				},
+			},
+		],
+		deleteOptions: ['ran_booster_debug_capture'],
+		blueprintZip: {
+			path: blueprintZipPath(runtime),
+			packages: [
+				{
+					type: 'plugin',
+					identifier: PLUGIN_FILE,
+					name: PLUGIN_NAME,
+					provider: 'gh',
+					providerRepositoryId: PLUGIN_REPO_ID,
+					repository: PLUGIN_REPO,
+					branch: 'main',
+					subdirectory: null,
+				},
+			],
+		},
+	});
 
 	writeStubManifest({
 		repositories: {
-			[PLUGIN_REPO]: {
-				id: Number(PLUGIN_REPO_ID),
-				name: PLUGIN_SLUG,
-				full_name: PLUGIN_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${PLUGIN_REPO}`,
-				owner: { login: 'e2e-fixtures' },
+			[PLUGIN_REPO]: buildStubRepository({
+				id: PLUGIN_REPO_ID,
+				slug: PLUGIN_SLUG,
+				repo: PLUGIN_REPO,
 				branches: {
 					main: { sha: 'a'.repeat(40) },
 					develop: { sha: 'b'.repeat(40) },
 				},
-				releases: [],
-			},
-			[SECOND_REPO]: {
-				id: Number(SECOND_REPO_ID),
-				name: SECOND_REPO_SLUG,
-				full_name: SECOND_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${SECOND_REPO}`,
-				owner: { login: 'e2e-fixtures' },
-				branches: {
-					main: { sha: 'c'.repeat(40) },
-				},
-				releases: [],
-			},
+			}),
+			[SECOND_REPO]: buildStubRepository({
+				id: SECOND_REPO_ID,
+				slug: SECOND_REPO_SLUG,
+				repo: SECOND_REPO,
+				branches: { main: { sha: 'c'.repeat(40) } },
+			}),
 		},
 		raw_downloads: {},
 	});
@@ -167,18 +133,11 @@ function seedFixture() {
 
 function cleanupFixture() {
 	const runtime = readRuntimeState();
-	wpEval(`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$wpdb->delete( ran_booster_table_name(), array( 'package' => '${PLUGIN_FILE}' ) );
-		$dir = $plugin_root . '/${PLUGIN_SLUG}';
-		if ( is_dir( $dir ) && ! is_link( $dir ) ) {
-			@unlink( $dir . '/${PLUGIN_SLUG}.php' );
-			@rmdir( $dir );
-		}
-		delete_option( 'ran_booster_debug_capture' );
-		wp_clean_plugins_cache( true );
-	`);
+	cleanupDisposablePlugins({
+		slugPattern: J16_SLUG_PATTERN,
+		slugs: [PLUGIN_SLUG],
+		deleteOptions: ['ran_booster_debug_capture'],
+	});
 	fs.rmSync(blueprintZipPath(runtime), { force: true });
 }
 

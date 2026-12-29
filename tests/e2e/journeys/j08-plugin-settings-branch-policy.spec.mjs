@@ -35,19 +35,19 @@ import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import { assertNoHorizontalOverflow, VIEWPORTS } from '../helpers/geometry.mjs';
 import {
-	assertNonNegativeSafeInt,
-	buildOwnedSiteCustodyEnv,
-	FAIL_CLOSED_WPDB_HELPERS_PHP,
-	OWNED_SITE_CUSTODY_GUARD_PHP,
-	parseNonNegativeSafeInt,
-	readMaxActivityId,
-	restoreDeploymentWakeupCron,
-	restoreOptions,
 	runTeardownSteps,
-	snapshotDeploymentWakeupCron,
-	snapshotOptions,
 	waitForPaintSettle,
 } from '../helpers/harness-state.mjs';
+import {
+	assertOwnedFixtureFilePath,
+	assertSanitizedStubJournal,
+	buildStubRepository,
+	cleanupOwnedActivity,
+	cleanupOwnedPlugins,
+	readPluginState,
+	seedOwnedPlugins,
+	snapshotOwnedJourneyBaselines,
+} from '../helpers/journey-fixtures.mjs';
 import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
@@ -56,7 +56,6 @@ import {
 	navigateToBoosterSection,
 	resetE2eLogs,
 	trackBrowserErrors,
-	wpEval,
 	writeStubManifest,
 } from '../helpers/session.mjs';
 import { isHarnessOwnedSite, readRuntimeState } from '../helpers/wp-env.mjs';
@@ -76,197 +75,53 @@ const TARGET_SUBDIRECTORY = 'packages/plugin';
 const SNAPSHOTTED_OPTIONS = ['ran_booster_repository_branch_check_evidence'];
 const J08_SLUG_PATTERN = '/\\Ae2e-j08-[a-z0-9-]+\\z/';
 
-function assertOwnedScratchFilePath(runtime, filePath, label) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalScratch}${path.sep}`)) {
-		throw new Error(
-			`Refusing J08 ${label}: target path escaped verified scratchDir.`
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				`Refusing J08 ${label}: target file path is a symlink.`
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
-function snapshotStubManifest(runtime) {
-	const manifestPath = assertOwnedScratchFilePath(
-		runtime,
-		runtime.stubManifestPath,
-		'manifest snapshot'
-	);
-	if (!fs.existsSync(manifestPath)) {
-		return { exists: false, raw: null };
-	}
-	return {
-		exists: true,
-		raw: fs.readFileSync(manifestPath, 'utf8'),
-	};
-}
-
-function restoreStubManifest(runtime, snapshot) {
-	const manifestPath = assertOwnedScratchFilePath(
-		runtime,
-		runtime.stubManifestPath,
-		'manifest restore'
-	);
-	if (!snapshot || !snapshot.exists) {
-		fs.rmSync(manifestPath, { force: true });
-		return;
-	}
-	const tmpPath = `${manifestPath}.tmp`;
-	fs.writeFileSync(tmpPath, snapshot.raw, 'utf8');
-	fs.renameSync(tmpPath, manifestPath);
-}
-
-function assertOwnedFixtureFilePath(runtime, filePath) {
-	const canonicalScratch = fs.realpathSync(runtime.scratchDir);
-	const canonicalFixtures = fs.realpathSync(runtime.fixturesDir);
-	if (
-		!canonicalFixtures.startsWith(`${canonicalScratch}${path.sep}`) ||
-		fs.lstatSync(runtime.fixturesDir).isSymbolicLink()
-	) {
-		throw new Error(
-			'Refusing J08 fixture write: fixturesDir escaped verified scratchDir.'
-		);
-	}
-	const resolvedFile = path.resolve(filePath);
-	if (!resolvedFile.startsWith(`${canonicalFixtures}${path.sep}`)) {
-		throw new Error(
-			'Refusing J08 fixture write: target path escaped verified fixturesDir.'
-		);
-	}
-	try {
-		if (fs.lstatSync(resolvedFile).isSymbolicLink()) {
-			throw new Error(
-				'Refusing J08 fixture write: target file path is a symlink.'
-			);
-		}
-	} catch (error) {
-		if (!error || error.code !== 'ENOENT') {
-			throw error;
-		}
-	}
-	return resolvedFile;
-}
-
 function seedJ08Fixtures(runtime) {
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
 	const mainZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-main.zip`)
+		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-main.zip`),
+		'J08 fixture write'
 	);
 	const developZipPath = assertOwnedFixtureFilePath(
 		runtime,
-		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-develop.zip`)
+		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-develop.zip`),
+		'J08 fixture write'
 	);
 
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J08_SLUG_PATTERN}';
-		$slug         = (string) getenv( 'E2E_J08_SLUG' );
-		$name         = (string) getenv( 'E2E_J08_NAME' );
-		$repo         = (string) getenv( 'E2E_J08_REPO' );
-		$repo_id      = (string) getenv( 'E2E_J08_REPO_ID' );
-		$subdir       = (string) getenv( 'E2E_J08_SUBDIR' );
-		$file         = $slug . '/' . $slug . '.php';
-
-		$remove_verified_fixture_dir( $slug, $slug_pattern );
-		$dir = $plugin_root . DIRECTORY_SEPARATOR . $slug;
-		wp_mkdir_p( $dir );
-		$real_dir = $assert_fixture_tree_safe( $dir, $slug, $slug_pattern );
-		if ( null === $real_dir ) {
-			throw new RuntimeException( 'Failed to create verified J08 fixture directory.' );
-		}
-
-		$php_open = chr( 60 ) . '?php';
-		$header   = $php_open . "\\n/*\\nPlugin Name: " . $name
-			. "\\nVersion: 1.0.0\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-			. $repo . "\\nDescription: Seeded J08 main branch fixture\\n*/\\n";
-		file_put_contents( $real_dir . DIRECTORY_SEPARATOR . $slug . '.php', $header );
-
-		$wpdb_delete_rows(
-			$table,
-			array( 'package' => $file ),
-			'Failed to clear pre-existing J08 managed package row'
-		);
-		$wpdb_insert_row(
-			$table,
-			array(
-				'package'                => $file,
-				'repository'             => $repo,
-				'branch'                 => 'main',
-				'subdirectory'           => '',
-				'package_type'           => 1,
-				'deployment_policy'      => 'automatic',
-				'source'                 => 'branch',
-				'source_revision'        => 1,
-				'provider'               => 'gh',
-				'provider_repository_id' => $repo_id,
-				'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $repo_id ),
-				'private'                => 0,
-			),
-			'Failed to insert J08 managed package row'
-		);
-
-		$make_zip = static function ( string $zip_path, string $entry_path, string $version, string $desc ) use ( $name, $repo ): void {
-			if ( is_link( $zip_path ) ) {
-				throw new RuntimeException( 'Refusing to write symlinked J08 ZIP path.' );
-			}
-			if ( file_exists( $zip_path ) ) {
-				unlink( $zip_path );
-			}
-			$zip = new ZipArchive();
-			if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-				throw new RuntimeException( 'Failed to create J08 fixture ZIP.' );
-			}
-			$php_open = chr( 60 ) . '?php';
-			$php      = $php_open . "\\n/*\\nPlugin Name: " . $name
-				. "\\nVersion: " . $version
-				. "\\nRequires at least: 7.0\\nRequires PHP: 8.3\\nUpdate URI: https://github.com/"
-				. $repo . "\\nDescription: " . $desc . "\\n*/\\n";
-			$zip->addFromString( $entry_path, $php );
-			$zip->close();
-		};
-
-		$make_zip(
-			(string) getenv( 'E2E_J08_MAIN_ZIP' ),
-			$slug . '-1111111/' . $slug . '.php',
-			'1.0.0',
-			'Main branch build'
-		);
-		$make_zip(
-			(string) getenv( 'E2E_J08_DEVELOP_ZIP' ),
-			$slug . '-2222222/' . $subdir . '/' . $slug . '.php',
-			'2.1.0',
-			'Develop branch subfolder build'
-		);
-		wp_clean_plugins_cache( true );
-		`,
-		{
-			...custodyEnv,
-			E2E_J08_SLUG: PLUGIN_SLUG,
-			E2E_J08_NAME: PLUGIN_NAME,
-			E2E_J08_REPO: PLUGIN_REPO,
-			E2E_J08_REPO_ID: PLUGIN_REPO_ID,
-			E2E_J08_SUBDIR: TARGET_SUBDIRECTORY,
-			E2E_J08_MAIN_ZIP: mainZipPath,
-			E2E_J08_DEVELOP_ZIP: developZipPath,
-		},
-		{ runtime }
-	);
+	seedOwnedPlugins(runtime, {
+		slugPattern: J08_SLUG_PATTERN,
+		plugins: [
+			{
+				slug: PLUGIN_SLUG,
+				name: PLUGIN_NAME,
+				repo: PLUGIN_REPO,
+				description: 'Seeded J08 main branch fixture',
+				managedRow: {
+					repository: PLUGIN_REPO,
+					providerRepositoryId: PLUGIN_REPO_ID,
+					subdirectory: '',
+					deploymentPolicy: 'automatic',
+				},
+			},
+		],
+		zips: [
+			{
+				path: mainZipPath,
+				entryPath: `${PLUGIN_SLUG}-1111111/${PLUGIN_SLUG}.php`,
+				name: PLUGIN_NAME,
+				repo: PLUGIN_REPO,
+				version: '1.0.0',
+				description: 'Main branch build',
+			},
+			{
+				path: developZipPath,
+				entryPath: `${PLUGIN_SLUG}-2222222/${TARGET_SUBDIRECTORY}/${PLUGIN_SLUG}.php`,
+				name: PLUGIN_NAME,
+				repo: PLUGIN_REPO,
+				version: '2.1.0',
+				description: 'Develop branch subfolder build',
+			},
+		],
+	});
 
 	expect(fs.existsSync(mainZipPath)).toBe(true);
 	expect(fs.existsSync(developZipPath)).toBe(true);
@@ -274,14 +129,10 @@ function seedJ08Fixtures(runtime) {
 	writeStubManifest(
 		{
 			repositories: {
-				[PLUGIN_REPO]: {
-					id: Number(PLUGIN_REPO_ID),
-					name: PLUGIN_SLUG,
-					full_name: PLUGIN_REPO,
-					private: false,
-					default_branch: 'main',
-					html_url: `https://github.com/${PLUGIN_REPO}`,
-					owner: { login: 'e2e-fixtures' },
+				[PLUGIN_REPO]: buildStubRepository({
+					id: PLUGIN_REPO_ID,
+					slug: PLUGIN_SLUG,
+					repo: PLUGIN_REPO,
 					branches: {
 						main: {
 							sha: MAIN_SHA,
@@ -298,8 +149,7 @@ function seedJ08Fixtures(runtime) {
 							directories: [],
 						},
 					},
-					releases: [],
-				},
+				}),
 			},
 			raw_downloads: {},
 		},
@@ -307,184 +157,49 @@ function seedJ08Fixtures(runtime) {
 	);
 }
 
-function readMaxDeploymentAttemptId(runtime) {
-	return parseNonNegativeSafeInt(
-		wpEval(
-			`
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-			echo $wpdb_read_max_id( $table, 'Failed to read max deployment attempt ID' );
-		`,
-			{},
-			{ runtime }
-		),
-		'max deployment attempt ID'
-	);
-}
-
 function cleanupJ08Fixtures(runtime, minAttemptId) {
-	assertNonNegativeSafeInt(minAttemptId, 'minAttemptId');
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	const mainZipPath = assertOwnedFixtureFilePath(
+	cleanupOwnedPlugins(
 		runtime,
-		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-main.zip`)
-	);
-	const developZipPath = assertOwnedFixtureFilePath(
-		runtime,
-		path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-develop.zip`)
-	);
-	fs.rmSync(mainZipPath, { force: true });
-	fs.rmSync(developZipPath, { force: true });
-
-	wpEval(
-		`
-		${OWNED_SITE_CUSTODY_GUARD_PHP}
-		${FAIL_CLOSED_WPDB_HELPERS_PHP}
-		$table        = ran_booster_table_name();
-		$slug_pattern = '${J08_SLUG_PATTERN}';
-		$slug         = (string) getenv( 'E2E_J08_SLUG' );
-		$min_id       = $parse_non_negative_env_int( 'E2E_J08_MIN_ATTEMPT_ID', 'cleanupJ08Fixtures' );
-		$wpdb_delete_rows(
-			$table,
-			array( 'package' => $slug . '/' . $slug . '.php' ),
-			'Failed to delete J08 managed package row'
-		);
-		$remove_verified_fixture_dir( $slug, $slug_pattern );
-		$attempts_table = $wpdb->prefix . 'ran_booster_deployment_attempts';
-		if ( $wpdb_table_exists( $attempts_table, 'Failed to inspect deployment attempts table during J08 teardown' ) ) {
-			$wpdb_exec_mutation(
-				$wpdb->prepare(
-					"DELETE FROM {$attempts_table} WHERE id > %d AND package_slug = %s",
-					$min_id,
-					$slug
-				),
-				'Failed to delete J08 deployment attempt rows'
-			);
-		}
-		wp_clean_plugins_cache( true );
-		`,
 		{
-			...custodyEnv,
-			E2E_J08_SLUG: PLUGIN_SLUG,
-			E2E_J08_MIN_ATTEMPT_ID: String(minAttemptId),
+			slugPattern: J08_SLUG_PATTERN,
+			slugs: [PLUGIN_SLUG],
+			minAttemptId,
+			attemptSlugs: [PLUGIN_SLUG],
 		},
-		{ runtime }
+		{
+			zipPaths: [
+				path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-main.zip`),
+				path.join(runtime.fixturesDir, `${PLUGIN_SLUG}-develop.zip`),
+			],
+			label: 'J08',
+		}
 	);
 }
 
 function cleanupJ08ActivityRows(runtime, minActivityId) {
-	assertNonNegativeSafeInt(minActivityId, 'minActivityId');
-	const custodyEnv = buildOwnedSiteCustodyEnv(runtime);
-	const remaining = JSON.parse(
-		wpEval(
-			`
-			${OWNED_SITE_CUSTODY_GUARD_PHP}
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$activity_table = $wpdb->prefix . RAN\\Activity\\ActivityStore::TABLE_SUFFIX;
-			if ( ! $wpdb_table_exists( $activity_table, 'Failed to inspect Activity table during J08 teardown' ) ) {
-				echo '[]';
-				return;
-			}
-			$min_id  = $parse_non_negative_env_int( 'E2E_J08_MIN_ACTIVITY_ID', 'cleanupJ08ActivityRows' );
-			$subject = (string) getenv( 'E2E_J08_PLUGIN_FILE' );
-			$wpdb_exec_mutation(
-				$wpdb->prepare(
-					"DELETE FROM {$activity_table} WHERE id > %d AND subject_identity = %s",
-					$min_id,
-					$subject
-				),
-				'Failed to delete J08 Activity rows'
-			);
-			$leftover = $wpdb_select_rows(
-				$wpdb->prepare(
-					"SELECT id, operation, subject_identity FROM {$activity_table} WHERE id > %d AND subject_identity = %s ORDER BY id ASC",
-					$min_id,
-					$subject
-				),
-				'Failed to verify post-teardown J08 Activity rows'
-			);
-			echo wp_json_encode( $leftover );
-			`,
-			{
-				...custodyEnv,
-				E2E_J08_MIN_ACTIVITY_ID: String(minActivityId),
-				E2E_J08_PLUGIN_FILE: PLUGIN_FILE,
-			},
-			{ runtime }
-		)
+	cleanupOwnedActivity(
+		runtime,
+		{
+			minActivityId,
+			rules: [{ subjects: [PLUGIN_FILE] }],
+		},
+		'J08'
 	);
-	if (remaining.length > 0) {
-		throw new Error(
-			`Expected zero stray J08 Activity rows after teardown, found: ${JSON.stringify(remaining)}`
-		);
-	}
 }
 
 function readJ08PluginState(runtime) {
-	return JSON.parse(
-		wpEval(
-			`
-			${FAIL_CLOSED_WPDB_HELPERS_PHP}
-			$table       = ran_booster_table_name();
-			$file        = (string) getenv( 'E2E_J08_PLUGIN_FILE' );
-			$rows        = $wpdb_select_rows(
-				$wpdb->prepare(
-					"SELECT package, repository, branch, subdirectory, source, deployment_policy FROM {$table} WHERE package = %s",
-					$file
-				),
-				'Failed to read J08 managed plugin row'
-			);
-			$row         = $rows[0] ?? null;
-			$plugin_path = WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $file;
-			$headers     = is_file( $plugin_path )
-				? get_file_data( $plugin_path, array( 'Version' => 'Version' ), 'plugin' )
-				: array();
-			$version     = isset( $headers['Version'] ) && '' !== $headers['Version'] ? $headers['Version'] : null;
-			echo wp_json_encode( array(
-				'managedRow' => $row,
-				'version'    => $version,
-			) );
-			`,
-			{ E2E_J08_PLUGIN_FILE: PLUGIN_FILE },
-			{ runtime }
-		)
-	);
+	return readPluginState(PLUGIN_SLUG, { runtime });
 }
 
 function prepareJ08TestState(runtime, teardownSteps) {
 	resetE2eLogs(runtime);
-
-	const priorOptions = snapshotOptions(SNAPSHOTTED_OPTIONS, { runtime });
-	teardownSteps.push([
-		'options-restore',
-		() => restoreOptions(priorOptions, { runtime }),
-	]);
-
-	const priorDeploymentCron = snapshotDeploymentWakeupCron(runtime);
-	teardownSteps.push([
-		'deployment-cron-restore',
-		() => restoreDeploymentWakeupCron(runtime, priorDeploymentCron),
-	]);
-
-	const priorManifest = snapshotStubManifest(runtime);
-	teardownSteps.push([
-		'stub-manifest-restore',
-		() => restoreStubManifest(runtime, priorManifest),
-	]);
-
-	const preTestMaxActivityId = assertNonNegativeSafeInt(
-		readMaxActivityId({ runtime }),
-		'preTestMaxActivityId'
-	);
+	const { preTestMaxActivityId, priorMaxAttemptId, baseTeardownSteps } =
+		snapshotOwnedJourneyBaselines(runtime, SNAPSHOTTED_OPTIONS);
+	teardownSteps.push(...baseTeardownSteps);
 	teardownSteps.push([
 		'j08-activity-cleanup',
 		() => cleanupJ08ActivityRows(runtime, preTestMaxActivityId),
 	]);
-
-	const priorMaxAttemptId = assertNonNegativeSafeInt(
-		readMaxDeploymentAttemptId(runtime),
-		'priorMaxAttemptId'
-	);
 	teardownSteps.push([
 		'j08-fixtures-cleanup',
 		() => cleanupJ08Fixtures(runtime, priorMaxAttemptId),
@@ -892,13 +607,7 @@ test.describe('J08: Plugin Settings — Branch, Subfolder, Policy & Dirty Guard'
 			expect(stubEndpoints.has('commit_sha')).toBe(true);
 			expect(stubEndpoints.has('contents_dir')).toBe(true);
 			expect(stubEndpoints.has('zipball')).toBe(true);
-			for (const entry of logs.stub) {
-				expect(typeof entry.endpoint).toBe('string');
-				expect(typeof entry.fixture).toBe('string');
-				expect(typeof entry.has_auth_header).toBe('boolean');
-				expect(entry).not.toHaveProperty('path');
-				expect(entry).not.toHaveProperty('authorization');
-			}
+			assertSanitizedStubJournal(logs);
 
 			await assertNoPhpErrors(page, {
 				logOffset: phpLogOffset,

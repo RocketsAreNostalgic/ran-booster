@@ -37,6 +37,11 @@ import {
 	snapshotOptions,
 } from '../helpers/harness-state.mjs';
 import {
+	buildStubRepository,
+	cleanupDisposablePlugins,
+	seedDisposablePlugins,
+} from '../helpers/journey-fixtures.mjs';
+import {
 	assertZeroBlockedOutbound,
 	loginAsAdmin,
 	resetE2eLogs,
@@ -76,64 +81,41 @@ const DISPOSABLE_GUARD_PHP = `
 	}
 `;
 
+const J17_SLUG_PATTERN = '/\\Ae2e-j17-[a-z0-9-]+\\z/';
+
 function seedManagedPlugins() {
-	wpEval(`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-		$fixtures = array(
-			array( '${PLUGIN_A_SLUG}', 'E2E J17 Skipped A', '${PLUGIN_A_FILE}', '${PLUGIN_A_REPO}', '917101' ),
-			array( '${PLUGIN_B_SLUG}', 'E2E J17 Skipped B', '${PLUGIN_B_FILE}', '${PLUGIN_B_REPO}', '917102' ),
-		);
-		foreach ( $fixtures as $item ) {
-			[ $slug, $name, $file, $repo, $repo_id ] = $item;
-			$dir = $plugin_root . '/' . $slug;
-			if ( ! is_dir( $dir ) ) {
-				mkdir( $dir, 0755, true );
-			}
-			file_put_contents(
-				$dir . '/' . $slug . '.php',
-				'<' . "?php\\n/*\\nPlugin Name: " . $name . "\\nVersion: 1.0.0\\n*/\\n"
-			);
-			$wpdb->delete( $table, array( 'package' => $file ) );
-			$inserted = $wpdb->insert(
-				$table,
-				array(
-					'package'                => $file,
-					'repository'             => $repo,
-					'branch'                 => 'main',
-					'package_type'           => 1,
-					'deployment_policy'      => 'disabled',
-					'source'                 => 'branch',
-					'source_revision'        => 1,
-					'provider'               => 'gh',
-					'provider_repository_id' => $repo_id,
-					'adoption_token'         => RAN\\AdoptionIdentity::create( 'gh', $repo_id ),
-					'private'                => 0,
-				)
-			);
-			if ( false === $inserted ) {
-				throw new RuntimeException( 'Failed to seed J17 plugin row: ' . $wpdb->last_error );
-			}
-		}
-	`);
+	seedDisposablePlugins({
+		slugPattern: J17_SLUG_PATTERN,
+		plugins: [
+			{
+				slug: PLUGIN_A_SLUG,
+				name: 'E2E J17 Skipped A',
+				minimalHeaders: true,
+				managedRow: {
+					repository: PLUGIN_A_REPO,
+					providerRepositoryId: '917101',
+					deploymentPolicy: 'disabled',
+				},
+			},
+			{
+				slug: PLUGIN_B_SLUG,
+				name: 'E2E J17 Skipped B',
+				minimalHeaders: true,
+				managedRow: {
+					repository: PLUGIN_B_REPO,
+					providerRepositoryId: '917102',
+					deploymentPolicy: 'disabled',
+				},
+			},
+		],
+	});
 }
 
 function cleanupManagedPlugins() {
-	wpEval(`
-		${DISPOSABLE_GUARD_PHP}
-		global $wpdb;
-		$table = ran_booster_table_name();
-		foreach ( array( array( '${PLUGIN_A_SLUG}', '${PLUGIN_A_FILE}' ), array( '${PLUGIN_B_SLUG}', '${PLUGIN_B_FILE}' ) ) as $item ) {
-			[ $slug, $file ] = $item;
-			$wpdb->delete( $table, array( 'package' => $file ) );
-			$dir = $plugin_root . '/' . $slug;
-			if ( is_dir( $dir ) && ! is_link( $dir ) ) {
-				@unlink( $dir . '/' . $slug . '.php' );
-				@rmdir( $dir );
-			}
-		}
-	`);
+	cleanupDisposablePlugins({
+		slugPattern: J17_SLUG_PATTERN,
+		slugs: [PLUGIN_A_SLUG, PLUGIN_B_SLUG],
+	});
 }
 
 function setPartialSaveFaultMuPlugin(enabled) {
@@ -168,28 +150,18 @@ function writeGithubStub(userStatus = 200) {
 			status: userStatus,
 		},
 		repositories: {
-			[PLUGIN_A_REPO]: {
+			[PLUGIN_A_REPO]: buildStubRepository({
 				id: 917101,
-				name: PLUGIN_A_SLUG,
-				full_name: PLUGIN_A_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${PLUGIN_A_REPO}`,
-				owner: { login: 'e2e-fixtures' },
+				slug: PLUGIN_A_SLUG,
+				repo: PLUGIN_A_REPO,
 				branches: { main: { sha: 'a'.repeat(40) } },
-				releases: [],
-			},
-			[PLUGIN_B_REPO]: {
+			}),
+			[PLUGIN_B_REPO]: buildStubRepository({
 				id: 917102,
-				name: PLUGIN_B_SLUG,
-				full_name: PLUGIN_B_REPO,
-				private: false,
-				default_branch: 'main',
-				html_url: `https://github.com/${PLUGIN_B_REPO}`,
-				owner: { login: 'e2e-fixtures' },
+				slug: PLUGIN_B_SLUG,
+				repo: PLUGIN_B_REPO,
 				branches: { main: { sha: 'b'.repeat(40) } },
-				releases: [],
-			},
+			}),
 		},
 		raw_downloads: {},
 	});

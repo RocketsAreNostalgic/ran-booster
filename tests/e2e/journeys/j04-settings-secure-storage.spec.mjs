@@ -25,8 +25,6 @@
  */
 
 import { expect, test } from '@playwright/test';
-import fs from 'node:fs';
-import path from 'node:path';
 import { scanBoosterAccessibility } from '../helpers/axe.mjs';
 import {
 	assertNoElementOverlap,
@@ -34,6 +32,11 @@ import {
 	assertNoscriptVisible,
 	VIEWPORTS,
 } from '../helpers/geometry.mjs';
+import {
+	prepareCleanHarnessStorage,
+	restoreHarnessStorage,
+} from '../helpers/harness-state.mjs';
+import { restoreOptionSnapshot } from '../helpers/journey-fixtures.mjs';
 import {
 	assertNoPhpErrors,
 	assertZeroBlockedOutbound,
@@ -96,156 +99,13 @@ function setDeploymentFailureEmailsPreference(enabled) {
 }
 
 function restoreGeneralSettingsPreference(snapshot) {
-	wpEval(
-		`
-		$exists = '1' === (string) getenv( 'E2E_J04_PRIOR_EXISTS' );
-		if ( $exists ) {
-			$encoded = (string) getenv( 'E2E_J04_PRIOR_SERIALIZED_B64' );
-			$raw     = base64_decode( $encoded, true );
-			if ( false === $raw ) {
-				throw new RuntimeException( 'Failed to decode snapshotted ran_booster_general_settings payload.' );
-			}
-			$value = unserialize( $raw, array( 'allowed_classes' => false ) );
-			if ( false === $value && 'b:0;' !== $raw ) {
-				throw new RuntimeException( 'Failed to unserialize snapshotted ran_booster_general_settings payload.' );
-			}
-			update_option( 'ran_booster_general_settings', $value, false );
-		} else {
-			delete_option( 'ran_booster_general_settings' );
-		}
-		`,
-		{
-			E2E_J04_PRIOR_EXISTS: snapshot?.exists ? '1' : '0',
-			E2E_J04_PRIOR_SERIALIZED_B64: snapshot?.serializedBase64 || '',
-		}
-	);
-}
-
-function prepareCleanHarnessStorage(runtime) {
-	if (!isHarnessOwnedSite(runtime)) {
-		throw new Error(
-			'Refusing destructive Secure Storage mutation outside a fresh harness-owned self-bootstrapped site.'
-		);
-	}
-
-	const preState = JSON.parse(
-		wpEval(
-			`
-			$site_root    = realpath( ABSPATH );
-			$scratch_root = realpath( (string) getenv( 'E2E_J04_SCRATCH_DIR' ) );
-			$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-			if ( false === $site_root || false === $scratch_root
-				|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
-				|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-				|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-				throw new RuntimeException( 'Refusing Secure Storage setup outside a verified harness-owned site.' );
-			}
-			if ( defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ) ) {
-				throw new RuntimeException( 'Refusing Secure Storage setup: encrypted secrets path constant is already configured.' );
-			}
-			if ( false !== get_option( 'ran_booster_secrets_key_v1', false )
-				|| null !== ( new RAN\\Secrets\\SiteKeyStore() )->load( false ) ) {
-				throw new RuntimeException( 'Refusing Secure Storage setup: pre-existing encryption key detected.' );
-			}
-			$base = dirname( $site_root ) . '/.ran-booster';
-			$base_existed = is_dir( $base ) && ! is_link( $base );
-			$pre_entries  = array();
-			if ( $base_existed ) {
-				foreach ( scandir( $base ) ?: array() as $entry ) {
-					if ( '.' !== $entry && '..' !== $entry ) {
-						$pre_entries[] = $entry;
-					}
-				}
-			}
-			echo wp_json_encode( array(
-				'baseExisted'        => $base_existed,
-				'preExistingEntries' => $pre_entries,
-			) );
-			`,
-			{ E2E_J04_SCRATCH_DIR: runtime.scratchDir }
-		)
-	);
-
-	const wpConfigPath = path.join(runtime.wpPath, 'wp-config.php');
-	const wpConfigBackup = path.join(
-		runtime.scratchDir,
-		'j04-wp-config.backup.php'
-	);
-	fs.copyFileSync(wpConfigPath, wpConfigBackup);
-
-	return {
-		wpConfigPath,
-		wpConfigBackup,
-		scratchDir: runtime.scratchDir,
-		baseExisted: Boolean(preState.baseExisted),
-		preExistingEntries: Array.isArray(preState.preExistingEntries)
-			? preState.preExistingEntries
-			: [],
-	};
-}
-
-function restoreHarnessStorage(snapshot) {
-	if (!snapshot) {
-		return;
-	}
-
-	// Remove ONLY a storage leaf proven to have been created during J04 inside this run's owned scratchDir.
-	wpEval(
-		`
-		$site_root    = realpath( ABSPATH );
-		$scratch_root = realpath( (string) getenv( 'E2E_J04_SCRATCH_DIR' ) );
-		$marker       = false !== $site_root ? $site_root . '/.ran-booster-disposable-test-site' : '';
-		if ( false === $site_root || false === $scratch_root
-			|| ! str_starts_with( $site_root, $scratch_root . DIRECTORY_SEPARATOR )
-			|| '' === $marker || ! is_file( $marker ) || is_link( $marker )
-			|| 'RAN Booster disposable test site' !== trim( (string) file_get_contents( $marker ) ) ) {
-			throw new RuntimeException( 'Refusing to clean Secure Storage state outside a verified harness-owned site.' );
-		}
-		delete_option( 'ran_booster_secrets_key_v1' );
-		$pre_entries  = json_decode( (string) getenv( 'E2E_J04_PRE_ENTRIES' ), true );
-		$pre_entries  = is_array( $pre_entries ) ? $pre_entries : array();
-		$base_existed = '1' === (string) getenv( 'E2E_J04_BASE_EXISTED' );
-		$configured   = defined( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' )
-			? rtrim( (string) constant( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' ), '/' ) . '/ran-booster-store.json'
-			: '';
-		if ( is_string( $configured ) && '' !== $configured ) {
-			$leaf      = dirname( $configured );
-			$leaf_name = basename( $leaf );
-			$base      = dirname( $leaf );
-			$parent    = dirname( $site_root );
-			$real_leaf = realpath( $leaf );
-			if ( false !== $real_leaf && '.ran-booster' === basename( $base )
-				&& $base === $parent . '/.ran-booster'
-				&& str_starts_with( $real_leaf, $base . DIRECTORY_SEPARATOR )
-				&& str_starts_with( $real_leaf, $scratch_root . DIRECTORY_SEPARATOR )
-				&& ! is_link( $leaf )
-				&& ! in_array( $leaf_name, $pre_entries, true ) ) {
-				foreach ( glob( $real_leaf . '/{,.}[!.,!..]*', GLOB_BRACE ) ?: array() as $entry ) {
-					if ( is_file( $entry ) || is_link( $entry ) ) {
-						unlink( $entry );
-					}
-				}
-				rmdir( $real_leaf );
-				if ( ! $base_existed && is_dir( $base ) && ! is_link( $base ) ) {
-					$remaining = array_diff( scandir( $base ) ?: array(), array( '.', '..' ) );
-					if ( array() === $remaining ) {
-						rmdir( $base );
-					}
-				}
-			}
-		}
-		`,
-		{
-			E2E_J04_SCRATCH_DIR: snapshot.scratchDir,
-			E2E_J04_BASE_EXISTED: snapshot.baseExisted ? '1' : '0',
-			E2E_J04_PRE_ENTRIES: JSON.stringify(snapshot.preExistingEntries),
-		}
-	);
-
-	if (fs.existsSync(snapshot.wpConfigBackup)) {
-		fs.copyFileSync(snapshot.wpConfigBackup, snapshot.wpConfigPath);
-		fs.rmSync(snapshot.wpConfigBackup, { force: true });
-	}
+	restoreOptionSnapshot({
+		name: 'ran_booster_general_settings',
+		exists: Boolean(snapshot?.exists),
+		...(snapshot?.exists
+			? { serializedBase64: snapshot.serializedBase64 || '' }
+			: {}),
+	});
 }
 
 test.describe('J04: General Settings & Secure Storage', () => {
@@ -290,7 +150,7 @@ test.describe('J04: General Settings & Secure Storage', () => {
 			);
 		}
 		resetE2eLogs();
-		storageSnapshot = prepareCleanHarnessStorage(runtime);
+		storageSnapshot = prepareCleanHarnessStorage(runtime, 'j04');
 		prefSnapshot = priorPrefs;
 		setDeploymentFailureEmailsPreference(true);
 

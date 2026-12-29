@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for local Blueprint package classification and conflict review.
+ *
+ * @package RAN\Booster
+ */
 
 declare(strict_types=1);
 
@@ -10,9 +15,8 @@ use PHPUnit\Framework\TestCase;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
-use RAN\WordPress\ManagedReleaseConfiguration;
-use RAN\WordPress\ManagedReleaseStore;
 use RAN\Portability\BlueprintPackage;
+use RAN\Portability\BlueprintPlanItem;
 use RAN\Portability\BlueprintReviewer;
 use RAN\Portability\PackageBlueprint;
 use RAN\Portability\TargetPackageAction;
@@ -23,41 +27,34 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
+use RAN\WordPress\ManagedReleaseConfiguration;
+use RAN\WordPress\ManagedReleaseStore;
 
 require_once dirname( __DIR__ ) . '/Storage/StorageTestEnvironment.php';
 
 #[CoversClass( BlueprintReviewer::class )]
 final class BlueprintReviewerTest extends TestCase {
 
+	private const array COMMIT_SELECTION = array( 'commit' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' );
+
 	#[DataProvider( 'local_states' )]
-	public function test_it_classifies_one_package_from_current_local_state(
-		bool $installed,
-		bool $managed,
-		?string $managed_repository_id,
-		?string $failure,
-		TargetPackageAction $action,
-		TargetPackageReason $reason
-	): void {
+	public function test_it_classifies_one_package_from_current_local_state( bool $installed, bool $managed, ?string $managed_repository_id, ?string $failure, TargetPackageAction $action, TargetPackageReason $reason ): void {
 		$plugins = $this->createMock( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$package = $this->blueprint_package();
+		$package = self::blueprint_package();
 
 		$plugins->expects( self::once() )->method( 'is_installed' )->with( $package->identifier )->willReturn( $installed );
 		$plugins->expects( self::once() )->method( 'has_management_record' )->with( $package->identifier )->willReturn( $managed );
 		if ( $installed && $managed ) {
+			$expectation = $plugins->expects( self::once() )->method( 'booster_plugin_from_file' );
 			if ( null !== $failure ) {
-				$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->willThrowException(
-					'duplicate' === $failure ? PackageStorageFailure::duplicate_package_rows() : PackageStorageFailure::invalid_provider_identity()
-				);
+				$expectation->willThrowException( self::storage_failure( $failure ) );
 			} else {
-				$plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package( $managed_repository_id ?? 'repository-id' ) );
+				$expectation->willReturn( $this->managed_package( $managed_repository_id ?? 'repository-id' ) );
 			}
 		}
 
-		$item = ( new BlueprintReviewer( $plugins, $themes ) )->review( new PackageBlueprint( array( $package ) ) )[0];
-
-		self::assertSame( $action, $item->action );
-		self::assertSame( $reason, $item->reason );
+		$item = $this->reviewer( $plugins )->review( new PackageBlueprint( array( $package ) ) )[0];
+		self::assert_review_outcome( $item, $action, $reason );
 	}
 
 	/** @return iterable<string, array{bool, bool, ?string, ?string, TargetPackageAction, TargetPackageReason}> */
@@ -84,79 +81,54 @@ final class BlueprintReviewerTest extends TestCase {
 
 	#[DataProvider( 'install_folder_names' )]
 	public function test_a_branch_install_whose_folder_would_differ_is_refused_in_the_plan( string $type, string $identifier, ?string $subdirectory, bool $installs ): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( false );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
-		$package = new BlueprintPackage( $type, $identifier, 'Example', 'gh', 'repository-id', 'owner/repository', 'main', $subdirectory );
-		$item    = ( new BlueprintReviewer( $plugins, $themes ) )->review_package( $package );
+		$package = self::blueprint_package( type: $type, identifier: $identifier, subdirectory: $subdirectory );
+		$item    = $this->reviewer()->review_package( $package );
 
-		self::assertSame( $installs ? TargetPackageAction::INSTALL : TargetPackageAction::BLOCKED, $item->action );
-		self::assertSame( $installs ? TargetPackageReason::NONE : TargetPackageReason::PACKAGE_FOLDER_MISMATCH, $item->reason );
+		self::assert_review_outcome(
+			$item,
+			$installs ? TargetPackageAction::INSTALL : TargetPackageAction::BLOCKED,
+			$installs ? TargetPackageReason::NONE : TargetPackageReason::PACKAGE_FOLDER_MISMATCH
+		);
 	}
 
 	public function test_adopt_folder_check_blocks_mismatched_subdirectories_and_allows_matching_and_release_targets(): void {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturnOnConsecutiveCalls( true, true, true, false );
 		$plugins->method( 'has_management_record' )->willReturn( false );
-		$reviewer = new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ) );
+		$reviewer = $this->reviewer( $plugins );
 
-		$mismatched = new BlueprintPackage( 'plugin', 'forms/forms.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/forms-v2' );
-		$blocked    = $reviewer->review_package( $mismatched );
-		self::assertSame( TargetPackageAction::BLOCKED, $blocked->action );
-		self::assertSame( TargetPackageReason::PACKAGE_FOLDER_MISMATCH, $blocked->reason );
-
-		$matching = new BlueprintPackage( 'plugin', 'forms-v2/forms-v2.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', 'plugins/forms-v2' );
-		self::assertSame( TargetPackageAction::ADOPT, $reviewer->review_package( $matching )->action );
-
-		$mixed_case = new BlueprintPackage( 'plugin', 'MyPlugin/MyPlugin.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null );
-		self::assertSame( TargetPackageAction::ADOPT, $reviewer->review_package( $mixed_case )->action );
+		$mismatched = self::blueprint_package( identifier: 'forms/forms.php', subdirectory: 'plugins/forms-v2' );
+		self::assert_review_outcome( $reviewer->review_package( $mismatched ), TargetPackageAction::BLOCKED, TargetPackageReason::PACKAGE_FOLDER_MISMATCH );
+		self::assertSame( TargetPackageAction::ADOPT, $reviewer->review_package( self::blueprint_package( identifier: 'forms-v2/forms-v2.php', subdirectory: 'plugins/forms-v2' ) )->action );
+		self::assertSame( TargetPackageAction::ADOPT, $reviewer->review_package( self::blueprint_package( identifier: 'MyPlugin/MyPlugin.php' ) )->action );
 
 		// A release install does not take its folder from a repository subfolder.
-		$release = new BlueprintPackage( 'plugin', 'MyPlugin/MyPlugin.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'MyPlugin', 'MyPlugin.php', 'stable' ) );
+		$release = self::blueprint_package( identifier: 'MyPlugin/MyPlugin.php', branch: '', release_configuration: new ManagedReleaseConfiguration( 'MyPlugin', 'MyPlugin.php', 'stable' ) );
 		self::assertSame( TargetPackageAction::INSTALL, $reviewer->review_package( $release )->action );
 	}
 
 	public function test_unsupported_database_is_not_reclassified_as_blueprint_corruption(): void {
-		$plugins = $this->createMock( PluginRepository::class );
-		$themes  = $this->createStub( ThemeRepository::class );
-		$package = $this->blueprint_package();
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willThrowException( PackageStorageFailure::unsupported_database() );
+		$plugins = $this->plugin_stub( true, true, failure: PackageStorageFailure::unsupported_database() );
 
 		$this->expectException( PackageStorageFailure::class );
 		$this->expectExceptionMessage( 'database requirements' );
 
-		( new BlueprintReviewer( $plugins, $themes ) )->review( new PackageBlueprint( array( $package ) ) );
+		$this->reviewer( $plugins )->review( new PackageBlueprint( array( self::blueprint_package() ) ) );
 	}
 
 	#[DataProvider( 'local_states' )]
-	public function test_local_comparison_preserves_protected_and_unknown_states(
-		bool $installed,
-		bool $managed,
-		?string $managed_repository_id,
-		?string $failure,
-		TargetPackageAction $action,
-		TargetPackageReason $reason
-	): void {
-		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( $installed );
-		$plugins->method( 'has_management_record' )->willReturn( $managed );
-		if ( null !== $failure ) {
-			$plugins->method( 'booster_plugin_from_file' )->willThrowException( 'duplicate' === $failure ? PackageStorageFailure::duplicate_package_rows() : PackageStorageFailure::invalid_provider_identity() );
-		} else {
-			$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package( $managed_repository_id ?? 'repository-id' ) );
-		}
-		$report = ( new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ) ) )->compare_local( $this->blueprint_package() );
-		$state  = match ( $action ) {
+	public function test_local_comparison_preserves_protected_and_unknown_states( bool $installed, bool $managed, ?string $managed_repository_id, ?string $failure, TargetPackageAction $action, TargetPackageReason $reason ): void {
+		$plugins = null !== $failure
+			? $this->plugin_stub( $installed, $managed, failure: self::storage_failure( $failure ) )
+			: $this->plugin_stub( $installed, $managed, $this->managed_package( $managed_repository_id ?? 'repository-id' ) );
+		$report  = $this->reviewer( $plugins )->compare_local( self::blueprint_package() );
+		$state   = match ( $action ) {
 			TargetPackageAction::INSTALL => 'absent',
 			TargetPackageAction::ADOPT => 'unmanaged',
 			TargetPackageAction::MANAGED => 'matching',
 			default => null === $failure && TargetPackageReason::MANAGEMENT_CONFLICT === $reason ? 'different' : 'unavailable',
 		};
+
 		self::assertSame( $state, $report['state'] );
 		self::assertSame( 'unknown', $report['installed_equality'] );
 		self::assertSame( 'not_checked', $report['source_access'] );
@@ -176,11 +148,10 @@ final class BlueprintReviewerTest extends TestCase {
 		$release = new ManagedReleaseConfiguration( 'example', 'example.php' );
 		$store   = $this->createMock( ManagedReleaseStore::class );
 		$store->expects( self::exactly( 2 ) )->method( 'configuration' )->with( 'plugin', 'example/example.php' )->willReturn( $release );
-		$package  = new BlueprintPackage( 'plugin', 'example/example.php', 'Different display name', 'gh', 'repository-id', 'owner/repository', '', null, $release );
-		$reviewer = new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ), $store );
-		$reviewed = $reviewer->review_package( $package );
-		self::assertSame( TargetPackageAction::MANAGED, $reviewed->action );
-		self::assertSame( TargetPackageReason::ALREADY_MANAGED, $reviewed->reason );
+		$package  = self::blueprint_package( display_name: 'Different display name', branch: '', release_configuration: $release );
+		$reviewer = $this->reviewer( $plugins, store: $store );
+
+		self::assert_review_outcome( $reviewer->review_package( $package ), TargetPackageAction::MANAGED, TargetPackageReason::ALREADY_MANAGED );
 		$report = $reviewer->compare_local( $package );
 		self::assertSame( 'matching', $report['state'] );
 		self::assertSame( array(), $report['differences'] );
@@ -189,31 +160,12 @@ final class BlueprintReviewerTest extends TestCase {
 	}
 
 	#[DataProvider( 'managed_release_states' )]
-	public function test_already_managed_releases_packages_classify_as_managed_or_protected(
-		bool $installed,
-		PackageSource $local_source,
-		?string $stored_channel,
-		bool $throw_malformed,
-		TargetPackageAction $expected_action,
-		TargetPackageReason $expected_reason
-	): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( $installed );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package( 'repository-id', $local_source ) );
-		$store = $this->createStub( ManagedReleaseStore::class );
-		if ( $throw_malformed ) {
-			$store->method( 'configuration' )->willThrowException( new \RuntimeException( 'malformed' ) );
-		} else {
-			$store->method( 'configuration' )->willReturn(
-				null === $stored_channel ? null : new ManagedReleaseConfiguration( 'example', 'example.php', $stored_channel )
-			);
-		}
-		$package = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) );
-		$item    = ( new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ), $store ) )->review_package( $package );
+	public function test_already_managed_releases_packages_classify_as_managed_or_protected( bool $installed, PackageSource $local_source, ?string $stored_channel, bool $throw_malformed, TargetPackageAction $expected_action, TargetPackageReason $expected_reason ): void {
+		$plugins = $this->plugin_stub( $installed, true, $this->managed_package( 'repository-id', $local_source ) );
+		$store   = $this->release_store_stub( $stored_channel, $throw_malformed ? new \RuntimeException( 'malformed' ) : null );
+		$package = self::blueprint_package( branch: '', release_configuration: new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) );
 
-		self::assertSame( $expected_action, $item->action );
-		self::assertSame( $expected_reason, $item->reason );
+		self::assert_review_outcome( $this->reviewer( $plugins, store: $store )->review_package( $package ), $expected_action, $expected_reason );
 	}
 
 	/** @return iterable<string, array{bool, PackageSource, ?string, bool, TargetPackageAction, TargetPackageReason}> */
@@ -228,94 +180,31 @@ final class BlueprintReviewerTest extends TestCase {
 
 	/** @param list<object{type: int, package: string, source: string, provider: string, provider_repository_id: string}> $existing_source_rows */
 	#[DataProvider( 'deterministic_review_blockers' )]
-	public function test_review_surfaces_deterministic_layout_self_update_and_source_conflict_blockers(
-		BlueprintPackage $package,
-		bool $installed,
-		array $existing_source_rows,
-		TargetPackageReason $expected_reason
-	): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( $installed );
-		$plugins->method( 'has_management_record' )->willReturn( false );
+	public function test_review_surfaces_deterministic_layout_self_update_and_source_conflict_blockers( BlueprintPackage $package, bool $installed, array $existing_source_rows, TargetPackageReason $expected_reason ): void {
 		$database       = new RepositorySourceGuardDatabase();
 		$database->rows = $existing_source_rows;
 		$guard          = new RepositorySourceGuard( $database, $this->createStub( Database::class ) );
-		$reviewer       = new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ), source_guard: $guard );
-		$item           = $reviewer->review_package( $package );
+		$reviewer       = $this->reviewer( $this->plugin_stub( $installed, false ), source_guard: $guard );
 
-		self::assertSame( TargetPackageAction::BLOCKED, $item->action );
-		self::assertSame( $expected_reason, $item->reason );
+		self::assert_review_outcome( $reviewer->review_package( $package ), TargetPackageAction::BLOCKED, $expected_reason );
 	}
 
 	/** @return iterable<string, array{BlueprintPackage, bool, list<object{type: int, package: string, source: string, provider: string, provider_repository_id: string}>, TargetPackageReason}> */
 	public static function deterministic_review_blockers(): iterable {
-		yield 'single-file plugin install' => array(
-			new BlueprintPackage( 'plugin', 'hello.php', 'Hello', 'gh', 'repository-id', 'owner/hello', 'main', null ),
-			false,
-			array(),
-			TargetPackageReason::UNSUPPORTED_PACKAGE_LAYOUT,
-		);
-		yield 'single-file plugin adopt' => array(
-			new BlueprintPackage( 'plugin', 'hello.php', 'Hello', 'gh', 'repository-id', 'owner/hello', 'main', null ),
-			true,
-			array(),
-			TargetPackageReason::UNSUPPORTED_PACKAGE_LAYOUT,
-		);
-		yield 'booster self plugin' => array(
-			new BlueprintPackage( 'plugin', 'ran-booster/ran-booster.php', 'Booster', 'gh', 'repository-id', 'owner/ran-booster', 'main', null ),
-			true,
-			array(),
-			TargetPackageReason::SELF_UPDATE_BLOCKED,
-		);
-		yield 'booster case-colliding folder' => array(
-			new BlueprintPackage( 'plugin', 'RAN-Booster/other.php', 'Booster', 'gh', 'repository-id', 'owner/ran-booster', 'main', null ),
-			false,
-			array(),
-			TargetPackageReason::SELF_UPDATE_BLOCKED,
-		);
-		yield 'branch targeting release-managed repo' => array(
-			new BlueprintPackage( 'plugin', 'other/other.php', 'Other', 'gh', 'repository-id', 'owner/repository', 'main', null ),
-			false,
-			array(
-				(object) array(
-					'type'                   => 1,
-					'package'                => 'existing/existing.php',
-					'source'                 => PackageSource::RELEASE_ASSET->value,
-					'provider'               => 'gh',
-					'provider_repository_id' => 'repository-id',
-				),
-			),
-			TargetPackageReason::REPOSITORY_SOURCE_CONFLICT,
-		);
-		yield 'release targeting branch-managed repo' => array(
-			new BlueprintPackage( 'plugin', 'other/other.php', 'Other', 'gh', 'repository-id', 'owner/repository', '', null, new ManagedReleaseConfiguration( 'other', 'other.php' ) ),
-			false,
-			array(
-				(object) array(
-					'type'                   => 1,
-					'package'                => 'existing/existing.php',
-					'source'                 => PackageSource::BRANCH->value,
-					'provider'               => 'gh',
-					'provider_repository_id' => 'repository-id',
-				),
-			),
-			TargetPackageReason::REPOSITORY_SOURCE_CONFLICT,
-		);
+		yield 'single-file plugin install' => array( self::blueprint_package( identifier: 'hello.php', display_name: 'Hello', repository: 'owner/hello' ), false, array(), TargetPackageReason::UNSUPPORTED_PACKAGE_LAYOUT );
+		yield 'single-file plugin adopt' => array( self::blueprint_package( identifier: 'hello.php', display_name: 'Hello', repository: 'owner/hello' ), true, array(), TargetPackageReason::UNSUPPORTED_PACKAGE_LAYOUT );
+		yield 'booster self plugin' => array( self::blueprint_package( identifier: 'ran-booster/ran-booster.php', display_name: 'Booster', repository: 'owner/ran-booster' ), true, array(), TargetPackageReason::SELF_UPDATE_BLOCKED );
+		yield 'booster case-colliding folder' => array( self::blueprint_package( identifier: 'RAN-Booster/other.php', display_name: 'Booster', repository: 'owner/ran-booster' ), false, array(), TargetPackageReason::SELF_UPDATE_BLOCKED );
+		yield 'branch targeting release-managed repo' => array( self::blueprint_package( identifier: 'other/other.php', display_name: 'Other' ), false, array( self::source_row( PackageSource::RELEASE_ASSET->value ) ), TargetPackageReason::REPOSITORY_SOURCE_CONFLICT );
+		yield 'release targeting branch-managed repo' => array( self::blueprint_package( identifier: 'other/other.php', display_name: 'Other', branch: '', release_configuration: new ManagedReleaseConfiguration( 'other', 'other.php' ) ), false, array( self::source_row( PackageSource::BRANCH->value ) ), TargetPackageReason::REPOSITORY_SOURCE_CONFLICT );
 	}
 
 	#[DataProvider( 'release_configuration_states' )]
 	public function test_release_configuration_is_not_guessed( string $mode, string $state ): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package( 'repository-id', PackageSource::RELEASE_ASSET ) );
-		$store = $this->createStub( ManagedReleaseStore::class );
-		if ( 'malformed' === $mode ) {
-			$store->method( 'configuration' )->willThrowException( new \RuntimeException( 'malformed' ) );
-		} else {
-			$store->method( 'configuration' )->willReturn( 'missing' === $mode ? null : new ManagedReleaseConfiguration( 'example', 'example.php' ) );
-		}
-		$report = ( new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ), $store ) )->compare_local( $this->blueprint_package() );
+		$plugins = $this->plugin_stub( true, true, $this->managed_package( 'repository-id', PackageSource::RELEASE_ASSET ) );
+		$store   = $this->release_store_stub( 'valid' === $mode ? 'stable' : null, 'malformed' === $mode ? new \RuntimeException( 'malformed' ) : null );
+		$report  = $this->reviewer( $plugins, store: $store )->compare_local( self::blueprint_package() );
+
 		self::assertSame( $state, $report['state'] );
 		self::assertSame( 'different' === $state ? array( 'source' ) : array(), $report['differences'] );
 		if ( 'unavailable' === $state ) {
@@ -331,21 +220,18 @@ final class BlueprintReviewerTest extends TestCase {
 	}
 
 	public function test_selection_and_observed_version_do_not_claim_installed_equality(): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( true );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package( 'repository-id' ) );
-		$record                 = $this->blueprint_package()->to_array();
-		$record['selection']    = array( 'commit' => str_repeat( 'a', 40 ) );
-		$record['requirements'] = array(
-			'basis'             => 'installed_headers',
-			'observed_identity' => array( 'version' => '1.0.0' ),
-			'declarations'      => array(),
+		$plugins = $this->plugin_stub( true, true, $this->managed_package( 'repository-id' ) );
+		$package = self::blueprint_package_from_overrides(
+			array(
+				'selection'    => self::COMMIT_SELECTION,
+				'requirements' => self::installed_header_requirements(),
+			)
 		);
-		$report                 = ( new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ) ) )->compare_local( BlueprintPackage::from_array( $record ) );
+		$report  = $this->reviewer( $plugins )->compare_local( $package );
+
 		self::assertSame( 'matching', $report['state'] );
 		self::assertSame( 'unknown', $report['installed_equality'] );
-		self::assertSame( $record['selection'], $report['requested_selection'] );
+		self::assertSame( self::COMMIT_SELECTION, $report['requested_selection'] );
 		self::assertArrayNotHasKey( 'selection', $report['requested'] );
 		self::assertArrayNotHasKey( 'requirements', $report['requested'] );
 	}
@@ -356,9 +242,10 @@ final class BlueprintReviewerTest extends TestCase {
 		$themes = $this->createMock( ThemeRepository::class );
 		$themes->expects( self::exactly( 2 ) )->method( 'is_installed' )->with( 'example' )->willReturn( false, true );
 		$themes->expects( self::exactly( 2 ) )->method( 'has_management_record' )->with( 'example' )->willReturn( false );
-		$package  = new BlueprintPackage( 'theme', 'example', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null );
-		$reviewer = new BlueprintReviewer( $plugins, $themes );
+		$package  = self::blueprint_package( type: 'theme', identifier: 'example' );
+		$reviewer = $this->reviewer( $plugins, $themes );
 		$absent   = $reviewer->compare_local( $package );
+
 		self::assertSame( 'absent', $absent['state'] );
 		self::assertNull( $absent['requested_selection'] );
 		self::assertSame( 'unmanaged', $reviewer->compare_local( $package )['state'] );
@@ -368,34 +255,24 @@ final class BlueprintReviewerTest extends TestCase {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::exactly( 2 ) )->method( 'is_installed' )->willReturn( false );
 		$plugins->expects( self::exactly( 2 ) )->method( 'has_management_record' )->willReturn( false );
-		$record                 = $this->blueprint_package()->to_array();
-		$record['requirements'] = array(
-			'basis'             => 'installed_headers',
-			'observed_identity' => array( 'version' => '1.0.0' ),
-			'declarations'      => array( 'requires_php' => '99.0' ),
-		);
-		$reviewer               = new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ) );
-		$item                   = $reviewer->review_package( BlueprintPackage::from_array( $record ) );
-		self::assertSame( TargetPackageAction::INSTALL, $item->action );
-		self::assertSame( TargetPackageReason::NONE, $item->reason );
-		$record['selection'] = array( 'commit' => str_repeat( 'a', 40 ) );
-		self::assertSame( TargetPackageAction::INSTALL, $reviewer->review_package( BlueprintPackage::from_array( $record ) )->action );
+		$overrides = array( 'requirements' => self::installed_header_requirements( array( 'requires_php' => '99.0' ) ) );
+		$reviewer  = $this->reviewer( $plugins );
+
+		self::assert_review_outcome( $reviewer->review_package( self::blueprint_package_from_overrides( $overrides ) ), TargetPackageAction::INSTALL, TargetPackageReason::NONE );
+		$overrides['selection'] = self::COMMIT_SELECTION;
+		self::assertSame( TargetPackageAction::INSTALL, $reviewer->review_package( self::blueprint_package_from_overrides( $overrides ) )->action );
 	}
 
 	#[DataProvider( 'selected_local_states' )]
-	public function test_exact_selection_only_allows_absent_unmanaged_initial_targets(
-		bool $installed,
-		bool $managed
-	): void {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( $installed );
-		$plugins->method( 'has_management_record' )->willReturn( $managed );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_package( 'repository-id' ) );
-		$record              = $this->blueprint_package()->to_array();
-		$record['selection'] = array( 'commit' => str_repeat( 'a', 40 ) );
-		$item                = ( new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ) ) )->review_package( BlueprintPackage::from_array( $record ) );
-		self::assertSame( ! $installed && ! $managed ? TargetPackageAction::INSTALL : TargetPackageAction::BLOCKED, $item->action );
-		self::assertSame( ! $installed && ! $managed ? TargetPackageReason::NONE : TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION, $item->reason );
+	public function test_exact_selection_only_allows_absent_unmanaged_initial_targets( bool $installed, bool $managed ): void {
+		$plugins = $this->plugin_stub( $installed, $managed, $this->managed_package( 'repository-id' ) );
+		$package = self::blueprint_package_from_overrides( array( 'selection' => self::COMMIT_SELECTION ) );
+
+		self::assert_review_outcome(
+			$this->reviewer( $plugins )->review_package( $package ),
+			! $installed && ! $managed ? TargetPackageAction::INSTALL : TargetPackageAction::BLOCKED,
+			! $installed && ! $managed ? TargetPackageReason::NONE : TargetPackageReason::UNSUPPORTED_BLUEPRINT_OPERATION
+		);
 	}
 
 	/** @return iterable<string,array{bool,bool}> */
@@ -407,14 +284,7 @@ final class BlueprintReviewerTest extends TestCase {
 	}
 
 	#[DataProvider( 'selected_repository_groups' )]
-	public function test_selected_repository_conflicts_use_existing_source_exclusivity(
-		bool $first_release,
-		bool $second_release,
-		string $second_provider,
-		string $second_id,
-		string $second_locator,
-		bool $conflict
-	): void {
+	public function test_selected_repository_conflicts_use_existing_source_exclusivity( bool $first_release, bool $second_release, string $second_provider, string $second_id, string $second_locator, bool $conflict ): void {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->expects( self::never() )->method( 'is_installed' );
 		$plugins->expects( self::never() )->method( 'has_management_record' );
@@ -422,17 +292,12 @@ final class BlueprintReviewerTest extends TestCase {
 		$themes->expects( self::never() )->method( 'is_installed' );
 		$themes->expects( self::never() )->method( 'has_management_record' );
 		$packages = array(
-			new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', $first_release ? '' : 'main', $first_release ? null : 'plugins/example', $first_release ? new ManagedReleaseConfiguration( 'example', 'example.php' ) : null ),
-			new BlueprintPackage( 'theme', 'theme', 'Theme', $second_provider, $second_id, $second_locator, $second_release ? '' : 'main', $second_release ? null : 'themes/theme', $second_release ? new ManagedReleaseConfiguration( 'theme', 'style.css' ) : null ),
+			self::blueprint_package( branch: $first_release ? '' : 'main', subdirectory: $first_release ? null : 'plugins/example', release_configuration: $first_release ? new ManagedReleaseConfiguration( 'example', 'example.php' ) : null ),
+			self::blueprint_package( type: 'theme', identifier: 'theme', display_name: 'Theme', provider: $second_provider, provider_repository_id: $second_id, repository: $second_locator, branch: $second_release ? '' : 'main', subdirectory: $second_release ? null : 'themes/theme', release_configuration: $second_release ? new ManagedReleaseConfiguration( 'theme', 'style.css' ) : null ),
 		);
-		$reviewer = new BlueprintReviewer( $plugins, $themes );
-		self::assertSame(
-			$conflict ? array(
-				0 => true,
-				1 => true,
-			) : array(),
-			$reviewer->repository_conflicts( new PackageBlueprint( $packages ) )
-		);
+		$reviewer = $this->reviewer( $plugins, $themes );
+
+		self::assertSame( $conflict ? array_fill_keys( array( 0, 1 ), true ) : array(), $reviewer->repository_conflicts( new PackageBlueprint( $packages ) ) );
 		self::assertSame( array(), $reviewer->repository_conflicts( new PackageBlueprint( array( $packages[0] ) ) ) );
 		self::assertSame( array(), $reviewer->repository_conflicts( new PackageBlueprint( array( $packages[1] ) ) ) );
 	}
@@ -454,23 +319,103 @@ final class BlueprintReviewerTest extends TestCase {
 		for ( $index = 0; $index < PackageBlueprint::MAX_PACKAGES; ++$index ) {
 			$slug       = 'package-' . $index;
 			$release    = 127 === $index;
-			$packages[] = new BlueprintPackage( 'plugin', $slug . '/plugin.php', $slug, 'gh', 126 <= $index ? 'shared-id' : 'repository-' . $index, 'owner/' . $slug, $release ? '' : 'main', null, $release ? new ManagedReleaseConfiguration( $slug, 'plugin.php' ) : null );
+			$packages[] = self::blueprint_package( identifier: $slug . '/plugin.php', display_name: $slug, provider_repository_id: 126 <= $index ? 'shared-id' : 'repository-' . $index, repository: 'owner/' . $slug, branch: $release ? '' : 'main', release_configuration: $release ? new ManagedReleaseConfiguration( $slug, 'plugin.php' ) : null );
 		}
-		$reviewer = new BlueprintReviewer( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) );
-		self::assertSame(
-			array(
-				126 => true,
-				127 => true,
-			),
-			$reviewer->repository_conflicts( new PackageBlueprint( $packages ) )
-		);
+		$reviewer = $this->reviewer();
+
+		self::assertSame( array_fill_keys( array( 126, 127 ), true ), $reviewer->repository_conflicts( new PackageBlueprint( $packages ) ) );
 		array_pop( $packages );
 		self::assertSame( array(), $reviewer->repository_conflicts( new PackageBlueprint( $packages ) ) );
 		self::assertSame( array(), $reviewer->repository_conflicts( new PackageBlueprint( array() ) ) );
 	}
 
-	private function blueprint_package(): BlueprintPackage {
-		return new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repository-id', 'owner/repository', 'main', null );
+	private static function blueprint_package(
+		string $type = 'plugin',
+		string $identifier = 'example/example.php',
+		string $display_name = 'Example',
+		string $provider = 'gh',
+		string $provider_repository_id = 'repository-id',
+		string $repository = 'owner/repository',
+		string $branch = 'main',
+		?string $subdirectory = null,
+		?ManagedReleaseConfiguration $release_configuration = null
+	): BlueprintPackage {
+		return new BlueprintPackage( $type, $identifier, $display_name, $provider, $provider_repository_id, $repository, $branch, $subdirectory, $release_configuration );
+	}
+
+	/** @param array<string, mixed> $overrides */
+	private static function blueprint_package_from_overrides( array $overrides ): BlueprintPackage {
+		return BlueprintPackage::from_array( array_merge( self::blueprint_package()->to_array(), $overrides ) );
+	}
+
+	/**
+	 * @param array<string, string> $declarations
+	 * @return array{basis: string, observed_identity: array{version: string}, declarations: array<string, string>}
+	 */
+	private static function installed_header_requirements( array $declarations = array() ): array {
+		return array(
+			'basis'             => 'installed_headers',
+			'observed_identity' => array( 'version' => '1.0.0' ),
+			'declarations'      => $declarations,
+		);
+	}
+
+	/** @return object{type: int, package: string, source: string, provider: string, provider_repository_id: string} */
+	private static function source_row( string $source ): object {
+		return (object) array(
+			'type'                   => 1,
+			'package'                => 'existing/existing.php',
+			'source'                 => $source,
+			'provider'               => 'gh',
+			'provider_repository_id' => 'repository-id',
+		);
+	}
+
+	private static function storage_failure( string $failure ): PackageStorageFailure {
+		return 'duplicate' === $failure ? PackageStorageFailure::duplicate_package_rows() : PackageStorageFailure::invalid_provider_identity();
+	}
+
+	private static function assert_review_outcome( BlueprintPlanItem $item, TargetPackageAction $action, TargetPackageReason $reason ): void {
+		self::assertSame( $action, $item->action );
+		self::assertSame( $reason, $item->reason );
+	}
+
+	private function plugin_stub( bool $installed, bool $managed, ?Package $package = null, ?\Throwable $failure = null ): PluginRepository {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturn( $installed );
+		$plugins->method( 'has_management_record' )->willReturn( $managed );
+		if ( null !== $failure ) {
+			$plugins->method( 'booster_plugin_from_file' )->willThrowException( $failure );
+		} elseif ( null !== $package ) {
+			$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
+		}
+
+		return $plugins;
+	}
+
+	private function release_store_stub( ?string $channel = null, ?\Throwable $failure = null ): ManagedReleaseStore {
+		$store = $this->createStub( ManagedReleaseStore::class );
+		if ( null !== $failure ) {
+			$store->method( 'configuration' )->willThrowException( $failure );
+		} else {
+			$store->method( 'configuration' )->willReturn( null === $channel ? null : new ManagedReleaseConfiguration( 'example', 'example.php', $channel ) );
+		}
+
+		return $store;
+	}
+
+	private function reviewer(
+		?PluginRepository $plugins = null,
+		?ThemeRepository $themes = null,
+		?ManagedReleaseStore $store = null,
+		?RepositorySourceGuard $source_guard = null
+	): BlueprintReviewer {
+		return new BlueprintReviewer(
+			$plugins ?? $this->createStub( PluginRepository::class ),
+			$themes ?? $this->createStub( ThemeRepository::class ),
+			$store ?? new ManagedReleaseStore(),
+			source_guard: $source_guard
+		);
 	}
 
 	private function managed_package( string $provider_repository_id, PackageSource $source = PackageSource::BRANCH ): Package {

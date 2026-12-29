@@ -54,8 +54,8 @@ are attested before the upgrade only. It
 fails if one differs, if the updater's native class file is not among them, or
 if a `RAN\` class loads from anywhere else. Each comparison matched 247 to 253
 files.
-The three WordPress upgrader classes must load from the disposable site; their
-hashes are in `results.json`. A manual probe confirmed the check fails on an
+The three WordPress upgrader classes must load from the disposable site; each
+run prints their SHA-256 hashes. A manual probe confirmed the check fails on an
 edited Core file. Editing the updater's file was already refused earlier, at
 discovery, by the updater's own runtime checks.
 
@@ -207,8 +207,7 @@ These runners are local. CI analyses the PHP but does not execute them.
 
 - Final matrix on fresh sites: all 26 ordinary runs, all ten restore and kill
   runs and all nine negative controls held their assertions; about two minutes
-  including site provisioning. `results.json` records every observation and the
-  hashes of the harness files that produced them.
+  including site provisioning. Each run emits JSON observations to stdout.
 - `composer check` and `pnpm check`: see the pull request.
 
 ## Branch-to-release switch

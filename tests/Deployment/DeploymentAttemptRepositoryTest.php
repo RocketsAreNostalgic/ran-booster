@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for deployment-attempt persistence, transactional locking, and retention fences.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -9,11 +14,13 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use DomainException;
-use PHPUnit\Framework\AssertionFailedError;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\Deployment\DeploymentAttempt;
@@ -36,6 +43,7 @@ use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Storage\StorageTestWpdb;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\InMemoryWpdb;
 use RuntimeException;
 use Throwable;
 use wpdb;
@@ -60,8 +68,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	private Database $database_lifecycle;
 	private int $random_byte = 1;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		$this->database                               = new AttemptRepositoryDatabase();
 		$this->database_lifecycle                     = $this->createStub( Database::class );
 		$GLOBALS['ran_booster_attempt_cache_deletes'] = array();
@@ -69,49 +77,39 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->repository = $this->repository_with_maximum( 200 );
 	}
 
-	/** @return iterable<string, array{string, ?string, string}> */
-	public static function announced_deployment_outcomes(): iterable {
-		yield 'success' => array( 'deployed', null, 'succeeded' );
-		yield 'needs attention' => array( 'interrupted', null, 'needs_attention' );
-		yield 'failed commit' => array( 'deployed', 'fail', 'succeeded' );
-		yield 'COMMIT on a reconnected session' => array( 'deployed', 'reconnect', 'succeeded' );
+	#[After]
+	protected function tear_down(): void {
+		unset( $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_listeners'], $GLOBALS['ran_booster_attempt_cache_deletes'] );
 	}
 
-	#[DataProvider( 'announced_deployment_outcomes' )]
+	#[TestWith( array( 'deployed', null, 'succeeded' ), 'success' )]
+	#[TestWith( array( 'interrupted', null, 'needs_attention' ), 'needs attention' )]
+	#[TestWith( array( 'deployed', 'fail', 'succeeded' ), 'failed commit' )]
+	#[TestWith( array( 'deployed', 'reconnect', 'succeeded' ), 'COMMIT on a reconnected session' )]
 	public function test_a_deployment_outcome_is_announced_only_after_its_verified_commit( string $code, ?string $commit_failure, string $status ): void {
 		$this->use_activity_repository( $this->activity_reading_connection(), '2026-11-27 00:00:00 UTC' );
 		$heard = array();
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function ( array $record ) use ( &$heard ): void {
 			$heard[] = array( $record['subject_identity'], $record['status'], $record['reason'], $this->database->in_transaction() );
 		};
-		try {
-			$running                     = $this->manual( 'example' );
-			$this->database->fail_commit = 'fail' === $commit_failure;
-			if ( 'reconnect' === $commit_failure ) {
-				$this->reconnect_on_query( 'COMMIT' );
-			}
-			if ( null !== $commit_failure ) {
-				self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->finish_attempt( $running->get_id(), $code ) );
-				self::assertSame( array(), $heard );
-				// Retrying after an unconfirmed commit announces the outcome once, never the earlier write.
-				$this->database->fail_commit = false;
-			}
-			$this->finish_attempt( $running->get_id(), $code );
-
-			self::assertSame( array( array( 'example', $status, $code, false ) ), $heard );
-		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'] );
+		$running                     = $this->manual( 'example' );
+		$this->database->fail_commit = 'fail' === $commit_failure;
+		if ( 'reconnect' === $commit_failure ) {
+			$this->reconnect_on_query( 'COMMIT' );
 		}
-	}
-
-	/** @return iterable<string, array{string, list<string>}> */
-	public static function held_activity_rollback_cases(): iterable {
-		yield 'rollback with queued listener' => array( 'before_rollback', array( 'listener c', 'caller', 'storage failure', 'listener d', 'caller' ) );
-		yield 'failed commit inside announce_after' => array( 'inside_announce_after', array( 'storage failure', 'listener c', 'caller' ) );
+		if ( null !== $commit_failure ) {
+			self::assert_storage_failure( fn () => $this->finish_attempt( $running->get_id(), $code ) );
+			self::assertSame( array(), $heard );
+			// Retrying after an unconfirmed commit announces the outcome once, never the earlier write.
+			$this->database->fail_commit = false;
+		}
+		$this->finish_attempt( $running->get_id(), $code );
+		self::assertSame( array( array( 'example', $status, $code, false ) ), $heard );
 	}
 
 	/** @param list<string> $expected_events */
-	#[DataProvider( 'held_activity_rollback_cases' )]
+	#[TestWith( array( 'before_rollback', array( 'listener c', 'caller', 'storage failure', 'listener d', 'caller' ) ), 'rollback with queued listener' )]
+	#[TestWith( array( 'inside_announce_after', array( 'storage failure', 'listener c', 'caller' ) ), 'failed commit inside announce_after' )]
 	public function test_rolled_back_or_failed_commits_preserve_storage_failure_and_held_activity_order( string $mode, array $expected_events ): void {
 		$this->use_activity_repository( $this->activity_reading_connection(), '2026-11-27 00:00:00 UTC' );
 		$running             = $this->manual( 'example' );
@@ -125,48 +123,36 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$events->append( 'listener ' . $record['correlation'][0] );
 			throw new DomainException( 'Listener failure.' );
 		};
-		try {
-			$store = new ActivityStore( $other, self::ACTIVITY_TABLE );
-			if ( 'before_rollback' === $mode ) {
-				// Two outcomes of another operation; the first listener's exception leaves the second queued.
-				self::assertTrue( $store->complete_by_correlation( str_repeat( 'c', 32 ), 'succeeded', 'no_candidates' ) );
-				self::assertTrue( $store->complete_by_correlation( str_repeat( 'd', 32 ), 'succeeded', 'no_candidates' ) );
-				self::assert_throws_exact( DomainException::class, static fn () => $store->settle_transaction( true ) );
-				$events->append( 'caller' );
+		$store = new ActivityStore( $other, self::ACTIVITY_TABLE );
+		if ( 'before_rollback' === $mode ) {
+			// Two outcomes of another operation; the first listener's exception leaves the second queued.
+			foreach ( array( 'c', 'd' ) as $char ) {
+				self::assertTrue( $store->complete_by_correlation( str_repeat( $char, 32 ), 'succeeded', 'no_candidates' ) );
 			}
-
-			$this->database->fail_commit = true;
-			$action                      = 'before_rollback' === $mode
-				? fn () => $this->finish_attempt( $running->get_id(), 'deployed' )
-				: fn () => ActivityStore::announce_after(
-					function () use ( $store, $running ): void {
-						self::assertTrue( $store->complete( 1, 'succeeded', 'no_candidates' ) );
-						$this->finish_attempt( $running->get_id(), 'deployed' );
-					}
-				);
-			$failure                     = self::assert_throws_exact( DeploymentStorageFailure::class, $action );
-			// The storage failure itself, after its ROLLBACK ran, with no queued listener run in between.
-			self::assertNull( $failure->getPrevious() );
-			$this->assert_last_query_is_rollback();
-			$events->append( 'storage failure' );
-
-			// The still-queued outcome fires at Booster's next announcement; the rolled-back one never does.
-			self::assert_throws_exact( DomainException::class, static fn () => ActivityStore::announce_held() );
+			self::assert_throws_exact( DomainException::class, static fn () => $store->settle_transaction( true ) );
 			$events->append( 'caller' );
-		} finally {
-			unset( $GLOBALS['ran_booster_activity_listeners'] );
 		}
-
+		$this->database->fail_commit = true;
+		$action                      = 'before_rollback' === $mode
+			? fn () => $this->finish_attempt( $running->get_id(), 'deployed' )
+			: fn () => ActivityStore::announce_after(
+				function () use ( $store, $running ): void {
+					self::assertTrue( $store->complete( 1, 'succeeded', 'no_candidates' ) );
+					$this->finish_attempt( $running->get_id(), 'deployed' );
+				}
+			);
+		// The storage failure itself, after its ROLLBACK ran, with no queued listener run in between.
+		self::assertNull( self::assert_storage_failure( $action )->getPrevious() );
+		$this->assert_last_query_is_rollback();
+		$events->append( 'storage failure' );
+		// The still-queued outcome fires at Booster's next announcement; the rolled-back one never does.
+		self::assert_throws_exact( DomainException::class, static fn () => ActivityStore::announce_held() );
+		$events->append( 'caller' );
 		self::assertSame( $expected_events, $events->getArrayCopy() );
 	}
 
-	/** @return iterable<string, array{bool}> */
-	public static function debounced_activity_event_cases(): iterable {
-		yield 'unmatched push' => array( true );
-		yield 'rejected delivery' => array( false );
-	}
-
-	#[DataProvider( 'debounced_activity_event_cases' )]
+	#[TestWith( array( true ), 'unmatched push' )]
+	#[TestWith( array( false ), 'rejected delivery' )]
 	public function test_activity_journal_debounces_webhook_events_once_per_key_and_hour( bool $unmatched ): void {
 		$this->enable_activity_schema();
 		$connection = new ActivityConnection();
@@ -175,9 +161,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			? static fn ( string $reason ) => $journal->record_unmatched_push( 'gh', 'owner/example', 'R_example', $reason )
 			: static fn ( string $reason ) => $journal->record_rejected_delivery( 'gh', $reason );
 		$reasons    = $unmatched ? DeploymentCoordinator::UNMATCHED_REASONS : DeploymentCoordinator::REJECTED_DELIVERY_REASONS;
-		$expected   = $unmatched
-			? array( 'repository', 'owner/example', null, null, 'webhook.push' )
-			: array( 'provider', 'gh', null, null, 'webhook.delivery' );
+		$expected   = $unmatched ? array( 'repository', 'owner/example', null, null, 'webhook.push' ) : array( 'provider', 'gh', null, null, 'webhook.delivery' );
 		$status     = $unmatched ? 'skipped' : 'rejected';
 		$prefix     = $unmatched ? 'webhook.unmatched.' : 'webhook.rejected.';
 		$keys       = array();
@@ -221,10 +205,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array( $connection->queries[ $queries_before ] ), array_slice( $connection->queries, $queries_before ) );
 		self::assertStringStartsWith( 'SELECT status,reason,started_at FROM', $connection->queries[ $queries_before ] );
 
-		$ignored = $unmatched
-			? array( 'not_a_reason' )
-			: array( 'signature_mismatch', 'signature_missing', 'signature_malformed', 'scope_mismatch', 'profiles_missing' );
-		foreach ( $ignored as $reason ) {
+		foreach ( $unmatched ? array( 'not_a_reason' ) : array( 'signature_mismatch', 'signature_missing', 'signature_malformed', 'scope_mismatch', 'profiles_missing' ) as $reason ) {
 			$record( $reason );
 		}
 		self::assertCount( $recorded, $connection->inserted );
@@ -232,59 +213,43 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_repeat_degraded_store_hits_execute_zero_sql_writes_against_in_memory_activity_store(): void {
 		$this->enable_activity_schema();
-		$inner          = new InMemoryActivityConnection();
-		$write_counting = new class( $inner ) extends wpdb {
-			/** @var list<string> */
-			public array $inserts = array();
-			/** @var list<string> */
-			public array $queries = array();
-
-			public function __construct( private InMemoryActivityConnection $inner ) {}
-
-			public function prepare( $query, ...$args ): mixed {
-				return $this->inner->prepare( $query, ...$args );
-			}
-
-			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
-				unset( $output );
-				return $this->inner->get_results( $query );
-			}
-
-			public function insert( $table, $data, $format = null ): mixed {
-				unset( $format );
-				$this->inserts[] = (string) $table;
-				return $this->inner->insert( $table, $data );
-			}
-
-			public function query( $query ) {
-				$this->queries[] = (string) $query;
-				return $this->inner->query( $query );
-			}
+		$inner                              = new InMemoryActivityConnection();
+		$inserts                            = array();
+		$write_counting                     = new InMemoryWpdb();
+		$write_counting->handle_prepare     = static fn ( string $q, array $args ): string => $inner->prepare( $q, ...$args );
+		$write_counting->handle_get_results = static fn ( string $q ): mixed => $inner->get_results( $q );
+		$write_counting->handle_insert      = static function ( string $table, array $data ) use ( $inner, &$inserts ): int|false {
+			$inserts[] = $table;
+			return $inner->insert( $table, $data );
 		};
-		$journal        = $this->new_repository( activity: new ActivityStore( $write_counting, self::ACTIVITY_TABLE ) )->activity_journal();
+		$write_counting->handle_query       = static function ( string $q ) use ( $inner, $write_counting ): int|false {
+			$write_counting->queries[] = $q;
+			return $inner->query( $q );
+		};
+		$journal                            = $this->new_repository( activity: new ActivityStore( $write_counting, self::ACTIVITY_TABLE ) )->activity_journal();
 
 		$expected_rows = 0;
 		foreach ( DeploymentCoordinator::REJECTED_DELIVERY_REASONS as $reason ) {
 			$journal->record_rejected_delivery( 'gh', $reason );
 			++$expected_rows;
 			self::assertCount( $expected_rows, $inner->rows, $reason );
-			self::assertCount( $expected_rows, $write_counting->inserts, $reason );
+			self::assertCount( $expected_rows, $inserts, $reason );
 			$queries_after_first = count( $write_counting->queries );
 
 			// Repeat degraded-store hits in the same hour perform zero SQL writes.
 			$journal->record_rejected_delivery( 'gh', $reason );
 			$journal->record_rejected_delivery( 'gh', $reason );
 			self::assertCount( $expected_rows, $inner->rows, $reason );
-			self::assertCount( $expected_rows, $write_counting->inserts, 'Repeat degraded-store hit must not INSERT: ' . $reason );
+			self::assertCount( $expected_rows, $inserts, 'Repeat degraded-store hit must not INSERT: ' . $reason );
 			self::assertCount( $queries_after_first, $write_counting->queries, 'Repeat degraded-store hit must not UPDATE or DELETE: ' . $reason );
 		}
 
 		// Unreadable Activity history also fails closed with zero SQL writes.
-		$inserts_before    = count( $write_counting->inserts );
+		$inserts_before    = count( $inserts );
 		$queries_before    = count( $write_counting->queries );
 		$inner->fail_reads = true;
 		$journal->record_rejected_delivery( 'bb', 'secret_store_unavailable' );
-		self::assertCount( $inserts_before, $write_counting->inserts );
+		self::assertCount( $inserts_before, $inserts );
 		self::assertCount( $queries_before, $write_counting->queries );
 	}
 
@@ -306,40 +271,29 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_default_entropy_produces_the_required_correlation_identity(): void {
 		$this->repository = $this->new_repository( clock: self::fixed_clock() );
-
 		self::assertMatchesRegularExpression( '/^[a-f0-9]{32}$/D', $this->manual( 'example' )->get_correlation_id() );
 	}
 
 	public function test_missing_activity_storage_rolls_back_deployment_admission(): void {
 		$GLOBALS['ran_booster_activity_options'] = array();
-		$this->repository                        = $this->new_repository(
-			clock: self::fixed_clock(),
-			random_bytes: $this->deterministic_random_bytes(),
-			activity: new ActivityStore( $this->database, self::ACTIVITY_TABLE )
-		);
-		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
+		$this->repository                        = $this->new_repository( clock: self::fixed_clock(), random_bytes: $this->deterministic_random_bytes(), activity: new ActivityStore( $this->database, self::ACTIVITY_TABLE ) );
+		self::assert_storage_failure( fn () => $this->manual( 'example' ) );
 		self::assertSame( array(), $this->database->rows );
 		self::assertContains( 'ROLLBACK', $this->database->queries );
 	}
 
 	public function test_read_error_is_observed_after_the_query_even_when_rows_are_returned(): void {
-		$database   = new class() extends wpdb {
-			public string $last_error = 'stale';
-			public function prepare( $query, ...$args ): string {
-				return (string) $query . count( $args );
-			}
-			/** @return array{} */
-			public function get_results( $query = null, $output = 'OBJECT' ): array {
-				unset( $output );
-				TestCase::assertSame( '', $this->last_error );
-				$this->last_error = 'query-error-' . (string) $query;
-				return array();
-			}
+		$database                     = new InMemoryWpdb();
+		$database->last_error         = 'stale';
+		$database->handle_prepare     = static fn ( string $query, array $args ): string => $query . count( $args );
+		$database->handle_get_results = static function ( string $query ) use ( $database ): array {
+			self::assertSame( '', $database->last_error );
+			$database->last_error = 'query-error-' . $query;
+			return array();
 		};
-		$repository = $this->new_repository( $database, 'wp_attempts' );
 
 		$this->expectException( DeploymentStorageFailure::class );
-		$repository->find_exact( 1 );
+		$this->new_repository( $database, 'wp_attempts' )->find_exact( 1 );
 	}
 
 	public function test_manual_admission_and_claim_are_one_atomic_transaction(): void {
@@ -378,21 +332,12 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$this->finish_attempt( $attempt->get_id(), DeploymentOutcome::CODE_DEPLOYED );
 		}
 		$queries = $this->recorded_queries();
-		self::assert_throws_exact(
-			DeploymentStorageFailure::class,
-			fn () => $this->repository->package_activity_summary( 'plugin', str_repeat( 'A', 192 ), $token ),
-			expected_message: DeploymentStorageFailure::invalid_record()->getMessage()
-		);
+		self::assert_storage_failure( fn () => $this->repository->package_activity_summary( 'plugin', str_repeat( 'A', 192 ), $token ), expected_message: DeploymentStorageFailure::invalid_record()->getMessage() );
 		self::assertSame( $queries, $this->recorded_queries() );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function word_like_package_files(): iterable {
-		yield 'CamelCase and date' => array( 'example/ReleaseCandidateBuild202612040001.php' );
-		yield 'npm-prefixed word' => array( 'example/npm_updateconfiguration.php' );
-	}
-
-	#[DataProvider( 'word_like_package_files' )]
+	#[TestWith( array( 'example/ReleaseCandidateBuild202612040001.php' ), 'CamelCase and date' )]
+	#[TestWith( array( 'example/npm_updateconfiguration.php' ), 'npm-prefixed word' )]
 	public function test_a_word_like_package_file_passes_construction_admission_and_readback_alike( string $identifier ): void {
 		foreach ( array( 'install', 'update' ) as $operation ) {
 			$request = new DeploymentRequest( 'org/example', 'profile_1', true, 'main', 'example', null, DeploymentPolicy::AUTOMATIC, 1, expected_identifier: $identifier );
@@ -413,39 +358,35 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	#[DataProviderExternal( CredentialShapedRefTest::class, 'token_shapes' )]
 	public function test_token_shaped_provider_text_is_refused_before_any_write( string $token ): void {
 		$request = $this->request( 'example', false );
-		foreach ( array(
-			'manual repository id' => fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', $token, $request, 'main', 'branch', 0 ),
-			'manual requested ref' => fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', 'R_example', $request, $token, 'branch', 0 ),
-			'webhook delivery id'  => fn () => $this->admit_webhook( array( $this->target( 'example' ) ), $token, str_repeat( 'b', 64 ) ),
-			'resolved ref'         => fn () => $this->repository->record_resolved_ref( 1, $token ),
-		) as $label => $write ) {
+		$writes  = array(
+			array( 'manual repository id', fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', $token, $request, 'main', 'branch', 0 ) ),
+			array( 'manual requested ref', fn () => $this->repository->admit_and_claim_manual( 'install', 'plugin', 'gh', 'R_example', $request, $token, 'branch', 0 ) ),
+			array( 'webhook delivery id', fn () => $this->admit_webhook( array( $this->target( 'example' ) ), $token, str_repeat( 'b', 64 ) ) ),
+			array( 'resolved ref', fn () => $this->repository->record_resolved_ref( 1, $token ) ),
+		);
+		foreach ( $writes as [ $label, $write ] ) {
 			$queries = $this->recorded_queries();
-			self::assert_throws_exact( DeploymentStorageFailure::class, $write, $label, DeploymentStorageFailure::invalid_record()->getMessage() );
+			self::assert_storage_failure( $write, $label, DeploymentStorageFailure::invalid_record()->getMessage() );
 			self::assertSame( $queries, $this->recorded_queries(), $label );
 		}
 	}
 
 	public function test_shared_row_limit_configuration_defaults_and_only_accepts_bounded_integers(): void {
-		foreach ( array(
-			'default'        => array( null, true, 2000, 'default' ),
-			'below-min'      => array( 199, false, 2000, 'configured' ),
-			'above-max'      => array( 100001, false, 2000, 'configured' ),
-			'numeric-string' => array( '250', false, 2000, 'configured' ),
-			'float'          => array( 250.0, false, 2000, 'configured' ),
-			'bool'           => array( true, false, 2000, 'configured' ),
-			'min'            => array( 200, true, 200, 'configured' ),
-			'mid'            => array( 250, true, 250, 'configured' ),
-			'max'            => array( 100000, true, 100000, 'configured' ),
-		) as $label => list( $configured, $valid, $maximum_rows, $source ) ) {
-			self::assertSame(
-				array(
-					'valid'        => $valid,
-					'maximum_rows' => $maximum_rows,
-					'source'       => $source,
-				),
-				$this->repository_with_maximum( $configured )->retention_configuration_status(),
-				$label
-			);
+		$cases = array(
+			array( 'default', null, true, 2000, 'default' ),
+			array( 'below-min', 199, false, 2000, 'configured' ),
+			array( 'above-max', 100001, false, 2000, 'configured' ),
+			array( 'numeric-string', '250', false, 2000, 'configured' ),
+			array( 'float', 250.0, false, 2000, 'configured' ),
+			array( 'bool', true, false, 2000, 'configured' ),
+			array( 'min', 200, true, 200, 'configured' ),
+			array( 'mid', 250, true, 250, 'configured' ),
+			array( 'max', 100000, true, 100000, 'configured' ),
+		);
+		foreach ( $cases as [ $label, $configured, $valid, $maximum_rows, $source ] ) {
+			$status = $this->repository_with_maximum( $configured )->retention_configuration_status();
+			self::assertSame( array( 'valid', 'maximum_rows', 'source' ), array_keys( $status ), $label );
+			self::assertSame( array( $valid, $maximum_rows, $source ), array_values( $status ), $label );
 		}
 	}
 
@@ -453,62 +394,49 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_wp_config_constant_raises_the_attempt_row_limit(): void {
 		define( 'RAN_BOOSTER_HISTORY_ROWS', 350 );
-
-		self::assertSame(
-			array(
-				'valid'        => true,
-				'maximum_rows' => 350,
-				'source'       => 'configured',
-			),
-			$this->repository_with_maximum()->retention_configuration_status()
-		);
+		$status = $this->repository_with_maximum()->retention_configuration_status();
+		self::assertSame( array( 'valid', 'maximum_rows', 'source' ), array_keys( $status ) );
+		self::assertSame( array( true, 350, 'configured' ), array_values( $status ) );
 	}
 
 	public function test_single_admission_prunes_existing_overflow_and_the_oldest_tied_terminal_rows(): void {
-		$this->seed_attempts( array_fill( 0, 205, DeploymentState::SUCCEEDED->value ) );
+		$this->seed_state( 205, DeploymentState::SUCCEEDED );
 		$attempt = $this->manual( 'new-attempt' );
-
 		self::assertSame( DeploymentState::RUNNING, $attempt->get_state() );
 		self::assertCount( 200, $this->database->rows );
 		$ids = $this->row_ids();
 		if ( array() === $ids ) {
-			throw new AssertionFailedError( 'Retained deployment rows must expose their IDs.' );
+			self::fail( 'Retained deployment rows must expose their IDs.' );
 		}
 		self::assertSame( 7, min( $ids ) );
-		self::assertStringContainsString(
-			"SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT 6 FOR UPDATE",
-			implode( "\n", $this->database->queries )
-		);
+		self::assertStringContainsString( "SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY) WHERE (state IN ('succeeded','failed') OR (state = 'needs_attention' AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)) ORDER BY created_at, id LIMIT 6 FOR UPDATE", implode( "\n", $this->database->queries ) );
 	}
 
 	public function test_admission_at_one_hundred_ninety_nine_rows_fills_before_the_next_admission_prunes(): void {
-		$this->seed_attempts( array_fill( 0, 199, DeploymentState::SUCCEEDED->value ) );
+		$this->seed_state( 199, DeploymentState::SUCCEEDED );
 		$this->manual( 'fills-capacity' );
 		self::assertCount( 200, $this->database->rows );
 		self::assertStringNotContainsString( 'WHERE id IN', implode( "\n", $this->database->queries ) );
 		$this->database->queries = array();
-
 		$this->manual( 'requires-pruning' );
 		self::assertCount( 200, $this->database->rows );
 		self::assertStringContainsString( 'DELETE FROM', implode( "\n", $this->database->queries ) );
 	}
 
 	public function test_resolved_needs_attention_rows_are_eligible_for_pruning(): void {
-		$this->seed_attempts( array( DeploymentState::NEEDS_ATTENTION->value ) );
+		$this->seed_state( 1, DeploymentState::NEEDS_ATTENTION );
 		$this->database->rows[0]['resolved_at'] = '2026-07-18 00:02:00';
 		$this->database->rows[0]['resolved_by'] = 7;
-		$this->seed_attempts( array_fill( 0, 199, DeploymentState::QUEUED->value ), array(), 2 );
-
+		$this->seed_state( 199, DeploymentState::QUEUED, 2 );
 		$this->manual( 'new-attempt' );
 		self::assertCount( 200, $this->database->rows );
 		self::assertNotContains( 1, $this->row_ids() );
 	}
 
 	public function test_protected_rows_exhaust_capacity_without_mutation(): void {
-		$this->seed_attempts( array_fill( 0, 200, DeploymentState::QUEUED->value ) );
+		$this->seed_state( 200, DeploymentState::QUEUED );
 		$before  = $this->database->rows;
-		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'new-attempt' ) );
-
+		$failure = self::assert_storage_failure( fn () => $this->manual( 'new-attempt' ) );
 		self::assertTrue( $failure->is_capacity_exhausted() );
 		self::assertStringContainsString( 'Resolve queued, running, or needs-attention deployments', $failure->getMessage() );
 		self::assertSame( $before, $this->database->rows );
@@ -516,7 +444,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_age_pruning_is_bounded_and_preserves_active_work_under_capacity(): void {
-		$this->seed_attempts( array_fill( 0, 101, DeploymentState::SUCCEEDED->value ) );
+		$this->seed_state( 101, DeploymentState::SUCCEEDED );
 		$this->seed_attempts( array( DeploymentState::QUEUED->value, DeploymentState::SUCCEEDED->value ), array(), 102 );
 		foreach ( $this->database->rows as &$row ) {
 			if ( 103 !== $row['id'] ) {
@@ -524,13 +452,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			}
 		}
 		unset( $row );
-
 		$this->manual( 'first' );
 		self::assertCount( 4, $this->database->rows );
-		self::assertContains( 101, $this->row_ids() );
-		self::assertContains( 102, $this->row_ids() );
-		self::assertContains( 103, $this->row_ids() );
-
+		foreach ( array( 101, 102, 103 ) as $id ) {
+			self::assertContains( $id, $this->row_ids() );
+		}
 		$this->manual( 'second' );
 		self::assertCount( 4, $this->database->rows );
 		self::assertNotContains( 101, $this->row_ids() );
@@ -538,14 +464,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_manual_batch_reserves_only_eligible_rows_and_never_prunes_protected_work(): void {
-		$states = array_merge(
-			array( DeploymentState::SUCCEEDED->value, DeploymentState::QUEUED->value ),
-			array_fill( 0, 198, DeploymentState::RUNNING->value )
-		);
-		$this->seed_attempts( $states, array( 2 => 'busy' ) );
-
+		$this->seed_attempts( array_merge( array( DeploymentState::SUCCEEDED->value, DeploymentState::QUEUED->value ), array_fill( 0, 198, DeploymentState::RUNNING->value ) ), array( 2 => 'busy' ) );
 		$result = $this->repository->admit_manual_batch( array( $this->manual_target( 'busy' ), $this->manual_target( 'available' ) ) );
-
 		self::assertCount( 1, $result['busy'] );
 		self::assertCount( 1, $result['admitted'] );
 		self::assertCount( 200, $this->database->rows );
@@ -563,14 +483,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				$reader          = new ProviderBoundWebhookDeliveryEvidenceReader( $provider, fn ( ProviderCode $code ) => $this->repository->latest_authenticated_delivery( $code ) );
 				$assert_evidence = static function ( ?object $evidence, bool $matched ) use ( $provider ): void {
 					self::assertNotNull( $evidence );
-					self::assertSame(
-						array(
-							'provider'                => $provider,
-							'received_at'             => '2026-07-19 00:00:00',
-							'matched_managed_package' => $matched,
-						),
-						get_object_vars( $evidence )
-					);
+					$vars = get_object_vars( $evidence );
+					self::assertSame( array( 'provider', 'received_at', 'matched_managed_package' ), array_keys( $vars ) );
+					self::assertSame( array( $provider, '2026-07-19 00:00:00', $matched ), array_values( $vars ) );
 				};
 
 				$this->admit_webhook( array(), 'delivery-empty-log', $zero_digest );
@@ -581,16 +496,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				self::assertCount( 1, $attempts );
 				self::assertNotContains( $matched_digest, $attempts[0]->safe_data() );
 				$assert_evidence( $reader->latest_authenticated_delivery(), true );
-				self::assertSame(
-					array( '[ran-booster] attempt queued (webhook) {"attempt_id":2,"operation":"update","package_slug":"alpha","provider":"gh","source":"webhook","state":"queued","transition":"new->queued"}' ),
-					$this->captured_log_lines()
-				);
+				self::assertSame( array( '[ran-booster] attempt queued (webhook) {"attempt_id":2,"operation":"update","package_slug":"alpha","provider":"gh","source":"webhook","state":"queued","transition":"new->queued"}' ), $this->captured_log_lines() );
 			}
 		);
 	}
 
 	public function test_webhook_batch_and_zero_target_acknowledgement_reserve_their_exact_rows(): void {
-		$this->seed_attempts( array_fill( 0, 200, DeploymentState::FAILED->value ) );
+		$this->seed_state( 200, DeploymentState::FAILED );
 		$attempts = $this->admit_webhook( array( $this->target( 'alpha' ), $this->target( 'beta' ) ), 'delivery-batch' );
 		self::assertCount( 2, $attempts );
 		self::assertCount( 200, $this->database->rows );
@@ -604,7 +516,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_replay_returns_before_capacity_accounting(): void {
 		$this->admit_webhook( array(), 'delivery-replay' );
-		$this->seed_attempts( array_fill( 0, 199, DeploymentState::SUCCEEDED->value ), array(), 2 );
+		$this->seed_state( 199, DeploymentState::SUCCEEDED, 2 );
 		$this->database->queries = array();
 
 		self::assertSame( array(), $this->admit_webhook( array( $this->target( 'newly-managed' ) ), 'delivery-replay' ) );
@@ -613,7 +525,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_all_blocked_fresh_webhook_reserves_one_acknowledgement_row_while_replay_never_prunes(): void {
-		$this->seed_attempts( array_fill( 0, 199, DeploymentState::SUCCEEDED->value ) );
+		$this->seed_state( 199, DeploymentState::SUCCEEDED );
 		$running = $this->manual( 'blocked-cap' );
 		$this->finish_attempt( $running->get_id(), DeploymentOutcome::CODE_INTERRUPTED );
 		self::assertCount( 200, $this->database->rows );
@@ -640,52 +552,36 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->assert_no_pruning_queries();
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function pruning_failure_modes(): iterable {
-		yield 'delete' => array( 'delete' );
-		yield 'commit' => array( 'commit' );
-		yield 'partial batch insert' => array( 'partial_batch_insert' );
-	}
-
-	#[DataProvider( 'pruning_failure_modes' )]
+	#[TestWith( array( 'delete' ), 'delete' )]
+	#[TestWith( array( 'commit' ), 'commit' )]
+	#[TestWith( array( 'partial_batch_insert' ), 'partial batch insert' )]
 	public function test_pruning_failures_roll_back_and_restore_pruned_rows( string $failure ): void {
-		$this->seed_attempts( array_fill( 0, 200, DeploymentState::SUCCEEDED->value ) );
+		$this->seed_state( 200, DeploymentState::SUCCEEDED );
 		$before                              = $this->database->rows;
 		$this->database->fail_query_contains = 'delete' === $failure ? 'DELETE FROM' : null;
 		$this->database->fail_commit         = 'commit' === $failure;
 		$this->database->fail_insert_number  = 'partial_batch_insert' === $failure ? 2 : null;
-
-		$action = 'partial_batch_insert' === $failure
+		$action                              = 'partial_batch_insert' === $failure
 			? fn () => $this->repository->admit_manual_batch( array( $this->manual_target( 'alpha' ), $this->manual_target( 'beta' ) ) )
 			: fn () => $this->manual( $failure . '-failure' );
-
-		self::assert_throws_exact( DeploymentStorageFailure::class, $action );
+		self::assert_storage_failure( $action );
 		self::assertSame( $before, $this->database->rows );
 		$this->assert_last_query_is_rollback();
 	}
 
 	public function test_cursor_history_continues_across_more_than_one_hundred_retained_rows(): void {
 		$this->repository = $this->repository_with_maximum( 250 );
-		$this->seed_attempts( array_fill( 0, 210, DeploymentState::SUCCEEDED->value ) );
-
+		$this->seed_state( 210, DeploymentState::SUCCEEDED );
 		$first  = $this->repository->recent_history( 100 );
 		$second = $this->repository->recent_history( 100, self::last_attempt_id( $first ) );
 		$third  = $this->repository->recent_history( 100, self::last_attempt_id( $second ) );
-
-		self::assertCount( 100, $first );
-		self::assertCount( 100, $second );
-		self::assertCount( 10, $third );
+		self::assertSame( array( 100, 100, 10 ), array( count( $first ), count( $second ), count( $third ) ) );
 		self::assertSame( 210, $first[0]->get_id() );
 		self::assertSame( 1, self::last_attempt_id( $third ) );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function blocked_database_lifecycle_cases(): iterable {
-		yield 'unsupported server version' => array( 'unsupported' );
-		yield 'lifecycle safe state' => array( 'blocked' );
-	}
-
-	#[DataProvider( 'blocked_database_lifecycle_cases' )]
+	#[TestWith( array( 'unsupported' ), 'unsupported server version' )]
+	#[TestWith( array( 'blocked' ), 'lifecycle safe state' )]
 	public function test_blocked_database_lifecycle_stops_reads_and_admissions_before_table_access( string $mode ): void {
 		if ( 'unsupported' === $mode ) {
 			$lifecycle_database              = StorageTestWpdb::create();
@@ -698,15 +594,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$this->database->queries    = array();
 		}
 		$this->repository = $this->repository_with_maximum( database_lifecycle: $lifecycle );
-
-		foreach ( array(
-			'recent_history' => fn () => $this->repository->recent_history(),
-			'manual'         => fn () => $this->manual( $mode ),
-		) as $label => $operation ) {
-			$failure = self::assert_throws_exact( DeploymentStorageFailure::class, $operation, $label );
-			self::assertTrue( $failure->is_database_unsupported(), $label );
+		foreach ( array( array( 'recent_history', fn () => $this->repository->recent_history() ), array( 'manual', fn () => $this->manual( $mode ) ) ) as [ $label, $operation ] ) {
+			self::assertTrue( self::assert_storage_failure( $operation, $label )->is_database_unsupported(), $label );
 		}
-
 		self::assertSame( array(), $this->database->queries );
 		self::assertSame( array(), $this->database->rows );
 		if ( 'blocked' === $mode ) {
@@ -716,42 +606,29 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_manual_admission_rejects_an_existing_active_package_attempt(): void {
 		$active  = $this->manual( 'example' );
-		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
-
+		$failure = self::assert_storage_failure( fn () => $this->manual( 'example' ) );
 		self::assertSame( $active->get_correlation_id(), $failure->get_active_correlation_id() );
 		self::assertCount( 1, $this->database->rows );
 		$this->assert_last_query_is_rollback();
 	}
 
-	/** @return iterable<string, array{string, ?string, bool}> */
-	public static function admission_write_failure_cases(): iterable {
-		yield 'manual insert failure' => array( 'manual_insert', null, false );
-		yield 'manual commit failure' => array( 'manual_commit', null, true );
-		yield 'webhook second target insert failure' => array( 'webhook_second_insert', null, false );
-		yield 'webhook commit failure' => array( 'webhook_commit', 'Booster could not commit deployment state.', false );
-		yield 'webhook serializable isolation unavailable' => array( 'webhook_isolation', null, false );
-	}
-
-	#[DataProvider( 'admission_write_failure_cases' )]
+	#[TestWith( array( 'manual_insert', null, false ), 'manual insert failure' )]
+	#[TestWith( array( 'manual_commit', null, true ), 'manual commit failure' )]
+	#[TestWith( array( 'webhook_second_insert', null, false ), 'webhook second target insert failure' )]
+	#[TestWith( array( 'webhook_commit', 'Booster could not commit deployment state.', false ), 'webhook commit failure' )]
+	#[TestWith( array( 'webhook_isolation', null, false ), 'webhook serializable isolation unavailable' )]
 	public function test_admission_write_and_transaction_failures_fail_closed( string $mode, ?string $expected_message, bool $assert_rollback ): void {
-		if ( 'manual_insert' === $mode ) {
-			$this->database->fail_insert = true;
-		} elseif ( 'manual_commit' === $mode || 'webhook_commit' === $mode ) {
-			$this->database->fail_commit = true;
-		} elseif ( 'webhook_second_insert' === $mode ) {
-			$this->database->fail_insert_number = 2;
-		} else {
-			$this->database->fail_query_contains = 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE';
-		}
-
-		$action = match ( $mode ) {
+		$this->database->fail_insert         = 'manual_insert' === $mode;
+		$this->database->fail_commit         = 'manual_commit' === $mode || 'webhook_commit' === $mode;
+		$this->database->fail_insert_number  = 'webhook_second_insert' === $mode ? 2 : null;
+		$this->database->fail_query_contains = 'webhook_isolation' === $mode ? 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE' : null;
+		$action                              = match ( $mode ) {
 			'manual_insert'         => fn () => $this->manual( 'insert-failure' ),
 			'manual_commit'         => fn () => $this->manual( 'commit-failure' ),
 			'webhook_second_insert' => fn () => $this->admit_webhook( array( $this->target( 'alpha' ), $this->target( 'beta' ) ), 'delivery-1', str_repeat( 'd', 64 ) ),
 			default                 => fn () => $this->admit_webhook( array( $this->target( 'example' ) ), 'delivery-1', str_repeat( 'd', 64 ) ),
 		};
-
-		self::assert_throws_exact( DeploymentStorageFailure::class, $action, expected_message: $expected_message );
+		self::assert_storage_failure( $action, expected_message: $expected_message );
 		self::assertSame( array(), $this->database->rows );
 		if ( $assert_rollback ) {
 			$this->assert_last_query_is_rollback();
@@ -761,42 +638,26 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
-	/** @return iterable<string, array{string, string, string, bool}> */
-	public static function tampered_insert_readback_cases(): iterable {
-		yield 'tampered request json' => array( 'manual', 'request_json', '{}', false );
-		yield 'unexpected state' => array( 'manual', 'state', 'queued', true );
-		yield 'unexpected mutation fence' => array( 'manual', 'mutation_started_at', '2026-07-19 00:00:01', true );
-		yield 'changed provider identity' => array( 'manual', 'provider_repository_id', 'R_different', false );
-		yield 'changed delivery digest' => array( 'webhook', 'delivery_digest', str_repeat( 'e', 64 ), false );
-	}
-
-	#[DataProvider( 'tampered_insert_readback_cases' )]
+	#[TestWith( array( 'manual', 'request_json', '{}', false ), 'tampered request json' )]
+	#[TestWith( array( 'manual', 'state', 'queued', true ), 'unexpected state' )]
+	#[TestWith( array( 'manual', 'mutation_started_at', '2026-07-19 00:00:01', true ), 'unexpected mutation fence' )]
+	#[TestWith( array( 'manual', 'provider_repository_id', 'R_different', false ), 'changed provider identity' )]
+	#[TestWith( array( 'webhook', 'delivery_digest', 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', false ), 'changed delivery digest' )]
 	public function test_tampered_insert_columns_fail_readback( string $mode, string $column, string $value, bool $assert_inconsistent_and_rollback ): void {
 		$this->database->tamper_insert_column = $column;
 		$this->database->tamper_insert_value  = $value;
-
-		$call = 'webhook' === $mode
+		$call                                 = 'webhook' === $mode
 			? fn () => $this->admit_webhook( array( $this->target( 'example' ) ), 'delivery-1', str_repeat( 'd', 64 ) )
 			: fn () => $this->manual( $assert_inconsistent_and_rollback ? 'corrupt-insert' : 'example' );
-
-		self::assert_throws_exact(
-			DeploymentStorageFailure::class,
-			$call,
-			expected_message: $assert_inconsistent_and_rollback ? DeploymentStorageFailure::inconsistent()->getMessage() : null
-		);
+		self::assert_storage_failure( $call, expected_message: $assert_inconsistent_and_rollback ? DeploymentStorageFailure::inconsistent()->getMessage() : null );
 		self::assertSame( array(), $this->database->rows );
 		if ( $assert_inconsistent_and_rollback ) {
 			$this->assert_last_query_is_rollback();
 		}
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function batch_admission_sorting_cases(): iterable {
-		yield 'webhook' => array( 'webhook' );
-		yield 'manual' => array( 'manual' );
-	}
-
-	#[DataProvider( 'batch_admission_sorting_cases' )]
+	#[TestWith( array( 'webhook' ), 'webhook' )]
+	#[TestWith( array( 'manual' ), 'manual' )]
 	public function test_batch_admissions_sort_targets_and_commit_atomically( string $mode ): void {
 		if ( 'webhook' === $mode ) {
 			$attempts = $this->admit_webhook( array( $this->target( 'zeta', 'theme' ), $this->target( 'alpha', 'plugin' ) ), 'delivery-1', str_repeat( 'd', 64 ) );
@@ -818,14 +679,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function manual_batch_existing_history_cases(): iterable {
-		yield 'queued reports busy and admits sibling' => array( 'queued' );
-		yield 'terminal history does not block' => array( 'terminal' );
-		yield 'needs attention blocks without pruning' => array( 'needs_attention' );
-	}
-
-	#[DataProvider( 'manual_batch_existing_history_cases' )]
+	#[TestWith( array( 'queued' ), 'queued reports busy and admits sibling' )]
+	#[TestWith( array( 'terminal' ), 'terminal history does not block' )]
+	#[TestWith( array( 'needs_attention' ), 'needs attention blocks without pruning' )]
 	public function test_manual_batch_respects_existing_attempt_state( string $mode ): void {
 		$existing = $this->manual( 'active' );
 		if ( 'queued' === $mode ) {
@@ -839,8 +695,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			return;
 		}
 
-		$outcome_code = 'terminal' === $mode ? DeploymentOutcome::CODE_PREFLIGHT_FAILED : DeploymentOutcome::CODE_INTERRUPTED;
-		$this->finish_attempt( $existing->get_id(), $outcome_code );
+		$this->finish_attempt( $existing->get_id(), 'terminal' === $mode ? DeploymentOutcome::CODE_PREFLIGHT_FAILED : DeploymentOutcome::CODE_INTERRUPTED );
 		$this->database->queries = array();
 
 		$result = $this->repository->admit_manual_batch( array( $this->manual_target( 'active' ) ) );
@@ -871,31 +726,20 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_manual_batch_rejects_duplicates_and_rolls_back_insert_failure(): void {
 		$release_target                   = $this->manual_target( 'release-managed' );
 		$release_target['package_source'] = 'release_asset';
-		foreach ( array(
-			'duplicate target' => array( $this->manual_target( 'duplicate' ), $this->manual_target( 'duplicate' ) ),
-			'release asset'    => array( $release_target ),
-		) as $label => $invalid_targets ) {
-			self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->admit_manual_batch( $invalid_targets ), $label );
+		foreach ( array( array( 'duplicate target', array( $this->manual_target( 'duplicate' ), $this->manual_target( 'duplicate' ) ) ), array( 'release asset', array( $release_target ) ) ) as [ $label, $invalid_targets ] ) {
+			self::assert_storage_failure( fn () => $this->repository->admit_manual_batch( $invalid_targets ), $label );
 			self::assertSame( array(), $this->recorded_queries(), $label );
 		}
 
 		$this->database->fail_insert_number = 2;
-		self::assert_throws_exact(
-			DeploymentStorageFailure::class,
-			fn () => $this->repository->admit_manual_batch( array( $this->manual_target( 'alpha' ), $this->manual_target( 'beta' ) ) )
-		);
+		self::assert_storage_failure( fn () => $this->repository->admit_manual_batch( array( $this->manual_target( 'alpha' ), $this->manual_target( 'beta' ) ) ) );
 		self::assertSame( array(), $this->database->rows );
 		$this->assert_last_query_is_rollback();
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function webhook_replay_idempotency_cases(): iterable {
-		yield 'identical target replay' => array( 'identical' );
-		yield 'expanded target replay' => array( 'expanded' );
-		yield 'zero-target acknowledgement freeze' => array( 'zero_target' );
-	}
-
-	#[DataProvider( 'webhook_replay_idempotency_cases' )]
+	#[TestWith( array( 'identical' ), 'identical target replay' )]
+	#[TestWith( array( 'expanded' ), 'expanded target replay' )]
+	#[TestWith( array( 'zero_target' ), 'zero-target acknowledgement freeze' )]
 	public function test_webhook_replay_is_idempotent_and_freezes_target_set( string $mode ): void {
 		$digest = str_repeat( 'd', 64 );
 		if ( 'zero_target' === $mode ) {
@@ -924,11 +768,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	public function test_different_delivery_digest_rolls_back_without_adding_rows(): void {
 		$this->admit_webhook( array( $this->target( 'existing' ) ), 'delivery-1', str_repeat( 'd', 64 ) );
-
-		$failure = self::assert_throws_exact(
-			DeploymentStorageFailure::class,
-			fn () => $this->admit_webhook( array( $this->target( 'new' ) ), 'delivery-1', str_repeat( 'e', 64 ) )
-		);
+		$failure = self::assert_storage_failure( fn () => $this->admit_webhook( array( $this->target( 'new' ) ), 'delivery-1', str_repeat( 'e', 64 ) ) );
 		self::assertStringContainsString( 'different authenticated content', $failure->getMessage() );
 		self::assertCount( 1, $this->database->rows );
 		$this->assert_last_query_is_rollback();
@@ -941,32 +781,24 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->use_activity_repository();
 		$running = $this->manual( 'example' );
 		$this->reconnect_on_query( 'COMMIT' );
-		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->finish_attempt( $running->get_id(), DeploymentOutcome::CODE_DEPLOYED ) );
-		self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
-		self::assertSame( 'running', $this->database->rows[0]['state'] );
-		self::assertNull( $this->database->rows[0]['finished_at'] );
-		self::assertSame( 'incomplete', $this->database->activity_rows[0]['status'] );
+		self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), self::assert_storage_failure( fn () => $this->finish_attempt( $running->get_id(), DeploymentOutcome::CODE_DEPLOYED ) )->getCode() );
+		self::assertSame( array( 'running', null, 'incomplete' ), array( $this->database->rows[0]['state'], $this->database->rows[0]['finished_at'], $this->database->activity_rows[0]['status'] ) );
 
 		$finished = $this->finish_attempt( $running->get_id(), DeploymentOutcome::CODE_DEPLOYED );
-		self::assertSame( DeploymentState::SUCCEEDED, $finished->get_state() );
-		self::assertSame( 'succeeded', $this->database->rows[0]['state'] );
-		self::assertSame( 'succeeded', $this->database->activity_rows[0]['status'] );
+		self::assertSame( array( DeploymentState::SUCCEEDED, 'succeeded', 'succeeded' ), array( $finished->get_state(), $this->database->rows[0]['state'], $this->database->activity_rows[0]['status'] ) );
 
 		// Reconnect during transaction setup aborts before any writes and allows a clean retry.
 		foreach ( array( 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE', 'START TRANSACTION' ) as $setup_query ) {
 			$this->database = new AttemptRepositoryDatabase();
 			$this->use_activity_repository();
 			$this->reconnect_on_query( $setup_query );
-
-			$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ), $setup_query );
-			self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), $failure->getCode(), $setup_query );
+			self::assertSame( DeploymentStorageFailure::unavailable()->getCode(), self::assert_storage_failure( fn () => $this->manual( 'example' ), $setup_query )->getCode(), $setup_query );
 			self::assertSame( array(), $this->database->rows, $setup_query );
 			self::assertSame( array(), $this->database->activity_rows, $setup_query );
 			self::assertContains( 'ROLLBACK', $this->database->queries, $setup_query );
 			self::assertNotContains( 'COMMIT', $this->database->queries, $setup_query );
 
-			$retried = $this->manual( 'example' );
-			self::assertSame( DeploymentState::RUNNING, $retried->get_state(), $setup_query );
+			self::assertSame( DeploymentState::RUNNING, $this->manual( 'example' )->get_state(), $setup_query );
 			self::assertCount( 1, $this->database->rows, $setup_query );
 			self::assertCount( 1, $this->database->activity_rows, $setup_query );
 		}
@@ -975,30 +807,19 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_reconnect_during_callback_cannot_confirm_autocommitted_write(): void {
 		$running = $this->manual( 'example' );
 		$this->reconnect_on_query( 'UPDATE `wp_ran_booster_deployment_attempts`', prefix: true );
-
-		$failure = self::assert_throws_exact(
-			DeploymentStorageFailure::class,
-			fn () => $this->repository->record_resolved_ref( $running->get_id(), str_repeat( 'a', 40 ) )
-		);
+		$failure = self::assert_storage_failure( fn () => $this->repository->record_resolved_ref( $running->get_id(), str_repeat( 'a', 40 ) ) );
 		self::assertSame( DeploymentStorageFailure::transaction_commit_failed()->getCode(), $failure->getCode() );
 		self::assertSame( str_repeat( 'a', 40 ), $this->database->rows[0]['resolved_ref'] );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function session_check_failure_cases(): iterable {
-		yield 'set marker returns false' => array( 'set_false' );
-		yield 'pre-callback check returns false' => array( 'pre_false' );
-		yield 'post-commit check returns false' => array( 'post_false' );
-		yield 'pre-callback check and rollback throw' => array( 'pre_and_rollback_throw' );
-		yield 'post-commit check throws' => array( 'post_throw' );
-	}
-
-	#[DataProvider( 'session_check_failure_cases' )]
+	#[TestWith( array( 'set_false' ), 'set marker returns false' )]
+	#[TestWith( array( 'pre_false' ), 'pre-callback check returns false' )]
+	#[TestWith( array( 'post_false' ), 'post-commit check returns false' )]
+	#[TestWith( array( 'pre_and_rollback_throw' ), 'pre-callback check and rollback throw' )]
+	#[TestWith( array( 'post_throw' ), 'post-commit check throws' )]
 	public function test_session_check_failures_never_return_success( string $mode ): void {
-		if ( 'set_false' === $mode ) {
-			$this->database->fail_query_contains = 'SET @ran_booster_deployment_session';
-		} elseif ( 'pre_false' === $mode ) {
-			$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
+		if ( 'set_false' === $mode || 'pre_false' === $mode ) {
+			$this->database->fail_query_contains = 'set_false' === $mode ? 'SET @ran_booster_deployment_session' : 'SELECT 1 WHERE @ran_booster_deployment_session';
 		} elseif ( 'pre_and_rollback_throw' === $mode ) {
 			$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
 			$this->database->query_failure       = new RuntimeException( 'pre-callback check failed' );
@@ -1009,17 +830,15 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				}
 			};
 		} else {
-			$throw_on_check               = 'post_throw' === $mode;
-			$this->database->before_query = function ( string $query ) use ( $throw_on_check ): void {
+			$this->database->before_query = function ( string $query ) use ( $mode ): void {
 				if ( 'COMMIT' === $query ) {
 					$this->database->before_query        = null;
 					$this->database->fail_query_contains = 'SELECT 1 WHERE @ran_booster_deployment_session';
-					$this->database->query_failure       = $throw_on_check ? new RuntimeException( 'connection unavailable' ) : null;
+					$this->database->query_failure       = 'post_throw' === $mode ? new RuntimeException( 'connection unavailable' ) : null;
 				}
 			};
 		}
-
-		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
+		$failure = self::assert_storage_failure( fn () => $this->manual( 'example' ) );
 		if ( 'set_false' === $mode ) {
 			self::assertNotContains( 'START TRANSACTION', $this->database->queries );
 			return;
@@ -1038,13 +857,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_latest_authenticated_delivery_evidence_is_provider_scoped_and_distinguishes_matches(): void {
 		$initial_github = $this->repository->latest_authenticated_delivery( ProviderCode::parse( 'gh' ) );
 		self::assertNull( $initial_github );
-
 		$this->admit_webhook( array(), 'delivery-empty', str_repeat( 'd', 64 ) );
 		$this->admit_webhook( array( $this->target( 'bitbucket' ) ), 'delivery-bitbucket', str_repeat( 'b', 64 ), 'bb' );
 
 		$github_evidence    = $this->repository->latest_authenticated_delivery( ProviderCode::parse( 'gh' ) );
 		$bitbucket_evidence = $this->repository->latest_authenticated_delivery( ProviderCode::parse( 'bb' ) );
-
 		self::assertNotNull( $github_evidence );
 		self::assertTrue( $github_evidence->provider->equals( ProviderCode::parse( 'gh' ) ) );
 		self::assertSame( '2026-07-19 00:00:00', $github_evidence->received_at );
@@ -1079,15 +896,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_claim_transition_rolls_back_on_update_failure_and_commits_atomically_on_success(): void {
 		$queued                              = $this->webhook( 'first' );
 		$this->database->zero_query_contains = 'UPDATE `wp_ran_booster_deployment_attempts`';
-
-		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->claim_next() );
+		self::assert_storage_failure( fn () => $this->repository->claim_next() );
 		self::assertSame( 'queued', $this->database->rows[0]['state'] );
 		$this->assert_last_query_is_rollback();
 
 		$this->database->zero_query_contains = null;
 		$this->database->queries             = array();
 		$running                             = $this->repository->claim_next();
-
 		self::assertNotNull( $running );
 		self::assertSame( $queued->get_id(), $running->get_id() );
 		self::assertSame( DeploymentState::RUNNING, $running->get_state() );
@@ -1100,7 +915,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$active  = $this->manual( 'active' );
 		$waiting = $this->webhook( 'waiting' );
 		$second  = $this->repository->claim_next();
-
 		self::assertNotNull( $second );
 		self::assertSame( $waiting->get_id(), $second->get_id() );
 		self::assertSame( DeploymentState::RUNNING, $active->get_state() );
@@ -1119,12 +933,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array(), $this->admit_webhook( array( $this->target( 'alpha' ) ), 'delivery-alpha-2', $skipped_digest ) );
 		self::assertNull( $this->repository->earliest_queued_at() );
 		self::assertNull( $this->repository->claim_next() );
-
 		// A half-resolved row (missing resolved_by) must continue to fail closed at admission.
 		$this->database->rows[0]['resolved_at'] = '2026-07-19 00:05:00';
 		self::assertSame( array(), $this->admit_webhook( array( $this->target( 'alpha' ) ), 'delivery-alpha-half' ) );
 		$this->database->rows[0]['resolved_at'] = null;
-
 		// Mixed-target delivery skips the blocked package while queueing the healthy sibling.
 		$mixed_digest = hash( 'sha256', 'delivery-mixed-1' );
 		$mixed        = $this->admit_webhook( array( $this->target( 'alpha' ), $this->target( 'beta' ) ), 'delivery-mixed-1', $mixed_digest );
@@ -1137,47 +949,35 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$replayed_mixed = $this->admit_webhook( array( $this->target( 'alpha' ), $this->target( 'beta' ) ), 'delivery-mixed-1', $mixed_digest );
 		self::assertCount( 1, $replayed_mixed );
 		self::assertSame( $mixed[0]->get_id(), $replayed_mixed[0]->get_id() );
-
 		$fresh = $this->webhook( 'alpha', 'delivery-alpha-fresh' );
 		self::assertSame( DeploymentState::QUEUED, $fresh->get_state() );
 		self::assertNotSame( $initial->get_id(), $fresh->get_id() );
 		$claimed_beta  = $this->repository->claim_next();
 		$claimed_fresh = $this->repository->claim_next();
-		self::assertSame( $mixed[0]->get_id(), $claimed_beta?->get_id() );
-		self::assertSame( $fresh->get_id(), $claimed_fresh?->get_id() );
+		self::assertSame( array( $mixed[0]->get_id(), $fresh->get_id() ), array( $claimed_beta?->get_id(), $claimed_fresh?->get_id() ) );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function needs_attention_drain_paths(): iterable {
-		yield 'finish into needs_attention' => array( 'finish' );
-		yield 'post-fence reconciliation' => array( 'reconcile' );
-	}
-
-	#[DataProvider( 'needs_attention_drain_paths' )]
+	#[TestWith( array( 'finish' ), 'finish into needs_attention' )]
+	#[TestWith( array( 'reconcile' ), 'post-fence reconciliation' )]
 	public function test_entering_needs_attention_drains_preexisting_queued_webhooks( string $path ): void {
 		if ( 'finish' === $path ) {
 			$this->use_activity_repository( configured_max_attempt_rows: 200 );
 		}
-
 		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
 		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
 		$other  = 'finish' === $path ? $this->webhook( 'beta', 'delivery-beta-1' ) : null;
 		self::assertSame( $first->get_id(), $this->repository->claim_next()?->get_id() );
-
 		if ( 'finish' === $path ) {
 			$attention = $this->finish_attempt( $first->get_id(), DeploymentOutcome::CODE_RESTORATION_UNCERTAIN );
 		} else {
 			$this->repository->mark_mutation_started( $first->get_id() );
 			$attention = $this->repository->reconcile_confirmed_stopped( $first->get_id() );
 		}
-
 		self::assertSame( DeploymentState::NEEDS_ATTENTION, $attention->get_state() );
 		$this->assert_drained_as_stale( $second->get_id() );
 		if ( null !== $other ) {
 			self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $other->get_id() )?->get_state() );
-			self::assertSame( 'failed', $this->database->activity_rows[1]['status'] );
-			self::assertSame( DeploymentOutcome::CODE_STALE_EVENT, $this->database->activity_rows[1]['reason'] );
-
+			self::assertSame( array( 'failed', DeploymentOutcome::CODE_STALE_EVENT ), array( $this->database->activity_rows[1]['status'], $this->database->activity_rows[1]['reason'] ) );
 			// Even after Allow retry, the drained webhook is never replayed.
 			$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
 			self::assertSame( $other->get_id(), $this->repository->claim_next()?->get_id() );
@@ -1189,21 +989,21 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$first = $this->webhook( 'legacy', 'delivery-legacy-1' );
 		self::assertSame( $first->get_id(), $this->repository->claim_next()?->get_id() );
 		$attention = $this->finish_attempt( $first->get_id(), DeploymentOutcome::CODE_INTERRUPTED );
-
 		// Simulate a pre-upgrade site that already had a queued row sitting behind unresolved needs_attention.
-		$legacy_queued                   = $this->database->rows[0];
-		$legacy_queued['id']             = 2;
-		$legacy_queued['correlation_id'] = str_repeat( 'c', 32 );
-		$legacy_queued['delivery_id']    = 'delivery-legacy-stale';
-		$legacy_queued['state']          = DeploymentState::QUEUED->value;
-		$legacy_queued['outcome_code']   = null;
-		$legacy_queued['finished_at']    = null;
-		$this->database->rows[]          = $legacy_queued;
-
+		$this->database->rows[] = array_replace(
+			$this->database->rows[0],
+			array(
+				'id'             => 2,
+				'correlation_id' => str_repeat( 'c', 32 ),
+				'delivery_id'    => 'delivery-legacy-stale',
+				'state'          => DeploymentState::QUEUED->value,
+				'outcome_code'   => null,
+				'finished_at'    => null,
+			)
+		);
 		// Defense-in-depth fences keep the legacy row blocked before Allow retry.
 		self::assertNull( $this->repository->earliest_queued_at() );
 		self::assertNull( $this->repository->claim_next() );
-
 		// Allow retry defensively drains the legacy queued row so it can never replay later.
 		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
 		$this->assert_drained_as_stale( 2 );
@@ -1212,30 +1012,27 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_package_history_locks_use_universal_ascending_order_before_row_locks(): void {
-		// 1. Manual admission locks package_history ascending without state predicates.
+		// 1-2. Manual and webhook admissions lock package_history ascending without state predicates.
 		$this->database->queries = array();
 		$manual                  = $this->manual( 'lock-order-manual' );
 		$this->assert_ascending_package_locks( 'admit_and_claim_manual' );
 		$this->finish_attempt( $manual->get_id(), DeploymentOutcome::CODE_DEPLOYED );
 
-		// 2. Webhook admission locks package_history ascending without state predicates.
 		$this->database->queries = array();
 		$first                   = $this->webhook( 'lock-order', 'delivery-lock-1' );
 		$this->assert_ascending_package_locks( 'admit_webhook_batch' );
 
-		// 3. Claiming locks package_history ascending strictly before updating the queued row.
+		// 3-5. Claiming, finishing into needs_attention, and resolving lock package_history ascending before row writes.
 		$this->database->queries = array();
 		self::assertSame( $first->get_id(), $this->repository->claim_next()?->get_id() );
 		$this->assert_ascending_package_locks( 'claim_next' );
 
-		// 4. Finishing into needs_attention locks package_history ascending under READ COMMITTED before updating or draining.
 		$queued_behind           = $this->webhook( 'lock-order', 'delivery-lock-2' );
 		$this->database->queries = array();
 		$attention               = $this->finish_attempt( $first->get_id(), DeploymentOutcome::CODE_RESTORATION_UNCERTAIN );
 		$this->assert_ascending_package_locks( 'finish(needs_attention)', expect_read_committed: true );
 		self::assertSame( DeploymentState::FAILED, $this->repository->find_exact( $queued_behind->get_id() )?->get_state() );
 
-		// 5. Resolving needs_attention locks package_history ascending under READ COMMITTED before updating the incident row.
 		$this->database->queries = array();
 		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
 		$this->assert_ascending_package_locks( 'resolve_needs_attention', expect_read_committed: true );
@@ -1254,13 +1051,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->assert_drained_as_stale( $older_queued->get_id() );
 
 		// 7. Missing package hints fail closed before starting a transaction or mutating storage.
-		foreach ( array(
-			'finish'    => fn () => $this->finish_attempt( 999999, DeploymentOutcome::CODE_INTERRUPTED ),
-			'reconcile' => fn () => $this->repository->reconcile_confirmed_stopped( 999999 ),
-			'resolve'   => fn () => $this->repository->resolve_needs_attention( 999999, str_repeat( 'a', 32 ), 7 ),
-		) as $label => $missing_call ) {
+		foreach ( array( array( 'finish', fn () => $this->finish_attempt( 999999, DeploymentOutcome::CODE_INTERRUPTED ) ), array( 'reconcile', fn () => $this->repository->reconcile_confirmed_stopped( 999999 ) ), array( 'resolve', fn () => $this->repository->resolve_needs_attention( 999999, str_repeat( 'a', 32 ), 7 ) ) ) as [ $label, $missing_call ] ) {
 			$this->database->queries = array();
-			self::assert_throws_exact( DeploymentStorageFailure::class, $missing_call, $label );
+			self::assert_storage_failure( $missing_call, $label );
 			self::assertNotContains( 'START TRANSACTION', $this->recorded_queries(), $label );
 		}
 
@@ -1270,12 +1063,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->before_query = function ( string $query ): void {
 			if ( 'START TRANSACTION' === $query ) {
 				$this->database->before_query = null;
-				$last_index                   = (int) array_key_last( $this->database->rows );
-				$this->database->rows[ $last_index ]['package_slug'] = 'mutated-slug';
+				$this->database->rows[ (int) array_key_last( $this->database->rows ) ]['package_slug'] = 'mutated-slug';
 			}
 		};
 		try {
-			self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->finish_attempt( $raced_running->get_id(), DeploymentOutcome::CODE_INTERRUPTED ) );
+			self::assert_storage_failure( fn () => $this->finish_attempt( $raced_running->get_id(), DeploymentOutcome::CODE_INTERRUPTED ) );
 			self::assertSame( array(), array_filter( $this->recorded_queries(), static fn ( string $q ): bool => str_starts_with( $q, 'UPDATE `wp_ran_booster_deployment_attempts`' ) ) );
 		} finally {
 			$this->database->before_query = null;
@@ -1283,63 +1075,57 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_capacity_reservation_locks_package_history_before_primary_pruning_without_queue_scans(): void {
-		$this->seed_attempts( array_fill( 0, 202, DeploymentState::SUCCEEDED->value ) );
+		$this->seed_state( 202, DeploymentState::SUCCEEDED );
 		// Make the first two rows aged while keeping 200 fresh rows so both aged and overflow pruning run.
 		$this->database->rows[0]['created_at'] = '2026-06-01 00:00:00';
 		$this->database->rows[1]['created_at'] = '2026-06-01 00:00:01';
 		$this->database->queries               = array();
 
 		$attempt = $this->webhook( 'cross-pkg-b', 'delivery-cross-pkg-b' );
-
 		self::assertSame( DeploymentState::QUEUED, $attempt->get_state() );
 		self::assertCount( 200, $this->database->rows );
 		$retained_ids = $this->row_ids();
-		self::assertNotContains( 1, $retained_ids );
-		self::assertNotContains( 2, $retained_ids );
-		self::assertNotContains( 3, $retained_ids );
+		foreach ( array( 1, 2, 3 ) as $pruned_id ) {
+			self::assertNotContains( $pruned_id, $retained_ids );
+		}
 		self::assertContains( 4, $retained_ids );
 
-		$queries        = $this->recorded_queries();
-		$count_query    = "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE";
-		$primary_prune  = 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)';
-		$count_index    = self::last_query_index( $queries, $count_query );
-		$delivery_index = self::last_query_index( $queries, "WHERE provider = 'gh' AND delivery_id = 'delivery-cross-pkg-b' ORDER BY package_type, package_slug FOR UPDATE" );
-		$history_index  = self::last_query_index( $queries, "WHERE package_type = 'plugin' AND package_slug = 'cross-pkg-b' ORDER BY created_at ASC, id ASC FOR UPDATE" );
-		$aged_index     = self::last_query_index( $queries, $primary_prune, 'AND created_at <' );
-		$over_index     = self::last_query_index( $queries, $primary_prune, 'LIMIT 1 FOR UPDATE' );
-		$deletes        = array_values( array_filter( $queries, static fn ( string $q ): bool => str_starts_with( $q, 'DELETE FROM `wp_ran_booster_deployment_attempts`' ) ) );
-
+		$queries       = $this->recorded_queries();
+		$count_query   = "SELECT COUNT(*) AS total FROM `wp_ran_booster_deployment_attempts` FORCE INDEX (package_history) WHERE package_type >= '' FOR UPDATE";
+		$primary_prune = 'SELECT id FROM `wp_ran_booster_deployment_attempts` USE INDEX (PRIMARY)';
+		$deletes       = array_values( array_filter( $queries, static fn ( string $q ): bool => str_starts_with( $q, 'DELETE FROM `wp_ran_booster_deployment_attempts`' ) ) );
 		foreach ( $deletes as $index => $delete_query ) {
 			self::assertStringContainsString( 'WHERE id IN (', $delete_query, 'delete#' . $index );
 			self::assertStringNotContainsString( 'ORDER BY created_at', $delete_query, 'delete#' . $index );
 		}
 		self::assertCount( 2, $deletes );
-		self::assertNotNull( $count_index );
-		self::assertNotNull( $delivery_index );
-		self::assertNotNull( $history_index );
-		self::assertNotNull( $aged_index );
-		self::assertNotNull( $over_index );
-		self::assertLessThan( $delivery_index, $count_index );
-		self::assertLessThan( $history_index, $delivery_index );
-		self::assertLessThan( $aged_index, $history_index );
-		self::assertLessThan( $over_index, $aged_index );
+
+		$assert_order = static function ( array $indices, string $label = '' ): void {
+			$previous = null;
+			foreach ( $indices as $idx ) {
+				self::assertNotNull( $idx, $label );
+				if ( null !== $previous ) {
+					self::assertLessThan( $idx, $previous, $label );
+				}
+				$previous = $idx;
+			}
+		};
+		$assert_order(
+			array(
+				self::last_query_index( $queries, $count_query ),
+				self::last_query_index( $queries, "WHERE provider = 'gh' AND delivery_id = 'delivery-cross-pkg-b' ORDER BY package_type, package_slug FOR UPDATE" ),
+				self::last_query_index( $queries, "WHERE package_type = 'plugin' AND package_slug = 'cross-pkg-b' ORDER BY created_at ASC, id ASC FOR UPDATE" ),
+				self::last_query_index( $queries, $primary_prune, 'AND created_at <' ),
+				self::last_query_index( $queries, $primary_prune, 'LIMIT 1 FOR UPDATE' ),
+			)
+		);
 
 		// Manual single and batch admissions also acquire the table-wide package_history lock before per-package scans.
-		foreach ( array(
-			'manual_single' => fn () => $this->manual( 'manual-lock-order' ),
-			'manual_batch'  => fn () => $this->repository->admit_manual_batch( array( $this->manual_target( 'batch-lock-order' ) ) ),
-		) as $label => $admit ) {
+		foreach ( array( array( 'manual_single', fn () => $this->manual( 'manual-lock-order' ) ), array( 'manual_batch', fn () => $this->repository->admit_manual_batch( array( $this->manual_target( 'batch-lock-order' ) ) ) ) ) as [ $label, $admit ] ) {
 			$this->database->queries = array();
 			$admit();
-			$recorded  = $this->recorded_queries();
-			$m_count   = self::last_query_index( $recorded, $count_query );
-			$m_history = self::last_query_index( $recorded, 'ORDER BY created_at ASC, id ASC FOR UPDATE' );
-			$m_prune   = self::first_query_index( $recorded, $primary_prune );
-			self::assertNotNull( $m_count, $label );
-			self::assertNotNull( $m_history, $label );
-			self::assertNotNull( $m_prune, $label );
-			self::assertLessThan( $m_history, $m_count, $label );
-			self::assertLessThan( $m_prune, $m_history, $label );
+			$recorded = $this->recorded_queries();
+			$assert_order( array( self::last_query_index( $recorded, $count_query ), self::last_query_index( $recorded, 'ORDER BY created_at ASC, id ASC FOR UPDATE' ), self::first_query_index( $recorded, $primary_prune ) ), $label );
 		}
 	}
 
@@ -1369,22 +1155,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		// 3. Exhausting all 4 pre-commit deadlock attempts fails closed.
 		$this->database->queries                    = array();
 		$this->database->deadlock_inserts_remaining = 4;
-		self::assert_throws_exact(
-			DeploymentStorageFailure::class,
-			fn () => $this->webhook( 'deadlock-exhausted', 'delivery-deadlock-exhausted' ),
-			expected_message: DeploymentStorageFailure::unavailable()->getMessage()
-		);
+		self::assert_storage_failure( fn () => $this->webhook( 'deadlock-exhausted', 'delivery-deadlock-exhausted' ), expected_message: DeploymentStorageFailure::unavailable()->getMessage() );
 		$this->assert_transaction_counts( 4, 4, 0 );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function non_retried_transaction_failure_cases(): iterable {
-		yield 'commit failure with deadlock text' => array( 'commit' );
-		yield 'duplicate-key error containing 1213 on insert' => array( 'insert_dup_1213' );
-		yield 'duplicate-key exception containing 1213 on update' => array( 'update_dup_1213' );
-	}
-
-	#[DataProvider( 'non_retried_transaction_failure_cases' )]
+	#[TestWith( array( 'commit' ), 'commit failure with deadlock text' )]
+	#[TestWith( array( 'insert_dup_1213' ), 'duplicate-key error containing 1213 on insert' )]
+	#[TestWith( array( 'update_dup_1213' ), 'duplicate-key exception containing 1213 on update' )]
 	public function test_commit_and_non_deadlock_failures_never_retry( string $mode ): void {
 		if ( 'commit' === $mode ) {
 			$this->database->fail_commit  = true;
@@ -1393,11 +1170,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 					$this->database->last_error = 'Deadlock found when trying to get lock; try restarting transaction';
 				}
 			};
-			self::assert_throws_exact(
-				DeploymentStorageFailure::class,
-				fn () => $this->webhook( 'commit-no-retry', 'delivery-commit-no-retry' ),
-				expected_message: DeploymentStorageFailure::transaction_commit_failed()->getMessage()
-			);
+			self::assert_storage_failure( fn () => $this->webhook( 'commit-no-retry', 'delivery-commit-no-retry' ), expected_message: DeploymentStorageFailure::transaction_commit_failed()->getMessage() );
 			$this->assert_transaction_counts( 1, 1, 1 );
 			return;
 		}
@@ -1405,7 +1178,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		if ( 'insert_dup_1213' === $mode ) {
 			$this->database->fail_insert = true;
 			$this->database->last_error  = "Duplicate entry 'delivery-1213' for key 'delivery'";
-			self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->webhook( 'non-deadlock', 'delivery-1213' ) );
+			self::assert_storage_failure( fn () => $this->webhook( 'non-deadlock', 'delivery-1213' ) );
 			self::assertSame( 1, $this->query_count( 'START TRANSACTION' ) );
 			return;
 		}
@@ -1423,19 +1196,15 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$first         = $this->webhook( 'alpha', 'delivery-alpha-1' );
 		$second        = $this->webhook( 'alpha', 'delivery-alpha-2' );
 		$claimed_first = $this->repository->claim_next();
-
 		self::assertSame( $first->get_id(), $claimed_first?->get_id() );
 		self::assertSame( DeploymentState::RUNNING, $claimed_first->get_state() );
-
 		// While the first attempt is running, the second stays queued and does not prompt cron.
 		self::assertNull( $this->repository->earliest_queued_at() );
 		self::assertNull( $this->repository->claim_next() );
 		self::assertSame( DeploymentState::QUEUED, $this->repository->find_exact( $second->get_id() )?->get_state() );
-
 		// Once the first finishes cleanly, the second becomes eligible and claimable.
 		$this->finish_attempt( $claimed_first->get_id(), DeploymentOutcome::CODE_DEPLOYED );
 		self::assertNotNull( $this->repository->earliest_queued_at() );
-
 		$claimed_second = $this->repository->claim_next();
 		self::assertSame( $second->get_id(), $claimed_second?->get_id() );
 		self::assertSame( DeploymentState::RUNNING, $claimed_second->get_state() );
@@ -1445,7 +1214,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$first  = $this->webhook( 'alpha', 'delivery-alpha-1' );
 		$second = $this->webhook( 'alpha', 'delivery-alpha-2' );
 		$other  = $this->webhook( 'beta', 'delivery-beta-1' );
-
 		// Simulate another worker claiming $first after this worker already read its unlocked hints.
 		$raced                        = false;
 		$this->database->before_query = function ( string $query ) use ( &$raced ): void {
@@ -1459,7 +1227,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		} finally {
 			$this->database->before_query = null;
 		}
-
 		self::assertTrue( $raced );
 		self::assertSame( $other->get_id(), $claimed?->get_id() );
 		self::assertSame( DeploymentState::RUNNING, $this->repository->find_exact( $first->get_id() )?->get_state() );
@@ -1479,7 +1246,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 		$running = $this->webhook( 'shared', 'delivery-shared-1' );
 		self::assertNotNull( $this->repository->claim_next() );
-
 		$clock                = new DateTimeImmutable( '2026-07-19 00:01:00 UTC' );
 		$blocked_plugin_queue = $this->webhook( 'shared', 'delivery-shared-2' );
 		$clock                = new DateTimeImmutable( '2026-07-19 00:02:00 UTC' );
@@ -1487,13 +1253,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$clock                = new DateTimeImmutable( '2026-07-19 00:03:00 UTC' );
 		$unblocked_other_plug = $this->webhook( 'other', 'delivery-other-1' );
 
-		// earliest_queued_at skips the plugin row blocked by running (00:01:00) and picks the unblocked theme (00:02:00).
-		self::assertSame( '2026-07-19 00:02:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
-		self::assertSame( $unblocked_theme->get_id(), $this->repository->claim_next()?->get_id() );
-
-		// With the theme now running and the plugin still running, the other plugin is next.
-		self::assertSame( '2026-07-19 00:03:00', $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
-		self::assertSame( $unblocked_other_plug->get_id(), $this->repository->claim_next()?->get_id() );
+		// earliest_queued_at skips the plugin row blocked by running (00:01:00) and picks the unblocked theme (00:02:00), then the other plugin (00:03:00).
+		foreach ( array( array( '2026-07-19 00:02:00', $unblocked_theme->get_id() ), array( '2026-07-19 00:03:00', $unblocked_other_plug->get_id() ) ) as [ $expected_time, $expected_id ] ) {
+			self::assertSame( $expected_time, $this->repository->earliest_queued_at()?->format( 'Y-m-d H:i:s' ) );
+			self::assertSame( $expected_id, $this->repository->claim_next()?->get_id() );
+		}
 
 		// Only the blocked plugin row remains queued, so neither wakeup nor claim proceeds.
 		self::assertNull( $this->repository->earliest_queued_at() );
@@ -1544,7 +1308,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->fail_reads = 'read' === $change;
 		$code                       = 'success' === $change ? 'deployed' : 'policy_blocked';
 		if ( in_array( $change, array( 'commit', 'activity', 'write', 'owner', 'read', 'correlation' ), true ) ) {
-			self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->finish_attempt( $running->get_id(), $code, working_copy_observation: $observation ) );
+			self::assert_storage_failure( fn () => $this->finish_attempt( $running->get_id(), $code, working_copy_observation: $observation ) );
 			self::assertSame( 'owner' === $change ? 'failed' : 'running', $this->database->rows[0]['state'] );
 		} else {
 			$terminal = $this->finish_attempt( $running->get_id(), $code, working_copy_observation: $observation );
@@ -1576,13 +1340,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$this->database->queries                       = array();
 		$this->database->selection->selection->queries = array();
 		if ( 'selection throw' === $scenario ) {
-			$this->database->selection->on_active_read = static function (): void {
-				throw new RuntimeException( 'Selection read must not run during provider settlement.' );
-			};
+			$this->database->selection->on_active_read = static fn () => throw new RuntimeException( 'Selection read must not run during provider settlement.' );
 		} elseif ( 'adoption throw' === $scenario ) {
-			$this->database->on_management_read = static function (): void {
-				throw new RuntimeException( 'Adoption read must not run during provider settlement.' );
-			};
+			$this->database->on_management_read = static fn () => throw new RuntimeException( 'Adoption read must not run during provider settlement.' );
 		}
 		$this->database->fail_commit         = 'commit' === $scenario;
 		$this->database->fail_query_contains = 'activity' === $scenario ? "SET status = 'failed'" : null;
@@ -1590,11 +1350,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$observation                         = 'unobserved' === $scenario ? null : $running;
 		$expects_failure                     = in_array( $scenario, array( 'commit', 'activity' ), true );
 		if ( $expects_failure ) {
-			self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation ) );
+			self::assert_storage_failure( fn () => $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation ) );
 			self::assertSame( 'running', $this->database->rows[0]['state'] );
 		} else {
-			$terminal = $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation );
-			self::assertSame( DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, $terminal->get_outcome()?->get_code() );
+			self::assertSame( DeploymentOutcome::CODE_PROVIDER_REQUEST_INVALID, $this->repository->finish( $running->get_id(), $outcome, working_copy_observation: $observation )->get_outcome()?->get_code() );
 		}
 		$facts = json_decode( (string) $this->database->activity_rows[0]['facts'], true );
 		self::assertSame( $expects_failure ? null : 'abuse_detected', $facts['source_code'] ?? null );
@@ -1611,23 +1370,18 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		}
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function tampered_terminal_timestamp_cases(): iterable {
-		yield 'finish' => array( 'finish' );
-		yield 'reconcile_confirmed_stopped' => array( 'reconcile' );
-	}
-
-	#[DataProvider( 'tampered_terminal_timestamp_cases' )]
+	#[TestWith( array( 'finish' ), 'finish' )]
+	#[TestWith( array( 'reconcile' ), 'reconcile_confirmed_stopped' )]
 	public function test_tampered_terminal_timestamp_rolls_back_on_readback( string $operation ): void {
 		$running                              = $this->manual( 'example' );
 		$this->database->tamper_update_column = 'finished_at';
 		$this->database->tamper_update_value  = '2026-07-19 00:00:01';
 
-		$call = 'finish' === $operation
-			? fn () => $this->finish_attempt( $running->get_id(), DeploymentOutcome::CODE_DEPLOYED )
-			: fn () => $this->repository->reconcile_confirmed_stopped( $running->get_id() );
-
-		self::assert_throws_exact( DeploymentStorageFailure::class, $call );
+		self::assert_storage_failure(
+			'finish' === $operation
+				? fn () => $this->finish_attempt( $running->get_id(), DeploymentOutcome::CODE_DEPLOYED )
+				: fn () => $this->repository->reconcile_confirmed_stopped( $running->get_id() )
+		);
 		self::assertSame( DeploymentState::RUNNING, $this->repository->find_exact( $running->get_id() )?->get_state() );
 	}
 
@@ -1635,22 +1389,15 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertSame( array(), $this->repository->recent_history() );
 		$this->database->fail_reads = true;
 
-		foreach ( array(
-			'recent_history'           => fn () => $this->repository->recent_history(),
-			'package_activity_summary' => fn () => $this->repository->package_activity_summary( 'theme', 'example', 'gh:R_example:' . self::FIXED_UUID ),
-		) as $label => $read ) {
-			self::assert_throws_exact( DeploymentStorageFailure::class, $read, $label );
+		foreach ( array( array( 'recent_history', fn () => $this->repository->recent_history() ), array( 'package_activity_summary', fn () => $this->repository->package_activity_summary( 'theme', 'example', 'gh:R_example:' . self::FIXED_UUID ) ) ) as [ $label, $read ] ) {
+			self::assert_storage_failure( $read, $label );
 		}
 	}
 
 	public function test_settlement_fact_tracks_automatic_reconciliation_and_review_rewrites_it(): void {
 		$this->enable_activity_schema();
 		$activity_connection = new ActivityConnection();
-		$this->repository    = $this->new_repository(
-			clock: self::fixed_clock(),
-			random_bytes: $this->deterministic_random_bytes(),
-			activity: new ActivityStore( $activity_connection )
-		);
+		$this->repository    = $this->new_repository( clock: self::fixed_clock(), random_bytes: $this->deterministic_random_bytes(), activity: new ActivityStore( $activity_connection ) );
 		$assert_last_write   = static function ( bool $contains_settled_by ) use ( $activity_connection ): void {
 			$write = end( $activity_connection->prepared );
 			self::assertIsArray( $write );
@@ -1661,37 +1408,25 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 				self::assertStringNotContainsString( 'deployment_settled_by', $args );
 			}
 		};
-
-		$running = $this->manual( 'auto-before' );
-		$this->repository->reconcile_confirmed_stopped( $running->get_id(), runner_throw: true );
+		$this->repository->reconcile_confirmed_stopped( $this->manual( 'auto-before' )->get_id(), runner_throw: true );
 		$assert_last_write( true );
-
 		$running = $this->manual( 'auto-after' );
 		$this->repository->mark_mutation_started( $running->get_id() );
 		$attention = $this->repository->reconcile_confirmed_stopped( $running->get_id(), runner_throw: true );
 		$assert_last_write( true );
 		$this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 1 );
 		$assert_last_write( false );
-
-		$running = $this->manual( 'operator' );
-		$this->repository->reconcile_confirmed_stopped( $running->get_id() );
+		$this->repository->reconcile_confirmed_stopped( $this->manual( 'operator' )->get_id() );
 		$assert_last_write( false );
 	}
 
 	public function test_reconcile_confirmed_stopped_logs_peak_memory_only_for_runner_throw(): void {
 		$this->with_log_capture(
 			function (): void {
-				$runner_attempt   = $this->manual( 'runner-stop' );
-				$operator_attempt = $this->manual( 'operator-stop' );
-				$this->repository->reconcile_confirmed_stopped( $runner_attempt->get_id(), runner_throw: true );
-				$this->repository->reconcile_confirmed_stopped( $operator_attempt->get_id() );
+				$this->repository->reconcile_confirmed_stopped( $this->manual( 'runner-stop' )->get_id(), runner_throw: true );
+				$this->repository->reconcile_confirmed_stopped( $this->manual( 'operator-stop' )->get_id() );
 
-				$lines = array_values(
-					array_filter(
-						$this->captured_log_lines(),
-						static fn ( string $line ): bool => str_contains( $line, 'attempt reconciled as stopped' )
-					)
-				);
+				$lines = array_values( array_filter( $this->captured_log_lines(), static fn ( string $line ): bool => str_contains( $line, 'attempt reconciled as stopped' ) ) );
 				self::assertCount( 2, $lines );
 				self::assertSame( 1, preg_match( '/"package_slug":"runner-stop"[^\n]*"peak_memory_mb":[0-9]+(?:\.[0-9])?/', $lines[0] ), $lines[0] );
 				self::assertStringContainsString( '"package_slug":"operator-stop"', $lines[1] );
@@ -1700,14 +1435,9 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		);
 	}
 
-	/** @return iterable<string, array{string, ?DeploymentState, ?string}> */
-	public static function reconciliation_fence_cases(): iterable {
-		yield 'pre-fence fails attempt' => array( 'pre', DeploymentState::FAILED, 'worker_stopped' );
-		yield 'post-fence requires attention' => array( 'post', DeploymentState::NEEDS_ATTENTION, 'interrupted' );
-		yield 'invalid mutation fence fails closed' => array( 'invalid', null, null );
-	}
-
-	#[DataProvider( 'reconciliation_fence_cases' )]
+	#[TestWith( array( 'pre', DeploymentState::FAILED, 'worker_stopped' ), 'pre-fence fails attempt' )]
+	#[TestWith( array( 'post', DeploymentState::NEEDS_ATTENTION, 'interrupted' ), 'post-fence requires attention' )]
+	#[TestWith( array( 'invalid', null, null ), 'invalid mutation fence fails closed' )]
 	public function test_reconciliation_outcome_depends_on_mutation_fence( string $fence, ?DeploymentState $expected_state, ?string $expected_outcome ): void {
 		$running = $this->manual( 'example' );
 		if ( 'post' === $fence ) {
@@ -1728,37 +1458,29 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$running = $this->manual( 'example' );
 		$this->repository->mark_mutation_started( $running->get_id() );
 		$attention = $this->repository->reconcile_confirmed_stopped( $running->get_id() );
-
-		self::assert_throws_exact(
-			DeploymentStorageFailure::class,
-			fn () => $this->repository->resolve_needs_attention( $attention->get_id(), str_repeat( 'f', 32 ), 7 )
-		);
+		self::assert_storage_failure( fn () => $this->repository->resolve_needs_attention( $attention->get_id(), str_repeat( 'f', 32 ), 7 ) );
 		$stored = $this->repository->find_exact( $attention->get_id() );
 		self::assertTrue( $stored?->requires_operator_resolution() );
 		self::assertNull( $stored->safe_data()['resolved_at'] );
 
-		$failure = self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->manual( 'example' ) );
-		self::assertSame( $attention->safe_data()['id'], $failure->get_active_attempt()['id'] ?? null );
-		self::assertSame( 'needs_attention', $failure->get_active_attempt()['state'] ?? null );
+		$failure = self::assert_storage_failure( fn () => $this->manual( 'example' ) );
+		self::assertSame( array( $attention->safe_data()['id'], 'needs_attention' ), array( $failure->get_active_attempt()['id'] ?? null, $failure->get_active_attempt()['state'] ?? null ) );
 
 		$resolved = $this->repository->resolve_needs_attention( $attention->get_id(), $attention->get_correlation_id(), 7 );
 		$retry    = $this->manual( 'example' );
-
 		self::assertSame( DeploymentState::NEEDS_ATTENTION, $resolved->get_state() );
 		self::assertSame( 'interrupted', $resolved->get_outcome()?->get_code() );
-		self::assertSame( '2026-07-19 00:00:00', $resolved->safe_data()['resolved_at'] );
-		self::assertSame( 7, $resolved->safe_data()['resolved_by'] );
+		self::assertSame( array( '2026-07-19 00:00:00', 7 ), array( $resolved->safe_data()['resolved_at'], $resolved->safe_data()['resolved_by'] ) );
 		self::assertFalse( $resolved->requires_operator_resolution() );
 		self::assertSame( 0, $this->repository->operational_snapshot()['needs_attention'] );
 		self::assertSame( DeploymentState::RUNNING, $retry->get_state() );
 	}
 
 	public function test_history_is_bounded_newest_first_and_does_not_expose_secrets_or_raw_json(): void {
-		$this->manual( 'first' );
-		$this->manual( 'second' );
-		$this->manual( 'third' );
+		foreach ( array( 'first', 'second', 'third' ) as $slug ) {
+			$this->manual( $slug );
+		}
 		$history = $this->repository->recent_history( 2 );
-
 		self::assertSame( array( 'third', 'second' ), array_map( static fn ( DeploymentAttempt $attempt ): string => $attempt->get_request()->package_slug, $history ) );
 		foreach ( $history as $attempt ) {
 			self::assertArrayNotHasKey( 'request_json', $attempt->safe_data() );
@@ -1767,14 +1489,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	public function test_package_activity_summary_reads_latest_and_last_success_in_one_bounded_query(): void {
-		$successful = $this->admit_and_finish_manual_update( 'example', DeploymentOutcome::CODE_DEPLOYED, str_repeat( 'a', 40 ) );
-		$failed     = $this->admit_and_finish_manual_update( 'example', DeploymentOutcome::CODE_PREFLIGHT_FAILED );
-
+		$successful              = $this->admit_and_finish_manual_update( 'example', DeploymentOutcome::CODE_DEPLOYED, str_repeat( 'a', 40 ) );
+		$failed                  = $this->admit_and_finish_manual_update( 'example', DeploymentOutcome::CODE_PREFLIGHT_FAILED );
 		$this->database->queries = array();
 		$summary                 = $this->repository->package_activity_summary( 'plugin', 'example', 'gh:R_example:' . self::FIXED_UUID );
-
-		self::assertSame( $failed->get_id(), $summary['latest']?->get_id() );
-		self::assertSame( $successful->get_id(), $summary['last_successful']?->get_id() );
+		self::assertSame( array( $failed->get_id(), $successful->get_id() ), array( $summary['latest']?->get_id(), $summary['last_successful']?->get_id() ) );
 		self::assertCount( 1, $this->database->queries );
 		self::assertStringContainsString( 'ORDER BY attempts.id DESC LIMIT 3', $this->recorded_queries()[0] );
 	}
@@ -1783,32 +1502,23 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		$alpha_ok   = $this->admit_and_finish_manual_update( 'alpha', DeploymentOutcome::CODE_DEPLOYED );
 		$alpha_fail = $this->admit_and_finish_manual_update( 'alpha', DeploymentOutcome::CODE_PREFLIGHT_FAILED );
 		$beta_ok    = $this->admit_and_finish_manual_update( 'beta', DeploymentOutcome::CODE_DEPLOYED );
+		$entry      = static fn ( string $slug, bool $bound = true ): array => array(
+			'slug'           => $slug,
+			'adoption_token' => $bound ? 'gh:R_' . $slug . ':' . self::FIXED_UUID : null,
+		);
 
 		$this->database->queries = array();
 		$summaries               = $this->repository->package_activity_summaries(
 			'plugin',
 			array(
-				'alpha/alpha.php' => array(
-					'slug'           => 'alpha',
-					'adoption_token' => 'gh:R_alpha:' . self::FIXED_UUID,
-				),
-				'beta/beta.php'   => array(
-					'slug'           => 'beta',
-					'adoption_token' => 'gh:R_beta:' . self::FIXED_UUID,
-				),
-				'gamma/gamma.php' => array(
-					'slug'           => 'gamma',
-					'adoption_token' => null,
-				),
+				'alpha/alpha.php' => $entry( 'alpha' ),
+				'beta/beta.php'   => $entry( 'beta' ),
+				'gamma/gamma.php' => $entry( 'gamma', false ),
 			)
 		);
 
 		self::assertCount( 1, $this->database->queries );
-		foreach ( array(
-			'alpha/alpha.php' => array( $alpha_fail->get_id(), $alpha_ok->get_id() ),
-			'beta/beta.php'   => array( $beta_ok->get_id(), $beta_ok->get_id() ),
-			'gamma/gamma.php' => array( null, null ),
-		) as $file => list( $expected_latest, $expected_success ) ) {
+		foreach ( array( array( 'alpha/alpha.php', $alpha_fail->get_id(), $alpha_ok->get_id() ), array( 'beta/beta.php', $beta_ok->get_id(), $beta_ok->get_id() ), array( 'gamma/gamma.php', null, null ) ) as [ $file, $expected_latest, $expected_success ] ) {
 			self::assertSame( $expected_latest, $summaries[ $file ]['latest']?->get_id(), $file . ' latest' );
 			self::assertSame( $expected_success, $summaries[ $file ]['last_successful']?->get_id(), $file . ' last_successful' );
 		}
@@ -1829,15 +1539,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		self::assertCount( 2, $this->repository->recent_history() );
 	}
 
-	/** @return iterable<string, array{string, class-string<Throwable>}> */
-	public static function delayed_admission_paths(): iterable {
-		yield 'manual' => array( 'manual', DeploymentCheckFailure::class );
-		yield 'bulk' => array( 'bulk', DeploymentStorageFailure::class );
-		yield 'webhook' => array( 'webhook', DeploymentStorageFailure::class );
-	}
-
 	/** @param class-string<Throwable> $expected_exception */
-	#[DataProvider( 'delayed_admission_paths' )]
+	#[TestWith( array( 'manual', DeploymentCheckFailure::class ), 'manual' )]
+	#[TestWith( array( 'bulk', DeploymentStorageFailure::class ), 'bulk' )]
+	#[TestWith( array( 'webhook', DeploymentStorageFailure::class ), 'webhook' )]
 	public function test_delayed_admission_cannot_bind_a_replacement_adoption( string $path, string $expected_exception ): void {
 		$target                                = $this->manual_target( 'example' );
 		$webhook                               = $this->target( 'example' );
@@ -1879,11 +1584,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	public function test_recovery_refuses_malformed_or_overflowing_unresolved_candidates(): void {
 		$this->webhook( 'other' );
 		$this->database->rows[0]['request_json'] = '{}';
-		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->has_unresolved_target_attempt( 'plugin', 'example' ), 'malformed' );
+		self::assert_storage_failure( fn () => $this->repository->has_unresolved_target_attempt( 'plugin', 'example' ), 'malformed' );
 
 		$this->database->rows = array();
-		$this->seed_attempts( array_fill( 0, 65, 'queued' ) );
-		self::assert_throws_exact( DeploymentStorageFailure::class, fn () => $this->repository->has_unresolved_target_attempt( 'plugin', 'example' ), 'overflow' );
+		$this->seed_state( 65, DeploymentState::QUEUED );
+		self::assert_storage_failure( fn () => $this->repository->has_unresolved_target_attempt( 'plugin', 'example' ), 'overflow' );
 	}
 
 	public function test_stored_deployment_and_activity_timestamps_stay_utc_under_non_utc_timezones(): void {
@@ -1896,21 +1601,17 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$before_utc       = gmdate( 'Y-m-d H:i:s' );
 			$default_attempt  = $this->manual( 'default-utc' );
 			$after_utc        = gmdate( 'Y-m-d H:i:s' );
-			$created_at       = $default_attempt->safe_data()['created_at'];
-			self::assertGreaterThanOrEqual( $before_utc, $created_at );
-			self::assertLessThanOrEqual( $after_utc, $created_at );
+			foreach ( array( $default_attempt->safe_data()['created_at'], (string) $this->database->activity_rows[0]['sort_at'] ) as $timestamp ) {
+				self::assertGreaterThanOrEqual( $before_utc, $timestamp );
+				self::assertLessThanOrEqual( $after_utc, $timestamp );
+			}
 			self::assertSame( $this->database->activity_rows[0]['started_at'], $this->database->activity_rows[0]['sort_at'] );
-			self::assertGreaterThanOrEqual( $before_utc, (string) $this->database->activity_rows[0]['sort_at'] );
-			self::assertLessThanOrEqual( $after_utc, (string) $this->database->activity_rows[0]['sort_at'] );
 
 			// 2026-03-08 02:30:00 UTC is inside the America/New_York DST spring-forward gap.
 			$karachi          = new DateTimeZone( 'Asia/Karachi' );
 			$eastern          = new DateTimeZone( 'America/New_York' );
 			$gh               = ProviderCode::parse( 'gh' );
-			$this->repository = $this->new_repository(
-				clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-03-08 07:30:00', $karachi ),
-				activity: new ActivityStore( $this->database, self::ACTIVITY_TABLE )
-			);
+			$this->repository = $this->new_repository( clock: static fn (): DateTimeImmutable => new DateTimeImmutable( '2026-03-08 07:30:00', $karachi ), activity: new ActivityStore( $this->database, self::ACTIVITY_TABLE ) );
 			$queued           = $this->webhook( 'utc-gap', 'delivery-utc-gap' );
 			self::assertSame( '2026-03-08 02:30:00', $queued->safe_data()['created_at'] );
 
@@ -1918,7 +1619,6 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			self::assertInstanceOf( DateTimeImmutable::class, $earliest );
 			self::assertSame( 'UTC', $earliest->getTimezone()->getName() );
 			self::assertSame( '2026-03-08T02:30:00+00:00', $earliest->format( DATE_ATOM ) );
-
 			$evidence = $this->repository->latest_authenticated_delivery( $gh );
 			self::assertNotNull( $evidence );
 			self::assertSame( '2026-03-08 02:30:00', $evidence->received_at );
@@ -1929,12 +1629,8 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			$mutating = $this->repository->mark_mutation_started( $claimed->get_id(), new DateTimeImmutable( '2026-03-08 07:31:00', $karachi ) );
 			self::assertInstanceOf( DeploymentAttempt::class, $mutating );
 			self::assertSame( '2026-03-08 02:31:00', $mutating->safe_data()['mutation_started_at'] );
-
-			$attention = $this->finish_attempt( $claimed->get_id(), DeploymentOutcome::CODE_INTERRUPTED, new DateTimeImmutable( '2026-03-07 21:32:00', $eastern ) );
-			self::assertSame( '2026-03-08 02:32:00', $attention->safe_data()['finished_at'] );
-
-			$resolved = $this->repository->resolve_needs_attention( $claimed->get_id(), $claimed->get_correlation_id(), 9, new DateTimeImmutable( '2026-03-08 07:33:00', $karachi ) );
-			self::assertSame( '2026-03-08 02:33:00', $resolved->safe_data()['resolved_at'] );
+			self::assertSame( '2026-03-08 02:32:00', $this->finish_attempt( $claimed->get_id(), DeploymentOutcome::CODE_INTERRUPTED, new DateTimeImmutable( '2026-03-07 21:32:00', $eastern ) )->safe_data()['finished_at'] );
+			self::assertSame( '2026-03-08 02:33:00', $this->repository->resolve_needs_attention( $claimed->get_id(), $claimed->get_correlation_id(), 9, new DateTimeImmutable( '2026-03-08 07:33:00', $karachi ) )->safe_data()['resolved_at'] );
 
 			$activity_row = $this->database->activity_rows[1] ?? null;
 			self::assertIsArray( $activity_row );
@@ -1942,9 +1638,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			self::assertSame( '2026-03-08 02:33:00', $activity_row['deployment_resolved_at'] );
 			$facts = json_decode( (string) $activity_row['facts'], true );
 			self::assertIsArray( $facts );
-			self::assertSame( '2026-03-08 02:31:00', $facts['deployment_mutation_started_at'] );
-			self::assertSame( '2026-03-08 02:32:00', $facts['deployment_finished_at'] );
-			self::assertSame( '2026-03-08 02:33:00', $facts['deployment_resolved_at'] );
+			self::assertSame( array( '2026-03-08 02:31:00', '2026-03-08 02:32:00', '2026-03-08 02:33:00' ), array( $facts['deployment_mutation_started_at'], $facts['deployment_finished_at'], $facts['deployment_resolved_at'] ) );
 		} finally {
 			// phpcs:ignore WordPress.DateTime.RestrictedFunctions.timezone_change_date_default_timezone_set -- Restores the timezone after this isolation test.
 			date_default_timezone_set( $previous_timezone );
@@ -1960,15 +1654,13 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		// Simulate a 39-minute WP-Cron queue delay before the worker claims the row.
 		$this->database->activity_rows[0]['started_at'] = '2026-07-23 10:00:00';
 		$this->database->activity_rows[0]['sort_at']    = '2026-07-23 10:00:00';
-
-		$before_claim = gmdate( 'Y-m-d H:i:s' );
-		$claimed      = $this->repository->claim_next();
-		$after_claim  = gmdate( 'Y-m-d H:i:s' );
+		$before_claim                                   = gmdate( 'Y-m-d H:i:s' );
+		$claimed                                        = $this->repository->claim_next();
+		$after_claim                                    = gmdate( 'Y-m-d H:i:s' );
 
 		self::assertInstanceOf( DeploymentAttempt::class, $claimed );
 		self::assertSame( $queued->get_id(), $claimed->get_id() );
-		self::assertSame( 'running', $this->database->activity_rows[0]['deployment_state'] );
-		self::assertSame( '2026-07-23 10:00:00', $this->database->activity_rows[0]['started_at'] );
+		self::assertSame( array( 'running', '2026-07-23 10:00:00' ), array( $this->database->activity_rows[0]['deployment_state'], $this->database->activity_rows[0]['started_at'] ) );
 		$claimed_sort_at = (string) $this->database->activity_rows[0]['sort_at'];
 		self::assertGreaterThanOrEqual( $before_claim, $claimed_sort_at );
 		self::assertLessThanOrEqual( $after_claim, $claimed_sort_at );
@@ -1976,51 +1668,24 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 		// Subsequent progress while already running must preserve the running-claim timestamp.
 		$this->database->activity_rows[0]['sort_at'] = '2026-07-23 10:39:00';
 		$this->repository->mark_mutation_started( $claimed->get_id(), new DateTimeImmutable( '2026-07-23 10:40:00 UTC' ) );
-		self::assertSame( '2026-07-23 10:00:00', $this->database->activity_rows[0]['started_at'] );
-		self::assertSame( '2026-07-23 10:39:00', $this->database->activity_rows[0]['sort_at'] );
+		self::assertSame( array( '2026-07-23 10:00:00', '2026-07-23 10:39:00' ), array( $this->database->activity_rows[0]['started_at'], $this->database->activity_rows[0]['sort_at'] ) );
 	}
 
 	/**
 	 * @param (callable(): DateTimeImmutable)|null  $clock
 	 * @param (callable(positive-int): string)|null $random_bytes
 	 */
-	private function new_repository(
-		?object $database = null,
-		string $table_name = self::ATTEMPTS_TABLE,
-		?callable $clock = null,
-		?callable $random_bytes = null,
-		?Database $database_lifecycle = null,
-		mixed $configured_max_attempt_rows = null,
-		?ActivityStore $activity = null
-	): DeploymentAttemptRepository {
-		return new DeploymentAttemptRepository(
-			$database ?? $this->database,
-			$table_name,
-			$clock,
-			$random_bytes,
-			$database_lifecycle ?? $this->database_lifecycle,
-			$configured_max_attempt_rows,
-			$activity
-		);
+	private function new_repository( ?object $database = null, string $table_name = self::ATTEMPTS_TABLE, ?callable $clock = null, ?callable $random_bytes = null, ?Database $database_lifecycle = null, mixed $configured_max_attempt_rows = null, ?ActivityStore $activity = null ): DeploymentAttemptRepository {
+		return new DeploymentAttemptRepository( $database ?? $this->database, $table_name, $clock, $random_bytes, $database_lifecycle ?? $this->database_lifecycle, $configured_max_attempt_rows, $activity );
 	}
 
 	private function repository_with_maximum( mixed $maximum_rows = null, ?Database $database_lifecycle = null ): DeploymentAttemptRepository {
-		return $this->new_repository(
-			clock: self::fixed_clock(),
-			random_bytes: $this->deterministic_random_bytes(),
-			database_lifecycle: $database_lifecycle,
-			configured_max_attempt_rows: $maximum_rows
-		);
+		return $this->new_repository( clock: self::fixed_clock(), random_bytes: $this->deterministic_random_bytes(), database_lifecycle: $database_lifecycle, configured_max_attempt_rows: $maximum_rows );
 	}
 
 	private function use_activity_repository( ?wpdb $activity_connection = null, string $time = self::DEFAULT_TIME, mixed $configured_max_attempt_rows = null ): void {
 		$this->enable_activity_schema();
-		$this->repository = $this->new_repository(
-			clock: self::fixed_clock( $time ),
-			random_bytes: null !== $configured_max_attempt_rows ? $this->deterministic_random_bytes() : null,
-			configured_max_attempt_rows: $configured_max_attempt_rows,
-			activity: new ActivityStore( $activity_connection ?? $this->database, self::ACTIVITY_TABLE )
-		);
+		$this->repository = $this->new_repository( clock: self::fixed_clock( $time ), random_bytes: null !== $configured_max_attempt_rows ? $this->deterministic_random_bytes() : null, configured_max_attempt_rows: $configured_max_attempt_rows, activity: new ActivityStore( $activity_connection ?? $this->database, self::ACTIVITY_TABLE ) );
 	}
 
 	/** @return callable(): DateTimeImmutable */
@@ -2030,13 +1695,16 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	/** @return callable(positive-int): string */
 	private function deterministic_random_bytes(): callable {
-		return function ( int $length ): string {
-			return str_repeat( chr( $this->random_byte++ ), $length );
-		};
+		return fn ( int $length ): string => str_repeat( chr( $this->random_byte++ ), $length );
 	}
 
 	private function enable_activity_schema(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+	}
+
+	/** @param callable(): mixed $operation */
+	private static function assert_storage_failure( callable $operation, string $label = '', ?string $expected_message = null ): DeploymentStorageFailure {
+		return self::assert_throws_exact( DeploymentStorageFailure::class, $operation, $label, $expected_message );
 	}
 
 	private static function activity_release_check_row( string $correlation ): object {
@@ -2059,54 +1727,39 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	/** The shared fixture does not answer the announcement's read; this serves it from the fixture's rows. */
 	private function activity_reading_connection(): wpdb {
-		return new class( $this->database ) extends wpdb {
-			public function __construct( private AttemptRepositoryDatabase $database ) {}
-
-			public function prepare( $query, ...$args ): mixed {
-				return $this->database->prepare( $query, ...$args );
+		$database                       = $this->database;
+		$connection                     = new InMemoryWpdb();
+		$connection->handle_prepare     = static fn ( string $query, array $args ): string => (string) $database->prepare( $query, ...$args );
+		$connection->handle_get_row     = static fn ( string $query ): mixed => $database->get_row( $query );
+		$connection->handle_insert      = static fn ( string $table, array $data ): int|false => $database->insert( $table, $data );
+		$connection->handle_get_results = static function ( string $query ) use ( $database ): mixed {
+			if ( 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
+				return $database->get_results( $query );
 			}
-
-			public function get_row( $query = null, $output = 'OBJECT', $y = 0 ): mixed {
-				unset( $output, $y );
-				return $this->database->get_row( $query );
-			}
-
-			public function get_results( $query = null, $output = 'OBJECT' ): mixed {
-				unset( $output );
-				if ( ! is_string( $query ) || 1 !== preg_match( "/^SELECT correlation,operation,.* WHERE correlation = '([a-f0-9]{32})'$/", $query, $match ) ) {
-					return $this->database->get_results( $query );
-				}
-				$rows = array_filter( $this->database->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] );
-				return array_map(
-					// The fixture never sets unwritten columns.
-					static fn ( array $row ): object => (object) ( $row + array(
-						'stage'        => '',
-						'reason'       => '',
-						'completed_at' => null,
-					) ),
-					array_values( $rows )
-				);
-			}
-
-			public function query( $query ) {
-				$sql = (string) $query;
-				// The fixture does not evaluate the completing write's completion-time condition.
-				if ( 1 === preg_match( "/^(.+ WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete') AND completed_at IS NULL$/", $sql, $match ) ) {
-					foreach ( $this->database->activity_rows as $row ) {
-						if ( $row['correlation'] === $match[2] && null !== ( $row['completed_at'] ?? null ) ) {
-							return 0;
-						}
-					}
-					$sql = $match[1];
-				}
-				return $this->database->query( $sql );
-			}
-
-			public function insert( $table, $data, $format = null ): mixed {
-				unset( $format );
-				return $this->database->insert( $table, $data );
-			}
+			$rows = array_values( array_filter( $database->activity_rows, static fn ( array $row ): bool => $row['correlation'] === $match[1] ) );
+			return array_map(
+				// The fixture never sets unwritten columns.
+				static fn ( array $row ): object => (object) ( $row + array(
+					'stage'        => '',
+					'reason'       => '',
+					'completed_at' => null,
+				) ),
+				$rows
+			);
 		};
+		$connection->handle_query       = static function ( string $sql ) use ( $database ): int|bool {
+			// The fixture does not evaluate the completing write's completion-time condition.
+			if ( 1 === preg_match( "/^(.+ WHERE correlation = '([a-f0-9]{32})' AND status = 'incomplete') AND completed_at IS NULL$/", $sql, $match ) ) {
+				foreach ( $database->activity_rows as $row ) {
+					if ( $row['correlation'] === $match[2] && null !== ( $row['completed_at'] ?? null ) ) {
+						return 0;
+					}
+				}
+				$sql = $match[1];
+			}
+			return $database->query( $sql );
+		};
+		return $connection;
 	}
 
 	/** @param callable(): void $callback */
@@ -2147,13 +1800,16 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 			}
 			return $index;
 		}
-
 		return null;
 	}
 
 	/** @param array<int, string> $queries */
 	private static function last_query_index( array $queries, string ...$needles ): ?int {
 		return self::first_query_index( array_reverse( $queries, true ), ...$needles );
+	}
+
+	private function seed_state( int $count, DeploymentState $state, int $first_id = 1 ): void {
+		$this->seed_attempts( array_fill( 0, $count, $state->value ), array(), $first_id );
 	}
 
 	/**
@@ -2236,10 +1892,7 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	private function assert_last_query_is_rollback(): void {
-		$queries  = $this->recorded_queries();
-		$last_key = array_key_last( $queries );
-		self::assertNotNull( $last_key );
-		self::assertSame( 'ROLLBACK', $queries[ $last_key ] );
+		self::assertSame( array( 'ROLLBACK' ), array_slice( $this->recorded_queries(), -1 ) );
 	}
 
 	private function query_count( string $sql ): int {
@@ -2253,11 +1906,10 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 	}
 
 	private function assert_commit_checked(): void {
-		$queries  = $this->recorded_queries();
-		$last_key = array_key_last( $queries );
-		self::assertNotNull( $last_key );
-		self::assertSame( 'COMMIT', $queries[ $last_key - 1 ] );
-		self::assertStringStartsWith( 'SELECT 1 WHERE @ran_booster_deployment_session', $queries[ $last_key ] );
+		$tail = array_slice( $this->recorded_queries(), -2 );
+		self::assertCount( 2, $tail );
+		self::assertSame( 'COMMIT', $tail[0] );
+		self::assertStringStartsWith( 'SELECT 1 WHERE @ran_booster_deployment_session', $tail[1] );
 	}
 
 	private function finish_attempt( int $id, string $code, ?DateTimeInterface $finished_at = null, ?DeploymentAttempt $working_copy_observation = null ): DeploymentAttempt {
@@ -2303,15 +1955,11 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	/** @return array{package_type: string, provider: string, provider_repository_id: string, requested_ref: string, package_source: string, package_source_revision: int, request: DeploymentRequest} */
 	private function manual_target( string $slug, string $type = 'plugin' ): array {
-		return array(
-			'package_type'            => $type,
-			'provider'                => 'gh',
-			'provider_repository_id'  => 'R_' . $slug,
-			'requested_ref'           => 'main',
-			'package_source'          => 'branch',
-			'package_source_revision' => 1,
-			'request'                 => $this->request( $slug ),
-		);
+		$target = $this->target( $slug, $type );
+		unset( $target['operation'] );
+		$target['provider']      = 'gh';
+		$target['requested_ref'] = 'main';
+		return $target;
 	}
 
 	private function request( string $slug, bool $bound = true ): DeploymentRequest {
@@ -2342,16 +1990,16 @@ final class DeploymentAttemptRepositoryTest extends TestCase {
 
 	/** @return array<string, mixed> */
 	private function last_row(): array {
-		$last_key = array_key_last( $this->database->rows );
-		self::assertNotNull( $last_key );
-		return $this->database->rows[ $last_key ];
+		$row = end( $this->database->rows );
+		self::assertIsArray( $row );
+		return $row;
 	}
 
 	/** @param list<DeploymentAttempt> $attempts */
 	private static function last_attempt_id( array $attempts ): int {
-		$last_key = array_key_last( $attempts );
-		self::assertNotNull( $last_key );
-		return $attempts[ $last_key ]->get_id();
+		$last = end( $attempts );
+		self::assertInstanceOf( DeploymentAttempt::class, $last );
+		return $last->get_id();
 	}
 
 	/**

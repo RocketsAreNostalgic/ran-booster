@@ -12,15 +12,19 @@ namespace RAN\Tests\Admin\Interaction;
 
 require_once __DIR__ . '/AdminInteractionWordPressFunctions.php';
 
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\Component\NonceField;
 use RAN\Admin\Interaction\AdminHttpTransport;
 use RAN\Dispatcher;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\HtmxResponseCapture;
 use RuntimeException;
 
 final class AdminHttpTransportTest extends TestCase {
+	use AssertsExceptions;
 
 	/** @var array<string, mixed> */
 	private array $previous_server = array();
@@ -28,21 +32,16 @@ final class AdminHttpTransportTest extends TestCase {
 	/** @var array<string, mixed> */
 	private array $previous_post = array();
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
+	#[Before]
+	protected function save_superglobals(): void {
 		$this->previous_server = $_SERVER;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Preserve superglobal state around transport unit tests.
 		$this->previous_post = $_POST;
-		unset(
-			$_SERVER['HTTP_HX_REQUEST'],
-			$_SERVER['HTTP_HX_TARGET'],
-			$_SERVER['REQUEST_METHOD'],
-			$GLOBALS['ran_booster_repository_admin_nonce_result']
-		);
+		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['HTTP_HX_TARGET'], $_SERVER['REQUEST_METHOD'], $GLOBALS['ran_booster_repository_admin_nonce_result'] );
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	#[After]
+	protected function restore_superglobals(): void {
 		$_SERVER = $this->previous_server;
 		$_POST   = $this->previous_post;
 		unset( $GLOBALS['ran_booster_repository_admin_nonce_result'] );
@@ -99,23 +98,19 @@ final class AdminHttpTransportTest extends TestCase {
 		$action = 'ran-booster-transport-test';
 		$nonce  = wp_create_nonce( $action );
 
-		$GLOBALS['ran_booster_repository_admin_nonce_result'] = 1;
-		self::assertTrue( AdminHttpTransport::verify_nonce( $nonce, $action ) );
-
-		$GLOBALS['ran_booster_repository_admin_nonce_result'] = 2;
-		self::assertTrue( AdminHttpTransport::verify_nonce( $nonce, $action ) );
-
-		$GLOBALS['ran_booster_repository_admin_nonce_result'] = false;
-		self::assertFalse( AdminHttpTransport::verify_nonce( $nonce, $action ) );
+		foreach ( array( array( 1, true ), array( 2, true ), array( false, false ) ) as $case ) {
+			$GLOBALS['ran_booster_repository_admin_nonce_result'] = $case[0];
+			self::assertSame( $case[1], AdminHttpTransport::verify_nonce( $nonce, $action ) );
+		}
 
 		unset( $GLOBALS['ran_booster_repository_admin_nonce_result'] );
-		self::assertFalse( AdminHttpTransport::verify_nonce( '', $action ) );
-		self::assertFalse( AdminHttpTransport::verify_nonce( null, $action ) );
-		self::assertFalse( AdminHttpTransport::verify_nonce( array( $nonce ), $action ) );
-		self::assertTrue( AdminHttpTransport::verify_nonce( 'token', $action, static fn (): int => 1 ) );
-		self::assertTrue( AdminHttpTransport::verify_nonce( 'token', $action, static fn (): int => 2 ) );
-		self::assertFalse( AdminHttpTransport::verify_nonce( 'token', $action, static fn (): false => false ) );
-		self::assertFalse( AdminHttpTransport::verify_nonce( 'token', $action, static fn (): int => 3 ) );
+		foreach ( array( '', null, array( $nonce ) ) as $invalid ) {
+			self::assertFalse( AdminHttpTransport::verify_nonce( $invalid, $action ) );
+		}
+		foreach ( array( array( 1, true ), array( 2, true ), array( false, false ), array( 3, false ) ) as $case ) {
+			$result = $case[0];
+			self::assertSame( $case[1], AdminHttpTransport::verify_nonce( 'token', $action, static fn (): int|false => $result ) );
+		}
 	}
 
 	public function test_nonce_field_assert_htmx_nonce_uses_trimmed_header_and_accepts_tick_two(): void {
@@ -137,124 +132,49 @@ final class AdminHttpTransportTest extends TestCase {
 		self::assertFalse( $expired_called );
 
 		$GLOBALS['ran_booster_repository_admin_nonce_result'] = false;
-		try {
-			NonceField::assert_htmx_nonce(
-				$action,
-				'_wpnonce',
-				'ran-booster-test-error',
-				static function ( string $message ): never {
-					throw new RuntimeException( $message );
-				}
-			);
-			self::fail( 'Expected invalid nonce on trimmed HTMX request to trigger expired responder.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'Your session expired. Reload the page and try again.', $exception->getMessage() );
-		}
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => NonceField::assert_htmx_nonce( $action, '_wpnonce', 'ran-booster-test-error', static fn ( string $message ): never => throw new RuntimeException( $message ) ),
+			'Expected invalid nonce on trimmed HTMX request to trigger expired responder.',
+			'Your session expired. Reload the page and try again.'
+		);
 	}
 
 	public function test_htmx_location_header_returns_null_for_native_requests(): void {
-		$url = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&saved=1';
-		self::assertNull( AdminHttpTransport::htmx_location_header( $url ) );
+		self::assertNull( AdminHttpTransport::htmx_location_header( 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&saved=1' ) );
 	}
 
 	public function test_htmx_location_header_builds_default_and_scoped_payloads_for_htmx(): void {
 		$url                        = 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins&saved=1';
+		$path                       = '/wp-admin/admin.php?page=ran-booster-plugins&saved=1';
 		$_SERVER['HTTP_HX_REQUEST'] = '  TRUE  ';
-		$default_location           = AdminHttpTransport::htmx_location_header( $url );
-		self::assertIsString( $default_location );
-		self::assertSame(
-			array(
-				'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&saved=1',
-				'target' => '#wpbody-content',
-				'select' => '#wpbody-content',
-				'swap'   => 'outerHTML show:none',
-			),
-			json_decode( $default_location, true )
-		);
-
-		$scoped_location = AdminHttpTransport::htmx_location_header(
-			$url,
+		self::assert_hx_location_payload( AdminHttpTransport::htmx_location_header( $url ), $path );
+		self::assert_hx_location_payload(
+			AdminHttpTransport::htmx_location_header( $url, '#ran-booster-package-edit-region', 'outerHTML show:window:top', 'false' ),
+			$path,
 			'#ran-booster-package-edit-region',
 			'outerHTML show:window:top',
 			'false'
 		);
-		self::assertIsString( $scoped_location );
-		self::assertSame(
-			array(
-				'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&saved=1',
-				'target' => '#ran-booster-package-edit-region',
-				'select' => '#ran-booster-package-edit-region',
-				'swap'   => 'outerHTML show:window:top',
-				'push'   => 'false',
-			),
-			json_decode( $scoped_location, true )
-		);
 	}
 
 	public function test_redirect_emits_hx_location_when_prepared_and_prg_redirect_when_absent(): void {
-		$url               = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview';
-		$captured_headers  = array();
-		$captured_redirect = null;
-		$outcome           = null;
-
+		$url                        = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=overview';
 		$_SERVER['HTTP_HX_REQUEST'] = ' True ';
 		$prepared_location          = AdminHttpTransport::htmx_location_header( $url, swap: 'outerHTML show:window:top' );
 		self::assertIsString( $prepared_location );
 
-		try {
-			AdminHttpTransport::redirect(
-				$url,
-				$prepared_location,
-				emit_header: static function ( string $name, string $value ) use ( &$captured_headers ): never {
-					$captured_headers[ $name ] = $value;
-					throw new RuntimeException( 'emitted-htmx' );
-				},
-				redirect: static function ( string $target ) use ( &$captured_redirect ): never {
-					$captured_redirect = $target;
-					throw new RuntimeException( 'unexpected-native' );
-				}
-			);
-		} catch ( RuntimeException $exception ) {
-			$outcome = $exception->getMessage();
-		}
-
-		self::assertSame( 'emitted-htmx', $outcome );
-		self::assertNull( $captured_redirect );
-		self::assertArrayHasKey( 'HX-Location', $captured_headers );
-		self::assertSame(
-			array(
-				'path'   => '/wp-admin/admin.php?page=ran-booster&tab=overview',
-				'target' => '#wpbody-content',
-				'select' => '#wpbody-content',
-				'swap'   => 'outerHTML show:window:top',
-			),
-			json_decode( $captured_headers['HX-Location'], true )
-		);
+		$htmx = self::capture_redirect( $url, $prepared_location );
+		self::assertSame( 'emitted-htmx', $htmx['outcome'] );
+		self::assertNull( $htmx['redirect'] );
+		self::assertArrayHasKey( 'HX-Location', $htmx['headers'] );
+		self::assert_hx_location_payload( $htmx['headers']['HX-Location'], '/wp-admin/admin.php?page=ran-booster&tab=overview', swap: 'outerHTML show:window:top' );
 
 		foreach ( array( null, '' ) as $absent_location ) {
-			$captured_headers  = array();
-			$captured_redirect = null;
-			$outcome           = null;
-			try {
-				AdminHttpTransport::redirect(
-					$url,
-					$absent_location,
-					emit_header: static function ( string $name, string $value ) use ( &$captured_headers ): never {
-						$captured_headers[ $name ] = $value;
-						throw new RuntimeException( 'unexpected-htmx' );
-					},
-					redirect: static function ( string $target ) use ( &$captured_redirect ): never {
-						$captured_redirect = $target;
-						throw new RuntimeException( 'emitted-native' );
-					}
-				);
-			} catch ( RuntimeException $exception ) {
-				$outcome = $exception->getMessage();
-			}
-
-			self::assertSame( 'emitted-native', $outcome );
-			self::assertSame( array(), $captured_headers );
-			self::assertSame( $url, $captured_redirect );
+			$native = self::capture_redirect( $url, $absent_location );
+			self::assertSame( 'emitted-native', $native['outcome'] );
+			self::assertSame( array(), $native['headers'] );
+			self::assertSame( $url, $native['redirect'] );
 		}
 	}
 
@@ -263,9 +183,7 @@ final class AdminHttpTransportTest extends TestCase {
 			public ?string $captured_url      = null;
 			public ?string $captured_location = null;
 
-			public function __construct() {
-				// Skip collaborator wiring for isolated redirect_to() delegation verification.
-			}
+			public function __construct() {}
 
 			public function invoke_redirect_to( string $url ): never {
 				$this->redirect_to( $url );
@@ -274,7 +192,6 @@ final class AdminHttpTransportTest extends TestCase {
 			protected function htmx_location_header( string $url ): ?string {
 				$this->captured_url      = $url;
 				$this->captured_location = parent::htmx_location_header( $url );
-
 				throw new RuntimeException( 'delegated-to-htmx-location-header' );
 			}
 		};
@@ -283,56 +200,24 @@ final class AdminHttpTransportTest extends TestCase {
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		$_SERVER['HTTP_HX_TARGET']  = 'ran-booster-package-edit-region';
 
-		$delegated = null;
-		try {
-			$dispatcher->invoke_redirect_to( $url );
-		} catch ( RuntimeException $exception ) {
-			$delegated = $exception->getMessage();
-		}
-
-		self::assertSame( 'delegated-to-htmx-location-header', $delegated );
+		self::assert_throws( RuntimeException::class, static fn () => $dispatcher->invoke_redirect_to( $url ), '', 'delegated-to-htmx-location-header' );
 		self::assertSame( $url, $dispatcher->captured_url );
 		self::assertNull( $dispatcher->captured_location );
 
 		unset( $_SERVER['HTTP_HX_TARGET'] );
 		$dispatcher->captured_url      = null;
 		$dispatcher->captured_location = null;
-		$delegated                     = null;
-		try {
-			$dispatcher->invoke_redirect_to( $url );
-		} catch ( RuntimeException $exception ) {
-			$delegated = $exception->getMessage();
-		}
-
-		self::assertSame( 'delegated-to-htmx-location-header', $delegated );
-		self::assertIsString( $dispatcher->captured_location );
-		self::assertSame(
-			array(
-				'path'   => '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&saved=1',
-				'target' => '#wpbody-content',
-				'select' => '#wpbody-content',
-				'swap'   => 'outerHTML show:none',
-			),
-			json_decode( $dispatcher->captured_location, true )
-		);
+		self::assert_throws( RuntimeException::class, static fn () => $dispatcher->invoke_redirect_to( $url ), '', 'delegated-to-htmx-location-header' );
+		self::assert_hx_location_payload( $dispatcher->captured_location, '/wp-admin/admin.php?page=ran-booster-plugins&action=edit&saved=1' );
 
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
 		$dispatcher->captured_location = 'sentinel';
-		$delegated                     = null;
-		try {
-			$dispatcher->invoke_redirect_to( $url );
-		} catch ( RuntimeException $exception ) {
-			$delegated = $exception->getMessage();
-		}
-
-		self::assertSame( 'delegated-to-htmx-location-header', $delegated );
+		self::assert_throws( RuntimeException::class, static fn () => $dispatcher->invoke_redirect_to( $url ), '', 'delegated-to-htmx-location-header' );
 		self::assertNull( $dispatcher->captured_location );
 	}
 
 	public function test_success_trigger_helpers_encode_and_emit_shared_mutation_event(): void {
-		$captured = HtmxResponseCapture::observe(
-			static fn () => AdminHttpTransport::emit_success_trigger( 'Settings saved.' )
-		);
+		$captured = HtmxResponseCapture::observe( static fn () => AdminHttpTransport::emit_success_trigger( 'Settings saved.' ) );
 		self::assertSame(
 			array( 'ran-booster:admin-mutation-success' => array( 'message' => 'Settings saved.' ) ),
 			json_decode( $captured->header( 'HX-Trigger-After-Swap' ) ?? '', true )
@@ -348,6 +233,49 @@ final class AdminHttpTransportTest extends TestCase {
 				),
 			),
 			json_decode( $with_operation, true )
+		);
+	}
+
+	private static function assert_hx_location_payload( ?string $json, string $path, string $target = '#wpbody-content', string $swap = 'outerHTML show:none', ?string $push = null ): void {
+		self::assertIsString( $json );
+		$expected = array(
+			'path'   => $path,
+			'target' => $target,
+			'select' => $target,
+			'swap'   => $swap,
+		);
+		if ( null !== $push ) {
+			$expected['push'] = $push;
+		}
+		self::assertSame( $expected, json_decode( $json, true ) );
+	}
+
+	/** @return array{outcome: ?string, headers: array<string, string>, redirect: ?string} */
+	private static function capture_redirect( string $url, ?string $prepared_location ): array {
+		$headers  = array();
+		$redirect = null;
+		$outcome  = null;
+		try {
+			AdminHttpTransport::redirect(
+				$url,
+				$prepared_location,
+				emit_header: static function ( string $name, string $value ) use ( &$headers ): never {
+					$headers[ $name ] = $value;
+					throw new RuntimeException( 'emitted-htmx' );
+				},
+				redirect: static function ( string $target ) use ( &$redirect ): never {
+					$redirect = $target;
+					throw new RuntimeException( 'emitted-native' );
+				}
+			);
+		} catch ( RuntimeException $exception ) {
+			$outcome = $exception->getMessage();
+		}
+
+		return array(
+			'outcome'  => $outcome,
+			'headers'  => $headers,
+			'redirect' => $redirect,
 		);
 	}
 }

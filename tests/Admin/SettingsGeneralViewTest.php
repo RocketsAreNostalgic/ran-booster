@@ -9,11 +9,12 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\{DataProvider, PreserveGlobalState, RunInSeparateProcess};
+use Closure;
+use PHPUnit\Framework\Attributes\{After, DataProvider, PreserveGlobalState, RunInSeparateProcess};
 use PHPUnit\Framework\TestCase;
 use RAN\{Booster, Dashboard};
 use RAN\Admin\GitHubVisibility;
-use RAN\Secrets\SecretsFile;
+use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\Database;
 use ReflectionProperty;
@@ -24,8 +25,8 @@ require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
 final class SettingsGeneralViewTest extends TestCase {
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
+	#[After]
+	protected function reset_general_view_globals(): void {
 		$_GET = array();
 		unset( $_SERVER['HTTP_HX_REQUEST'], $_SERVER['QUERY_STRING'], $_SERVER['REQUEST_URI'], $GLOBALS['ran_booster_test_capabilities'], $GLOBALS['ran_booster_notice_scope_screen'], $GLOBALS['ran_booster_test_plugin_page_hookname'], $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
 	}
@@ -36,28 +37,9 @@ final class SettingsGeneralViewTest extends TestCase {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$GLOBALS['ran_booster_notice_scope_screen'] = null;
 		$GLOBALS['ran_booster_test_capabilities']   = array( 'manage_options' => true );
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled fresh-option boundary.
-		$GLOBALS['wpdb'] = new class() {
-			public string $options    = 'wp_options';
-			public string $last_error = '';
-			public bool $enabled      = false;
-			public int $reads         = 0;
-			public bool $fail_policy  = false;
-			/** @var array<string,mixed> */
-			public array $document = array();
-			public function prepare( string $sql, mixed ...$arguments ): string {
-				unset( $arguments );
-				return $sql;
-			}
-			public function get_var(): string {
-				++$this->reads;
-				if ( $this->fail_policy && 2 === $this->reads ) {
-					$this->last_error = 'controlled';
-				}
-				return serialize( array_replace( array( 'self_update_discovery' => $this->enabled ), $this->document ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled fixture.
-			}
-		};
-		$dashboard       = $this->settings_dashboard();
+		$enabled_doc                                = self::serialize_doc( array( 'self_update_discovery' => true ) );
+		$this->set_wpdb( static fn (): string => self::serialize_doc( array( 'self_update_discovery' => false ) ) );
+		$dashboard = $this->settings_dashboard();
 		( new ReflectionProperty( Dashboard::class, 'admin_tabs' ) )->setValue( $dashboard, null );
 
 		$off = $dashboard->render_general_settings_region( true );
@@ -75,17 +57,20 @@ final class SettingsGeneralViewTest extends TestCase {
 			self::assertStringNotContainsString( $must_not_have, $fragment, $scope );
 		}
 
-		$GLOBALS['wpdb']->enabled = true;
+		$this->set_wpdb( static fn (): string => $enabled_doc );
 		self::assertSame( 1, substr_count( $dashboard->render_general_settings_region( true ), 'data-ran-booster-core-development-notice' ) );
-		$GLOBALS['wpdb']->reads       = 0;
-		$GLOBALS['wpdb']->fail_policy = true;
-		$unknown                      = $dashboard->render_general_settings_region( true );
+		$reads = 0;
+		$this->set_wpdb(
+			static function () use ( &$reads, $enabled_doc ): array {
+				return array( $enabled_doc, ++$reads >= 2 ? 'controlled' : '' );
+			}
+		);
+		$unknown = $dashboard->render_general_settings_region( true );
 		self::assertStringNotContainsString( 'hx-swap-oob', $unknown );
 		self::assertStringContainsString( 'data-ran-booster-general-saved', $unknown );
 
-		$GLOBALS['wpdb']->last_error  = '';
-		$GLOBALS['wpdb']->fail_policy = false;
-		$failure                      = $dashboard->render_general_settings_region( false );
+		$this->set_wpdb( static fn (): string => $enabled_doc );
+		$failure = $dashboard->render_general_settings_region( false );
 		self::assertStringNotContainsString( 'data-ran-booster-general-saved', $failure );
 		self::assertSame( 1, substr_count( $failure, 'data-ran-booster-core-development-notice' ) );
 
@@ -95,58 +80,44 @@ final class SettingsGeneralViewTest extends TestCase {
 		$GLOBALS['ran_booster_test_capabilities'] = array_fill_keys( array( 'manage_options', 'manage_network_plugins' ), false );
 		self::assertStringNotContainsString( 'data-ran-booster-core-development-notice', $dashboard->render_general_settings_region( false ) );
 
-		$dev_branch = $this->xpath_of( $dashboard->render_general_settings_region( true, 'branch_sources' ) );
+		$dev_branch = SettingsPageTest::xpath_of( $dashboard->render_general_settings_region( true, 'branch_sources' ) );
 		self::assertSame( 1.0, $dev_branch->evaluate( 'count(//input[@id="ran-booster-branch-sources" and @checked and @disabled])' ) );
 		self::assertSame( 0.0, $dev_branch->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][branch_sources]"])' ) );
 
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://www.Example.COM:8443/wp/';
-		$GLOBALS['wpdb']->document                    = array_combine( array( 'branch_sources', 'branch_sources_address' ), array( true, 'example.com:8443/wp' ) );
+		$this->set_wpdb( static fn (): string => self::serialize_doc( array_combine( array( 'self_update_discovery', 'branch_sources', 'branch_sources_address' ), array( true, true, 'example.com:8443/wp' ) ) ) );
 		self::assertStringContainsString( '<p>On for example.com:8443/wp</p>', $dashboard->render_general_settings_region( true, 'branch_sources' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_native_general_saved_query_fails_closed_and_malformed_document_suppresses_it(): void {
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled option row fixture.
-		$GLOBALS['wpdb'] = new class() {
-			public string $options = 'wp_options';
-			public string $row     = 'a:0:{}';
-			public function prepare( string $query, mixed ...$arguments ): string {
-				unset( $arguments );
-				return $query;
-			}
-			public function get_var(): string {
-				return $this->row;
-			}
-		};
-		$dashboard       = $this->settings_dashboard();
-		$result_xpath    = '//*[@data-ran-booster-feedback]/*[@data-feedback-key="general_saved" and @data-intent="success" and @role="status"]';
-		$initial_count   = $this->general_view( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' );
-		self::assertSame( 0.0, $initial_count );
+		$this->set_wpdb();
+		$dashboard    = $this->settings_dashboard();
+		$result_xpath = '//*[@data-ran-booster-feedback]/*[@data-feedback-key="general_saved" and @data-intent="success" and @role="status"]';
 
+		$initial_count = SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' );
+		self::assertSame( 0.0, $initial_count );
 		$_GET['general_saved'] = '1';
 		unset( $_SERVER['QUERY_STRING'], $_SERVER['REQUEST_URI'] );
-		$missing_raw_count = $this->general_view( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' );
-		self::assertSame( 0.0, $missing_raw_count );
+		self::assertSame( 0.0, SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' ) );
 
-		foreach ( array( '/wp-admin/admin.php?page=ran-booster-settings&general.saved=1', '/wp-admin/admin.php#tab?general_saved=1' ) as $bad_uri ) {
-			$_SERVER['REQUEST_URI'] = $bad_uri;
-			self::assertSame( 0.0, $this->general_view( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' ), $bad_uri );
+		foreach ( array(
+			'REQUEST_URI'  => array( array( '/wp-admin/admin.php?page=ran-booster-settings&general.saved=1', '/wp-admin/admin.php#tab?general_saved=1' ), '/wp-admin/admin.php?page=ran-booster-settings&general_saved=1#tab' ),
+			'QUERY_STRING' => array( array( 'page=ran-booster-settings&general.saved=1', 'page=ran-booster-settings&general+saved=1', 'page=ran-booster-settings&general%20saved=1', 'page=ran-booster-settings&general_saved=0&general.saved=1' ), 'page=ran-booster-settings&general_saved=1' ),
+		) as $server_key => list( $bad_values, $good_value ) ) {
+			unset( $_SERVER['REQUEST_URI'], $_SERVER['QUERY_STRING'] );
+			foreach ( $bad_values as $bad ) {
+				$_SERVER[ $server_key ] = $bad;
+				self::assertSame( 0.0, SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' ), $bad );
+			}
+			$_SERVER[ $server_key ] = $good_value;
+			self::assertSame( 'Settings saved.', SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] )->evaluate( 'string(' . $result_xpath . ')' ), $good_value );
 		}
-		$_SERVER['REQUEST_URI'] = '/wp-admin/admin.php?page=ran-booster-settings&general_saved=1#tab';
-		self::assertSame( 'Settings saved.', $this->general_view( $dashboard->get_settings()['data'] )->evaluate( 'string(' . $result_xpath . ')' ) );
-		unset( $_SERVER['REQUEST_URI'] );
 
-		foreach ( array( 'page=ran-booster-settings&general.saved=1', 'page=ran-booster-settings&general+saved=1', 'page=ran-booster-settings&general%20saved=1', 'page=ran-booster-settings&general_saved=0&general.saved=1' ) as $bad_qs ) {
-			$_SERVER['QUERY_STRING'] = $bad_qs;
-			self::assertSame( 0.0, $this->general_view( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' ), $bad_qs );
-		}
-		$_SERVER['QUERY_STRING'] = 'page=ran-booster-settings&general_saved=1';
-		self::assertSame( 'Settings saved.', $this->general_view( $dashboard->get_settings()['data'] )->evaluate( 'string(' . $result_xpath . ')' ) );
-
-		$GLOBALS['wpdb']->row = 'malformed';
-		$malformed            = $this->general_view( $dashboard->get_settings()['data'] );
+		$this->set_wpdb( static fn (): string => 'malformed' );
+		$malformed = SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] );
 		self::assertSame( 0.0, $malformed->evaluate( 'count(//*[@data-feedback-key="general_saved"])' ) );
 		self::assertSame( 1.0, $malformed->evaluate( 'count(//*[@id="ran-booster-general-error" and contains(@class,"is-info") and not(@data-feedback-key)])' ) );
 	}
@@ -158,22 +129,9 @@ final class SettingsGeneralViewTest extends TestCase {
 		$field    = static fn ( bool|int $value, string $source = 'default', bool $locked = false, ?string $error = null ): array => array_combine( array( 'value', 'source', 'locked', 'error' ), array( $value, $source, $locked, $error ) );
 		$bindings = array_combine(
 			array( 'general_settings', 'general_tokens', 'general_feedback', 'general_errors', 'general_attempted', 'general_failed_scope', 'core_update_check_error', 'check_available', 'site_address' ),
-			array(
-				array_combine(
-					array( 'hide_github', 'self_update_discovery', 'branch_sources', 'deployment_failure_emails', 'history_rows', 'history_days', 'max_download_bytes' ),
-					array( $field( true, 'saved', false ), $field( false, 'code', true ), $field( false, 'code', true, 'invalid_code' ), $field( false, 'code', true ), $field( 2000, 'code', true, 'invalid_code' ), $field( 30 ), $field( 52428800 ) )
-				),
-				array( 'numeric' => 'tok"><script>alert(1)</script>' ),
-				'Failure <script>alert("fb")</script>',
-				array( 'history_days' => 'Invalid' ),
-				array( 'history_days' => '"><script>alert("att")</script>' ),
-				'numeric',
-				'Check failed <script>alert("chk")</script>',
-				true,
-				'example.com/<script>alert("site")</script>',
-			)
+			array( array_combine( array( 'hide_github', 'self_update_discovery', 'branch_sources', 'deployment_failure_emails', 'history_rows', 'history_days', 'max_download_bytes' ), array( $field( true, 'saved', false ), $field( false, 'code', true ), $field( false, 'code', true, 'invalid_code' ), $field( false, 'code', true ), $field( 2000, 'code', true, 'invalid_code' ), $field( 30 ), $field( 52428800 ) ) ), array( 'numeric' => 'tok"><script>alert(1)</script>' ), 'Failure <script>alert("fb")</script>', array( 'history_days' => 'Invalid' ), array( 'history_days' => '"><script>alert("att")</script>' ), 'numeric', 'Check failed <script>alert("chk")</script>', true, 'example.com/<script>alert("site")</script>' )
 		);
-		$xpath    = $this->general_view( $bindings );
+		$xpath    = SettingsPageTest::general_view_xpath( $bindings );
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//script)' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@type="hidden" and @name="ran_booster[preferences][hide_github]" and @value="0"])' ) );
 		foreach ( array( 'self_update_discovery', 'branch_sources', 'deployment_failure_emails' ) as $locked ) {
@@ -186,55 +144,23 @@ final class SettingsGeneralViewTest extends TestCase {
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@form="ran-booster-check-core-updates" and @data-ran-booster-busy-label and @data-ran-booster-busy-message])' ) );
 
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
-		self::assertSame( 0.0, $this->general_view( $bindings )->evaluate( 'count(//*[@autofocus])' ) );
+		self::assertSame( 0.0, SettingsPageTest::general_view_xpath( $bindings )->evaluate( 'count(//*[@autofocus])' ) );
 		unset( $_SERVER['HTTP_HX_REQUEST'] );
 
 		$GLOBALS['ran_booster_general_preference_raw'] = 'a:0:{}';
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled transaction boundary.
-		$GLOBALS['wpdb'] = new class() {
-			public string $options     = 'wp_options';
-			public string $last_error  = '';
-			public bool $fail_start_tx = false;
-			public function prepare( string $query, mixed ...$arguments ): string {
-				unset( $arguments );
-				return $query;
-			}
-			public function get_var(): string {
-				return 'a:0:{}';
-			}
-			/** @return list<object> */
-			public function get_results(): array {
-				return array();
-			}
-			public function query( string $query ): bool {
-				return ! ( $this->fail_start_tx && 'START TRANSACTION' === $query );
-			}
-		};
-		$store           = new GeneralPreferenceStore();
-		$token           = $store->view_snapshot()['tokens']['numeric'];
-		$submit_numeric  = function ( array $prefs ) use ( $store, $token ): array {
+		$wpdb           = $this->set_wpdb();
+		$store          = new GeneralPreferenceStore();
+		$token          = $store->view_snapshot()['tokens']['numeric'];
+		$submit_numeric = function ( array $prefs ) use ( $store, $token, &$wpdb ): array {
 			$dash = $this->settings_dashboard();
-			( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dash, new GitHubVisibility( $store, null, $GLOBALS['wpdb'] ) );
-			self::assertFalse(
-				$dash->post_save_general_settings(
-					array(
-						'scope'       => 'numeric',
-						'token'       => $token,
-						'preferences' => $prefs,
-					)
-				)
-			);
+			( new ReflectionProperty( Dashboard::class, 'github_visibility' ) )->setValue( $dash, new GitHubVisibility( $store, null, $wpdb ) );
+			self::assertFalse( $dash->post_save_general_settings( array_combine( array( 'scope', 'token', 'preferences' ), array( 'numeric', $token, $prefs ) ) ) );
 			$data = $dash->get_settings()['data'];
-			return array( $data, $this->general_view( $data ) );
+			return array( $data, SettingsPageTest::general_view_xpath( $data ) );
 		};
 
-		list( $nojs_data, $nojs_xpath ) = $submit_numeric(
-			array(
-				'history_rows'     => '',
-				'history_days'     => '30',
-				'max_download_mib' => '999',
-			)
-		);
+		$bad_prefs                      = array_combine( array( 'history_rows', 'history_days', 'max_download_mib' ), array( '', '30', '999' ) );
+		list( $nojs_data, $nojs_xpath ) = $submit_numeric( $bad_prefs );
 		self::assertFalse( $nojs_data['general_save_level_error'] );
 		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ) );
 		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="" and @aria-invalid="true" and @autofocus and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help"])' ) );
@@ -245,24 +171,10 @@ final class SettingsGeneralViewTest extends TestCase {
 		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)])' ) );
 		self::assertSame( 2.0, $nojs_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
 
-		$GLOBALS['wpdb']->fail_start_tx = true;
+		$wpdb = $this->set_wpdb( null, static fn ( string $sql ): bool => 'START TRANSACTION' !== $sql );
 		foreach ( array(
-			array(
-				array(
-					'history_rows'     => '50',
-					'history_days'     => '30',
-					'max_download_mib' => '50',
-				),
-				0.0,
-			),
-			array(
-				array(
-					'history_rows'     => '',
-					'history_days'     => '30',
-					'max_download_mib' => '999',
-				),
-				2.0,
-			),
+			array( array_combine( array( 'history_rows', 'history_days', 'max_download_mib' ), array( '50', '30', '50' ) ), 0.0 ),
+			array( $bad_prefs, 2.0 ),
 		) as list( $prefs, $summary_links ) ) {
 			list( $tx_data, $tx_xpath ) = $submit_numeric( $prefs );
 			self::assertTrue( $tx_data['general_save_level_error'] );
@@ -293,7 +205,7 @@ final class SettingsGeneralViewTest extends TestCase {
 		if ( $define_constant ) {
 			define( 'RAN_BOOSTER_MAX_DOWNLOAD_BYTES', $constant );
 		}
-		$xpath = $this->general_view( array_combine( array( 'general_settings', 'general_tokens', 'general_scope', 'general_save_succeeded', 'general_feedback', 'general_failed_scope', 'general_save_level_error' ), array( ( new GeneralPreferenceStore() )->projection(), array( 'numeric' => 'token' ), 'numeric', $invalid ? false : null, $invalid ? 'Settings could not be saved.' : null, $invalid ? 'numeric' : null, $invalid ) ) );
+		$xpath = SettingsPageTest::general_view_xpath( array_combine( array( 'general_settings', 'general_tokens', 'general_scope', 'general_save_succeeded', 'general_feedback', 'general_failed_scope', 'general_save_level_error' ), array( ( new GeneralPreferenceStore() )->projection(), array( 'numeric' => 'token' ), 'numeric', $invalid ? false : null, $invalid ? 'Settings could not be saved.' : null, $invalid ? 'numeric' : null, $invalid ) ) );
 		$html  = (string) $xpath->document->saveHTML();
 		self::assertSame( $expected_value, (string) $xpath->evaluate( 'string(//input[@id="ran-booster-max-download-mib"]/@value)' ) );
 		self::assertSame( $disabled ? 1.0 : 0.0, $xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @disabled])' ) );
@@ -306,18 +218,44 @@ final class SettingsGeneralViewTest extends TestCase {
 		}
 	}
 
-	/** @param array<string, mixed> $bindings */
-	private function general_view( array $bindings ): \DOMXPath {
-		return SettingsPageTest::general_view_xpath( $bindings );
+	/**
+	 * @param null|Closure():(string|array{0:string,1:string}) $get_var
+	 * @param null|Closure(string):bool                        $query
+	 */
+	private function set_wpdb( ?Closure $get_var = null, ?Closure $query = null ): object {
+		$wpdb = new class( $get_var, $query ) {
+			public string $options    = 'wp_options';
+			public string $last_error = '';
+			public function __construct( private ?Closure $get_var_cb, private ?Closure $query_cb ) {}
+			public function prepare( string $sql ): string {
+				return $sql;
+			}
+			public function get_var(): string {
+				$result           = null === $this->get_var_cb ? 'a:0:{}' : ( $this->get_var_cb )();
+				$this->last_error = is_array( $result ) ? $result[1] : '';
+				return is_array( $result ) ? $result[0] : $result;
+			}
+			/** @return list<object> */
+			public function get_results(): array {
+				return array();
+			}
+			public function query( string $sql ): bool {
+				return null === $this->query_cb || ( $this->query_cb )( $sql );
+			}
+		};
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled wpdb boundary for view tests.
+		$GLOBALS['wpdb'] = $wpdb;
+		return $wpdb;
 	}
 
-	private function xpath_of( string $html ): \DOMXPath {
-		return SettingsPageTest::xpath_of( $html );
+	/** @param array<string, mixed> $document */
+	private static function serialize_doc( array $document ): string {
+		return serialize( $document ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Controlled fixture.
 	}
 
 	private function settings_dashboard(): Dashboard {
-		$storage = $this->createStub( \RAN\Secrets\SecretsStorageProvisioner::class );
-		$storage->method( 'status' )->willReturn( \RAN\Secrets\SecretsStorageProvisioningResult::unsupported( 'unused', 'Unused.' ) );
+		$storage = $this->createStub( SecretsStorageProvisioner::class );
+		$storage->method( 'status' )->willReturn( SecretsStorageProvisioningResult::unsupported( 'unused', 'Unused.' ) );
 		$storage->method( 'recovery_state' )->willReturn( null );
 		return SettingsPageTest::make_dashboard( $this->createStub( SecretsFile::class ), $this->createStub( Database::class ), $this->createStub( Booster::class ), $storage );
 	}

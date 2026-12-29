@@ -719,7 +719,7 @@ async function sanitizeSecretInputs(page) {
 test.use({ screenshot: 'off', trace: 'off', video: 'off' });
 
 test.describe('J11: Transporter End-to-End Site-to-Site Migration', () => {
-	test('exports sanitized and sealed Blueprints, verifies preview diff & zero-secret transfer, applies migration, and persists across Overview and Plugins', async ({
+	test('exports sanitized and sealed Blueprints, verifies preview diff & zero-secret transfer, applies migration, and persists across Overview and Plugins @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

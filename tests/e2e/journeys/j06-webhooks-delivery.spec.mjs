@@ -532,7 +532,7 @@ async function confirmAlertDialogAfterEscapeCancel(
 }
 
 test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
-	test('manages signing secrets, repository webhook lifecycle, signed ping/push delivery + cron update, and clean removal', async ({
+	test('manages signing secrets, repository webhook lifecycle, signed ping/push delivery + cron update, and clean removal @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -1282,7 +1282,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 		}
 	});
 
-	test('creates and deletes a webhook signing secret via native PRG forms without JavaScript @nojs', async ({
+	test('creates and deletes a webhook signing secret via native PRG forms without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -1344,6 +1344,7 @@ test.describe('J06: Webhooks, Signing Secrets & Delivery', () => {
 
 			const errors = trackBrowserErrors(page);
 			const phpLogOffset = capturePhpLogOffset(runtime);
+			await page.emulateMedia({ reducedMotion: 'reduce' });
 			await page.setViewportSize(VIEWPORTS.desktop);
 
 			await loginAsAdmin(page, runtime);

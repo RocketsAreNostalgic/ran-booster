@@ -275,7 +275,7 @@ function prepareJ13TestState(runtime, teardownSteps) {
 }
 
 test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
-	test('connects normal theme with Model 2 file replacement and links .git working copy without touching files', async ({
+	test('connects normal theme with Model 2 file replacement and links .git working copy without touching files @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -485,6 +485,18 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 
 			await connectWorkingCopyButton.click();
 
+			const wcConfirmDialog = page.getByRole('dialog', {
+				name: `Connect ${WC_NAME} without changing files?`,
+			});
+			await expect(wcConfirmDialog).toBeVisible({ timeout: 15_000 });
+			await expect(
+				wcConfirmDialog.locator('[data-ran-booster-transition-card]')
+			).toContainText('Working copy (.git)');
+			await expect(wcConfirmDialog).toContainText('Updates: Disabled');
+			await wcConfirmDialog
+				.getByRole('button', { name: 'Connect theme', exact: true })
+				.click();
+
 			await expect(
 				page.getByRole('heading', {
 					name: `Edit ${WC_NAME}`,
@@ -619,7 +631,7 @@ test.describe('J13: Connect an Installed Theme & Working-Copy Guard', () => {
 		}
 	});
 
-	test('connects replace-files theme and .git working-copy theme via native PRG without JavaScript @nojs', async ({
+	test('connects replace-files theme and .git working-copy theme via native PRG without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

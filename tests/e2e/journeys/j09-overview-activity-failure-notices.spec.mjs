@@ -838,7 +838,7 @@ function prepareJ09TestState(runtime, teardownSteps, storagePrefix) {
 }
 
 test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
-	test('verifies pre_wp_mail toggle ON/OFF, Overview Activity + failure notice geometry, and persistent dismissal', async ({
+	test('verifies pre_wp_mail toggle ON/OFF, Overview Activity + failure notice geometry, and persistent dismissal @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -1137,7 +1137,7 @@ test.describe('J09: Overview Activity Geometry & Failure Notices', () => {
 		}
 	});
 
-	test('renders failure notice, checks Overview geometry, toggles email preference via PRG, and clears notice on recovery without JavaScript @nojs', async ({
+	test('renders failure notice, checks Overview geometry, toggles email preference via PRG, and clears notice on recovery without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

@@ -181,7 +181,7 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		runTeardownSteps(steps);
 	});
 
-	test('verifies Troubleshooting semantic nav keyboard focus retention, Diagnostics, Temporary Debug Capture, Support Report sanitization, and Documentation deep-link focus', async ({
+	test('verifies Troubleshooting semantic nav keyboard focus retention, Diagnostics, Temporary Debug Capture, Support Report sanitization, and Documentation deep-link focus @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -583,7 +583,7 @@ test.describe('J10: Troubleshooting Support Workflow', () => {
 		errors.assertClean();
 	});
 
-	test('runs Diagnostics and generates a sanitized Diagnostic report via native POST without JavaScript @nojs', async ({
+	test('runs Diagnostics and generates a sanitized Diagnostic report via native POST without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

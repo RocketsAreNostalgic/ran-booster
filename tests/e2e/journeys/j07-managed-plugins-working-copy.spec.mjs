@@ -219,7 +219,7 @@ function readPluginState(runtime, slug) {
 }
 
 test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
-	test('enforces .git working-copy guard, runs Reinstall with Escape cancel + confirmed update, and removes/unlinks cleanly', async ({
+	test('enforces .git working-copy guard, runs Reinstall with Escape cancel + confirmed update, and removes/unlinks cleanly @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -580,7 +580,7 @@ test.describe('J07: Managed Plugins Index & Working-Copy Guard', () => {
 		}
 	});
 
-	test('enforces .git working-copy guard and executes native PRG Reinstall and unlink without JavaScript @nojs', async ({
+	test('enforces .git working-copy guard and executes native PRG Reinstall and unlink without JavaScript @nojs-smoke @nojs', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();

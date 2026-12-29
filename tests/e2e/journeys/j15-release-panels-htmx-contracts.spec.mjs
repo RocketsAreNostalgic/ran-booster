@@ -429,7 +429,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		cleanupFixtures();
 	});
 
-	test('C1 + S3: Connect release dialog preserves create form controls, renders real metadata, and connects cleanly', async ({
+	test('C1 + S3: Connect release dialog preserves create form controls, renders real metadata, and connects cleanly @smoke', async ({
 		page,
 	}) => {
 		const errors = trackBrowserErrors(page);
@@ -539,7 +539,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		errors.assertClean();
 	});
 
-	test('C2 + S1 + S2: Managed release list auto-loads on initial load and after HTMX swap; Managed review and Return to branch keep focus and lock Escape mid-submit', async ({
+	test('C2 + S1 + S2: Managed release list auto-loads on initial load and after HTMX swap; Managed review and Return to branch keep focus and lock Escape mid-submit @smoke', async ({
 		page,
 	}) => {
 		const errors = trackBrowserErrors(page);
@@ -696,7 +696,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		errors.assertClean();
 	});
 
-	test('S1 + S2: Switch to releases and Direct branch switch skip hidden inputs, lock Escape mid-submit, and HTTP 503 clears #wpwrap inert', async ({
+	test('S1 + S2: Switch to releases and Direct branch switch skip hidden inputs, lock Escape mid-submit, and HTTP 503 clears #wpwrap inert @smoke', async ({
 		page,
 	}) => {
 		const errors = trackBrowserErrors(page);
@@ -944,7 +944,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		).toEqual([]);
 	});
 
-	test('S4: Qualified saves (including message with link and unverified-save + branch-check) show strictly 1 amber Snackbar with zero duplicate notices', async ({
+	test('S4: Qualified saves (including message with link and unverified-save + branch-check) show strictly 1 amber Snackbar with zero duplicate notices @smoke', async ({
 		page,
 	}) => {
 		const errors = trackBrowserErrors(page);
@@ -1049,7 +1049,7 @@ test.describe('J15: Release Panels HTMX Regression Contracts', () => {
 		errors.assertClean();
 	});
 
-	test('N1: Failed Connect release POST (HTTP 503 and network abort) tears down dialog, announces uncertain outcome, focuses alert, and retries cleanly', async ({
+	test('N1: Failed Connect release POST (HTTP 503 and network abort) tears down dialog, announces uncertain outcome, focuses alert, and retries cleanly @smoke', async ({
 		page,
 	}) => {
 		const errors = trackBrowserErrors(page);

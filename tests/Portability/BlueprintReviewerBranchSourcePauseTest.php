@@ -12,24 +12,18 @@ namespace RAN\Tests\Portability;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PortabilityController;
 use RAN\Admin\ProviderSettingsPresenter;
 use RAN\Deployment\DeploymentCoordinator;
-use RAN\Deployment\DeploymentPolicy;
-use RAN\ManagedRepository;
-use RAN\Package;
 use RAN\PackageOperationService;
 use RAN\PackageRemoval\PackageRemovalGateway;
-use RAN\PackageRemoval\PackageRemovalService;
-use RAN\PackageSource;
 use RAN\Portability\BlueprintArchive;
 use RAN\Portability\BlueprintCredential;
-use RAN\Portability\BlueprintCredentialAction;
 use RAN\Portability\BlueprintPackage;
 use RAN\Portability\BlueprintPlanItem;
 use RAN\Portability\BlueprintRepositoryVerifier;
@@ -51,6 +45,7 @@ use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\WordPress\ManagedReleaseConfiguration;
 use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionClass;
@@ -65,32 +60,28 @@ require_once __DIR__ . '/../Support/RepositoryAdminWordPressFunctions.php';
 final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 
 	#[Before]
-	public function reset_site_globals_before(): void {
-		$this->reset_site_globals();
-	}
-
 	#[After]
-	public function reset_site_globals_after(): void {
-		$this->reset_site_globals();
+	protected function reset_site_globals(): void {
+		unset(
+			$GLOBALS['ran_booster_test_environment_type'],
+			$GLOBALS['ran_booster_test_home_url'],
+			$GLOBALS['ran_booster_general_preference_raw'],
+			$GLOBALS['ran_booster_general_preference_cached_option'],
+			$GLOBALS['ran_booster_general_preference_reads']
+		);
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function paused_environments(): iterable {
-		yield 'staging site' => array( 'staging' );
-		yield 'production site' => array( 'production' );
-	}
-
-	#[DataProvider( 'paused_environments' )]
+	#[TestWith( array( 'staging' ), 'staging site' )]
+	#[TestWith( array( 'production' ), 'production site' )]
 	public function test_paused_site_blocks_actionable_branch_rows_before_provider_verification( string $environment ): void {
 		$this->configure_site( $environment, false );
 
 		$install_plugin = $this->branch_plugin( 'install-me', 'Install Plugin' );
 		$adopt_plugin   = $this->branch_plugin( 'adopt-me', 'Adopt Plugin' );
-		$pinned_theme   = new BlueprintPackage( 'theme', 'pinned-theme', 'Pinned Theme', 'gh', 'repo-theme', 'owner/pinned-theme', 'main', null, null, array( 'commit' => str_repeat( 'a', 40 ) ) );
+		$pinned_theme   = PortabilityTestFixtures::package( 'theme', 'pinned-theme', 'Pinned Theme', provider_repository_id: 'repo-theme', repository: 'owner/pinned-theme', selection: array( 'commit' => str_repeat( 'a', 40 ) ) );
 
-		$plugins = $this->plugin_repository( array( $adopt_plugin->identifier ) );
-		$themes  = $this->createStub( ThemeRepository::class );
-
+		$plugins  = $this->plugin_repository( array( $adopt_plugin->identifier ) );
+		$themes   = $this->createStub( ThemeRepository::class );
 		$provider = $this->createMock( RepositoryProvider::class );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 ) );
 		$provider->expects( self::never() )->method( 'resolve_repository' );
@@ -103,17 +94,7 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 			array( $install_plugin, $adopt_plugin, $pinned_theme ),
 			array( $this->blueprint_credential( 'Blueprint token', $install_plugin, $adopt_plugin ) )
 		);
-		$service   = $this->application_service( $plugins, $themes, $provider, $secrets );
-
-		$items = $service->review(
-			$blueprint,
-			array(
-				0 => array(
-					'action'    => BlueprintCredentialAction::IMPORT,
-					'target_id' => null,
-				),
-			)
-		);
+		$items     = $this->application_service( $plugins, $themes, $provider, $secrets )->review( $blueprint, PortabilityTestFixtures::IMPORT_DECISIONS );
 
 		self::assertCount( 3, $items );
 		foreach ( $items as $item ) {
@@ -132,12 +113,10 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		$release_adopt   = $this->release_plugin( 'release-adopt', 'Release Adopt' );
 		$folder_mismatch = $this->branch_plugin( 'forms', 'Folder Mismatch', 'plugins/forms-v2' );
 
-		$plugins = $this->plugin_repository(
-			array( $branch_managed->identifier, $release_adopt->identifier ),
-			array( $branch_managed->identifier )
+		$plugins = $this->plugin_repository( array( $branch_managed->identifier, $release_adopt->identifier ), array( $branch_managed->identifier ) );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn(
+			PortabilityTestFixtures::managed_plugin( $branch_managed->identifier, $branch_managed->display_name, $branch_managed->repository, $branch_managed->provider_repository_id, '', false, $branch_managed->subdirectory, $branch_managed->provider, $branch_managed->branch )
 		);
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_branch_package( $branch_managed ) );
-
 		$themes = $this->createStub( ThemeRepository::class );
 
 		// Local review keeps published Release INSTALL/ADOPT and managed Branch rows unblocked.
@@ -151,20 +130,22 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		self::assert_plan_outcome( $local_plan[4], TargetPackageAction::BLOCKED, TargetPackageReason::PACKAGE_FOLDER_MISMATCH );
 
 		$resolved_repositories = array();
-		$provider              = $this->createMock( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->expects( self::exactly( 2 ) )
-			->method( 'resolve_repository' )
-			->willReturnCallback(
-				static function ( RepositoryLookupRequest $request ) use ( &$resolved_repositories ): RepositoryDescriptor {
-					$resolved_repositories[] = $request->locator;
-					if ( 'owner/branch-managed' === $request->locator ) {
-						return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/branch-managed', 'branch-managed', 'repo-branch-managed', true, 'main', $request->credential_id );
-					}
-
-					return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/release-adopt', 'release-adopt', 'repo-release-adopt', false, 'main', $request->credential_id );
-				}
-			);
+		$provider              = new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ),
+			resolve_repository: static function ( RepositoryLookupRequest $request ) use ( &$resolved_repositories ): RepositoryDescriptor {
+				$resolved_repositories[] = $request->locator;
+				$managed_branch          = 'owner/branch-managed' === $request->locator;
+				return new RepositoryDescriptor(
+					ProviderCode::parse( 'gh' ),
+					$request->locator,
+					$managed_branch ? 'branch-managed' : 'release-adopt',
+					$managed_branch ? 'repo-branch-managed' : 'repo-release-adopt',
+					$managed_branch,
+					'main',
+					$request->credential_id
+				);
+			}
+		);
 
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'with_temporary_credential' )->willReturnCallback(
@@ -188,17 +169,7 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 			array( $branch_install, $branch_managed, $release_adopt, $folder_mismatch ),
 			array( $this->blueprint_credential( 'Managed recovery token', $branch_managed ) )
 		);
-		$service   = $this->application_service( $plugins, $themes, $provider, $secrets );
-
-		$items = $service->review(
-			$blueprint,
-			array(
-				0 => array(
-					'action'    => BlueprintCredentialAction::IMPORT,
-					'target_id' => null,
-				),
-			)
-		);
+		$items     = $this->application_service( $plugins, $themes, $provider, $secrets )->review( $blueprint, PortabilityTestFixtures::IMPORT_DECISIONS );
 
 		self::assert_plan_outcome( $items[0], TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED );
 		self::assert_plan_outcome( $items[1], TargetPackageAction::MANAGED, TargetPackageReason::ALREADY_MANAGED );
@@ -214,45 +185,45 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		$controller     = $this->controller();
 
 		// Case 1: Credential only covers a paused Branch row -> 0 proposed, no decision required.
-		$paused_only = $this->render_credential_card(
+		$paused_only = $this->assert_credential_card(
 			$controller,
 			'Paused Branch Token',
-			array( new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ) )
+			array( new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ) ),
+			0,
+			0,
+			false
 		);
-		self::assertSame( 0, $paused_only['row']['proposed_count'] );
-		self::assertSame( 0, $paused_only['row']['recovery_count'] );
-		self::assertFalse( $paused_only['row']['decision_required'] );
 		self::assertStringContainsString( 'Used by 1 package; all unchanged', $paused_only['html'] );
 		self::assertStringNotContainsString( 'may change', $paused_only['html'] );
 		self::assertStringNotContainsString( 'name="credential_decisions[0][action]"', $paused_only['html'] );
 
 		// Case 2: Credential covers a paused Branch row + an already-managed Branch row -> recovery only, 0 proposed.
-		$recovery = $this->render_credential_card(
+		$recovery = $this->assert_credential_card(
 			$controller,
 			'Mixed Recovery Token',
 			array(
 				new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ),
 				new BlueprintPlanItem( $managed_branch, TargetPackageAction::MANAGED, TargetPackageReason::ALREADY_MANAGED ),
-			)
+			),
+			0,
+			1,
+			true
 		);
-		self::assertSame( 0, $recovery['row']['proposed_count'] );
-		self::assertSame( 1, $recovery['row']['recovery_count'] );
-		self::assertTrue( $recovery['row']['decision_required'] );
 		self::assertStringContainsString( 'Used by 2 packages; credential recovery is available for 1 managed package', $recovery['html'] );
 		self::assertStringNotContainsString( 'may change', $recovery['html'] );
 
 		// Case 3: Credential covers a paused Branch row + an actionable Published Release row -> only the Release counts.
-		$mixed = $this->render_credential_card(
+		$this->assert_credential_card(
 			$controller,
 			'Mixed Source Token',
 			array(
 				new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ),
 				new BlueprintPlanItem( $release_pkg, TargetPackageAction::BLOCKED, TargetPackageReason::CREDENTIAL_REQUIRED ),
-			)
+			),
+			1,
+			0,
+			true
 		);
-		self::assertSame( 1, $mixed['row']['proposed_count'] );
-		self::assertSame( 0, $mixed['row']['recovery_count'] );
-		self::assertTrue( $mixed['row']['decision_required'] );
 	}
 
 	public function test_enabling_branch_sources_via_option_allows_review_and_pausing_before_apply_still_blocks(): void {
@@ -289,29 +260,21 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 	}
 
 	private function branch_plugin( string $slug, string $display_name, ?string $subdirectory = null ): BlueprintPackage {
-		return new BlueprintPackage( 'plugin', "{$slug}/{$slug}.php", $display_name, 'gh', "repo-{$slug}", "owner/{$slug}", 'main', $subdirectory );
+		return PortabilityTestFixtures::package( 'plugin', "{$slug}/{$slug}.php", $display_name, 'gh', "repo-{$slug}", "owner/{$slug}", 'main', $subdirectory );
 	}
 
 	private function release_plugin( string $slug, string $display_name ): BlueprintPackage {
-		return new BlueprintPackage( 'plugin', "{$slug}/{$slug}.php", $display_name, 'gh', "repo-{$slug}", "owner/{$slug}", '', null, new ManagedReleaseConfiguration( $slug, "{$slug}.php" ) );
+		return PortabilityTestFixtures::package( 'plugin', "{$slug}/{$slug}.php", $display_name, 'gh', "repo-{$slug}", "owner/{$slug}", '', null, new ManagedReleaseConfiguration( $slug, "{$slug}.php" ) );
 	}
 
 	private function blueprint_credential( string $label, BlueprintPackage ...$packages ): BlueprintCredential {
-		return new BlueprintCredential(
+		return PortabilityTestFixtures::credential(
 			'gh',
 			$label,
 			'classic',
 			array(),
 			'secret-value',
-			array_values(
-				array_map(
-					static fn ( BlueprintPackage $package ): array => array(
-						'type'       => $package->type,
-						'identifier' => $package->identifier,
-					),
-					$packages
-				)
-			)
+			array_values( array_map( static fn ( BlueprintPackage $package ): array => PortabilityTestFixtures::package_ref( $package->type, $package->identifier ), $packages ) )
 		);
 	}
 
@@ -321,27 +284,17 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 	}
 
 	/**
-	 * @param list<string> $installed_identifiers Installed plugin identifiers.
-	 * @param list<string> $managed_identifiers   Managed plugin identifiers.
-	 * @return PluginRepository&Stub
-	 */
-	private function plugin_repository( array $installed_identifiers, array $managed_identifiers = array() ): PluginRepository {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturnCallback(
-			static fn ( string $identifier ): bool => in_array( $identifier, $installed_identifiers, true )
-		);
-		$plugins->method( 'has_management_record' )->willReturnCallback(
-			static fn ( string $identifier ): bool => in_array( $identifier, $managed_identifiers, true )
-		);
-
-		return $plugins;
-	}
-
-	/**
 	 * @param list<BlueprintPlanItem> $items Plan items covered by the credential.
 	 * @return array{row: array<string, mixed>, html: string}
 	 */
-	private function render_credential_card( PortabilityController $controller, string $label, array $items ): array {
+	private function assert_credential_card(
+		PortabilityController $controller,
+		string $label,
+		array $items,
+		int $expected_proposed,
+		int $expected_recovery,
+		bool $expected_decision_required
+	): array {
 		$packages   = array_map( static fn ( BlueprintPlanItem $item ): BlueprintPackage => $item->package, $items );
 		$blueprint  = new PackageBlueprint( $packages, array( $this->blueprint_credential( $label, ...$packages ) ) );
 		$reflection = new ReflectionClass( PortabilityController::class );
@@ -352,23 +305,38 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		$html = $reflection->getMethod( 'render_review' )->invoke( $controller, array(), $rows );
 		self::assertIsString( $html );
 
+		self::assertSame( $expected_proposed, $rows[0]['proposed_count'] );
+		self::assertSame( $expected_recovery, $rows[0]['recovery_count'] );
+		self::assertSame( $expected_decision_required, $rows[0]['decision_required'] );
+
 		return array(
 			'row'  => $rows[0],
 			'html' => $html,
 		);
 	}
 
+	/**
+	 * @param list<string> $installed_identifiers Installed plugin identifiers.
+	 * @param list<string> $managed_identifiers   Managed plugin identifiers.
+	 * @return PluginRepository&Stub
+	 */
+	private function plugin_repository( array $installed_identifiers, array $managed_identifiers = array() ): PluginRepository {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback( static fn ( string $identifier ): bool => in_array( $identifier, $installed_identifiers, true ) );
+		$plugins->method( 'has_management_record' )->willReturnCallback( static fn ( string $identifier ): bool => in_array( $identifier, $managed_identifiers, true ) );
+
+		return $plugins;
+	}
+
 	/** @return array{service: PortabilityApplicationService, blueprint: PackageBlueprint} */
 	private function branch_review_fixture( ?DeploymentCoordinator $coordinator = null ): array {
 		$install_plugin = $this->branch_plugin( 'example', 'Example' );
 		$adopt_plugin   = $this->branch_plugin( 'existing', 'Existing' );
-
-		$plugins  = $this->plugin_repository( array( $adopt_plugin->identifier ) );
-		$themes   = $this->createStub( ThemeRepository::class );
-		$provider = $this->createStub( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->method( 'resolve_repository' )->willReturnCallback(
-			static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
+		$plugins        = $this->plugin_repository( array( $adopt_plugin->identifier ) );
+		$themes         = $this->createStub( ThemeRepository::class );
+		$provider       = new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ),
+			resolve_repository: static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
 				ProviderCode::parse( 'gh' ),
 				$request->locator,
 				'example',
@@ -378,8 +346,7 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 				null
 			)
 		);
-
-		$operations = null !== $coordinator ? $this->operations_service( $plugins, $themes, $coordinator ) : null;
+		$operations     = null !== $coordinator ? $this->operations_service( $plugins, $themes, $coordinator ) : null;
 
 		return array(
 			'service'   => $this->application_service( $plugins, $themes, $provider, $this->createStub( SecretsFile::class ), $operations ),
@@ -390,11 +357,11 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 	private function application_service(
 		PluginRepository $plugins,
 		ThemeRepository $themes,
-		RepositoryProvider $provider,
+		?RepositoryProvider $provider,
 		SecretsFile $secrets,
 		?PackageOperationService $operations = null
 	): PortabilityApplicationService {
-		$registry   = new ProviderRegistry( array( $provider ) );
+		$registry   = new ProviderRegistry( null === $provider ? array() : array( $provider ) );
 		$operations = $operations ?? $this->operations_service( $plugins, $themes, $this->createStub( DeploymentCoordinator::class ) );
 
 		return new PortabilityApplicationService(
@@ -410,21 +377,12 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		ThemeRepository $themes,
 		DeploymentCoordinator $coordinator
 	): PackageOperationService {
-		$lock     = $this->createStub( WordPressUpdaterLock::class );
-		$removals = new PackageRemovalService(
-			$plugins,
-			$themes,
-			$this->createStub( PackageRemovalGateway::class ),
-			null,
-			$lock
-		);
-
-		return new PackageOperationService(
+		return PortabilityTestFixtures::operations_service(
 			$plugins,
 			$themes,
 			$coordinator,
-			$removals,
-			$lock,
+			$this->createStub( PackageRemovalGateway::class ),
+			$this->createStub( WordPressUpdaterLock::class ),
 			new RepositorySourceGuard( new \stdClass(), $this->createStub( Database::class ) )
 		);
 	}
@@ -438,29 +396,9 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		return new PortabilityController(
 			new ManagedPackageBlueprintExporter( $plugins, $themes, $secrets ),
 			new BlueprintArchive(),
-			new PortabilityApplicationService(
-				new BlueprintReviewer( $plugins, $themes ),
-				new BlueprintRepositoryVerifier( $registry, $secrets ),
-				$this->operations_service( $plugins, $themes, $this->createStub( DeploymentCoordinator::class ) ),
-				$secrets
-			),
+			$this->application_service( $plugins, $themes, null, $secrets ),
 			new ProviderSettingsPresenter( $registry, $secrets, new CredentialUsageReader() )
 		);
-	}
-
-	private function managed_branch_package( BlueprintPackage $blueprint ): Package {
-		$package = $this->createStub( Package::class );
-		$package->method( 'get_identifier' )->willReturn( $blueprint->identifier );
-		$package->method( 'get_display_name' )->willReturn( $blueprint->display_name );
-		$package->method( 'get_provider_code' )->willReturn( $blueprint->provider );
-		$package->method( 'get_provider_repository_id' )->willReturn( $blueprint->provider_repository_id );
-		$package->method( 'get_source' )->willReturn( PackageSource::BRANCH );
-		$package->method( 'get_branch' )->willReturn( $blueprint->branch );
-		$package->method( 'get_subdirectory' )->willReturn( $blueprint->subdirectory );
-		$package->method( 'get_deployment_policy' )->willReturn( DeploymentPolicy::DISABLED );
-		$package->method( 'get_repository' )->willReturn( new ManagedRepository( $blueprint->provider, $blueprint->repository, $blueprint->provider_repository_id, $blueprint->branch ) );
-
-		return $package;
 	}
 
 	private function configure_site( string $environment, bool $branch_sources_allowed, string $host = 'example.com' ): void {
@@ -475,15 +413,5 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 			: array();
 
 		$GLOBALS['ran_booster_general_preference_raw'] = \RAN\Settings\maybe_serialize( $document );
-	}
-
-	private function reset_site_globals(): void {
-		unset(
-			$GLOBALS['ran_booster_test_environment_type'],
-			$GLOBALS['ran_booster_test_home_url'],
-			$GLOBALS['ran_booster_general_preference_raw'],
-			$GLOBALS['ran_booster_general_preference_cached_option'],
-			$GLOBALS['ran_booster_general_preference_reads']
-		);
 	}
 }

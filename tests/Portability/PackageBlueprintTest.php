@@ -13,6 +13,7 @@ use Closure;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Portability\BlueprintCredential;
 use RAN\Portability\BlueprintPackage;
@@ -30,7 +31,7 @@ final class PackageBlueprintTest extends TestCase {
 	use AssertsExceptions;
 
 	public function test_canonical_json_uses_the_exact_v2_schema_and_sorts_packages(): void {
-		$json = self::blueprint_json( array( self::package( 'theme', 'example-theme', 'Example Theme' ), self::package() ) );
+		$json = self::blueprint_json( array( PortabilityTestFixtures::package( 'theme', 'example-theme', 'Example Theme' ), PortabilityTestFixtures::package() ) );
 
 		self::assertSame( $json, PackageBlueprint::from_json( $json )->canonical_json() );
 		self::assertSame( array( 'credentials', 'format', 'packages', 'version' ), array_keys( json_decode( $json, true, flags: JSON_THROW_ON_ERROR ) ) );
@@ -42,22 +43,15 @@ final class PackageBlueprintTest extends TestCase {
 		}
 	}
 
-	/** @return array<string, array{list<array<string, mixed>>, list<array<string, mixed>>, class-string}> */
-	public static function provide_unknown_version_cases(): array {
-		return array(
-			'invalid nested package'    => array( array( array( 'invalid_package' => true ) ), array(), BlueprintPackage::class ),
-			'invalid nested credential' => array( array(), array( array( 'invalid_credential' => true ) ), BlueprintCredential::class ),
-		);
-	}
-
 	/**
 	 * @param list<array<string, mixed>> $packages
 	 * @param list<array<string, mixed>> $credentials
 	 * @param class-string               $unparsed_class
 	 */
-	#[DataProvider( 'provide_unknown_version_cases' )]
+	#[TestWith( array( array( array( 'invalid_package' => true ) ), array(), BlueprintPackage::class ), 'invalid nested package' )]
+	#[TestWith( array( array(), array( array( 'invalid_credential' => true ) ), BlueprintCredential::class ), 'invalid nested credential' )]
 	public function test_unknown_versions_fail_before_nested_package_or_credential_parsing( array $packages, array $credentials, string $unparsed_class ): void {
-		$json      = self::encode_json(
+		$json      = PortabilityTestFixtures::encode_json(
 			array(
 				'format'      => PackageBlueprint::FORMAT,
 				'version'     => PackageBlueprint::VERSION + 1,
@@ -75,7 +69,7 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	public function test_credentials_are_canonical_and_contain_no_source_id(): void {
-		$credential = self::credential(
+		$credential = PortabilityTestFixtures::credential(
 			label: 'Team token',
 			kind: 'fine-grained',
 			configuration: array(
@@ -94,7 +88,7 @@ final class PackageBlueprintTest extends TestCase {
 
 	public function test_credential_keeps_the_secret_private_but_projects_exact_portable_material(): void {
 		$secret     = 'private-storage-secret-marker';
-		$credential = self::credential(
+		$credential = PortabilityTestFixtures::credential(
 			label: 'Team token',
 			kind: 'fine-grained',
 			configuration: array(
@@ -105,7 +99,7 @@ final class PackageBlueprintTest extends TestCase {
 				),
 			),
 			secret: $secret,
-			packages: array( self::identity( 'theme', 'example-theme' ), self::identity() )
+			packages: array( PortabilityTestFixtures::package_ref( 'theme', 'example-theme' ), PortabilityTestFixtures::package_ref() )
 		);
 
 		self::assertSame( $secret, $credential->reveal_secret() );
@@ -122,18 +116,18 @@ final class PackageBlueprintTest extends TestCase {
 					'zeta'  => true,
 				),
 				'secret'        => $secret,
-				'packages'      => array( self::identity(), self::identity( 'theme', 'example-theme' ) ),
+				'packages'      => array( PortabilityTestFixtures::package_ref(), PortabilityTestFixtures::package_ref( 'theme', 'example-theme' ) ),
 			),
 			$credential->to_array()
 		);
 
-		$empty = self::credential( label: 'Empty', kind: 'custom', secret: $secret );
-		self::assertSame( '{}', self::encode_json( $empty->to_array()['configuration'], canonical: false ) );
+		$empty = PortabilityTestFixtures::credential( label: 'Empty', kind: 'custom', secret: $secret );
+		self::assertSame( '{}', PortabilityTestFixtures::encode_json( $empty->to_array()['configuration'], 0 ) );
 	}
 
 	public function test_nested_credential_secret_is_absent_from_default_object_inspection(): void {
 		$marker     = 'private-storage-secret-marker';
-		$credential = self::credential( secret: $marker );
+		$credential = PortabilityTestFixtures::credential( secret: $marker );
 		$blueprint  = self::blueprint( credentials: array( $credential ) );
 
 		foreach ( array( $credential, $blueprint ) as $value ) {
@@ -152,7 +146,7 @@ final class PackageBlueprintTest extends TestCase {
 
 	public function test_unannotated_forwarding_trace_and_exception_rendering_redact_credential_objects(): void {
 		$marker     = 'unannotated-forwarding-secret-marker';
-		$credential = self::credential( secret: $marker );
+		$credential = PortabilityTestFixtures::credential( secret: $marker );
 		$blueprint  = self::blueprint( credentials: array( $credential ) );
 
 		self::with_exception_trace_args(
@@ -173,7 +167,7 @@ final class PackageBlueprintTest extends TestCase {
 
 	public function test_credential_bearing_blueprint_refuses_php_serialization_without_secret_leakage(): void {
 		$marker    = 'private-storage-secret-marker';
-		$blueprint = self::blueprint( credentials: array( self::credential( secret: $marker ) ) );
+		$blueprint = self::blueprint( credentials: array( PortabilityTestFixtures::credential( secret: $marker ) ) );
 
 		self::with_exception_trace_args(
 			static function () use ( $blueprint, $marker ): void {
@@ -190,20 +184,13 @@ final class PackageBlueprintTest extends TestCase {
 		);
 	}
 
-	/** @return array<string, array{'constructor'|'parser'}> */
-	public static function provide_secret_trace_redaction_cases(): array {
-		return array(
-			'constructor trace' => array( 'constructor' ),
-			'parser trace'      => array( 'parser' ),
-		);
-	}
-
 	/** @param 'constructor'|'parser' $source */
-	#[DataProvider( 'provide_secret_trace_redaction_cases' )]
+	#[TestWith( array( 'constructor' ), 'constructor trace' )]
+	#[TestWith( array( 'parser' ), 'parser trace' )]
 	public function test_credential_secret_is_redacted_from_constructor_and_parser_traces( string $source ): void {
 		$canary      = 'constructor' === $source ? 'trace-secret-canary' : 'parser-trace-secret-canary';
 		$parser_json = 'parser' === $source
-			? str_replace( '"kind":"classic"', '"kind":""', self::blueprint_json( credentials: array( self::credential( secret: $canary ) ) ) )
+			? str_replace( '"kind":"classic"', '"kind":""', self::blueprint_json( credentials: array( PortabilityTestFixtures::credential( secret: $canary ) ) ) )
 			: '';
 
 		self::with_exception_trace_args(
@@ -211,7 +198,7 @@ final class PackageBlueprintTest extends TestCase {
 				$exception = self::assert_throws(
 					InvalidArgumentException::class,
 					static fn (): BlueprintCredential|PackageBlueprint => 'constructor' === $source
-						? new BlueprintCredential( 'gh', 'Token', 'classic', array(), $canary . "\n", array( self::identity() ) )
+						? new BlueprintCredential( 'gh', 'Token', 'classic', array(), $canary . "\n", array( PortabilityTestFixtures::package_ref() ) )
 						: PackageBlueprint::from_json( $parser_json )
 				);
 
@@ -220,26 +207,22 @@ final class PackageBlueprintTest extends TestCase {
 		);
 	}
 
-	/** @return array<string, array{array<string, mixed>, ?string}> */
-	public static function provide_credential_configuration_cases(): array {
-		return array(
-			'empty configuration'      => array( array(), '"configuration":{}' ),
-			'structured configuration' => array(
-				array(
-					'options' => array(
-						'retry'  => 2,
-						'scopes' => array( 'read', 'archive' ),
-					),
-				),
-				null,
-			),
-		);
-	}
-
 	/** @param array<string, mixed> $configuration */
-	#[DataProvider( 'provide_credential_configuration_cases' )]
+	#[TestWith( array( array(), '"configuration":{}' ), 'empty configuration' )]
+	#[TestWith(
+		array(
+			array(
+				'options' => array(
+					'retry'  => 2,
+					'scopes' => array( 'read', 'archive' ),
+				),
+			),
+			null,
+		),
+		'structured configuration'
+	)]
 	public function test_empty_and_structured_credential_configuration_round_trips( array $configuration, ?string $expected_fragment ): void {
-		$json = self::blueprint_json( credentials: array( self::credential( kind: 'custom', configuration: $configuration ) ) );
+		$json = self::blueprint_json( credentials: array( PortabilityTestFixtures::credential( kind: 'custom', configuration: $configuration ) ) );
 
 		self::assertSame( $json, PackageBlueprint::from_json( $json )->canonical_json() );
 		if ( null !== $expected_fragment ) {
@@ -248,8 +231,8 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	public function test_named_constructor_preserves_validated_properties(): void {
-		$package       = self::package();
-		$credential    = self::credential();
+		$package       = PortabilityTestFixtures::package();
+		$credential    = PortabilityTestFixtures::credential();
 		$without_creds = new PackageBlueprint( packages: array( $package ), credentials: array() );
 		$with_creds    = new PackageBlueprint( packages: array( $package ), credentials: array( $credential ) );
 
@@ -261,15 +244,15 @@ final class PackageBlueprintTest extends TestCase {
 
 	/** @return array<string, array{array<array-key, mixed>, array<array-key, mixed>}> */
 	public static function provide_invalid_blueprint_constructor_inputs(): array {
-		$package    = self::package();
-		$theme      = self::package( 'theme', 'example-theme', 'Example Theme' );
-		$credential = self::credential();
+		$package    = PortabilityTestFixtures::package();
+		$theme      = PortabilityTestFixtures::package( 'theme', 'example-theme', 'Example Theme' );
+		$credential = PortabilityTestFixtures::credential();
 
 		return array(
-			'mismatched credential provider'       => array( array( $package ), array( self::credential( provider: 'bb', kind: 'app-password' ) ) ),
-			'missing credential target package'    => array( array( $package ), array( self::credential( packages: array( self::identity( identifier: 'missing/missing.php' ) ) ) ) ),
-			'duplicate package association'        => array( array( $package ), array( self::credential( label: 'First', secret: 'secret-one' ), self::credential( label: 'Second', secret: 'secret-two' ) ) ),
-			'split equivalent credential material' => array( array( $package, $theme ), array( $credential, self::credential( packages: array( self::identity( 'theme', 'example-theme' ) ) ) ) ),
+			'mismatched credential provider'       => array( array( $package ), array( PortabilityTestFixtures::credential( provider: 'bb', kind: 'app-password' ) ) ),
+			'missing credential target package'    => array( array( $package ), array( PortabilityTestFixtures::credential( packages: array( PortabilityTestFixtures::package_ref( identifier: 'missing/missing.php' ) ) ) ) ),
+			'duplicate package association'        => array( array( $package ), array( PortabilityTestFixtures::credential( label: 'First', secret: 'secret-one' ), PortabilityTestFixtures::credential( label: 'Second', secret: 'secret-two' ) ) ),
+			'split equivalent credential material' => array( array( $package, $theme ), array( $credential, PortabilityTestFixtures::credential( packages: array( PortabilityTestFixtures::package_ref( 'theme', 'example-theme' ) ) ) ) ),
 			'too many credentials'                 => array( array(), array_fill( 0, PackageBlueprint::MAX_CREDENTIALS + 1, $credential ) ),
 			'too many packages'                    => array( array_fill( 0, PackageBlueprint::MAX_PACKAGES + 1, $package ), array() ),
 			'duplicate packages'                   => array( array( $package, $package ), array() ),
@@ -296,8 +279,8 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	public function test_public_lookup_role_travels_only_when_held_and_only_in_v3(): void {
-		$lookup = self::credential( label: 'Lookup token', secret: 'lookup-secret', packages: array(), public_lookup: true );
-		$plain  = self::credential( label: 'Package token', secret: 'package-secret' );
+		$lookup = PortabilityTestFixtures::credential( label: 'Lookup token', secret: 'lookup-secret', packages: array(), public_lookup: true );
+		$plain  = PortabilityTestFixtures::credential( label: 'Package token', secret: 'package-secret' );
 		$json   = self::blueprint_json( credentials: array( $lookup, $plain ) );
 		$read   = PackageBlueprint::from_json( $json );
 
@@ -316,11 +299,11 @@ final class PackageBlueprintTest extends TestCase {
 		}
 
 		$this->expectException( InvalidArgumentException::class );
-		self::credential( label: 'Lookup token', secret: 'lookup-secret', packages: array() );
+		PortabilityTestFixtures::credential( label: 'Lookup token', secret: 'lookup-secret', packages: array() );
 	}
 
 	public function test_v2_documents_keep_their_bytes_and_secret_free_artifact_identity(): void {
-		$credential = self::credential();
+		$credential = PortabilityTestFixtures::credential();
 		$v2         = self::blueprint_json( credentials: array( $credential ), version: 2 );
 		$read       = PackageBlueprint::from_json( $v2 );
 		$read_other = PackageBlueprint::from_json( str_replace( '"secret":"secret"', '"secret":"rotated-secret"', $v2 ) );
@@ -333,17 +316,17 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	public function test_dual_use_credential_is_one_record_and_one_lookup_per_provider(): void {
-		$dual = self::credential( public_lookup: true );
+		$dual = PortabilityTestFixtures::credential( public_lookup: true );
 
-		self::assertSame( array( self::identity() ), PackageBlueprint::from_json( self::blueprint_json( credentials: array( $dual ) ) )->credentials[0]->packages );
+		self::assertSame( array( PortabilityTestFixtures::package_ref() ), PackageBlueprint::from_json( self::blueprint_json( credentials: array( $dual ) ) )->credentials[0]->packages );
 		self::assertCount(
 			2,
-			self::blueprint( credentials: array( $dual, self::credential( provider: 'bb', label: 'Other', kind: 'app-password', secret: 'other', packages: array(), public_lookup: true ) ) )->credentials
+			self::blueprint( credentials: array( $dual, PortabilityTestFixtures::credential( provider: 'bb', label: 'Other', kind: 'app-password', secret: 'other', packages: array(), public_lookup: true ) ) )->credentials
 		);
 
 		foreach ( array(
-			self::credential( packages: array(), public_lookup: true ),
-			self::credential( label: 'Second', secret: 'second-secret', packages: array(), public_lookup: true ),
+			PortabilityTestFixtures::credential( packages: array(), public_lookup: true ),
+			PortabilityTestFixtures::credential( label: 'Second', secret: 'second-secret', packages: array(), public_lookup: true ),
 		) as $second ) {
 			self::assert_throws( InvalidArgumentException::class, static fn (): PackageBlueprint => self::blueprint( credentials: array( $dual, $second ) ) );
 		}
@@ -361,12 +344,12 @@ final class PackageBlueprintTest extends TestCase {
 	#[DataProvider( 'provide_invalid_credential_secrets' )]
 	public function test_rejects_invalid_credential_secrets( string $secret ): void {
 		$this->expectException( InvalidArgumentException::class );
-		self::credential( secret: $secret );
+		PortabilityTestFixtures::credential( secret: $secret );
 	}
 
 	public function test_secret_changes_keep_artifact_identity_while_remaining_distinct_for_canonical_json_and_membership(): void {
-		$known     = self::credential( secret: 'first-secret-marker' );
-		$different = self::credential( secret: 'second-secret-marker' );
+		$known     = PortabilityTestFixtures::credential( secret: 'first-secret-marker' );
+		$different = PortabilityTestFixtures::credential( secret: 'second-secret-marker' );
 		$blueprint = self::blueprint( credentials: array( $known ) );
 		$changed   = self::blueprint( credentials: array( $different ) );
 
@@ -382,10 +365,10 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	public function test_separately_scoped_credentials_with_shared_non_secret_profile_roundtrip_and_keep_secret_free_identity(): void {
-		$packages     = array( self::package(), self::package( 'theme', 'example-theme', 'Example Theme' ) );
-		$theme_id     = array( self::identity( 'theme', 'example-theme' ) );
-		$first        = new PackageBlueprint( $packages, array( self::credential( secret: 'first-secret' ), self::credential( secret: 'second-secret', packages: $theme_id ) ) );
-		$rotated      = new PackageBlueprint( $packages, array( self::credential( secret: 'zzz-rotated-first-secret' ), self::credential( secret: 'aaa-rotated-second-secret', packages: $theme_id ) ) );
+		$packages     = array( PortabilityTestFixtures::package(), PortabilityTestFixtures::package( 'theme', 'example-theme', 'Example Theme' ) );
+		$theme_id     = array( PortabilityTestFixtures::package_ref( 'theme', 'example-theme' ) );
+		$first        = new PackageBlueprint( $packages, array( PortabilityTestFixtures::credential( secret: 'first-secret' ), PortabilityTestFixtures::credential( secret: 'second-secret', packages: $theme_id ) ) );
+		$rotated      = new PackageBlueprint( $packages, array( PortabilityTestFixtures::credential( secret: 'zzz-rotated-first-secret' ), PortabilityTestFixtures::credential( secret: 'aaa-rotated-second-secret', packages: $theme_id ) ) );
 		$first_read   = PackageBlueprint::from_json( $first->canonical_json() );
 		$rotated_read = PackageBlueprint::from_json( $rotated->canonical_json() );
 
@@ -399,18 +382,18 @@ final class PackageBlueprintTest extends TestCase {
 		);
 
 		// A lookup-only credential with the same non-secret profile as a package credential also round-trips cleanly.
-		$lookup_json = self::blueprint_json( credentials: array( self::credential( secret: 'package-secret' ), self::credential( secret: 'lookup-secret', packages: array(), public_lookup: true ) ) );
+		$lookup_json = self::blueprint_json( credentials: array( PortabilityTestFixtures::credential( secret: 'package-secret' ), PortabilityTestFixtures::credential( secret: 'lookup-secret', packages: array(), public_lookup: true ) ) );
 		self::assertCount( 2, PackageBlueprint::from_json( $lookup_json )->credentials );
 	}
 
 	public function test_numeric_string_labels_and_themes_sort_by_strict_byte_order_without_secret_leakage_across_v2_and_v3(): void {
-		$packages = array( self::package( 'theme', '1', 'Theme One' ), self::package( 'theme', '01', 'Theme Zero One' ) );
+		$packages = array( PortabilityTestFixtures::package( 'theme', '1', 'Theme One' ), PortabilityTestFixtures::package( 'theme', '01', 'Theme Zero One' ) );
 		$build    = static fn ( string $secret_one, string $secret_zero_one, int $version ): PackageBlueprint => PackageBlueprint::from_json(
 			self::blueprint_json(
 				$packages,
 				array(
-					self::credential( label: '1', secret: $secret_one, packages: array( self::identity( 'theme', '1' ) ) ),
-					self::credential( label: '01', secret: $secret_zero_one, packages: array( self::identity( 'theme', '01' ) ) ),
+					PortabilityTestFixtures::credential( label: '1', secret: $secret_one, packages: array( PortabilityTestFixtures::package_ref( 'theme', '1' ) ) ),
+					PortabilityTestFixtures::credential( label: '01', secret: $secret_zero_one, packages: array( PortabilityTestFixtures::package_ref( 'theme', '01' ) ) ),
 				),
 				$version
 			)
@@ -431,36 +414,40 @@ final class PackageBlueprintTest extends TestCase {
 
 	public function test_legacy_writer_v2_and_v3_credential_orders_still_import_with_identical_secret_free_identity(): void {
 		// 1. Legacy V2: old `<=>` ordered by `provider` (`bb` before `gh`) while canonical JSON `strcmp()` orders by `configuration`.
-		$v2_new_json = self::blueprint_json(
-			array( self::package(), self::package( 'theme', 'bb-theme', 'Bitbucket Theme', provider: 'bb', provider_repository_id: '456', repository: 'workspace/theme' ) ),
-			array(
-				self::credential( label: 'GitHub token', kind: 'fine-grained', configuration: array( 'owner' => 'acme' ), secret: 'gh-secret-one' ),
-				self::credential( provider: 'bb', label: 'Bitbucket token', kind: 'app-password', configuration: array( 'username' => 'alice' ), secret: 'bb-secret-one', packages: array( self::identity( 'theme', 'bb-theme' ) ) ),
+		$v2_read_legacy = self::assert_reversed_credentials_keep_identity(
+			self::blueprint_json(
+				array( PortabilityTestFixtures::package(), PortabilityTestFixtures::package( 'theme', 'bb-theme', 'Bitbucket Theme', provider: 'bb', provider_repository_id: '456', repository: 'workspace/theme' ) ),
+				array(
+					PortabilityTestFixtures::credential( label: 'GitHub token', kind: 'fine-grained', configuration: array( 'owner' => 'acme' ), secret: 'gh-secret-one' ),
+					PortabilityTestFixtures::credential( provider: 'bb', label: 'Bitbucket token', kind: 'app-password', configuration: array( 'username' => 'alice' ), secret: 'bb-secret-one', packages: array( PortabilityTestFixtures::package_ref( 'theme', 'bb-theme' ) ) ),
+				),
+				2
 			),
-			2
+			'provider',
+			array( 'gh', 'bb' ),
+			'gh-secret-one',
+			'gh-secret-rotated'
 		);
-		$v2_decoded  = json_decode( $v2_new_json, true, flags: JSON_THROW_ON_ERROR );
-		self::assertSame( array( 'gh', 'bb' ), array_column( $v2_decoded['credentials'], 'provider' ) );
-		$v2_decoded['credentials'] = array_reverse( $v2_decoded['credentials'] );
-		$v2_read_legacy            = self::assert_legacy_order_identity( $v2_new_json, self::encode_json( $v2_decoded ), 'gh-secret-one', 'gh-secret-rotated' );
 		self::assertSame( array( 'bb', 'gh' ), array_column( $v2_read_legacy->credentials, 'provider' ) );
 
 		// 2. Legacy V3: old `<=>` ordered the 6-key package record before the 7-key lookup record (`[false, true]`).
-		$v3_new_json = self::blueprint_json(
-			credentials: array(
-				self::credential( label: 'Lookup token', configuration: array( 'owner' => '' ), secret: 'lookup-secret-one', packages: array(), public_lookup: true ),
-				self::credential( label: 'Package token', configuration: array( 'owner' => '' ), secret: 'package-secret-one' ),
-			)
+		$v3_read_legacy = self::assert_reversed_credentials_keep_identity(
+			self::blueprint_json(
+				credentials: array(
+					PortabilityTestFixtures::credential( label: 'Lookup token', configuration: array( 'owner' => '' ), secret: 'lookup-secret-one', packages: array(), public_lookup: true ),
+					PortabilityTestFixtures::credential( label: 'Package token', configuration: array( 'owner' => '' ), secret: 'package-secret-one' ),
+				)
+			),
+			'label',
+			array( 'Lookup token', 'Package token' ),
+			'lookup-secret-one',
+			'lookup-secret-rotated'
 		);
-		$v3_decoded  = json_decode( $v3_new_json, true, flags: JSON_THROW_ON_ERROR );
-		self::assertSame( array( 'Lookup token', 'Package token' ), array_column( $v3_decoded['credentials'], 'label' ) );
-		$v3_decoded['credentials'] = array_reverse( $v3_decoded['credentials'] );
-		$v3_read_legacy            = self::assert_legacy_order_identity( $v3_new_json, self::encode_json( $v3_decoded ), 'lookup-secret-one', 'lookup-secret-rotated' );
 		self::assertSame( array( false, true ), array_map( static fn ( BlueprintCredential $credential ): bool => $credential->public_lookup, $v3_read_legacy->credentials ) );
 
 		// 3. Legacy V2 and V3: theme bindings '1' and '01' in legacy `<=>` order (`['1', '01']`) vs `strcmp()` (`['01', '1']`).
-		$numeric_packages = array( self::package( 'theme', '1', 'Theme One' ), self::package( 'theme', '01', 'Theme Zero One' ) );
-		$numeric_cred     = self::credential( label: 'Shared theme token', configuration: array( 'owner' => '' ), secret: 'numeric-secret-one', packages: array( self::identity( 'theme', '1' ), self::identity( 'theme', '01' ) ) );
+		$numeric_packages = array( PortabilityTestFixtures::package( 'theme', '1', 'Theme One' ), PortabilityTestFixtures::package( 'theme', '01', 'Theme Zero One' ) );
+		$numeric_cred     = PortabilityTestFixtures::credential( label: 'Shared theme token', configuration: array( 'owner' => '' ), secret: 'numeric-secret-one', packages: array( PortabilityTestFixtures::package_ref( 'theme', '1' ), PortabilityTestFixtures::package_ref( 'theme', '01' ) ) );
 		foreach ( array( 2, 3 ) as $version ) {
 			$context  = 'v' . $version;
 			$new_json = self::blueprint_json( $numeric_packages, array( $numeric_cred ), $version );
@@ -469,20 +456,20 @@ final class PackageBlueprintTest extends TestCase {
 			self::assertSame( array( '01', '1' ), array_column( $decoded['credentials'][0]['packages'], 'identifier' ), $context );
 			$decoded['packages']                   = array_reverse( $decoded['packages'] );
 			$decoded['credentials'][0]['packages'] = array_reverse( $decoded['credentials'][0]['packages'] );
-			$read_legacy                           = self::assert_legacy_order_identity( $new_json, self::encode_json( $decoded ), 'numeric-secret-one', 'numeric-secret-rotated', $context );
+			$read_legacy                           = self::assert_legacy_order_identity( $new_json, PortabilityTestFixtures::encode_json( $decoded ), 'numeric-secret-one', 'numeric-secret-rotated', $context );
 			self::assertSame( array( '1', '01' ), array_column( $read_legacy->credentials[0]->packages, 'identifier' ), $context );
 		}
 	}
 
 	public function test_artifact_identity_changes_for_every_non_secret_credential_metadata_field(): void {
-		$packages = array( self::package(), self::package( 'theme', 'example-theme', 'Example Theme' ) );
-		$base     = new PackageBlueprint( $packages, array( self::credential( configuration: array( 'owner' => 'team' ), secret: 'secret-one' ) ) );
+		$packages = array( PortabilityTestFixtures::package(), PortabilityTestFixtures::package( 'theme', 'example-theme', 'Example Theme' ) );
+		$base     = new PackageBlueprint( $packages, array( PortabilityTestFixtures::credential( configuration: array( 'owner' => 'team' ), secret: 'secret-one' ) ) );
 		$variants = array(
-			'label'         => self::credential( label: 'Renamed', configuration: array( 'owner' => 'team' ), secret: 'secret-one' ),
-			'kind'          => self::credential( kind: 'fine-grained', configuration: array( 'owner' => 'team' ), secret: 'secret-one' ),
-			'configuration' => self::credential( configuration: array( 'owner' => 'other' ), secret: 'secret-one' ),
-			'packages'      => self::credential( configuration: array( 'owner' => 'team' ), secret: 'secret-one', packages: array( self::identity( 'theme', 'example-theme' ) ) ),
-			'public_lookup' => self::credential( configuration: array( 'owner' => 'team' ), secret: 'secret-one', public_lookup: true ),
+			'label'         => PortabilityTestFixtures::credential( label: 'Renamed', configuration: array( 'owner' => 'team' ), secret: 'secret-one' ),
+			'kind'          => PortabilityTestFixtures::credential( kind: 'fine-grained', configuration: array( 'owner' => 'team' ), secret: 'secret-one' ),
+			'configuration' => PortabilityTestFixtures::credential( configuration: array( 'owner' => 'other' ), secret: 'secret-one' ),
+			'packages'      => PortabilityTestFixtures::credential( configuration: array( 'owner' => 'team' ), secret: 'secret-one', packages: array( PortabilityTestFixtures::package_ref( 'theme', 'example-theme' ) ) ),
+			'public_lookup' => PortabilityTestFixtures::credential( configuration: array( 'owner' => 'team' ), secret: 'secret-one', public_lookup: true ),
 		);
 
 		foreach ( $variants as $field => $credential ) {
@@ -512,8 +499,8 @@ final class PackageBlueprintTest extends TestCase {
 
 	public function test_package_identity_includes_its_type(): void {
 		$result = new PackageBlueprint(
-			array( self::package( identifier: 'example.php' ), self::package( 'theme', 'example.php', 'Example Theme' ) ),
-			array( self::credential( packages: array( self::identity( identifier: 'example.php' ) ) ) )
+			array( PortabilityTestFixtures::package( identifier: 'example.php' ), PortabilityTestFixtures::package( 'theme', 'example.php', 'Example Theme' ) ),
+			array( PortabilityTestFixtures::credential( packages: array( PortabilityTestFixtures::package_ref( identifier: 'example.php' ) ) ) )
 		);
 
 		self::assertCount( 2, $result->packages );
@@ -522,7 +509,7 @@ final class PackageBlueprintTest extends TestCase {
 	public function test_rejects_constructed_blueprint_when_canonical_encoding_exceeds_the_byte_limit(): void {
 		$packages = array();
 		for ( $index = 0; $index < PackageBlueprint::MAX_PACKAGES; ++$index ) {
-			$packages[] = self::package(
+			$packages[] = PortabilityTestFixtures::package(
 				identifier: 'example-' . $index . '.php',
 				display_name: str_repeat( '\\', 191 ),
 				provider_repository_id: str_repeat( '\\', 191 ),
@@ -535,25 +522,18 @@ final class PackageBlueprintTest extends TestCase {
 		( new PackageBlueprint( $packages ) )->canonical_json();
 	}
 
-	/** @return array<string, array{string, string}> */
-	public static function provide_invalid_package_array_field_cases(): array {
-		return array(
-			'secret-adjacent access_token' => array( 'access_token', 'token-canary' ),
-			'removed v1 private'           => array( 'private', 'removed' ),
-			'removed v1 destination_slug'  => array( 'destination_slug', 'removed' ),
-			'https with userinfo'          => array( 'repository', 'https://token-canary@example.test/owner/repository' ),
-			'https with query'             => array( 'repository', 'https://example.test/owner/repository?token=token-canary' ),
-			'https with fragment'          => array( 'repository', 'https://example.test/owner/repository#token-canary' ),
-			'https url'                    => array( 'repository', 'https://evil.example/owner/repository' ),
-			'http url'                     => array( 'repository', 'http://evil.example/owner/repository' ),
-			'ssh url'                      => array( 'repository', 'ssh://git@evil.example/owner/repository' ),
-			'scheme-relative url'          => array( 'repository', '//evil.example/owner/repository' ),
-		);
-	}
-
-	#[DataProvider( 'provide_invalid_package_array_field_cases' )]
+	#[TestWith( array( 'access_token', 'token-canary' ), 'secret-adjacent access_token' )]
+	#[TestWith( array( 'private', 'removed' ), 'removed v1 private' )]
+	#[TestWith( array( 'destination_slug', 'removed' ), 'removed v1 destination_slug' )]
+	#[TestWith( array( 'repository', 'https://token-canary@example.test/owner/repository' ), 'https with userinfo' )]
+	#[TestWith( array( 'repository', 'https://example.test/owner/repository?token=token-canary' ), 'https with query' )]
+	#[TestWith( array( 'repository', 'https://example.test/owner/repository#token-canary' ), 'https with fragment' )]
+	#[TestWith( array( 'repository', 'https://evil.example/owner/repository' ), 'https url' )]
+	#[TestWith( array( 'repository', 'http://evil.example/owner/repository' ), 'http url' )]
+	#[TestWith( array( 'repository', 'ssh://git@evil.example/owner/repository' ), 'ssh url' )]
+	#[TestWith( array( 'repository', '//evil.example/owner/repository' ), 'scheme-relative url' )]
 	public function test_rejects_unknown_removed_v1_and_url_locator_package_fields( string $field, string $value ): void {
-		$record           = self::package()->to_array();
+		$record           = PortabilityTestFixtures::package()->to_array();
 		$record[ $field ] = $value;
 
 		$this->expectException( InvalidArgumentException::class );
@@ -561,22 +541,22 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	public function test_management_equality_ignores_display_name_and_checks_every_authoritative_field(): void {
-		self::assertTrue( self::package( display_name: 'Old Label' )->same_management_as( self::package( display_name: 'New Label' ) ) );
+		self::assertTrue( PortabilityTestFixtures::package( display_name: 'Old Label' )->same_management_as( PortabilityTestFixtures::package( display_name: 'New Label' ) ) );
 
-		$package = self::package();
+		$package = PortabilityTestFixtures::package();
 		foreach ( array(
-			self::package( identifier: 'other/other.php' ),
-			self::package( provider: 'bb' ),
-			self::package( provider_repository_id: '456' ),
-			self::package( repository: 'owner/other' ),
-			self::package( branch: 'develop' ),
-			self::package( subdirectory: 'packages/example' ),
+			PortabilityTestFixtures::package( identifier: 'other/other.php' ),
+			PortabilityTestFixtures::package( provider: 'bb' ),
+			PortabilityTestFixtures::package( provider_repository_id: '456' ),
+			PortabilityTestFixtures::package( repository: 'owner/other' ),
+			PortabilityTestFixtures::package( branch: 'develop' ),
+			PortabilityTestFixtures::package( subdirectory: 'packages/example' ),
 		) as $candidate ) {
 			self::assertFalse( $package->same_management_as( $candidate ) );
 		}
 
 		self::assertFalse(
-			self::package( identifier: 'example.php', display_name: 'Example' )->same_management_as( self::package( 'theme', 'example.php', 'Example' ) )
+			PortabilityTestFixtures::package( identifier: 'example.php', display_name: 'Example' )->same_management_as( PortabilityTestFixtures::package( 'theme', 'example.php', 'Example' ) )
 		);
 	}
 
@@ -597,7 +577,7 @@ final class PackageBlueprintTest extends TestCase {
 	#[DataProvider( 'provide_invalid_branch_package_arguments' )]
 	public function test_rejects_invalid_branch_package_display_name_subdirectory_and_branch( string $display_name, string $branch, ?string $subdirectory ): void {
 		$this->expectException( InvalidArgumentException::class );
-		self::package( display_name: $display_name, branch: $branch, subdirectory: $subdirectory );
+		PortabilityTestFixtures::package( display_name: $display_name, branch: $branch, subdirectory: $subdirectory );
 	}
 
 	public function test_original_v1_bytes_normalize_to_one_current_branch_model(): void {
@@ -605,7 +585,7 @@ final class PackageBlueprintTest extends TestCase {
 		$blueprint = PackageBlueprint::from_json( $legacy );
 		$exported  = PackageBlueprint::from_json( $blueprint->canonical_json() );
 
-		self::assertSame( self::package()->to_array(), $blueprint->packages[0]->to_array() );
+		self::assertSame( PortabilityTestFixtures::package()->to_array(), $blueprint->packages[0]->to_array() );
 		self::assertStringContainsString( '"version":' . PackageBlueprint::VERSION, $blueprint->canonical_json() );
 		self::assertSame( hash( 'sha256', $legacy ), $blueprint->artifact_identity() );
 		self::assertSame( hash( 'sha256', $blueprint->canonical_json() ), $exported->artifact_identity() );
@@ -638,7 +618,7 @@ final class PackageBlueprintTest extends TestCase {
 			)
 		);
 		$package                 = BlueprintPackage::from_array( $release );
-		$blueprint               = new PackageBlueprint( array( self::package(), $package ) );
+		$blueprint               = new PackageBlueprint( array( PortabilityTestFixtures::package(), $package ) );
 		$roundtrip               = PackageBlueprint::from_json( $blueprint->canonical_json() );
 
 		self::assertSame( $blueprint->canonical_json(), $roundtrip->canonical_json() );
@@ -689,7 +669,7 @@ final class PackageBlueprintTest extends TestCase {
 	}
 
 	public function test_branch_selection_and_empty_observations_roundtrip_without_claiming_identity(): void {
-		$record                 = self::package()->to_array();
+		$record                 = PortabilityTestFixtures::package()->to_array();
 		$record['selection']    = array( 'commit' => str_repeat( 'a', 64 ) );
 		$record['requirements'] = self::requirements( 'installed_headers' );
 		$json                   = self::blueprint_json( array( BlueprintPackage::from_array( $record ) ) );
@@ -742,6 +722,21 @@ final class PackageBlueprintTest extends TestCase {
 		return var_export( $value, true );
 	}
 
+	/** @param list<string> $expected_canonical_values */
+	private static function assert_reversed_credentials_keep_identity(
+		string $new_json,
+		string $column,
+		array $expected_canonical_values,
+		string $secret,
+		string $rotated_secret
+	): PackageBlueprint {
+		$decoded = json_decode( $new_json, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( $expected_canonical_values, array_column( $decoded['credentials'], $column ) );
+		$decoded['credentials'] = array_reverse( $decoded['credentials'] );
+
+		return self::assert_legacy_order_identity( $new_json, PortabilityTestFixtures::encode_json( $decoded ), $secret, $rotated_secret );
+	}
+
 	private static function assert_legacy_order_identity( string $new_json, string $legacy_json, string $secret, string $rotated_secret, string $context = '' ): PackageBlueprint {
 		self::assertNotSame( $new_json, $legacy_json, $context );
 		$read_new     = PackageBlueprint::from_json( $new_json );
@@ -759,7 +754,7 @@ final class PackageBlueprintTest extends TestCase {
 	 * @param list<BlueprintCredential>   $credentials
 	 */
 	private static function blueprint( ?array $packages = null, array $credentials = array() ): PackageBlueprint {
-		return new PackageBlueprint( $packages ?? array( self::package() ), $credentials );
+		return new PackageBlueprint( $packages ?? array( PortabilityTestFixtures::package() ), $credentials );
 	}
 
 	/**
@@ -767,30 +762,7 @@ final class PackageBlueprintTest extends TestCase {
 	 * @param list<BlueprintCredential>   $credentials
 	 */
 	private static function blueprint_json( ?array $packages = null, array $credentials = array(), int $version = PackageBlueprint::VERSION ): string {
-		$json = self::blueprint( $packages, $credentials )->canonical_json();
-
-		return 2 === $version ? str_replace( '"version":3', '"version":2', $json ) : $json;
-	}
-
-	private static function encode_json( mixed $value, bool $canonical = true ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure canonical contract and object-inspection JSON fixture outside WordPress.
-		return json_encode( $value, $canonical ? ( JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) : JSON_THROW_ON_ERROR );
-	}
-
-	/**
-	 * @param array<string, mixed>                            $configuration
-	 * @param list<array{type:string,identifier:string}>|null $packages
-	 */
-	private static function credential(
-		string $provider = 'gh',
-		string $label = 'Token',
-		string $kind = 'classic',
-		array $configuration = array(),
-		string $secret = 'secret',
-		?array $packages = null,
-		bool $public_lookup = false
-	): BlueprintCredential {
-		return new BlueprintCredential( $provider, $label, $kind, $configuration, $secret, $packages ?? array( self::identity() ), $public_lookup );
+		return PortabilityTestFixtures::with_blueprint_version( self::blueprint( $packages, $credentials )->canonical_json(), $version );
 	}
 
 	/**
@@ -808,7 +780,7 @@ final class PackageBlueprintTest extends TestCase {
 
 	/** @return array<string, mixed> */
 	private static function release_record(): array {
-		$record              = self::package( identifier: 'release/release.php' )->to_array();
+		$record              = PortabilityTestFixtures::package( identifier: 'release/release.php' )->to_array();
 		$record['source']    = array(
 			'kind'          => 'release_asset',
 			'channel'       => 'prerelease',
@@ -826,27 +798,6 @@ final class PackageBlueprintTest extends TestCase {
 		);
 
 		return $record;
-	}
-
-	private static function package(
-		string $type = 'plugin',
-		string $identifier = 'example/example.php',
-		string $display_name = 'Example Plugin',
-		string $provider = 'gh',
-		string $provider_repository_id = '123',
-		string $repository = 'owner/repository',
-		string $branch = 'main',
-		?string $subdirectory = null
-	): BlueprintPackage {
-		return new BlueprintPackage( $type, $identifier, $display_name, $provider, $provider_repository_id, $repository, $branch, $subdirectory );
-	}
-
-	/** @return array{type:string,identifier:string} */
-	private static function identity( string $type = 'plugin', string $identifier = 'example/example.php' ): array {
-		return array(
-			'type'       => $type,
-			'identifier' => $identifier,
-		);
 	}
 
 	private static function throw_from_unannotated_forwarding_frame( BlueprintCredential $credential, PackageBlueprint $blueprint ): void {
@@ -869,7 +820,7 @@ final class PackageBlueprintTest extends TestCase {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- Test-only inspection of default object printing behavior.
 			'print_r'         => print_r( $value, true ),
 			'var_export'      => self::export_value( $value ),
-			'json'            => self::encode_json( $value, canonical: false ),
+			'json'            => PortabilityTestFixtures::encode_json( $value, 0 ),
 			'array_cast'      => self::export_value( (array) $value ),
 			'get_object_vars' => self::export_value( get_object_vars( is_object( $value ) ? $value : (object) $value ) ),
 		);

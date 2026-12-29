@@ -24,8 +24,6 @@ use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderCredentialStore;
-use RAN\RepositoryProvider\ProviderDiagnosticRequest;
-use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
@@ -36,7 +34,7 @@ use RAN\Secrets\SecretsRuntimeAvailability;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Settings\PublicRepositoryLookupProfileStore;
 use RAN\Storage\CredentialUsageReader;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
+use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\WordPress\WordPressUpdaterLock;
 
@@ -44,6 +42,7 @@ require_once __DIR__ . '/MaterialTagWordPressFunctions.php';
 
 /** Proves constant credential readback, validation, and UI presentation when encrypted storage is unavailable. */
 final class ConstantCredentialStorageUnavailableTest extends TestCase {
+	private const TOKEN_CONSTANT = 'RAN_BOOSTER_GH_TOKEN';
 
 	/** @return array<string, array{bool, bool}> */
 	public static function unavailable_runtime_states(): array {
@@ -55,16 +54,8 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 
 	#[DataProvider( 'unavailable_runtime_states' )]
 	public function test_constant_profile_and_null_id_material_work_when_runtime_is_unavailable( bool $sodium, bool $multisite ): void {
-		$policies = new ProviderSecretPolicyCatalog();
-		$policies->register( ProviderCode::parse( 'gh' ), self::standardized_policy( 'gh', 'RAN_BOOSTER_GH_TOKEN' ), null );
-
 		$secret  = 'ghp_UnavailableRuntimeConstantCanary123456';
-		$secrets = new SecretsFile(
-			path: '/nonexistent/ran-booster-store.json',
-			constants: array( 'RAN_BOOSTER_GH_TOKEN' => $secret ),
-			provider_policies: $policies,
-			availability: new SecretsRuntimeAvailability( $sodium, $multisite )
-		);
+		$secrets = self::unavailable_secrets( $secret, $sodium, $multisite );
 
 		self::assertTrue( $secrets->is_runtime_unavailable() );
 
@@ -102,13 +93,7 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 	}
 
 	public function test_null_id_material_fails_closed_without_constant_when_runtime_is_unavailable(): void {
-		$policies = new ProviderSecretPolicyCatalog();
-		$policies->register( ProviderCode::parse( 'gh' ), self::standardized_policy( 'gh', 'RAN_BOOSTER_GH_TOKEN' ), null );
-		$secrets = new SecretsFile(
-			constants: array(),
-			provider_policies: $policies,
-			availability: new SecretsRuntimeAvailability( false, false )
-		);
+		$secrets = self::unavailable_secrets( null );
 
 		self::assertSame( array(), $secrets->credential_profiles( 'gh' ) );
 		self::assertNull( $secrets->constant_credential_profile( 'gh' ) );
@@ -125,8 +110,6 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 			$policies = new ProviderSecretPolicyCatalog();
 			$store    = null;
 			$provider = self::provider_fixture(
-				'gh',
-				'RAN_BOOSTER_GH_TOKEN',
 				static function () use ( &$store ): ?ProviderCredentialStore {
 					return $store;
 				}
@@ -136,15 +119,10 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 			// Broken sidecar: file exists with unreadable mode 0000 and no matching site key.
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable broken sidecar fixture.
 			file_put_contents( $path, 'corrupted-ciphertext' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Force unreadable sidecar failure.
-			chmod( $path, 0000 );
+			self::set_mode( $path, 0000 );
 
 			$secret  = 'ghp_BrokenSidecarConstantCanary7890123';
-			$secrets = SecretsFileTestFactory::create(
-				$path,
-				array( 'RAN_BOOSTER_GH_TOKEN' => $secret ),
-				$policies
-			);
+			$secrets = SecretsFileTestFactory::create( $path, array( self::TOKEN_CONSTANT => $secret ), $policies );
 			$store   = $secrets->credentials_for( 'gh' );
 
 			// Direct constant material readback succeeds with both null and 'constant' IDs.
@@ -169,19 +147,17 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 			self::assertNotNull( $result );
 			self::assertTrue( $result->is_valid() );
 			self::assertFileDoesNotExist( $path . '.lock' );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions to inspect unchanged fixture bytes.
-			chmod( $path, 0600 );
+			self::set_mode( $path, 0600 );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify zero sidecar writes.
 			self::assertSame( 'corrupted-ciphertext', file_get_contents( $path ) );
 			self::assertSame( '2026-12-31T23:59:59Z', $observations->get( 'gh', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null );
 		} finally {
-			if ( is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Cleanup permissions.
-				chmod( $path, 0600 );
+			if ( ! is_link( $path ) && is_file( $path ) ) {
+				self::set_mode( $path, 0600 );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Cleanup fixture file.
 				unlink( $path );
 			}
-			if ( is_dir( $directory ) ) {
+			if ( ! is_link( $directory ) && is_dir( $directory ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Cleanup fixture directory.
 				rmdir( $directory );
 			}
@@ -190,16 +166,9 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 
 	public function test_presenter_exposes_constant_profile_on_credentials_and_package_picker_while_gating_writes(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$policies = new ProviderSecretPolicyCatalog();
-		$provider = self::provider_fixture( 'gh', 'RAN_BOOSTER_GH_TOKEN' );
-		$registry = new ProviderRegistry( array( $provider ), $policies );
-		$secrets  = new SecretsFile(
-			path: '/nonexistent/ran-booster-store.json',
-			constants: array( 'RAN_BOOSTER_GH_TOKEN' => 'ghp_UiConstantCanary1234567890' ),
-			provider_policies: $policies,
-			availability: new SecretsRuntimeAvailability( false, false )
-		);
-
+		$policies  = new ProviderSecretPolicyCatalog();
+		$registry  = new ProviderRegistry( array( self::provider_fixture() ), $policies );
+		$secrets   = self::unavailable_secrets( 'ghp_UiConstantCanary1234567890', policies: $policies );
 		$presenter = new ProviderSettingsPresenter(
 			$registry,
 			$secrets,
@@ -215,8 +184,7 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 		self::assertSame( array(), $presented['webhook_profiles'] );
 
 		// Package connect/edit provider options include the read-only constant profile.
-		$package_form    = $presenter->build_package_form( 'gh' );
-		$package_options = $package_form['providers'];
+		$package_options = $presenter->build_package_form( 'gh' )['providers'];
 		self::assertCount( 1, $package_options );
 		self::assertSame( SecretsFile::CONSTANT_PROFILE, $package_options[0]['credential_profiles'][0]['id'] ?? null );
 		self::assertSame( SecretsFile::CONSTANT_PROFILE, $package_options[0]['default_credential_id'] );
@@ -245,19 +213,45 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 		self::assertSame( SecretsFile::CONSTANT_PROFILE, $projected['credential_list']['rows'][0]['id'] ?? null );
 	}
 
-	private static function standardized_policy( string $code, string $constant_name ): ProviderCredentialPolicy {
+	private static function unavailable_secrets(
+		#[\SensitiveParameter] ?string $secret,
+		bool $sodium = false,
+		bool $multisite = false,
+		?ProviderSecretPolicyCatalog $policies = null
+	): SecretsFile {
+		if ( null === $policies ) {
+			$policies = new ProviderSecretPolicyCatalog();
+			$policies->register( ProviderCode::parse( 'gh' ), self::standardized_policy(), null );
+		}
+
+		return new SecretsFile(
+			path: null === $secret ? null : '/nonexistent/ran-booster-store.json',
+			constants: null === $secret ? array() : array( self::TOKEN_CONSTANT => $secret ),
+			provider_policies: $policies,
+			availability: new SecretsRuntimeAvailability( $sodium, $multisite )
+		);
+	}
+
+	private static function set_mode( string $path, int $mode ): void {
+		if ( ! is_link( $path ) && file_exists( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Toggle disposable fixture permissions without following symlinks.
+			chmod( $path, $mode );
+		}
+	}
+
+	private static function standardized_policy(): ProviderCredentialPolicy {
 		return new StandardCredentialPolicy(
-			ProviderCode::parse( $code ),
+			ProviderCode::parse( 'gh' ),
 			array( new CredentialKindMetadata( 'classic', 'Classic PAT', 'Token', '', array(), 'Classic' ) ),
-			constant_names: array( $constant_name ),
-			from_constants: static function ( #[\SensitiveParameter] array $constants ) use ( $constant_name ): ?array {
-				$value = $constants[ $constant_name ] ?? null;
+			constant_names: array( self::TOKEN_CONSTANT ),
+			from_constants: static function ( #[\SensitiveParameter] array $constants ): ?array {
+				$value = $constants[ self::TOKEN_CONSTANT ] ?? null;
 				if ( ! is_string( $value ) || '' === trim( $value ) ) {
 					return null;
 				}
 
 				return array(
-					'label'         => 'Deployment configuration (' . $constant_name . ')',
+					'label'         => 'Deployment configuration (' . self::TOKEN_CONSTANT . ')',
 					'kind'          => 'classic',
 					'configuration' => array(),
 					'secret'        => $value,
@@ -267,23 +261,21 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 	}
 
 	/** @param (\Closure(): ?ProviderCredentialStore)|null $store_resolver */
-	private static function provider_fixture( string $code, string $constant_name, ?\Closure $store_resolver = null ): RepositoryProvider {
-		$policy = self::standardized_policy( $code, $constant_name );
+	private static function provider_fixture( ?\Closure $store_resolver = null ): RepositoryProvider {
+		$policy = self::standardized_policy();
 
-		return new class( $code, $policy, $store_resolver ) implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator {
-			use SuppliesProviderManualCapabilities;
+		return new class( $policy, $store_resolver ) implements RepositoryProvider, ProviderCredentialPolicySupplier, CredentialValidator {
+			use SuppliesProviderDiagnostics;
 
 			/** @param (\Closure(): ?ProviderCredentialStore)|null $store_resolver */
 			public function __construct(
-				private readonly string $code,
 				private readonly ProviderCredentialPolicy $policy,
 				private readonly ?\Closure $store_resolver
-			) {
-			}
+			) {}
 
 			public function get_metadata(): ProviderMetadata {
 				return new ProviderMetadata(
-					ProviderCode::parse( $this->code ),
+					ProviderCode::parse( 'gh' ),
 					'GitHub',
 					'https://github.com/',
 					'Owner',
@@ -292,15 +284,6 @@ final class ConstantCredentialStorageUnavailableTest extends TestCase {
 						array()
 					)
 				);
-			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				return new class() implements ProviderDiagnostics {
-					public function diagnose( ProviderDiagnosticRequest $request ): array {
-						unset( $request );
-						return array();
-					}
-				};
 			}
 
 			public function get_credential_policy(): ProviderCredentialPolicy {

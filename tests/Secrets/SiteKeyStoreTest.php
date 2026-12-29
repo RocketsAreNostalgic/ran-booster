@@ -14,6 +14,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Booster;
 use RAN\BoosterServiceProvider;
@@ -65,16 +66,6 @@ final class SiteKeyStoreTest extends TestCase {
 	public static function write_file_bytes( string $path, string $bytes, int $flags = 0 ): int|false {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write exact disposable fixture bytes to exercise native filesystem boundaries.
 		return file_put_contents( $path, $bytes, $flags );
-	}
-
-	/** @internal Local fixture I/O seam for SiteKeyStoreTest and its inline atomic-file double. */
-	public static function unlink_file( string $path ): bool {
-		if ( ! is_file( $path ) && ! is_link( $path ) ) {
-			return true;
-		}
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable fixture files created by this test.
-		return unlink( $path );
 	}
 
 	private static function set_global_wpdb( mixed $database ): void {
@@ -210,9 +201,13 @@ final class SiteKeyStoreTest extends TestCase {
 
 	/** Models atomic add_option() visibility using a fully written temporary inode and one atomic hard-link election. */
 	private static function create_atomic_file_store( string $path ): SiteKeyStore {
-		return new class( $path ) extends SiteKeyStore {
+		$remove = static function ( string $target ): void {
+			self::remove_tree( $target );
+		};
+		return new class( $path, $remove ) extends SiteKeyStore {
 
-			public function __construct( private string $path ) {
+			/** @param \Closure(string): void $remove */
+			public function __construct( private string $path, private \Closure $remove ) {
 				parent::__construct();
 			}
 
@@ -230,7 +225,7 @@ final class SiteKeyStoreTest extends TestCase {
 					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Losing the expected atomic election emits E_WARNING.
 					return @link( $temporary, $this->path );
 				} finally {
-					SiteKeyStoreTest::unlink_file( $temporary );
+					( $this->remove )( $temporary );
 				}
 			}
 
@@ -270,9 +265,11 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertSame( 1, $store->upgrade_calls );
 	}
 
-	#[DataProvider( 'exact_deletion_provider' )]
-	public function test_exact_deletion_removes_only_matching_key_bytes( string $stored ): void {
-		$store = new TestSiteKeyStore( stored_value: $stored );
+	#[TestWith( array( false ), 'canonical serialized' )]
+	#[TestWith( array( true ), 'legacy plain base64' )]
+	public function test_exact_deletion_removes_only_matching_key_bytes( bool $legacy ): void {
+		$stored = $legacy ? self::encode_key( self::WINNER ) : self::canonical_serialized( self::WINNER );
+		$store  = new TestSiteKeyStore( stored_value: $stored );
 
 		self::assertFalse( $store->delete_exact( self::KEY ) );
 		self::assertSame( $stored, $store->stored_value );
@@ -281,14 +278,6 @@ final class SiteKeyStoreTest extends TestCase {
 		self::assertTrue( $store->delete_exact( self::WINNER ) );
 		self::assertNull( $store->load() );
 		self::assertSame( 1, $store->cache_invalidations );
-	}
-
-	/** @return array<string, array{string}> */
-	public static function exact_deletion_provider(): array {
-		return array(
-			'canonical serialized' => array( self::canonical_serialized( self::WINNER ) ),
-			'legacy plain base64'  => array( self::encode_key( self::WINNER ) ),
-		);
 	}
 
 	#[DataProvider( 'malformed_stored_key_provider' )]
@@ -730,16 +719,13 @@ final class TestSiteKeyStore extends SiteKeyStore {
 		if ( null !== $this->race_winner ) {
 			$this->stored_value         = $this->race_winner;
 			$this->stale_negative_cache = true;
-
 			return false;
 		}
 		if ( $this->fail_add ) {
 			return false;
 		}
-
 		$this->stored_value = $encoded;
 		$this->autoload     = 'off';
-
 		return true;
 	}
 
@@ -760,7 +746,6 @@ final class TestSiteKeyStore extends SiteKeyStore {
 			return 0;
 		}
 		$this->stored_value = $canonical_encoded;
-
 		return 1;
 	}
 
@@ -772,7 +757,6 @@ final class TestSiteKeyStore extends SiteKeyStore {
 			return 0;
 		}
 		$this->stored_value = $this->missing_stored_value();
-
 		return 1;
 	}
 
@@ -861,21 +845,18 @@ final class SyntheticOptionsDatabase {
 		if ( $this->match_sql( 'SELECT (option_value|autoload) FROM `wp_options`' . self::OPT_WHERE, $query, $values ) ) {
 			if ( $this->fail_next_read ) {
 				$this->fail_next_read = false;
-
 				return false;
 			}
 			if ( null !== $this->error_next_read ) {
 				$this->last_error      = $this->error_next_read;
 				$this->error_next_read = null;
 				$this->record_query_error( $query, $this->last_error, false, true );
-
 				return false;
 			}
 			if ( null === $this->row ) {
 				return 0;
 			}
 			$this->last_result = array( (object) array( $values[0] => $this->row[ $values[0] ] ) );
-
 			return 1;
 		}
 
@@ -883,7 +864,6 @@ final class SyntheticOptionsDatabase {
 			$this->last_error       = $this->fail_write_error;
 			$this->fail_write_error = null;
 			$this->record_query_error( $query, $this->last_error, true, true );
-
 			return false;
 		}
 
@@ -893,7 +873,6 @@ final class SyntheticOptionsDatabase {
 				return 0;
 			}
 			$this->seed( $values[0], $values[1] );
-
 			return 1;
 		}
 
@@ -902,7 +881,6 @@ final class SyntheticOptionsDatabase {
 				return 0;
 			}
 			$this->row['autoload'] = $values[0];
-
 			return 1;
 		}
 
@@ -914,7 +892,6 @@ final class SyntheticOptionsDatabase {
 				return 0;
 			}
 			$this->row['option_value'] = $values[0] ?? '';
-
 			return 1;
 		}
 
@@ -925,7 +902,6 @@ final class SyntheticOptionsDatabase {
 				return 0;
 			}
 			$this->row = null;
-
 			return 1;
 		}
 

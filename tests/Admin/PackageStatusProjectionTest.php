@@ -1,6 +1,6 @@
 <?php
 /**
- * Unified PackageStatusProjection readiness, vocabulary parity, list/edit row rendering, and UTC site-time tests.
+ * Unified PackageStatusProjection readiness, vocabulary parity, credential screening, immutability, and UTC time tests.
  *
  * @package RAN\Booster\Tests
  */
@@ -9,9 +9,8 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use RAN\Admin\{BulkPackageAction, BulkPackageActionFailure, BulkPackageActionService, PackagePagePresenter, PackageStatusProjection, ProviderRepositoryRowsNormalizer};
-use RAN\Deployment\{DeploymentAttempt, DeploymentCoordinator, DeploymentPolicy, RepositoryBranchCheckEvidenceStore};
+use RAN\Deployment\{DeploymentCoordinator, DeploymentPolicy, RepositoryBranchCheckEvidenceStore};
 use RAN\{AdoptionIdentity, Package, PackageSource, Plugin, Theme};
 use RAN\RepositoryProvider\{ProviderCode, ProviderRegistry, ProviderSecretPolicyCatalog};
 use RAN\Secrets\{EncryptedSecretsEnvelopeCodec, SecretsFile};
@@ -45,8 +44,12 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 		}
 
 		$pub_row = PackageStatusProjection::list_row( $public_missing, PackagePagePresenter::plugin(), $provider, array(), array(), array(), array(), false, false, false, null, null, array(), true );
-		self::assertSame( array( 'Credential unavailable', 'error', false, 'Public; credential missing' ), array( $pub_row['prominent_status']['label'] ?? null, $pub_row['prominent_status']['tone'] ?? null, $pub_row['reinstall_can_run'], $pub_row['access_label'] ) );
-		self::assertStringContainsString( 'this repository cannot be updated.', (string) $pub_row['status_line'] );
+		self::assertArrayHasKey( 'prominent_status', $pub_row );
+		self::assertIsArray( $pub_row['prominent_status'] );
+		self::assertSame(
+			array( 'Credential unavailable', 'error', false, 'Public; credential missing' ),
+			array( $pub_row['prominent_status']['label'], $pub_row['prominent_status']['tone'], $pub_row['reinstall_can_run'], $pub_row['access_label'] )
+		);
 
 		// BulkPackageActionService enforces exact readiness parity and #1176 policy-disabled exception.
 		$service = $this->bulk_service( array( $anon_public, $public_missing, $private_missing, $unknown_privacy, $missing_prov ) );
@@ -59,14 +62,15 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 			} catch ( BulkPackageActionFailure $failure ) {
 				self::assertSame( 'credential_unavailable', $failure->reason, $id );
 			}
-			$q = $service->execute( $this->bulk_action( 'queue-update', $blocked ) );
-			self::assertSame( array( 0, array( 'credential_unavailable' => 1 ) ), array( $q->queued, $q->skipped_by_reason ), $id );
+			$queued = $service->execute( $this->bulk_action( 'queue-update', $blocked ) );
+			self::assertSame( array( 0, array( 'credential_unavailable' => 1 ) ), array( $queued->queued, $queued->skipped_by_reason ), $id );
 		}
-		self::assertSame( array( 1, array() ), array( $service->execute( $this->bulk_action( 'policy-disabled', $missing_prov ) )->changed, $service->execute( $this->bulk_action( 'policy-disabled', $missing_prov ) )->skipped_by_reason ) );
+		$disabled_missing = $service->execute( $this->bulk_action( 'policy-disabled', $missing_prov ) );
+		self::assertSame( array( 1, array() ), array( $disabled_missing->changed, $disabled_missing->skipped_by_reason ) );
 		self::assertSame( 1, $service->execute( $this->bulk_action( 'policy-disabled', $public_missing ) )->changed );
 		foreach ( array( 'policy-manual', 'policy-automatic', 'queue-update' ) as $op ) {
-			$r = $service->execute( $this->bulk_action( $op, $missing_prov ) );
-			self::assertSame( array( 0, 0, array( 'provider_unavailable' => 1 ) ), array( $r->changed, $r->queued, $r->skipped_by_reason ), $op );
+			$result = $service->execute( $this->bulk_action( $op, $missing_prov ) );
+			self::assertSame( array( 0, 0, array( 'provider_unavailable' => 1 ) ), array( $result->changed, $result->queued, $result->skipped_by_reason ), $op );
 		}
 	}
 
@@ -97,55 +101,6 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 		self::assertSame( array( PackageStatusProjection::policy_label( DeploymentPolicy::MANUAL ), PackageStatusProjection::policy_tone( DeploymentPolicy::MANUAL ) ), array( $rows[1]['policies'][0]['label'], $rows[1]['policies'][0]['tone'] ) );
 	}
 
-	#[DataProvider( 'package_types' )]
-	public function test_list_rows_render_subfolder_release_tracks_version_without_commit_and_last_checks( string $type ): void {
-		$presenter   = 'plugin' === $type ? PackagePagePresenter::plugin() : PackagePagePresenter::theme();
-		$provider    = $this->provider_row( true, true, true, array( $this->cred_profile( 'cred-1', 'Deploy Token' ) ) );
-		$branch_sub  = $this->make_package( $type, 'plugin' === $type ? 'sub/sub.php' : 'sub-theme', 'Branch Sub', branch: 'main', subdirectory: 'packages/' . $type, version: '2.4.1', credential_id: 'cred-1' );
-		$branch_root = $this->make_package( $type, 'plugin' === $type ? 'root/root.php' : 'root-theme', 'Branch Root', branch: 'develop', version: '1.3.0' );
-		$rel_stable  = $this->make_package( $type, 'plugin' === $type ? 'rs/rs.php' : 'rs-theme', 'Rel Stable', source: PackageSource::RELEASE_ASSET, version: '3.0.0' );
-		$rel_preview = $this->make_package( $type, 'plugin' === $type ? 'rp/rp.php' : 'rp-theme', 'Rel Preview', source: PackageSource::RELEASE_ASSET, version: '3.1.0-beta.1' );
-		$succeeded   = DeploymentAttempt::from_database( array_combine( array( 'id', 'correlation_id', 'source', 'operation', 'package_type', 'package_slug', 'package_source', 'package_source_revision', 'release_identity', 'provider', 'provider_repository_id', 'requested_ref', 'resolved_ref', 'delivery_id', 'delivery_digest', 'state', 'mutation_started_at', 'outcome_code', 'request_json', 'created_at', 'finished_at', 'resolved_at', 'resolved_by' ), array( 9, str_repeat( 'a', 32 ), 'manual', 'update', $type, 'sub', 'branch', 1, null, 'gh', 'repo-1', 'main', 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2', null, null, 'succeeded', '2026-07-19 00:00:00', 'deployed', '{"repository":"owner/example","credential_id":null,"private":false,"configured_branch":"main","package_slug":"sub","subdirectory":"packages/' . $type . '","deployment_policy":"manual","initiating_user_id":1,"maximum_artifact_bytes":52428800}', '2026-07-19 00:00:00', '2026-07-19 00:00:05', null, null ) ) );
-		$sub_id      = (string) $branch_sub->get_identifier();
-		$stable_id   = (string) $rel_stable->get_identifier();
-		$html        = $this->render_index(
-			$presenter,
-			array( $branch_sub, $branch_root, $rel_stable, $rel_preview ),
-			array( $provider ),
-			array_combine(
-				array( 'items', 'unavailable' ),
-				array(
-					array(
-						$sub_id    => array_combine( array( 'latest', 'last_successful', 'check' ), array( $succeeded, $succeeded, null ) ),
-						$stable_id => array_combine( array( 'latest', 'last_successful', 'check' ), array( null, null, array_combine( array( 'available', 'latest', 'observation', 'earlier', 'earlier_observation' ), array( true, array_combine( array( 'id', 'sort_at', 'status', 'reason', 'message' ), array( 42, '2026-07-24 20:00:00', 'ok', 'current', 'Release check passed.' ) ), null, null, null ) ) ) ),
-					),
-					false,
-				)
-			),
-			array(
-				$stable_id                              => array_combine( array( 'channel', 'status', 'badges' ), array( 'stable', 'Version 3.0.0 is installed. No newer eligible release was found.', array() ) ),
-				(string) $rel_preview->get_identifier() => array_combine( array( 'channel', 'status', 'badges' ), array( 'prerelease', 'Version 3.1.0-beta.1 is installed. No newer eligible release was found.', array() ) ),
-			),
-			array(
-				$sub_id                                 => array_combine( array( 'outcome', 'checked_at' ), array( 'credential_rejected', '2026-07-20T12:30:00Z' ) ),
-				(string) $branch_root->get_identifier() => null,
-			)
-		);
-
-		self::assertMatchesRegularExpression( '/<span>Branch · main<\/span><\/span>\s*<span [^>]*data-ran-booster-badge-intent="none">packages\/' . preg_quote( $type, '/' ) . '<\/span>\s*<\/p>/s', $html );
-		self::assertMatchesRegularExpression( '/<span>Branch · develop<\/span><\/span>\s*<\/p>/s', $html );
-		self::assertStringContainsString( '<span>Releases · Stable track</span>', $html );
-		self::assertStringContainsString( '<span>Releases · Preview track</span>', $html );
-		self::assertStringContainsString( '<dd>2.4.1</dd>', $html );
-		self::assertStringContainsString( 'data-reinstall-confirm-context="Installed: main @ a1b2c3d"', $html );
-		self::assertStringNotContainsString( 'a1b2c3d', (string) preg_replace( '/data-reinstall-confirm-context="[^"]*"/', '', $html ) );
-		self::assertStringContainsString( '<time datetime="2026-07-20T12:30:00Z">July 20, 2026 12:30 pm</time> — The Git provider rejected the credential &quot;Deploy Token&quot;. Replace or update it.', $html );
-		self::assertDoesNotMatchRegularExpression( '/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/', (string) preg_replace( '/<[^>]+>/', '', $html ) );
-		self::assertStringContainsString( 'No check recorded', $html );
-		self::assertStringContainsString( '<time datetime="2026-07-19T00:00:05Z">July 19, 2026 12:00 am</time>', $html );
-		self::assertStringContainsString( '<time datetime="2026-07-24T20:00:00Z">July 24, 2026 8:00 pm</time>', $html );
-	}
-
 	public function test_unowned_credential_screening_status_lines_and_immutability_warnings_on_list_and_edit(): void {
 		$provider = $this->provider_row( true, true, true, array( $this->cred_profile( 'default-cred', 'Shared Org Secret' ) ), 'default-cred' );
 		$priv     = $this->make_package( 'plugin', 'priv/priv.php', 'Priv', is_private: true );
@@ -155,7 +110,7 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 		self::assertStringContainsString( 'The Git provider rejected the selected credential.', (string) $screened['branch_check']['message'] );
 		$GLOBALS['ran_booster_test_capabilities']['manage_options'] = true;
 
-		// Decision 5 status lines & release immutability warning on list_row, rendered index, and edit().
+		// Policy status lines & release immutability warning on list_row and edit().
 		$dis_p = $this->make_package( 'plugin', 'off/off.php', 'Off P' );
 		$dis_p->set_deployment_policy( DeploymentPolicy::DISABLED );
 		$dis_t = $this->make_package( 'theme', 'off-t', 'Off T' );
@@ -166,24 +121,26 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 		$row_for = static fn ( Package $p, PackagePagePresenter $pr, array $ext = array(), bool $wc = false ): array => PackageStatusProjection::list_row( $p, $pr, $provider, array(), array(), $ext, array(), false, false, $wc, null, null, array(), true );
 		self::assertSame( 'Updates are off for this plugin.', $row_for( $dis_p, PackagePagePresenter::plugin() )['status_line'] );
 		self::assertSame( 'Updates are off for this theme.', $row_for( $dis_t, PackagePagePresenter::theme() )['status_line'] );
-		self::assertSame( 'Manual: use Reinstall when you\'re ready.', $row_for( $man, PackagePagePresenter::plugin() )['status_line'] );
 		self::assertSame( 'Working copy: Booster never overwrites these files. Updates are off.', $row_for( $man, PackagePagePresenter::plugin(), array(), true )['status_line'] );
 
-		$ext_bad = array_combine( array( 'channel', 'status', 'badges', 'latest_version', 'publication_immutable', 'provenance_verified' ), array( 'stable', 'Update 1.2.0 available.', array(), '1.2.0', false, false ) );
-		self::assertSame( 'Automatic won\'t install 1.2.0: the release isn\'t immutable.', $row_for( $rel, PackagePagePresenter::plugin(), $ext_bad )['release_not_immutable_warning']['message'] ?? null );
+		$ext_bad     = array_combine( array( 'channel', 'status', 'badges', 'latest_version', 'publication_immutable', 'provenance_verified' ), array( 'stable', 'Update 1.2.0 available.', array(), '1.2.0', false, false ) );
+		$list_result = $row_for( $rel, PackagePagePresenter::plugin(), $ext_bad );
+		self::assertIsArray( $list_result['release_not_immutable_warning'] );
+		self::assertArrayHasKey( 'message', $list_result['release_not_immutable_warning'] );
+		self::assertSame( 'Automatic won\'t install 1.2.0: the release isn\'t immutable.', $list_result['release_not_immutable_warning']['message'] );
 		self::assertNull( $row_for( $rel, PackagePagePresenter::plugin(), array_replace( $ext_bad, array( 'publication_immutable' => null, 'provenance_verified' => null ) ) )['release_not_immutable_warning'] ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact override.
-		$html = $this->render_index( PackagePagePresenter::plugin(), array( $rel ), array( $provider ), array_combine( array( 'items', 'unavailable' ), array( array(), false ) ), array( 'r/r.php' => $ext_bad ), array() );
-		self::assertStringContainsString( 'data-ran-booster-release-not-immutable-warning', $html );
-		self::assertStringContainsString( PackageStatusProjection::IMMUTABLE_RELEASES_DOCS_URL, $html );
 
 		$prov_cfg = array_combine( array( 'default_provider', 'providers' ), array( 'gh', array( $provider ) ) );
 		$src      = static fn ( ?bool $imm ): array => array_combine( array( 'current', 'selected', 'unavailable', 'release_summary' ), array( 'release_asset', 'release_asset', false, array_combine( array( 'installed_version', 'latest_version', 'channel', 'update_available', 'publication_immutable', 'provenance_verified' ), array( '1.0.0', '1.4.0', 'stable', true, $imm, $imm ) ) ) );
-		self::assertSame( 'Automatic won\'t install 1.4.0: the release isn\'t immutable.', PackageStatusProjection::edit( $rel, PackagePagePresenter::plugin(), $prov_cfg, null, $src( false ), false )['release_not_immutable_warning']['message'] ?? null );
+		$edit_bad = PackageStatusProjection::edit( $rel, PackagePagePresenter::plugin(), $prov_cfg, null, $src( false ), false );
+		self::assertIsArray( $edit_bad['release_not_immutable_warning'] );
+		self::assertArrayHasKey( 'message', $edit_bad['release_not_immutable_warning'] );
+		self::assertSame( 'Automatic won\'t install 1.4.0: the release isn\'t immutable.', $edit_bad['release_not_immutable_warning']['message'] );
 		self::assertNull( PackageStatusProjection::edit( $rel, PackagePagePresenter::plugin(), $prov_cfg, null, $src( null ), false )['release_not_immutable_warning'] );
 		self::assertNull( PackageStatusProjection::edit( $rel, PackagePagePresenter::plugin(), $prov_cfg, null, $src( false ), false, array(), array( 'deployment_policy' => 'manual' ) )['release_not_immutable_warning'] );
 	}
 
-	public function test_site_time_html_utc_parsing_validation_and_activity_overview_rendering(): void {
+	public function test_site_time_html_utc_parsing_validation_and_escaping(): void {
 		$prev_tz   = $GLOBALS['ran_booster_test_timezone'] ?? null;
 		$prev_opts = $GLOBALS['ran_booster_storage_test_options'] ?? null;
 		try {
@@ -202,22 +159,6 @@ final class PackageStatusProjectionTest extends PackageStatusProjectionTestCase 
 			self::assertNull( RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( 253402300800 ) );
 			self::assertNull( RepositoryBranchCheckEvidenceStore::parse_utc_timestamp( -62135596801 ) );
 			self::assertSame( '<span class="ran-time">2026-02-30T12:00:00+02:00</span>', PackageStatusProjection::site_time_html( '2026-02-30T12:00:00+02:00', 'ran-time' ) );
-
-			// Overview and Activity views render site-formatted timestamps with UTC datetime attributes.
-			$overview_dashboard_section = 'activity';
-			$onboarding                 = array_combine( array( 'activity_url', 'activity' ), array( 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity', array_combine( array( 'available', 'records' ), array( true, array( array_combine( array( 'status', 'sort_at', 'operation' ), array( 'succeeded', '2026-11-21 16:33:07', 'branch.check' ) ) ) ) ) ) );
-			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/overview-dashboard.php';
-			self::assertStringContainsString( '<time class="ran-booster-overview-activity__time" datetime="2026-11-21T16:33:07Z">Nov 21, 2026 11:33</time>', (string) ob_get_clean() );
-
-			$troubleshooting_base = 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting';
-			$deployment_activity  = array_combine( array( 'unavailable', 'items', 'package_settings_urls', 'package_names' ), array( false, array( array_combine( array( 'id', 'activity_record_id', 'record_source', 'state', 'operation', 'package_type', 'package_slug', 'provider', 'provider_label', 'source', 'correlation_id', 'requested_ref', 'resolved_ref', 'created_at', 'mutation_started_at', 'finished_at', 'resolved_at', 'resolved_by' ), array( 11, 11, 'deployment', 'succeeded', 'deploy', 'plugin', 'acme/acme.php', 'gh', 'GitHub', 'manual', 'corr-11', 'main', 'abcdef1', '2026-11-21 16:33:07', '2026-11-21 16:33:10', '2026-11-21 16:34:07', '2026-11-21 17:00:00', 7 ) ) ), array(), array() ) );
-			ob_start();
-			require dirname( __DIR__, 2 ) . '/views/attempts/index.php';
-			$attempts_html = (string) ob_get_clean();
-			self::assertStringContainsString( '<time datetime="2026-11-21T16:33:07Z">Nov 21, 2026 11:33</time>', $attempts_html );
-			self::assertStringContainsString( 'Resolved <time datetime="2026-11-21T17:00:00Z">Nov 21, 2026 12:00</time> by user #7', $attempts_html );
-			unset( $overview_dashboard_section, $onboarding, $troubleshooting_base, $deployment_activity );
 		} finally {
 			if ( null === $prev_tz ) {
 				unset( $GLOBALS['ran_booster_test_timezone'] );

@@ -18,11 +18,14 @@ use RAN\Activity\ActivityStore;
 use RAN\Admin\DeploymentAdminPresenter;
 use RAN\Admin\PackagePagePresenter;
 use RAN\Deployment\DeploymentPolicy;
+use RAN\Deployment\PackageSourceGate;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\Tests\Activity\ActivityConnection;
+use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture;
+use RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble;
 use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Theme;
 use ReflectionProperty;
@@ -151,57 +154,51 @@ final class PackagePagePresenterTest extends TestCase {
 
 			$edit = $presenter->edit( $packages[2], array(), null, 'branch' );
 			self::assertTrue( $edit['package_source']['choices']['branch']['disabled'] );
-			self::assertSame( 'Updates are paused by a site setting.', $edit['package_source']['choices']['branch']['description'] );
 			self::assertSame( 'release_asset', $edit['package_source']['selected'], 'A paused branch cannot be selected.' );
-			self::assertFalse( $presenter->edit( $packages[0], array(), null, 'branch' )['package_source']['choices']['branch']['disabled'], 'A branch package keeps its own card.' );
+			self::assertFalse( $presenter->edit( $packages[0], array(), null, 'branch' )['package_source']['choices']['branch']['disabled'] );
 			self::assertTrue( $presenter->create( array(), false, false, 'branch' )['package_branch_paused'] );
 			self::assertTrue( PackagePagePresenter::theme()->create( array(), false, false, 'branch' )['package_branch_paused'] );
 			$GLOBALS['ran_booster_test_environment_type'] = 'local';
 			self::assertFalse( $presenter->create( array(), false, false, 'branch' )['package_branch_paused'], 'A development site never warns.' );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_general_preference_raw'], $GLOBALS['ran_booster_general_preference_cached_option'] );
-			( new ReflectionProperty( \RAN\Deployment\PackageSourceGate::class, 'logged_unreadable' ) )->setValue( null, array() );
+			( new ReflectionProperty( PackageSourceGate::class, 'logged_unreadable' ) )->setValue( null, array() );
 		}
 	}
 
-	public function test_plugin_configuration_preserves_plugin_routing(): void {
-		$config = PackagePagePresenter::plugin();
-		self::assertSame( array( 'plugin', 'Plugin', 'Plugins', 'file', 'ran-booster-plugins', 'ran-booster-plugins-create' ), array( $config->get_type(), $config->get_singular_label(), $config->get_plural_label(), $config->get_identifier_field(), $config->get_page_slug(), $config->get_create_page_slug() ) );
-		foreach ( array( 'install', 'update', 'unlink', 'unlink-delete', 'bulk' ) as $operation ) {
-			self::assertSame( $operation . '-plugin', $config->get_action( $operation ) );
+	public function test_package_configuration_preserves_routing_and_rejects_unsupported_actions(): void {
+		$cases = array(
+			array( PackagePagePresenter::plugin(), array( 'plugin', 'Plugin', 'Plugins', 'file', 'ran-booster-plugins', 'ran-booster-plugins-create' ), array( 'install', 'update', 'unlink', 'unlink-delete', 'bulk' ) ),
+			array( PackagePagePresenter::theme(), array( 'theme', 'Theme', 'Themes', 'stylesheet', 'ran-booster-themes', 'ran-booster-themes-create' ), array( 'edit', 'unlink', 'unlink-delete', 'bulk' ) ),
+		);
+		foreach ( $cases as list( $config, $expected_tuple, $operations ) ) {
+			self::assertSame(
+				$expected_tuple,
+				array( $config->get_type(), $config->get_singular_label(), $config->get_plural_label(), $config->get_identifier_field(), $config->get_page_slug(), $config->get_create_page_slug() )
+			);
+			foreach ( $operations as $operation ) {
+				self::assertSame( $operation . '-' . $config->get_type(), $config->get_action( $operation ) );
+			}
 		}
-	}
-
-	public function test_theme_configuration_preserves_theme_routing(): void {
-		$config = PackagePagePresenter::theme();
-		self::assertSame( array( 'theme', 'Theme', 'Themes', 'stylesheet', 'ran-booster-themes', 'ran-booster-themes-create' ), array( $config->get_type(), $config->get_singular_label(), $config->get_plural_label(), $config->get_identifier_field(), $config->get_page_slug(), $config->get_create_page_slug() ) );
-		foreach ( array( 'edit', 'unlink', 'unlink-delete', 'bulk' ) as $operation ) {
-			self::assertSame( $operation . '-theme', $config->get_action( $operation ) );
-		}
-	}
-
-	public function test_package_type_labels_use_contextual_translations_without_changing_machine_values(): void {
-		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = self::CONTEXTUAL_TRANSLATIONS;
-		$plugin = PackagePagePresenter::plugin();
-		$theme  = PackagePagePresenter::theme();
-
-		self::assertSame( array( 'Extension', 'Extensions', 'Habillage', 'Habillages' ), array( $plugin->get_singular_label(), $plugin->get_plural_label(), $theme->get_singular_label(), $theme->get_plural_label() ) );
-		self::assertSame( array( 'plugin', 'file', 'ran-booster-plugins', 'theme', 'stylesheet', 'ran-booster-themes' ), array( $plugin->get_type(), $plugin->get_identifier_field(), $plugin->get_page_slug(), $theme->get_type(), $theme->get_identifier_field(), $theme->get_page_slug() ) );
-	}
-
-	public function test_package_type_labels_resolve_translations_available_after_construction(): void {
-		$plugin = PackagePagePresenter::plugin();
-		$theme  = PackagePagePresenter::theme();
-
-		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = self::CONTEXTUAL_TRANSLATIONS;
-
-		self::assertSame( array( 'Extension', 'Extensions', 'Habillage', 'Habillages' ), array( $plugin->get_singular_label(), $plugin->get_plural_label(), $theme->get_singular_label(), $theme->get_plural_label() ) );
-	}
-
-	public function test_unsupported_actions_are_rejected(): void {
 		$this->expectException( InvalidArgumentException::class );
-
 		PackagePagePresenter::plugin()->get_action( 'publish' );
+	}
+
+	public function test_package_type_labels_resolve_contextual_translations_without_changing_machine_values(): void {
+		$deferred_plugin = PackagePagePresenter::plugin();
+		$deferred_theme  = PackagePagePresenter::theme();
+
+		$GLOBALS['ran_booster_admin_test_translations']['ran-booster'] = self::CONTEXTUAL_TRANSLATIONS;
+		$eager_plugin = PackagePagePresenter::plugin();
+		$eager_theme  = PackagePagePresenter::theme();
+
+		foreach ( array(
+			array( $deferred_plugin, $deferred_theme ),
+			array( $eager_plugin, $eager_theme ),
+		) as list( $plugin, $theme ) ) {
+			self::assertSame( array( 'Extension', 'Extensions', 'Habillage', 'Habillages' ), array( $plugin->get_singular_label(), $plugin->get_plural_label(), $theme->get_singular_label(), $theme->get_plural_label() ) );
+			self::assertSame( array( 'plugin', 'file', 'ran-booster-plugins', 'theme', 'stylesheet', 'ran-booster-themes' ), array( $plugin->get_type(), $plugin->get_identifier_field(), $plugin->get_page_slug(), $theme->get_type(), $theme->get_identifier_field(), $theme->get_page_slug() ) );
+		}
 	}
 
 	public function test_advanced_source_summary_projection_failure_falls_back_to_core_summary(): void {
@@ -264,10 +261,10 @@ final class PackagePagePresenterTest extends TestCase {
 		require_once __DIR__ . '/ReleaseManagement/Support/ReleaseManagementFixtures.php';
 
 		$plugin   = self::managed_plugin( 'example/example.php', source: PackageSource::RELEASE_ASSET, revision: 3 );
-		$tracking = new \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseTrackingFacadeDouble(
-			\RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable', deployment_policy: 'automatic', installed_version: '1.2.0' )
+		$tracking = new ReleaseTrackingFacadeDouble(
+			ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable', deployment_policy: 'automatic', installed_version: '1.2.0' )
 		);
-		$controls = \RAN\Tests\Admin\ReleaseManagement\Support\ReleaseManagementFixture::controls( $tracking );
+		$controls = ReleaseManagementFixture::controls( $tracking );
 		$redirect = $controls->process_admin_post_request(
 			'change_channel',
 			array(

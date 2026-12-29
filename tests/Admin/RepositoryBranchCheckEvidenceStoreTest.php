@@ -59,17 +59,11 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 						$this->last_error = 'SQL failure';
 						return false;
 					}
-					if ( str_starts_with( $sql, 'INSERT IGNORE' ) ) {
-						if ( null !== $this->stored ) {
-							return 0;
-						}
+					if ( str_starts_with( $sql, 'INSERT IGNORE' ) && null === $this->stored ) {
 						$this->stored = is_string( $args[2] ?? null ) ? $args[2] : null;
 						return 1;
 					}
-					if ( str_starts_with( $sql, 'UPDATE' ) ) {
-						if ( ( $args[3] ?? null ) !== $this->stored ) {
-							return 0;
-						}
+					if ( str_starts_with( $sql, 'UPDATE' ) && ( $args[3] ?? null ) === $this->stored ) {
 						$this->stored = is_string( $args[1] ?? null ) ? $args[1] : null;
 						return 1;
 					}
@@ -101,17 +95,16 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 			}
 
 			$database->fail_writes = true;
-			self::assert_throws( RuntimeException::class, static fn () => $store->bump_provider_generation( 'gh' ), 'Failed CAS writes must throw after exhausting retries.', self::SAVE_ERROR );
+			self::assert_throws( RuntimeException::class, static fn () => $store->bump_provider_generation( 'gh' ), 'Failed CAS writes must throw.', self::SAVE_ERROR );
 
-			$prepare_only     = new class() {
+			$prepare_only = new class() {
 				public function prepare(): void {}
 			};
-			$broken_databases = array(
+			foreach ( array(
 				'null'         => null,
 				'stdClass'     => new \stdClass(),
 				'prepare-only' => $prepare_only,
-			);
-			foreach ( $broken_databases as $label => $broken ) {
+			) as $label => $broken ) {
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Verify unusable database connections fail closed.
 				$GLOBALS['wpdb'] = $broken;
 				self::assert_throws( RuntimeException::class, static fn () => $store->bump_profile_generation( 'gh', 'profile-a' ), "Unusable database ({$label}) must fail closed.", self::SAVE_ERROR );
@@ -144,11 +137,10 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 
 		self::record_check( $store, $package, 'verified' );
 		$evidence = $store->find( 'plugin', $package, 'profile-a' );
-		self::assertNotNull( $evidence );
+		self::assertIsArray( $evidence );
 		self::assertSame( 'verified', $evidence['outcome'] );
 		self::assertNull( $store->find( 'plugin', $package, 'profile-b' ) );
 
-		// Profile and provider generation bumps share one bounded generation counter and invalidate evidence.
 		$store->bump_profile_generation( provider: 'gh', profile_id: 'profile-a' );
 		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 		self::record_check( $store, $package, 'verified' );
@@ -158,7 +150,6 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		self::assertArrayNotHasKey( 'profile_generations', $store->records );
 		self::assertArrayNotHasKey( 'provider_generations', $store->records );
 
-		// Evidence written with a pre-mutation profile fingerprint stays invalid after a profile bump.
 		$profile = $store->profile_fingerprint_for( $package, 'profile-a' );
 		$store->bump_profile_generation( 'gh', 'profile-a' );
 		$store->begin_check( 'plugin', $package, 'profile-a' );
@@ -186,27 +177,29 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		self::record_check( $store, $package, 'verified' );
 		$before = $store->find( 'plugin', $package, 'profile-a' );
 		self::assertNotNull( $before );
-		// Every save, including Save and reinstall and a save with no change, raises the source revision.
 		$package->set_source( PackageSource::BRANCH, 2 );
 		$package->set_source( PackageSource::BRANCH, 3 );
 		self::assertSame( $before, $store->find( 'plugin', $package, 'profile-a' ) );
 
 		self::record_check( $store, $package, 'unable_to_check' );
-		self::assertSame( 'unable_to_check', $store->find( 'plugin', $package, 'profile-a' )['outcome'] ?? null );
+		$unable = $store->find( 'plugin', $package, 'profile-a' );
+		self::assertIsArray( $unable );
+		self::assertSame( 'unable_to_check', $unable['outcome'] );
 		self::assertCount( 1, $store->records['records'] );
 
 		self::record_check( $store, $package, 'branch_unavailable' );
 		$evidence = $store->find( 'plugin', $package, 'profile-a' );
-		self::assertSame( 'branch_unavailable', $evidence['outcome'] ?? null );
-		self::assertMatchesRegularExpression( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', (string) ( $evidence['checked_at'] ?? '' ) );
+		self::assertIsArray( $evidence );
+		self::assertSame( 'branch_unavailable', $evidence['outcome'] );
+		self::assertMatchesRegularExpression( '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/', $evidence['checked_at'] );
 		self::assertNull( $store->find( 'plugin', $package, 'profile-b' ) );
 
 		$package->set_subdirectory( 'inner' );
-		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ), 'A changed subfolder is not what was checked.' );
+		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 		$package->set_subdirectory( '' );
 		self::assertNotNull( $store->find( 'plugin', $package, 'profile-a' ) );
 		$package->set_repository( new ManagedRepository( 'gh', 'owner/example', '42', 'gone' ) );
-		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ), 'A changed branch is not what was checked.' );
+		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 	}
 
 	public function test_clear_invalidates_an_in_flight_check_before_it_can_record_stale_evidence(): void {
@@ -224,9 +217,8 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		$fresh = $store->profile_fingerprint_for( $package, 'profile-a' );
 		$store->begin_check( 'plugin', $package, 'profile-a' );
 		$store->record( 'plugin', $package, 'profile-a', 'verified', $fresh );
-
 		$evidence = $store->find( 'plugin', $package, 'profile-a' );
-		self::assertNotNull( $evidence );
+		self::assertIsArray( $evidence );
 		self::assertSame( 'verified', $evidence['outcome'] );
 	}
 
@@ -255,26 +247,21 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 	}
 
 	public function test_deferred_subdirectory_and_missing_path_observations_update_activity_summary(): void {
-		$deferred_store   = new InMemoryRepositoryBranchCheckEvidenceStore();
-		$deferred_package = self::package();
-		$deferred_act     = new ActivityStore( $deferred_store->database, 'test_activity' );
-		$deferred_ctx     = $deferred_store->activity_context( 'plugin', $deferred_package, 'branch.check' );
-		self::assertNotNull( $deferred_ctx['adoption_token'] );
-
-		self::record_check( $deferred_store, $deferred_package, 'subdirectory_deferred' );
-		$deferred_summary = $deferred_act->summary( 'plugin', $deferred_ctx['subject_identity'], $deferred_ctx['adoption_token'], $deferred_ctx['context'], 'branch.check' );
-		self::assertNotNull( $deferred_store->find( 'plugin', $deferred_package, 'profile-a' ) );
-		self::assertSame( 'verified', $deferred_summary['latest']['reason'] ?? null );
-		self::assertSame( 'succeeded', $deferred_summary['observation']['status'] ?? null );
-
 		$store    = new InMemoryRepositoryBranchCheckEvidenceStore();
 		$package  = self::package();
 		$activity = new ActivityStore( $store->database, 'test_activity' );
-		$capture  = $store->activity_context( 'plugin', $package, 'branch.check' );
-		self::assertNotNull( $capture['adoption_token'] );
+		$ctx      = $store->activity_context( 'plugin', $package, 'branch.check' );
+		self::assertNotNull( $ctx['adoption_token'] );
+
+		self::record_check( $store, $package, 'subdirectory_deferred' );
+		$deferred = $activity->summary( 'plugin', $ctx['subject_identity'], $ctx['adoption_token'], $ctx['context'], 'branch.check' );
+		self::assertNotNull( $store->find( 'plugin', $package, 'profile-a' ) );
+		self::assertSame( 'verified', $deferred['latest']['reason'] ?? null );
+		self::assertSame( 'succeeded', $deferred['observation']['status'] ?? null );
+
 		foreach ( array( 'verified', 'subdirectory_unavailable', 'unable_to_check', 'subdirectory_unverified', 'provider_unavailable' ) as $outcome ) {
 			self::record_check( $store, $package, $outcome );
-			$summary = $activity->summary( 'plugin', $capture['subject_identity'], $capture['adoption_token'], $capture['context'], 'branch.check' );
+			$summary = $activity->summary( 'plugin', $ctx['subject_identity'], $ctx['adoption_token'], $ctx['context'], 'branch.check' );
 			self::assertTrue( $summary['available'], $outcome );
 			self::assertSame( $outcome, $summary['latest']['reason'] ?? null, $outcome );
 			self::assertSame( 'verified' === $outcome ? 'verified' : 'subdirectory_unavailable', $summary['observation']['reason'] ?? null, $outcome );
@@ -291,7 +278,9 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		self::record_check( $store, $package, 'verified' );
 		self::record_check( $store, $package, $outcome );
 
-		self::assertSame( $outcome, $store->find( 'plugin', $package, 'profile-a' )['outcome'] ?? null );
+		$found = $store->find( 'plugin', $package, 'profile-a' );
+		self::assertIsArray( $found );
+		self::assertSame( $outcome, $found['outcome'] );
 		self::assertCount( 1, $store->records['records'] );
 		self::assertSame( $expected_status, $store->database->records[2]['status'] );
 		self::assertSame( 'none', $store->database->records[2]['effect'] );
@@ -314,14 +303,12 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		);
 	}
 
-	public function test_utc_timestamp_parses_only_canonical_utc_iso_timestamps(): void {
+	public function test_utc_timestamp_optional_history_failures_pre_work_capture_and_malformed_records(): void {
 		self::assertSame( ( new DateTimeImmutable( '2026-11-21T10:00:00Z', new DateTimeZone( 'UTC' ) ) )->getTimestamp(), RepositoryBranchCheckEvidenceStore::utc_timestamp( '2026-11-21T10:00:00Z' ) );
 		foreach ( array( null, '', '2026-11-21 10:00:00', '2026-02-30T10:00:00Z' ) as $index => $invalid ) {
 			self::assertNull( RepositoryBranchCheckEvidenceStore::utc_timestamp( $invalid ), "invalid #{$index}" );
 		}
-	}
 
-	public function test_optional_history_failures_do_not_suppress_fresh_verification(): void {
 		foreach ( array( 'fail_insert', 'fail_complete', 'fail_read' ) as $failure ) {
 			$store   = new InMemoryRepositoryBranchCheckEvidenceStore();
 			$package = self::package();
@@ -335,6 +322,22 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 			self::record_check( $store, $package, 'unable_to_check' );
 			self::assertSame( 'unable_to_check', $store->find( 'plugin', $package, 'profile-a' )['outcome'] ?? null, $failure );
 		}
+
+		$store   = new InMemoryRepositoryBranchCheckEvidenceStore();
+		$package = self::package();
+		self::assert_throws( RuntimeException::class, static fn () => $store->record( 'plugin', $package, 'profile-a', 'verified' ), 'Recording without begin_check must fail.', 'The repository branch check was not started.' );
+
+		$store->records = array(
+			'records' => array(
+				hash( 'sha256', "plugin\\0example/example.php\\0gh:42:11111111-1111-4111-8111-111111111111" ) => array(
+					'outcome'    => 'verified',
+					'checked_at' => '2026-08-22T00:00:00Z',
+					'target'     => array(),
+					'profile'    => array(),
+				),
+			),
+		);
+		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 	}
 
 	public function test_check_start_freezes_context_and_store_caps_records_at_two_hundred(): void {
@@ -352,9 +355,8 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 
 		$capped = new InMemoryRepositoryBranchCheckEvidenceStore();
 		for ( $index = 0; $index < 201; ++$index ) {
-			$identifier = 'example/' . $index . '.php';
-			$capped->begin_check( 'plugin', self::package( identifier: $identifier ), 'profile-a' );
-			$capped->record( 'plugin', self::package( identifier: $identifier ), 'profile-a', 'verified' );
+			$item = self::package( identifier: 'example/' . $index . '.php' );
+			self::record_check( $capped, $item, 'verified' );
 		}
 		self::assertCount( 200, $capped->records['records'] );
 		self::assertNull( $capped->find( 'plugin', self::package( identifier: 'example/0.php' ), 'profile-a' ) );
@@ -365,9 +367,7 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		$package = self::package();
 		$profile = $store->profile_fingerprint_for( $package, 'profile-a' );
 		$store->begin_check( 'plugin', $package, 'profile-a' );
-		$store->after_read = static function () use ( $store ): void {
-			$store->bump_profile_generation( 'gh', 'profile-a' );
-		};
+		$store->after_read = static fn () => $store->bump_profile_generation( 'gh', 'profile-a' );
 		$store->record( 'plugin', $package, 'profile-a', 'verified', $profile );
 		self::assertSame( 1, $store->records['generation'] );
 		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
@@ -433,24 +433,6 @@ final class RepositoryBranchCheckEvidenceStoreTest extends TestCase {
 		self::assertContains( array( RepositoryBranchCheckEvidenceStore::OPTION_NAME, 'options' ), $GLOBALS['ran_booster_branch_cache_deletes'] );
 		self::assertContains( array( 'alloptions', 'options' ), $GLOBALS['ran_booster_branch_cache_deletes'] );
 		self::assertContains( array( 'notoptions', 'options' ), $GLOBALS['ran_booster_branch_cache_deletes'] );
-		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
-	}
-
-	public function test_completion_requires_a_pre_work_capture_and_ignores_malformed_stored_records(): void {
-		$store   = new InMemoryRepositoryBranchCheckEvidenceStore();
-		$package = self::package();
-		self::assert_throws( RuntimeException::class, static fn () => $store->record( 'plugin', $package, 'profile-a', 'verified' ), 'Recording without begin_check must fail.', 'The repository branch check was not started.' );
-
-		$store->records = array(
-			'records' => array(
-				hash( 'sha256', "plugin\\0example/example.php\\0gh:42:11111111-1111-4111-8111-111111111111" ) => array(
-					'outcome'    => 'verified',
-					'checked_at' => '2026-08-22T00:00:00Z',
-					'target'     => array(),
-					'profile'    => array(),
-				),
-			),
-		);
 		self::assertNull( $store->find( 'plugin', $package, 'profile-a' ) );
 	}
 

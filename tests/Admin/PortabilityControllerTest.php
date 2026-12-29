@@ -483,7 +483,9 @@ final class PortabilityControllerTest extends TestCase {
 			$_POST = $post;
 			return $controller->handle_apply();
 		};
-		$refused  = static fn ( array $r, string $l ) => self::assertSame( array( true, 'skipped', 'The reviewed selection changed or expired. Review the Blueprint again.', 'none', array(), 0, 0 ), array( $r['success'], $r['data']['status'] ?? null, $r['data']['message'] ?? null, $r['data']['credential_state'] ?? null, $lookups->profiles, $secrets->import_calls, $bumps ), $l );
+		$refused  = static function ( array $r, string $l ) use ( $lookups, $secrets, &$bumps ): void {
+			self::assertSame( array( true, 'skipped', 'The reviewed selection changed or expired. Review the Blueprint again.', 'none', array(), 0, 0 ), array( $r['success'], $r['data']['status'] ?? null, $r['data']['message'] ?? null, $r['data']['credential_state'] ?? null, $lookups->profiles, $secrets->import_calls, $bumps ), $l );
+		};
 		foreach ( array(
 			array( 'missing nonce', array_diff_key( $reviewed, array( 'lookup_review_nonce' => true ) ) ),
 			array( 'non-string nonce', array( 'lookup_review_nonce' => array( $card_nonce_0 ) ) + $reviewed ),

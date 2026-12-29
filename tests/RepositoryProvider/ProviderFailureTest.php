@@ -28,12 +28,28 @@ final class ProviderFailureTest extends TestCase {
 
 	/** @return array<string, array{string}> */
 	public static function reason_provider(): array {
-		$cases = array();
-		foreach ( ProviderFailure::REASONS as $reason ) {
-			$cases[ $reason ] = array( $reason );
-		}
+		return array_combine( ProviderFailure::REASONS, array_map( static fn ( string $reason ): array => array( $reason ), ProviderFailure::REASONS ) );
+	}
 
-		return $cases;
+	/** @return array{provider: string, retry_at: mixed} */
+	private static function rate_limit_facts( string $provider, mixed $retry_at ): array {
+		return array(
+			'provider' => $provider,
+			'retry_at' => $retry_at,
+		);
+	}
+
+	/** @param array<string, array<int|string, mixed>> $inputs */
+	private function assert_release_rejected_invalid( array $inputs ): void {
+		foreach ( $inputs as $label => $input ) {
+			try {
+				// @phpstan-ignore argument.type (Intentionally passes malformed inputs to prove RepositoryReleaseRejected rejects invalid lists, non-release reasons, and trailing elements past MAX_FAILURES at runtime.)
+				new RepositoryReleaseRejected( $input );
+				self::fail( 'Expected InvalidArgumentException for ' . $label );
+			} catch ( InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
 	}
 
 	public function test_source_code_is_screened_without_changing_failure_behavior(): void {
@@ -79,51 +95,21 @@ final class ProviderFailureTest extends TestCase {
 		self::assertSame( $failure->deployment_outcome_code(), DeploymentOutcome::from_code( $failure->deployment_outcome_code() )->get_code() );
 	}
 
-	/** @return array<string, array{array<string, mixed>}> */
+	/** @return array<string, array{array<int|string, mixed>}> */
 	public static function invalid_value_provider(): array {
 		return array(
-			'unknown reason'   => array( array( 'reason' => 'made_up' ) ),
-			'empty reason'     => array( array( 'reason' => '' ) ),
-			'status low'       => array(
-				array(
-					'reason'      => 'http_5xx',
-					'http_status' => 99,
-				),
-			),
-			'status high'      => array(
-				array(
-					'reason'      => 'http_5xx',
-					'http_status' => 600,
-				),
-			),
-			'retry zero'       => array(
-				array(
-					'reason'      => 'rate_limited',
-					'retry_after' => 0,
-				),
-			),
-			'retry too long'   => array(
-				array(
-					'reason'      => 'rate_limited',
-					'retry_after' => 86401,
-				),
-			),
-			'reset not a time' => array(
-				array(
-					'reason'   => 'rate_limited',
-					'reset_at' => 0,
-				),
-			),
-			'expiry text'      => array(
-				array(
-					'reason'                => 'credential_expired',
-					'credential_expires_at' => 'tomorrow',
-				),
-			),
+			'unknown reason'   => array( array( 'made_up' ) ),
+			'empty reason'     => array( array( '' ) ),
+			'status low'       => array( array( 'http_5xx', 99 ) ),
+			'status high'      => array( array( 'http_5xx', 600 ) ),
+			'retry zero'       => array( array( 'rate_limited', null, 0 ) ),
+			'retry too long'   => array( array( 'rate_limited', null, 86401 ) ),
+			'reset not a time' => array( array( 'rate_limited', null, null, 0 ) ),
+			'expiry text'      => array( array( 'credential_expired', null, null, null, 'tomorrow' ) ),
 		);
 	}
 
-	/** @param array<string, mixed> $arguments */
+	/** @param array<int|string, mixed> $arguments */
 	#[DataProvider( 'invalid_value_provider' )]
 	public function test_the_constructor_rejects_unknown_reasons_and_out_of_range_facts( array $arguments ): void {
 		$this->expectException( InvalidArgumentException::class );
@@ -203,15 +189,20 @@ final class ProviderFailureTest extends TestCase {
 	}
 
 	public function test_request_failed_code_is_the_status_else_the_reason_default(): void {
-		self::assertSame( 429, ( new ProviderRequestFailed( new ProviderFailure( 'rate_limited' ) ) )->getCode() );
+		$defaults = array(
+			'rate_limited'                 => 429,
+			'dns_failed'                   => 504,
+			'credential_store_unavailable' => 503,
+			'repository_identity_changed'  => 409,
+			'repository_no_default_branch' => 422,
+			'response_invalid'             => 502,
+			'response_too_large'           => 413,
+			'credential_expired'           => 401,
+		);
+		foreach ( $defaults as $reason => $expected_code ) {
+			self::assertSame( $expected_code, ( new ProviderRequestFailed( new ProviderFailure( $reason ) ) )->getCode(), $reason );
+		}
 		self::assertSame( 403, ( new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 403 ) ) )->getCode() );
-		self::assertSame( 504, ( new ProviderRequestFailed( new ProviderFailure( 'dns_failed' ) ) )->getCode() );
-		self::assertSame( 503, ( new ProviderRequestFailed( new ProviderFailure( 'credential_store_unavailable' ) ) )->getCode() );
-		self::assertSame( 409, ( new ProviderRequestFailed( new ProviderFailure( 'repository_identity_changed' ) ) )->getCode() );
-		self::assertSame( 422, ( new ProviderRequestFailed( new ProviderFailure( 'repository_no_default_branch' ) ) )->getCode() );
-		self::assertSame( 502, ( new ProviderRequestFailed( new ProviderFailure( 'response_invalid' ) ) )->getCode() );
-		self::assertSame( 413, ( new ProviderRequestFailed( new ProviderFailure( 'response_too_large' ) ) )->getCode() );
-		self::assertSame( 401, ( new ProviderRequestFailed( new ProviderFailure( 'credential_expired' ) ) )->getCode() );
 		self::assertSame( 'The repository provider request failed.', ( new ProviderRequestFailed( new ProviderFailure( 'dns_failed' ) ) )->getMessage() );
 	}
 
@@ -279,128 +270,78 @@ final class ProviderFailureTest extends TestCase {
 	}
 
 	public function test_a_provider_reason_beats_a_misleading_exception_code_for_the_outcome(): void {
-		$carrier = new ProviderRequestFailed( new ProviderFailure( 'credential_expired', 404 ) );
-
-		self::assertSame( 'provider_credential_rejected', DeploymentOutcome::from_provider_failure( $carrier )->get_code() );
-		self::assertSame( 'provider_failed', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 0 ) )->get_code() );
-		self::assertSame( 'provider_unavailable', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 413 ) )->get_code() );
-		foreach ( array( 301, 302, 303, 307, 308 ) as $redirect_status ) {
-			self::assertSame( 'provider_redirected', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', $redirect_status ) )->get_code() );
+		self::assertSame( 'provider_credential_rejected', DeploymentOutcome::from_provider_failure( new ProviderRequestFailed( new ProviderFailure( 'credential_expired', 404 ) ) )->get_code() );
+		$outcomes_by_codes = array(
+			'provider_failed'          => array( 0 ),
+			'provider_redirected'      => array( 301, 302, 303, 307, 308 ),
+			'provider_unavailable'     => array( 408, 413, 500 ),
+			'provider_request_invalid' => array( 409, 451 ),
+		);
+		foreach ( $outcomes_by_codes as $expected => $codes ) {
+			foreach ( $codes as $code ) {
+				self::assertSame( $expected, DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', $code ) )->get_code(), (string) $code );
+			}
 		}
-		self::assertSame( 'provider_unavailable', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 408 ) )->get_code() );
-		self::assertSame( 'provider_request_invalid', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 409 ) )->get_code() );
-		self::assertSame( 'provider_request_invalid', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 451 ) )->get_code() );
-		self::assertSame( 'provider_unavailable', DeploymentOutcome::from_provider_failure( new RuntimeException( 'x', 500 ) )->get_code() );
 	}
 
 	public function test_rate_limit_copy_renders_the_retry_time_as_text(): void {
-		self::assertSame( 'The Git provider rate limit has been reached.', ( new ProviderFailure( 'rate_limited' ) )->message() );
-		self::assertSame( 'The Git provider rate limit has been reached. Try again in less than a minute.', ( new ProviderFailure( 'rate_limited', retry_after: 59 ) )->message() );
-		self::assertSame( 'The Git provider rate limit has been reached. Try again in about 1 minute.', ( new ProviderFailure( 'rate_limited', retry_after: 60 ) )->message() );
-		self::assertSame( 'The Git provider is throttling requests. Try again in about 2 minutes.', ( new ProviderFailure( 'rate_limited_secondary', retry_after: 61 ) )->message() );
-		self::assertSame( 'The Git provider rate limit has been reached. Try again in about 5 minutes.', ( new ProviderFailure( 'rate_limited', reset_at: time() + 290 ) )->message() );
-		self::assertSame( 'The Git provider rate limit has been reached.', ( new ProviderFailure( 'rate_limited', reset_at: time() - 5 ) )->message() );
-		self::assertSame( 'The Git provider rate limit has been reached.', ( new ProviderFailure( 'rate_limited', reset_at: time() + 90000 ) )->message() );
-		// A retry time on a reason that is not a rate limit is never rendered.
-		self::assertSame( 'The Git provider reported an error.', ( new ProviderFailure( 'http_5xx', 503, 120 ) )->message() );
+		$cases = array(
+			array( 'The Git provider rate limit has been reached.', new ProviderFailure( 'rate_limited' ) ),
+			array( 'The Git provider rate limit has been reached. Try again in less than a minute.', new ProviderFailure( 'rate_limited', retry_after: 59 ) ),
+			array( 'The Git provider rate limit has been reached. Try again in about 1 minute.', new ProviderFailure( 'rate_limited', retry_after: 60 ) ),
+			array( 'The Git provider is throttling requests. Try again in about 2 minutes.', new ProviderFailure( 'rate_limited_secondary', retry_after: 61 ) ),
+			array( 'The Git provider rate limit has been reached. Try again in about 5 minutes.', new ProviderFailure( 'rate_limited', reset_at: time() + 290 ) ),
+			array( 'The Git provider rate limit has been reached.', new ProviderFailure( 'rate_limited', reset_at: time() - 5 ) ),
+			array( 'The Git provider rate limit has been reached.', new ProviderFailure( 'rate_limited', reset_at: time() + 90000 ) ),
+			// A retry time on a reason that is not a rate limit is never rendered.
+			array( 'The Git provider reported an error.', new ProviderFailure( 'http_5xx', 503, 120 ) ),
+		);
+		foreach ( $cases as list( $expected, $failure ) ) {
+			self::assertSame( $expected, $failure->message() );
+		}
 	}
 
 	public function test_rate_limit_facts_prefer_a_reset_within_a_day_then_the_retry_delay(): void {
 		$now = 1_800_000_000;
 
-		self::assertSame(
-			array(
-				'provider' => 'GitHub',
-				'retry_at' => $now + 3540,
-			),
-			( new ProviderFailure( 'rate_limited', retry_after: 60, reset_at: $now + 3540 ) )->rate_limit( 'GitHub', $now )
-		);
+		self::assertSame( self::rate_limit_facts( 'GitHub', $now + 3540 ), ( new ProviderFailure( 'rate_limited', retry_after: 60, reset_at: $now + 3540 ) )->rate_limit( 'GitHub', $now ) );
 		self::assertSame( $now + 120, ( new ProviderFailure( 'rate_limited_secondary', retry_after: 120 ) )->rate_limit( 'GitHub', $now )['retry_at'] ?? null );
 		// A reset already passed or more than a day away gives way to the delay, else to no time.
 		self::assertSame( $now + 60, ( new ProviderFailure( 'rate_limited', retry_after: 60, reset_at: $now - 5 ) )->rate_limit( 'GitHub', $now )['retry_at'] ?? null );
-		self::assertSame(
-			array(
-				'provider' => 'GitHub',
-				'retry_at' => null,
-			),
-			( new ProviderFailure( 'rate_limited', reset_at: $now + 90000 ) )->rate_limit( 'GitHub', $now )
-		);
-		self::assertSame(
-			array(
-				'provider' => '',
-				'retry_at' => null,
-			),
-			( new ProviderFailure( 'rate_limited' ) )->rate_limit( '', $now )
-		);
+		self::assertSame( self::rate_limit_facts( 'GitHub', null ), ( new ProviderFailure( 'rate_limited', reset_at: $now + 90000 ) )->rate_limit( 'GitHub', $now ) );
+		self::assertSame( self::rate_limit_facts( '', null ), ( new ProviderFailure( 'rate_limited' ) )->rate_limit( '', $now ) );
 		self::assertNull( ( new ProviderFailure( 'http_5xx', 503, 120 ) )->rate_limit( 'GitHub', $now ) );
 	}
 
 	public function test_the_rate_limit_sentence_names_the_provider_and_counts_whole_minutes(): void {
 		$now = 1_800_000_000;
 
-		self::assertSame(
-			'GitHub is limiting lookups from this site. Try again in about 59 minutes.',
-			ProviderFailure::rate_limit_message(
-				array(
-					'provider' => 'GitHub',
-					'retry_at' => $now + 3500,
-				),
-				$now
-			)
-		);
-		self::assertSame(
-			'GitHub is limiting lookups from this site. Try again in about 1 minute.',
-			ProviderFailure::rate_limit_message(
-				array(
-					'provider' => 'GitHub',
-					'retry_at' => $now + 5,
-				),
-				$now
-			)
-		);
+		self::assertSame( 'GitHub is limiting lookups from this site. Try again in about 59 minutes.', ProviderFailure::rate_limit_message( self::rate_limit_facts( 'GitHub', $now + 3500 ), $now ) );
+		self::assertSame( 'GitHub is limiting lookups from this site. Try again in about 1 minute.', ProviderFailure::rate_limit_message( self::rate_limit_facts( 'GitHub', $now + 5 ), $now ) );
 		foreach ( array( null, $now, $now - 60, $now + 86401, '1800000060', 1.5 ) as $retry_at ) {
-			self::assertSame(
-				'GitHub is limiting lookups from this site. Try again later.',
-				ProviderFailure::rate_limit_message(
-					array(
-						'provider' => 'GitHub',
-						'retry_at' => $retry_at,
-					),
-					$now
-				)
-			);
+			self::assertSame( 'GitHub is limiting lookups from this site. Try again later.', ProviderFailure::rate_limit_message( self::rate_limit_facts( 'GitHub', $retry_at ), $now ) );
 		}
 		self::assertSame( 'The Git provider is limiting lookups from this site. Try again later.', ProviderFailure::rate_limit_message( null, $now ) );
-		self::assertSame(
-			'The Git provider is limiting lookups from this site. Try again later.',
-			ProviderFailure::rate_limit_message(
-				array(
-					'provider' => '',
-					'retry_at' => null,
-				),
-				$now
-			)
-		);
+		self::assertSame( 'The Git provider is limiting lookups from this site. Try again later.', ProviderFailure::rate_limit_message( self::rate_limit_facts( '', null ), $now ) );
 	}
 
 	public function test_expired_credential_copy_shows_only_the_date(): void {
 		self::assertSame( 'The credential has expired.', ( new ProviderFailure( 'credential_expired' ) )->message() );
-		self::assertSame(
-			'The credential expired on 2026-01-31.',
-			( new ProviderFailure( 'credential_expired', credential_expires_at: '2026-01-31T23:59:59Z' ) )->message()
-		);
+		self::assertSame( 'The credential expired on 2026-01-31.', ( new ProviderFailure( 'credential_expired', credential_expires_at: '2026-01-31T23:59:59Z' ) )->message() );
 	}
 
 	public function test_credential_check_copy_distinguishes_the_reasons_and_old_calls_keep_their_sentences(): void {
-		self::assertSame( 'The repository provider rejected this credential.', CredentialValidationResult::invalid()->get_display_message() );
-		self::assertSame( 'The credential has expired.', CredentialValidationResult::invalid( new ProviderFailure( 'credential_expired' ) )->get_display_message() );
-		self::assertSame( 'The credential lacks permission for this request.', CredentialValidationResult::invalid( new ProviderFailure( 'permission_denied' ) )->get_display_message() );
-		self::assertSame( 'Booster could not read the saved credential.', CredentialValidationResult::unavailable( new ProviderFailure( 'credential_store_unavailable' ) )->get_display_message() );
-		self::assertSame(
-			'The Git provider rate limit has been reached. Try again in about 2 minutes.',
-			CredentialValidationResult::rate_limited( new ProviderFailure( 'rate_limited', retry_after: 120 ) )->get_display_message()
+		$cases = array(
+			array( 'The repository provider rejected this credential.', CredentialValidationResult::invalid() ),
+			array( 'The credential has expired.', CredentialValidationResult::invalid( new ProviderFailure( 'credential_expired' ) ) ),
+			array( 'The credential lacks permission for this request.', CredentialValidationResult::invalid( new ProviderFailure( 'permission_denied' ) ) ),
+			array( 'Booster could not read the saved credential.', CredentialValidationResult::unavailable( new ProviderFailure( 'credential_store_unavailable' ) ) ),
+			array( 'The Git provider rate limit has been reached. Try again in about 2 minutes.', CredentialValidationResult::rate_limited( new ProviderFailure( 'rate_limited', retry_after: 120 ) ) ),
+			array( 'The repository provider returned an invalid credential-validation response.', CredentialValidationResult::invalid_response() ),
 		);
-		self::assertSame( 'The repository provider returned an invalid credential-validation response.', CredentialValidationResult::invalid_response()->get_display_message() );
+		foreach ( $cases as list( $expected, $result ) ) {
+			self::assertSame( $expected, $result->get_display_message() );
+		}
 		self::assertNull( CredentialValidationResult::valid()->get_display_message() );
 		self::assertNull( CredentialValidationResult::valid()->failure );
 	}
@@ -418,10 +359,7 @@ final class ProviderFailureTest extends TestCase {
 		self::assertSame( $first, $rejected->failure );
 		self::assertSame( $first, $rejected->primary_failure() );
 		self::assertSame( 'package_update_uri_invalid', $rejected->primary_reason() );
-		self::assertSame(
-			array( 'package_update_uri_invalid', 'release_version_mismatch', 'archive_php_requirement_incompatible' ),
-			$rejected->reasons()
-		);
+		self::assertSame( array( 'package_update_uri_invalid', 'release_version_mismatch', 'archive_php_requirement_incompatible' ), $rejected->reasons() );
 		self::assertSame( $first, ProviderFailure::carried( $rejected ) );
 		self::assertSame( $previous, $rejected->getPrevious() );
 		self::assertSame( 'The repository release was rejected.', $rejected->getMessage() );
@@ -433,52 +371,30 @@ final class ProviderFailureTest extends TestCase {
 		self::assertSame( array( 'cleanup_failed' ), $single->reasons() );
 		self::assertSame( 'disk_busy', $single->primary_failure()->source_code );
 
-		$many = array();
-		foreach ( array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES + 4 ) as $reason ) {
-			$many[] = new ProviderFailure( $reason );
-		}
+		$many   = array_map( static fn ( string $reason ): ProviderFailure => new ProviderFailure( $reason ), array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES + 4 ) );
 		$capped = new RepositoryReleaseRejected( $many );
 		self::assertCount( RepositoryReleaseRejected::MAX_FAILURES, $capped->failures() );
-		self::assertSame(
-			array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES ),
-			$capped->reasons()
-		);
+		self::assertSame( array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES ), $capped->reasons() );
 
 		// Elements past MAX_FAILURES must still be validated rather than skipped on early break.
-		$sixteen = array();
-		foreach ( array_slice( ProviderFailure::RELEASE_REASONS, 0, RepositoryReleaseRejected::MAX_FAILURES ) as $reason ) {
-			$sixteen[] = new ProviderFailure( $reason );
-		}
-		foreach ( array(
-			'non-release failure after cap' => array_merge( $sixteen, array( new ProviderFailure( 'http_5xx' ) ) ),
-			'non-object after cap'          => array_merge( $sixteen, array( 'invalid' ) ),
-		) as $label => $input ) {
-			try {
-				// @phpstan-ignore argument.type (Intentionally passes an invalid trailing element past MAX_FAILURES to prove full validation.)
-				new RepositoryReleaseRejected( $input );
-				self::fail( 'Expected InvalidArgumentException for ' . $label );
-			} catch ( InvalidArgumentException ) {
-				self::addToAssertionCount( 1 );
-			}
-		}
+		$sixteen = array_slice( $many, 0, RepositoryReleaseRejected::MAX_FAILURES );
+		$this->assert_release_rejected_invalid(
+			array(
+				'non-release failure after cap' => array_merge( $sixteen, array( new ProviderFailure( 'http_5xx' ) ) ),
+				'non-object after cap'          => array_merge( $sixteen, array( 'invalid' ) ),
+			)
+		);
 	}
 
 	public function test_release_rejected_rejects_empty_associative_or_non_release_inputs(): void {
-		$invalid_inputs = array(
-			'empty'          => array(),
-			'non-list'       => array( 'a' => new ProviderFailure( 'no_releases' ) ),
-			'request-reason' => array( new ProviderFailure( 'rate_limited' ) ),
-			'mixed'          => array( new ProviderFailure( 'no_releases' ), new ProviderFailure( 'http_5xx' ) ),
+		$this->assert_release_rejected_invalid(
+			array(
+				'empty'          => array(),
+				'non-list'       => array( 'a' => new ProviderFailure( 'no_releases' ) ),
+				'request-reason' => array( new ProviderFailure( 'rate_limited' ) ),
+				'mixed'          => array( new ProviderFailure( 'no_releases' ), new ProviderFailure( 'http_5xx' ) ),
+			)
 		);
-		foreach ( $invalid_inputs as $label => $input ) {
-			try {
-				// @phpstan-ignore argument.type (Intentionally passes malformed inputs to prove RepositoryReleaseRejected rejects invalid lists and non-release reasons at runtime.)
-				new RepositoryReleaseRejected( $input );
-				self::fail( 'Expected InvalidArgumentException for ' . $label );
-			} catch ( InvalidArgumentException ) {
-				self::addToAssertionCount( 1 );
-			}
-		}
 	}
 
 	public function test_package_asset_reasons_have_dedicated_operator_messages(): void {

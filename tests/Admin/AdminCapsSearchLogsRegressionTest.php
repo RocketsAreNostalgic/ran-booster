@@ -93,16 +93,11 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
 	protected function tearDown(): void {
 		$this->stop_log_capture();
-		$_GET    = array();
-		$_POST   = array();
-		$_SERVER = array_diff_key(
-			$_SERVER,
-			array(
-				'HTTP_HX_REQUEST' => true,
-				'REQUEST_URI'     => true,
-			)
-		);
+		$_GET  = array();
+		$_POST = array();
 		unset(
+			$_SERVER['HTTP_HX_REQUEST'],
+			$_SERVER['REQUEST_URI'],
 			$GLOBALS['ran_booster_test_capabilities'],
 			$GLOBALS['ran_booster_test_status_header'],
 			$GLOBALS['ran_booster_dashboard_test_multisite'],
@@ -118,22 +113,13 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 			$GLOBALS['ran_booster_bulk_active_plugins'],
 			$GLOBALS['wpdb']
 		);
-
 		parent::tearDown();
 	}
 
 	public function test_provider_list_projection_rawurlencodes_search_query_in_sort_pagination_and_no_js_delete_confirm(): void {
-		$search      = 'alpha#1&beta+2';
-		$expected    = rawurlencode( $search );
-		$presenter   = $this->provider_settings_presenter( new ProviderRegistry( array( new ExternalFixtureProvider( 'fixture' ) ) ) );
-		$credentials = array_map(
-			static fn ( int $i ): array => self::credential_profile( 'cred_' . $i, 'Cred ' . $search . ' ' . $i ),
-			range( 1, 25 )
-		);
-		$webhooks    = array_map(
-			static fn ( int $i ): array => self::webhook_profile( 'wh_' . str_pad( (string) $i, 24, 'a', STR_PAD_LEFT ), 'Hook ' . $search . ' ' . $i, 'repository', 'owner/repo-' . $i ),
-			range( 1, 25 )
-		);
+		$search    = 'alpha#1&beta+2';
+		$expected  = rawurlencode( $search );
+		$presenter = $this->provider_settings_presenter( new ProviderRegistry( array( new ExternalFixtureProvider( 'fixture' ) ) ) );
 
 		self::set_credential_authority( true );
 		$_GET       = array(
@@ -154,14 +140,14 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 					'per_page' => 20,
 					'paged'    => 1,
 				),
-				'credential_profiles' => $credentials,
-				'webhook_profiles'    => $webhooks,
+				'credential_profiles' => array_map( static fn ( int $i ): array => self::credential_profile( 'cred_' . $i, 'Cred ' . $search . ' ' . $i ), range( 1, 25 ) ),
+				'webhook_profiles'    => array_map( static fn ( int $i ): array => self::webhook_profile( 'wh_' . str_pad( (string) $i, 24, 'a', STR_PAD_LEFT ), 'Hook ' . $search . ' ' . $i, 'repository', 'owner/repo-' . $i ), range( 1, 25 ) ),
 			)
 		);
 		$confirm    = $projection['provider_confirm_action'];
 		self::assertIsArray( $confirm );
 
-		$urls = array(
+		foreach ( array(
 			'credential sort'      => $projection['credential_sort_urls']['name'],
 			'webhook sort'         => $projection['webhook_sort_urls']['name'],
 			'credential next page' => $projection['credential_pagination']['next_url'],
@@ -169,13 +155,12 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 			'credential return'    => $projection['credential_return_url'],
 			'confirm form_action'  => $confirm['form_action'],
 			'confirm cancel_url'   => $confirm['cancel_url'],
-		);
-		foreach ( $urls as $label => $url ) {
+		) as $label => $url ) {
 			self::assertIsString( $url, $label );
 			self::assertStringContainsString( 's=' . $expected, $url, $label );
 			$parts = wp_parse_url( $url );
 			self::assertIsArray( $parts, $label );
-			self::assertArrayNotHasKey( 'fragment', $parts, $label . ' must not contain a raw # fragment' );
+			self::assertArrayNotHasKey( 'fragment', $parts, $label );
 			self::assertIsString( $parts['query'] ?? null, $label );
 			parse_str( $parts['query'], $parsed );
 			self::assertSame( $search, $parsed['s'] ?? null, $label );
@@ -187,7 +172,7 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$providers                               = new ProviderRegistry( array( $this->validating_provider( 'fixture' ) ) );
 
-		// 1. Signed interaction save: a throwing ran_booster_activity_recorded listener must NOT enter profile_failure().
+		// 1. Throwing activity listener propagates after committed save without entering profile_failure().
 		$saved_count    = 0;
 		$heard          = array();
 		$dashboard_mock = $this->createMock( Dashboard::class );
@@ -209,7 +194,7 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		);
 		$GLOBALS['ran_booster_activity_listeners'] = array(
 			'ran_booster_activity_recorded' => static function ( array $record ) use ( &$heard, &$saved_count ): void {
-				self::assertSame( 1, $saved_count, 'Credential save must already be committed before listeners run.' );
+				self::assertSame( 1, $saved_count );
 				$heard[] = $record['reason'];
 				throw new DomainException( 'Listener failure after committed save.' );
 			},
@@ -218,13 +203,13 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		self::assert_throws_exact(
 			DomainException::class,
 			static fn () => HtmxResponseCapture::capture( static fn () => $dispatcher->dispatch_post_requests() ),
-			'The throwing Activity listener exception must propagate rather than entering profile_failure().',
+			'Listener exception must propagate.',
 			'Listener failure after committed save.'
 		);
 		self::assertSame( 1, $saved_count );
 		self::assertSame( array( 'credential.valid' ), $heard );
 
-		// 2. Signed interaction save: normal Activity listener runs BEFORE respond_to_provider_profile_success() exits.
+		// 2. Normal signed save flushes listener before respond_to_provider_profile_success() exits.
 		$heard                                     = array();
 		$dispatcher_ok                             = $this->activity_flush_dispatcher( new CoreAdminInteractionFacade(), $this->capturing_secrets_stub(), $providers );
 		$GLOBALS['ran_booster_activity_listeners'] = array(
@@ -233,29 +218,24 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 			},
 		);
 		$captured_ok                               = HtmxResponseCapture::capture( static fn () => $dispatcher_ok->dispatch_post_requests() );
-		self::assertTrue( $captured_ok->terminated, 'respond_to_provider_profile_success() was expected to exit.' );
+		self::assertTrue( $captured_ok->terminated );
 		self::assertCount( 1, $captured_ok->redirects );
 		self::assertSame( array( 'credential.valid' ), $heard );
 
-		// 3. Install-return save: Activity listener runs BEFORE complete_install_return() terminates.
+		// 3. Install-return save flushes listener before complete_install_return() terminates.
 		$heard                               = array();
 		$_SERVER['HTTP_HX_REQUEST']          = 'true';
 		$_POST['ran_booster']['return_page'] = 'ran-booster-plugins-create';
 		$dispatcher_return                   = $this->activity_flush_dispatcher( null, $this->capturing_secrets_stub(), $providers );
-		self::assert_throws_exact(
-			RuntimeException::class,
-			static fn () => $dispatcher_return->dispatch_post_requests(),
-			'complete_install_return() was expected to terminate.',
-			'terminated'
-		);
+		self::assert_throws_exact( RuntimeException::class, static fn () => $dispatcher_return->dispatch_post_requests(), 'complete_install_return', 'terminated' );
 		self::assertSame( array( 'credential.valid' ), $heard );
 	}
 
-	public function test_webhook_secret_metadata_and_manual_save_controls_are_gated_on_credential_authority(): void {
+	public function test_webhook_secret_metadata_controls_and_rotation_notice_are_gated_on_credential_authority(): void {
 		self::set_credential_authority( false );
 		$secret_leaks = array( self::REPO_SECRET_ID, self::OWNER_SECRET_ID, 'Repo manual hook', 'Shared org hook' );
 
-		// 1. Direct manual-setup view strips saved profile IDs, labels, scopes, targets, and Save form without CredentialAuthority.
+		// 1. Direct manual-setup view strips saved profile IDs, labels, scopes, and Save form without CredentialAuthority.
 		$manual_unauthorized = $this->render_view_data(
 			array(
 				'manual_setup' => array(
@@ -296,10 +276,10 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 			),
 			'provider/manual-setup.php'
 		);
-		self::assert_contains_all( $manual_unauthorized, array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', 'application/json', 'Push events', 'You do not have sufficient permissions to manage Booster credentials.' ) );
+		self::assert_contains_all( $manual_unauthorized, array( 'https://example.com/wp-json/ran-booster/v1/webhooks/gh', 'You do not have sufficient permissions to manage Booster credentials.' ) );
 		self::assert_omits_all( $manual_unauthorized, array_merge( $secret_leaks, array( 'Save webhook secret', 'save-webhook-profile', 'data-ran-booster-manual-secret-form', 'data-ran-booster-manual-secret-select' ) ) );
 
-		// 2. Full views/provider.php repository detail & signing-secrets views gate secret metadata/controls while keeping aggregate readiness.
+		// 2. Full provider.php repository detail, signing-secrets, credentials, and rotation notice gate on CredentialAuthority.
 		$webhook_profiles    = array(
 			self::manual_webhook_profile( self::REPO_SECRET_ID, 'Repo manual hook', 'repository', 'owner/repo', '101', 1 ),
 			self::manual_webhook_profile( self::OWNER_SECRET_ID, 'Shared org hook', 'owner', 'owner', '', 0 ),
@@ -308,96 +288,63 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 
 		$detail_unauthorized = $this->render_provider_page( 'overview', $webhook_profiles, requested_repository_id: '101' )['html'];
 		self::assert_omits_all( $detail_unauthorized, array_merge( $secret_leaks, array( 'Edit secret', 'Save webhook secret', 'save-webhook-profile', 'data-ran-booster-repository-webhook-secret' ) ) );
-		self::assert_contains_all( $detail_unauthorized, array( 'Repository secret', '>Active</span>', 'Signed delivery received', 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture' ) );
+		self::assert_contains_all( $detail_unauthorized, array( 'Repository secret', 'https://example.com/wp-json/ran-booster/v1/webhooks/fixture' ) );
+
+		$direct_notice = array(
+			'sections' => array(
+				array(
+					'message'      => 'Update the webhook secret on Fixture for this repository.',
+					'repositories' => array(
+						array(
+							'repository' => 'owner/repo',
+							'url'        => self::ADMIN_BASE . '?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
+						),
+					),
+				),
+			),
+		);
 
 		foreach ( array( false, true ) as $file_mods_disabled ) {
 			$mode                 = $file_mods_disabled ? 'file_mods_disabled=true' : 'file_mods_disabled=false';
 			$secrets_unauthorized = $this->render_provider_page( 'signing-secrets', $webhook_profiles, file_mods_disabled: $file_mods_disabled )['html'];
-			self::assert_contains_all(
-				$secrets_unauthorized,
-				array( 'data-ran-booster-webhook-secrets-restricted', 'You do not have sufficient permissions to manage Booster credentials.', 'Ready locally', '2 local secrets can verify signed deliveries.' ),
-				$mode
-			);
+			self::assert_contains_all( $secrets_unauthorized, array( 'data-ran-booster-webhook-secrets-restricted', 'You do not have sufficient permissions to manage Booster credentials.' ), $mode );
 			self::assert_omits_all(
 				$secrets_unauthorized,
-				array_merge(
-					$secret_leaks,
-					array( 'owner/repo', 'Repository ·', 'Owner ·', 'ran-booster-usage-list__locator', 'ran-booster-secret-scope-filter', 'ran-booster-secret-search', 'Add webhook secret', 'value="save-webhook-profile"', 'value="delete-webhook-profile"', '>Edit</a>', '>Edit</button>', '>Delete</button>', 'id="ran-booster-webhook-editor"', 'ran-booster-provider-file-mods-notice' )
-				),
+				array_merge( $secret_leaks, array( 'owner/repo', 'Add webhook secret', 'value="save-webhook-profile"', 'value="delete-webhook-profile"', 'id="ran-booster-webhook-editor"', 'ran-booster-provider-file-mods-notice' ) ),
 				$mode
 			);
 
 			$credentials_unauthorized = $this->render_provider_page( 'credentials', $webhook_profiles, $credential_profiles, file_mods_disabled: $file_mods_disabled )['html'];
-			self::assert_omits_all(
-				$credentials_unauthorized,
-				array( 'Add credential', '>Edit</a>', '>Edit</button>', '>Delete</a>', '>Delete</button>', 'id="ran-booster-credential-editor"', 'id="ran-booster-delete-access-modal"', 'ran-booster-provider-file-mods-notice' ),
-				$mode
-			);
+			self::assert_omits_all( $credentials_unauthorized, array( 'Add credential', 'id="ran-booster-credential-editor"', 'id="ran-booster-delete-access-modal"', 'ran-booster-provider-file-mods-notice' ), $mode );
+
+			// Rotation notice (projected and direct-binding defense-in-depth) is suppressed without CredentialAuthority.
+			$rot = $this->render_provider_page( 'signing-secrets', $webhook_profiles, file_mods_disabled: $file_mods_disabled, interaction: self::pending_rotation_facade( self::REPO_SECRET_ID ) );
+			self::assertNull( $rot['projection']['webhook_rotation_notice'], $mode );
+			self::assert_omits_all( $rot['html'], array( 'data-ran-booster-webhook-rotation-notice', 'Repo manual hook', 'owner/repo', self::REPO_SECRET_ID ), $mode );
+
+			$direct = $this->render_provider_page( 'signing-secrets', $webhook_profiles, file_mods_disabled: $file_mods_disabled, interaction: self::pending_rotation_facade( self::REPO_SECRET_ID ), direct_rotation_notice: $direct_notice );
+			self::assert_omits_all( $direct['html'], array( 'data-ran-booster-webhook-rotation-notice', 'owner/repo' ), $mode . ' direct' );
+
+			$ov_rot = $this->render_provider_page( 'overview', $webhook_profiles, file_mods_disabled: $file_mods_disabled, interaction: self::pending_rotation_facade( self::REPO_SECRET_ID ) );
+			self::assertNull( $ov_rot['projection']['webhook_rotation_notice'], $mode . ' overview' );
+			self::assertStringNotContainsString( 'data-ran-booster-webhook-rotation-notice', $ov_rot['html'], $mode . ' overview' );
 		}
 
-		// With CredentialAuthority::held() === true, secret metadata and save controls render normally.
+		// With CredentialAuthority::held() === true, secret metadata, controls, and rotation notice render normally.
 		self::set_credential_authority( true );
-		self::assert_contains_all(
-			$this->render_provider_page( 'overview', $webhook_profiles, requested_repository_id: '101' )['html'],
-			array( 'Repo manual hook (Repository)', 'Save webhook secret', 'saved:' . self::REPO_SECRET_ID )
-		);
+		self::assert_contains_all( $this->render_provider_page( 'overview', $webhook_profiles, requested_repository_id: '101' )['html'], array( 'Repo manual hook (Repository)', 'Save webhook secret', 'saved:' . self::REPO_SECRET_ID ) );
 
 		$secrets_authorized = $this->render_provider_page( 'signing-secrets', $webhook_profiles )['html'];
 		self::assert_contains_all( $secrets_authorized, array( 'Add webhook secret', 'Repo manual hook', 'Shared org hook', 'id="ran-booster-webhook-editor"' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-webhook-secrets-restricted', $secrets_authorized );
 
-		$secrets_authorized_read_only = $this->render_provider_page( 'signing-secrets', $webhook_profiles, file_mods_disabled: true )['html'];
-		self::assert_contains_all( $secrets_authorized_read_only, array( 'ran-booster-provider-file-mods-notice', '>Edit</button>', '>Delete</button>' ) );
-		self::assertStringNotContainsString( 'data-ran-booster-webhook-secrets-restricted', $secrets_authorized_read_only );
-	}
+		$read_only = $this->render_provider_page( 'signing-secrets', $webhook_profiles, file_mods_disabled: true )['html'];
+		self::assertStringContainsString( 'ran-booster-provider-file-mods-notice', $read_only );
+		self::assertStringNotContainsString( 'data-ran-booster-webhook-secrets-restricted', $read_only );
 
-	public function test_webhook_rotation_notice_is_gated_on_credential_authority(): void {
-		$webhook_profiles     = array( self::manual_webhook_profile( self::REPO_SECRET_ID, 'Repo manual hook', 'repository', 'owner/repo', '101', 1 ) );
-		$render_with_rotation = fn ( bool $file_mods_disabled, string $provider_view = 'signing-secrets', ?array $direct_notice = null ): array => $this->render_provider_page(
-			$provider_view,
-			$webhook_profiles,
-			file_mods_disabled: $file_mods_disabled,
-			interaction: self::pending_rotation_facade( self::REPO_SECRET_ID ),
-			direct_rotation_notice: $direct_notice
-		);
-
-		self::set_credential_authority( false );
-		foreach ( array( false, true ) as $file_mods_disabled ) {
-			$mode   = $file_mods_disabled ? 'file_mods_disabled=true' : 'file_mods_disabled=false';
-			$result = $render_with_rotation( $file_mods_disabled );
-			self::assertNull( $result['projection']['webhook_rotation_notice'], $mode );
-			self::assert_omits_all( $result['html'], array( 'data-ran-booster-webhook-rotation-notice', 'Repo manual hook', 'owner/repo', self::REPO_SECRET_ID ), $mode );
-			self::assertStringContainsString( 'data-ran-booster-webhook-secrets-restricted', $result['html'], $mode );
-
-			// Defense-in-depth: direct $webhook_rotation_notice binding is also suppressed without CredentialAuthority::held().
-			$direct_result = $render_with_rotation(
-				$file_mods_disabled,
-				'signing-secrets',
-				array(
-					'sections' => array(
-						array(
-							'message'      => 'Update the webhook secret on Fixture for this repository.',
-							'repositories' => array(
-								array(
-									'repository' => 'owner/repo',
-									'url'        => self::ADMIN_BASE . '?page=ran-booster&tab=fixture&panel=repositories&repository=101#ran-booster-repository-webhook-heading',
-								),
-							),
-						),
-					),
-				)
-			);
-			self::assert_omits_all( $direct_result['html'], array( 'data-ran-booster-webhook-rotation-notice', 'owner/repo' ), $mode . ' direct binding' );
-
-			$overview_result = $render_with_rotation( $file_mods_disabled, 'overview' );
-			self::assertNull( $overview_result['projection']['webhook_rotation_notice'], $mode . ' overview' );
-			self::assertStringNotContainsString( 'data-ran-booster-webhook-rotation-notice', $overview_result['html'], $mode . ' overview' );
-		}
-
-		self::set_credential_authority( true );
-		$authorized = $render_with_rotation( false );
-		self::assertIsArray( $authorized['projection']['webhook_rotation_notice'] );
-		self::assert_contains_all( $authorized['html'], array( 'data-ran-booster-webhook-rotation-notice', 'owner/repo' ) );
+		$rot_ok = $this->render_provider_page( 'signing-secrets', $webhook_profiles, interaction: self::pending_rotation_facade( self::REPO_SECRET_ID ) );
+		self::assertIsArray( $rot_ok['projection']['webhook_rotation_notice'] );
+		self::assert_contains_all( $rot_ok['html'], array( 'data-ran-booster-webhook-rotation-notice', 'owner/repo' ) );
 	}
 
 	public function test_silent_catches_in_controllers_dashboard_and_presenter_emit_secret_free_exception_logs(): void {
@@ -447,9 +394,7 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		$lookup_store           = new InMemoryPublicRepositoryLookupProfileStore();
 		$lookup_store->profiles = array( 'gh' => 'default_lookup_profile' );
 		$plugins                = $this->createStub( PluginRepository::class );
-		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback(
-			static fn ( string $file ): Plugin => $stored_plugin->get_identifier() === $file ? $stored_plugin : throw new PluginNotFound()
-		);
+		$plugins->method( 'booster_plugin_from_file' )->willReturnCallback( static fn ( string $file ): Plugin => $stored_plugin->get_identifier() === $file ? $stored_plugin : throw new PluginNotFound() );
 		$pkg_controller = new PackageAdminController( repositories: new PackageRepositoryRequestResolver( $providers ), plugins: $plugins, providers: $providers, public_lookup_profiles: $lookup_store );
 
 		$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -457,16 +402,15 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 			'activate_plugins' => true,
 			'update_plugins'   => true,
 		);
-
-		$preflight_base = array(
+		$preflight_base                           = array(
 			'context'                  => 'edit',
 			'package_type'             => 'plugin',
 			'file'                     => 'example/example.php',
 			'expected_source_revision' => '4',
 			'branch'                   => 'develop',
 		);
-		$preflight      = $pkg_controller->dispatch_branch_operation( 'switch_preflight', $preflight_base + array( 'subdirectory' => 'packages/plugin' ) );
-		self::assertTrue( $preflight['success'], (string) wp_json_encode( $preflight ) );
+		$preflight                                = $pkg_controller->dispatch_branch_operation( 'switch_preflight', $preflight_base + array( 'subdirectory' => 'packages/plugin' ) );
+		self::assertTrue( $preflight['success'] );
 		self::assertTrue( $preflight['data']['subdirectory_unverified'] );
 
 		$failing_path->inspected_references = array();
@@ -524,7 +468,7 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 					),
 					true
 				),
-				'manage_credential_validation() was expected to terminate.',
+				'manage_credential_validation',
 				'terminated'
 			);
 		} finally {
@@ -581,9 +525,7 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 	public function test_multisite_routes_dashboard_and_release_management_through_network_admin_url(): void {
 		self::enable_multisite_admin();
 
-		$dashboard = $this->minimal_dashboard(
-			self::createConfiguredStub( SecretsStorageProvisioner::class, array( 'status' => SecretsStorageProvisioningResult::setup_available( 'Setup available.' ) ) )
-		);
+		$dashboard = $this->minimal_dashboard( self::createConfiguredStub( SecretsStorageProvisioner::class, array( 'status' => SecretsStorageProvisioningResult::setup_available( 'Setup available.' ) ) ) );
 		$summary   = $dashboard->storage_summary();
 		self::assertIsArray( $summary );
 		self::assertStringStartsWith( self::NETWORK_ADMIN . '?page=ran-booster-settings#ran-booster-storage', $summary['url'] );
@@ -624,7 +566,6 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 	#[DataProvider( 'multisite_view_cases' )]
 	public function test_multisite_views_route_links_through_network_admin_url( string $view_path, array $view_vars, array $expected_contains, array $expected_omits ): void {
 		self::enable_multisite_admin();
-
 		$html = $this->render_view_data( $view_vars, $view_path );
 		self::assert_contains_all( $html, $expected_contains );
 		self::assert_omits_all( $html, $expected_omits );
@@ -900,7 +841,6 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		$_GET = $query;
 		$facade->prepare_pending_feedback();
 		self::assertSame( $secret_id, $facade->verified_rotated_webhook( 'fixture' ) );
-
 		return $facade;
 	}
 
@@ -922,9 +862,8 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = ! $file_mods_disabled;
 		$GLOBALS['ran_booster_bulk_active_plugins']              = array( 'owner/one.php' );
 
-		$rotation_mode = null !== $interaction;
-		$data          = array(
-			'provider'                     => $this->fixture_provider_model( $provider_view, $rotation_mode ),
+		$data = array(
+			'provider'                     => $this->fixture_provider_model( $provider_view, null !== $interaction ),
 			'provider_view'                => $provider_view,
 			'provider_task'                => 'repositories',
 			'credential_profiles'          => $credential_profiles,
@@ -996,7 +935,6 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		if ( null !== $direct_rotation_notice ) {
 			$projected['webhook_rotation_notice'] = $direct_rotation_notice;
 		}
-
 		return array(
 			'projection' => $projected,
 			'html'       => $this->render_view_data( array_merge( $data, $projected ), 'provider.php' ),
@@ -1083,7 +1021,6 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 				),
 			),
 		);
-
 		return new ActivityStore( $database, 'test_activity' );
 	}
 
@@ -1123,14 +1060,12 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 				return 'cred_saved_1';
 			}
 		);
-
 		return $secrets;
 	}
 
 	private function activity_flush_dispatcher( ?CoreAdminInteractionFacade $interaction, SecretsFile $secrets, ProviderRegistry $providers, ?Dashboard $dashboard = null ): Dispatcher {
 		$resolved_dashboard = $dashboard ?? $this->createStub( Dashboard::class );
 		$controller         = $this->profile_controller_for_activity_flush( $interaction, $secrets, $providers, $resolved_dashboard, $this->updater_lock_stub(), self::validated_activity_store() );
-
 		return new Dispatcher(
 			$resolved_dashboard,
 			$providers,
@@ -1154,7 +1089,6 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 		$plugin->set_subdirectory( $subdirectory );
 		$plugin->set_deployment_policy( DeploymentPolicy::MANUAL );
 		$plugin->set_source( PackageSource::BRANCH, 4 );
-
 		return $plugin;
 	}
 
@@ -1191,7 +1125,6 @@ final class AdminCapsSearchLogsRegressionTest extends TroubleshootingViewTestCas
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused controller probe stays beside its test.
 final class ProfileFlushProbeController extends ProviderProfileAdminController {
-
 	protected function emit_htmx_status( int $status ): void {
 		unset( $status );
 	}

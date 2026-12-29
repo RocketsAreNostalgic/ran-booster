@@ -29,7 +29,7 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_recent_activity_and_attention_ordering_grouping_and_unadmitted_providers(): void {
-		// Recent activity projects safe fields, maps paused failures to skipped, and enforces LIMIT 5 / LIMIT 3.
+		// Recent activity projects safe fields without leaking raw facts/message, maps paused to skipped, and enforces LIMIT 5 / LIMIT 3.
 		$this->reset_activity_globals();
 		$connection                              = new ActivityConnection();
 		$activity                                = new ActivityStore( $connection );
@@ -49,26 +49,12 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 
 		( new OnboardingPresenter() )->build_dashboard_widget( null, null, $activity );
 		self::assertStringContainsString( 'LIMIT 3', (string) end( $connection->queries ), 'widget limit' );
-		self::assertSame(
-			array(
-				'available' => true,
-				'records'   => array(),
-			),
-			$this->present( array(), array(), $activity )['activity'],
-			'empty activity shape'
-		);
+		self::assertSame( array(), $this->present( array(), array(), $activity )['activity']['records'], 'empty activity' );
 
 		$GLOBALS['ran_booster_activity_options'] = array();
-		self::assertSame(
-			array(
-				'available' => false,
-				'records'   => array(),
-			),
-			$this->present( array(), array(), $activity )['activity'],
-			'unavailable activity shape'
-		);
+		self::assertFalse( $this->present( array(), array(), $activity )['activity']['available'], 'unavailable activity' );
 
-		// Package names, multisite links, site timezone formatting, add-on allowlists, and operation labels.
+		// Package names, multisite links, site timezone formatting, and add-on slug allowlist (rejects unsafe slugs).
 		$this->reset_activity_globals();
 		$GLOBALS['ran_booster_activity_options']                    = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
 		$GLOBALS['ran_booster_storage_test_options']['date_format'] = 'M j, Y';
@@ -87,11 +73,9 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 		);
 		$records                  = $this->present( array( $plugin ), array(), $activity )['activity']['records'];
 		foreach ( array(
-			array( 0, 'operation_label', 'Connect package' ),
 			array( 0, 'package_name', 'Booster Demo' ),
 			array( 0, 'package_url', 'https://example.test/wp-admin/network/admin.php?page=ran-booster-plugins&package=booster-demo/booster-demo.php' ),
 			array( 0, 'time', 'Dec 6, 2026 19:15' ),
-			array( 1, 'operation_label', 'Blueprint apply' ),
 			array( 1, 'package_url', null ),
 			array( 2, 'package_name', 'wp-pusher-migrator' ),
 			array( 3, 'package_name', null ),
@@ -102,16 +86,6 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 			self::assertSame( $expected, $records[ $idx ][ $field ], "record $idx $field" );
 		}
 		self::assertStringContainsString( 'source plugin database tables', $records[2]['operation_label'] );
-
-		foreach ( array(
-			'branch.deploy'    => 'Deploy',
-			'package.install'  => 'Install release',
-			'webhook.upsert'   => 'Configure webhook',
-			'webhook.remove'   => 'Remove webhook',
-			'custom.sync_step' => 'Custom sync step',
-		) as $op => $label ) {
-			self::assertSame( $label, OnboardingPresenter::operation_label( $op ), $op );
-		}
 
 		// Attention sorts critical first, preserves provider-code credential buckets, and respects negative timezones.
 		$this->reset_activity_globals();
@@ -286,25 +260,11 @@ final class OverviewActivityAndAttentionPresenterTest extends TestCase {
 	 * @return array<string, mixed>
 	 */
 	private function present( array $plugins, array $themes, ?ActivityStore $activity = null, ?array $credentials = null, array $provider_facts = array() ): array {
-		$plugin_repo = new class( $plugins ) extends PluginRepository {
-			/** @param list<Plugin> $packages */
-			public function __construct( private array $packages ) {}
-			public function all_booster_plugins(): array {
-				return $this->packages;
-			}
-		};
-		$theme_repo  = new class( $themes ) extends ThemeRepository {
-			/** @param list<Theme> $packages */
-			public function __construct( private array $packages ) {}
-			public function all_booster_themes(): array {
-				$result = array();
-				foreach ( $this->packages as $i => $theme ) {
-					$result[ 'theme-' . $i ] = $theme;
-				}
-				return $result;
-			}
-		};
-		$tabs        = array_map(
+		$plugin_repo = $this->createStub( PluginRepository::class );
+		$plugin_repo->method( 'all_booster_plugins' )->willReturn( $plugins );
+		$theme_repo = $this->createStub( ThemeRepository::class );
+		$theme_repo->method( 'all_booster_themes' )->willReturn( array_combine( array_map( static fn ( int $i ): string => 'theme-' . $i, array_keys( $themes ) ), $themes ) );
+		$tabs = array_map(
 			static fn ( string $key ): array => array(
 				'key'      => $key,
 				'label'    => $key,

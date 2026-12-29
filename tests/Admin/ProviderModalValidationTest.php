@@ -11,7 +11,6 @@ namespace RAN\Tests\Admin;
 
 use DOMElement;
 use DOMNodeList;
-use DOMXPath;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use RAN\Admin\Component\RepositoryDetailRenderer;

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Rendered-view validation tests for secrets storage reset confirmation and recovery guidance.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 

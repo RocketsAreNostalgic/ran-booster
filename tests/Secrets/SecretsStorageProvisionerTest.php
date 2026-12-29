@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Secrets\EncryptedSecretsStore;
 use RAN\Secrets\PrivateLocationCandidateResolver;
@@ -118,8 +119,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Model a symlinked WordPress WP_PLUGIN_DIR in this isolated process test.
 		define( 'WP_PLUGIN_DIR', $plugins_link );
 
-		$symlink                             = $this->provisioner( $this->candidate, document_root_missing: true );
-		$symlink->use_real_plugins_directory = true;
+		$symlink              = $this->provisioner( $this->candidate, document_root: false );
+		$symlink->plugins_dir = true;
 		self::assert_result( $symlink->status(), SecretsStorageProvisioningResult::PATH_CONFIGURED, path_source: SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC );
 
 		$this->write_owned_config( $inside_real, true );
@@ -149,7 +150,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			'gid'  => posix_getegid(),
 		);
 		try {
-			$deploy = $this->provisioner( $deployed . '/ran-booster-store.json', document_root_missing: true );
+			$deploy = $this->provisioner( $deployed . '/ran-booster-store.json', document_root: false );
 			self::assert_result( $deploy->status(), SecretsStorageProvisioningResult::PATH_CONFIGURED, path_source: SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL );
 			self::assertFalse( $deploy->writer_called );
 		} finally {
@@ -170,7 +171,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 		// Without a WP-CLI config locator, Booster never guesses wp-config.php for provenance.
 		$this->make_dir( dirname( $this->candidate ) );
-		self::assert_result( $this->provisioner( $this->candidate, document_root_missing: true )->status(), $attention, 'configured_path_unsafe', $unknown_src );
+		self::assert_result( $this->provisioner( $this->candidate, document_root: false )->status(), $attention, 'configured_path_unsafe', $unknown_src );
 
 		require __DIR__ . '/fixtures/wp-cli-config-functions.php';
 		$account     = $this->root . '/www/vhosts/example';
@@ -182,7 +183,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$this->make_dir( $private );
 		$this->write_file( $config_path, self::DEFAULT_WP_CONFIG );
 
-		$provisioner       = $this->provisioner( $private . '/ran-booster-store.json', document_root_missing: true );
+		$provisioner       = $this->provisioner( $private . '/ran-booster-store.json', document_root: false );
 		$provisioner->root = $wordpress;
 
 		$manual        = "<?php\n" . $this->define_dir_statement( $private ) . "\n";
@@ -254,7 +255,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertTrue( $configured->has_configured_path() );
 	}
 
-	#[DataProvider( 'unconfigured_database_key_cases' )]
+	#[TestWith( array( true, false, 'storage_key_present_without_path' ), 'existing database key' )]
+	#[TestWith( array( false, true, 'storage_key_unavailable' ), 'unreadable database key' )]
 	public function test_unconfigured_path_with_existing_or_unreadable_database_key_refuses_setup_available( bool $key_present, bool $key_throws, string $expected_code ): void {
 		$provisioner                     = $this->provisioner();
 		$provisioner->database_key_state = $key_throws ? 'throw' : ( $key_present ? 'present' : 'absent' );
@@ -278,12 +280,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 		self::assertSame( $expected_code, $provisioner->provision()->code() );
 		self::assert_no_side_effects( $provisioner );
-	}
-
-	/** @return iterable<string, array{bool, bool, string}> */
-	public static function unconfigured_database_key_cases(): iterable {
-		yield 'existing database key' => array( true, false, 'storage_key_present_without_path' );
-		yield 'unreadable database key' => array( false, true, 'storage_key_unavailable' );
 	}
 
 	public function test_unconfigured_database_key_reset_enforces_configured_path_guard_and_allows_fresh_provisioning(): void {
@@ -364,7 +360,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 				if ( ( 'SELECT option_value FROM %i WHERE option_name = %s' === $query || 'SELECT autoload FROM %i WHERE option_name = %s' === $query )
 					&& 2 === count( $args ) && null !== $this->row
 				) {
-					$column            = 'SELECT autoload FROM %i WHERE option_name = %s' === $query ? 'autoload' : 'option_value';
+					$column            = str_contains( $query, 'autoload' ) ? 'autoload' : 'option_value';
 					$this->last_result = array( (object) array( $column => $this->row[ $column ] ) );
 					return 1;
 				}
@@ -381,7 +377,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 					$this->row = null;
 					return 1;
 				}
-
 				return 0;
 			}
 		};
@@ -418,16 +413,15 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			)
 		);
 		$provisioner = $this->provisioner();
-		$status      = $provisioner->status();
-		$pending     = $provisioner->provision();
-
-		self::assertSame( 'Stockage sécurisé prêt.', $status->message() );
-		self::assertSame( 'setup_available', $status->code() );
-		self::assertSame( $this->candidate, $status->candidate_path() );
-		self::assertSame( 'WordPress doit recharger.', $pending->message() );
-		self::assertSame( 'pending_verification', $pending->code() );
-		self::assertSame( $this->candidate, $pending->candidate_path() );
-		self::assertSame( 'Stockage chiffré incomplet.', SecretsStorageProvisioningResult::storage_needs_attention( $this->candidate, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC )->message() );
+		foreach ( array(
+			array( $provisioner->status(), 'setup_available', 'Stockage sécurisé prêt.' ),
+			array( $provisioner->provision(), 'pending_verification', 'WordPress doit recharger.' ),
+			array( SecretsStorageProvisioningResult::storage_needs_attention( $this->candidate, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ), 'storage_needs_attention', 'Stockage chiffré incomplet.' ),
+		) as [$result, $code, $message] ) {
+			self::assertSame( $message, $result->message() );
+			self::assertSame( $code, $result->code() );
+			self::assertSame( $this->candidate, $result->candidate_path() );
+		}
 	}
 
 	public function test_configured_path_diagnoses_missing_and_unsafe_directory_file_and_lock_in_english_and_translation(): void {
@@ -491,31 +485,34 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			)
 		);
 		$directory = $this->root . '/localized-access-issues';
-		$this->make_dir( $directory, 0000 );
-		try {
-			$provisioner                         = $this->provisioner( $directory . '/ran-booster-store.json' );
-			$provisioner->effective_uid_override = -1;
-			$result                              = $provisioner->status();
+		$this->make_dir( $directory );
+		$this->with_mode(
+			$directory,
+			0000,
+			function () use ( $directory ): void {
+				$provisioner                         = $this->provisioner( $directory . '/ran-booster-store.json' );
+				$provisioner->effective_uid_override = -1;
+				$result                              = $provisioner->status();
 
-			$expected = array( 'Mode : répertoire, 0000 au lieu de 0700.', 'Propriétaire PHP incorrect : répertoire.' );
-			if ( ! is_readable( $directory ) ) {
-				$expected[] = 'PHP ne peut pas lire : répertoire.';
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Guard privilege-dependent 0000 write checks when PHPUnit runs as root.
-			if ( ! is_writable( $directory ) ) {
-				$expected[] = 'PHP ne peut pas écrire : répertoire.';
-			}
-			if ( ! function_exists( 'posix_geteuid' ) || 0 !== posix_geteuid() ) {
-				self::assertCount( 4, $expected );
-			}
+				$expected = array( 'Mode : répertoire, 0000 au lieu de 0700.', 'Propriétaire PHP incorrect : répertoire.' );
+				if ( ! is_readable( $directory ) ) {
+					$expected[] = 'PHP ne peut pas lire : répertoire.';
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Guard privilege-dependent 0000 write checks when PHPUnit runs as root.
+				if ( ! is_writable( $directory ) ) {
+					$expected[] = 'PHP ne peut pas écrire : répertoire.';
+				}
+				if ( ! function_exists( 'posix_geteuid' ) || 0 !== posix_geteuid() ) {
+					self::assertCount( 4, $expected );
+				}
 
-			self::assertSame( 'storage_directory_unusable', $result->code() );
-			self::assertSame( implode( ' ', $expected ), $result->message() );
-			self::assertSame( 'ownership_mismatch', $result->diagnostic_details()['cause_code'] ?? null );
-			self::assertSame( 'directory', $result->diagnostic_details()['item'] ?? null );
-		} finally {
-			$this->set_mode( $directory, 0700 );
-		}
+				self::assertSame( 'storage_directory_unusable', $result->code() );
+				self::assertSame( implode( ' ', $expected ), $result->message() );
+				self::assertSame( 'ownership_mismatch', $result->diagnostic_details()['cause_code'] ?? null );
+				self::assertSame( 'directory', $result->diagnostic_details()['item'] ?? null );
+			},
+			0700
+		);
 	}
 
 	#[DataProvider( 'managed_storage_diagnostic_cases' )]
@@ -529,18 +526,16 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$this->make_dir( $directory );
 		$provisioner                         = $this->provisioner( $directory . '/ran-booster-store.json', $reason );
 		$provisioner->health_failure_message = $failure_message;
+		$translated_text                     = 'Diagnostic traduit : ' . $expected_code;
 
-		$english = $provisioner->status();
-		self::assert_result( $english, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, $expected_code, label: $failure_message );
-		self::assertSame( $provisioner->configured, $english->candidate_path(), $failure_message );
-		self::assertSame( $source_message, $english->message(), $failure_message );
-		self::assertStringNotContainsString( $this->root, $english->message(), $failure_message );
-
-		$this->set_translations( array( $source_message => 'Diagnostic traduit : ' . $expected_code ) );
-		$translated = $provisioner->status();
-		self::assert_result( $translated, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, $expected_code, label: $failure_message );
-		self::assertSame( $provisioner->configured, $translated->candidate_path(), $failure_message );
-		self::assertSame( 'Diagnostic traduit : ' . $expected_code, $translated->message(), $failure_message );
+		foreach ( array( array( array(), $source_message ), array( array( $source_message => $translated_text ), $translated_text ) ) as [$map, $expected_message] ) {
+			$this->set_translations( $map );
+			$result = $provisioner->status();
+			self::assert_result( $result, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, $expected_code, label: $failure_message );
+			self::assertSame( $provisioner->configured, $result->candidate_path(), $failure_message );
+			self::assertSame( $expected_message, $result->message(), $failure_message );
+			self::assertStringNotContainsString( $this->root, $result->message(), $failure_message );
+		}
 	}
 
 	/** @return iterable<string, array{0: string, 1: string, 2: string, 3?: string}> */
@@ -614,7 +609,9 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertNull( $provisioner->configuration_facts() );
 	}
 
-	#[DataProvider( 'manual_override_acceptance_cases' )]
+	#[TestWith( array( true, false, false ), 'standard manual override' )]
+	#[TestWith( array( false, false, false ), 'non-local platform manual override' )]
+	#[TestWith( array( true, true, true ), 'manual override without document root or resolver' )]
 	public function test_manual_override_is_accepted_without_automatic_eligibility_or_candidate_discovery(
 		bool $local_platform,
 		bool $resolver_throws,
@@ -624,7 +621,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$manual_file = $manual . '/ran-booster-store.json';
 		$this->make_dir( $manual );
 		$this->write_manual_config( $manual );
-		$provisioner                 = $this->provisioner( $manual_file, document_root_missing: $document_root_missing );
+		$provisioner                 = $this->provisioner( $manual_file, document_root: $document_root_missing ? false : null );
 		$provisioner->local_platform = $local_platform;
 		$provisioner->resolver_mode  = $resolver_throws ? 'throw' : 'ok';
 
@@ -633,13 +630,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( $manual_file, $result->candidate_path() );
 		self::assertFalse( $provisioner->resolver_called );
 		self::assert_no_side_effects( $provisioner );
-	}
-
-	/** @return iterable<string, array{bool, bool, bool}> */
-	public static function manual_override_acceptance_cases(): iterable {
-		yield 'standard manual override' => array( true, false, false );
-		yield 'non-local platform manual override' => array( false, false, false );
-		yield 'manual override without document root or resolver' => array( true, true, true );
 	}
 
 	public function test_configured_path_reports_authenticated_and_broken_storage_truthfully(): void {
@@ -660,13 +650,19 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$this->write_owned_config( $this->candidate );
 
 		self::assert_result(
-			$this->provisioner( $this->candidate, document_root_missing: true )->status(),
+			$this->provisioner( $this->candidate, document_root: false )->status(),
 			SecretsStorageProvisioningResult::PATH_CONFIGURED,
 			path_source: SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC
 		);
 	}
 
-	#[DataProvider( 'unsafe_configured_path_cases' )]
+	#[TestWith( array( '/wordpress/ran-booster-store.json', 'manual', false, null, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'manual storage instructions' ), 'manual inside WordPress root' )]
+	#[TestWith( array( '/wordpress/private/ran-booster-store.json', 'owned', false, null, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null ), 'automatic inside WordPress root' )]
+	#[TestWith( array( '/wordpress/.ran-booster/0123456789abcdef/ran-booster-store.json', 'owned', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null ), 'automatic inside WordPress root without document root' )]
+	#[TestWith( array( '/shared-plugins/.ran-booster/0123456789abcdef/ran-booster-store.json', 'owned', true, '/shared-plugins', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null ), 'automatic inside relocated plugins without document root' )]
+	#[TestWith( array( '/private/.ran-booster/fedcba9876543210/ran-booster-store.json', 'legacy_marker', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null ), 'leftover marker with different constant without document root' )]
+	#[TestWith( array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'ambiguous_marker', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN, null ), 'ambiguous double marker without document root' )]
+	#[TestWith( array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'unreadable', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN, null ), 'unreadable wp-config without document root' )]
 	public function test_unsafe_configured_paths_are_rejected_with_expected_provenance(
 		string $relative_path,
 		string $config_kind,
@@ -679,15 +675,13 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		if ( null !== $plugins_dir_relative || 'legacy_marker' === $config_kind ) {
 			$this->make_dir( dirname( $configured ) );
 		}
-		if ( 'unreadable' === $config_kind ) {
-			$this->set_mode( $this->config_path, 0000 );
-		} else {
+		if ( 'unreadable' !== $config_kind ) {
 			$this->write_config_variant( $config_kind, $configured );
 		}
 
-		try {
-			$provisioner                       = $this->provisioner( $configured, document_root_missing: $document_root_missing );
-			$provisioner->plugins_dir_override = null === $plugins_dir_relative ? null : $this->root . $plugins_dir_relative;
+		$assert = function () use ( $configured, $document_root_missing, $plugins_dir_relative, $expected_source, $expected_message_fragment ): void {
+			$provisioner              = $this->provisioner( $configured, document_root: $document_root_missing ? false : null );
+			$provisioner->plugins_dir = null === $plugins_dir_relative ? null : $this->root . $plugins_dir_relative;
 
 			$status = $provisioner->status();
 			self::assert_result( $status, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, 'configured_path_unsafe', $expected_source );
@@ -696,30 +690,16 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			if ( null !== $expected_message_fragment ) {
 				self::assertStringContainsString( $expected_message_fragment, $status->message() );
 			}
-		} finally {
-			if ( 'unreadable' === $config_kind ) {
-				$this->set_mode( $this->config_path, 0600 );
-			}
-		}
-	}
+		};
 
-	/** @return iterable<string, array{string, string, bool, ?string, string, ?string}> */
-	public static function unsafe_configured_path_cases(): iterable {
-		yield 'manual inside WordPress root' => array( '/wordpress/ran-booster-store.json', 'manual', false, null, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'manual storage instructions' );
-		yield 'automatic inside WordPress root' => array( '/wordpress/private/ran-booster-store.json', 'owned', false, null, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null );
-		yield 'automatic inside WordPress root without document root' => array( '/wordpress/.ran-booster/0123456789abcdef/ran-booster-store.json', 'owned', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null );
-		yield 'automatic inside relocated plugins without document root' => array( '/shared-plugins/.ran-booster/0123456789abcdef/ran-booster-store.json', 'owned', true, '/shared-plugins', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null );
-		yield 'leftover marker with different constant without document root' => array( '/private/.ran-booster/fedcba9876543210/ran-booster-store.json', 'legacy_marker', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, null );
-		yield 'ambiguous double marker without document root' => array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'ambiguous_marker', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN, null );
-		yield 'unreadable wp-config without document root' => array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'unreadable', true, null, SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN, null );
+		'unreadable' === $config_kind ? $this->with_mode( $this->config_path, 0000, $assert ) : $assert();
 	}
 
 	public function test_booster_owned_and_reformatted_markers_reject_unknown_mapping_without_granting_reset_or_custody(): void {
 		$writer = new WpConfigSecretsPathWriter();
 		$this->write_owned_config( $this->candidate );
-		$owned                           = $this->provisioner( $this->candidate );
+		$owned                           = $this->provisioner( $this->candidate, document_root: $this->wordpress_root . '/wp-content' );
 		$owned->orphaned_reset_available = true;
-		$owned->document_root_override   = $this->wordpress_root . '/wp-content';
 		$owned_status                    = $owned->status();
 
 		self::assert_result( $owned_status, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, 'configured_path_unsafe', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC );
@@ -741,17 +721,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( $reformatted, $this->read_file_bytes( $this->config_path ) );
 	}
 
-	/** @return iterable<string, array{string}> */
-	public static function unknown_provenance_direct_php_cron_cases(): iterable {
-		yield 'getenv bridge' => array(
-			"<?php\n\$dir = getenv( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' );\nif ( is_string( \$dir ) && '' !== trim( \$dir ) ) {\n\tdefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', \$dir );\n}\n",
-		);
-		yield 'literal after require' => array(
-			"<?php\nrequire __DIR__ . '/extra.php';\ndefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', @directory );\n",
-		);
-	}
-
-	#[DataProvider( 'unknown_provenance_direct_php_cron_cases' )]
+	#[TestWith( array( "<?php\n\$dir = getenv( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR' );\nif ( is_string( \$dir ) && '' !== trim( \$dir ) ) {\n\tdefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', \$dir );\n}\n" ), 'getenv bridge' )]
+	#[TestWith( array( "<?php\nrequire __DIR__ . '/extra.php';\ndefine( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', @directory );\n" ), 'literal after require' )]
 	public function test_unknown_provenance_definition_works_with_document_root_and_refuses_direct_php_cron_without_one( string $config_template ): void {
 		$private = $this->root . '/unknown-provenance';
 		$this->make_dir( $private );
@@ -764,8 +735,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assert_result( $provisioner->status(), SecretsStorageProvisioningResult::PATH_CONFIGURED, path_source: SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN );
 		$provisioner->local_platform = true;
 
-		$provisioner->document_root_missing = true;
-		$cron_status                        = $provisioner->status();
+		$provisioner->document_root = false;
+		$cron_status                = $provisioner->status();
 		self::assert_result( $cron_status, SecretsStorageProvisioningResult::STORAGE_NEEDS_ATTENTION, 'configured_path_unsafe', SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN );
 		self::assertSame( 'automatic_context_unavailable', $cron_status->diagnostic_details()['rule_code'] ?? null );
 	}
@@ -790,7 +761,7 @@ final class SecretsStorageProvisionerTest extends TestCase {
 	}
 
 	public function test_parent_configuration_uses_the_core_fallback_rule(): void {
-		self::assertTrue( $this->unlink_path( $this->config_path ) );
+		self::remove_tree( $this->config_path );
 		$parent_config = $this->root . '/wp-config.php';
 		$this->write_file( $parent_config, self::DEFAULT_WP_CONFIG, 0600 );
 		$provisioner = $this->provisioner( included: array( $parent_config ) );
@@ -801,7 +772,11 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( 'wp_config_unavailable', $provisioner->status()->code() );
 	}
 
-	#[DataProvider( 'provisioning_gate_failure_cases' )]
+	#[TestWith( array( 'multisite', false, SecretsStorageProvisioningResult::UNSUPPORTED, 'multisite_unsupported', false, false ), 'multisite unsupported' )]
+	#[TestWith( array( 'multiple_wp_configs', false, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'wp_config_unavailable', true, false ), 'multiple included wp-config files' )]
+	#[TestWith( array( 'location_unavailable', false, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'location_unavailable', true, false ), 'location unavailable retains discarded diagnostics' )]
+	#[TestWith( array( 'probe_failed', true, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'filesystem_probe_failed', true, true ), 'probe failure stops before writer' )]
+	#[TestWith( array( 'unsafe_after_probe', true, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'candidate_path_unsafe', true, true ), 'revalidation after probe stops before writer' )]
 	public function test_provisioning_gate_failures_stop_before_wp_config_mutation(
 		string $gate,
 		bool $invoke_provision,
@@ -842,15 +817,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertStringNotContainsString( $this->root, $result->message() );
 		self::assertSame( $provisioner->discarded_candidates, $result->discarded_candidates() );
 		self::assertStringNotContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $this->read_file_bytes( $this->config_path ) );
-	}
-
-	/** @return iterable<string, array{string, bool, string, string, bool, bool}> */
-	public static function provisioning_gate_failure_cases(): iterable {
-		yield 'multisite unsupported' => array( 'multisite', false, SecretsStorageProvisioningResult::UNSUPPORTED, 'multisite_unsupported', false, false );
-		yield 'multiple included wp-config files' => array( 'multiple_wp_configs', false, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'wp_config_unavailable', true, false );
-		yield 'location unavailable retains discarded diagnostics' => array( 'location_unavailable', false, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'location_unavailable', true, false );
-		yield 'probe failure stops before writer' => array( 'probe_failed', true, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'filesystem_probe_failed', true, true );
-		yield 'revalidation after probe stops before writer' => array( 'unsafe_after_probe', true, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'candidate_path_unsafe', true, true );
 	}
 
 	#[DataProvider( 'wp_config_write_failure_cases' )]
@@ -975,7 +941,9 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertDirectoryExists( dirname( $second_superseded ) );
 	}
 
-	#[DataProvider( 'sibling_recovery_discovery_cases' )]
+	#[TestWith( array( '0123456789abcdef', 'abcdef0123456789', 'absent', false ), 'absent current leaf' )]
+	#[TestWith( array( '0123456789abcdef', 'abcdef0123456789', 'lock_only', false ), 'existing managed lock does not hide sibling' )]
+	#[TestWith( array( '11111111111111111111111111111111', '22222222222222222222222222222222', 'empty_dir', true ), '128-bit leaf ignores deny stubs' )]
 	public function test_sibling_recovery_discovers_and_adopts_candidates_across_absent_locks_128_bit_leaves_and_deny_stubs(
 		string $current_leaf,
 		string $sibling_leaf,
@@ -1007,21 +975,14 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertFileExists( $sibling );
 	}
 
-	/** @return iterable<string, array{string, string, string, bool}> */
-	public static function sibling_recovery_discovery_cases(): iterable {
-		yield 'absent current leaf' => array( '0123456789abcdef', 'abcdef0123456789', 'absent', false );
-		yield 'existing managed lock does not hide sibling' => array( '0123456789abcdef', 'abcdef0123456789', 'lock_only', false );
-		yield '128-bit leaf ignores deny stubs' => array( str_repeat( '1', 32 ), str_repeat( '2', 32 ), 'empty_dir', true );
-	}
-
 	public function test_lock_only_storage_is_treated_as_empty_path_configured_and_orphan_lock_reason_is_removed(): void {
 		self::assertFalse( defined( SecretsStorageUnavailable::class . '::REASON_ORPHAN_LOCK' ) );
 
 		$this->seed_lock_only_leaf( $this->candidate );
 		$this->write_owned_config( $this->candidate );
-		$provisioner                             = $this->provisioner( $this->candidate, secrets: SecretsFileTestFactory::create( $this->candidate ) );
-		$provisioner->use_real_managed_health    = true;
-		$provisioner->use_real_plugins_directory = true;
+		$provisioner                          = $this->provisioner( $this->candidate, secrets: SecretsFileTestFactory::create( $this->candidate ) );
+		$provisioner->use_real_managed_health = true;
+		$provisioner->plugins_dir             = true;
 		try {
 			$status = $provisioner->status();
 			self::assert_result( $status, SecretsStorageProvisioningResult::PATH_CONFIGURED, 'path_configured' );
@@ -1056,7 +1017,8 @@ final class SecretsStorageProvisionerTest extends TestCase {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close non-blocking flock probe handle.
 					self::assertTrue( fclose( $probe ) );
 				}
-				return $this->unlink_path( $target );
+				self::remove_tree( $target );
+				return true;
 			}
 		);
 		self::assertTrue( $lock_held_during_temp_unlink );
@@ -1093,14 +1055,21 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			$blocked_store,
 			$adopted,
 			$base,
-			fn ( string $target ): bool => $target !== $blocked_temp && $this->unlink_path( $target )
+			static function ( string $target ) use ( $blocked_temp ): bool {
+				if ( $target === $blocked_temp ) {
+					return false;
+				}
+				self::remove_tree( $target );
+				return true;
+			}
 		);
 		self::assertFileExists( $blocked_temp );
 		self::assertFileExists( $blocked_store . '.lock' );
 		self::assertDirectoryExists( dirname( $blocked_store ) );
 	}
 
-	#[DataProvider( 'explicit_orphaned_reset_cases' )]
+	#[TestWith( array( false, 'storage_file_missing', 'Clé de stockage orpheline.' ), 'orphaned database key with translations' )]
+	#[TestWith( array( true, 'storage_key_missing', 'without its matching database key' ), 'orphaned ciphertext without database key' )]
 	public function test_explicit_reset_handles_orphaned_key_and_ciphertext_with_typed_confirmation( bool $ciphertext, string $reason, string $expected_offer_fragment ): void {
 		if ( ! $ciphertext ) {
 			$this->set_translations(
@@ -1132,13 +1101,9 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( $ciphertext ? array( $this->candidate ) : array(), $provisioner->reset_ciphertext_candidates );
 	}
 
-	/** @return iterable<string, array{bool, string, string}> */
-	public static function explicit_orphaned_reset_cases(): iterable {
-		yield 'orphaned database key with translations' => array( false, 'storage_file_missing', 'Clé de stockage orpheline.' );
-		yield 'orphaned ciphertext without database key' => array( true, 'storage_key_missing', 'without its matching database key' );
-	}
-
-	#[DataProvider( 'orphaned_reset_blocked_state_cases' )]
+	#[TestWith( array( true, true, 'storage_key_missing', 'blocked', 'no database key is available to authenticate it' ), 'missing database key blocked by prior sibling' )]
+	#[TestWith( array( true, false, 'storage_file_missing', 'available', null ), 'authenticated sibling recovery takes priority over reset' )]
+	#[TestWith( array( false, false, 'storage_key_unavailable', null, null ), 'unreadable database key preserves state without offer' )]
 	public function test_orphaned_reset_is_blocked_when_prior_material_or_unreadable_key_needs_preservation( bool $with_sibling, bool $ciphertext, string $reason, ?string $expected_offer_state, ?string $expected_message_fragment ): void {
 		$this->write_owned_config( $this->candidate );
 		if ( $with_sibling ) {
@@ -1164,14 +1129,10 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertSame( array(), $provisioner->reset_ciphertext_candidates );
 	}
 
-	/** @return iterable<string, array{bool, bool, string, ?string, ?string}> */
-	public static function orphaned_reset_blocked_state_cases(): iterable {
-		yield 'missing database key blocked by prior sibling' => array( true, true, 'storage_key_missing', 'blocked', 'no database key is available to authenticate it' );
-		yield 'authenticated sibling recovery takes priority over reset' => array( true, false, 'storage_file_missing', 'available', null );
-		yield 'unreadable database key preserves state without offer' => array( false, false, 'storage_key_unavailable', null, null );
-	}
-
-	#[DataProvider( 'unadoptable_sibling_recovery_cases' )]
+	#[TestWith( array( 1, true, false, true, 'blocked', 'does not pass' ), 'unsafe sibling' )]
+	#[TestWith( array( 2, false, false, true, 'ambiguous', null ), 'ambiguous siblings' )]
+	#[TestWith( array( 2, false, true, true, 'blocked', 'could not inspect completely' ), 'unauthenticated sibling' )]
+	#[TestWith( array( 1, false, false, false, 'blocked', 'do not pass their current Git provider policy' ), 'provider-unfit sibling' )]
 	public function test_unadoptable_sibling_does_not_produce_an_adoption_token( int $sibling_count, bool $force_unsafe, bool $authentication_fails, bool $credentials_fit, string $expected_state, ?string $expected_message_fragment ): void {
 		$this->recovery_store( 'abcdef0123456789' );
 		if ( 2 === $sibling_count ) {
@@ -1191,23 +1152,15 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		}
 	}
 
-	/** @return iterable<string, array{int, bool, bool, bool, string, ?string}> */
-	public static function unadoptable_sibling_recovery_cases(): iterable {
-		yield 'unsafe sibling' => array( 1, true, false, true, 'blocked', 'does not pass' );
-		yield 'ambiguous siblings' => array( 2, false, false, true, 'ambiguous', null );
-		yield 'unauthenticated sibling' => array( 2, false, true, true, 'blocked', 'could not inspect completely' );
-		yield 'provider-unfit sibling' => array( 1, false, false, false, 'blocked', 'do not pass their current Git provider policy' );
-	}
-
 	public function test_malformed_or_over_limit_sibling_scan_blocks_reset(): void {
 		$malformed = $this->recovery_store( 'abcdef0123456789' );
-		self::assertTrue( $this->unlink_path( $malformed . '.lock' ) );
+		self::remove_tree( $malformed . '.lock' );
 		$this->write_owned_config( $this->candidate );
 		$provisioner = $this->orphaned_reset_provisioner( $this->candidate );
 
 		$this->assert_reset_refused( $provisioner, 'storage_reset_state_changed' );
 
-		self::assertTrue( $this->unlink_path( $malformed ) );
+		self::remove_tree( $malformed );
 		for ( $index = 0; $index <= 64; ++$index ) {
 			$this->make_dir( $this->auto_base . '/' . sprintf( '%016x', $index ) );
 		}
@@ -1220,17 +1173,19 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		$this->write_owned_config( $this->candidate );
 		$provisioner = $this->orphaned_reset_provisioner( $this->candidate );
 
-		try {
-			foreach ( array(
-				'non-traversable 0600' => 0600,
-				'non-readable 0300'    => 0300,
-			) as $label => $mode ) {
-				$this->set_mode( $sibling, $mode );
-				self::assertDirectoryExists( $sibling, $label );
-				$this->assert_reset_refused( $provisioner, 'storage_reset_state_changed', label: $label );
-			}
-		} finally {
-			$this->set_mode( $sibling, 0700 );
+		foreach ( array(
+			'non-traversable 0600' => 0600,
+			'non-readable 0300'    => 0300,
+		) as $label => $mode ) {
+			$this->with_mode(
+				$sibling,
+				$mode,
+				function () use ( $sibling, $provisioner, $label ): void {
+					self::assertDirectoryExists( $sibling, $label );
+					$this->assert_reset_refused( $provisioner, 'storage_reset_state_changed', label: $label );
+				},
+				0700
+			);
 		}
 
 		self::assertSame( SecretsStorageProvisioner::RESET_CONFIRMATION, $this->assert_recovery_offer( $provisioner, 'reset_available' )['confirmation'] );
@@ -1238,44 +1193,52 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 	public function test_non_writable_wp_config_returns_manual_required_with_checked_path_for_setup_and_adoption(): void {
 		$provisioner = $this->provisioner();
-		$this->set_mode( $this->config_path, 0444 );
-		try {
-			$setup = $provisioner->status();
-			self::assert_result( $setup, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'wp_config_not_writable' );
-			self::assertSame( $this->candidate, $setup->candidate_path() );
-			self::assertFalse( $setup->can_provision_automatically() );
-			self::assert_no_side_effects( $provisioner );
-		} finally {
-			$this->set_mode( $this->config_path, 0600 );
-		}
+		$this->with_mode(
+			$this->config_path,
+			0444,
+			function () use ( $provisioner ): void {
+				$setup = $provisioner->status();
+				self::assert_result( $setup, SecretsStorageProvisioningResult::MANUAL_REQUIRED, 'wp_config_not_writable' );
+				self::assertSame( $this->candidate, $setup->candidate_path() );
+				self::assertFalse( $setup->can_provision_automatically() );
+				self::assert_no_side_effects( $provisioner );
+			}
+		);
 
 		$old = $this->recovery_store( 'abcdef0123456789' );
 		$this->write_owned_config( $this->candidate );
-		$this->set_mode( $this->config_path, 0444 );
-		try {
-			$recovery = $this->assert_recovery_offer( $this->provisioner( $this->candidate, 'storage_file_missing' ), 'manual_required' );
-			self::assertSame( $old, $recovery['candidate_path'] );
-			self::assertNull( $recovery['token'] );
-			self::assertStringContainsString( 'not writable', $recovery['message'] );
+		$this->with_mode(
+			$this->config_path,
+			0444,
+			function () use ( $old ): void {
+				$recovery = $this->assert_recovery_offer( $this->provisioner( $this->candidate, 'storage_file_missing' ), 'manual_required' );
+				self::assertSame( $old, $recovery['candidate_path'] );
+				self::assertNull( $recovery['token'] );
+				self::assertStringContainsString( 'not writable', $recovery['message'] );
 
-			$unsafe               = $this->provisioner( $this->candidate );
-			$unsafe->force_unsafe = true;
-			self::assertNull( $this->assert_recovery_offer( $unsafe, 'blocked' )['candidate_path'] );
+				$unsafe               = $this->provisioner( $this->candidate );
+				$unsafe->force_unsafe = true;
+				self::assertNull( $this->assert_recovery_offer( $unsafe, 'blocked' )['candidate_path'] );
 
-			$unfit                           = $this->provisioner( $this->candidate );
-			$unfit->recovery_credentials_fit = false;
-			self::assertNull( $this->assert_recovery_offer( $unfit, 'blocked' )['candidate_path'] );
+				$unfit                           = $this->provisioner( $this->candidate );
+				$unfit->recovery_credentials_fit = false;
+				self::assertNull( $this->assert_recovery_offer( $unfit, 'blocked' )['candidate_path'] );
 
-			$unidentified = $this->assert_recovery_offer( $this->provisioner( $this->candidate, 'storage_file_missing', included: array() ), 'manual_required' );
-			self::assertSame( $old, $unidentified['candidate_path'] );
-			self::assertStringContainsString( 'could not safely identify the wp-config.php', $unidentified['message'] );
-			self::assertStringNotContainsString( 'not writable', $unidentified['message'] );
-		} finally {
-			$this->set_mode( $this->config_path, 0600 );
-		}
+				$unidentified = $this->assert_recovery_offer( $this->provisioner( $this->candidate, 'storage_file_missing', included: array() ), 'manual_required' );
+				self::assertSame( $old, $unidentified['candidate_path'] );
+				self::assertStringContainsString( 'could not safely identify the wp-config.php', $unidentified['message'] );
+				self::assertStringNotContainsString( 'not writable', $unidentified['message'] );
+			}
+		);
 	}
 
-	#[DataProvider( 'orphaned_reset_refusal_cases' )]
+	#[TestWith( array( '/manual-moved-secrets/ran-booster-store.json', 'manual', false, false, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, true ), 'manual custom directory' )]
+	#[TestWith( array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'manual', false, false, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL ), 'manual directory matching automatic leaf shape' )]
+	#[TestWith( array( '/manual-moved-secrets/ran-booster-store.json', 'manual', true, false, SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN ), 'unknown provenance' )]
+	#[TestWith( array( '/manual-moved-secrets/ran-booster-store.json', 'manual', false, true, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL ), 'manual ciphertext with missing key' )]
+	#[TestWith( array( '/moved/.ran-booster/0123456789abcdef/ran-booster-store.json', 'owned', false, false, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ), 'retained marker moved outside automatic base' )]
+	#[TestWith( array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'reformatted', false, false, null ), 'reformatted Booster block' )]
+	#[TestWith( array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'shadowed', false, false, null ), 'shadowing define alongside Booster block' )]
 	public function test_custom_unverified_or_modified_booster_configs_refuse_reset(
 		string $relative_path,
 		string $config_kind,
@@ -1300,17 +1263,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 			self::assertStringContainsString( 'no encrypted file was found at this configured path', $offer['message'] );
 			self::assertStringContainsString( 'moved or mistyped', $offer['message'] );
 		}
-	}
-
-	/** @return iterable<string, array{0: string, 1: string, 2: bool, 3: bool, 4: ?string, 5?: bool}> */
-	public static function orphaned_reset_refusal_cases(): iterable {
-		yield 'manual custom directory' => array( '/manual-moved-secrets/ran-booster-store.json', 'manual', false, false, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, true );
-		yield 'manual directory matching automatic leaf shape' => array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'manual', false, false, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL );
-		yield 'unknown provenance' => array( '/manual-moved-secrets/ran-booster-store.json', 'manual', true, false, SecretsStorageProvisioningResult::PATH_SOURCE_UNKNOWN );
-		yield 'manual ciphertext with missing key' => array( '/manual-moved-secrets/ran-booster-store.json', 'manual', false, true, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL );
-		yield 'retained marker moved outside automatic base' => array( '/moved/.ran-booster/0123456789abcdef/ran-booster-store.json', 'owned', false, false, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC );
-		yield 'reformatted Booster block' => array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'reformatted', false, false, null );
-		yield 'shadowing define alongside Booster block' => array( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', 'shadowed', false, false, null );
 	}
 
 	public function test_real_automatic_storage_base_admits_site_base_and_refuses_moved_base(): void {
@@ -1355,6 +1307,16 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		self::assertTrue( chmod( $path, $mode ) );
 	}
 
+	/** @param callable(): void $callback */
+	private function with_mode( string $path, int $mode, callable $callback, int $restore = 0600 ): void {
+		$this->set_mode( $path, $mode );
+		try {
+			$callback();
+		} finally {
+			$this->set_mode( $path, $restore );
+		}
+	}
+
 	private function read_file_bytes( string $path ): string {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read exact local fixture bytes for boundary assertions without WordPress filesystem indirection.
 		$bytes = file_get_contents( $path );
@@ -1365,11 +1327,6 @@ final class SecretsStorageProvisionerTest extends TestCase {
 
 	private function leaf_path( string $fingerprint ): string {
 		return $this->auto_base . '/' . $fingerprint . '/ran-booster-store.json';
-	}
-
-	private function unlink_path( string $path ): bool {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-		return unlink( $path );
 	}
 
 	private function quote_php_string( string $value ): string {
@@ -1494,13 +1451,13 @@ final class SecretsStorageProvisionerTest extends TestCase {
 		?string $health_failure_reason = null,
 		?SecretsFile $secrets = null,
 		?SiteKeyStore $key_store = null,
-		bool $document_root_missing = false,
+		string|false|null $document_root = null,
 		?array $included = null
 	): TestSecretsStorageProvisioner {
 		$provisioner                        = new TestSecretsStorageProvisioner( $this->temporary_boundary, $this->wordpress_root, $this->candidate, $included ?? array( $this->config_path ), $secrets, $key_store );
 		$provisioner->configured            = $configured;
 		$provisioner->health_failure_reason = $health_failure_reason;
-		$provisioner->document_root_missing = $document_root_missing;
+		$provisioner->document_root         = $document_root;
 		return $provisioner;
 	}
 
@@ -1531,10 +1488,8 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 	public string $health_failure_message            = 'Fixture storage failure.';
 	public ?string $health_failure_reason            = null;
 	public bool $read_runtime_configuration          = false;
-	public bool $document_root_missing               = false;
-	public ?string $document_root_override           = null;
-	public ?string $plugins_dir_override             = null;
-	public bool $use_real_plugins_directory          = false;
+	public string|false|null $document_root          = null;
+	public string|true|null $plugins_dir             = null;
 	public bool $use_real_content_directory          = false;
 	public ?int $effective_uid_override              = null;
 	public bool $force_unsafe                        = false;
@@ -1652,12 +1607,12 @@ final class TestSecretsStorageProvisioner extends SecretsStorageProvisioner {
 
 	#[\Override]
 	protected function plugins_directory(): ?string {
-		return $this->use_real_plugins_directory ? parent::plugins_directory() : ( $this->plugins_dir_override ?? $this->root . '/wp-content/plugins' );
+		return true === $this->plugins_dir ? parent::plugins_directory() : ( $this->plugins_dir ?? $this->root . '/wp-content/plugins' );
 	}
 
 	#[\Override]
 	protected function document_root(): ?string {
-		return $this->document_root_missing ? null : ( $this->document_root_override ?? $this->root );
+		return false === $this->document_root ? null : ( $this->document_root ?? $this->root );
 	}
 
 	#[\Override]

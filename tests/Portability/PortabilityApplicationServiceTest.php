@@ -78,6 +78,7 @@ use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseStore;
 use RAN\WordPress\ManagedReleaseTargetRegistrar;
 use RAN\WordPress\WordPressUpdaterLock;
+use ReflectionMethod;
 use RuntimeException;
 use stdClass;
 use Throwable;
@@ -1400,6 +1401,131 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			array( 0 ),
 			array( 'acme-child' ),
 		);
+	}
+
+	public function test_assert_disabled_result_accepts_exact_readback_and_rejects_any_mismatched_management_field(): void {
+		$package = $this->package();
+		$service = $this->service();
+		$assert  = new ReflectionMethod( PortabilityApplicationService::class, 'assert_disabled_result' );
+		$make    = function (
+			DeploymentPolicy $policy = DeploymentPolicy::DISABLED,
+			string $locator = 'owner/repository',
+			string $repo_id = 'repository-id',
+			string $branch = 'main',
+			bool $is_private = false,
+			?string $credential_id = null,
+			?string $subdirectory = null,
+			string $provider = 'gh',
+			PackageSource $source = PackageSource::BRANCH
+		): Plugin {
+			$plugin = $this->wp_plugin();
+			$plugin->set_repository( new ManagedRepository( $provider, $locator, $repo_id, $branch, $is_private, $credential_id ) );
+			$plugin->set_deployment_policy( $policy );
+			$plugin->set_subdirectory( $subdirectory );
+			$plugin->set_source( $source, 1 );
+			return $plugin;
+		};
+
+		$assert->invoke( $service, array( 'package' => $make() ), $package, null, false );
+		$assert->invoke( $service, array( 'package' => $make( is_private: true, credential_id: 'target-profile' ) ), $package, 'target-profile', true );
+
+		$theme = new class() extends Theme {
+			public function __construct() {
+				$this->stylesheet = 'example/example.php';
+				$this->name       = 'Example';
+			}
+		};
+		$theme->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', true, 'target-profile' ) );
+		$theme->set_deployment_policy( DeploymentPolicy::DISABLED );
+
+		$mismatches = array(
+			'manual policy' => array( $make( DeploymentPolicy::MANUAL ), null, false ),
+			'provider'      => array( $make( is_private: true, credential_id: 'target-profile', provider: 'gitlab' ), 'target-profile', true ),
+			'type'          => array( $theme, 'target-profile', true ),
+			'source'        => array( $make( is_private: true, credential_id: 'target-profile', source: PackageSource::RELEASE_ASSET ), 'target-profile', true ),
+			'locator'       => array( $make( locator: 'owner/other', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
+			'stable id'     => array( $make( repo_id: 'other-id', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
+			'branch'        => array( $make( branch: 'develop', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
+			'credential'    => array( $make( is_private: true, credential_id: 'other-profile' ), 'target-profile', true ),
+			'privacy'       => array( $make( credential_id: 'target-profile' ), 'target-profile', true ),
+			'subdirectory'  => array( $make( is_private: true, credential_id: 'target-profile', subdirectory: 'plugin' ), 'target-profile', true ),
+		);
+		foreach ( $mismatches as $label => list( $candidate, $credential_id, $is_private ) ) {
+			self::assert_throws(
+				RuntimeException::class,
+				static fn (): mixed => $assert->invoke( $service, array( 'package' => $candidate ), $package, $credential_id, $is_private ),
+				$label . ' mismatch must fail exact target verification.'
+			);
+		}
+	}
+
+	/** @return iterable<string, array{TargetPackageAction, TargetPackageReason}> */
+	public static function non_actionable_credential_items(): iterable {
+		yield 'forged blocked row' => array( TargetPackageAction::BLOCKED, TargetPackageReason::DESTINATION_CONFLICT );
+		yield 'stale protected row' => array( TargetPackageAction::PROTECTED, TargetPackageReason::STALE_MANAGEMENT );
+	}
+
+	#[DataProvider( 'non_actionable_credential_items' )]
+	public function test_apply_item_refuses_non_actionable_credential_row_before_storage_checks( TargetPackageAction $action, TargetPackageReason $reason ): void {
+		$secrets = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::never() )->method( 'assert_managed_storage_ready' );
+		$secrets->expects( self::never() )->method( 'import_credentials_if_absent' );
+		$package    = $this->package();
+		$credential = $this->imported_credential();
+		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
+		$result     = ( new ReflectionMethod( PortabilityApplicationService::class, 'apply_item' ) )->invoke(
+			$this->service( secrets: $secrets ),
+			$blueprint,
+			new BlueprintPlanItem( $package, $action, $reason ),
+			$credential,
+			'import',
+			null,
+			null
+		);
+
+		self::assertIsArray( $result );
+		self::assertSame( 'skipped', $result['status'] );
+		self::assertSame( 'none', $result['credential_state'] );
+	}
+
+	public function test_deployment_result_maps_outcomes_and_redacts_unsafe_evidence(): void {
+		$method  = new ReflectionMethod( PortabilityApplicationService::class, 'deployment_result' );
+		$service = $this->service();
+		$ref     = str_repeat( 'a', 32 );
+		$cases   = array(
+			array( array( 'status' => 'succeeded' ), 'installed', array( 'deployment disabled', 'Re-enable deployment deliberately' ), array() ),
+			array(
+				array(
+					'status'         => 'failed',
+					'outcome_code'   => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
+					'correlation_id' => $ref,
+				),
+				'failed',
+				array( 'configured archive download limit', 'Activity ID: ' . $ref ),
+				array( 'check repository access' ),
+			),
+			array(
+				array(
+					'status'         => 'failed',
+					'outcome_code'   => 'Authorization: Bearer secret-canary',
+					'correlation_id' => 'secret-canary',
+				),
+				'failed',
+				array( 'Booster recorded an unavailable deployment outcome.' ),
+				array( 'secret-canary', 'Authorization: Bearer' ),
+			),
+		);
+		foreach ( $cases as list( $input, $status, $contains, $omits ) ) {
+			$result = $method->invoke( $service, $input );
+			self::assertIsArray( $result );
+			self::assertSame( $status, $result['status'] );
+			foreach ( $contains as $needle ) {
+				self::assertStringContainsString( $needle, (string) $result['message'] );
+			}
+			foreach ( $omits as $forbidden ) {
+				self::assertStringNotContainsString( $forbidden, (string) $result['message'] );
+			}
+		}
 	}
 
 	/**

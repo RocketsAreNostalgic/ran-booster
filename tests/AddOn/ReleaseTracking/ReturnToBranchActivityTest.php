@@ -25,6 +25,8 @@ require_once __DIR__ . '/../../Support/PackageInstalledActionRecorder.php';
 require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 
 use DateTimeImmutable;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
@@ -36,6 +38,7 @@ use RAN\Deployment\DeploymentPolicy;
 use RAN\ManagedRepository;
 use RAN\Package;
 use RAN\PackageSource;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\PreparedArchive as ProviderPreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
@@ -50,6 +53,7 @@ use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
 use RAN\Tests\Activity\InMemoryActivityConnection;
+use RAN\Tests\AddOn\TempFixtureFiles;
 use RAN\Tests\Deployment\AttemptRepositoryDatabase;
 use RAN\Tests\Support\PackageInstalledActionRecorder as Recorder;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
@@ -75,18 +79,14 @@ final class ReturnToBranchActivityTest extends TestCase {
 	private int $random_byte               = 1;
 	private string $live_installed_version = '1.0.0';
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up(): void {
 		$this->temp_root = sys_get_temp_dir() . '/ran-booster-ret-act-' . bin2hex( random_bytes( 6 ) );
 		foreach ( array( $this->temp_root, ABSPATH . 'wp-admin/includes', WP_CONTENT_DIR, WP_CONTENT_DIR . '/themes', WP_PLUGIN_DIR, get_theme_root() ) as $dir ) {
-			if ( ! is_dir( $dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated test directory.
-				mkdir( $dir, 0700, true );
-			}
+			TempFixtureFiles::make_dir( $dir );
 		}
 		if ( ! file_exists( ABSPATH . 'wp-admin/includes/file.php' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated test WP stub.
-			file_put_contents( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
+			TempFixtureFiles::write_file( ABSPATH . 'wp-admin/includes/file.php', "<?php\n" );
 		}
 		$zip_path = $this->temp_root . '/plugin.zip';
 		$zip      = new ZipArchive();
@@ -97,8 +97,7 @@ final class ReturnToBranchActivityTest extends TestCase {
 		$this->database = new AttemptRepositoryDatabase();
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test assigns lock database double.
 		$GLOBALS['wpdb'] = $this->database;
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated test resets hook stack.
-		$GLOBALS['wp_current_filter']                            = array();
+		unset( $GLOBALS['wp_current_filter'] );
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$GLOBALS['ran_booster_admitted_temp_root']               = $this->temp_root;
@@ -130,10 +129,10 @@ final class ReturnToBranchActivityTest extends TestCase {
 		$this->live_installed_version = '1.0.0';
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override.
-	protected function tearDown(): void {
-		$this->remove_tree( $this->temp_root );
-		unset( $GLOBALS['wpdb'], $GLOBALS['ran_booster_admitted_temp_root'], $GLOBALS['ran_booster_admitted_download_fixture'], $GLOBALS['ran_booster_admitted_http_responses'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_fired'], $GLOBALS['ran_booster_activity_listeners'] );
+	#[After]
+	protected function tear_down(): void {
+		TempFixtureFiles::remove_path( $this->temp_root );
+		unset( $GLOBALS['wpdb'], $GLOBALS['wp_current_filter'], $GLOBALS['ran_booster_admitted_temp_root'], $GLOBALS['ran_booster_admitted_download_fixture'], $GLOBALS['ran_booster_admitted_http_responses'], $GLOBALS['ran_booster_activity_options'], $GLOBALS['ran_booster_activity_fired'], $GLOBALS['ran_booster_activity_listeners'] );
 		Recorder::reset();
 	}
 
@@ -158,12 +157,9 @@ final class ReturnToBranchActivityTest extends TestCase {
 		string $hook_status,
 		string $hook_reason
 	): void {
-		$policy   = 'policy_disabled' === $scenario ? DeploymentPolicy::DISABLED : DeploymentPolicy::MANUAL;
-		$package  = $this->package( $policy );
-		$store    = new RuntimeReleaseStore();
-		$lock     = new WordPressUpdaterLock();
-		$provider = $this->archive_provider( 'provider_unavailable' === $scenario );
-		$executor = $this->executor( 'upgrader_failed' === $scenario );
+		$package = $this->package( 'policy_disabled' === $scenario ? DeploymentPolicy::DISABLED : DeploymentPolicy::MANUAL );
+		$store   = new RuntimeReleaseStore();
+		$lock    = new WordPressUpdaterLock();
 		if ( 'lock_unavailable' === $scenario ) {
 			$lock->acquire( 'other_operation' );
 		}
@@ -186,17 +182,14 @@ final class ReturnToBranchActivityTest extends TestCase {
 			);
 		};
 
-		$result = $this->mutations( $package, $provider, $store, $executor, $lock )
+		$result = $this->mutations( $package, $this->archive_provider( 'provider_unavailable' === $scenario ), $store, $this->executor( 'upgrader_failed' === $scenario ), $lock )
 			->execute_return( 'plugin', 'example/example.php', 'source_changed' === $scenario ? 99 : 1, $package, $this->confirmed( 'downgrade_blocked' === $scenario ? '0.9.0' : '1.3.0' ), 42 );
 
 		self::assertSame( 'completed' === $scenario, $result->successful() );
 		self::assertSame( $result_code, $result->code() );
 		self::assertCount( 1, $this->activity_connection->rows );
 		$row = $this->activity_connection->rows[0];
-		self::assertSame( 'package.switch_to_branch', $row['operation'] );
-		self::assertSame( $row_status, $row['status'] );
-		self::assertSame( $row_reason, $row['reason'] );
-		self::assertSame( 42, $row['actor'] );
+		self::assertSame( array( 'package.switch_to_branch', $row_status, $row_reason, 42 ), array( $row['operation'], $row['status'], $row['reason'], $row['actor'] ) );
 		if ( 'unconfirmed' === $scenario ) {
 			self::assertSame( 'branch_switch.unconfirmed', $row['stage'] );
 			self::assertSame( 'Switch to branch could not be confirmed.', $row['message'] );
@@ -204,9 +197,7 @@ final class ReturnToBranchActivityTest extends TestCase {
 
 		self::assertCount( 1, $announced );
 		self::assertSame( 'lock_unavailable' === $scenario, $announced[0]['lock_held'] );
-		self::assertSame( 'package.switch_to_branch', $announced[0]['record']['operation'] );
-		self::assertSame( $hook_status, $announced[0]['record']['status'] );
-		self::assertSame( $hook_reason, $announced[0]['record']['reason'] );
+		self::assertSame( array( 'package.switch_to_branch', $hook_status, $hook_reason ), array( $announced[0]['record']['operation'], $announced[0]['record']['status'], $announced[0]['record']['reason'] ) );
 		if ( 'completed' === $scenario ) {
 			// Activity row is persisted before PackageInstalledAction fires; ran_booster_activity_recorded runs after.
 			self::assertSame( array( array( 'installed_action', 1 ), array( 'activity_hook', 'succeeded' ) ), $timeline );
@@ -240,7 +231,7 @@ final class ReturnToBranchActivityTest extends TestCase {
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $package );
 		$plugins->method( 'installed_plugin_from_file' )->willReturnCallback(
 			function () use ( $package ): Package {
-				$live = $this->createStub( \RAN\Plugin::class );
+				$live = $this->createStub( Plugin::class );
 				$live->method( 'get_identifier' )->willReturn( $package->get_identifier() );
 				$live->method( 'get_slug' )->willReturn( $package->get_slug() );
 				$live->method( 'get_version' )->willReturn( $this->live_installed_version );
@@ -264,11 +255,9 @@ final class ReturnToBranchActivityTest extends TestCase {
 			}
 		};
 		return new class( $fail_upgrader, $on_version ) extends WordPressCorePackageExecutor {
-			/** @var \Closure(PreparedPackageArtifact):void */
-			private \Closure $on_version;
-			public function __construct( private bool $fail_upgrader, callable $on_version ) {
+			/** @param \Closure(PreparedPackageArtifact): void $on_version */
+			public function __construct( private bool $fail_upgrader, private \Closure $on_version ) {
 				parent::__construct();
-				$this->on_version = \Closure::fromCallable( $on_version );
 			}
 			public function preflight( \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, PreparedPackageArtifact $artifact ): void {
 				unset( $target, $artifact );
@@ -303,8 +292,8 @@ final class ReturnToBranchActivityTest extends TestCase {
 	}
 
 	private function package( DeploymentPolicy $policy = DeploymentPolicy::MANUAL ): Package {
-		$package = $this->createStub( \RAN\Plugin::class );
-		$methods = array(
+		$package = $this->createStub( Plugin::class );
+		foreach ( array(
 			'get_adoption_token'         => 'gh:123456789:11111111-1111-4111-8111-111111111111',
 			'get_identifier'             => 'example/example.php',
 			'get_slug'                   => 'example',
@@ -319,26 +308,9 @@ final class ReturnToBranchActivityTest extends TestCase {
 			'get_private'                => false,
 			'get_version'                => '1.0.0',
 			'get_subdirectory'           => null,
-		);
-		foreach ( $methods as $method => $value ) {
+		) as $method => $value ) {
 			$package->method( $method )->willReturn( $value );
 		}
 		return $package;
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( ! is_dir( $path ) || is_link( $path ) ) {
-			if ( file_exists( $path ) || is_link( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test fixture cleanup.
-				unlink( $path );
-			}
-			return;
-		}
-		$entries = scandir( $path );
-		foreach ( is_array( $entries ) ? array_diff( $entries, array( '.', '..' ) ) : array() as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Test fixture cleanup.
-		rmdir( $path );
 	}
 }

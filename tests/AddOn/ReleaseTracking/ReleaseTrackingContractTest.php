@@ -4,20 +4,24 @@ declare(strict_types=1);
 
 namespace RAN\Tests\AddOn\ReleaseTracking;
 
+use InvalidArgumentException;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
-use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingPreflight;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingResult;
-use RAN\AddOn\ReleaseTracking\ReleaseTrackingEligibility;
 use RAN\AddOn\ReleaseTracking\ReleaseTrackingStatus;
+use RAN\Tests\AddOn\TempFixtureFiles;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 
 final class ReleaseTrackingContractTest extends TestCase {
+	use AssertsExceptions;
 
 	public function test_core_checks_the_elected_release_version_before_using_it(): void {
 		$root    = dirname( __DIR__, 3 );
@@ -28,11 +32,7 @@ final class ReleaseTrackingContractTest extends TestCase {
 			if ( 'php' !== $file->getExtension() ) {
 				continue;
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local Core source without executing it.
-			$source = file_get_contents( $file->getPathname() );
-			if ( false === $source ) {
-				self::fail( 'Unable to read ' . $file->getPathname() );
-			}
+			$source = TempFixtureFiles::read_file( $file->getPathname() );
 			if ( false === stripos( $source, 'ReleaseVersion' ) ) {
 				continue;
 			}
@@ -70,10 +70,8 @@ final class ReleaseTrackingContractTest extends TestCase {
 			        analyseAndScan:
 			            - '$neon_root/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php'
 			NEON;
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- The PHPUnit bootstrap owns and cleans this process-private analyzer profile.
-		self::assertSame( strlen( $profile ), file_put_contents( $config, $profile ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- PHPStan reads this negative control as source and never executes it.
-		self::assertNotFalse( file_put_contents( $control, '<?php return \\' . ReleaseVersion::class . '::RELATIONSHIP_NEWER;' ) );
+		TempFixtureFiles::write_file( $config, $profile );
+		TempFixtureFiles::write_file( $control, '<?php return \\' . ReleaseVersion::class . '::RELATIONSHIP_NEWER;' );
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Only the locked local analyzer can check that a guard covers the actual control flow.
 		$process = proc_open(
@@ -97,7 +95,7 @@ final class ReleaseTrackingContractTest extends TestCase {
 		self::assertSame( array( 'class.notFound' ), array_column( $report['files'][ $control ]['messages'], 'identifier' ), $output );
 	}
 
-	public function test_status_exposes_only_bounded_display_values(): void {
+	public function test_status_exposes_bounded_display_values_and_validates_provider_identity_bounds(): void {
 		$status = new ReleaseTrackingStatus(
 			'plugin',
 			'example/example.php',
@@ -105,7 +103,7 @@ final class ReleaseTrackingContractTest extends TestCase {
 			4,
 			'123456789',
 			'manual',
-			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE ),
+			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE, 'http://git.example.test/owner/example' ),
 			null,
 			'example',
 			'1.0.0',
@@ -117,97 +115,69 @@ final class ReleaseTrackingContractTest extends TestCase {
 			'prerelease'
 		);
 
-		self::assertSame( 'example/example.php', $status->identifier() );
-		self::assertSame( 'release_asset', $status->source() );
-		self::assertSame( 4, $status->source_revision() );
-		self::assertSame( '123456789', $status->provider_repository_id() );
-		self::assertSame( 'prerelease', $status->channel() );
-		self::assertSame( 'example', $status->package_root() );
-		self::assertTrue( $status->eligible() );
-		self::assertTrue( $status->update_available() );
-	}
-
-	public function test_status_does_not_apply_workflow_update_uri_validation(): void {
-		$status = new ReleaseTrackingStatus(
-			'plugin',
-			'example/example.php',
-			'release_asset',
-			4,
-			'123456789',
-			'manual',
-			new ReleaseTrackingEligibility(
-				ReleaseTrackingEligibility::ELIGIBLE,
-				'http://git.example.test/owner/example'
+		self::assertSame(
+			array( 'example/example.php', 'release_asset', 4, '123456789', 'prerelease', 'example', true, true, 'http://git.example.test/owner/example' ),
+			array(
+				$status->identifier(),
+				$status->source(),
+				$status->source_revision(),
+				$status->provider_repository_id(),
+				$status->channel(),
+				$status->package_root(),
+				$status->eligible(),
+				$status->update_available(),
+				$status->eligibility()->expected_update_uri(),
 			)
 		);
 
-		self::assertSame( 'http://git.example.test/owner/example', $status->eligibility()->expected_update_uri() );
-	}
-
-	public function test_status_rejects_unbounded_provider_repository_identity(): void {
-		$this->expectException( \InvalidArgumentException::class );
-
-		new ReleaseTrackingStatus(
-			'plugin',
-			'example/example.php',
-			'branch',
-			1,
-			str_repeat( 'a', 192 ),
-			'manual',
-			new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE )
+		self::assert_throws(
+			InvalidArgumentException::class,
+			static fn (): ReleaseTrackingStatus => new ReleaseTrackingStatus(
+				'plugin',
+				'example/example.php',
+				'branch',
+				1,
+				str_repeat( 'a', 192 ),
+				'manual',
+				new ReleaseTrackingEligibility( ReleaseTrackingEligibility::ELIGIBLE )
+			)
 		);
 	}
 
 	public function test_preflight_validates_artifact_identity_and_sha256_bounds(): void {
-		$valid = new ReleaseTrackingPreflight(
-			ReleaseTrackingPreflight::READY,
-			'example',
-			artifact_identity: str_repeat( 'a', 191 ),
-			artifact_sha256: str_repeat( 'f', 64 )
-		);
+		$valid = new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example', artifact_identity: str_repeat( 'a', 191 ), artifact_sha256: str_repeat( 'f', 64 ) );
 		self::assertSame( str_repeat( 'a', 191 ), $valid->artifact_identity );
 		self::assertSame( str_repeat( 'f', 64 ), $valid->artifact_sha256 );
 
-		foreach (
-			array(
-				array( str_repeat( 'a', 192 ), '' ),
-				array( '   ', '' ),
-				array( str_repeat( ' ', 190 ) . 'a ', '' ),
-				array( "asset\n1", '' ),
-				array( 'asset-1', str_repeat( 'A', 64 ) ),
-				array( 'asset-1', str_repeat( 'a', 63 ) ),
-				array( 'asset-1', 'sha256:' . str_repeat( 'a', 64 ) ),
-			) as list( $identity, $sha256 )
-		) {
-			try {
-				new ReleaseTrackingPreflight(
-					ReleaseTrackingPreflight::READY,
-					'example',
-					artifact_identity: $identity,
-					artifact_sha256: $sha256
-				);
-				self::fail( 'Expected invalid preflight artifact fields to throw.' );
-			} catch ( \InvalidArgumentException ) {
-				$this->addToAssertionCount( 1 );
-			}
+		foreach ( array(
+			array( str_repeat( 'a', 192 ), '' ),
+			array( '   ', '' ),
+			array( str_repeat( ' ', 190 ) . 'a ', '' ),
+			array( "asset\n1", '' ),
+			array( 'asset-1', str_repeat( 'A', 64 ) ),
+			array( 'asset-1', str_repeat( 'a', 63 ) ),
+			array( 'asset-1', 'sha256:' . str_repeat( 'a', 64 ) ),
+		) as [ $identity, $sha256 ] ) {
+			self::assert_throws(
+				InvalidArgumentException::class,
+				static fn (): ReleaseTrackingPreflight => new ReleaseTrackingPreflight( ReleaseTrackingPreflight::READY, 'example', artifact_identity: $identity, artifact_sha256: $sha256 ),
+				'Expected invalid preflight artifact fields to throw.'
+			);
 		}
 	}
 
 	public function test_result_provides_stable_success_and_failure_notices(): void {
+		$message = 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.';
 		$success = ReleaseTrackingResult::succeeded( 'release_enabled', 'Release tracking enabled' );
-		$failure = ReleaseTrackingResult::failed( 'source_changed', 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.', check_reason: 'source_changed' );
+		$failure = ReleaseTrackingResult::failed( 'source_changed', $message, check_reason: 'source_changed' );
 
-		self::assertTrue( $success->successful() );
-		self::assertSame( 'release_enabled', $success->code() );
-		self::assertFalse( $failure->successful() );
-		self::assertSame( 'source_changed', $failure->check_reason() );
-		self::assertSame( 'Package settings changed after this browser page was opened. Refresh this browser page, review the current settings, then try again.', $failure->message() );
+		self::assertSame( array( true, 'release_enabled' ), array( $success->successful(), $success->code() ) );
+		self::assertSame( array( false, 'source_changed', $message ), array( $failure->successful(), $failure->check_reason(), $failure->message() ) );
 	}
 
 	#[TestWith( array( "source_changed\n", 'check_failed' ) )]
 	#[TestWith( array( 'source_changed', "check_failed\n" ) )]
 	public function test_result_rejects_trailing_newlines( string $code, string $check_reason ): void {
-		$this->expectException( \InvalidArgumentException::class );
-		ReleaseTrackingResult::failed( $code, 'Refresh settings.', check_reason: $check_reason );
+		self::assert_throws( InvalidArgumentException::class, static fn (): ReleaseTrackingResult => ReleaseTrackingResult::failed( $code, 'Refresh settings.', check_reason: $check_reason ) );
 	}
 }

@@ -34,7 +34,9 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\PackageStorageFailure;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Activity\InMemoryActivityConnection;
 use RAN\Tests\Portability\TemporaryCredentialProvider;
+use RAN\Tests\Support\CapturesBoosterLog;
 use RAN\WordPress\WordPressUpdaterLock;
 
 require_once __DIR__ . '/../Runtime/RuntimeSupportWordPressFunctions.php';
@@ -44,7 +46,7 @@ require_once __DIR__ . '/../Activity/InMemoryActivityConnection.php';
 require_once __DIR__ . '/WeakTypePortabilityCaller.php';
 
 final class NativePortabilityFacadeTest extends TestCase {
-	use \RAN\Tests\Support\CapturesBoosterLog;
+	use CapturesBoosterLog;
 
 	private ?TemporaryCredentialProvider $provider = null;
 
@@ -59,7 +61,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 	}
 
 	public function test_core_publishes_the_exact_facade_after_provider_sealing_and_before_dashboard_binding(): void {
-		$bootstrap = self::read_source( 'ran-booster.php' );
+		$bootstrap = TempFixtureFiles::read_file( dirname( __DIR__, 2 ) . '/ran-booster.php' );
 
 		self::assertSame( 6, NativePortabilityFacade::API_VERSION );
 		self::assertStringContainsString( "'RAN_BOOSTER_PORTABILITY_API_VERSION'", $bootstrap );
@@ -75,27 +77,21 @@ final class NativePortabilityFacadeTest extends TestCase {
 	}
 
 	public function test_review_uses_one_provider_resolution_and_never_returns_install(): void {
-		$facade = $this->facade();
-		$result = $facade->review( $this->candidate(), 'valid-nonce' );
-
+		$result = $this->facade()->review( $this->candidate(), 'valid-nonce' );
 		self::assertSame( PortabilityReviewResult::ADOPT, $result->action );
-		self::assertSame( 1, count( $this->provider->credential_ids ?? array() ) );
+		self::assertCount( 1, $this->provider->credential_ids ?? array() );
 
 		$missing = $this->facade( installed: false )->review( $this->candidate(), 'valid-nonce' );
-		self::assertSame( PortabilityReviewResult::BLOCKED, $missing->action );
-		self::assertSame( 'destination_conflict', $missing->reason );
+		self::assertSame( array( PortabilityReviewResult::BLOCKED, 'destination_conflict' ), array( $missing->action, $missing->reason ) );
 
 		// A candidate that is not installed and whose subfolder would install elsewhere is still a destination conflict, not a folder complaint.
-		$elsewhere = $this->facade( installed: false )->review( $this->candidate( subdirectory: 'plugins/example-v2' ), 'valid-nonce' );
-		self::assertSame( 'destination_conflict', $elsewhere->reason );
+		self::assertSame( 'destination_conflict', $this->facade( installed: false )->review( $this->candidate( subdirectory: 'plugins/example-v2' ), 'valid-nonce' )->reason );
 	}
 
 	public function test_review_authorization_fails_before_provider_access(): void {
-		$facade = $this->facade( authorized: false );
-		$result = $facade->review( $this->candidate(), 'valid-nonce' );
+		$result = $this->facade( authorized: false )->review( $this->candidate(), 'valid-nonce' );
 
-		self::assertSame( PortabilityReviewResult::BLOCKED, $result->action );
-		self::assertSame( 'forbidden', $result->reason );
+		self::assertSame( array( PortabilityReviewResult::BLOCKED, 'forbidden' ), array( $result->action, $result->reason ) );
 		self::assertSame( array(), $this->provider->credential_ids ?? null );
 	}
 
@@ -141,8 +137,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 			'activate_plugins' => false,
 		);
 		$saved                                    = $this->candidate( credential_id: 'target' );
-		$review                                   = $this->facade()->review( $saved, 'valid-nonce' );
-		self::assertSame( 'forbidden', $review->reason );
+		self::assertSame( 'forbidden', $this->facade()->review( $saved, 'valid-nonce' )->reason );
 		self::assertSame( array(), $this->provider->credential_ids ?? null );
 		self::assertSame( 'forbidden', $this->facade()->apply( $saved, 'fingerprint', 'valid-nonce' )->reason );
 		self::assertSame( PortabilityReviewResult::ADOPT, $this->facade()->review( $this->candidate(), 'valid-nonce' )->action );
@@ -152,8 +147,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 	}
 
 	public function test_apply_treats_only_an_exact_disabled_managed_target_as_verified(): void {
-		$exact  = $this->managed_plugin( false );
-		$facade = $this->facade( managed_package: $exact );
+		$facade = $this->facade( managed_package: $this->managed_plugin( false ) );
 		$review = $facade->review( $this->candidate(), 'valid-nonce' );
 		$result = $facade->apply( $this->candidate(), $review->fingerprint, 'valid-nonce' );
 
@@ -161,8 +155,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 		self::assertSame( PortabilityApplyResult::UNCHANGED, $result->status );
 		self::assertTrue( $result->target_verified );
 
-		$manual = $this->facade( managed_package: $this->managed_plugin( false, DeploymentPolicy::MANUAL ) )
-			->review( $this->candidate(), 'valid-nonce' );
+		$manual = $this->facade( managed_package: $this->managed_plugin( false, DeploymentPolicy::MANUAL ) )->review( $this->candidate(), 'valid-nonce' );
 		self::assertSame( PortabilityReviewResult::PROTECTED, $manual->action );
 	}
 
@@ -175,6 +168,8 @@ final class NativePortabilityFacadeTest extends TestCase {
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
 		try {
 			$result = $facade->apply( $this->candidate(), $review->fingerprint, 'valid-nonce' );
+			unset( $GLOBALS['ran_booster_test_home_url'] );
+			$paused = $facade->review( $this->candidate(), 'valid-nonce' );
 		} finally {
 			unset( $GLOBALS['ran_booster_test_environment_type'], $GLOBALS['ran_booster_test_home_url'] );
 		}
@@ -182,32 +177,23 @@ final class NativePortabilityFacadeTest extends TestCase {
 			array( PortabilityApplyResult::BLOCKED, 'forbidden', 'Updates are paused by a site setting.', false ),
 			array( $result->status, $result->reason, $result->message, $result->target_verified )
 		);
-
-		$GLOBALS['ran_booster_test_environment_type'] = 'production';
-		try {
-			$paused = $facade->review( $this->candidate(), 'valid-nonce' );
-		} finally {
-			unset( $GLOBALS['ran_booster_test_environment_type'] );
-		}
-		self::assertSame( array( PortabilityReviewResult::BLOCKED, 'forbidden', 'Updates are paused by a site setting.' ), array( $paused->action, $paused->reason, $paused->message ) );
+		self::assertSame(
+			array( PortabilityReviewResult::BLOCKED, 'forbidden', 'Updates are paused by a site setting.' ),
+			array( $paused->action, $paused->reason, $paused->message )
+		);
 	}
 
 	public function test_apply_recomputes_and_rejects_a_changed_review(): void {
-		$facade  = $this->facade( managed_package: $this->managed_plugin( false ) );
-		$review  = $facade->review( $this->candidate(), 'valid-nonce' );
-		$changed = $this->candidate( branch: 'develop' );
-		$result  = $facade->apply( $changed, $review->fingerprint, 'valid-nonce' );
+		$facade = $this->facade( managed_package: $this->managed_plugin( false ) );
+		$review = $facade->review( $this->candidate(), 'valid-nonce' );
+		$result = $facade->apply( $this->candidate( branch: 'develop' ), $review->fingerprint, 'valid-nonce' );
 
-		self::assertSame( PortabilityApplyResult::BLOCKED, $result->status );
-		self::assertSame( 'review_changed', $result->reason );
-		self::assertFalse( $result->target_verified );
+		self::assertSame( array( PortabilityApplyResult::BLOCKED, 'review_changed', false ), array( $result->status, $result->reason, $result->target_verified ) );
 	}
 
 	public function test_provider_privacy_drift_cannot_claim_managed_verification(): void {
-		$public     = $this->facade( managed_package: $this->managed_plugin( false ) )
-			->review( $this->candidate(), 'valid-nonce' );
-		$is_private = $this->facade( managed_package: $this->managed_plugin( true ), provider_private: true )
-			->review( $this->candidate(), 'valid-nonce' );
+		$public     = $this->facade( managed_package: $this->managed_plugin( false ) )->review( $this->candidate(), 'valid-nonce' );
+		$is_private = $this->facade( managed_package: $this->managed_plugin( true ), provider_private: true )->review( $this->candidate(), 'valid-nonce' );
 
 		self::assertSame( PortabilityReviewResult::MANAGED, $public->action );
 		self::assertSame( PortabilityReviewResult::BLOCKED, $is_private->action );
@@ -215,14 +201,10 @@ final class NativePortabilityFacadeTest extends TestCase {
 	}
 
 	public function test_facade_surface_contains_no_persistence_or_source_cleanup_authority(): void {
-		$directory = 'RAN/AddOn/Portability/';
-		$files     = glob( dirname( __DIR__, 2 ) . '/' . $directory . '*.php' );
+		$files = glob( dirname( __DIR__, 2 ) . '/RAN/AddOn/Portability/*.php' );
 		self::assertIsArray( $files );
 		self::assertNotEmpty( $files );
-		$source = '';
-		foreach ( $files as $file ) {
-			$source .= self::read_source( $directory . basename( $file ) ) . "\n";
-		}
+		$source = implode( "\n", array_map( static fn ( string $file ): string => TempFixtureFiles::read_file( $file ), $files ) );
 
 		foreach ( array( 'update_option', 'add_option', 'file_put_contents', 'BlueprintArchive', 'prepare(', 'cancel(', 'cleanup' ) as $forbidden ) {
 			self::assertStringNotContainsString( $forbidden, $source );
@@ -231,10 +213,10 @@ final class NativePortabilityFacadeTest extends TestCase {
 
 	public function test_report_failure_records_closed_migrator_cases_and_fails_closed_for_invalid_or_unauthorized_calls(): void {
 		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
-		$memory                                  = new \RAN\Tests\Activity\InMemoryActivityConnection();
+		$memory                                  = new InMemoryActivityConnection();
 		$activity                                = new ActivityStore( $memory );
+		$facade                                  = $this->facade( activity: $activity );
 
-		$facade = $this->facade( activity: $activity );
 		self::assertTrue( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_tables_missing' ) );
 		self::assertTrue( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_schema_unsupported' ) );
 		self::assertTrue( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', 1146 ) );
@@ -242,7 +224,6 @@ final class NativePortabilityFacadeTest extends TestCase {
 		self::assertFalse( $facade->report_failure( 'Invalid Slug', 'addon.source_tables_missing' ) );
 		self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', -5 ) );
 
-		// Unauthorized callers and unsupported Multisite runtimes cannot write Activity rows.
 		self::assertFalse( $this->facade( authorized: false, activity: $activity )->report_failure( 'other-addon', 'addon.source_tables_missing' ) );
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = true;
 		self::assertFalse( $facade->report_failure( 'other-addon', 'addon.source_tables_missing' ) );
@@ -256,7 +237,6 @@ final class NativePortabilityFacadeTest extends TestCase {
 		try {
 			foreach ( array( '1146', false, true, 12.0, 'SELECT * FROM wp_wppusher', array() ) as $non_int ) {
 				self::assertFalse( $facade->report_failure( 'wp-pusher-migrator', 'addon.source_read_failed', $non_int ) );
-				// Exercises default weak-mode PHP callers (strict_types=0) directly against report_failure().
 				self::assertFalse( call_report_failure_weakly( $facade, 'wp-pusher-migrator', 'addon.source_read_failed', $non_int ) );
 			}
 			$lines = $this->captured_log_lines();
@@ -276,13 +256,10 @@ final class NativePortabilityFacadeTest extends TestCase {
 			self::assertTrue( $managed->is_package_managed( $type, $identifier ) );
 			self::assertFalse( $managed->is_package_managed( $other_type, $other_identifier ) );
 			self::assertSame( array(), $this->provider->credential_ids ?? null );
-
-			$unmanaged = $this->facade( type: $type );
-			self::assertFalse( $unmanaged->is_package_managed( $type, $identifier ) );
+			self::assertFalse( $this->facade( type: $type )->is_package_managed( $type, $identifier ) );
 			self::assertSame( array(), $this->provider->credential_ids ?? null );
 		}
 
-		// Unauthorized actors (custom and default manage_options) and Multisite fail closed with null.
 		self::assertNull( $this->facade( managed: true, authorized: false )->is_package_managed( 'plugin', 'example/example.php' ) );
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
 		self::assertNull( $this->facade( managed: true, authorized: null )->is_package_managed( 'plugin', 'example/example.php' ) );
@@ -293,7 +270,6 @@ final class NativePortabilityFacadeTest extends TestCase {
 		self::assertNull( $this->facade( managed: true, type: 'plugin' )->is_package_managed( 'plugin', 'example/example.php' ) );
 		$GLOBALS['ran_booster_package_mutation_guard_multisite'] = false;
 
-		// Storage unavailability fails closed to null without leaking exceptions or logs.
 		$this->start_log_capture();
 		try {
 			$unavailable = $this->facade( managed: true, storage_failure: PackageStorageFailure::query_failed() );
@@ -334,13 +310,6 @@ final class NativePortabilityFacadeTest extends TestCase {
 		yield 'weak numeric type' => array( 123, 'example/example.php' );
 		yield 'weak false identifier' => array( 'plugin', false );
 		yield 'weak numeric plugin identifier' => array( 'plugin', 123 );
-	}
-
-	private static function read_source( string $relative_path ): string {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect local bootstrap and facade contracts.
-		$source = file_get_contents( dirname( __DIR__, 2 ) . '/' . $relative_path );
-		self::assertIsString( $source );
-		return $source;
 	}
 
 	/** Pass null for authorization to exercise the default WordPress capability checks. */
@@ -384,15 +353,14 @@ final class NativePortabilityFacadeTest extends TestCase {
 			new PackageRemovalService( $plugins, $themes, $this->createStub( PackageRemovalGateway::class ), null, $lock ),
 			$lock
 		);
-		$service        = new PortabilityApplicationService(
-			new BlueprintReviewer( $plugins, $themes ),
-			new BlueprintRepositoryVerifier( $registry, $secrets ),
-			$operations,
-			$secrets
-		);
 
 		return new NativePortabilityFacade(
-			application: $service,
+			application: new PortabilityApplicationService(
+				new BlueprintReviewer( $plugins, $themes ),
+				new BlueprintRepositoryVerifier( $registry, $secrets ),
+				$operations,
+				$secrets
+			),
 			can_manage: null === $authorized ? null : static fn (): bool => $authorized,
 			verify_nonce: static fn ( #[\SensitiveParameter] string $nonce ): bool => 'valid-nonce' === $nonce,
 			activity: $activity,
@@ -411,10 +379,7 @@ final class NativePortabilityFacadeTest extends TestCase {
 		return new PortabilityCandidate( $type, $identifier, 'Example', 'gh', 'owner/repository', $branch, $subdirectory, $credential_id );
 	}
 
-	private function managed_plugin(
-		bool $is_private,
-		DeploymentPolicy $policy = DeploymentPolicy::DISABLED
-	): Plugin {
+	private function managed_plugin( bool $is_private, DeploymentPolicy $policy = DeploymentPolicy::DISABLED ): Plugin {
 		$plugin = Plugin::from_wp_array(
 			'example/example.php',
 			array(

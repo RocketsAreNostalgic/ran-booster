@@ -11,6 +11,7 @@ namespace RAN\Tests\AddOn\ProspectiveRelease;
 
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
+use RAN\Tests\AddOn\TempFixtureFiles;
 use RAN\Tests\Support\TestReleaseArtifactCustody;
 use RuntimeException;
 use Throwable;
@@ -34,6 +35,10 @@ final class ProspectiveRepositoryReleaseArtifact implements RepositoryReleaseArt
 	) {
 	}
 
+	public function path(): string {
+		return $this->path;
+	}
+
 	public function discard(): bool {
 		++$this->discard_calls;
 		if ( $this->handed_off || $this->discarded ) {
@@ -42,12 +47,7 @@ final class ProspectiveRepositoryReleaseArtifact implements RepositoryReleaseArt
 		if ( ! $this->discard_result ) {
 			return false;
 		}
-		if ( file_exists( $this->path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Test-only temporary artifact cleanup.
-			$this->discarded = unlink( $this->path );
-		} else {
-			$this->discarded = true;
-		}
+		$this->discarded = TempFixtureFiles::remove_path( $this->path );
 
 		return $this->discarded;
 	}

@@ -27,7 +27,6 @@ use RAN\Tests\Support\DomXPathTrait;
 
 final class SwitchToBranchValidationTest extends TestCase {
 	use DomXPathTrait;
-	use ReleaseManagementTestHelpers;
 
 	private const INVALID_BRANCH_MESSAGE = 'Enter a valid Git branch name, or leave Target branch empty to use the repository’s default branch.';
 
@@ -54,7 +53,7 @@ final class SwitchToBranchValidationTest extends TestCase {
 			)
 		);
 		[, $controls, $package] = $this->fixture();
-		$xpath                  = self::dom_xpath( self::render_release_section( $controls, $package ) );
+		$xpath                  = self::dom_xpath( ReleaseManagementTestHelpers::render_release_section( $controls, $package ) );
 
 		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-return-target-branch"]' );
 		self::assertSame( 'ran-booster-release-return-branch-hint', $input->getAttribute( 'aria-describedby' ) );
@@ -197,9 +196,9 @@ final class SwitchToBranchValidationTest extends TestCase {
 	}
 
 	private function render_from_redirect( ReleaseManagementControls $controls, PackageProjection $package, string $url ): string {
-		$_GET = self::parse_url_query_strings( $url );
+		$_GET = ReleaseManagementTestHelpers::parse_url_query_strings( $url );
 		try {
-			return self::render_release_section( $controls, $package );
+			return ReleaseManagementTestHelpers::render_release_section( $controls, $package );
 		} finally {
 			$_GET = array();
 		}

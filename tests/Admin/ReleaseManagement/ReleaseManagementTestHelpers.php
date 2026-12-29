@@ -27,11 +27,15 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use SplFileObject;
 use Throwable;
 
-/** Pure one-way helpers shared across Release Management admin test files. */
-trait ReleaseManagementTestHelpers {
+/**
+ * Pure one-way static helpers shared across Release Management admin test files.
+ *
+ * @phpstan-import-type ReleaseListCandidate from RepositoryReleaseSupport
+ */
+final class ReleaseManagementTestHelpers {
 
 	/** @param callable(): void $render */
-	protected static function capture_output( callable $render ): string {
+	public static function capture_output( callable $render ): string {
 		ob_start();
 		try {
 			$render();
@@ -42,14 +46,14 @@ trait ReleaseManagementTestHelpers {
 		}
 	}
 
-	protected static function render_release_section( ReleaseManagementControls $controls, PackageDisplayProjection $package, string $view = '' ): string {
+	public static function render_release_section( ReleaseManagementControls $controls, PackageDisplayProjection $package, string $view = '' ): string {
 		return self::capture_output(
 			static fn () => $controls->render_advanced_source_section( 'edit', $package->type(), '' === $view ? $package->source() : $view, $package, $package->settings_url() )
 		);
 	}
 
 	/** @return array<int|string, mixed> */
-	protected static function parse_url_query( string $url ): array {
+	public static function parse_url_query( string $url ): array {
 		$query  = \RAN\Admin\ReleaseManagement\wp_parse_url( $url, PHP_URL_QUERY );
 		$parsed = array();
 		\RAN\Admin\ReleaseManagement\wp_parse_str( is_string( $query ) ? $query : '', $parsed );
@@ -58,7 +62,7 @@ trait ReleaseManagementTestHelpers {
 	}
 
 	/** @return array<string, string> */
-	protected static function parse_url_query_strings( string $url ): array {
+	public static function parse_url_query_strings( string $url ): array {
 		$strings = array();
 		foreach ( self::parse_url_query( $url ) as $key => $value ) {
 			$strings[ (string) $key ] = is_string( $value ) ? $value : '';
@@ -67,12 +71,12 @@ trait ReleaseManagementTestHelpers {
 		return $strings;
 	}
 
-	protected static function load_release_version(): void {
+	public static function load_release_version(): void {
 		require_once dirname( __DIR__, 3 ) . '/vendor/rocketsarenostalgic/wp-release-updater/src/Contract/ReleaseVersion.php';
 	}
 
 	/** @return array<string, string> */
-	protected static function hidden_inputs_of( DOMXPath $xpath, DOMElement $form ): array {
+	public static function hidden_inputs_of( DOMXPath $xpath, DOMElement $form ): array {
 		$fields  = $xpath->query( './/input[@type="hidden"]', $form );
 		$request = array();
 		if ( false !== $fields ) {
@@ -86,7 +90,7 @@ trait ReleaseManagementTestHelpers {
 		return $request;
 	}
 
-	protected static function write_temp_archive( string $directory, string $filename, string $contents = 'PK' ): string {
+	public static function write_temp_archive( string $directory, string $filename, string $contents = 'PK' ): string {
 		$path = $directory . '/' . $filename;
 		$file = new SplFileObject( $path, 'wb' );
 		Assert::assertNotFalse( $file->fwrite( $contents ) );
@@ -94,7 +98,7 @@ trait ReleaseManagementTestHelpers {
 		return $path;
 	}
 
-	protected static function make_non_release_provider( string $code, string $label, string $locator = 'owner/example', string $repository_name = 'example', string $provider_id = 'repo-42' ): StubRepositoryProvider {
+	public static function make_non_release_provider( string $code, string $label, string $locator = 'owner/example', string $repository_name = 'example', string $provider_id = 'repo-42' ): StubRepositoryProvider {
 		$provider_code = ProviderCode::parse( $code );
 		$descriptor    = new RepositoryDescriptor( $provider_code, $locator, $repository_name, $provider_id, false, 'main', null );
 
@@ -107,10 +111,10 @@ trait ReleaseManagementTestHelpers {
 	/**
 	 * Build a StubRepositoryProvider implementing RepositoryReleaseSupport for prospective release tests.
 	 *
-	 * @param list<array<string, mixed>>                     $candidates
+	 * @param list<ReleaseListCandidate>                     $candidates
 	 * @param (callable(RepositoryLookupRequest): void)|null $on_lookup
 	 */
-	protected static function make_release_provider(
+	public static function make_release_provider(
 		string $code,
 		string $label,
 		string $locator = 'owner/example',
@@ -144,7 +148,22 @@ trait ReleaseManagementTestHelpers {
 			$candidates,
 			$asset_name
 		) extends StubRepositoryProvider implements RepositoryReleaseSupport {
-			/** @param list<array<string, mixed>> $candidates */
+			/**
+			 * @param Closure(RepositoryLookupRequest): RepositoryDescriptor $resolve_repository
+			 * @param list<array{
+			 *     release_identity: string,
+			 *     tag: string,
+			 *     version?: ?string,
+			 *     draft?: bool,
+			 *     prerelease: bool,
+			 *     publication_immutable: bool,
+			 *     published_at: string,
+			 *     details_url: string,
+			 *     expected_asset_names?: list<string>,
+			 *     artifact_identity?: string,
+			 *     artifact_sha256?: ?string
+			 * }> $candidates
+			 */
 			public function __construct(
 				ProviderMetadata $metadata,
 				Closure $resolve_repository,
@@ -214,7 +233,7 @@ trait ReleaseManagementTestHelpers {
 	 * @param (callable(): bool)|null                                                                                                       $update_record
 	 * @return array{facade: NativeProspectiveReleaseFacade, controls: ReleaseManagementControls}
 	 */
-	protected static function build_prospective_controls(
+	public static function build_prospective_controls(
 		array $providers,
 		WordPressCorePackageExecutor $executor,
 		PluginRepository $plugins,

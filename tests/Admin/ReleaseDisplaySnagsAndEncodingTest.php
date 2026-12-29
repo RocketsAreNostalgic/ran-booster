@@ -29,7 +29,6 @@ use RAN\Tests\Support\DomXPathTrait;
 
 final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 	use DomXPathTrait;
-	use ReleaseManagementTestHelpers;
 
 	#[Before]
 	public function reset_word_press(): void {
@@ -56,14 +55,14 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		$controls                 = ReleaseManagementFixture::controls( $tracking );
 		$package                  = new PackageProjection( 'release_asset', 'plugin' );
 
-		$unloaded_xpath = self::dom_xpath( self::render_release_section( $controls, $package ) );
+		$unloaded_xpath = self::dom_xpath( ReleaseManagementTestHelpers::render_release_section( $controls, $package ) );
 		self::assertCount( 0, $tracking->calls, 'Unloaded page render must not call provider.' );
 		$trigger = '//noscript//a[@data-ran-booster-managed-release-no-js-list]';
 		self::assert_xpath_count( 1, $unloaded_xpath, $trigger );
 		self::assertSame( 'List published releases', self::xpath_text( $unloaded_xpath, $trigger ) );
 
 		$href           = self::xpath_string( $unloaded_xpath, $trigger . '/@href' );
-		$query_args     = self::parse_url_query( $href );
+		$query_args     = ReleaseManagementTestHelpers::parse_url_query( $href );
 		$expected_nonce = \RAN\Admin\ReleaseManagement\wp_create_nonce(
 			$tracking->nonce_action( 'list_candidates', 'plugin', $status->identifier(), 3, $channel )
 		);
@@ -76,7 +75,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		self::assertSame( $expected_nonce, $query_args['_ran_booster_release_list_nonce'][ $channel ] ?? null );
 
 		$_GET        = $query_args;
-		$loaded_html = self::render_release_section( $controls, $package );
+		$loaded_html = ReleaseManagementTestHelpers::render_release_section( $controls, $package );
 		$_GET        = array();
 
 		self::assertSame( array( 'list_candidates' ), array_column( $tracking->calls, 0 ) );
@@ -110,7 +109,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		$status     = ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable' );
 		$display    = new ReleaseManagementDisplay();
 
-		$enabled_html = self::capture_output(
+		$enabled_html = ReleaseManagementTestHelpers::capture_output(
 			static fn () => $display->render_settings(
 				$package,
 				$status,
@@ -124,12 +123,12 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		);
 		$href         = self::xpath_string( self::dom_xpath( $enabled_html ), '//noscript//a[@data-ran-booster-managed-release-no-js-list]/@href' );
 		self::assertNotSame( '', $href );
-		$query = self::parse_url_query( $href );
+		$query = ReleaseManagementTestHelpers::parse_url_query( $href );
 		self::assertSame( 'ran-booster-release-track-settings', \RAN\Admin\ReleaseManagement\wp_parse_url( $href, PHP_URL_FRAGMENT ) );
 		self::assertSame( array( $identifier, 'stable' ), array( $query['package'] ?? null, $query['ran_booster_release_list'] ?? null ) );
 		self::assertSame( 'nonce-list-token', is_array( $query['_ran_booster_release_list_nonce'] ?? null ) ? ( $query['_ran_booster_release_list_nonce']['stable'] ?? null ) : null );
 
-		$disabled_html = self::capture_output( static fn () => $display->render_settings( $package, $status, $package->settings_url(), 'stable', array() ) );
+		$disabled_html = ReleaseManagementTestHelpers::capture_output( static fn () => $display->render_settings( $package, $status, $package->settings_url(), 'stable', array() ) );
 		self::assertStringNotContainsString( 'data-ran-booster-managed-release-no-js-list', $disabled_html );
 		self::assertStringNotContainsString( 'ran_booster_release_list', $disabled_html );
 	}
@@ -138,7 +137,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 		$display = new ReleaseManagementDisplay();
 		$cases   = array(
 			'managed' => array(
-				self::capture_output(
+				ReleaseManagementTestHelpers::capture_output(
 					static fn () => $display->render_settings(
 						new PackageProjection( 'release_asset', 'plugin' ),
 						ReleaseManagementFixture::status( 'release_asset', 'plugin', channel: 'stable' ),
@@ -151,7 +150,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 				true,
 			),
 			'branch'  => array(
-				self::capture_output(
+				ReleaseManagementTestHelpers::capture_output(
 					static fn () => $display->render_settings(
 						new PackageProjection( 'branch', 'plugin' ),
 						ReleaseManagementFixture::status( 'branch', 'plugin', channel: 'stable' ),
@@ -164,7 +163,7 @@ final class ReleaseDisplaySnagsAndEncodingTest extends TestCase {
 				false,
 			),
 			'create'  => array(
-				self::capture_output(
+				ReleaseManagementTestHelpers::capture_output(
 					static fn () => $display->render_advanced_source_section( 'create', 'plugin', 'release_asset', null, null, 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create' )
 				),
 				'ran-booster-release-channel-description-plugin',

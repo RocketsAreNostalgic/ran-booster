@@ -51,7 +51,6 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 /** Contracts for prospective one-shot release installation controls, facade wiring, and listing-proof checks. */
 final class ProspectiveOneShotInstallWiringTest extends TestCase {
 	use AssertsMarkupStrings;
-	use ReleaseManagementTestHelpers;
 	use TempDirectoryTrait;
 
 	private const string FINGERPRINT = 'v2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -99,7 +98,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 
 	public function test_one_shot_provider_codes_and_localized_config_distinguish_release_and_non_release_providers(): void {
 		$env = $this->build_environment(
-			array( self::make_non_release_provider( 'gh', 'GitHub' ), $this->create_one_shot_provider( 'acme', 'Acme' ) )
+			array( ReleaseManagementTestHelpers::make_non_release_provider( 'gh', 'GitHub' ), $this->create_one_shot_provider( 'acme', 'Acme' ) )
 		);
 
 		self::assertSame( array( 'acme' ), $env['facade']->supported_provider_codes( 'plugin' ) );
@@ -123,7 +122,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		);
 
 		ReleaseManagementFixture::reset_word_press();
-		$non_release_only = $this->build_environment( array( self::make_non_release_provider( 'gh', 'GitHub' ) ) );
+		$non_release_only = $this->build_environment( array( ReleaseManagementTestHelpers::make_non_release_provider( 'gh', 'GitHub' ) ) );
 		$_GET             = array( 'page' => 'ran-booster-themes-create' );
 		$non_release_only['controls']->enqueue_prospective_assets();
 
@@ -134,7 +133,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 	}
 
 	public function test_provider_without_release_support_is_rejected_everywhere(): void {
-		$env = $this->build_environment( array( self::make_non_release_provider( 'partial', 'Partial' ) ) );
+		$env = $this->build_environment( array( ReleaseManagementTestHelpers::make_non_release_provider( 'partial', 'Partial' ) ) );
 
 		self::assertSame( array(), $env['facade']->one_shot_provider_codes( 'plugin' ) );
 		self::assertSame( array(), $env['facade']->supported_provider_codes( 'plugin' ) );
@@ -185,7 +184,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				return $this->make_acquisition();
 			}
 		);
-		$env            = $this->build_environment( array( self::make_non_release_provider( 'gh', 'GitHub' ), $acme ) );
+		$env            = $this->build_environment( array( ReleaseManagementTestHelpers::make_non_release_provider( 'gh', 'GitHub' ), $acme ) );
 		$listing_proof  = $this->listing_proof_for( $env['controls'], $env['facade'], 'plugin', self::DEFAULT_REPO );
 
 		$refusals = array(
@@ -516,7 +515,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 		$lock->method( 'current_token' )->willReturn( 'lock-1' );
 		$lock->method( 'release' )->willReturn( true );
 
-		$built = self::build_prospective_controls(
+		$built = ReleaseManagementTestHelpers::build_prospective_controls(
 			$providers,
 			$executor,
 			$plugins,
@@ -557,7 +556,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 				'expected_asset_names'  => $c->expected_asset_names,
 				'artifact_identity'     => $c->artifact_identity,
 				'artifact_sha256'       => $c->artifact_sha256,
-				'publication_immutable' => $c->publication_immutable,
+				'publication_immutable' => $c->publication_immutable ?? false,
 			),
 			$list_candidates->candidates
 		);
@@ -583,7 +582,7 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 			unset( $this->acquire_hooks[ $code ] );
 		}
 
-		return self::make_release_provider( $code, $label, candidates: $raw_candidates );
+		return ReleaseManagementTestHelpers::make_release_provider( $code, $label, candidates: $raw_candidates );
 	}
 
 	/** @param array<string, mixed> $repository */
@@ -615,15 +614,15 @@ final class ProspectiveOneShotInstallWiringTest extends TestCase {
 
 	private function make_artifact( string $root, string $main_file, string $version ): ProspectiveRepositoryReleaseArtifact {
 		++$this->artifact_seq;
-		$path                     = self::write_temp_archive( $this->make_temp_dir( 'ran-one-shot-' ), 'archive-' . $this->artifact_seq . '.zip', 'PK' );
+		$path                     = ReleaseManagementTestHelpers::write_temp_archive( $this->make_temp_dir( 'ran-one-shot-' ), 'archive-' . $this->artifact_seq . '.zip', 'PK' );
 		$this->last_artifact_path = $path;
 
 		return new ProspectiveRepositoryReleaseArtifact( $path, $version, str_repeat( 'c', 40 ), $root, $main_file );
 	}
 
 	private function render_redirect_notice( ReleaseManagementControls $controls, string $redirect_url ): string {
-		$_GET = self::parse_url_query( $redirect_url );
+		$_GET = ReleaseManagementTestHelpers::parse_url_query( $redirect_url );
 
-		return self::capture_output( static fn () => $controls->render_operation_notice() );
+		return ReleaseManagementTestHelpers::capture_output( static fn () => $controls->render_operation_notice() );
 	}
 }

@@ -26,7 +26,6 @@ use RAN\WPReleaseUpdater\V1\Contract\ReleaseVersion;
 final class ReleaseManagementControlsTest extends TestCase {
 	use AssertsMarkupStrings;
 	use DomXPathTrait;
-	use ReleaseManagementTestHelpers;
 
 	#[Before]
 	public function reset_word_press(): void {
@@ -55,7 +54,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 
 			self::assertStringContainsString(
 				'data-ran-booster-ui-disclosure="package-switch-to-releases"',
-				self::render_release_section( $controls, new PackageProjection( 'branch', 'plugin' ) )
+				ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'branch', 'plugin' ) )
 			);
 			$result = $controls->process_switch_preflight_request(
 				array(
@@ -77,7 +76,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		$display = new ReleaseManagementDisplay();
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
 			$status = ReleaseManagementFixture::status( 'release_asset', $type );
-			$html   = self::capture_output(
+			$html   = ReleaseManagementTestHelpers::capture_output(
 				static fn () => $display->render_managed_candidate_results(
 					array(
 						'code'       => 'no_releases',
@@ -216,7 +215,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assertSame( array( 'ran-booster-documentation-published-releases', 'Releases' ), array( $sections[0]['id'], $sections[0]['summary'] ) );
 		self::assertIsCallable( $sections[0]['content'] );
 
-		$html = self::capture_output( static fn () => ( $sections[0]['content'] )() );
+		$html = ReleaseManagementTestHelpers::capture_output( static fn () => ( $sections[0]['content'] )() );
 		self::assertStringContainsString( 'https://github.com/RocketsAreNostalgic/ran-booster/blob/main/docs/package-update-orchestration.md', $html );
 		self::assert_omits_all( $html, array( 'Release Deployments', 'ran-booster-release-deployments', 'Update URI', 'PU-032' ) );
 		self::assert_omits_all( strtolower( $html ), array( 'add-on', 'setup pull request' ) );
@@ -342,7 +341,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		$display = new ReleaseManagementDisplay();
 		$xss     = 'feat/<script>alert(1)</script>';
 
-		$picker_html = self::capture_output(
+		$picker_html = ReleaseManagementTestHelpers::capture_output(
 			static fn () => $display->render_return_branch_picker_fragment(
 				array(
 					'successful' => true,
@@ -358,7 +357,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		self::assert_contains_all( $picker_html, array( 'data-ran-booster-return-branch-picker-fragment', '&lt;script&gt;alert(1)&lt;/script&gt;' ) );
 		self::assertStringNotContainsString( '<script>', $picker_html );
 
-		$managed_html = self::capture_output(
+		$managed_html = ReleaseManagementTestHelpers::capture_output(
 			static fn () => $display->render_managed_candidate_results(
 				array(
 					'successful' => true,
@@ -393,7 +392,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 		}
 
 		$display = new ReleaseManagementDisplay();
-		$render  = static fn ( bool $working_copy ): string => self::capture_output(
+		$render  = static fn ( bool $working_copy ): string => ReleaseManagementTestHelpers::capture_output(
 			static fn () => $display->render_prospective_inspect_fragment(
 				array(
 					'type'       => 'plugin',
@@ -432,7 +431,7 @@ final class ReleaseManagementControlsTest extends TestCase {
 	}
 
 	public function test_switch_and_return_htmx_preflight_fragments_emit_real_wp_create_nonce_tokens(): void {
-		self::load_release_version();
+		ReleaseManagementTestHelpers::load_release_version();
 
 		$switch_tracking                 = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin' ) );
 		$switch_tracking->candidate_list = new RepositoryReleaseCandidateList(

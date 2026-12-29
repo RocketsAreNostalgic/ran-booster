@@ -35,7 +35,6 @@ use SplFileObject;
 final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
-	use ReleaseManagementTestHelpers;
 	use TempDirectoryTrait;
 
 	#[Before]
@@ -159,7 +158,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 	public function test_create_release_section_carries_expected_type_and_install_another_for_plugins_and_themes(): void {
 		$controls = ReleaseManagementFixture::controls();
 		foreach ( array( 'plugin', 'theme' ) as $type ) {
-			$html = self::capture_output(
+			$html = ReleaseManagementTestHelpers::capture_output(
 				static fn () => $controls->render_advanced_source_section(
 					'create',
 					$type,
@@ -498,7 +497,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		$fingerprint  = 'v2:' . str_repeat( 'd', 64 );
 		$seen_lookups = array();
 		$inspection   = new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', $fingerprint );
-		$provider     = self::make_release_provider(
+		$provider     = ReleaseManagementTestHelpers::make_release_provider(
 			'gh',
 			'GitHub',
 			locator: $locator,
@@ -522,7 +521,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 				$seen_lookups[] = $lookup;
 			}
 		);
-		$env          = self::build_prospective_controls(
+		$env          = ReleaseManagementTestHelpers::build_prospective_controls(
 			array( $provider ),
 			$this->createStub( WordPressCorePackageExecutor::class ),
 			$this->createStub( PluginRepository::class ),
@@ -617,8 +616,8 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		$lock->method( 'current_token' )->willReturn( 'lock-1' );
 		$lock->method( 'release' )->willReturn( true );
 
-		$env      = self::build_prospective_controls(
-			array( self::make_release_provider( 'gh', 'GitHub', update_uri: 'https://github.com/owner/example' ) ),
+		$env      = ReleaseManagementTestHelpers::build_prospective_controls(
+			array( ReleaseManagementTestHelpers::make_release_provider( 'gh', 'GitHub', update_uri: 'https://github.com/owner/example' ) ),
 			$executor,
 			$plugins,
 			$this->createStub( ThemeRepository::class ),
@@ -627,7 +626,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			acquire_hooks: array(
 				'gh' => function () use ( $temp_dir, &$artifact_seq, $inspection ): array {
 					++$artifact_seq;
-					$path     = self::write_temp_archive( $temp_dir, 'artifact-' . $artifact_seq . '.zip', 'verified-release-archive' );
+					$path     = ReleaseManagementTestHelpers::write_temp_archive( $temp_dir, 'artifact-' . $artifact_seq . '.zip', 'verified-release-archive' );
 					$artifact = $this->createStub( RepositoryReleaseArtifact::class );
 					$artifact->method( 'handoff_to_core' )->willReturnCallback( static fn () => TestReleaseArtifactCustody::from_path( $path, str_repeat( 'a', 40 ), '1.2.3' ) );
 					$artifact->method( 'discard' )->willReturn( true );
@@ -705,12 +704,12 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		unset( $install_request['ran_booster']['confirm_older'] );
 		$older_redirect = $controls->process_prospective_install_redirect( $install_request );
 		self::assertStringContainsString( 'connect=example%2Fexample.php', $older_redirect );
-		$older_query = self::parse_url_query( $older_redirect );
+		$older_query = ReleaseManagementTestHelpers::parse_url_query( $older_redirect );
 		self::assertSame( array( 'ran-booster-plugins-create', 'example/example.php', 'connect_release_older', 0 ), array( $older_query['page'] ?? null, $older_query['connect'] ?? null, $older_query['ran_booster_release_result'] ?? null, $update_calls ) );
 
 		// Confirmed normal Connect updates plugin and redirects to Edit.
 		$install_request['ran_booster']['confirm_older'] = '1';
-		$connected_query                                 = self::parse_url_query( $controls->process_prospective_install_redirect( $install_request ) );
+		$connected_query                                 = ReleaseManagementTestHelpers::parse_url_query( $controls->process_prospective_install_redirect( $install_request ) );
 		self::assertSame( array( 'connected', 'ran-booster-plugins', 'example/example.php', 1 ), array( $connected_query['ran_booster_release_result'] ?? null, $connected_query['page'] ?? null, $connected_query['package'] ?? null, $update_calls ) );
 
 		// Working-copy Connect enforces Disabled, performs 0 file updates, and redirects with connected_unchanged.
@@ -725,7 +724,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 		$wc_install                                      = $wc_inspect;
 		$wc_install['release_fingerprint']               = $fingerprint;
 		$wc_install['ran_booster_release_install_nonce'] = $wc_inspected['data']['install_nonce'] ?? '';
-		$wc_query                                        = self::parse_url_query( $controls->process_prospective_install_redirect( $wc_install ) );
+		$wc_query                                        = ReleaseManagementTestHelpers::parse_url_query( $controls->process_prospective_install_redirect( $wc_install ) );
 		self::assertSame( array( 'ran-booster-plugins', 'example/example.php', 'connected_unchanged', 1 ), array( $wc_query['page'] ?? null, $wc_query['package'] ?? null, $wc_query['ran_booster_release_result'] ?? null, $update_calls ) );
 
 		$display = new ReleaseManagementDisplay();
@@ -733,7 +732,7 @@ final class ReleaseManagementProspectiveAdministrationTest extends TestCase {
 			'connected'           => 'Plugin connected. Booster replaced its files with the published release. WordPress activation was not changed.',
 			'connected_unchanged' => 'Plugin connected with updates disabled. Its files were not changed.',
 		) as $notice_key => $expected_copy ) {
-			$notice_html = self::capture_output( static fn () => $display->render_operation_notice( $notice_key, true, 'plugin', 'example/example.php' ) );
+			$notice_html = ReleaseManagementTestHelpers::capture_output( static fn () => $display->render_operation_notice( $notice_key, true, 'plugin', 'example/example.php' ) );
 			self::assert_contains_all( $notice_html, array( 'data-feedback-key="' . $notice_key . '"', 'data-intent="success"', $expected_copy ), $notice_key );
 		}
 	}

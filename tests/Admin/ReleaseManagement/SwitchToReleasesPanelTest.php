@@ -32,7 +32,6 @@ use ReflectionClass;
 final class SwitchToReleasesPanelTest extends TestCase {
 	use AssertsMarkupStrings;
 	use DomXPathTrait;
-	use ReleaseManagementTestHelpers;
 
 	/** @var array<string, string> */
 	private const DEFAULT_NONCES = array(
@@ -51,7 +50,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		self::assertIsInt( $checked_at );
 
 		// Before first check: has-kept="0" and Use releases remains ready.
-		$fresh_html = self::render_release_section(
+		$fresh_html = ReleaseManagementTestHelpers::render_release_section(
 			ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( self::release_status( 'branch' ) ) ),
 			new PackageProjection( 'branch', 'plugin' )
 		);
@@ -60,7 +59,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		// Kept partial check: zero provider calls, 8 gates, singular fail notice, Use releases locked.
 		$tracking                    = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status() );
 		$tracking->kept_switch_check = self::kept_record( 7, 'stable', 'v1.4.0', '1.4.0', $checked_at );
-		$html                        = self::render_release_section( ReleaseManagementFixture::controls( $tracking ), new PackageProjection() );
+		$html                        = ReleaseManagementTestHelpers::render_release_section( ReleaseManagementFixture::controls( $tracking ), new PackageProjection() );
 
 		self::assertSame( array(), $tracking->calls, 'Rendering with kept switch check makes zero provider calls.' );
 		self::assertSame( 8, substr_count( $html, 'data-ran-booster-readiness-gate="' ) );
@@ -84,7 +83,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$gates[7]['state']                  = 'is-warning';
 		$plural_tracking                    = new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'automatic' ) );
 		$plural_tracking->kept_switch_check = self::kept_record( 6, 'stable', '', '', 1796212800, $gates );
-		$plural_html                        = self::render_release_section( ReleaseManagementFixture::controls( $plural_tracking ), new PackageProjection( 'branch', 'plugin', 3, '', 'main' ) );
+		$plural_html                        = ReleaseManagementTestHelpers::render_release_section( ReleaseManagementFixture::controls( $plural_tracking ), new PackageProjection( 'branch', 'plugin', 3, '', 'main' ) );
 		self::assertStringNotContainsString( 'Switching resets Automatic to Manual.', $plural_html );
 		self::assertStringContainsString( 'Can&#039;t switch yet. Fix the 2 failed items, then Recheck.', $plural_html );
 	}
@@ -284,11 +283,11 @@ final class SwitchToReleasesPanelTest extends TestCase {
 
 		// No-JS confirmation renders Upgrade (0 older checkboxes) and Older (required confirm_older_release checkbox).
 		$choose_url = $controls->process_admin_post_request( 'enable', self::switch_request( $tracking, 'enable' ) );
-		$_GET       = self::parse_url_query( $choose_url ) + array(
+		$_GET       = ReleaseManagementTestHelpers::parse_url_query( $choose_url ) + array(
 			'page'    => 'ran-booster-plugins',
 			'package' => 'example/example.php',
 		);
-		$html       = self::render_release_section( $controls, new PackageProjection( 'branch', 'plugin', 3, '', 'main', 'abc1234' ) );
+		$html       = ReleaseManagementTestHelpers::render_release_section( $controls, new PackageProjection( 'branch', 'plugin', 3, '', 'main', 'abc1234' ) );
 		$_GET       = array();
 
 		$xpath      = self::dom_xpath( $html );
@@ -296,14 +295,14 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		$older_el   = self::xpath_element( $xpath, '//div[@data-ran-booster-switch-older-target]//form[.//button[normalize-space(.)="Install 1.3.0"]]' );
 
 		self::assert_xpath_count( 0, $xpath, './/input[@type="checkbox"]', '', $upgrade_el );
-		$upgrade_request = self::hidden_inputs_of( $xpath, $upgrade_el );
+		$upgrade_request = ReleaseManagementTestHelpers::hidden_inputs_of( $xpath, $upgrade_el );
 		self::assertSame( '0', $upgrade_request['confirmed_release_older'] ?? null );
 		$before_upgrade = count( $tracking->calls );
 		$controls->process_admin_post_request( 'enable', $upgrade_request );
 		self::assert_enable_call( $tracking, $before_upgrade, 'rel-2.0.0' );
 
 		self::assert_xpath_count( 1, $xpath, './/input[@type="checkbox" and @name="confirm_older_release" and @required]', '', $older_el );
-		$older_request = self::hidden_inputs_of( $xpath, $older_el );
+		$older_request = ReleaseManagementTestHelpers::hidden_inputs_of( $xpath, $older_el );
 		self::assertSame( array( '1', 'older' ), array( $older_request['confirmed_release_older'] ?? null, $older_request['switch_release_choice'] ?? null ) );
 		$before_older = count( $tracking->calls );
 		self::assertStringContainsString( 'ran_booster_release_result=release_older', $controls->process_admin_post_request( 'enable', $older_request ) );
@@ -315,13 +314,13 @@ final class SwitchToReleasesPanelTest extends TestCase {
 
 	public function test_policy_disabled_and_forced_off_render_blocked_notice_with_updates_link_only_when_configurable(): void {
 		$package       = new PackageProjection( 'branch', 'plugin' );
-		$disabled_html = self::render_release_section(
+		$disabled_html = ReleaseManagementTestHelpers::render_release_section(
 			ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'disabled' ) ) ),
 			$package
 		);
 		self::assert_contains_all( $disabled_html, array( 'data-ran-booster-ui-notice-intent="warning"', 'href="#ran-booster-deployment-policy">Updates</a>', 'data-ran-booster-use-releases-reason' ) );
 
-		$forced_html = self::render_release_section(
+		$forced_html = ReleaseManagementTestHelpers::render_release_section(
 			ReleaseManagementFixture::controls( new ReleaseTrackingFacadeDouble( ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: 'manual' ) ), updates_forced_off: static fn (): bool => true ),
 			$package
 		);
@@ -361,7 +360,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 			$row( '1.4.0', 'release-1.4.0', false, '2026-11-01T00:00:00Z', 'same', 'a-14' ),
 			$row( '1.3.0', 'v1.3.0', false, '2026-10-01T00:00:00Z', 'older', 'a-13' ),
 		);
-		$render     = static fn ( string $policy, ?array $htmx_fragment = null ): string => self::capture_output(
+		$render     = static fn ( string $policy, ?array $htmx_fragment = null ): string => ReleaseManagementTestHelpers::capture_output(
 			static fn () => ( new ReleaseManagementDisplay() )->render_switch_to_releases_panel(
 				$package,
 				ReleaseManagementFixture::status( 'branch', 'plugin', deployment_policy: $policy ),
@@ -562,7 +561,7 @@ final class SwitchToReleasesPanelTest extends TestCase {
 		?array $repository_state = null,
 		bool $switch_releases_open = false
 	): string {
-		return self::capture_output(
+		return ReleaseManagementTestHelpers::capture_output(
 			static fn () => ( new ReleaseManagementDisplay() )->render_settings(
 				$package,
 				$status,

@@ -131,7 +131,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 			return $expanded;
 		};
 		self::assertSame(
-			array( '@i18n:fixture:check', '@test:localisation-installed-safety', '@test', '@admin-shell:check', '@lint:syntax', '@standards' ),
+			array( '@lint:syntax', '@i18n:fixture:check', '@admin-shell:check', '@standards', '@test:localisation-installed-safety', '@analyze:production', '@test' ),
 			$scripts['check:common']
 		);
 		self::assertIsArray( $scripts['check'] );
@@ -148,7 +148,7 @@ final class ProductionAnalysisCoverageTest extends TestCase {
 		self::assertSame( array_slice( $analysis, 1, 1 ), $expand( 'analyze:level9' ) );
 		self::assertSame( array_slice( $analysis, 2 ), $expand( 'analyze:development' ) );
 		self::assertSame( $analysis, $expand( 'analyze' ), 'Keep production first, timeout disabled before the complete development runner.' );
-		self::assertSame( array_merge( $expand( 'i18n:check' ), $expand( 'check:common' ), $analysis ), $expand( 'check' ) );
+		self::assertSame( array_merge( $expand( 'i18n:check' ), $expand( 'check:common' ), $expand( 'analyze:development' ) ), $expand( 'check' ) );
 		$workflow = $this->read_file( $this->root() . '/.github/workflows/quality.yml' );
 		self::assertSame( 2, preg_match_all( '/^\s+run: composer (check:repository|analyze:development)$/m', $workflow, $matches ) );
 		$ci = array();

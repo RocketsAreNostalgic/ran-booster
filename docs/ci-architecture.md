@@ -13,6 +13,14 @@ The common policy remains:
 
 Protected `main` continues to require `Runtime archive`, terminal `Quality`, and `Release candidate install readback`. Terminal `Quality` fans in the full repository and WordPress/database lanes for ordinary changes, or the exact candidate install/readback lane for a Release Please candidate. The Profile B migration does not weaken those contexts or change their enforcement.
 
+## Fail-fast check order
+
+Repository checks front-load fast static, asset, contract, and smoke verification ahead of the full PHPUnit suite so common regressions surface in seconds instead of waiting behind the entire test run:
+
+- **`Repository quality` (`.github/workflows/quality.yml`):** Runs `pnpm check` (UI build parity, formatting, ESLint, Stylelint, asset and E2E unit tests) before `composer check:repository` so frontend/asset failures surface immediately after dependency installation.
+- **`composer check:repository` / `composer check` (`composer.json`):** Starts with `@i18n:check`, then runs `@check:common` in fail-fast order: `@lint:syntax`, `@i18n:fixture:check`, `@admin-shell:check`, `@standards` (PHPCS/WPCS), `@test:localisation-installed-safety`, `@analyze:production` (PHPStan Level 8 + selective Level 9), and `@test`. Local `composer check` appends `@analyze:development`, which CI runs in parallel via the sharded `Development analysis` job.
+- **`composer test` and `composer test:smoke` (`phpunit.xml`):** `phpunit.xml` defines a curated `<testsuite name="Smoke">` first (covering bootstrap/DI, core admin/dispatcher contracts, secrets/webhook security, release/workflow contracts, provider contracts, and updater custody) and excludes those files from `<testsuite name="Unit Tests">` so standalone `composer test:unit` executes Smoke first with zero duplicate tests. `composer test:smoke` invokes `--testsuite Smoke --stop-on-failure` for quick local feedback, and `composer test` runs the fast shell/bootstrap contract scripts plus `@test:smoke` followed by `@test:unit:remaining` (`--testsuite "Unit Tests"`) so the full suite runs with zero duplicate execution.
+
 ## Exact artifact boundary
 
 `Runtime archive` checks out the exact source revision, builds the deterministic Core ZIP from the committed dependency lock and runtime packaging policy, verifies the archive, and uploads one run/attempt-bound artifact: `ran-booster-runtime-<run-id>-<attempt>`.

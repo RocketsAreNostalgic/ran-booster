@@ -89,6 +89,7 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		self::assertSame( 1, substr_count( $workflow, 'PHPSTAN_DEVELOPMENT_PROCESSES:' ) );
 		self::assertSame( 1, substr_count( $workflow, 'PHPSTAN_DEVELOPMENT_SHARD:' ) );
 		self::assert_fragments( $jobs['repository-quality'], array( 'run: composer check:repository', 'run: pnpm check' ) );
+		self::assert_ordered_positions( $jobs['repository-quality'], array( 'run: pnpm check', 'run: composer check:repository' ) );
 
 		$ceiling = $this->job_block( $workflow, 'php-ceiling' );
 		self::assert_fragments( $ceiling, array( 'needs: runtime-archive', "if: \${{ needs.runtime-archive.outputs.lane == 'full' }}", 'continue-on-error: ${{ matrix.advisory }}', "RAN_BOOSTER_TEST_WORDPRESS_VERSION: '7.2'", 'run: composer test', 'id: composer-install', 'run: rm -rf build' ) );

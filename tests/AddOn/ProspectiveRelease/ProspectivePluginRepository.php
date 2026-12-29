@@ -50,7 +50,13 @@ final class ProspectivePluginRepository extends PluginRepository {
 			throw new RuntimeException( 'The installed plugin is unavailable.' );
 		}
 
-		return new ProspectiveInstalledPlugin( $file, $this->installed_version );
+		return new class( $file, $this->installed_version ) extends Plugin {
+			public function __construct( string $file = '', string $version = '' ) {
+				$this->file    = $file;
+				$this->name    = 'Example';
+				$this->version = $version;
+			}
+		};
 	}
 
 	public function adopt_release(

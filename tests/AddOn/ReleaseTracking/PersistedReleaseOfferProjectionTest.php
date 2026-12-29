@@ -23,6 +23,7 @@ use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\AddOn\TempFixtureFiles;
 use RAN\Tests\WordPress\RuntimeReleaseProvider;
 use RAN\Tests\WordPress\RuntimeReleaseStore;
 use RAN\WordPress\ManagedReleaseConfiguration;
@@ -50,11 +51,8 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 			'plugin' => '3.0.0',
 			'theme'  => '2.0.0',
 		) as $type => $offered ) {
-			$status = $this->project( $type, self::unchecked() );
-
-			self::assertSame( $offered, $status->latest_version(), $type );
-			self::assertTrue( $status->update_available(), $type );
-			self::assertSame( '', $status->failure_code(), $type );
+			$status = $this->project( $type, new RepositoryReleaseNativeTargetStatus( true ) );
+			self::assertSame( array( $offered, true, '' ), array( $status->latest_version(), $status->update_available(), $status->failure_code() ), $type );
 		}
 		self::assertSame( 0, $this->provider_reads );
 	}
@@ -65,15 +63,11 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		$this->persist_offers( '3.0.0', '3.0.0' );
 
 		$current = $this->project( 'plugin', new RepositoryReleaseNativeTargetStatus( true, '', 'same', 1_700_000_000 ) );
-		self::assertSame( '', $current->latest_version() );
-		self::assertFalse( $current->update_available() );
-
-		$older = $this->project( 'theme', new RepositoryReleaseNativeTargetStatus( true, '', 'older', 1_700_000_000 ) );
-		self::assertFalse( $older->update_available() );
+		self::assertSame( array( '', false ), array( $current->latest_version(), $current->update_available() ) );
+		self::assertFalse( $this->project( 'theme', new RepositoryReleaseNativeTargetStatus( true, '', 'older', 1_700_000_000 ) )->update_available() );
 
 		$offered = $this->project( 'plugin', new RepositoryReleaseNativeTargetStatus( true, '2.5.0', 'newer', 1_700_000_000 ) );
-		self::assertSame( '2.5.0', $offered->latest_version() );
-		self::assertTrue( $offered->update_available() );
+		self::assertSame( array( '2.5.0', true ), array( $offered->latest_version(), $offered->update_available() ) );
 	}
 
 	#[RunInSeparateProcess]
@@ -82,10 +76,8 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		foreach ( array( '1.0.0', '0.9.0', '' ) as $version ) {
 			$this->persist_offers( $version, $version );
 			foreach ( array( 'plugin', 'theme' ) as $type ) {
-				$status = $this->project( $type, self::unchecked() );
-
-				self::assertSame( '', $status->latest_version(), $type . ' ' . $version );
-				self::assertFalse( $status->update_available(), $type . ' ' . $version );
+				$status = $this->project( $type, new RepositoryReleaseNativeTargetStatus( true ) );
+				self::assertSame( array( '', false ), array( $status->latest_version(), $status->update_available() ), $type . ' ' . $version );
 			}
 		}
 	}
@@ -94,7 +86,7 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_failures_blockers_and_ineligible_packages_never_project_the_persisted_offer(): void {
 		$this->persist_offers( '3.0.0', '3.0.0' );
-		$unchecked = self::unchecked();
+		$unchecked = new RepositoryReleaseNativeTargetStatus( true );
 		$cases     = array(
 			'native failure'    => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, new RepositoryReleaseNativeTargetStatus( true, failure_code: 'github_updater_check_failed' ) ),
 			'registrar failure' => fn ( string $type ): ReleaseTrackingStatus => $this->project( $type, $unchecked, registrar_failure: 'release_target_unavailable' ),
@@ -110,7 +102,6 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		foreach ( $cases as $name => $project ) {
 			foreach ( array( 'plugin', 'theme' ) as $type ) {
 				$status = $project( $type );
-
 				self::assertFalse( $status->update_available(), $name . ' ' . $type );
 				self::assertNotSame( '3.0.0', $status->latest_version(), $name . ' ' . $type );
 			}
@@ -119,24 +110,11 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 
 	public function test_candidate_validation_preserves_php_and_wordpress_incompatibility_reasons(): void {
 		foreach ( array( 'archive_php_requirement_incompatible', 'archive_wordpress_requirement_incompatible' ) as $code ) {
-			$native = new RepositoryReleaseNativeTargetStatus(
-				true,
-				version_relationship: 'newer',
-				candidate_code: $code,
-				candidate_release_tag: 'v2.0.0',
-				candidate_release_version: '2.0.0',
-				candidate_package_header_version: '2.0.0'
-			);
+			$native = new RepositoryReleaseNativeTargetStatus( true, version_relationship: 'newer', candidate_code: $code, candidate_release_tag: 'v2.0.0', candidate_release_version: '2.0.0', candidate_package_header_version: '2.0.0' );
 			$status = $this->project( 'plugin', $native );
-
 			self::assertNotNull( $status->preflight(), $code );
 			self::assertSame( $code, $status->preflight()->reason_code() );
 		}
-	}
-
-	/** The status a selected updater reports before any check has run in this request. */
-	private static function unchecked(): RepositoryReleaseNativeTargetStatus {
-		return new RepositoryReleaseNativeTargetStatus( true );
 	}
 
 	private function persist_offers( string $plugin_version, string $theme_version ): void {
@@ -177,19 +155,12 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		require_once dirname( __DIR__, 2 ) . '/Support/WordPressTestStubs.php';
 		$identifier = 'plugin' === $type ? self::PLUGIN : self::THEME;
 		$root       = 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root( $identifier );
-		$path       = 'plugin' === $type
-			? rtrim( $root, '/\\' ) . '/' . $identifier
-			: rtrim( $root, '/\\' ) . '/' . $identifier . '/style.css';
+		$path       = rtrim( $root, '/\\' ) . '/' . ( 'plugin' === $type ? $identifier : $identifier . '/style.css' );
 		if ( $eligible ) {
-			if ( ! is_dir( dirname( $path ) ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp package header directory.
-				mkdir( dirname( $path ), 0700, true );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated temp header fixture.
-			file_put_contents( $path, "<?php\n/*\nUpdate URI: https://github.com/owner/example\n*/\n" );
-		} elseif ( is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove isolated temp header fixture to test ineligible path.
-			unlink( $path );
+			TempFixtureFiles::make_dir( dirname( $path ) );
+			TempFixtureFiles::write_file( $path, "<?php\n/*\nUpdate URI: https://github.com/owner/example\n*/\n" );
+		} else {
+			TempFixtureFiles::remove_path( $path );
 		}
 		$package = $this->package( $identifier, $policy, $subdirectory, $source );
 		$plugins = $this->createStub( PluginRepository::class );
@@ -216,17 +187,8 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 		if ( '' !== $registrar_failure ) {
 			( new \ReflectionProperty( ManagedReleaseTargetRegistrar::class, 'failures' ) )->setValue( $registrar, array( $type . "\0" . $identifier => $registrar_failure ) );
 		}
-		$facade = new NativeReleaseTrackingFacade(
-			$plugins,
-			$themes,
-			$store,
-			$registrar,
-			$lock,
-			$providers,
-			source_guard: $guard
-		);
 
-		return $facade->status( $type, $identifier );
+		return ( new NativeReleaseTrackingFacade( $plugins, $themes, $store, $registrar, $lock, $providers, source_guard: $guard ) )->status( $type, $identifier );
 	}
 
 	private static function target( RepositoryReleaseNativeTargetStatus $status ): RepositoryReleaseNativeTarget {
@@ -255,17 +217,21 @@ final class PersistedReleaseOfferProjectionTest extends TestCase {
 
 	private function package( string $identifier, DeploymentPolicy $policy, ?string $subdirectory, PackageSource $source ): Package {
 		$package = $this->createStub( \RAN\AbstractPackage::class );
-		$package->method( 'get_adoption_token' )->willReturn( 'gh:123456789:11111111-1111-4111-8111-111111111111' );
-		$package->method( 'get_identifier' )->willReturn( $identifier );
-		$package->method( 'get_slug' )->willReturn( self::THEME === $identifier ? self::THEME : 'example' );
-		$package->method( 'get_deployment_policy' )->willReturn( $policy );
-		$package->method( 'get_source' )->willReturn( $source );
-		$package->method( 'get_source_revision' )->willReturn( 1 );
-		$package->method( 'get_provider_code' )->willReturn( 'gh' );
-		$package->method( 'get_repository' )->willReturn( new ManagedRepository( 'gh', 'owner/example', '123456789', 'main' ) );
-		$package->method( 'get_provider_repository_id' )->willReturn( '123456789' );
-		$package->method( 'get_version' )->willReturn( '1.0.0' );
-		$package->method( 'get_subdirectory' )->willReturn( $subdirectory );
+		foreach ( array(
+			'get_adoption_token'         => 'gh:123456789:11111111-1111-4111-8111-111111111111',
+			'get_identifier'             => $identifier,
+			'get_slug'                   => self::THEME === $identifier ? self::THEME : 'example',
+			'get_deployment_policy'      => $policy,
+			'get_source'                 => $source,
+			'get_source_revision'        => 1,
+			'get_provider_code'          => 'gh',
+			'get_repository'             => new ManagedRepository( 'gh', 'owner/example', '123456789', 'main' ),
+			'get_provider_repository_id' => '123456789',
+			'get_version'                => '1.0.0',
+			'get_subdirectory'           => $subdirectory,
+		) as $method => $value ) {
+			$package->method( $method )->willReturn( $value );
+		}
 
 		return $package;
 	}

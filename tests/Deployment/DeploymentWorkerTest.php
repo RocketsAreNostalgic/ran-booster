@@ -398,17 +398,10 @@ final class DeploymentWorkerTest extends TestCase {
 	}
 
 	private function coordinator(): DeploymentCoordinator {
-		$handler = fn ( DeploymentAttempt $attempt ): DeploymentOutcome => $this->execute_claimed( $attempt );
+		$double = $this->createStub( DeploymentCoordinator::class );
+		$double->method( 'execute_claimed' )->willReturnCallback( $this->execute_claimed( ... ) );
 
-		return new class( $handler ) extends DeploymentCoordinator {
-			/** @param Closure(DeploymentAttempt): DeploymentOutcome $handler */
-			public function __construct( private readonly Closure $handler ) {
-			}
-
-			public function execute_claimed( DeploymentAttempt $attempt ): DeploymentOutcome {
-				return ( $this->handler )( $attempt );
-			}
-		};
+		return $double;
 	}
 
 	private function execute_claimed( DeploymentAttempt $attempt ): DeploymentOutcome {

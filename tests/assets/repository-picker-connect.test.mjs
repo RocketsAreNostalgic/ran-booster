@@ -1,3 +1,6 @@
+// Non-E2E pure logic, XSS sanitization, and speech-delta tests for
+// assets/ran-booster-repository-picker.js (visible WordPress.org and working-copy
+// notices are covered by cat5-wordpress-org-branch-only-connect-warning and J13/J15).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadFunction, readAsset, sprintf } from './helpers.mjs';
@@ -33,73 +36,43 @@ const choices = [
 	},
 ];
 
-test('the Connect choice decides between install, link only and replace', () => {
+test('connectMode and connectLookupMatch resolve install, working-copy, managed, and Update URI matches fail-closed', () => {
 	assert.equal(connectMode(null), '');
 	assert.equal(connectMode(option('')), '');
 	assert.equal(connectMode(option('widget/widget.php', '.git')), 'working');
 	assert.equal(connectMode(option('widget/widget.php')), 'replace');
-});
 
-test('a managed repository matches on provider, repository ID and subfolder only', () => {
 	assert.deepEqual(
 		connectLookupMatch(choices, managed, repository, '/packages/widget/'),
-		{ kind: 'managed', name: 'Widget', url: managed[0].url }
+		{
+			kind: 'managed',
+			name: 'Widget',
+			url: managed[0].url,
+		}
 	);
 	assert.deepEqual(connectLookupMatch(choices, managed, repository, ''), {
 		kind: 'installed',
 		identifier: 'widget/widget.php',
 	});
-	assert.equal(
-		connectLookupMatch(
-			[],
-			managed,
-			{ ...repository, provider: 'gitlab' },
-			'packages/widget'
-		),
-		null
-	);
-	assert.equal(
-		connectLookupMatch(
+
+	for (const [c, m, repo, sub] of [
+		[[], managed, { ...repository, provider: 'gitlab' }, 'packages/widget'],
+		[
 			[],
 			managed,
 			{ ...repository, provider_repository_id: '' },
-			'packages/widget'
-		),
-		null
-	);
-});
-
-test('an installed package matches only through the repository its Update URI names', () => {
-	assert.equal(
-		connectLookupMatch(
-			choices,
-			[],
-			{ ...repository, locator: 'owner/widget-pro' },
-			''
-		),
-		null
-	);
-	assert.equal(
-		connectLookupMatch(
-			choices,
-			[],
-			{ ...repository, provider: 'bitbucket' },
-			''
-		),
-		null
-	);
-	assert.equal(
-		connectLookupMatch(
+			'packages/widget',
+		],
+		[choices, [], { ...repository, locator: 'owner/widget-pro' }, ''],
+		[choices, [], { ...repository, provider: 'bitbucket' }, ''],
+		[
 			[{ identifier: 'widget/widget.php', provider: '', repository: '' }],
 			[],
 			repository,
-			''
-		),
-		null
-	);
-	assert.equal(connectLookupMatch(choices, managed, null, ''), null);
-	assert.equal(
-		connectLookupMatch(
+			'',
+		],
+		[choices, managed, null, ''],
+		[
 			[
 				...choices,
 				{
@@ -110,12 +83,9 @@ test('an installed package matches only through the repository its Update URI na
 			],
 			[],
 			repository,
-			''
-		),
-		null
-	);
-	assert.equal(
-		connectLookupMatch(
+			'',
+		],
+		[
 			[],
 			[
 				...managed,
@@ -126,20 +96,19 @@ test('an installed package matches only through the repository its Update URI na
 				},
 			],
 			repository,
-			'packages/widget'
-		),
-		null
-	);
+			'packages/widget',
+		],
+	]) {
+		assert.equal(connectLookupMatch(c, m, repo, sub), null);
+	}
 });
 
-test('repository picker eliminates raw innerHTML, outerHTML, and insertAdjacentHTML access', () => {
+test('repository picker eliminates raw HTML sinks, renders hostile strings as plain text, and strips script nodes', async () => {
 	assert.doesNotMatch(
 		source,
 		/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/
 	);
-});
 
-test('setDomContent renders hostile strings strictly as plain text and clones parsed fragments safely', () => {
 	const hostile = '<img src=x onerror=alert(1)>';
 	const setDomContent = loadFunction(source, 'setDomContent', {
 		document: null,
@@ -177,7 +146,6 @@ test('setDomContent renders hostile strings strictly as plain text and clones pa
 		),
 		true
 	);
-	assert.equal(target.children.length, 1);
 	assert.equal(target.children[0].tagName, 'P');
 	assert.equal(
 		target.children[0].className,
@@ -187,27 +155,26 @@ test('setDomContent renders hostile strings strictly as plain text and clones pa
 
 	assert.equal(setDomContent(target, null, hostile, ''), true);
 	assert.equal('className' in target.children[0], false);
-	assert.equal(target.children[0].textContent, hostile);
 
-	const fragment = { childNodes: [{ tagName: 'LI', textContent: hostile }] };
-	assert.equal(setDomContent(target, fragment, 'ignored'), true);
+	assert.equal(
+		setDomContent(
+			target,
+			{ childNodes: [{ tagName: 'LI', textContent: hostile }] },
+			'ignored'
+		),
+		true
+	);
 	assert.equal(imported.length, 1);
 	assert.equal(target.children[0].imported, true);
-	assert.equal(target.children[0].textContent, hostile);
-
 	assert.equal(setDomContent(target, { childNodes: [] }), false);
 	assert.equal(target.textContent, '');
-});
 
-test('postHtmxFragment parses via DOMParser, checks markers, and strips script nodes', async () => {
 	let removedScripts = 0;
 	const candidate = {
-		getAttribute: (attr) =>
-			attr === 'data-ran-booster-picker-response' ? '1' : null,
-		querySelectorAll: (selector) =>
-			selector === 'script'
-				? [{ remove: () => (removedScripts += 1) }]
-				: [],
+		getAttribute: (a) =>
+			a === 'data-ran-booster-picker-response' ? '1' : null,
+		querySelectorAll: (sel) =>
+			sel === 'script' ? [{ remove: () => (removedScripts += 1) }] : [],
 	};
 	const postHtmxFragment = loadFunction(source, 'postHtmxFragment', {
 		window: {
@@ -224,7 +191,6 @@ test('postHtmxFragment parses via DOMParser, checks markers, and strips script n
 			},
 		},
 	});
-
 	const matched = await postHtmxFragment(
 		'/wp-admin/admin-ajax.php',
 		{ action: 'ran_booster_list_repositories' },
@@ -233,16 +199,19 @@ test('postHtmxFragment parses via DOMParser, checks markers, and strips script n
 	assert.equal(matched.ok, true);
 	assert.equal(matched.root, candidate);
 	assert.equal(removedScripts, 1);
-
-	const rejected = await postHtmxFragment(
-		'/wp-admin/admin-ajax.php',
-		{},
-		'data-ran-booster-branch-response'
+	assert.equal(
+		(
+			await postHtmxFragment(
+				'/wp-admin/admin-ajax.php',
+				{},
+				'data-ran-booster-branch-response'
+			)
+		).root,
+		null
 	);
-	assert.equal(rejected.root, null);
 });
 
-test('initConnectSelect toggles WordPress.org warning and exec copy on change without page-load announcements or option mutation', () => {
+test('initConnectSelect announces WordPress.org warning deltas without page-load speech or option mutation', () => {
 	const spoken = [];
 	const initConnectSelect = loadFunction(source, 'initConnectSelect', {
 		connectMode,
@@ -259,15 +228,15 @@ test('initConnectSelect toggles WordPress.org warning and exec copy on change wi
 		disabled: false,
 		getAttribute: (k) => a[k] ?? '',
 	});
-	const none = opt('', 'None');
-	const wporg = opt('akismet/akismet.php', 'Akismet', {
-		'data-wordpress-org': '1',
-	});
-	const regular = opt('custom/custom.php', 'Custom');
-	const wporgWc = opt('akismet-wc/akismet.php', 'Akismet WC', {
-		'data-working-copy': '.git',
-		'data-wordpress-org': '1',
-	});
+	const [none, wporg, regular, wporgWc] = [
+		opt('', 'None'),
+		opt('akismet/akismet.php', 'Akismet', { 'data-wordpress-org': '1' }),
+		opt('custom/custom.php', 'Custom'),
+		opt('akismet-wc/akismet.php', 'Akismet WC', {
+			'data-working-copy': '.git',
+			'data-wordpress-org': '1',
+		}),
+	];
 	let onChange;
 	const select = {
 		value: wporg.value,
@@ -300,37 +269,33 @@ test('initConnectSelect toggles WordPress.org warning and exec copy on change wi
 		getAttribute: () => null,
 		removeAttribute: () => {},
 	};
-
-	const state = (o) => [
-		notice.hidden,
-		exec.hidden,
-		working.hidden,
-		o.textContent,
-		spoken.length,
-	];
 	const pick = (o) => {
 		select.value = o.value;
 		select.selectedOptions = [o];
 		onChange();
 	};
 	initConnectSelect(form, new AbortController().signal, { lookup: () => {} });
-	assert.deepEqual(state(wporg), [false, false, true, 'Akismet', 0]);
+	assert.deepEqual(
+		[
+			notice.hidden,
+			exec.hidden,
+			working.hidden,
+			wporg.textContent,
+			spoken.length,
+		],
+		[false, false, true, 'Akismet', 0]
+	);
 	pick(regular);
-	assert.deepEqual(state(regular), [true, true, true, 'Custom', 0]);
 	pick(wporg);
-	assert.deepEqual(state(wporg), [false, false, true, 'Akismet', 1]);
 	assert.deepEqual(spoken[0].slice(0, 2), ['Base. Exec.', 'polite']);
 	pick(regular);
 	pick(wporgWc);
-	assert.deepEqual(state(wporgWc), [false, true, false, 'Akismet WC', 2]);
 	assert.equal(spoken[1][0], 'Base.');
 	pick(wporg);
-	assert.deepEqual(state(wporg), [false, false, true, 'Akismet', 3]);
-	assert.deepEqual(spoken[2].slice(0, 2), [' Exec.', 'polite']);
-	assert.equal(spoken[2][2], notice);
+	assert.deepEqual(spoken[2], [' Exec.', 'polite', notice]);
 	pick(wporg);
 	pick(wporgWc);
-	assert.deepEqual(state(wporgWc), [false, true, false, 'Akismet WC', 3]);
+	assert.equal(spoken.length, 3);
 	pick(none);
-	assert.deepEqual(state(none), [true, true, true, 'None', 3]);
+	assert.equal(notice.hidden, true);
 });

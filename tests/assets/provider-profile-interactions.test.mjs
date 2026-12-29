@@ -1,31 +1,25 @@
-// Behavioral and security tests for assets/ran-booster-secure-inputs.js
-// provider profile swaps, secret visibility, credential/delete/swap/webhook
-// modals, and manual webhook setup.
+// Non-E2E behavioral and security tests for assets/ran-booster-secure-inputs.js:
+// secret visibility/expiry reset, replace_credential deep-link URL cleanup,
+// concurrent delete lock, trigger-bound CSRF nonce handoff, and manual webhook setup
+// (authoritative HTMX profile region swaps and single-modal flows are covered by J05, J06, J17).
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import test from 'node:test';
-import vm from 'node:vm';
-import { createWpStub, makeEl, readAsset } from './helpers.mjs';
+import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-secure-inputs.js');
 const makeTrigger = (attrs = {}, props = {}) => makeEl(props, attrs);
 
-// Emulate <input type="hidden"> where .value/.defaultValue stay synced across form.reset().
 function makeHiddenInput(initialValue) {
 	let current = String(initialValue);
-	const prop = {
-		get: () => current,
-		set: (next) => {
-			current = String(next);
-		},
-	};
+	const prop = { get: () => current, set: (v) => (current = String(v)) };
 	return Object.defineProperties(
 		{ type: 'hidden' },
 		{ value: prop, defaultValue: prop }
 	);
 }
 
-function makeModalShell({
+function makeModal({
 	id = '',
 	nonce = '',
 	hidden = true,
@@ -56,7 +50,7 @@ function makeModalShell({
 	return { modal, form, idInput, nonceInput };
 }
 
-function bootSecureInputs({
+function boot({
 	elements = {},
 	lists = {},
 	byId = {},
@@ -69,21 +63,15 @@ function bootSecureInputs({
 	const openDialogCalls = [];
 	const confirmCalls = [];
 	const replacedUrls = [];
-	const docQueries = [];
 	let lastClose = null;
 	const doc = makeEl({
 		readyState: 'complete',
 		getElementById: (id) => byId[id] ?? null,
-		querySelector(selector) {
-			docQueries.push(selector);
-			return elements[selector] ?? null;
-		},
-		querySelectorAll: (selector) => lists[selector] ?? [],
+		querySelector: (sel) => elements[sel] ?? null,
+		querySelectorAll: (sel) => lists[sel] ?? [],
 	});
-	const wp = createWpStub();
 	const win = makeEl({
-		wp,
-		CSS: { escape: (value) => value },
+		CSS: { escape: (v) => v },
 		btoa: (v) => Buffer.from(v, 'binary').toString('base64'),
 		crypto: {
 			getRandomValues(bytes) {
@@ -104,7 +92,6 @@ function bootSecureInputs({
 		ranBoosterAnnounce: (text, politeness, region) =>
 			announcements.push({ text, politeness, region }),
 	});
-
 	if (dialogEnabled) {
 		const openDialog =
 			openDialogImpl ??
@@ -114,28 +101,20 @@ function bootSecureInputs({
 				return { close: lastClose };
 			});
 		win.ranBoosterOpenDialog = Object.assign(openDialog, {
-			confirm(trigger, _title, _description, onConfirm, onCancel) {
+			confirm(trigger, _title, _desc, onConfirm, onCancel) {
 				confirmCalls.push({ trigger, onConfirm, onCancel });
 				return { close() {} };
 			},
 		});
 	}
-
-	vm.runInNewContext(source, {
-		window: win,
-		document: doc,
-		wp,
-		URL,
-		Uint8Array,
-		WeakMap,
-		WeakSet,
-		Set,
-		Map,
+	runAsset(source, {
+		doc,
+		win,
+		globals: { URL, Uint8Array, WeakMap, WeakSet, Set, Map },
 	});
 	return {
 		doc,
 		win,
-		docQueries,
 		announcements,
 		openDialogCalls,
 		confirmCalls,
@@ -187,7 +166,7 @@ function makeAccessModal({
 		},
 	});
 	const footer = makeEl();
-	const shell = makeModalShell({
+	const shell = makeModal({
 		id,
 		nonce,
 		hidden,
@@ -245,11 +224,9 @@ function makeDeleteModal() {
 	const replacementField = makeEl({ hidden: true });
 	const labelNode = { textContent: '' };
 	let submitCount = 0;
-	const shell = makeModalShell({
+	const shell = makeModal({
 		formProps: {
-			requestSubmit() {
-				submitCount += 1;
-			},
+			requestSubmit: () => (submitCount += 1),
 			selectors: {
 				'#ran-booster-delete-access-profile-error': errorRegion,
 				'[data-delete-credential-confirm]': confirmBtn,
@@ -283,7 +260,7 @@ function makeWebhookModal({ hidden = true } = {}) {
 	const cancel = makeEl({
 		href: 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=signing-secrets',
 	});
-	const shell = makeModalShell({
+	const shell = makeModal({
 		nonce: 'nonce-create-webhook-default',
 		hidden,
 		elements: {
@@ -313,67 +290,18 @@ function makeWebhookModal({ hidden = true } = {}) {
 	return { ...shell, cancel, secret };
 }
 
-test('authoritative provider profile swaps rebind the live post-swap region instead of the detached target', () => {
-	const liveQueries = [];
-	const detachedQueries = [];
-	const makeRegion = (queries) => ({
-		id: 'ran-booster-provider-profile-region',
-		querySelectorAll: (selector) => {
-			queries.push(selector);
-			return [];
-		},
-	});
-	const liveRegion = makeRegion(liveQueries);
-	const detachedTarget = makeRegion(detachedQueries);
-	const { doc, docQueries } = bootSecureInputs({
-		byId: { 'ran-booster-provider-profile-region': liveRegion },
-	});
-	docQueries.length = 0;
-
-	doc.fire('htmx:afterSwap', {
-		detail: { target: { id: 'unrelated-region' } },
-	});
-	assert.deepEqual(liveQueries, []);
-	assert.deepEqual(detachedQueries, []);
-	assert.deepEqual(docQueries, []);
-
-	doc.fire('htmx:afterSwap', { detail: { target: detachedTarget } });
-	assert.deepEqual(detachedQueries, []);
-	assert.deepEqual(liveQueries, [
-		'[data-webhook-secret-tools]',
-		'[data-access-secret-tools]',
-		'[data-ran-booster-manual-setup-content]',
-		'[data-ran-booster-manual-setup-open]',
-	]);
-	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
-
-	liveQueries.length = 0;
-	docQueries.length = 0;
-	doc.fire('ran-booster:provider-tasks-ready', {
-		detail: { root: liveRegion },
-	});
-	assert.deepEqual(liveQueries, [
-		'[data-webhook-secret-tools]',
-		'[data-ran-booster-manual-setup-content]',
-		'[data-ran-booster-manual-setup-open]',
-	]);
-	assert.equal(docQueries.includes('#ran-booster-credential-editor'), true);
-});
-
-test('credential secret visibility reveals only entered text and resets to masked', () => {
+test('credential secret visibility reveals only entered text, clears expiry on replacement, and resets to masked', () => {
 	const sampleToken = 'github_pat_' + 'test-value';
 	const iconTemplate = {
 		content: {
-			querySelector(selector) {
-				const match = selector.match(
-					/data-ran-booster-admin-icon="([^"]+)"/
-				);
-				return match
+			querySelector(sel) {
+				const m = sel.match(/data-ran-booster-admin-icon="([^"]+)"/);
+				return m
 					? {
 							cloneNode: () =>
 								makeEl(
-									{ iconName: match[1] },
-									{ 'data-ran-booster-admin-icon': match[1] }
+									{ iconName: m[1] },
+									{ 'data-ran-booster-admin-icon': m[1] }
 								),
 						}
 					: null;
@@ -399,7 +327,7 @@ test('credential secret visibility reveals only entered text and resets to maske
 		'data-provider-expires-on': '2026-10-19',
 		'data-nonce': 'nonce-edit-cred-1',
 	});
-	const { closeLastDialog } = bootSecureInputs({
+	const { closeLastDialog } = boot({
 		elements: { '#ran-booster-credential-editor': access.modal },
 		lists: {
 			'[data-access-secret-tools]': [access.accessTools],
@@ -463,7 +391,7 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 	const deepLinkUrl =
 		'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh&view=credentials&replace_credential=cred_1#ran-booster-credential-editor';
 
-	function runScenario(availableOnInit, availableOnLoad = true) {
+	const runScenario = (availableOnInit, availableOnLoad = true) => {
 		const access = makeAccessModal({
 			id: 'cred_1',
 			hidden: false,
@@ -476,7 +404,7 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 		let opened = false;
 		let focusTarget = null;
 		let canOpen = availableOnInit;
-		const env = bootSecureInputs({
+		const env = boot({
 			url: deepLinkUrl,
 			elements: { '#ran-booster-credential-editor': access.modal },
 			lists: {
@@ -495,7 +423,7 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 				focusTarget = options.initialFocus();
 				opened = true;
 				return {
-					close() {
+					close: () => {
 						opened = false;
 						options.onClose?.();
 					},
@@ -506,12 +434,12 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 			secret: access.secret,
 			replacedUrls: env.replacedUrls,
 			state: () => ({ opened, hidden: access.modal.hidden, focusTarget }),
-			fireLoad() {
+			fireLoad: () => {
 				canOpen = availableOnLoad;
 				env.win.fire('load');
 			},
 		};
-	}
+	};
 
 	const immediate = runScenario(true);
 	assert.deepEqual(immediate.state(), {
@@ -543,7 +471,7 @@ test('replace_credential deep-link auto-opens the Edit dialog with secret focus 
 	assert.deepEqual(unavailable.replacedUrls, []);
 });
 
-test('delete credential modal guards other Delete triggers while a shared request is pending and binds failure recovery to the original trigger', () => {
+test('delete credential modal guards other Delete triggers while pending and binds failure recovery to original trigger', () => {
 	const del = makeDeleteModal();
 	const [triggerA, triggerB] = ['a', 'b'].map((k) =>
 		makeTrigger({
@@ -553,7 +481,7 @@ test('delete credential modal guards other Delete triggers while a shared reques
 			'data-nonce': `nonce-delete-${k}`,
 		})
 	);
-	const { confirmCalls, openDialogCalls, announcements } = bootSecureInputs({
+	const { confirmCalls, openDialogCalls, announcements } = boot({
 		elements: { '[data-credential-delete-modal]': del.modal },
 		lists: {
 			'.ran-booster-open-delete-credential-modal': [triggerA, triggerB],
@@ -588,10 +516,10 @@ test('delete credential modal guards other Delete triggers while a shared reques
 	assert.equal(confirmCalls[1].trigger, triggerB);
 });
 
-test('access, webhook, delete, and swap modals hand off each trigger target-bound nonce and reset cleanly', () => {
+test('access, webhook, delete, and swap modals hand off trigger target-bound nonces and reset cleanly', () => {
 	const access = makeAccessModal({ nonce: 'nonce-create-default' });
 	const del = makeDeleteModal();
-	const swap = makeModalShell({
+	const swap = makeModal({
 		modalSelectors: {
 			'[data-swap-credential-label]': { textContent: '' },
 			'[data-swap-credential-package-list]': makeEl(),
@@ -630,7 +558,7 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 	}));
 	const webhookAdd = makeTrigger({ 'data-nonce': 'nonce-create-webhook' });
 
-	const { confirmCalls, closeLastDialog } = bootSecureInputs({
+	const { confirmCalls, closeLastDialog } = boot({
 		elements: {
 			'#ran-booster-credential-editor': access.modal,
 			'[data-credential-delete-modal]': del.modal,
@@ -655,26 +583,26 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 		},
 	});
 
-	const assertHidden = (modal, id, nonce) => {
-		assert.equal(modal.idInput.value, id);
-		assert.equal(modal.nonceInput.value, nonce);
+	const assertHidden = (m, id, nonce) => {
+		assert.equal(m.idInput.value, id);
+		assert.equal(m.nonceInput.value, nonce);
 	};
 	const checkRoundTrip = (
-		modal,
+		m,
 		[first, second],
-		resetModal,
+		reset,
 		idPrefix,
 		noncePrefix,
 		defaultNonce = ''
 	) => {
 		first.click();
-		assertHidden(modal, `${idPrefix}_a`, `${noncePrefix}-a`);
-		assert.equal(modal.idInput.defaultValue, `${idPrefix}_a`);
-		assert.equal(modal.nonceInput.defaultValue, `${noncePrefix}-a`);
-		resetModal();
-		assertHidden(modal, '', defaultNonce);
+		assertHidden(m, `${idPrefix}_a`, `${noncePrefix}-a`);
+		assert.equal(m.idInput.defaultValue, `${idPrefix}_a`);
+		assert.equal(m.nonceInput.defaultValue, `${noncePrefix}-a`);
+		reset();
+		assertHidden(m, '', defaultNonce);
 		second.click();
-		assertHidden(modal, `${idPrefix}_b`, `${noncePrefix}-b`);
+		assertHidden(m, `${idPrefix}_b`, `${noncePrefix}-b`);
 	};
 
 	checkRoundTrip(
@@ -722,10 +650,9 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 	assert.equal(webhook.cancel.click().defaultPrevented, true);
 	assert.equal(webhook.nonceInput.value, 'nonce-create-webhook-default');
 
-	// Inline webhook Cancel preserves native link navigation when server-opened, and closes/restores focus when JS-opened.
 	const inlineWebhook = makeWebhookModal({ hidden: false });
 	const inlineTrigger = makeTrigger({ 'data-nonce': 'nonce-inline-webhook' });
-	bootSecureInputs({
+	boot({
 		dialogEnabled: false,
 		elements: { '[data-credential-modal="webhook"]': inlineWebhook.modal },
 		lists: {
@@ -736,7 +663,6 @@ test('access, webhook, delete, and swap modals hand off each trigger target-boun
 	});
 	assert.equal(inlineWebhook.cancel.click().defaultPrevented, false);
 	assert.equal(inlineWebhook.modal.hidden, false);
-
 	inlineWebhook.modal.hidden = true;
 	inlineTrigger.click();
 	assert.equal(inlineWebhook.modal.hidden, false);
@@ -826,7 +752,7 @@ function bootManualSetup({ failGenerate = false } = {}) {
 			}),
 		},
 	});
-	const { closeLastDialog } = bootSecureInputs({
+	const { closeLastDialog } = boot({
 		failGenerate,
 		byId: { [errorIndicator.id]: errorIndicator },
 		lists: {
@@ -885,13 +811,7 @@ test('Manual setup blocks empty, short, and overlong secrets and clears stale se
 	f.select.fire('change');
 	const submitValue = (candidate) => {
 		f.secretInput.value = candidate;
-		let prevented = false;
-		f.form.fire('submit', {
-			preventDefault() {
-				prevented = true;
-			},
-		});
-		return prevented;
+		return f.form.fire('submit', makeEvent()).defaultPrevented;
 	};
 
 	for (const [candidate, expectedPattern] of [

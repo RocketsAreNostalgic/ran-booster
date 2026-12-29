@@ -1,7 +1,8 @@
+// Non-E2E unit tests for assets/ran-booster.js troubleshooting credential
+// filtering and validation-error focus/announcement across HTMX swap & settle.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
-import { createWpStub, makeEl, readAsset } from './helpers.mjs';
+import { makeEl, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster.js');
 const REGION_ID = 'ran-booster-troubleshooting-diagnostics-region';
@@ -12,12 +13,9 @@ function bootDiagnostics(getRegion, { ranBoosterAnnounce } = {}) {
 		readyState: 'loading',
 		body,
 		activeElement: body,
-		querySelector: (selector) =>
-			selector === `#${REGION_ID}` ? getRegion() : null,
+		querySelector: (sel) => (sel === `#${REGION_ID}` ? getRegion() : null),
 	});
-	const wp = createWpStub({ doc });
-	const window = { wp, ranBoosterAnnounce };
-	vm.runInNewContext(source, { document: doc, window, wp });
+	runAsset(source, { doc, win: { ranBoosterAnnounce } });
 	return { doc, body, event: { detail: { target: { id: REGION_ID } } } };
 }
 
@@ -46,8 +44,8 @@ test('diagnostic region replacements bind credential choices once per new form',
 		};
 		const form = {
 			dataset: {},
-			querySelector: (selector) =>
-				selector.endsWith('__provider') ? provider : credential,
+			querySelector: (sel) =>
+				sel.endsWith('__provider') ? provider : credential,
 		};
 		region = { querySelector: () => form };
 		doc.fire('htmx:afterSwap', event);
@@ -74,8 +72,8 @@ test('diagnostic region replacements bind credential choices once per new form',
 
 	const singleForm = {
 		dataset: {},
-		querySelector: (selector) =>
-			selector.endsWith('__provider') ? null : { options: [] },
+		querySelector: (sel) =>
+			sel.endsWith('__provider') ? null : { options: [] },
 	};
 	region = { querySelector: () => singleForm };
 	doc.fire('htmx:afterSwap', event);
@@ -103,20 +101,18 @@ test('diagnostics validation error focuses provider select and announces once ac
 			this.focusOptions = options;
 			doc.activeElement = invalidProvider;
 		},
-		scrollIntoView() {
-			scrolled += 1;
-		},
+		scrollIntoView: () => (scrolled += 1),
 	});
 	const errorEl = {
 		textContent:
 			'Choose a Git provider before checking a saved credential or repository.',
 	};
-	region.querySelector = (selector) =>
+	region.querySelector = (sel) =>
 		({
 			'#ran-booster-troubleshooting-provider[aria-invalid="true"]':
 				invalidProvider,
 			'#ran-booster-troubleshooting-provider-error': errorEl,
-		})[selector] ?? null;
+		})[sel] ?? null;
 
 	doc.fire('htmx:afterSwap', event);
 	assert.equal(details.open, true);

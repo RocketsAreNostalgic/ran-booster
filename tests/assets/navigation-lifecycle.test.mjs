@@ -1,66 +1,24 @@
-// Non-E2E lifecycle & fallback tests for assets/ran-booster-cards.js section navigation
-// (normal mounting and provider/troubleshooting aria-current swaps are covered by J03 and J10).
+// Non-E2E lifecycle & fallback tests for assets/ran-booster-cards.js section
+// navigation (normal Admin Shell mounting and provider/troubleshooting swaps
+// are covered in Chromium by J03-J17).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
-import { createWpStub, FakeElement, readAsset } from './helpers.mjs';
+import { FakeElement, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-cards.js').replace(
 	'function initialize(scope, restoredDisclosure = null) {',
-	'window.navigationTest = { initialize, mountNavigation, setNavigationCurrent, cleanup, restoreAll, roots }; function initialize(scope, restoredDisclosure = null) {'
+	'window.navigationTest = { mountNavigation, setNavigationCurrent, cleanup, restoreAll, roots }; function initialize(scope, restoredDisclosure = null) {'
 );
 
 function fixture({ fail = false } = {}) {
-	const created = [];
-	const microtasks = [];
 	let destroyed = 0;
-
 	class NavNode extends FakeElement {
 		get isConnected() {
 			return (
 				this === doc.body || Boolean(this.parentElement?.isConnected)
 			);
 		}
-		get previousElementSibling() {
-			const siblings = this.parentElement?.children;
-			const index = siblings ? siblings.indexOf(this) : -1;
-			return index > 0 ? siblings[index - 1] : null;
-		}
-		matches(selector) {
-			return (
-				selector.startsWith('.') &&
-				this.classList.contains(selector.slice(1))
-			);
-		}
-		querySelector(selector) {
-			if (
-				selector ===
-				':scope > nav.ran-admin-shell__navigation:not(.ran-admin-shell__navigation--breadcrumbs)'
-			) {
-				return (
-					this.children.find(
-						(c) =>
-							c.tagName === 'NAV' &&
-							c.matches('.ran-admin-shell__navigation') &&
-							!c.matches(
-								'.ran-admin-shell__navigation--breadcrumbs'
-							)
-					) || null
-				);
-			}
-			return null;
-		}
 		querySelectorAll(selector) {
-			if (
-				selector ===
-				'.ran-booster-admin[data-ran-booster-shell-navigation]'
-			) {
-				return this.children.filter(
-					(c) =>
-						c.matches('.ran-booster-admin') &&
-						c.hasAttribute('data-ran-booster-shell-navigation')
-				);
-			}
 			if (selector === ':scope > a') {
 				return this.children.filter((c) => c.tagName === 'A');
 			}
@@ -98,40 +56,29 @@ function fixture({ fail = false } = {}) {
 		);
 	}
 	const original = [...host.children];
-	const window = {
-		wp: createWpStub({ doc }),
+	const win = {
 		ranBoosterUI: {
-			createSectionNavigation(track) {
-				created.push(track);
+			createSectionNavigation() {
 				return fail
 					? null
 					: { update() {}, destroy: () => destroyed++ };
 			},
 		},
 	};
-	vm.runInNewContext(source, {
-		window,
-		document: doc,
-		queueMicrotask: (fn) => microtasks.push(fn),
-		setTimeout() {},
+	runAsset(source, {
+		doc,
+		win,
+		globals: { queueMicrotask() {}, setTimeout() {} },
 	});
 	return {
-		api: window.navigationTest,
-		NavNode,
-		window,
-		doc,
+		api: win.navigationTest,
+		window: win,
 		region,
 		host,
 		original,
 		panel,
-		created,
 		get destroyed() {
 			return destroyed;
-		},
-		flushMicrotasks() {
-			while (microtasks.length > 0) {
-				microtasks.shift()();
-			}
 		},
 	};
 }
@@ -172,30 +119,4 @@ test('panel cleanup preserves mounted navigation, restoreAll destroys behavior o
 		f.original[1].children[0].getAttribute('aria-current'),
 		'page'
 	);
-});
-
-test('initialize mounts Admin Shell section navigation when the outer shell is a div', () => {
-	const f = fixture();
-	const shell = f.doc.body.appendChild(
-		new f.NavNode('div', {}, { class: 'ran-admin-shell' })
-	);
-	const nav = shell.appendChild(
-		new f.NavNode('nav', {}, { class: 'ran-admin-shell__navigation' })
-	);
-	nav.appendChild(new f.NavNode('a', {}, { 'aria-current': 'page' }));
-	f.doc.body.appendChild(
-		new f.NavNode(
-			'div',
-			{},
-			{
-				class: 'wrap ran-booster-admin',
-				'data-ran-booster-shell-navigation': '',
-			}
-		)
-	);
-
-	f.api.initialize(f.doc.body);
-	f.flushMicrotasks();
-	assert.equal(f.api.roots.has(nav), true);
-	assert.deepEqual(f.created, [nav]);
 });

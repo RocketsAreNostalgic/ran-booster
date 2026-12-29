@@ -1,12 +1,10 @@
+// Non-E2E unit & selector-escaping tests for assets/native-update-error.js
+// (WordPress Core plugins.php jQuery wp-plugin-updating error integration).
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
+import { readAsset, runAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/native-update-error.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('native-update-error.js');
 
 function bootUpdateError({ pagenow = 'plugins', updates = {}, i18n } = {}) {
 	const handlers = new Map();
@@ -63,9 +61,7 @@ function bootUpdateError({ pagenow = 'plugins', updates = {}, i18n } = {}) {
 		};
 	};
 	const win = {
-		CSS: {
-			escape: (value) => String(value).replace(/([^\w-])/g, '\\$1'),
-		},
+		CSS: { escape: (value) => String(value).replace(/([^\w-])/g, '\\$1') },
 		pagenow,
 		wp: {
 			a11y: { speak: (...args) => speaks.push(args) },
@@ -82,7 +78,7 @@ function bootUpdateError({ pagenow = 'plugins', updates = {}, i18n } = {}) {
 			},
 		},
 	};
-	vm.runInNewContext(source, { document: {}, jQuery: $, window: win });
+	runAsset(source, { doc: {}, win, globals: { jQuery: $ } });
 	return {
 		calls,
 		defaultError,
@@ -203,16 +199,12 @@ test('native failure callback escapes special selector values and guards missing
 		errorMessage: 'Quoted failure.',
 		plugin: 'bad"plugin/file.php',
 	});
-	args.error({
-		errorMessage: 'Slug failure.',
-		slug: 'bad"slug\\name',
-	});
+	args.error({ errorMessage: 'Slug failure.', slug: 'bad"slug\\name' });
 	assert.deepEqual(env.rowSelectors, [
 		'tr[data-plugin="bad\\"plugin\\/file\\.php"]',
 		'tr[data-slug="bad\\"slug\\\\name"]',
 	]);
 
-	// Missing both plugin and slug avoids querying tr[data-slug="undefined"] while preserving cleanup and a11y.
 	const selectorCountBefore = env.rowSelectors.length;
 	const callsBefore = env.calls.length;
 	const bareResponse = { errorMessage: 'Missing row id.' };

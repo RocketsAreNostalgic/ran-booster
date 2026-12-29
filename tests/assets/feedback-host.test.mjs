@@ -1,11 +1,10 @@
+// Non-E2E origin-filtering, tamper-resistance, and stylesheet/static contracts
+// for assets/ran-booster-feedback.js (live toast display is covered by J05, J16, J17).
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster-feedback.js', import.meta.url),
-	'utf8'
-);
+const source = readAsset('ran-booster-feedback.js');
 
 function resolve(href) {
 	try {
@@ -16,11 +15,6 @@ function resolve(href) {
 	}
 }
 
-/**
- * Run the real host source against a minimal fake DOM to verify origin-filtering,
- * tamper-resistance, and stylesheet contracts not exercised by Chromium Playwright
- * journeys (J05, J16, J17).
- */
 function boot() {
 	const containers = [];
 	let notices = [];
@@ -165,8 +159,10 @@ test('the message is only the fixed item text, not the URL, storage or any other
 		),
 		/location\.(search|hash)|URLSearchParams|document\.cookie|localStorage|sessionStorage|innerHTML|insertAdjacentHTML|fetch\(|XMLHttpRequest/
 	);
-	const notice = consumeItem({ text: 'Fixed copy.' }, '?message=Injected');
-	assert.equal(notice.content, 'Fixed copy.');
+	assert.equal(
+		consumeItem({ text: 'Fixed copy.' }, '?message=Injected').content,
+		'Fixed copy.'
+	);
 });
 
 test('the public entry cannot be replaced or changed', () => {
@@ -184,48 +180,26 @@ test('the public entry cannot be replaced or changed', () => {
 	});
 });
 
-test('no stylesheet rule hides a feedback result: a coded notice is the only element', () => {
-	const css = fs.readFileSync(
-		new URL(
-			'../../assets/ran-booster/25-admin-primitives.css',
-			import.meta.url
-		),
-		'utf8'
-	);
+test('no stylesheet rule hides a feedback result and package/apply flows never call ranBoosterFeedback', () => {
+	const css = readAsset('ran-booster/25-admin-primitives.css');
 	assert.doesNotMatch(css, /data-feedback-target/);
 	assert.doesNotMatch(
 		css,
 		/\.ran-booster-feedback__item[^{]*\{[^}]*display:\s*none/
 	);
 	assert.doesNotMatch(source, /data-feedback-target/);
-});
 
-test('package update progress and Transporter apply/review results never call ranBoosterFeedback', () => {
-	const packagesJs = fs.readFileSync(
-		new URL('../../assets/ran-booster-packages.js', import.meta.url),
-		'utf8'
-	);
 	assert.doesNotMatch(
-		packagesJs,
-		/ranBoosterFeedback/,
-		'assets/ran-booster-packages.js'
+		readAsset('ran-booster-packages.js'),
+		/ranBoosterFeedback/
 	);
-
-	const portabilityJs = fs.readFileSync(
-		new URL('../../assets/ran-booster-portability.js', import.meta.url),
-		'utf8'
-	);
+	const portabilityJs = readAsset('ran-booster-portability.js');
 	const previewIndex = portabilityJs.indexOf(
 		'function initPortabilityPreview()'
 	);
-	assert.notEqual(
-		previewIndex,
-		-1,
-		'Expected initPortabilityPreview() in assets/ran-booster-portability.js'
-	);
+	assert.notEqual(previewIndex, -1);
 	assert.doesNotMatch(
 		portabilityJs.slice(previewIndex),
-		/ranBoosterFeedback/,
-		'assets/ran-booster-portability.js (apply/review)'
+		/ranBoosterFeedback/
 	);
 });

@@ -1,34 +1,11 @@
+// Non-E2E unit tests for assets/ran-booster.js initShellOffset (--ran-booster-shell-offset,
+// ResizeObserver disconnect-only fallback, and HTMX swap re-observation).
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
+import { loadFunction, readAsset } from './helpers.mjs';
 
-const source = fs.readFileSync(
-	new URL('../../assets/ran-booster.js', import.meta.url),
-	'utf8'
-);
-
-function loadInitShellOffset(dependencies) {
-	const start = source.indexOf('\tfunction initShellOffset(');
-	assert.notEqual(start, -1, 'The initShellOffset function must exist.');
-	let depth = 0;
-	for (let i = source.indexOf('{', start); i < source.length; i++) {
-		if (source[i] === '{') {
-			depth += 1;
-		} else if (source[i] === '}' && --depth === 0) {
-			return Function(
-				...Object.keys(dependencies),
-				`"use strict"; return (${source.slice(start, i + 1)});`
-			)(...Object.values(dependencies));
-		}
-	}
-	assert.fail('The initShellOffset function must be complete.');
-}
-
-const stickyShell = (height) => ({
-	position: 'sticky',
-	top: '32px',
-	height,
-});
+const source = readAsset('ran-booster.js');
+const stickyShell = (height) => ({ position: 'sticky', top: '32px', height });
 const assertOffset = (harness, expected) =>
 	assert.deepEqual(harness.writes.at(-1), [
 		'--ran-booster-shell-offset',
@@ -45,7 +22,6 @@ function createHarness({
 	const observers = [];
 	const resizeListeners = [];
 	const docListeners = new Map();
-
 	const makeShell = (state) =>
 		state
 			? {
@@ -65,9 +41,7 @@ function createHarness({
 		addEventListener: (type, fn) =>
 			docListeners.set(type, [...(docListeners.get(type) || []), fn]),
 		documentElement: {
-			style: {
-				setProperty: (name, value) => writes.push([name, value]),
-			},
+			style: { setProperty: (name, value) => writes.push([name, value]) },
 		},
 	};
 	const window = {
@@ -111,7 +85,7 @@ function createHarness({
 		window.ResizeObserver = FakeResizeObserver;
 	}
 
-	const init = loadInitShellOffset({ document, window });
+	const init = loadFunction(source, 'initShellOffset', { document, window });
 	init();
 
 	return {

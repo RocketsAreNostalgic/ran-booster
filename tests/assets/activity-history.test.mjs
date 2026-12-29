@@ -1,7 +1,8 @@
+// Non-E2E unit & pagination-guard tests for assets/ran-booster.js activity
+// history "Load older" (not exercised in Chromium Playwright journeys).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
-import { createWpStub, makeEl, readAsset } from './helpers.mjs';
+import { makeEl, makeEvent, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster.js');
 const filterKey = 'a'.repeat(64);
@@ -17,15 +18,10 @@ const el = (attrs = {}, extra = {}) =>
 				this.removed = true;
 			},
 			trigger(type, fields = {}) {
-				const event = this.fire(type, {
-					currentTarget: this,
-					defaultPrevented: false,
-					...fields,
-					preventDefault() {
-						this.defaultPrevented = true;
-					},
-				});
-				return event.defaultPrevented;
+				return this.fire(
+					type,
+					makeEvent({ currentTarget: this, ...fields })
+				).defaultPrevented;
 			},
 			...extra,
 		},
@@ -65,7 +61,6 @@ function makeRoot(opts = {}) {
 	const error = el({}, { hidden: true });
 	const announcement = el({ class: 'screen-reader-text' });
 	let runner = o.hasRunner ? el({ method: 'post' }) : null;
-	const table = el({}, { before: (node) => (runner = node) });
 	const provider = { value: o.selectedProvider };
 	const map = {
 		'[data-ran-booster-activity-list]': o.includeList ? list : null,
@@ -74,7 +69,10 @@ function makeRoot(opts = {}) {
 		'[data-ran-booster-activity-error]': error,
 		'[data-ran-booster-activity-announcement]': announcement,
 		'[data-ran-booster-activity-exhausted]': o.exhausted ? el() : null,
-		'.ran-booster-attempt-table': table,
+		'.ran-booster-attempt-table': el(
+			{},
+			{ before: (node) => (runner = node) }
+		),
 		'[name="activity_provider"]': provider,
 		'[name="activity_package"]': { value: o.selectedPackage },
 	};
@@ -121,14 +119,12 @@ const ok = (responseURL = '', status = 200) => ({
 function setup(responses, parsedRoots = [], htmxOn = true) {
 	const initial = makeRoot();
 	const requests = [];
-	const doc = {
+	const doc = makeEl({
 		activeElement: null,
-		readyState: 'loading',
+		readyState: 'complete',
 		querySelector: (s) => (s.includes('activity') ? initial.root : null),
-		addEventListener() {},
 		getElementById: () => null,
-		querySelectorAll: () => [],
-	};
+	});
 	initial.loadOlder.ownerDocument = doc;
 	const origRemove = initial.loadOlder.parentElement.remove;
 	initial.loadOlder.parentElement.remove = function () {
@@ -152,12 +148,10 @@ function setup(responses, parsedRoots = [], htmxOn = true) {
 				},
 			}
 		: undefined;
-	const wp = createWpStub();
 	const win = {
 		location: new URL(
 			'https://example.test/wp-admin/admin.php?page=ran-booster&tab=troubleshooting&panel=activity'
 		),
-		wp,
 	};
 	const DOMParser = class {
 		parseFromString() {
@@ -168,16 +162,9 @@ function setup(responses, parsedRoots = [], htmxOn = true) {
 			};
 		}
 	};
-	const ctx = {
-		DOMParser,
-		URL,
-		document: doc,
-		window: win,
-		wp,
-		...(htmx ? { htmx } : {}),
-	};
-	ctx.globalThis = ctx;
-	vm.runInNewContext(source, ctx);
+	const globals = { DOMParser, URL, ...(htmx ? { htmx } : {}) };
+	globals.globalThis = globals;
+	runAsset(source, { doc, win, globals });
 	return { initial, requests, win };
 }
 

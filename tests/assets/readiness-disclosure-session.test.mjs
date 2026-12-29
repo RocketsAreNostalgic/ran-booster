@@ -1,5 +1,5 @@
-// Behavioral tests for assets/ran-booster-release-management.js readiness disclosure
-// session persistence and same-origin POST URL enforcement.
+// Non-E2E unit tests for assets/ran-booster-release-management.js readiness
+// disclosure session persistence and same-origin POST URL enforcement.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -21,47 +21,29 @@ const MATCHERS = {
 		el.matches(TRIGGER_SEL) && Boolean(el.closest(KEY_SEL)),
 };
 
-class ReadinessElement extends FakeElement {
-	constructor(tag, attrs = {}) {
-		super(tag, { matchers: MATCHERS }, attrs);
-		this._open = this.hasAttribute('open');
-	}
-	get open() {
-		return this._open;
-	}
-	set open(value) {
-		this._open = Boolean(value);
-		if (this._open) {
-			this.attributes.set('open', '');
-		} else {
-			this.attributes.delete('open');
-		}
-	}
-	setAttribute(name, value) {
-		super.setAttribute(name, value);
-		if (name === 'open') {
-			this._open = true;
-		}
-	}
-	querySelectorAll(sel) {
-		if (sel === FALLBACK_SEL) {
-			return this.children.filter(
-				(c) =>
-					c.tagName === 'DETAILS' &&
-					c.hasAttribute('data-ran-booster-ui-disclosure-fallback')
-			);
-		}
-		return super.querySelectorAll(sel);
-	}
-	click() {
-		if (this.matches(TRIGGER_SEL)) {
-			this.setAttribute(
+function makeNode(tag, attrs = {}) {
+	const node = new FakeElement(tag, { matchers: MATCHERS }, attrs);
+	const baseQsa = node.querySelectorAll.bind(node);
+	node.querySelectorAll = (sel) =>
+		sel === FALLBACK_SEL
+			? node.children.filter(
+					(c) =>
+						c.tagName === 'DETAILS' &&
+						c.hasAttribute(
+							'data-ran-booster-ui-disclosure-fallback'
+						)
+				)
+			: baseQsa(sel);
+	node.click = () => {
+		if (node.matches(TRIGGER_SEL)) {
+			node.setAttribute(
 				'aria-expanded',
-				this.getAttribute('aria-expanded') === 'true' ? 'false' : 'true'
+				node.getAttribute('aria-expanded') === 'true' ? 'false' : 'true'
 			);
 		}
-		return this.fire('click', { target: this, type: 'click' });
-	}
+		return node.fire('click', { target: node, type: 'click' });
+	};
+	return node;
 }
 
 function createHarness(
@@ -71,8 +53,8 @@ function createHarness(
 		origin: 'https://example.test',
 	}
 ) {
-	const root = new ReadinessElement('body');
-	const documentObj = new ReadinessElement('document');
+	const root = makeNode('body');
+	const documentObj = makeNode('document');
 	documentObj.readyState = 'complete';
 	documentObj.body = root;
 	documentObj.querySelector = (sel) => root.querySelector(sel);
@@ -99,7 +81,7 @@ function createHarness(
 		root,
 		documentObj,
 		run: () => vm.runInContext(source, context),
-		evaluate: (expression) => vm.runInContext(expression, context),
+		evaluate: (expr) => vm.runInContext(expr, context),
 	};
 }
 
@@ -115,8 +97,8 @@ function makeMemoryStorage() {
 }
 
 function makeNativeHost(key, defaultOpen) {
-	const host = new ReadinessElement('div', { [KEY_ATTR]: key });
-	const details = new ReadinessElement('details', {
+	const host = makeNode('div', { [KEY_ATTR]: key });
+	const details = makeNode('details', {
 		'data-ran-booster-ui-disclosure-fallback': '',
 	});
 	details.open = defaultOpen;
@@ -159,10 +141,8 @@ test('readiness session hold persists manual toggles per key, handles mounted tr
 	assert.equal(br2.details.open, true);
 	assert.equal(other.details.open, true);
 
-	const mHost = new ReadinessElement('div', {
-		[KEY_ATTR]: 'release:theme:t25',
-	});
-	const trigger = new ReadinessElement('div', {
+	const mHost = makeNode('div', { [KEY_ATTR]: 'release:theme:t25' });
+	const trigger = makeNode('div', {
 		role: 'button',
 		'aria-expanded': 'true',
 	});

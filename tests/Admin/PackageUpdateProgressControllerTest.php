@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use DateTimeImmutable;
-use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\Attributes\{After, Before, TestWith};
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\{PackageUpdateProgressController, ProviderSettingsPresenter};
 use RAN\Deployment\{DeploymentAttempt, DeploymentAttemptRepository, DeploymentPolicy, DeploymentRequest};
@@ -38,8 +38,8 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 	private AttemptRepositoryDatabase $database;
 	private DeploymentAttemptRepository $repository;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
+	#[Before]
+	protected function set_up_progress_state(): void {
 		$_POST = array();
 		$GLOBALS['ran_booster_repository_admin_allowed']      = true;
 		$GLOBALS['ran_booster_repository_admin_nonce_valid']  = true;
@@ -59,8 +59,8 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		);
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down_progress_state(): void {
 		$_POST = array();
 		unset( $GLOBALS['ran_booster_repository_admin_allowed'], $GLOBALS['ran_booster_repository_admin_nonce_valid'], $GLOBALS['ran_booster_repository_admin_capabilities'] );
 	}
@@ -189,14 +189,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 				'manage_options' => 'authorization' !== $failure,
 				'update_plugins' => 'capability' !== $failure,
 			);
-			$this->assert_rejected_without_reads(
-				array(
-					'package_type' => 'plugin',
-					'attempts'     => array( $attempt->get_id() => $attempt->get_correlation_id() ),
-				),
-				403,
-				$failure
-			);
+			$this->assert_rejected_without_reads( array( $attempt->get_id() => $attempt->get_correlation_id() ), 403, $failure );
 		}
 	}
 
@@ -206,14 +199,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 			'non-id'     => array( 'not-an-id' => str_repeat( 'a', 32 ) ),
 			'over-limit' => array_fill_keys( range( 1, 21 ), str_repeat( 'a', 32 ) ),
 		) as $label => $attempts ) {
-			$this->assert_rejected_without_reads(
-				array(
-					'package_type' => 'plugin',
-					'attempts'     => $attempts,
-				),
-				400,
-				$label
-			);
+			$this->assert_rejected_without_reads( $attempts, 400, $label );
 		}
 	}
 
@@ -236,14 +222,7 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 					'PHP_INT_MAX + 1'   => '9223372036854775808',
 					'19 nines overflow' => '9999999999999999999',
 				) as $label => $attempt_id ) {
-					$this->assert_rejected_without_reads(
-						array(
-							'package_type' => 'plugin',
-							'attempts'     => array_fill_keys( array( $attempt_id ), $reference ),
-						),
-						400,
-						$label
-					);
+					$this->assert_rejected_without_reads( array_fill_keys( array( $attempt_id ), $reference ), 400, $label );
 				}
 
 				$_POST                   = array(
@@ -285,9 +264,12 @@ final class PackageUpdateProgressControllerTest extends TestCase {
 		return $result;
 	}
 
-	/** @param array<string, mixed> $post */
-	private function assert_rejected_without_reads( array $post, int $expected_status, string $label ): void {
-		$_POST                   = $post;
+	/** @param array<int|string, mixed> $attempts */
+	private function assert_rejected_without_reads( array $attempts, int $expected_status, string $label ): void {
+		$_POST                   = array(
+			'package_type' => 'plugin',
+			'attempts'     => $attempts,
+		);
 		$this->database->queries = array();
 		$result                  = $this->controller()->handle();
 		self::assertIsArray( $result, $label );

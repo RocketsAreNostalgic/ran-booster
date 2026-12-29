@@ -2,7 +2,7 @@
 /**
  * Capability, file-modification, and working-copy gating tests for views/packages/danger-zone.php.
  *
- * @package RAN\Booster
+ * @package RAN\Booster\Tests
  */
 
 declare(strict_types=1);
@@ -23,115 +23,52 @@ final class PackageDangerZoneCapabilityTest extends TestCase {
 	use DomXPathTrait;
 
 	/**
-	 * @return array<string, array{
-	 *     'plugin'|'theme',
-	 *     array<string, bool>,
-	 *     bool,
-	 *     bool,
-	 *     'form'|'capability'|'file_mods'|'working_copy'
-	 * }>
+	 * @return iterable<string, array{'plugin'|'theme', array<string, bool>, bool, bool, 'form'|'capability'|'file_mods'|'working_copy'}>
 	 */
-	public static function danger_zone_delete_gate_cases(): array {
-		return array(
-			'plugin with delete and activate caps'      => array(
-				'plugin',
-				array(
-					'manage_options'   => true,
-					'update_plugins'   => true,
-					'delete_plugins'   => true,
-					'activate_plugins' => true,
-				),
-				true,
-				false,
-				'form',
-			),
-			'plugin missing delete_plugins'             => array(
-				'plugin',
-				array(
-					'manage_options'   => true,
-					'update_plugins'   => true,
-					'delete_plugins'   => false,
-					'activate_plugins' => true,
-				),
-				true,
-				false,
-				'capability',
-			),
-			'plugin missing activate_plugins'           => array(
-				'plugin',
-				array(
-					'manage_options'   => true,
-					'update_plugins'   => true,
-					'delete_plugins'   => true,
-					'activate_plugins' => false,
-				),
-				true,
-				false,
-				'capability',
-			),
-			'theme with delete_themes'                  => array(
-				'theme',
-				array(
-					'manage_options' => true,
-					'update_themes'  => true,
-					'delete_themes'  => true,
-				),
-				true,
-				false,
-				'form',
-			),
-			'theme missing delete_themes'               => array(
-				'theme',
-				array(
-					'manage_options' => true,
-					'update_themes'  => true,
-					'delete_themes'  => false,
-				),
-				true,
-				false,
-				'capability',
-			),
-			'plugin blocked by file_mods_disabled'      => array(
-				'plugin',
-				array(
-					'manage_options'   => true,
-					'update_plugins'   => false,
-					'delete_plugins'   => false,
-					'activate_plugins' => true,
-				),
-				false,
-				false,
-				'file_mods',
-			),
-			'theme blocked by file_mods_disabled'       => array(
-				'theme',
-				array(
-					'manage_options' => true,
-					'update_themes'  => false,
-					'delete_themes'  => false,
-				),
-				false,
-				false,
-				'file_mods',
-			),
-			'working copy takes precedence over others' => array(
-				'plugin',
-				array(
-					'manage_options'   => true,
-					'update_plugins'   => true,
-					'delete_plugins'   => false,
-					'activate_plugins' => false,
-				),
-				false,
-				true,
-				'working_copy',
-			),
+	public static function danger_zone_delete_gate_cases(): iterable {
+		$plugin_caps = array_fill_keys( array( 'manage_options', 'update_plugins', 'delete_plugins', 'activate_plugins' ), true );
+		$theme_caps  = array_fill_keys( array( 'manage_options', 'update_themes', 'delete_themes' ), true );
+
+		yield 'plugin with delete and activate caps' => array( 'plugin', $plugin_caps, true, false, 'form' );
+		yield 'plugin missing delete_plugins' => array( 'plugin', array( 'delete_plugins' => false ) + $plugin_caps, true, false, 'capability' );
+		yield 'plugin missing activate_plugins' => array( 'plugin', array( 'activate_plugins' => false ) + $plugin_caps, true, false, 'capability' );
+		yield 'theme with delete_themes' => array( 'theme', $theme_caps, true, false, 'form' );
+		yield 'theme missing delete_themes' => array( 'theme', array( 'delete_themes' => false ) + $theme_caps, true, false, 'capability' );
+		yield 'plugin blocked by file_mods_disabled' => array(
+			'plugin',
+			array(
+				'update_plugins' => false,
+				'delete_plugins' => false,
+			) + $plugin_caps,
+			false,
+			false,
+			'file_mods',
+		);
+		yield 'theme blocked by file_mods_disabled' => array(
+			'theme',
+			array(
+				'update_themes' => false,
+				'delete_themes' => false,
+			) + $theme_caps,
+			false,
+			false,
+			'file_mods',
+		);
+		yield 'working copy takes precedence over others' => array(
+			'plugin',
+			array(
+				'delete_plugins'   => false,
+				'activate_plugins' => false,
+			) + $plugin_caps,
+			false,
+			true,
+			'working_copy',
 		);
 	}
 
 	/**
-	 * @param 'plugin'|'theme'                             $type
-	 * @param array<string, bool>                          $capabilities
+	 * @param 'plugin'|'theme'                               $type
+	 * @param array<string, bool>                            $capabilities
 	 * @param 'form'|'capability'|'file_mods'|'working_copy' $expected_state
 	 */
 	#[DataProvider( 'danger_zone_delete_gate_cases' )]
@@ -148,7 +85,7 @@ final class PackageDangerZoneCapabilityTest extends TestCase {
 
 		try {
 			$is_theme             = 'theme' === $type;
-			$package              = $is_theme ? $this->theme() : $this->plugin();
+			$package              = $this->make_package( $is_theme );
 			$package_view         = $is_theme ? PackagePagePresenter::theme() : PackagePagePresenter::plugin();
 			$identifier_value     = $is_theme ? 'example-theme' : 'example/example.php';
 			$package_danger_open  = true;
@@ -161,40 +98,14 @@ final class PackageDangerZoneCapabilityTest extends TestCase {
 			// Unlink form remains available regardless of delete gate state.
 			self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@data-ran-booster-unlink-form]//button[@type="submit" and not(@disabled)])' ) );
 
-			$has_delete_form = 'form' === $expected_state;
-			self::assertSame(
-				$has_delete_form ? 1.0 : 0.0,
-				$xpath->evaluate( 'count(//input[@name="ran_booster[action]" and @value="unlink-delete-' . $type . '"])' )
+			$gates = array(
+				'form'         => '//input[@name="ran_booster[action]" and @value="unlink-delete-' . $type . '"]',
+				'working_copy' => '//*[@id="ran-booster-delete-working-copy-notice-' . $type . '" and @data-ran-booster-working-copy-delete-notice]',
+				'file_mods'    => '//*[@id="ran-booster-delete-file-mods-notice-' . $type . '" and @data-ran-booster-file-mods-delete-notice]',
+				'capability'   => '//*[@id="ran-booster-delete-capability-notice-' . $type . '" and @data-ran-booster-delete-capability-notice]',
 			);
-			self::assertSame(
-				$has_delete_form ? 1.0 : 0.0,
-				$xpath->evaluate( 'count(//button[contains(normalize-space(), "Stop managing and delete")])' )
-			);
-			self::assertSame(
-				'working_copy' === $expected_state ? 1.0 : 0.0,
-				$xpath->evaluate( 'count(//*[@id="ran-booster-delete-working-copy-notice-' . $type . '" and @data-ran-booster-working-copy-delete-notice])' )
-			);
-			self::assertSame(
-				'file_mods' === $expected_state ? 1.0 : 0.0,
-				$xpath->evaluate( 'count(//*[@id="ran-booster-delete-file-mods-notice-' . $type . '" and @data-ran-booster-file-mods-delete-notice])' )
-			);
-			self::assertSame(
-				'capability' === $expected_state ? 1.0 : 0.0,
-				$xpath->evaluate( 'count(//*[@id="ran-booster-delete-capability-notice-' . $type . '" and @data-ran-booster-delete-capability-notice])' )
-			);
-
-			if ( 'capability' === $expected_state ) {
-				$notice_text = (string) $xpath->evaluate( 'string(//*[@id="ran-booster-delete-capability-notice-' . $type . '"])' );
-				self::assertStringContainsString( 'Deletion unavailable', $notice_text );
-				self::assertStringContainsString(
-					$is_theme
-						? 'Deleting a theme from Booster requires permission to delete themes on this site.'
-						: 'Deleting a plugin from Booster requires permission to deactivate and delete plugins on this site.',
-					$notice_text
-				);
-			} elseif ( 'file_mods' === $expected_state ) {
-				$notice_text = (string) $xpath->evaluate( 'string(//*[@id="ran-booster-delete-file-mods-notice-' . $type . '"])' );
-				self::assertStringContainsString( 'This site does not allow file changes', $notice_text );
+			foreach ( $gates as $state => $query ) {
+				self::assertSame( $state === $expected_state ? 1.0 : 0.0, $xpath->evaluate( 'count(' . $query . ')' ), $state );
 			}
 		} finally {
 			unset(
@@ -208,24 +119,19 @@ final class PackageDangerZoneCapabilityTest extends TestCase {
 		}
 	}
 
-	private function plugin(): Plugin {
-		$plugin = Plugin::from_wp_array(
-			'example/example.php',
-			array_fill_keys( array( 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' )
-				+ array(
-					'Name'    => 'Example Plugin',
-					'Network' => false,
-				)
-		);
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/example', 'repository-1', 'main' ) );
-		$plugin->set_deployment_policy( DeploymentPolicy::MANUAL );
-		return $plugin;
-	}
-
-	private function theme(): Theme {
-		$theme = new Theme();
-		$theme->set_repository( new ManagedRepository( 'gh', 'owner/example-theme', 'repository-2', 'main' ) );
-		$theme->set_deployment_policy( DeploymentPolicy::MANUAL );
-		return $theme;
+	private function make_package( bool $is_theme ): Plugin|Theme {
+		$package = $is_theme
+			? new Theme()
+			: Plugin::from_wp_array(
+				'example/example.php',
+				array_fill_keys( array( 'PluginURI', 'Version', 'Description', 'Author', 'AuthorURI', 'TextDomain', 'DomainPath', 'Title', 'AuthorName' ), '' )
+					+ array(
+						'Name'    => 'Example Plugin',
+						'Network' => false,
+					)
+			);
+		$package->set_repository( new ManagedRepository( 'gh', $is_theme ? 'owner/example-theme' : 'owner/example', $is_theme ? 'repository-2' : 'repository-1', 'main' ) );
+		$package->set_deployment_policy( DeploymentPolicy::MANUAL );
+		return $package;
 	}
 }

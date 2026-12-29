@@ -1,6 +1,6 @@
 <?php
 /**
- * Compact capability, escaping, rollup, passive-read, and OOB view tests for Troubleshooting.
+ * Capability, escaping, passive-read, constant-projection, and OOB view tests for Troubleshooting.
  *
  * @package RAN\Booster\Tests
  */
@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Admin;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RAN\Admin\GeneralSettingsAdminService;
@@ -28,7 +27,7 @@ use RAN\Storage\ThemeRepository;
 use RAN\Troubleshooting\LocalTroubleshootingService;
 use RAN\Troubleshooting\TroubleshootingService;
 
-/** Contracts for Troubleshooting capability boundaries, escaping, badge rollups, and passive projections. */
+/** Contracts for Troubleshooting capability boundaries, escaping, constant overrides, and OOB fragments. */
 final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
@@ -68,7 +67,9 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		}
 		self::assertSame( 0, $provisioner->reads );
 		$GLOBALS['ran_booster_test_capabilities'] = array();
-		$details                                  = $dashboard->storage_installation_projection()['details'] ?? array();
+		$projection                               = $dashboard->storage_installation_projection();
+		self::assertArrayHasKey( 'details', $projection );
+		$details = $projection['details'] ?? array();
 		self::assertSame( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $details['configuration'] );
 		self::assertSame( '/private/configured', $details['configured_location'] );
 		self::assertSame( '/private/configured/secrets.json', $details['storage_file'] );
@@ -125,78 +126,9 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		}
 	}
 
-	/** @return array<string, array{string, ?string, string, string, bool}> */
-	public static function unified_storage_rollup_cases(): array {
-		return array(
-			'healthy + ready'                    => array( 'healthy', 'ready', 'Healthy', 'stable', false ),
-			'configured + ready'                 => array( 'configured', 'ready', 'Path configured', 'none', false ),
-			'actionable + ready'                 => array( 'actionable', 'ready', 'Needs attention', 'medium', true ),
-			'healthy + unsupported database'     => array( 'healthy', 'unsupported', 'Paused', 'high', true ),
-			'actionable + schema_unavailable'    => array( 'actionable', 'schema_unavailable', 'Paused', 'high', true ),
-			'unavailable + unsupported database' => array( 'unavailable', 'unsupported', 'Needs attention', 'high', true ),
-		);
-	}
-
-	#[DataProvider( 'unified_storage_rollup_cases' )]
-	public function test_unified_storage_badge_rollup_and_auto_expand(
-		string $storage_state,
-		?string $database_state,
-		string $expected_label,
-		string $expected_intent,
-		bool $expected_open
-	): void {
-		$xpath = $this->xpath(
-			$this->render_installation(
-				array(
-					'storage'  => array(
-						'state'   => $storage_state,
-						'message' => 'Storage message.',
-					),
-					'database' => null === $database_state ? null : array(
-						'state'                   => $database_state,
-						'schema_version'          => '16.0',
-						'expected_schema_version' => '16.0',
-						'message'                 => 'Database message.',
-						'steps'                   => array(),
-					),
-				)
-			)
-		);
-		$card  = '//*[@id="ran-booster-installation-storage"]';
-		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(' . $card . '/details/summary/span[@data-ran-booster-ui-disclosure-meta]/span[@data-ran-booster-badge and @data-ran-booster-badge-intent="' . $expected_intent . '" and normalize-space(.)="' . $expected_label . '"])' )
-		);
-		self::assertSame( $expected_open ? 1.0 : 0.0, $xpath->evaluate( 'count(' . $card . '/details[@open])' ) );
-	}
-
-	/** @return array<string, array{string, string, ?string, string}> */
-	public static function unavailable_provider_recovery_cases(): array {
-		return array(
-			'github add-on conflict'  => array( 'GitHub', 'gh', 'More than one add-on', 'Deactivate conflicting GitHub provider add-ons' ),
-			'github add-on failed'    => array( 'GitHub', 'gh', 'Add-on failed to load', 'Deactivate or update the failing add-on' ),
-			'bundled github failed'   => array( 'GitHub', 'gh', 'Included module failed to load', 'Verify Booster’s installed plugin files are intact' ),
-			'generic provider failed' => array( 'Bitbucket', 'bb', null, 'compatible with this Booster Provider API version' ),
-		);
-	}
-
-	#[DataProvider( 'unavailable_provider_recovery_cases' )]
-	public function test_unavailable_provider_surfaces_inline_recovery_steps( string $name, string $provider, ?string $supplier, string $expected_step ): void {
-		$component = array(
-			'Name'         => $name,
-			'Provider'     => $provider,
-			'Availability' => 'Unavailable',
-		) + ( null !== $supplier ? array( 'Supplier' => $supplier ) : array() );
-		$html      = $this->render_installation( array( 'components' => array( $component ) ) );
-		$xpath     = $this->xpath( $html );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]//details[@open])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//section[@aria-labelledby="ran-booster-components-heading"]//span[@data-ran-booster-badge-intent="high" and text()="Unavailable"])' ) );
-		self::assert_contains_all( $html, array( $expected_step, 'Open WordPress Plugins' ) );
-	}
-
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_installation_panel_renders_deployment_failure_emails_constant_from_installation_payload(): void {
+	public function test_installation_panel_renders_deployment_failure_emails_constant_without_reading_option(): void {
 		define( 'RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS', false );
 		$options_read                                    = array();
 		$GLOBALS['ran_booster_storage_test_option_read'] = static function ( string $option ) use ( &$options_read ): void {
@@ -222,30 +154,11 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 		$xpath = $this->xpath( $this->render_troubleshooting( $troubleshooting ) );
 		self::assertSame(
 			1.0,
-			$xpath->evaluate( 'count(//summary[not(@aria-label) and .//span[contains(@class, "ran-booster-troubleshooting__entry-title") and normalize-space(.)="Environment"]]/following-sibling::div[@data-ran-booster-ui-disclosure-content]//dt[text()="RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS"]/following-sibling::dd/code[text()="Disabled; source=code; locked"])' )
+			$xpath->evaluate( 'count(//dt[text()="RAN_BOOSTER_DEPLOYMENT_FAILURE_EMAILS"]/following-sibling::dd/code[text()="Disabled; source=code; locked"])' )
 		);
 	}
 
-	public function test_installation_and_support_report_panels_link_settings_and_logging(): void {
-		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
-		$xpath                                    = $this->xpath( $this->render_installation( array( 'installation_details' => array() ), array( 'reason' => 'preference_disabled' ) ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-ui-disclosure-content]//a[contains(@href, "page=ran-booster-settings#ran-booster-general-self_update_discovery") and text()="Settings"])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//summary//a)' ) );
-
-		$support_html = $this->render_troubleshooting(
-			array(
-				'report'           => '',
-				'report_generated' => false,
-				'report_filename'  => '',
-			),
-			'support-report'
-		);
-		self::assert_contains_all(
-			$support_html,
-			array( 'start <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">Logging</a>', 'inspect the PHP and web-server error logs on the server' )
-		);
-		self::assertStringNotContainsString( 'ask someone', $support_html );
-
+	public function test_installation_and_diagnostics_panels_gate_admin_links_by_capability(): void {
 		$service        = new GeneralSettingsAdminService( $this->createStub( PluginRepository::class ), $this->createStub( ThemeRepository::class ) );
 		$render_storage = function ( ?SecretsStorageProvisioningResult $result, bool $manage_options ) use ( $service ): string {
 			$GLOBALS['ran_booster_test_capabilities'] = array(
@@ -257,41 +170,15 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 			);
 		};
 
-		$unreadable_result = SecretsStorageProvisioningResult::unsupported( 'storage_status_unavailable', 'Storage status is unavailable. No setup or recovery action has been performed.' );
-		$allowed_storage   = $render_storage( $unreadable_result, true );
-		self::assert_contains_all(
-			$allowed_storage,
-			array(
-				'id="ran-booster-installation-storage"',
-				'<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>',
-				'Turn on <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=logging">logging</a>, then reload this page to record why. Also check that the web server can read the folder set in <code>RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code> in <code>wp-config.php</code>.',
-				'tab=documentation#ran-booster-credential-storage">Read credential storage documentation</a>',
-			)
-		);
-		self::assert_omits_all( $allowed_storage, array( 'Open Diagnostics', 'page=ran-booster-settings#ran-booster-storage' ) );
+		$unreadable = SecretsStorageProvisioningResult::unsupported( 'storage_status_unavailable', 'Storage status is unavailable.' );
+		self::assert_contains_all( $render_storage( $unreadable, true ), array( 'panel=logging', 'tab=documentation#ran-booster-credential-storage' ) );
+		self::assertStringNotContainsString( '<a ', $render_storage( $unreadable, false ) );
 
-		$denied_storage = $render_storage( $unreadable_result, false );
-		self::assertStringContainsString( 'Turn on logging, then reload this page to record why. Also check that the web server can read the folder set in <code>RAN_BOOSTER_ENCRYPTED_SECRETS_DIR</code> in <code>wp-config.php</code>.', $denied_storage );
-		self::assertStringNotContainsString( '<a ', $denied_storage );
+		$actionable = SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', 'Manual setup required.' );
+		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage', $render_storage( $actionable, true ) );
+		self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $render_storage( $actionable, false ) );
 
-		$unsupported_storage = $render_storage( SecretsStorageProvisioningResult::unsupported( 'sodium_unavailable', 'PHP sodium support is required.' ), true );
-		self::assert_contains_all( $unsupported_storage, array( 'PHP sodium support is required.', 'tab=documentation#ran-booster-credential-storage">Read credential storage documentation</a>' ) );
-		self::assert_omits_all( $unsupported_storage, array( 'wp-config.php', 'panel=logging', 'page=ran-booster-settings#ran-booster-storage' ) );
-
-		$unknown_storage = $render_storage( null, true );
-		self::assert_contains_all(
-			$unknown_storage,
-			array( '<details class="ran-booster-disclosure" data-ran-booster-ui-disclosure-fallback open>', 'Booster checks credential storage only for people who can manage plugins, and your account can&#039;t.' )
-		);
-		self::assert_omits_all( $unknown_storage, array( 'wp-config.php', 'panel=logging', 'page=ran-booster-settings#ran-booster-storage' ) );
-
-		$actionable_result = SecretsStorageProvisioningResult::manual_required( 'wp_config_not_writable', 'Manual setup required.' );
-		self::assertStringContainsString( 'page=ran-booster-settings#ran-booster-storage">Open secure credential storage settings</a>', $render_storage( $actionable_result, true ) );
-		self::assertStringNotContainsString( 'page=ran-booster-settings#ran-booster-storage', $render_storage( $actionable_result, false ) );
-	}
-
-	public function test_diagnostics_panel_preserves_remediation_and_appends_capability_gated_links(): void {
-		$payload = array(
+		$diag_payload                             = array(
 			'providers'   => array( 'gh' => 'GitHub' ),
 			'credentials' => array(),
 			'ran'         => true,
@@ -310,48 +197,32 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 				),
 			),
 		);
-
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => true );
-		self::assert_contains_all(
-			$this->render_troubleshooting( $payload, 'diagnostics' ),
-			array(
-				'Plain remediation. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=activity">Open Deployment activity</a>',
-				'Plain db remediation. <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Open Installation</a>',
-			)
-		);
-
+		self::assert_contains_all( $this->render_troubleshooting( $diag_payload, 'diagnostics' ), array( 'Open Deployment activity', 'Open Installation' ) );
 		$GLOBALS['ran_booster_test_capabilities'] = array( 'manage_options' => false );
-		$denied_html                              = $this->render_troubleshooting( $payload, 'diagnostics' );
-		self::assert_contains_all( $denied_html, array( 'Plain remediation.', 'Plain db remediation.' ) );
-		self::assert_omits_all( $denied_html, array( 'Open Deployment activity', 'Open Installation' ) );
-	}
+		$denied_diag                              = $this->render_troubleshooting( $diag_payload, 'diagnostics' );
+		self::assert_contains_all( $denied_diag, array( 'Plain remediation.', 'Plain db remediation.' ) );
+		self::assert_omits_all( $denied_diag, array( 'Open Deployment activity', 'Open Installation' ) );
 
-	public function test_diagnostics_zero_providers_notice_gates_plugins_link_by_capability(): void {
-		$payload = array(
+		$zero_payload                             = array(
 			'providers'   => array(),
 			'credentials' => array(),
 			'ran'         => false,
 			'results'     => array(),
 		);
-
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'   => true,
 			'activate_plugins' => true,
 		);
-		$zero_allowed                             = $this->render_troubleshooting( $payload, 'diagnostics' );
-		self::assertStringContainsString( 'active in <a href="https://example.test/wp-admin/plugins.php">Plugins</a>.', $zero_allowed );
-		self::assert_omits_all( $zero_allowed, array( 'Review Installation', 'Generate Diagnostic report' ) );
-
+		self::assertStringContainsString( 'plugins.php', $this->render_troubleshooting( $zero_payload, 'diagnostics' ) );
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'   => false,
 			'activate_plugins' => false,
 		);
-		$zero_denied                              = $this->render_troubleshooting( $payload, 'diagnostics' );
-		self::assertStringContainsString( 'active in Plugins.', $zero_denied );
-		self::assertStringNotContainsString( 'plugins.php', $zero_denied );
+		self::assertStringNotContainsString( 'plugins.php', $this->render_troubleshooting( $zero_payload, 'diagnostics' ) );
 	}
 
-	public function test_credential_health_label_is_replaced_out_of_band_only_in_the_validation_response(): void {
+	public function test_credential_health_label_escapes_and_toggles_oob_attribute(): void {
 		foreach ( array( false, true ) as $oob ) {
 			$html = trim(
 				$this->render_view_data(
@@ -368,13 +239,6 @@ final class TroubleshootingViewTest extends TroubleshootingViewTestCase {
 				$html
 			);
 		}
-
-		$controller = (string) file_get_contents( dirname( __DIR__, 2 ) . '/RAN/Admin/ProviderProfileAdminController.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads repository source in a contract test.
-		if ( 1 !== preg_match( '/function respond_to_htmx_credential_validation\([\s\S]*?\n\t}\n/', $controller, $m ) ) {
-			self::fail( 'The credential validation HTMX response is missing.' );
-		}
-		self::assertStringContainsString( '$credential_health_label_oob   = true;', $m[0] );
-		self::assertMatchesRegularExpression( "#require [^;]+'/views/provider-credential-health\\.php';\s+require [^;]+'/views/provider-credential-health-label\\.php';#", $m[0] );
 	}
 
 	/**

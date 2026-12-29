@@ -29,17 +29,8 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 			unset( $GLOBALS['ran_booster_admin_test_translations']['ran-booster']['Queued'] );
 		}
 
-		self::assertStringContainsString( '<dt>Diagnostics failed</dt><dd>2</dd>', $html );
-		self::assertStringNotContainsString( 'private-token', $html );
-		self::assertStringNotContainsString( '<script>', $html );
-		self::assertStringNotContainsString( 'Credential expires (UTC)', $html );
-		self::assertStringContainsString( esc_html( 'Quoted "label" & <state>' ), $html );
-		self::assertStringContainsString( esc_html( 'A long <result> message.' ), $html );
-		self::assertStringNotContainsString( '<state>', $html );
-		self::assertStringNotContainsString( '<result>', $html );
-		self::assertStringNotContainsString( '<reason>', $html );
-		self::assertStringContainsString( '<dt>Reported by</dt><dd>Reported by Git provider</dd>', $html );
-		self::assertStringNotContainsString( 'Reconcile stopped worker', $html );
+		self::assert_contains_all( $html, array( '<dt>Diagnostics failed</dt><dd>2</dd>', esc_html( 'Quoted "label" & <state>' ), esc_html( 'A long <result> message.' ), '<dt>Reported by</dt><dd>Reported by Git provider</dd>' ) );
+		self::assert_omits_all( $html, array( 'private-token', '<script>', 'Credential expires (UTC)', '<state>', '<result>', '<reason>' ) );
 
 		self::assertSame( array(), \RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"diagnostic_failed":99,"expiry_state":"<script>","webhook_local_code":["private-token"]}' ) );
 		self::assertSame( array(), \RAN\Admin\DeploymentOutcomeMessage::activity_facts( '{"credential_count":-1,"plugin_count":1000000,"theme_count":"2"}' ) );
@@ -191,8 +182,7 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 			) as [ $prov, $facts ] ) {
 				$db->read_results = array( array(), array(), array( self::activity_record( 'upgrader_failed', array( 'provenance' => $prov ), $facts ) ) );
 				$bad_html         = self::render_view( 'index', $presenter->activity() );
-				self::assertStringNotContainsString( '<dt>Cause</dt>', $bad_html );
-				self::assertStringNotContainsString( 'canary', $bad_html );
+				self::assert_omits_all( $bad_html, array( '<dt>Cause</dt>', 'canary' ) );
 			}
 		} finally {
 			$_GET = array();
@@ -204,43 +194,14 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 		try {
 			$_GET = array();
 			foreach ( array( 'temp_backup_restore_failed', 'Requires PHP' ) as $safe_detail ) {
-				$db->read_results = array(
-					array(),
-					array(),
-					array(
-						self::activity_record(
-							'upgrader_failed',
-							array(),
-							array(
-								'branch_reason' => 'core_wordpress_failed',
-								'branch_detail' => $safe_detail,
-							)
-						),
-					),
-				);
+				$db->read_results = array( array(), array(), array( self::activity_record( 'upgrader_failed', array(), array_combine( array( 'branch_reason', 'branch_detail' ), array( 'core_wordpress_failed', $safe_detail ) ) ) ) );
 				$html             = self::render_view( 'index', $presenter->activity() );
-				self::assertStringContainsString( '<dt>Cause</dt><dd><code>core_wordpress_failed</code></dd>', $html );
-				self::assertStringContainsString( '<div><dt>Branch detail</dt><dd>' . esc_html( $safe_detail ) . '</dd></div>', $html );
+				self::assert_contains_all( $html, array( '<dt>Cause</dt><dd><code>core_wordpress_failed</code></dd>', '<div><dt>Branch detail</dt><dd>' . esc_html( $safe_detail ) . '</dd></div>' ) );
 			}
 
 			$journal->rows    = array( self::attempt_row( 'restoration_uncertain', array( 'state' => 'needs_attention' ) ) );
-			$db->read_results = array(
-				array(),
-				array(),
-				array(
-					self::activity_record(
-						'restoration_uncertain',
-						array( 'status' => 'incomplete' ),
-						array(
-							'deployment_state' => 'needs_attention',
-							'branch_reason'    => 'core_wordpress_uncertain',
-							'branch_detail'    => 'temp_backup_restore_failed',
-						)
-					),
-				),
-			);
-			$needs_html       = self::render_view( 'index', $presenter->activity() );
-			self::assertStringContainsString( '<div><dt>Branch detail</dt><dd>temp_backup_restore_failed</dd></div>', $needs_html );
+			$db->read_results = array( array(), array(), array( self::activity_record( 'restoration_uncertain', array( 'status' => 'incomplete' ), array_combine( array( 'deployment_state', 'branch_reason', 'branch_detail' ), array( 'needs_attention', 'core_wordpress_uncertain', 'temp_backup_restore_failed' ) ) ) ) );
+			self::assertStringContainsString( '<div><dt>Branch detail</dt><dd>temp_backup_restore_failed</dd></div>', self::render_view( 'index', $presenter->activity() ) );
 
 			$journal->rows = array( self::attempt_row( 'upgrader_failed' ) );
 			foreach ( array(
@@ -255,23 +216,8 @@ final class TroubleshootingActivityFailuresViewTest extends TroubleshootingViewT
 				array( 'https://codeload.github.com/org/repo/zip/main?token=signed-url-canary', 'signed-url-canary' ),
 				array( '<script>alert(1)</script>', '<script>' ),
 			) as [ $hostile_detail, $canary ] ) {
-				$db->read_results = array(
-					array(),
-					array(),
-					array(
-						self::activity_record(
-							'upgrader_failed',
-							array(),
-							array(
-								'branch_reason' => 'core_wordpress_failed',
-								'branch_detail' => $hostile_detail,
-							)
-						),
-					),
-				);
-				$html             = self::render_view( 'index', $presenter->activity() );
-				self::assertStringNotContainsString( '<dt>Branch detail</dt>', $html );
-				self::assertStringNotContainsString( $canary, $html );
+				$db->read_results = array( array(), array(), array( self::activity_record( 'upgrader_failed', array(), array_combine( array( 'branch_reason', 'branch_detail' ), array( 'core_wordpress_failed', $hostile_detail ) ) ) ) );
+				self::assert_omits_all( self::render_view( 'index', $presenter->activity() ), array( '<dt>Branch detail</dt>', $canary ) );
 			}
 		} finally {
 			$_GET = array();

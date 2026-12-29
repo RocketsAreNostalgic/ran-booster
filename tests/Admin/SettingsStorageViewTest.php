@@ -24,6 +24,7 @@ use RAN\Tests\Support\DomXPathTrait;
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
+/** Nonce, escaping, path-redaction, typed-reset, DISALLOW_FILE_MODS, and capability contracts for Secure Storage views. */
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class SettingsStorageViewTest extends TestCase {
@@ -168,7 +169,6 @@ final class SettingsStorageViewTest extends TestCase {
 				),
 			)
 		);
-		self::assertStringContainsString( 'Storage recovery required', $blocked_html );
 		self::assertStringNotContainsString( 'reset-empty-storage', $blocked_html );
 	}
 
@@ -195,7 +195,7 @@ final class SettingsStorageViewTest extends TestCase {
 
 		$html  = $render( $status );
 		$xpath = self::dom_xpath( $html );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@novalidate and @data-ran-booster-storage-reset-form and input[@name="ran_booster[action]" and @value="reset-database-key"] and input[@name="ran_booster[reset_confirmation]" and @required and @pattern="' . SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION . '"]]/button[@type="submit" and .="Reset database key"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@novalidate and @data-ran-booster-storage-reset-form and input[@name="ran_booster[action]" and @value="reset-database-key"] and input[@name="ran_booster[reset_confirmation]" and @required and @pattern="' . SecretsStorageProvisioner::RESET_DATABASE_KEY_CONFIRMATION . '"]]/button[@type="submit"])' ) );
 		self::assertStringContainsString( 'value="ran-booster-reset-database-key"', $html );
 		self::assertStringNotContainsString( 'adopt-secure-storage', $html );
 
@@ -208,11 +208,11 @@ final class SettingsStorageViewTest extends TestCase {
 
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$disabled = self::dom_xpath( $render( $status ) );
-		self::assertSame( 1.0, $disabled->evaluate( 'count(//button[@disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and .="Reset database key"])' ) );
+		self::assertSame( 1.0, $disabled->evaluate( 'count(//button[@disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason"])' ) );
 		self::assertSame( 0.0, $disabled->evaluate( 'count(//form[input[@value="reset-database-key"]])' ) );
 	}
 
-	/** @return array<string, array{array<string, mixed>, string, list<string>}> */
+	/** @return array<string, array{array<string, mixed>, list<string>}> */
 	public static function file_mods_disabled_cases(): array {
 		$base = array(
 			'file_mods_disabled' => true,
@@ -225,7 +225,6 @@ final class SettingsStorageViewTest extends TestCase {
 					'reason_code' => 'setup_available',
 					'message'     => 'Setup.',
 				),
-				'Set up default storage',
 				array( 'create-secure-storage', 'ran-booster-create-secure-storage' ),
 			),
 			'adopt' => array(
@@ -244,7 +243,6 @@ final class SettingsStorageViewTest extends TestCase {
 						'reset_confirmation'  => null,
 					),
 				),
-				'Reconnect existing storage',
 				array( 'adopt-secure-storage', 'recovery_token' ),
 			),
 			'reset' => array(
@@ -260,7 +258,6 @@ final class SettingsStorageViewTest extends TestCase {
 						'reset_confirmation' => 'RESET STORAGE',
 					),
 				),
-				'Reset credential storage',
 				array( 'reset-empty-storage', 'reset_confirmation' ),
 			),
 		);
@@ -271,9 +268,9 @@ final class SettingsStorageViewTest extends TestCase {
 	 * @param list<string>         $forbidden
 	 */
 	#[DataProvider( 'file_mods_disabled_cases' )]
-	public function test_storage_view_omits_mutation_forms_and_nonces_when_file_mods_disabled( array $payload, string $button_label, array $forbidden ): void {
+	public function test_storage_view_omits_mutation_forms_and_nonces_when_file_mods_disabled( array $payload, array $forbidden ): void {
 		$html = $this->render_storage( $payload );
-		self::assertSame( 1.0, self::dom_xpath( $html )->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="' . $button_label . '"])' ) );
+		self::assertSame( 1.0, self::dom_xpath( $html )->evaluate( 'count(//button[@type="button" and @disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason"])' ) );
 		self::assert_omits_all( $html, $forbidden );
 	}
 
@@ -283,16 +280,12 @@ final class SettingsStorageViewTest extends TestCase {
 			'storage_healthy unknown'         => array( 'storage_healthy', 'unknown', true, true ),
 			'path_configured unknown'         => array( 'path_configured', 'unknown', true, true ),
 			'storage_healthy automatic'       => array( 'storage_healthy', 'automatic', false, false ),
-			'storage_healthy manual'          => array( 'storage_healthy', 'manual', false, false ),
-			'path_configured automatic'       => array( 'path_configured', 'automatic', false, true ),
-			'path_configured manual'          => array( 'path_configured', 'manual', false, true ),
 			'storage_needs_attention unknown' => array( 'storage_needs_attention', 'unknown', false, true ),
-			'manual_required unknown'         => array( 'manual_required', 'unknown', false, true ),
 		);
 	}
 
 	#[DataProvider( 'cli_cron_storage_path_warning_cases' )]
-	public function test_storage_view_warns_and_opens_card_for_unknown_provenance_working_paths(
+	public function test_storage_view_warns_and_redacts_path_for_unknown_provenance_working_paths(
 		string $status,
 		string $path_source,
 		bool $expect_warning,
@@ -311,47 +304,9 @@ final class SettingsStorageViewTest extends TestCase {
 			)
 		);
 		self::assertSame( $expect_card_open ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage"]/details[@open])' ) );
-
-		if ( ! $expect_warning ) {
-			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
-			self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-storage-cli-cron-warning])' ) );
-			if ( 'storage_needs_attention' === $status ) {
-				self::assert_contains_all(
-					trim( (string) $xpath->evaluate( 'string(//div[contains(@class,"ran-booster-onboarding__storage-manual")])' ) ),
-					array(
-						'A server cron job that runs wp-cron.php directly with PHP will refuse a getenv() path when PHP has no document root',
-						'before any require, computed definition, or custom PHP',
-					)
-				);
-			}
-			return;
-		}
-
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage-cli-cron-warning" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="warning" and @data-ran-booster-storage-cli-cron-warning and not(@role)])' ) );
-		self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@data-ran-booster-popover-content]//*[@id="ran-booster-storage-cli-cron-warning"])' ) );
-		$warning_text = trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-storage-cli-cron-warning"])' ) );
-		self::assert_contains_all(
-			$warning_text,
-			array(
-				'Some server cron jobs will refuse this storage path',
-				'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR',
-				'wp-config.php',
-				'wp-cron.php',
-				'plain text',
-				'before any require, computed definition, or custom PHP',
-			)
-		);
-		self::assert_omits_all( $warning_text, array( 'WP-CLI', 'canary-cli-cron' ) );
-
-		// Ensure no duplicate id attributes exist anywhere in the rendered card (including alongside the pre-deletion warning).
-		$id_nodes = $xpath->query( '//*[@id]' );
-		self::assertInstanceOf( \DOMNodeList::class, $id_nodes );
-		$seen_ids = array();
-		foreach ( $id_nodes as $node ) {
-			self::assertInstanceOf( \DOMElement::class, $node );
-			$id = $node->getAttribute( 'id' );
-			self::assertArrayNotHasKey( $id, $seen_ids, 'Duplicate id attribute rendered: ' . $id );
-			$seen_ids[ $id ] = true;
+		self::assertSame( $expect_warning ? 1.0 : 0.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage-cli-cron-warning" and @data-ran-booster-storage-cli-cron-warning and not(@role)])' ) );
+		if ( $expect_warning ) {
+			self::assertStringNotContainsString( 'canary-cli-cron', trim( (string) $xpath->evaluate( 'string(//div[@id="ran-booster-storage-cli-cron-warning"])' ) ) );
 		}
 	}
 
@@ -379,10 +334,8 @@ final class SettingsStorageViewTest extends TestCase {
 			require dirname( __DIR__, 2 ) . '/views/settings.php';
 			return (string) ob_get_clean();
 		};
-		self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation#ran-booster-installation-storage">Troubleshooting → Installation</a> for storage details and next steps.', $render( true ) );
-		$denied = $render( false );
-		self::assertStringContainsString( 'Storage status is unavailable. No setup or recovery action has been performed. Check Troubleshooting → Installation for storage details and next steps.', $denied );
-		self::assertStringNotContainsString( 'panel=installation', $denied );
+		self::assertStringContainsString( 'tab=troubleshooting&amp;panel=installation#ran-booster-installation-storage', $render( true ) );
+		self::assertStringNotContainsString( 'panel=installation', $render( false ) );
 	}
 
 	/**

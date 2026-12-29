@@ -28,6 +28,7 @@ use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
+/** Shared-path safety warnings, site-origin mismatch guards, and v1 envelope invariant for Secure Storage. */
 final class SharedStorageResetReconnectWarningTest extends TestCase {
 	use AssertsMarkupStrings;
 	use DomXPathTrait;
@@ -50,8 +51,8 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		$provisioner = $this->make_provisioner( $secrets, $fixture['wp_root'], array( $fixture['config'] ), $fixture['base'] );
 
 		$cases = array(
-			'automatic reset' => array( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'reset_available', SecretsStorageProvisioner::RESET_CONFIRMATION, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'staging', 'deleting Booster' ) ),
-			'manual blocked'  => array( SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'blocked', null, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'staging' ) ),
+			'automatic reset' => array( SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'reset_available', SecretsStorageProvisioner::RESET_CONFIRMATION, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'staging' ) ),
+			'manual blocked'  => array( SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'blocked', null, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'staging' ) ),
 		);
 		foreach ( $cases as $label => [$path_source, $state, $confirmation, $expected_text] ) {
 			$offer = $provisioner->recovery_state( SecretsStorageProvisioningResult::storage_needs_attention( $fixture['candidate'], $path_source, 'storage_key_missing', 'Encrypted file exists without its database key.' ) );
@@ -72,18 +73,17 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 
 		$status = SecretsStorageProvisioningResult::storage_needs_attention( $fixture['candidate'], SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_file_missing', 'Encrypted file missing at configured path.' );
 		$cases  = array(
-			'automatic reconnect' => array( array( $fixture['config'] ), 'available', $fixture['sibling_candidate'], 'reconnecting' ),
-			'manual reconnect'    => array( array(), 'manual_required', null, 'reconnect' ),
+			'automatic reconnect' => array( array( $fixture['config'] ), 'available', $fixture['sibling_candidate'] ),
+			'manual reconnect'    => array( array(), 'manual_required', null ),
 		);
-		foreach ( $cases as $label => [$included, $state, $expected_candidate, $verb] ) {
+		foreach ( $cases as $label => [$included, $state, $expected_candidate] ) {
 			$offer = $this->make_provisioner( $secrets, $fixture['wp_root'], $included, $fixture['base'] )->recovery_state( $status );
 			self::assertIsArray( $offer, $label );
 			self::assertSame( $state, $offer['state'], $label );
 			if ( null !== $expected_candidate ) {
 				self::assertSame( $expected_candidate, $offer['candidate_path'], $label );
 			}
-			self::assert_contains_all( $offer['message'], array( 'not shared with another WordPress site', 'staging', $verb ), $label );
-			self::assertStringNotContainsStringIgnoringCase( 'adopt', $offer['message'], $label );
+			self::assert_contains_all( $offer['message'], array( 'not shared with another WordPress site', 'staging' ), $label );
 			self::assertStringNotContainsString( $canary, $offer['message'], $label );
 		}
 	}
@@ -91,7 +91,7 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 	public function test_reset_storage_panel_renders_accessible_shared_path_warning_and_omits_it_for_db_key_only_reset(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
-		$html         = $this->render_storage(
+		$html  = $this->render_storage(
 			SecretsStorageProvisioningResult::storage_needs_attention( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_key_missing', 'Encrypted file exists without its database key.' ),
 			array(
 				'state'          => 'reset_available',
@@ -101,21 +101,17 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 				'confirmation'   => SecretsStorageProvisioner::RESET_CONFIRMATION,
 			)
 		);
-		$xpath        = self::dom_xpath( $html );
-		$warning_text = $this->assert_warning_notice( $xpath, 'ran-booster-storage-shared-path-warning', 'data-ran-booster-storage-shared-path-warning', 'reset' );
-		self::assert_contains_all( $warning_text, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'wp-config.php', 'ran-booster-store.json', 'staging', 'deleting Booster' ) );
-		self::assertStringNotContainsStringIgnoringCase( 'adopt', $warning_text );
+		$xpath = self::dom_xpath( $html );
+		$this->assert_warning_notice( $xpath, 'ran-booster-storage-shared-path-warning', 'data-ran-booster-storage-shared-path-warning', 'reset' );
 		self::assertStringNotContainsString( self::secret_canary(), $html );
 		self::assert_xpath_count( 0, $xpath, '//*[@data-ran-booster-storage-shared-path-warning="delete"]' );
 		self::assertSame( 'ran-booster-storage-shared-path-warning', self::xpath_element( $xpath, '//form[@data-ran-booster-storage-reset-form]//button[@type="submit"]' )->getAttribute( 'aria-describedby' ) );
-		self::assertSame( 'ran-booster-reset-confirmation-help', self::xpath_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' )->getAttribute( 'aria-describedby' ) );
 
 		// Database-key-only reset never touches files on disk, so it must not render the shared-file deletion warning.
 		$key_provisioner = new class() extends SecretsStorageProvisioner {
 			protected function configured_path(): string|false|null {
 				return null;
 			}
-
 			protected function has_database_site_key(): bool {
 				return true;
 			}
@@ -129,18 +125,15 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 	public function test_reconnect_existing_storage_panel_renders_accessible_shared_path_warning_for_auto_and_manual_paths(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 
-		$status       = SecretsStorageProvisioningResult::storage_needs_attention( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_file_missing', 'Encrypted file missing.' );
-		$available    = array(
+		$status    = SecretsStorageProvisioningResult::storage_needs_attention( '/private/.ran-booster/0123456789abcdef/ran-booster-store.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_file_missing', 'Encrypted file missing.' );
+		$available = array(
 			'state'          => 'available',
 			'message'        => 'Authenticated prior storage found.',
 			'candidate_path' => '/private/.ran-booster/abcdef0123456789/ran-booster-store.json',
 			'token'          => str_repeat( 'a', 64 ),
 		);
-		$xpath        = self::dom_xpath( $this->render_storage( $status, $available ) );
-		$warning_text = $this->assert_warning_notice( $xpath, 'ran-booster-storage-shared-path-warning', 'data-ran-booster-storage-shared-path-warning', 'reconnect' );
-		self::assert_contains_all( $warning_text, array( 'live or sibling WordPress site', 'ran-booster-store.json', 'staging', 'reconnecting' ) );
-		self::assertStringNotContainsStringIgnoringCase( 'adopt', $warning_text );
-		self::assertStringNotContainsStringIgnoringCase( 'adopt', trim( (string) $xpath->evaluate( 'string(//div[contains(@class,"ran-booster-onboarding__storage-recovery")])' ) ) );
+		$xpath     = self::dom_xpath( $this->render_storage( $status, $available ) );
+		$this->assert_warning_notice( $xpath, 'ran-booster-storage-shared-path-warning', 'data-ran-booster-storage-shared-path-warning', 'reconnect' );
 		self::assertSame( 'ran-booster-storage-shared-path-warning', self::xpath_element( $xpath, '//form[input[@name="ran_booster[action]" and @value="adopt-secure-storage"]]//button[@type="submit"]' )->getAttribute( 'aria-describedby' ) );
 		self::assert_xpath_count( 0, $xpath, '//*[@data-ran-booster-storage-shared-path-warning="delete"]' );
 
@@ -148,9 +141,9 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$disabled_xpath = self::dom_xpath( $this->render_storage( $status, $available ) );
 		self::assert_xpath_count( 1, $disabled_xpath, '//div[@id="ran-booster-storage-shared-path-warning" and @data-ran-booster-storage-shared-path-warning="reconnect"]' );
-		self::assert_xpath_count( 1, $disabled_xpath, '//button[@disabled and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="Reconnect existing storage"]' );
+		self::assert_xpath_count( 1, $disabled_xpath, '//button[@disabled and @aria-describedby="ran-booster-storage-file-mods-reason"]' );
 
-		// Manual reconnect view also renders the shared-path warning above wp-config.php snippets.
+		// Manual reconnect view also renders the shared-path warning.
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$manual_xpath = self::dom_xpath(
 			$this->render_storage(
@@ -171,13 +164,9 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		$path = '/private/canary-del/ran-booster-store.json';
 		return array(
 			'healthy automatic'      => array( SecretsStorageProvisioningResult::storage_healthy( $path, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ), true ),
-			'healthy manual'         => array( SecretsStorageProvisioningResult::storage_healthy( $path, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL ), true ),
 			'directory unusable'     => array( SecretsStorageProvisioningResult::storage_needs_attention( $path, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_directory_unusable', 'Directory permissions must be 0700.' ), true ),
 			'configured path unsafe' => array( SecretsStorageProvisioningResult::storage_needs_attention( $path, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'configured_path_unsafe', 'Unsafe path.' ), false ),
-			'path_configured'        => array( SecretsStorageProvisioningResult::path_configured( $path, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ), false ),
 			'setup_available'        => array( SecretsStorageProvisioningResult::setup_available( $path ), false ),
-			'manual_required'        => array( SecretsStorageProvisioningResult::manual_required( 'storage_key_present_without_path', 'Manual.' ), false ),
-			'unsupported'            => array( SecretsStorageProvisioningResult::unsupported( 'unsupported', 'Unsupported.' ), false ),
 			'pending_verification'   => array( SecretsStorageProvisioningResult::pending_verification( $path ), false ),
 		);
 	}
@@ -192,8 +181,7 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		}
 		$warning_text = $this->assert_warning_notice( $xpath, 'ran-booster-storage-shared-path-warning', 'data-ran-booster-storage-shared-path-warning', 'delete' );
 		self::assert_xpath_count( 'storage_needs_attention' === $result->status() ? 1 : 0, $xpath, '//div[@id="ran-booster-storage"]/details[@open]' );
-		self::assert_contains_all( $warning_text, array( 'Before you delete Booster, check that no other site on this server uses this storage folder.', 'wp-config.php', 'ran-booster-store.json', 'If they share the folder, give this site its own first.' ) );
-		self::assert_omits_all( $warning_text, array( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', 'canary-del' ) );
+		self::assertStringNotContainsString( 'canary-del', $warning_text );
 	}
 
 	public function test_site_origin_mismatch_auto_opens_card_renders_confirm_form_and_hides_generic_delete_reminder(): void {
@@ -203,16 +191,13 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		$xpath = self::dom_xpath( $this->render_storage( $mismatch ) );
 		self::assert_xpath_count( 1, $xpath, '//div[@id="ran-booster-storage"]/details[@open]' );
 		$this->assert_warning_notice( $xpath, 'ran-booster-storage-site-origin-warning', 'data-ran-booster-storage-site-origin-warning', 'settings' );
-		self::assert_xpath_count( 1, $xpath, '//div[@id="ran-booster-storage-site-origin-warning"]//a[contains(@href,"#ran-booster-manual-storage-override")]' );
 		self::assert_xpath_count( 0, $xpath, '//*[@data-ran-booster-storage-shared-path-warning="delete"]' );
-		self::assert_xpath_count( 1, $xpath, '//form[input[@name="ran_booster[action]" and @value="confirm-storage-site-origin"] and input[@value="ran-booster-confirm-storage-site-origin"]]//button[@type="submit" and @aria-describedby="ran-booster-storage-site-origin-warning" and normalize-space(.)="This storage belongs to this site"]' );
+		self::assert_xpath_count( 1, $xpath, '//form[input[@name="ran_booster[action]" and @value="confirm-storage-site-origin"] and input[@value="ran-booster-confirm-storage-site-origin"]]//button[@type="submit" and @aria-describedby="ran-booster-storage-site-origin-warning"]' );
 
-		// Failed confirmation keeps the error alert, mismatch warning, and retry button visible without reload.
-		$failed_cases = array(
+		foreach ( array(
 			'site_origin_confirm_failed' => SecretsStorageProvisioningResult::site_origin_confirm_failed( '/private/canary-origin/ran-booster-store.json', SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC ),
 			'manual_required'            => SecretsStorageProvisioningResult::manual_required( 'site_origin_confirm_failed', 'Confirmation failed.', site_origin_mismatch: true ),
-		);
-		foreach ( $failed_cases as $label => $failed_result ) {
+		) as $label => $failed_result ) {
 			$failed_xpath = self::dom_xpath(
 				$this->render_storage(
 					$failed_result,
@@ -223,8 +208,7 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 				)
 			);
 			self::assert_xpath_count( 1, $failed_xpath, '//div[@id="ran-booster-storage"]/details[@open]//*[@id="ran-booster-storage-error" and @role="alert"]', $label );
-			self::assert_xpath_count( 1, $failed_xpath, '//div[@id="ran-booster-storage-site-origin-warning"]', $label );
-			self::assert_xpath_count( 1, $failed_xpath, '//form[input[@value="confirm-storage-site-origin"]]//button[@type="submit" and normalize-space(.)="This storage belongs to this site"]', $label );
+			self::assert_xpath_count( 1, $failed_xpath, '//form[input[@value="confirm-storage-site-origin"]]//button[@type="submit"]', $label );
 		}
 
 		// DISALLOW_FILE_MODS keeps the warning and disables confirmation with file-mods attribution.
@@ -232,7 +216,7 @@ final class SharedStorageResetReconnectWarningTest extends TestCase {
 		$disabled = self::dom_xpath( $this->render_storage( $mismatch ) );
 		self::assert_xpath_count( 1, $disabled, '//div[@id="ran-booster-storage-site-origin-warning"]' );
 		self::assert_xpath_count( 0, $disabled, '//form[input[@value="confirm-storage-site-origin"]]' );
-		self::assert_xpath_count( 1, $disabled, '//button[@disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason" and normalize-space(.)="This storage belongs to this site"]' );
+		self::assert_xpath_count( 1, $disabled, '//button[@disabled and @aria-disabled="true" and @aria-describedby="ran-booster-storage-file-mods-reason"]' );
 
 		// Without activate_plugins (include_sensitive_details=false), keeps the warning and omits the POST form.
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;

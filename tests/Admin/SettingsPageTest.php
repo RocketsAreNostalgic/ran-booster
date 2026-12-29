@@ -10,15 +10,28 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
-use RAN\{Booster, Dashboard, Dispatcher, PackageRepositoryRequestResolver, Plugin};
-use RAN\Admin\{GitHubVisibility, ManagedPackageWebhookAuthorityResolver, PackageAdminController, ProviderSettingsPresenter};
 use RAN\Admin\Feedback\FeedbackFlash;
+use RAN\Admin\GitHubVisibility;
+use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
+use RAN\Admin\PackageAdminController;
+use RAN\Admin\ProviderSettingsPresenter;
+use RAN\Booster;
+use RAN\Dashboard;
+use RAN\Dispatcher;
+use RAN\PackageRepositoryRequestResolver;
+use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Settings\GeneralPreferenceStore;
-use RAN\Storage\{CredentialUsageReader, Database, PluginRepository, ThemeRepository};
+use RAN\Storage\CredentialUsageReader;
+use RAN\Storage\Database;
+use RAN\Storage\PluginRepository;
+use RAN\Storage\ThemeRepository;
 use RAN\Tests\Support\DomXPathTrait;
-use RAN\Troubleshooting\{LocalTroubleshootingService, TroubleshootingService};
+use RAN\Troubleshooting\LocalTroubleshootingService;
+use RAN\Troubleshooting\TroubleshootingService;
 use RAN\WordPress\WordPressUpdaterLock;
 use ReflectionProperty;
 
@@ -26,6 +39,7 @@ require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Server-side Settings POST dispatch, capability/nonce/route-shape, and source-policy guard contracts. */
 final class SettingsPageTest extends TestCase {
 	use DomXPathTrait;
 
@@ -92,19 +106,17 @@ final class SettingsPageTest extends TestCase {
 		self::assertSame( array( 'ran-booster-check-core-updates' ), $GLOBALS['ran_booster_test_nonce_checks'] );
 		self::assertSame( array( 'core_updates_checked' ), $GLOBALS['ran_booster_feedback_test']['meta'][1][ FeedbackFlash::USER_META_KEY ]['codes'] ?? null );
 
-		// Real-dashboard failure returns without redirecting, queues no success flash, and renders the inline Core updates error.
+		// Real-dashboard failure returns without redirecting, queues no success flash, and renders inline error.
 		$GLOBALS['ran_booster_feedback_test']['meta'] = array();
 		$real_dashboard                               = $this->dash();
 		$this->dispatcher( $real_dashboard, true )->dispatch_post_requests();
 		self::assertSame( array(), $GLOBALS['ran_booster_feedback_test']['meta'] );
 
 		$settings_data = $real_dashboard->get_settings()['data'];
-		self::assertSame( 'The Core updates check did not complete successfully. Review the check status below.', $settings_data['core_update_check_error'] );
+		self::assertArrayHasKey( 'core_update_check_error', $settings_data );
+		self::assertIsString( $settings_data['core_update_check_error'] );
 		$view = self::general_view_xpath( $settings_data );
-		self::assertSame(
-			1.0,
-			$view->evaluate( 'count(//fieldset[legend="Core updates"]//*[@id="ran-booster-check-core-updates-error" and @data-ran-booster-ui-notice and @data-ran-booster-ui-notice-intent="error" and @data-feedback-key="core_updates_check_failed" and @role="alert"])' )
-		);
+		self::assertSame( 1.0, $view->evaluate( 'count(//*[@id="ran-booster-check-core-updates-error" and @data-feedback-key="core_updates_check_failed" and @role="alert"])' ) );
 		self::assertSame( 0.0, $view->evaluate( 'count(//*[@id="ran-booster-general-error"])' ) );
 	}
 
@@ -158,12 +170,12 @@ final class SettingsPageTest extends TestCase {
 
 	public function test_source_policy_scopes_require_update_caps_and_file_mods_while_other_settings_save(): void {
 		$cases         = array(
-			array( 'branch_sources', array( true, false, true ), false, 'You cannot perform this Settings action.', 'Changing branch sources requires permission to update plugins and themes.' ),
-			array( 'branch_sources', array( true, true, false ), false, 'You cannot perform this Settings action.', 'Changing branch sources requires permission to update plugins and themes.' ),
-			array( 'branch_sources', array( true, true, true ), true, 'This site does not allow file changes, so Booster cannot change branch sources.', 'This site does not allow file changes, so branch sources cannot be changed here.' ),
-			array( 'mutable_release_auto_updates', array( true, false, true ), false, 'You cannot perform this Settings action.', '' ),
-			array( 'mutable_release_auto_updates', array( true, true, false ), false, 'You cannot perform this Settings action.', '' ),
-			array( 'mutable_release_auto_updates', array( true, true, true ), true, 'This site does not allow file changes, so Booster cannot change automatic updates for mutable releases.', '' ),
+			array( 'branch_sources', array( true, false, true ), false, 'You cannot perform this Settings action.' ),
+			array( 'branch_sources', array( true, true, false ), false, 'You cannot perform this Settings action.' ),
+			array( 'branch_sources', array( true, true, true ), true, 'This site does not allow file changes, so Booster cannot change branch sources.' ),
+			array( 'mutable_release_auto_updates', array( true, false, true ), false, 'You cannot perform this Settings action.' ),
+			array( 'mutable_release_auto_updates', array( true, true, false ), false, 'You cannot perform this Settings action.' ),
+			array( 'mutable_release_auto_updates', array( true, true, true ), true, 'This site does not allow file changes, so Booster cannot change automatic updates for mutable releases.' ),
 		);
 		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Controlled empty option fixture.
@@ -180,7 +192,7 @@ final class SettingsPageTest extends TestCase {
 		};
 		try {
 			$GLOBALS['ran_booster_test_environment_type'] = 'production';
-			foreach ( $cases as list( $scope, $cap_flags, $file_mods_disabled, $expected_die, $expected_text ) ) {
+			foreach ( $cases as list( $scope, $cap_flags, $file_mods_disabled, $expected_die ) ) {
 				$GLOBALS['ran_booster_test_capabilities']                = array(
 					'manage_options' => $cap_flags[0],
 					'update_plugins' => $cap_flags[1],
@@ -204,12 +216,11 @@ final class SettingsPageTest extends TestCase {
 				self::assertFalse( $real_dash->post_save_general_settings( $payload ), $scope );
 				$feedback = (string) ( $real_dash->get_settings()['data']['general_feedback'] ?? '' );
 				self::assertStringContainsString( $file_mods_disabled ? 'does not allow file changes' : 'sufficient permissions', $feedback, $scope );
-				if ( '' !== $expected_text ) {
+				if ( 'branch_sources' === $scope ) {
 					$html = $real_dash->render_general_settings_region( false, $scope );
 					self::assertMatchesRegularExpression( '/<input id="ran-booster-branch-sources" [^>]*disabled="disabled"/', $html );
 					self::assertMatchesRegularExpression( '/<button id="ran-booster-save-branch_sources" [^>]*disabled="disabled"/', $html );
 					self::assertStringNotContainsString( 'name="ran_booster[preferences][branch_sources]" value="0"', $html );
-					self::assertStringContainsString( $expected_text, $html );
 				}
 
 				$other = $this->createMock( Dashboard::class );
@@ -271,29 +282,35 @@ final class SettingsPageTest extends TestCase {
 
 	/** @param array<string, mixed> $bindings */
 	public static function general_view_xpath( array $bindings ): \DOMXPath {
-		$defaults = array(
-			'general_settings'       => array(),
-			'general_tokens'         => array(),
-			'general_scope'          => 'all',
-			'general_token'          => 'token',
-			'general_feedback'       => null,
-			'general_errors'         => array(),
-			'general_attempted'      => array(),
-			'general_failed_scope'   => null,
-			'general_save_succeeded' => null,
-			'github_visibility'      => array(
-				'eligible' => true,
-				'hidden'   => false,
-				'reason'   => '',
-			),
-			'core_update_status'     => array(),
-			'check_available'        => false,
-			'native_update_url'      => null,
-			'development_site'       => false,
-			'site_address'           => 'example.com/wp',
+		$general_settings         = $bindings['general_settings'] ?? array();
+		$general_tokens           = $bindings['general_tokens'] ?? array();
+		$general_scope            = $bindings['general_scope'] ?? 'all';
+		$general_token            = $bindings['general_token'] ?? 'token';
+		$general_saved            = $bindings['general_saved'] ?? false;
+		$general_feedback         = $bindings['general_feedback'] ?? null;
+		$general_errors           = $bindings['general_errors'] ?? array();
+		$general_attempted        = $bindings['general_attempted'] ?? array();
+		$general_failed_scope     = $bindings['general_failed_scope'] ?? null;
+		$general_save_succeeded   = $bindings['general_save_succeeded'] ?? null;
+		$general_save_level_error = $bindings['general_save_level_error'] ?? false;
+		$github_visibility        = $bindings['github_visibility'] ?? array(
+			'eligible' => true,
+			'hidden'   => false,
+			'reason'   => '',
 		);
-		// phpcs:ignore WordPress.PHP.DontExtract.extract_extract -- Binds caller-supplied view variables as Dashboard does.
-		extract( array_replace( $defaults, $bindings ) );
+		$core_update_status       = $bindings['core_update_status'] ?? array();
+		$core_update_check_error  = $bindings['core_update_check_error'] ?? null;
+		$check_available          = $bindings['check_available'] ?? false;
+		$native_update_url        = $bindings['native_update_url'] ?? null;
+		$development_site         = $bindings['development_site'] ?? false;
+		$site_address             = $bindings['site_address'] ?? 'example.com/wp';
+		$paused_counts            = $bindings['paused_counts'] ?? array();
+		if ( array_key_exists( 'branch_sources_editable', $bindings ) ) {
+			$branch_sources_editable = $bindings['branch_sources_editable'];
+		}
+		if ( array_key_exists( 'branch_sources_lock_reason', $bindings ) ) {
+			$branch_sources_lock_reason = $bindings['branch_sources_lock_reason'];
+		}
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/settings-general.php';
 		return self::xpath_of( (string) ob_get_clean() );

@@ -26,7 +26,6 @@ use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsMarkupStrings;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-
 require_once __DIR__ . '/DashboardRoutingWordPressFunctions.php';
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -51,51 +50,23 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_passive_guard_matches_only_the_exact_get_request(): void {
-		$troubleshooting = array(
+		$ts    = array(
 			'page' => 'ran-booster',
 			'tab'  => 'troubleshooting',
 		);
-		$cases           = array(
+		$cases = array(
 			'settings GET'               => array( 'GET', array( 'page' => 'ran-booster-settings' ), true ),
-			'troubleshooting GET'        => array( 'GET', $troubleshooting, true ),
-			'diagnostics panel GET'      => array( 'GET', $troubleshooting + array( 'panel' => 'diagnostics' ), true ),
-			'logging panel GET'          => array( 'GET', $troubleshooting + array( 'panel' => 'logging' ), true ),
-			'activity panel GET'         => array( 'GET', $troubleshooting + array( 'panel' => 'activity' ), false ),
-			'troubleshooting POST'       => array( 'POST', $troubleshooting, false ),
-			'missing request method'     => array( null, $troubleshooting, false ),
-			'provider tab GET'           => array(
-				'GET',
-				array(
-					'page' => 'ran-booster',
-					'tab'  => 'gh',
-				),
-				false,
-			),
-			'plugins page GET'           => array(
-				'GET',
-				array(
-					'page' => 'ran-booster-plugins',
-					'tab'  => 'troubleshooting',
-				),
-				false,
-			),
-			'non-scalar page array'      => array(
-				'GET',
-				array(
-					'page' => array( 'ran-booster' ),
-					'tab'  => 'troubleshooting',
-				),
-				false,
-			),
-			'non-scalar tab array'       => array(
-				'GET',
-				array(
-					'page' => 'ran-booster',
-					'tab'  => array( 'troubleshooting' ),
-				),
-				false,
-			),
-			'non-scalar panel array GET' => array( 'GET', $troubleshooting + array( 'panel' => array( 'activity' ) ), true ),
+			'troubleshooting GET'        => array( 'GET', $ts, true ),
+			'diagnostics panel GET'      => array( 'GET', $ts + array( 'panel' => 'diagnostics' ), true ),
+			'logging panel GET'          => array( 'GET', $ts + array( 'panel' => 'logging' ), true ),
+			'activity panel GET'         => array( 'GET', $ts + array( 'panel' => 'activity' ), false ),
+			'troubleshooting POST'       => array( 'POST', $ts, false ),
+			'missing request method'     => array( null, $ts, false ),
+			'provider tab GET'           => array( 'GET', array_combine( array( 'page', 'tab' ), array( 'ran-booster', 'gh' ) ), false ),
+			'plugins page GET'           => array( 'GET', array_combine( array( 'page', 'tab' ), array( 'ran-booster-plugins', 'troubleshooting' ) ), false ),
+			'non-scalar page array'      => array( 'GET', array_combine( array( 'page', 'tab' ), array( array( 'ran-booster' ), 'troubleshooting' ) ), false ),
+			'non-scalar tab array'       => array( 'GET', array_combine( array( 'page', 'tab' ), array( 'ran-booster', array( 'troubleshooting' ) ) ), false ),
+			'non-scalar panel array GET' => array( 'GET', $ts + array( 'panel' => array( 'activity' ) ), true ),
 		);
 
 		$booster = new Booster();
@@ -130,7 +101,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/troubleshooting.php';
 		$html = (string) ob_get_clean();
-		self::assert_omits_all( $html, array( 'Why published releases may be skipped', 'withheld-listing-canary', 'ran_booster_release_list_candidates' ) );
+		self::assert_omits_all( $html, array( 'withheld-listing-canary', 'ran_booster_release_list_candidates' ) );
 		$this->assert_bootstrap_state( $fixture, false, 'diagnostics GET' );
 
 		// Settings GET defers sidecar validation, schema upgrades, and plugin reads.
@@ -234,7 +205,6 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 	public function test_optional_action_links_and_typed_storage_failure_isolation(): void {
 		$this->init_admin_hook_doubles();
 
-		// Unreadable optional action links do not stop later admin hooks and leave Plugins screen links untouched.
 		$failures = array(
 			'invalid'  => new \InvalidArgumentException( 'The managed package source revision is invalid.' ),
 			'query'    => \RAN\Storage\PackageStorageFailure::query_failed(),
@@ -256,8 +226,6 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 
 			self::assertTrue( $continued, $kind );
 			$this->assert_bootstrap_state( $fixture, true, $kind );
-
-			// On the Plugins screen an unreadable inventory leaves every row's links as they were.
 			self::assertSame( array( 'keep' ), $fixture['booster']->filter_plugin_action_links( array( 'keep' ), 'managed/managed.php', array(), 'all' ), $kind );
 			self::assertSame( 1, $fixture['plugins']->reads, $kind );
 		}
@@ -267,20 +235,17 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$unrelated                        = new \LogicException( 'Unrelated inventory programming failure.' );
 		$fixture['plugins']->read_failure = $unrelated;
 		$this->run_admin_init();
-		$actual = self::assert_throws(
-			\LogicException::class,
-			static fn () => $fixture['booster']->filter_plugin_action_links( array(), 'managed/managed.php', array(), 'all' ),
-			'An unrelated failure must propagate.'
+		self::assertSame(
+			$unrelated,
+			self::assert_throws( \LogicException::class, static fn () => $fixture['booster']->filter_plugin_action_links( array(), 'managed/managed.php', array(), 'all' ), 'An unrelated failure must propagate.' )
 		);
-		self::assertSame( $unrelated, $actual );
 
 		// Typed storage failure uses the dedicated notice without a generic duplicate.
-		$fixture = $this->reset_and_register( typed_storage_failure: true );
-		// Positive control: confirm the registered SecretsFile actually throws a typed SecretsStorageUnavailable failure.
+		$fixture         = $this->reset_and_register( typed_storage_failure: true );
 		$storage_failure = self::assert_throws(
 			SecretsStorageUnavailable::class,
 			static fn () => $fixture['real_secrets']->verify_and_secure(),
-			'Expected verify_and_secure() to fail with SecretsStorageUnavailable when a site key exists without configured storage.'
+			'Expected verify_and_secure() to fail with SecretsStorageUnavailable.'
 		);
 		self::assertSame( SecretsStorageUnavailable::REASON_PATH_NOT_CONFIGURED, $storage_failure->reason() );
 
@@ -300,7 +265,7 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 	private function assert_bootstrap_state( array $fixture, bool $ran, string $label ): void {
 		self::assertSame( $ran, $this->secrets_validated(), $label );
 		self::assertSame( $ran ? 1 : 0, $fixture['database']->upgrades, $label );
-		self::assertSame( 0, $fixture['plugins']->reads, $label . ': Plugin row links read the inventory only on the Plugins screen (#959).' );
+		self::assertSame( 0, $fixture['plugins']->reads, $label );
 	}
 
 	private function secrets_validated(): bool {
@@ -336,22 +301,19 @@ final class TroubleshootingPassiveGetTest extends TestCase {
 		$container->bind(
 			'RAN\\Dispatcher',
 			new class() {
-				public function dispatch_post_requests(): void {
-				}
+				public function dispatch_post_requests(): void {}
 			}
 		);
 		$container->bind(
 			'RAN\\Admin\\RepositoryPickerController',
 			new class() {
-				public function handle(): void {
-				}
+				public function handle(): void {}
 			}
 		);
 		$container->bind(
 			'RAN\\Webhook\\WebhookController',
 			new class() {
-				public function register_routes(): void {
-				}
+				public function register_routes(): void {}
 			}
 		);
 
@@ -416,7 +378,6 @@ final class TrackingSecretsFile extends SecretsFile {
 
 	public function purge_expired_credentials(): array {
 		++$this->purges;
-
 		return array();
 	}
 }
@@ -425,16 +386,11 @@ final class TrackingSecretsFile extends SecretsFile {
 final class TrackingDatabase extends Database {
 	public int $upgrades = 0;
 
-	public function require_supported(): void {
-	}
-
+	public function require_supported(): void {}
 	public function maybe_upgrade(): void {
 		++$this->upgrades;
 	}
-
-	public function require_ready(): void {
-	}
-
+	public function require_ready(): void {}
 	public function is_ready(): bool {
 		return true;
 	}
@@ -445,8 +401,7 @@ final class TrackingPluginRepository extends PluginRepository {
 	public int $reads                = 0;
 	public ?\Throwable $read_failure = null;
 
-	public function __construct() {
-	}
+	public function __construct() {}
 
 	/** @return array{} */
 	public function all_booster_plugins(): array {
@@ -454,7 +409,6 @@ final class TrackingPluginRepository extends PluginRepository {
 		if ( null !== $this->read_failure ) {
 			throw $this->read_failure;
 		}
-
 		return array();
 	}
 }

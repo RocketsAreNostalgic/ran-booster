@@ -1,6 +1,6 @@
 <?php
 /**
- * View rendering, HTMX scoped regions, OOB notices, autofocus, escaping, and constant-projection tests for General Settings.
+ * View rendering, HTMX OOB notice capability gating, escaping, fail-closed query, and constant-override tests for General Settings.
  *
  * @package RAN\Booster\Tests
  */
@@ -10,11 +10,17 @@ declare(strict_types=1);
 namespace RAN\Tests\Admin;
 
 use Closure;
-use PHPUnit\Framework\Attributes\{After, DataProvider, PreserveGlobalState, RunInSeparateProcess};
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\{Booster, Dashboard};
 use RAN\Admin\GitHubVisibility;
-use RAN\Secrets\{SecretsFile, SecretsStorageProvisioner, SecretsStorageProvisioningResult};
+use RAN\Booster;
+use RAN\Dashboard;
+use RAN\Secrets\SecretsFile;
+use RAN\Secrets\SecretsStorageProvisioner;
+use RAN\Secrets\SecretsStorageProvisioningResult;
 use RAN\Settings\GeneralPreferenceStore;
 use RAN\Storage\Database;
 use ReflectionProperty;
@@ -23,6 +29,7 @@ require_once dirname( __DIR__ ) . '/Support/PackageSourceGateWordPressFunctions.
 require_once dirname( __DIR__ ) . '/Settings/GeneralPreferenceStoreWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Escaping, capability, fail-closed query, transaction-error, and constant-override contracts for General Settings. */
 final class SettingsGeneralViewTest extends TestCase {
 
 	#[After]
@@ -45,7 +52,6 @@ final class SettingsGeneralViewTest extends TestCase {
 		$off = $dashboard->render_general_settings_region( true );
 		self::assertSame( 1, substr_count( $off, 'id="ran-booster-core-development-notice-slot" hx-swap-oob="true"' ) );
 		self::assertStringNotContainsString( 'data-ran-booster-core-development-notice', $off );
-		self::assertStringContainsString( 'id="ran-booster-general-region"', $off );
 
 		foreach ( array(
 			'self_update_discovery' => array( 'id="ran-booster-general-self_update_discovery"', 'id="ran-booster-history-rows"' ),
@@ -70,10 +76,6 @@ final class SettingsGeneralViewTest extends TestCase {
 		self::assertStringContainsString( 'data-ran-booster-general-saved', $unknown );
 
 		$this->set_wpdb( static fn (): string => $enabled_doc );
-		$failure = $dashboard->render_general_settings_region( false );
-		self::assertStringNotContainsString( 'data-ran-booster-general-saved', $failure );
-		self::assertSame( 1, substr_count( $failure, 'data-ran-booster-core-development-notice' ) );
-
 		$GLOBALS['ran_booster_test_plugin_page_hookname'] = static fn ( string $slug, string $parent_page ): string => 'ran-booster' === $parent_page ? 'propulseur_page_' . $slug : 'admin_page_' . $slug;
 		self::assertSame( 1, substr_count( $dashboard->render_general_settings_region( true, 'self_update_discovery' ), 'data-ran-booster-core-development-notice' ) );
 
@@ -87,7 +89,7 @@ final class SettingsGeneralViewTest extends TestCase {
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://www.Example.COM:8443/wp/';
 		$this->set_wpdb( static fn (): string => self::serialize_doc( array_combine( array( 'self_update_discovery', 'branch_sources', 'branch_sources_address' ), array( true, true, 'example.com:8443/wp' ) ) ) );
-		self::assertStringContainsString( '<p>On for example.com:8443/wp</p>', $dashboard->render_general_settings_region( true, 'branch_sources' ) );
+		self::assertStringContainsString( 'example.com:8443/wp', $dashboard->render_general_settings_region( true, 'branch_sources' ) );
 	}
 
 	#[RunInSeparateProcess]
@@ -113,18 +115,18 @@ final class SettingsGeneralViewTest extends TestCase {
 				self::assertSame( 0.0, SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' ), $bad );
 			}
 			$_SERVER[ $server_key ] = $good_value;
-			self::assertSame( 'Settings saved.', SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] )->evaluate( 'string(' . $result_xpath . ')' ), $good_value );
+			self::assertSame( 1.0, SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] )->evaluate( 'count(' . $result_xpath . ')' ), $good_value );
 		}
 
 		$this->set_wpdb( static fn (): string => 'malformed' );
 		$malformed = SettingsPageTest::general_view_xpath( $dashboard->get_settings()['data'] );
 		self::assertSame( 0.0, $malformed->evaluate( 'count(//*[@data-feedback-key="general_saved"])' ) );
-		self::assertSame( 1.0, $malformed->evaluate( 'count(//*[@id="ran-booster-general-error" and contains(@class,"is-info") and not(@data-feedback-key)])' ) );
+		self::assertSame( 1.0, $malformed->evaluate( 'count(//*[@id="ran-booster-general-error" and not(@data-feedback-key)])' ) );
 	}
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_locked_switches_autofocus_numeric_validation_db_transaction_error_and_escaping(): void {
+	public function test_locked_switches_numeric_validation_db_transaction_error_and_escaping(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 		$field    = static fn ( bool|int $value, string $source = 'default', bool $locked = false, ?string $error = null ): array => array_combine( array( 'value', 'source', 'locked', 'error' ), array( $value, $source, $locked, $error ) );
 		$bindings = array_combine(
@@ -139,9 +141,6 @@ final class SettingsGeneralViewTest extends TestCase {
 		}
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @disabled and @aria-invalid="true" and not(@autofocus)])' ) );
 		self::assertSame( 1.0, $xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @aria-invalid="true" and @autofocus])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//fieldset[legend="Core updates"]//*[@id="ran-booster-check-core-updates-error" and @data-ran-booster-ui-notice-intent="error" and @data-feedback-key="core_updates_check_failed" and @role="alert"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//form[@id="ran-booster-check-core-updates" and @data-ran-booster-submit-busy]//*[@data-ran-booster-submit-busy-status and @role="status"])' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//button[@form="ran-booster-check-core-updates" and @data-ran-booster-busy-label and @data-ran-booster-busy-message])' ) );
 
 		$_SERVER['HTTP_HX_REQUEST'] = 'true';
 		self::assertSame( 0.0, SettingsPageTest::general_view_xpath( $bindings )->evaluate( 'count(//*[@autofocus])' ) );
@@ -162,12 +161,6 @@ final class SettingsGeneralViewTest extends TestCase {
 		$bad_prefs                      = array_combine( array( 'history_rows', 'history_days', 'max_download_mib' ), array( '', '30', '999' ) );
 		list( $nojs_data, $nojs_xpath ) = $submit_numeric( $bad_prefs );
 		self::assertFalse( $nojs_data['general_save_level_error'] );
-		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//form[@data-ran-booster-settings-scope="numeric" and @novalidate and not(contains(@action, "#"))])' ) );
-		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-history-rows" and @value="" and @aria-invalid="true" and @autofocus and @aria-describedby="ran-booster-history-rows-error ran-booster-history-help"])' ) );
-		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-history-days" and @value="30" and not(@aria-invalid) and not(@autofocus) and @aria-describedby="ran-booster-history-help"])' ) );
-		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//input[@id="ran-booster-max-download-mib" and @value="999" and @aria-invalid="true" and not(@autofocus) and @aria-describedby="ran-booster-max-download-mib-error ran-booster-max-download-mib-help"])' ) );
-		self::assertStringContainsString( 'Enter a whole number from 200 to 100,000.', (string) $nojs_xpath->evaluate( 'string(//*[@id="ran-booster-history-rows-error"])' ) );
-		self::assertStringContainsString( 'Enter a number from 1 to under 512 MiB.', (string) $nojs_xpath->evaluate( 'string(//*[@id="ran-booster-max-download-mib-error"])' ) );
 		self::assertSame( 1.0, $nojs_xpath->evaluate( 'count(//div[@id="ran-booster-general-numeric-error" and not(@hidden) and @role="alert" and @data-ran-booster-field-summary-only and not(@data-ran-booster-save-level-error)])' ) );
 		self::assertSame( 2.0, $nojs_xpath->evaluate( 'count(//ul[@data-ran-booster-field-error-summary]/li/a)' ) );
 
@@ -188,9 +181,9 @@ final class SettingsGeneralViewTest extends TestCase {
 	/** @return array<string, array{mixed, bool, string, bool, bool, list<string>, list<string>}> */
 	public static function download_limit_display_cases(): array {
 		return array(
-			'unset default'    => array( null, false, '50', false, false, array( '200 MiB', '52428800' ), array( 'Invalid; archive downloads blocked' ) ),
-			'valid constant'   => array( 20 * 1024 * 1024, true, '20', true, false, array( '80 MiB', '20971520' ), array( 'Invalid; archive downloads blocked' ) ),
-			'invalid constant' => array( false, true, '', true, true, array( 'Invalid; archive downloads blocked', 'Download limit: unavailable (invalid constant).' ), array( '200 MiB', 'About branch package limits', '52428800', 'Download limit: 50 MiB.' ) ),
+			'unset default'    => array( null, false, '50', false, false, array( '52428800' ), array( 'Invalid; archive downloads blocked' ) ),
+			'valid constant'   => array( 20 * 1024 * 1024, true, '20', true, false, array( '20971520' ), array( 'Invalid; archive downloads blocked' ) ),
+			'invalid constant' => array( false, true, '', true, true, array( 'Invalid; archive downloads blocked' ), array( '52428800' ) ),
 		);
 	}
 

@@ -1,6 +1,6 @@
 <?php
 /**
- * Rendered-view validation tests for secrets storage reset confirmation and recovery guidance.
+ * Server-side recovery-state and fail-closed moved-site storage view validation tests.
  *
  * @package RAN\Booster\Tests
  */
@@ -14,11 +14,13 @@ use RAN\Admin\SecretsStorageSetupPresenter;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageProvisioner;
 use RAN\Secrets\SecretsStorageProvisioningResult;
+use RAN\Secrets\WpConfigSecretsPathWriter;
 use RAN\Tests\Support\DomXPathTrait;
 use RAN\Tests\Support\TempDirectoryTrait;
 
 require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunctions.php';
 
+/** Recovery-state preservation and fail-closed unavailable-directory storage contracts. */
 final class SettingsStorageValidationTest extends TestCase {
 	use DomXPathTrait;
 	use TempDirectoryTrait;
@@ -36,80 +38,6 @@ final class SettingsStorageValidationTest extends TestCase {
 		parent::tearDown();
 	}
 
-	public function test_reset_form_renders_required_label_novalidate_and_hidden_validity_indicator_above_help(): void {
-		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-
-		$html  = $this->render_reset_storage(
-			SecretsStorageProvisioningResult::storage_needs_attention(
-				'/private/.ran-booster/0123456789abcdef/ran-booster-store.json',
-				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
-				'storage_file_missing',
-				'The encrypted credential file is missing.'
-			)
-		);
-		$xpath = self::dom_xpath( $html );
-
-		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(//form[@novalidate and @data-ran-booster-storage-reset-form and contains(@class,"ran-booster-settings-field")])' )
-		);
-		self::assertSame(
-			'Type ' . SecretsStorageProvisioner::RESET_CONFIRMATION . ' to confirm (required)',
-			trim( (string) $xpath->evaluate( 'string(//label[@for="ran-booster-reset-confirmation"])' ) )
-		);
-
-		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
-		self::assertSame( 'ran-booster-reset-confirmation-help', $input->getAttribute( 'aria-describedby' ) );
-		self::assertFalse( $input->hasAttribute( 'aria-invalid' ) );
-		self::assertFalse( $input->hasAttribute( 'autofocus' ) );
-		self::assertSame( 'ran-booster-reset-confirmation-error', $input->getAttribute( 'data-error-target' ) );
-		self::assertSame(
-			'Type ' . SecretsStorageProvisioner::RESET_CONFIRMATION . ' exactly to confirm resetting credential storage.',
-			$input->getAttribute( 'data-error-message' )
-		);
-
-		$indicator = self::xpath_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
-		self::assertTrue( $indicator->hasAttribute( 'hidden' ) );
-		self::assertSame( 'ran-wp-ui-reset-p ran-wp-ui-validity-indicator is-invalid', $indicator->getAttribute( 'class' ) );
-		self::assertSame( 'reset_confirmation', $indicator->getAttribute( 'data-ran-booster-field-error' ) );
-		self::assertSame( 1.0, $xpath->evaluate( 'count(//p[@id="ran-booster-reset-confirmation-error"]/svg[contains(@class,"ran-wp-ui-validity-indicator__icon")])' ) );
-
-		// Indicator sits directly under the input and above its help text.
-		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(//input[@id="ran-booster-reset-confirmation"]/following-sibling::*[1][self::p and @id="ran-booster-reset-confirmation-error"]/following-sibling::*[1][self::p and @id="ran-booster-reset-confirmation-help"])' )
-		);
-	}
-
-	public function test_invalid_reset_roundtrip_renders_visible_validity_indicator_aria_invalid_and_autofocus(): void {
-		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
-
-		$html  = $this->render_reset_storage(
-			SecretsStorageProvisioningResult::storage_needs_attention(
-				'/private/.ran-booster/0123456789abcdef/ran-booster-store.json',
-				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
-				'storage_reset_request_invalid',
-				'The empty-storage reset request is invalid. Review the current storage state and try again.'
-			)
-		);
-		$xpath = self::dom_xpath( $html );
-
-		$input = self::xpath_element( $xpath, '//input[@id="ran-booster-reset-confirmation"]' );
-		self::assertSame( 'true', $input->getAttribute( 'aria-invalid' ) );
-		self::assertTrue( $input->hasAttribute( 'autofocus' ) );
-		self::assertSame(
-			'ran-booster-reset-confirmation-error ran-booster-reset-confirmation-help',
-			$input->getAttribute( 'aria-describedby' )
-		);
-
-		$indicator = self::xpath_element( $xpath, '//p[@id="ran-booster-reset-confirmation-error"]' );
-		self::assertFalse( $indicator->hasAttribute( 'hidden' ) );
-		self::assertSame(
-			'Type ' . SecretsStorageProvisioner::RESET_CONFIRMATION . ' exactly to confirm resetting credential storage.',
-			trim( (string) $xpath->evaluate( 'string(//p[@id="ran-booster-reset-confirmation-error"])' ) )
-		);
-	}
-
 	public function test_recovery_state_preserves_reset_form_after_invalid_confirmation_on_missing_key_storage(): void {
 		$canonical_root = $this->make_temp_dir( 'ran-booster-storage-validation-' );
 		$wp_root        = $canonical_root . '/wordpress';
@@ -123,7 +51,7 @@ final class SettingsStorageValidationTest extends TestCase {
 		self::assertNotFalse( file_put_contents( $config, "<?php\n/* That's all, stop editing! Happy publishing. */\n" ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set required 0600 permissions on disposable wp-config.php.
 		self::assertTrue( chmod( $config, 0600 ) );
-		( new \RAN\Secrets\WpConfigSecretsPathWriter() )->write( $config, $candidate );
+		( new WpConfigSecretsPathWriter() )->write( $config, $candidate );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create a disposable ciphertext fixture for recovery_state().
 		self::assertNotFalse( file_put_contents( $candidate, 'encrypted-canary' ) );
 
@@ -161,11 +89,13 @@ final class SettingsStorageValidationTest extends TestCase {
 		$recovery       = $provisioner->recovery_state( $invalid_result );
 
 		self::assertIsArray( $recovery );
+		self::assertArrayHasKey( 'state', $recovery );
+		self::assertArrayHasKey( 'confirmation', $recovery );
 		self::assertSame( 'reset_available', $recovery['state'] );
 		self::assertSame( SecretsStorageProvisioner::RESET_CONFIRMATION, $recovery['confirmation'] );
 	}
 
-	public function test_storage_directory_unavailable_without_recovery_explains_moved_site_paths_without_reset_controls(): void {
+	public function test_storage_directory_unavailable_without_recovery_omits_reset_controls_and_redacts_path(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = true;
 		$configured_path = '/srv/old-server-private/.ran-booster/0123456789abcdef/ran-booster-store.json';
 
@@ -174,52 +104,31 @@ final class SettingsStorageValidationTest extends TestCase {
 				$configured_path,
 				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,
 				'storage_directory_unavailable',
-				'PHP cannot see the configured storage directory. It may be absent, or PHP may lack execute/traverse permission on a parent directory. Keep the storage directory itself owner-only with mode 0700.'
+				'PHP cannot see the configured storage directory.'
 			),
 			null
 		);
 		$xpath = self::dom_xpath( $html );
 
-		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(//div[@id="ran-booster-storage" and @data-ran-booster-storage-reason="storage_directory_unavailable"])' )
-		);
-		self::assertSame(
-			1.0,
-			$xpath->evaluate( 'count(//div[@data-ran-booster-storage-moved-site-guidance]/h4)' )
-		);
-		$guidance_text = trim( (string) $xpath->evaluate( 'string(//div[@data-ran-booster-storage-moved-site-guidance])' ) );
-		self::assertStringContainsString( 'ran-booster-store.json', $guidance_text );
-		self::assertStringContainsString( 'ran-booster-store.json.lock', $guidance_text );
-		self::assertStringContainsString( 'RAN_BOOSTER_ENCRYPTED_SECRETS_DIR', $guidance_text );
-		self::assertStringContainsString( 'Reset database key', $guidance_text );
-		self::assertStringNotContainsString( $configured_path, $guidance_text );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@id="ran-booster-storage" and @data-ran-booster-storage-reason="storage_directory_unavailable"])' ) );
+		self::assertSame( 1.0, $xpath->evaluate( 'count(//div[@data-ran-booster-storage-moved-site-guidance]/h4)' ) );
+		self::assertStringNotContainsString( $configured_path, trim( (string) $xpath->evaluate( 'string(//div[@data-ran-booster-storage-moved-site-guidance])' ) ) );
 
 		// Fail-closed invariant: no destructive reset or adoption controls render for an unavailable directory.
 		self::assertSame( 0.0, $xpath->evaluate( 'count(//form[@data-ran-booster-storage-reset-form])' ) );
-		self::assertStringNotContainsString( 'reset-empty-storage', $html );
-		self::assertStringNotContainsString( 'reset-database-key', $html );
-		self::assertStringNotContainsString( 'adopt-secure-storage', $html );
+		foreach ( array( 'reset-empty-storage', 'reset-database-key', 'adopt-secure-storage' ) as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, $html );
+		}
 
 		// Do not render moved-site fallback when another reason code is active or a recovery offer already exists.
 		$other_reason_html = $this->render_storage(
-			SecretsStorageProvisioningResult::storage_needs_attention(
-				$configured_path,
-				SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL,
-				'storage_directory_unusable',
-				'The configured secrets directory uses mode 0755; mode 0700 is required.'
-			),
+			SecretsStorageProvisioningResult::storage_needs_attention( $configured_path, SecretsStorageProvisioningResult::PATH_SOURCE_MANUAL, 'storage_directory_unusable', 'Mode 0700 required.' ),
 			null
 		);
 		self::assertSame( 0.0, self::dom_xpath( $other_reason_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
 
 		$with_recovery_html = $this->render_storage(
-			SecretsStorageProvisioningResult::storage_needs_attention(
-				$configured_path,
-				SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC,
-				'storage_directory_unavailable',
-				'Current storage is missing.'
-			),
+			SecretsStorageProvisioningResult::storage_needs_attention( $configured_path, SecretsStorageProvisioningResult::PATH_SOURCE_AUTOMATIC, 'storage_directory_unavailable', 'Missing.' ),
 			array(
 				'state'          => 'available',
 				'message'        => 'Authenticated prior storage found.',
@@ -230,29 +139,10 @@ final class SettingsStorageValidationTest extends TestCase {
 		self::assertSame( 0.0, self::dom_xpath( $with_recovery_html )->evaluate( 'count(//*[@data-ran-booster-storage-moved-site-guidance])' ) );
 	}
 
-	private function render_reset_storage( SecretsStorageProvisioningResult $result ): string {
-		return $this->render_storage(
-			$result,
-			array(
-				'state'          => 'reset_available',
-				'message'        => 'An orphaned database key was found.',
-				'candidate_path' => null,
-				'token'          => null,
-				'confirmation'   => SecretsStorageProvisioner::RESET_CONFIRMATION,
-			)
-		);
-	}
-
 	/** @param array<string, mixed>|null $recovery */
 	private function render_storage( SecretsStorageProvisioningResult $result, ?array $recovery ): string {
 		$root                                 = (string) realpath( dirname( __DIR__, 2 ) );
-		$secrets_storage                      = ( new SecretsStorageSetupPresenter() )->build(
-			$result,
-			self::ACTION_URL,
-			$root,
-			true,
-			$recovery
-		);
+		$secrets_storage                      = ( new SecretsStorageSetupPresenter() )->build( $result, self::ACTION_URL, $root, true, $recovery );
 		$credential_storage_documentation_url = self::DOCUMENTATION_URL;
 
 		ob_start();

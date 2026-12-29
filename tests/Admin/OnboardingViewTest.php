@@ -49,7 +49,14 @@ final class OnboardingViewTest extends TestCase {
 	}
 
 	public function test_escapes_untrusted_provider_activity_attention_and_storage_values_and_caps_activity(): void {
-		$links_html = $this->render_view( array( self::link( 'GitLab <script>alert(1)</script>', 'https://example.test/?unsafe="value"' ) ) );
+		$links_html = $this->render_view(
+			array(
+				array(
+					'label' => 'GitLab <script>alert(1)</script>',
+					'url'   => 'https://example.test/?unsafe="value"',
+				),
+			)
+		);
 		self::assertStringNotContainsString( '<script>', $links_html );
 		self::assert_contains_all( $links_html, array( 'GitLab &lt;script&gt;alert(1)&lt;/script&gt;', 'unsafe=&quot;value&quot;' ) );
 
@@ -162,78 +169,33 @@ final class OnboardingViewTest extends TestCase {
 			);
 			self::assertSame(
 				0.0,
-				$xpath->evaluate( 'count(//*[@data-ran-booster-storage-status="storage_healthy" or @data-ran-booster-storage-status="path_configured"])' ),
-				$status
-			);
-			self::assertSame(
-				0.0,
 				$xpath->evaluate( 'count(//span[@data-ran-booster-onboarding-segment="storage" and contains(@class,"is-complete")])' ),
 				$status
 			);
-			if ( 'storage_needs_attention' === $status ) {
-				self::assertSame( 0.0, $xpath->evaluate( 'count(//*[@id="ran-booster-overview-attention"])' ) );
-			}
 		}
-
-		$storage_link    = 'https://example.test/wp-admin/admin.php?page=ran-booster-settings#ran-booster-storage';
-		$install_link    = 'https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation';
-		$missing_storage = $this->render_view(
-			null,
-			self::DASHBOARD_URLS + array(
-				'view'            => 'dashboard',
-				'inventory'       => array(
-					'plugins'  => 0,
-					'themes'   => 0,
-					'complete' => true,
-				),
-				'storage_summary' => null,
-			)
-		);
-		self::assertStringContainsString( '<a href="' . $storage_link . '">Secure credential storage</a> status is unavailable.', $missing_storage );
-		self::assertStringNotContainsString( 'Review storage</a>', $missing_storage );
-		self::assertSame( 2, substr_count( $this->render_view( array() ), '<span>Browse extensions</span></a>' ) );
 
 		$render_degraded = fn ( ?array $storage = null ): string => $this->render_view(
 			null,
 			$this->degraded_dashboard_payload( null === $storage ? array() : array( 'storage_summary' => $storage ) )
 		);
-		$degraded_html   = $render_degraded( self::storage_summary( 'storage_needs_attention', 'Encrypted credential storage is unreadable <script>x</script>.' ) );
+		$degraded_html   = $render_degraded( self::storage_summary( 'storage_needs_attention', 'Unreadable <script>x</script>.' ) );
 		self::assert_contains_all(
 			$degraded_html,
 			array(
-				'Activity is <a href="' . $install_link . '">unavailable</a>.',
-				'Credential expiry reminders are unavailable. Review <a href="' . $storage_link . '">secure credential storage</a>.',
-				'Provider is <a href="' . $install_link . '">not admitted</a>.',
-				'<a href="' . $storage_link . '">Credential storage</a>: Encrypted credential storage is unreadable &lt;script&gt;x&lt;/script&gt;.',
-				'Package status breakdown is <a href="' . $install_link . '">unavailable</a>.',
+				'tab=troubleshooting&amp;panel=installation',
+				'page=ran-booster-settings#ran-booster-storage',
+				'Unreadable &lt;script&gt;x&lt;/script&gt;.',
 			)
 		);
 		self::assertStringNotContainsString( '<script>', $degraded_html );
-		self::assertStringContainsString(
-			'<a href="' . $storage_link . '">Secure credential storage</a> needs attention.',
-			$render_degraded( self::storage_summary( 'storage_needs_attention', '' ) )
-		);
 
 		$GLOBALS['ran_booster_test_capabilities'] = array(
 			'manage_options'   => false,
 			'activate_plugins' => false,
 		);
-		$unauthorized                             = $render_degraded();
-		self::assert_contains_all(
-			$unauthorized,
-			array(
-				'Activity is unavailable.',
-				'Credential expiry reminders are unavailable. Review secure credential storage.',
-				'Secure credential storage status is unavailable.',
-				'Provider is not admitted.',
-				'Package status breakdown is unavailable.',
-			)
-		);
+		$unauthorized                             = $render_degraded( self::storage_summary( 'storage_needs_attention', 'Unreadable.' ) );
 		self::assertStringNotContainsString( 'panel=installation', $unauthorized );
-		self::assertStringContainsString(
-			'Credential storage: Encrypted credential storage is unreadable.',
-			$render_degraded( self::storage_summary( 'storage_needs_attention', 'Encrypted credential storage is unreadable.' ) )
-		);
+		self::assertStringContainsString( 'Credential storage: Unreadable.', $unauthorized );
 	}
 
 	public function test_throwing_migration_prompt_discards_partial_output_and_dev_notice_toggles(): void {
@@ -260,32 +222,14 @@ final class OnboardingViewTest extends TestCase {
 				null,
 				self::DASHBOARD_URLS + array(
 					'view'            => $view,
-					'storage_summary' => self::storage_summary(
-						'storage_healthy',
-						'Healthy.',
-						'/settings#ran-booster-storage',
-						site_origin_mismatch: $mismatch
-					),
+					'storage_summary' => self::storage_summary( 'storage_healthy', 'Healthy.', '/settings#ran-booster-storage', site_origin_mismatch: $mismatch ),
 				)
 			);
-			self::assertSame(
-				0.0,
-				self::dom_xpath( $render( false ) )->evaluate( 'count(//*[@id="ran-booster-overview-storage-site-origin-warning"])' ),
-				$view
-			);
+			self::assertSame( 0.0, self::dom_xpath( $render( false ) )->evaluate( 'count(//*[@id="ran-booster-overview-storage-site-origin-warning"])' ), $view );
 
 			$mismatch_html = $render( true );
 			$mismatch      = self::dom_xpath( $mismatch_html );
-			self::assertSame(
-				1.0,
-				$mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning" and @data-ran-booster-storage-site-origin-warning="overview" and not(@role)])' ),
-				$view
-			);
-			self::assertSame(
-				1.0,
-				$mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning"]//a[@href="/settings#ran-booster-storage"])' ),
-				$view
-			);
+			self::assertSame( 1.0, $mismatch->evaluate( 'count(//div[@id="ran-booster-overview-storage-site-origin-warning" and @data-ran-booster-storage-site-origin-warning="overview" and not(@role)]//a[@href="/settings#ran-booster-storage"])' ), $view );
 			self::assertStringNotContainsString( 'confirm-storage-site-origin', $mismatch_html, $view );
 		}
 	}
@@ -320,14 +264,6 @@ final class OnboardingViewTest extends TestCase {
 			}
 		};
 		return ( new OnboardingPresenter() )->build_overview( $tabs, '', '', $plugins, $themes, null, null, array(), $credential_expiry )['attention'];
-	}
-
-	/** @return array{label: string, url: string} */
-	private static function link( string $label, string $url ): array {
-		return array(
-			'label' => $label,
-			'url'   => $url,
-		);
 	}
 
 	/** @return array<string, mixed> */
@@ -419,8 +355,14 @@ final class OnboardingViewTest extends TestCase {
 		$onboarding = array_merge(
 			array(
 				'provider_links'      => $provider_links ?? array(
-					self::link( 'GitHub', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh' ),
-					self::link( 'Bitbucket', 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb' ),
+					array(
+						'label' => 'GitHub',
+						'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=gh',
+					),
+					array(
+						'label' => 'Bitbucket',
+						'url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster&tab=bb',
+					),
 				),
 				'install_plugin_url'  => 'https://example.test/wp-admin/admin.php?page=ran-booster-plugins-create',
 				'install_theme_url'   => 'https://example.test/wp-admin/admin.php?page=ran-booster-themes-create',

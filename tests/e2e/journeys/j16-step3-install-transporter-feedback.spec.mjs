@@ -1,5 +1,6 @@
 /**
- * Browser regression contracts for 1.0.0-beta.57 Step 3 (#1606, #954, #998, #1977, #1284).
+ * Browser regression contracts for 1.0.0-beta.57 Step 3 (#1606, #954, #998, #1977, #1284)
+ * and Phase 2 Transporter Playwright coverage (#1994).
  *
  * Verifies in real Chromium + WordPress + HTMX + @wordpress/ui + axe-core:
  * 1. #954 + #1606: Confirmed HTTP failures (422) vs unconfirmed outcomes (500, 503, dropped
@@ -10,11 +11,12 @@
  *    PHP-rendered HTMX fragment updates).
  * 3. #998: Real browser reload persistence — success PRG strips URL params and does NOT
  *    reappear after reload; failure PRG keeps URL params and STILL renders inline on reload.
- * 4. #1284: Confirmed in-place Core successes (Logging Start/Stop capture) and Download
- *    Blueprint emit a 1-line success Snackbar with no duplicate inline notice, while
- *    Transporter Apply multi-row results stay inline.
- * 5. No-JS fallback (`javaScriptEnabled: false`): Install lookup and Transporter review
- *    render and function cleanly without JavaScript.
+ * 4. #1284 + #1994 (@smoke): Confirmed in-place Core successes (Logging Start/Stop capture)
+ *    and Download Blueprint emit a 1-line success Snackbar with no duplicate inline notice,
+ *    while Transporter HTMX review and inline apply render mapped intent notices cleanly.
+ * 5. #1606 + #1994 (@nojs-smoke @nojs): Install lookup, native Transporter preview (missing
+ *    upload inline error + valid upload HTML review form), and native review-to-apply work
+ *    without JavaScript.
  * 6. Zero WCAG 2.2 AA axe-core violations across all scanned states.
  */
 
@@ -45,6 +47,29 @@ const PLUGIN_REPO_ID = '916101';
 const SECOND_REPO_SLUG = 'e2e-j16-alpha-helper';
 const SECOND_REPO = `e2e-fixtures/${SECOND_REPO_SLUG}`;
 const SECOND_REPO_ID = '916102';
+const BLUEPRINT_ZIP_NAME = 'j16-blueprint.zip';
+
+function blueprintZipPath(runtime) {
+	return path.join(runtime.fixturesDir, BLUEPRINT_ZIP_NAME);
+}
+
+function unmanageSeededPlugin() {
+	wpEval(`
+		${DISPOSABLE_GUARD_PHP}
+		global $wpdb;
+		$wpdb->delete( ran_booster_table_name(), array( 'package' => '${PLUGIN_FILE}' ) );
+	`);
+}
+
+async function assertAdoptedNotice(importSection) {
+	const adoptedNotice = importSection.locator(
+		'[data-portability-apply-results] [data-portability-apply-status="adopted"]'
+	);
+	await expect(adoptedNotice).toBeVisible({ timeout: 15_000 });
+	await expect(adoptedNotice).toHaveClass(/is-success/);
+	await expect(adoptedNotice).toContainText(PLUGIN_NAME);
+	await expect(adoptedNotice).toContainText('Connected: deployment disabled');
+}
 
 const DISPOSABLE_GUARD_PHP = `
 	$site_root   = realpath( ABSPATH );
@@ -60,7 +85,8 @@ const DISPOSABLE_GUARD_PHP = `
 
 function seedFixture() {
 	const runtime = readRuntimeState();
-	wpEval(`
+	wpEval(
+		`
 		${DISPOSABLE_GUARD_PHP}
 		global $wpdb;
 		$table = ran_booster_table_name();
@@ -93,7 +119,15 @@ function seedFixture() {
 			throw new RuntimeException( 'Failed to seed J16 plugin row: ' . $wpdb->last_error );
 		}
 		delete_option( 'ran_booster_debug_capture' );
-	`);
+		wp_clean_plugins_cache( true );
+		$zip_path = (string) getenv( 'E2E_J16_BLUEPRINT_ZIP' );
+		if ( '' !== $zip_path ) {
+			$pkg = new RAN\\Portability\\BlueprintPackage( 'plugin', '${PLUGIN_FILE}', '${PLUGIN_NAME}', 'gh', '${PLUGIN_REPO_ID}', '${PLUGIN_REPO}', 'main', null );
+			( new RAN\\Portability\\BlueprintArchive() )->write_to( $zip_path, new RAN\\Portability\\PackageBlueprint( array( $pkg ) ), null );
+		}
+	`,
+		{ E2E_J16_BLUEPRINT_ZIP: blueprintZipPath(runtime) }
+	);
 
 	writeStubManifest({
 		repositories: {
@@ -132,6 +166,7 @@ function seedFixture() {
 }
 
 function cleanupFixture() {
+	const runtime = readRuntimeState();
 	wpEval(`
 		${DISPOSABLE_GUARD_PHP}
 		global $wpdb;
@@ -142,7 +177,9 @@ function cleanupFixture() {
 			@rmdir( $dir );
 		}
 		delete_option( 'ran_booster_debug_capture' );
+		wp_clean_plugins_cache( true );
 	`);
+	fs.rmSync(blueprintZipPath(runtime), { force: true });
 }
 
 test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallback', () => {
@@ -719,7 +756,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 		errors.assertClean();
 	});
 
-	test('4. #1284 + #1606: In-place Logging capture & Download Blueprint toast; Transporter review/apply stay inline', async ({
+	test('4. #1284 + #1606 + #1994: In-place Logging capture & Download Blueprint toast; Transporter HTMX review and inline apply @smoke', async ({
 		page,
 	}) => {
 		const runtime = readRuntimeState();
@@ -794,7 +831,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 					.getByRole('button', { name: 'Download Blueprint' })
 					.click(),
 			]);
-			const zipPath = path.join(runtime.fixturesDir, 'j16-blueprint.zip');
+			const zipPath = blueprintZipPath(runtime);
 			await download.saveAs(zipPath);
 			expect(fs.statSync(zipPath).size).toBeGreaterThan(0);
 
@@ -823,6 +860,9 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			await expect(
 				importSection.locator('[data-portability-review]')
 			).toContainText(PLUGIN_NAME, { timeout: 15_000 });
+			await expect(
+				importSection.locator('[data-portability-row="0"]')
+			).toHaveAttribute('data-portability-action', 'managed');
 
 			await scanBoosterAccessibility(page, {
 				journey: 'J16',
@@ -832,11 +872,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			errors.assertClean();
 
 			// 4c. S6 (#954): Transporter Apply on HTTP 500 & dropped network preserves package name and reports 'unconfirmed' warning (never 'Package apply failed').
-			wpEval(`
-				${DISPOSABLE_GUARD_PHP}
-				global $wpdb;
-				$wpdb->delete( ran_booster_table_name(), array( 'package' => '${PLUGIN_FILE}' ) );
-			`);
+			unmanageSeededPlugin();
 			await importSection
 				.getByRole('button', { name: 'Review Blueprint' })
 				.click();
@@ -844,6 +880,9 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 				.locator('[data-portability-select]')
 				.first();
 			await expect(rowCheckbox).toBeVisible({ timeout: 15_000 });
+			await expect(
+				importSection.locator('[data-portability-row="0"]')
+			).toHaveAttribute('data-portability-action', 'adopt');
 
 			let applyFailMode = '500';
 			await page.route('**/wp-admin/admin-ajax.php', async (route) => {
@@ -892,22 +931,40 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			}
 
 			await page.unrouteAll({ behavior: 'ignoreErrors' });
+
+			// 4d. #1994: Real HTMX inline apply adopts the package, renders the mapped success notice, and refreshes the row to Already managed.
+			await expect(applyBtn).not.toHaveAttribute('aria-busy', 'true', {
+				timeout: 15_000,
+			});
+			await expect(rowCheckbox).toBeVisible({ timeout: 15_000 });
+			await rowCheckbox.check();
+			await applyBtn.click();
+			await assertAdoptedNotice(importSection);
+			await expect(
+				importSection.locator('[data-portability-apply-results]')
+			).toContainText('All selected changes were applied.', {
+				timeout: 15_000,
+			});
+			await expect(
+				importSection.locator('[data-portability-row="0"]')
+			).toHaveAttribute('data-portability-action', 'managed', {
+				timeout: 15_000,
+			});
+
 			expect(errors.pageErrors).toEqual([]);
+			assertZeroBlockedOutbound();
 		} finally {
 			seedFixture();
 			restoreHarnessStorage(storageSnapshot);
 		}
 	});
 
-	test('5. No-JS fallback: Install lookup & Transporter review work with JavaScript disabled', async ({
-		browser,
+	test('5. #1606 + #1994: No-JS fallback for Install lookup and native Transporter preview and apply @nojs-smoke @nojs', async ({
+		page,
 	}) => {
 		const runtime = readRuntimeState();
-		const context = await browser.newContext({
-			javaScriptEnabled: false,
-			viewport: VIEWPORTS.desktop,
-		});
-		const page = await context.newPage();
+		const errors = trackBrowserErrors(page);
+		await page.setViewportSize(VIEWPORTS.desktop);
 		try {
 			await loginAsAdmin(page, runtime);
 
@@ -924,9 +981,7 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 				page.locator('#ran-booster-repository-lookup-status')
 			).toContainText('Repository found.', { timeout: 15_000 });
 
-			// 5b. Transporter review without JS.
-			const zipPath = path.join(runtime.fixturesDir, 'j16-blueprint.zip');
-			expect(fs.existsSync(zipPath)).toBe(true);
+			// 5b. Native Transporter missing upload renders inline error without JS.
 			await page.goto(
 				`${runtime.baseUrl}/wp-admin/admin.php?page=ran-booster-transporter`,
 				{ waitUntil: 'domcontentloaded' }
@@ -934,19 +989,64 @@ test.describe('J16: Step 3 HTMX fragments, #954/#998/#1977/#1284 & no-JS fallbac
 			const importSection = page.locator(
 				'#ran-booster-portability-import'
 			);
-			await importSection
-				.locator('input[type="file"][name="blueprint"]')
-				.setInputFiles(zipPath);
-			await importSection
+			const previewForm = importSection.locator(
+				'form[data-portability-preview]'
+			);
+			await previewForm.evaluate((form) => {
+				form.noValidate = true;
+			});
+			await previewForm
 				.getByRole('button', { name: 'Review Blueprint' })
 				.click();
-			await expect(
-				importSection.locator('[data-portability-review]')
-			).toContainText(PLUGIN_NAME, { timeout: 15_000 });
-		} finally {
-			await context.close();
-		}
+			const previewNotice = importSection.locator(
+				'#ran-booster-portability-import-preview-message'
+			);
+			await expect(previewNotice).toBeVisible({ timeout: 15_000 });
+			await expect(previewNotice).toHaveAttribute('role', 'alert');
+			await expect(previewNotice).toContainText(
+				'Choose a valid Blueprint ZIP.'
+			);
 
-		assertZeroBlockedOutbound();
+			// 5c. Native Transporter valid upload renders HTML review form and applies without JS.
+			unmanageSeededPlugin();
+			const zipPath = blueprintZipPath(runtime);
+			expect(fs.existsSync(zipPath)).toBe(true);
+			await previewForm
+				.locator('input[type="file"][name="blueprint"]')
+				.setInputFiles(zipPath);
+			await previewForm
+				.getByRole('button', { name: 'Review Blueprint' })
+				.click();
+			await expect(previewNotice).toContainText('Blueprint reviewed.', {
+				timeout: 15_000,
+			});
+
+			const nativeApplyForm = importSection.locator(
+				'form[data-portability-native-apply-form]'
+			);
+			await expect(nativeApplyForm).toBeVisible();
+			await expect(
+				nativeApplyForm.locator('[data-portability-row="0"]')
+			).toHaveAttribute('data-portability-action', 'adopt');
+			await expect(
+				nativeApplyForm.locator('[data-portability-review]')
+			).toContainText(PLUGIN_NAME);
+
+			await nativeApplyForm
+				.locator('input[name="selected_rows[]"][value="0"]')
+				.check();
+			await nativeApplyForm
+				.locator('#ran-booster-portability-import-apply-file')
+				.setInputFiles(zipPath);
+			await nativeApplyForm
+				.locator('[data-portability-native-apply-submit]')
+				.click();
+			await assertAdoptedNotice(importSection);
+
+			errors.assertClean();
+			assertZeroBlockedOutbound();
+		} finally {
+			seedFixture();
+		}
 	});
 });

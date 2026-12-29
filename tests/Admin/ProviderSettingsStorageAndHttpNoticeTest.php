@@ -353,7 +353,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 					'kind'          => 'classic',
 					'configuration' => array(),
 					'self_destruct' => true,
-					'destroy_on'    => '2026-12-28',
+					'destroy_on'    => '2099-12-28',
 				),
 				'fixture_saved_' . str_repeat( 'a', 32 ),
 				true
@@ -364,7 +364,7 @@ final class ProviderSettingsStorageAndHttpNoticeTest extends TestCase {
 
 			// 1. Global wp-admin expiry notice check does not crash and still detects expiring saved credentials.
 			$observations = new InMemoryCredentialExpiryObservationStore();
-			$reminders    = new CredentialExpiryReminder( $registry, $secrets, $observations, static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-12-26T00:00:00Z' ) );
+			$reminders    = new CredentialExpiryReminder( $registry, $secrets, $observations, static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2099-12-26T00:00:00Z' ) );
 			$affected     = $reminders->affected();
 			self::assertCount( 1, $affected );
 			self::assertSame( $saved_id, $affected[0]['id'] );

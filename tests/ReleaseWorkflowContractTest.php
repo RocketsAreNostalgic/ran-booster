@@ -208,7 +208,8 @@ final class ReleaseWorkflowContractTest extends TestCase {
 		$script      = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $root . '/scripts/phpunit-unit-shard.php' );
 
 		// Forwarded PHPUnit CLI flags must pass through instead of being rejected by the shard wrapper.
-		[ $phpunit_code, $phpunit_out, $phpunit_err ] = $this->run_bash( $script . ' -- --list-test-files', $root );
+		// Pin PHPUNIT_UNIT_SHARD=1/1 so inherited CI shard env vars do not truncate the full-suite inventory.
+		[ $phpunit_code, $phpunit_out, $phpunit_err ] = $this->run_bash( 'PHPUNIT_UNIT_SHARD=1/1 ' . $script . ' -- --list-test-files', $root );
 		self::assertSame( 0, $phpunit_code, $phpunit_err );
 		$expected_files = array();
 		$lines          = preg_split( '/\r?\n/', $phpunit_out );

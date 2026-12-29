@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Logging\BoosterLogger;
 use RAN\Logging\TemporaryDebugCapture;
@@ -24,6 +25,7 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\Storage\DatabaseCompatibilityFailure;
 use RAN\Storage\DatabaseLifecycleFailure;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Troubleshooting\InstallationFacts;
 use RAN\Troubleshooting\SupportReport;
 use RuntimeException;
@@ -31,6 +33,7 @@ use RuntimeException;
 /** Verifies BoosterLogger screening, redaction, carrier logging, HTTP error classification, and capture isolation. */
 #[CoversClass( BoosterLogger::class )]
 final class BoosterLoggerTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $directory = '';
 	private TemporaryDebugCapture $capture;
@@ -38,11 +41,8 @@ final class BoosterLoggerTest extends TestCase {
 	#[Before]
 	protected function set_up(): void {
 		require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
-		$this->directory = sys_get_temp_dir() . '/ran-booster-logger-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-
-		$this->capture = new TemporaryDebugCapture(
+		$this->directory = $this->make_temp_dir( 'ran-booster-logger-' );
+		$this->capture   = new TemporaryDebugCapture(
 			$this->directory . '/secrets.json',
 			static fn(): int => strtotime( '2026-07-23T12:00:00Z' )
 		);
@@ -53,7 +53,6 @@ final class BoosterLoggerTest extends TestCase {
 	#[After]
 	protected function tear_down(): void {
 		BoosterLogger::configure_capture( null );
-		$this->remove_tree( $this->directory );
 	}
 
 	public function test_capture_works_without_word_press_debug_logging_and_uses_only_safe_one_line_context(): void {
@@ -72,21 +71,17 @@ final class BoosterLoggerTest extends TestCase {
 
 		$entries = $this->capture->snapshot()['entries'];
 		self::assertCount( 1, $entries );
-		self::assertSame(
-			'[ran-booster] deployment started {"attempt_id":"attempt- 1","step":"download"}',
-			$entries[0]['line']
-		);
-		self::assertStringNotContainsString( 'sentinel-secret-token', $entries[0]['line'] );
-		self::assertStringNotContainsString( 'sentinel-authorization', $entries[0]['line'] );
-		self::assertStringNotContainsString( "\n", $entries[0]['line'] );
+		$line = $entries[0]['line'];
+		self::assertSame( '[ran-booster] deployment started {"attempt_id":"attempt- 1","step":"download"}', $line );
+		self::assertStringNotContainsString( 'sentinel-secret-token', $line );
+		self::assertStringNotContainsString( 'sentinel-authorization', $line );
+		self::assertStringNotContainsString( "\n", $line );
 	}
 
 	public function test_exception_messages_and_traces_never_enter_the_capture(): void {
-		$exception = new RuntimeException( 'sentinel-raw-exception-secret', 73 );
-
 		BoosterLogger::log_exception(
 			'deployment failed',
-			$exception,
+			new RuntimeException( 'sentinel-raw-exception-secret', 73 ),
 			array(
 				'correlation_id' => str_repeat( 'a', 32 ),
 				'diagnostic_id'  => 'ran_booster_manual_action_failed',
@@ -96,7 +91,7 @@ final class BoosterLoggerTest extends TestCase {
 			)
 		);
 
-		$line = $this->capture->snapshot()['entries'][0]['line'];
+		$line = $this->last_line();
 		self::assertSame(
 			'[ran-booster] deployment failed {"correlation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","diagnostic_id":"ran_booster_manual_action_failed","step":"deploy","source":"manual","exception_class":"RuntimeException","exception_code":"73"}',
 			$line
@@ -114,11 +109,7 @@ final class BoosterLoggerTest extends TestCase {
 		foreach ( $cases as $class => $reasons ) {
 			$json_class = str_replace( '\\', '\\\\', $class );
 			foreach ( $reasons as $reason ) {
-				BoosterLogger::log_exception(
-					'plugin activation database unsupported',
-					new $class( $reason ),
-					array( 'step' => 'plugin_activation' )
-				);
+				BoosterLogger::log_exception( 'plugin activation database unsupported', new $class( $reason ), array( 'step' => 'plugin_activation' ) );
 				self::assertSame(
 					'[ran-booster] plugin activation database unsupported {"step":"plugin_activation","exception_class":"' . $json_class . '","exception_code":"0","reason":"' . $reason . '"}',
 					$this->last_line()
@@ -146,11 +137,7 @@ final class BoosterLoggerTest extends TestCase {
 				new DatabaseLifecycleFailure( 'https://user:pass@example.test/db' ),
 			) as $unsafe_exception
 		) {
-			BoosterLogger::log_exception(
-				'plugin activation database unsupported',
-				$unsafe_exception,
-				array( 'step' => 'plugin_activation' )
-			);
+			BoosterLogger::log_exception( 'plugin activation database unsupported', $unsafe_exception, array( 'step' => 'plugin_activation' ) );
 			$line = $this->last_line();
 			self::assertStringNotContainsString( '"reason"', $line );
 			self::assertStringNotContainsString( $unsafe_exception->reason(), $line );
@@ -158,11 +145,9 @@ final class BoosterLoggerTest extends TestCase {
 	}
 
 	public function test_provider_failure_logs_class_code_and_only_the_closed_reason_and_typed_numbers(): void {
-		$carrier = new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 403, 120 ) );
-
 		BoosterLogger::log_provider_failure(
 			'provider request failed',
-			$carrier,
+			new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 403, 120 ) ),
 			array(
 				'operation' => 'repository_browse',
 				'provider'  => 'gh',
@@ -171,7 +156,7 @@ final class BoosterLoggerTest extends TestCase {
 
 		self::assertSame(
 			'[ran-booster] provider request failed {"reason":"rate_limited","http_status":403,"retry_after":120,"operation":"repository_browse","provider":"gh","exception_class":"RAN\\\\RepositoryProvider\\\\ProviderRequestFailed","exception_code":"403"}',
-			$this->capture->snapshot()['entries'][0]['line']
+			$this->last_line()
 		);
 	}
 
@@ -179,6 +164,7 @@ final class BoosterLoggerTest extends TestCase {
 		$code = str_repeat( 'abuse_detected_', 4 ) . 'code';
 		BoosterLogger::log_failure( 'result failed', new ProviderFailure( 'http_4xx_other', source_code: 'abuse_detected' ), array( 'provider' => 'gh' ) );
 		BoosterLogger::log_provider_failure( 'request failed', new ProviderRequestFailed( new ProviderFailure( 'http_4xx_other', source_code: $code ) ), array( 'step' => 'browse' ) );
+
 		$entries = $this->capture->snapshot()['entries'];
 		self::assertStringContainsString( '"source_code":"abuse_detected"', $entries[0]['line'] );
 		self::assertStringContainsString( '"provider":"gh"', $entries[0]['line'] );
@@ -192,38 +178,36 @@ final class BoosterLoggerTest extends TestCase {
 				throw new RuntimeException( 'Must not convert diagnostic input.' );
 			}
 		};
-		BoosterLogger::log( 'direct', array( 'source_code' => 'api.abuse_detected' ) );
-		self::assertStringContainsString( '"source_code":"api.abuse_detected"', $this->last_line() );
-		foreach ( array( null, true, 123, 1.2, array(), $stringable, "abuse_detected\n", 'secret_orchid', 'token_expired', 'a%2eb', 'https://example.test/path', '<b>code</b>', str_repeat( 'a', 64 ) . '_secret' ) as $value ) {
-			BoosterLogger::log( 'direct', array( 'source_code' => $value ) );
-			self::assertStringNotContainsString( 'source_code', $this->last_line() );
-		}
+		self::assertStringContainsString( '"source_code":"api.abuse_detected"', $this->log_line( 'direct', array( 'source_code' => 'api.abuse_detected' ) ) );
+		$this->assert_key_rejected(
+			'source_code',
+			array( null, true, 123, 1.2, array(), $stringable, "abuse_detected\n", 'secret_orchid', 'token_expired', 'a%2eb', 'https://example.test/path', '<b>code</b>', str_repeat( 'a', 64 ) . '_secret' ),
+			'direct'
+		);
 	}
 
 	public function test_support_projection_projects_closed_source_codes_and_omits_unlisted_values(): void {
-		BoosterLogger::log(
+		$line = $this->log_line(
 			'attempt finished',
 			array(
 				'source_code' => 'wp_http.http_request_failed',
 				'attempt_id'  => 12,
 			)
 		);
-		$line = $this->last_line();
 		self::assertStringContainsString( 'wp_http.http_request_failed', $line );
+
 		$unlisted_codes = array( 'abuse_detected', 'acme_private_client_slug', 'wp_http.acme_private_client_slug', 'secret_orchid' );
 		foreach ( $unlisted_codes as $unlisted ) {
 			self::assertTrue( $this->capture->append( '[ran-booster] attempt finished {"attempt_id":12,"source_code":"' . $unlisted . '"}' ) );
 		}
 
-		$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), capture: $this->capture ) )->generate( array() )['text'];
-		$entries = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['logging']['data']['entries'];
+		[ $report, $entries ] = $this->support_report_logging();
 		self::assertCount( 5, $entries );
 		self::assertSame( '12', $entries[0]['attempt'] ?? null );
 		self::assertSame( 'wp_http.http_request_failed', $entries[0]['source_code'] ?? null );
 
 		foreach ( $unlisted_codes as $index => $unlisted ) {
-			$unlisted_entry = $entries[ $index + 1 ];
-			self::assertArrayNotHasKey( 'source_code', $unlisted_entry );
+			self::assertArrayNotHasKey( 'source_code', $entries[ $index + 1 ] );
 			self::assertStringNotContainsString( $unlisted, $report );
 		}
 	}
@@ -250,59 +234,51 @@ final class BoosterLoggerTest extends TestCase {
 
 		self::assertSame(
 			'[ran-booster] credential validation failed {"reason":"credential_expired","operation":"credential_validation"}',
-			$this->capture->snapshot()['entries'][0]['line']
+			$this->last_line()
 		);
 	}
 
 	public function test_reason_and_number_fields_outside_the_closed_shapes_are_dropped(): void {
-		foreach (
-			array(
-				array( 'reason', 'ghp_abcdefghijklmnop1234' ),
-				array( 'reason', 'made_up_reason' ),
-				array( 'reason', 'Rate limited' ),
-				array( 'http_status', '404; Authorization: x' ),
-				array( 'http_status', '1234567' ),
-				array( 'retry_after', '-1' ),
-				array( 'retry_after', 'soon' ),
-				array( 'credential_count', 'two' ),
-				array( 'credential_count', '1234567' ),
-				array( 'plugin_count', '-1' ),
-				array( 'theme_count', '2.5' ),
-			) as $case
-		) {
-			BoosterLogger::log(
+		$invalid = array(
+			array( 'reason', 'ghp_abcdefghijklmnop1234' ),
+			array( 'reason', 'made_up_reason' ),
+			array( 'reason', 'Rate limited' ),
+			array( 'http_status', '404; Authorization: x' ),
+			array( 'http_status', '1234567' ),
+			array( 'retry_after', '-1' ),
+			array( 'retry_after', 'soon' ),
+			array( 'credential_count', 'two' ),
+			array( 'credential_count', '1234567' ),
+			array( 'plugin_count', '-1' ),
+			array( 'theme_count', '2.5' ),
+		);
+		foreach ( $invalid as [ $field, $value ] ) {
+			$this->assert_dropped_with_step( 'shape', array( $field => $value ) );
+		}
+
+		self::assertStringEndsWith(
+			'{"reason":"http_timeout","http_status":"504","retry_after":"30"}',
+			$this->log_line(
 				'shape',
 				array(
-					$case[0] => $case[1],
-					'step'   => 'ok',
+					'reason'      => 'http_timeout',
+					'http_status' => '504',
+					'retry_after' => '30',
 				)
-			);
-		}
-		BoosterLogger::log(
-			'shape',
-			array(
-				'reason'      => 'http_timeout',
-				'http_status' => '504',
-				'retry_after' => '30',
 			)
 		);
-		BoosterLogger::log( 'shape', array( 'credential_count' => '3' ) );
-		BoosterLogger::log(
-			'release switch',
-			array(
-				'event'        => 'release_switch',
-				'outcome_code' => 'release_enabled',
-				'reason'       => 'installed',
+		self::assertStringEndsWith( '{"credential_count":"3"}', $this->log_line( 'shape', array( 'credential_count' => '3' ) ) );
+		self::assertStringEndsWith(
+			'{"event":"release_switch","outcome_code":"release_enabled","reason":"installed"}',
+			$this->log_line(
+				'release switch',
+				array(
+					'event'        => 'release_switch',
+					'outcome_code' => 'release_enabled',
+					'reason'       => 'installed',
+				)
 			)
 		);
-
-		$entries = $this->capture->snapshot()['entries'];
-		foreach ( array_slice( $entries, 0, 11 ) as $entry ) {
-			self::assertSame( 1, preg_match( '/\{"step":"ok"\}\z/', $entry['line'] ), $entry['line'] );
-		}
-		self::assertStringEndsWith( '{"reason":"http_timeout","http_status":"504","retry_after":"30"}', $entries[11]['line'] );
-		self::assertStringEndsWith( '{"credential_count":"3"}', $entries[12]['line'] );
-		self::assertStringEndsWith( '{"event":"release_switch","outcome_code":"release_enabled","reason":"installed"}', $entries[13]['line'] );
 	}
 
 	public function test_context_values_shaped_like_secrets_paths_urls_digests_or_markup_are_dropped(): void {
@@ -315,39 +291,34 @@ final class BoosterLoggerTest extends TestCase {
 			'long'   => str_repeat( 'a', 192 ),
 		);
 		foreach ( $shapes as $shape => $value ) {
-			BoosterLogger::log(
+			$this->assert_dropped_with_step(
 				'shape ' . $shape,
 				array(
 					'resolved_ref'   => $value,
 					'exception_code' => $value,
-					'step'           => 'ok',
 				)
 			);
-		}
-		foreach ( $this->capture->snapshot()['entries'] as $entry ) {
-			self::assertSame( 1, preg_match( '/\{"step":"ok"\}\z/', $entry['line'] ), $entry['line'] );
 		}
 	}
 
 	public function test_exact_commit_ids_and_correlation_ids_survive_the_value_screen(): void {
-		BoosterLogger::log(
+		$kept = $this->log_line(
 			'ids',
 			array(
 				'resolved_ref'   => str_repeat( 'a', 40 ),
 				'correlation_id' => str_repeat( 'b', 32 ),
 			)
 		);
-		BoosterLogger::log(
+		$near = $this->log_line(
 			'near',
 			array(
 				'resolved_ref'   => str_repeat( 'a', 41 ) . 'Z',
 				'correlation_id' => str_repeat( 'b', 33 ),
 			)
 		);
-		$entries = $this->capture->snapshot()['entries'];
-		self::assertStringContainsString( '"resolved_ref":"' . str_repeat( 'a', 40 ) . '","correlation_id":"' . str_repeat( 'b', 32 ) . '"', $entries[0]['line'] );
-		self::assertStringNotContainsString( 'resolved_ref', $entries[1]['line'] );
-		self::assertStringNotContainsString( 'correlation_id', $entries[1]['line'] );
+		self::assertStringContainsString( '"resolved_ref":"' . str_repeat( 'a', 40 ) . '","correlation_id":"' . str_repeat( 'b', 32 ) . '"', $kept );
+		self::assertStringNotContainsString( 'resolved_ref', $near );
+		self::assertStringNotContainsString( 'correlation_id', $near );
 	}
 
 	public function test_every_fixed_diagnostic_id_in_production_code_survives_the_value_screen(): void {
@@ -373,36 +344,18 @@ final class BoosterLoggerTest extends TestCase {
 
 	public function test_token_like_runs_are_still_dropped_from_diagnostic_ids(): void {
 		foreach ( array( 'Ab3dEf9hIjKlMnOpQrStUvWxYz0123456789AbCdEf', 'ghp_' . str_repeat( 'a', 36 ), str_repeat( 'a', 30 ) . '12345678', str_repeat( 'ab', 16 ) ) as $value ) {
-			BoosterLogger::log(
-				'tokenish',
-				array(
-					'diagnostic_id' => $value,
-					'step'          => 'ok',
-				)
-			);
-		}
-		foreach ( $this->capture->snapshot()['entries'] as $entry ) {
-			self::assertStringEndsWith( '{"step":"ok"}', $entry['line'] );
+			$this->assert_dropped_with_step( 'tokenish', array( 'diagnostic_id' => $value ) );
 		}
 	}
 
-	/** True when the logger's one-line folding leaves the text exactly as written. */
-	private static function is_one_line_stable( string $text ): bool {
-		$folded = preg_replace( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', ' ', $text );
-
-		return '' !== trim( $text ) && trim( $text ) === $text && $folded === $text;
-	}
-
-	/** @return array<string, array{string}> */
-	private static function corpus_group( string $group ): array {
-		/** @var array<string, array<string, string>> $corpus */
-		$corpus = require dirname( __DIR__ ) . '/fixtures/failure-text-vectors.php';
-		$rows   = array();
-		foreach ( $corpus[ $group ] as $label => $text ) {
-			$rows[ $label ] = array( $text );
+	public function test_branch_refusal_accepts_only_the_original_closed_string(): void {
+		self::assertStringContainsString( '"branch_refusal":"target_is_working_copy"', $this->log_line( 'attempt finished', array( 'branch_refusal' => 'target_is_working_copy' ) ) );
+		foreach ( array( null, true, 1, 1.0, array(), new \stdClass(), '', 'future_reason', "target_is_working_copy\n", 'target_is_working_copy' . str_repeat( ' ', 300 ) . 'password=canary' ) as $value ) {
+			$line = $this->log_line( 'attempt finished', array( 'branch_refusal' => $value ) );
+			self::assertStringNotContainsString( 'branch_refusal', $line );
+			self::assertStringNotContainsString( 'canary', $line );
 		}
-
-		return $rows;
+		self::assertCount( 61, ProviderFailure::REASONS );
 	}
 
 	/**
@@ -413,10 +366,7 @@ final class BoosterLoggerTest extends TestCase {
 	 * @return array<string, array{string}>
 	 */
 	public static function hostile_corpus(): array {
-		return array_filter(
-			self::corpus_group( 'hostile' ),
-			static fn ( array $row ): bool => self::is_one_line_stable( $row[0] )
-		);
+		return self::corpus_group( 'hostile', one_line_only: true );
 	}
 
 	/** @return array<string, array{string}> */
@@ -427,8 +377,8 @@ final class BoosterLoggerTest extends TestCase {
 	/** @return array<string, array{string}> */
 	public static function benign_corpus(): array {
 		return array_filter(
-			self::corpus_group( 'benign' ),
-			static fn ( array $row ): bool => strlen( $row[0] ) <= 191 && self::is_one_line_stable( $row[0] )
+			self::corpus_group( 'benign', one_line_only: true ),
+			static fn ( array $row ): bool => strlen( $row[0] ) <= 191
 		);
 	}
 
@@ -439,85 +389,60 @@ final class BoosterLoggerTest extends TestCase {
 
 	/** @return array<string, array{string}> */
 	public static function not_identifier_corpus(): array {
-		return array_filter(
-			self::corpus_group( 'not_identifiers' ),
-			static fn ( array $row ): bool => self::is_one_line_stable( $row[0] )
-		);
-	}
-
-	public function test_branch_refusal_accepts_only_the_original_closed_string(): void {
-		BoosterLogger::log( 'attempt finished', array( 'branch_refusal' => 'target_is_working_copy' ) );
-		self::assertStringContainsString( '"branch_refusal":"target_is_working_copy"', $this->last_line() );
-		foreach ( array( null, true, 1, 1.0, array(), new \stdClass(), '', 'future_reason', "target_is_working_copy\n", 'target_is_working_copy' . str_repeat( ' ', 300 ) . 'password=canary' ) as $value ) {
-			BoosterLogger::log( 'attempt finished', array( 'branch_refusal' => $value ) );
-			self::assertStringNotContainsString( 'branch_refusal', $this->last_line() );
-			self::assertStringNotContainsString( 'canary', $this->last_line() );
-		}
-		self::assertCount( 61, ProviderFailure::REASONS );
-	}
-
-	private function last_line(): string {
-		$entries = $this->capture->snapshot()['entries'];
-		$entry   = end( $entries );
-		self::assertIsArray( $entry );
-
-		return $entry['line'];
+		return self::corpus_group( 'not_identifiers', one_line_only: true );
 	}
 
 	#[DataProvider( 'hostile_corpus' )]
 	public function test_every_hostile_corpus_entry_is_withheld_from_the_message_and_dropped_from_every_string_value( string $text ): void {
-		BoosterLogger::log(
+		$line = $this->log_line(
 			$text,
 			array(
 				'attempt_id' => $text,
 				'step'       => 'ok',
 			)
 		);
-
-		$line = $this->last_line();
 		self::assertSame( '[ran-booster] message withheld {"step":"ok"}', $line );
 	}
 
 	#[DataProvider( 'strict_only_corpus' )]
 	public function test_credential_prose_is_kept_in_the_message_and_dropped_from_values( string $text ): void {
-		BoosterLogger::log( $text, array( 'attempt_id' => $text ) );
-
-		$line = $this->last_line();
+		$line = $this->log_line( $text, array( 'attempt_id' => $text ) );
 		self::assertStringStartsWith( '[ran-booster] ' . trim( $text ), $line, 'The message is Core text screened by shape only.' );
 		self::assertStringNotContainsString( '"attempt_id"', $line, 'Any other string value is untrusted and screened by the strict mode.' );
 	}
 
 	#[DataProvider( 'benign_corpus' )]
 	public function test_benign_corpus_entries_survive_in_a_free_text_value( string $text ): void {
-		BoosterLogger::log( 'free text', array( 'attempt_id' => $text ) );
-
-		self::assertStringContainsString( '"attempt_id":' . wp_json_encode( $text, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ), $this->last_line() );
+		self::assertStringContainsString(
+			'"attempt_id":' . wp_json_encode( $text, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ),
+			$this->log_line( 'free text', array( 'attempt_id' => $text ) )
+		);
 	}
 
 	#[DataProvider( 'identifier_corpus' )]
 	public function test_closed_identifiers_survive_in_identifier_keys( string $id ): void {
-		BoosterLogger::log( 'id', array( 'step' => $id ) );
-
-		self::assertStringContainsString( '"step":' . wp_json_encode( $id, JSON_UNESCAPED_SLASHES ), $this->last_line() );
+		self::assertStringContainsString(
+			'"step":' . wp_json_encode( $id, JSON_UNESCAPED_SLASHES ),
+			$this->log_line( 'id', array( 'step' => $id ) )
+		);
 	}
 
 	#[DataProvider( 'not_identifier_corpus' )]
 	public function test_non_identifiers_are_dropped_from_identifier_keys( string $id ): void {
-		BoosterLogger::log( 'id', array( 'step' => $id ) );
-
-		self::assertStringNotContainsString( 'step', $this->last_line() );
+		self::assertStringNotContainsString( 'step', $this->log_line( 'id', array( 'step' => $id ) ) );
 	}
 
 	public function test_dotted_and_dashed_closed_ids_are_kept_and_a_credential_message_is_withheld(): void {
-		BoosterLogger::log(
-			'token ghp_abcdefghijklmnop1234 failed',
-			array(
-				'diagnostic_id' => 'gh.credential.valid',
-				'provider'      => 'github-fine-grained',
+		self::assertSame(
+			'[ran-booster] message withheld {"diagnostic_id":"gh.credential.valid","provider":"github-fine-grained"}',
+			$this->log_line(
+				'token ghp_abcdefghijklmnop1234 failed',
+				array(
+					'diagnostic_id' => 'gh.credential.valid',
+					'provider'      => 'github-fine-grained',
+				)
 			)
 		);
-
-		self::assertSame( '[ran-booster] message withheld {"diagnostic_id":"gh.credential.valid","provider":"github-fine-grained"}', $this->last_line() );
 	}
 
 	/** @return array<string, array{string, bool}> */
@@ -555,8 +480,7 @@ final class BoosterLoggerTest extends TestCase {
 	#[DataProvider( 'stored_ids' )]
 	public function test_package_slugs_and_notice_codes_keep_the_shape_core_stores_them_in( string $value, bool $kept ): void {
 		foreach ( array( 'package_slug', 'diagnostic_id' ) as $key ) {
-			BoosterLogger::log( 'stored', array( $key => $value ) );
-			self::assertSame( $kept, str_contains( $this->last_line(), '"' . $key . '"' ), $key . ' ' . $value );
+			self::assertSame( $kept, str_contains( $this->log_line( 'stored', array( $key => $value ) ), '"' . $key . '"' ), $key . ' ' . $value );
 		}
 	}
 
@@ -566,8 +490,7 @@ final class BoosterLoggerTest extends TestCase {
 			'12345678901' => false,
 			'-5'          => true,
 		) as $code => $kept ) {
-			BoosterLogger::log( 'code', array( 'exception_code' => (string) $code ) );
-			self::assertSame( $kept, str_contains( $this->last_line(), 'exception_code' ), (string) $code );
+			self::assertSame( $kept, str_contains( $this->log_line( 'code', array( 'exception_code' => (string) $code ) ), 'exception_code' ), (string) $code );
 		}
 		foreach ( array(
 			str_repeat( 'a_', 95 ) . 'a'         => true,
@@ -578,40 +501,30 @@ final class BoosterLoggerTest extends TestCase {
 			'Vendor\\github_pat_abc'             => false,
 			'RAN\\' . str_repeat( 'a', 41 )      => false,
 		) as $class => $kept ) {
-			BoosterLogger::log( 'class', array( 'exception_class' => (string) $class ) );
-			self::assertSame( $kept, str_contains( $this->last_line(), 'exception_class' ), (string) $class );
+			self::assertSame( $kept, str_contains( $this->log_line( 'class', array( 'exception_class' => (string) $class ) ), 'exception_class' ), (string) $class );
 		}
 	}
 
 	public function test_the_exact_correlation_id_is_kept_locally_and_anything_else_is_dropped(): void {
-		foreach ( array( str_repeat( 'a', 32 ), str_repeat( 'A', 32 ), str_repeat( 'a', 31 ), 'attempt-1' ) as $value ) {
-			BoosterLogger::log( 'correlation', array( 'correlation_id' => $value ) );
-			$line = $this->last_line();
-			if ( str_repeat( 'a', 32 ) === $value ) {
-				self::assertStringContainsString( '"correlation_id":"' . $value . '"', $line );
-			} else {
-				self::assertStringNotContainsString( 'correlation_id', $line, $value );
-			}
-		}
+		$valid = str_repeat( 'a', 32 );
+		self::assertStringContainsString( '"correlation_id":"' . $valid . '"', $this->log_line( 'correlation', array( 'correlation_id' => $valid ) ) );
+		$this->assert_key_rejected( 'correlation_id', array( str_repeat( 'A', 32 ), str_repeat( 'a', 31 ), 'attempt-1' ), 'correlation' );
 	}
 
 	public function test_resolved_ref_accepts_exact_commit_ids_and_closed_ids_only(): void {
-		foreach ( array( str_repeat( 'a', 40 ), str_repeat( 'b', 64 ), 'branch_main', str_repeat( 'a', 39 ), str_repeat( 'A', 40 ), 'refs/heads/main' ) as $value ) {
-			BoosterLogger::log( 'ref', array( 'resolved_ref' => $value ) );
-			$kept = str_contains( $this->last_line(), 'resolved_ref' );
-			self::assertSame( in_array( $value, array( str_repeat( 'a', 40 ), str_repeat( 'b', 64 ), 'branch_main' ), true ), $kept, $value );
+		$accepted = array( str_repeat( 'a', 40 ), str_repeat( 'b', 64 ), 'branch_main' );
+		foreach ( $accepted as $value ) {
+			self::assertStringContainsString( 'resolved_ref', $this->log_line( 'ref', array( 'resolved_ref' => $value ) ), $value );
 		}
+		$this->assert_key_rejected( 'resolved_ref', array( str_repeat( 'a', 39 ), str_repeat( 'A', 40 ), 'refs/heads/main' ), 'ref' );
 	}
 
 	public function test_a_state_transition_is_exactly_two_closed_ids(): void {
 		foreach ( array( 'new->running', 'queued->running' ) as $value ) {
-			BoosterLogger::log( 'moved', array( 'transition' => $value ) );
-			self::assertStringContainsString( '"transition":"' . str_replace( '>', '\u003e', $value ), str_replace( '>', '\u003e', $this->last_line() ) );
+			$line = $this->log_line( 'moved', array( 'transition' => $value ) );
+			self::assertStringContainsString( '"transition":"' . str_replace( '>', '\u003e', $value ), str_replace( '>', '\u003e', $line ) );
 		}
-		foreach ( array( 'new->', '->running', 'a->b->c', 'ghp_abcdefghijklmnop1234->running', 'new>running' ) as $value ) {
-			BoosterLogger::log( 'moved', array( 'transition' => $value ) );
-			self::assertStringNotContainsString( 'transition', $this->last_line(), $value );
-		}
+		$this->assert_key_rejected( 'transition', array( 'new->', '->running', 'a->b->c', 'ghp_abcdefghijklmnop1234->running', 'new>running' ), 'moved' );
 	}
 
 	public function test_only_integer_exception_codes_and_plain_class_names_are_recorded(): void {
@@ -637,14 +550,16 @@ final class BoosterLoggerTest extends TestCase {
 		}
 
 		// A class name is declared code, not remote text: only its closed spelling is checked.
-		BoosterLogger::log(
-			'forged',
-			array(
-				'exception_class' => 'Vendor\\Not A Class/Name',
-				'exception_code'  => 'HY000',
+		self::assertSame(
+			'[ran-booster] forged []',
+			$this->log_line(
+				'forged',
+				array(
+					'exception_class' => 'Vendor\\Not A Class/Name',
+					'exception_code'  => 'HY000',
+				)
 			)
 		);
-		self::assertSame( '[ran-booster] forged []', $this->last_line() );
 	}
 
 	public function test_the_shared_token_prefixes_leave_the_stored_id_shape_unchanged(): void {
@@ -665,7 +580,7 @@ final class BoosterLoggerTest extends TestCase {
 
 	public function test_provider_source_accepts_only_bundled_or_addon_and_projects_safely(): void {
 		foreach ( array( 'bundled', 'addon' ) as $index => $source ) {
-			BoosterLogger::log(
+			$line = $this->log_line(
 				'provider registration provider factory failed',
 				array(
 					'step'            => 'provider_factory',
@@ -673,148 +588,127 @@ final class BoosterLoggerTest extends TestCase {
 					'provider_source' => $source,
 				)
 			);
-			$line = $this->last_line();
 			self::assertSame(
 				'[ran-booster] provider registration provider factory failed {"step":"provider_factory","provider":"gh","provider_source":"' . $source . '"}',
 				$line
 			);
-			$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), capture: $this->capture ) )->generate( array() )['text'];
-			$entries = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['logging']['data']['entries'];
+			[ , $entries ] = $this->support_report_logging();
 			self::assertSame( $source, $entries[ $index ]['provider_source'] ?? null );
 		}
 
 		foreach ( array( null, true, false, 0, 1, 1.5, array(), new \stdClass(), '', ' bundled', "addon\n", 'bundled_failed', 'ghp_secret123456789012345678901234', '/var/www/plugin.php' ) as $unsafe ) {
-			BoosterLogger::log(
+			$line = $this->log_line(
 				'provider registration provider factory failed',
 				array(
 					'step'            => 'provider_factory',
 					'provider_source' => $unsafe,
 				)
 			);
-			self::assertStringNotContainsString( 'provider_source', $this->last_line() );
-			self::assertStringEndsWith( '{"step":"provider_factory"}', $this->last_line() );
+			self::assertStringNotContainsString( 'provider_source', $line );
+			self::assertStringEndsWith( '{"step":"provider_factory"}', $line );
 		}
 	}
 
-	/** @return iterable<string, array{mixed, ?string}> */
-	public static function peak_memory_cases(): iterable {
-		yield 'integer megabytes' => array( 32, '32' );
-		yield 'zero megabytes' => array( 0, '0' );
-		yield 'rounded float' => array( 42.37, '42.4' );
-		yield 'negative integer' => array( -1, null );
-		yield 'negative float' => array( -0.1, null );
-		yield 'not a number' => array( NAN, null );
-		yield 'infinity' => array( INF, null );
-		yield 'numeric string dropped' => array( '32.5', null );
-		yield 'secret token dropped' => array( 'ghp_secret123456789012345678901234', null );
-		yield 'boolean dropped' => array( true, null );
-		yield 'null dropped' => array( null, null );
-		yield 'array dropped' => array( array( 32 ), null );
-	}
-
-	#[DataProvider( 'peak_memory_cases' )]
+	#[TestWith( array( 32, '32' ), 'integer megabytes' )]
+	#[TestWith( array( 0, '0' ), 'zero megabytes' )]
+	#[TestWith( array( 42.37, '42.4' ), 'rounded float' )]
+	#[TestWith( array( -1, null ), 'negative integer' )]
+	#[TestWith( array( -0.1, null ), 'negative float' )]
+	#[TestWith( array( NAN, null ), 'not a number' )]
+	#[TestWith( array( INF, null ), 'infinity' )]
+	#[TestWith( array( '32.5', null ), 'numeric string dropped' )]
+	#[TestWith( array( 'ghp_secret123456789012345678901234', null ), 'secret token dropped' )]
+	#[TestWith( array( true, null ), 'boolean dropped' )]
+	#[TestWith( array( null, null ), 'null dropped' )]
+	#[TestWith( array( array( 32 ), null ), 'array dropped' )]
 	public function test_peak_memory_mb_accepts_only_non_negative_finite_numbers( mixed $input, ?string $expected_json ): void {
-		BoosterLogger::log( 'attempt finished', array( 'peak_memory_mb' => $input ) );
+		$line = $this->log_line( 'attempt finished', array( 'peak_memory_mb' => $input ) );
 		if ( null === $expected_json ) {
-			self::assertStringNotContainsString( 'peak_memory_mb', $this->last_line() );
+			self::assertStringNotContainsString( 'peak_memory_mb', $line );
 		} else {
-			self::assertSame( '[ran-booster] attempt finished {"peak_memory_mb":' . $expected_json . '}', $this->last_line() );
+			self::assertSame( '[ran-booster] attempt finished {"peak_memory_mb":' . $expected_json . '}', $line );
 		}
 	}
 
 	public function test_closed_fatal_exit_reasons_survive_screening(): void {
 		foreach ( array( 'abrupt_exit', 'fatal_memory_exhausted', 'fatal_time_exceeded', 'fatal_parse_error', 'fatal_compile_error', 'fatal_core_error', 'fatal_user_error', 'fatal_recoverable_error', 'fatal_error' ) as $reason ) {
-			BoosterLogger::log( 'deployment execution terminated unexpectedly', array( 'reason' => $reason ) );
-			self::assertSame( '[ran-booster] deployment execution terminated unexpectedly {"reason":"' . $reason . '"}', $this->last_line() );
+			self::assertSame(
+				'[ran-booster] deployment execution terminated unexpectedly {"reason":"' . $reason . '"}',
+				$this->log_line( 'deployment execution terminated unexpectedly', array( 'reason' => $reason ) )
+			);
 		}
 	}
 
-	/** @return iterable<string, array{mixed, ?string}> */
-	public static function branch_detail_cases(): iterable {
-		yield 'snake_case code' => array( 'path_dot_segment', 'path_dot_segment' );
-		yield 'header name with space' => array( 'Requires PHP', 'Requires PHP' );
-		yield 'http code' => array( 'http_404', 'http_404' );
-		yield 'max length 64' => array( 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xy', 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xy' );
-		yield 'over 64 chars' => array( 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xyz', null );
-		yield 'github token' => array( 'ghp_secret123456789012345678901234', null );
-		yield 'authorization header' => array( 'Authorization: Bearer secret-canary', null );
-		yield 'url' => array( 'https://example.test/archive.zip', null );
-		yield 'file path' => array( '/etc/passwd', null );
-		yield 'newline control' => array( "path_dot_segment\nextra", null );
-		yield 'leading space' => array( ' Requires PHP', null );
-		yield 'trailing space' => array( 'Requires PHP ', null );
-		yield '32-hex digest' => array( str_repeat( 'a', 32 ), null );
-		yield 'non-string' => array( 404, null );
-	}
-
-	#[DataProvider( 'branch_detail_cases' )]
+	#[TestWith( array( 'path_dot_segment', 'path_dot_segment' ), 'snake_case code' )]
+	#[TestWith( array( 'Requires PHP', 'Requires PHP' ), 'header name with space' )]
+	#[TestWith( array( 'http_404', 'http_404' ), 'http code' )]
+	#[TestWith( array( 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xy', 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xy' ), 'max length 64' )]
+	#[TestWith( array( 'archive_entry_path_dot_segment_boundary_check_code_sixty_four_xyz', null ), 'over 64 chars' )]
+	#[TestWith( array( 'ghp_secret123456789012345678901234', null ), 'github token' )]
+	#[TestWith( array( 'Authorization: Bearer secret-canary', null ), 'authorization header' )]
+	#[TestWith( array( 'https://example.test/archive.zip', null ), 'url' )]
+	#[TestWith( array( '/etc/passwd', null ), 'file path' )]
+	#[TestWith( array( "path_dot_segment\nextra", null ), 'newline control' )]
+	#[TestWith( array( ' Requires PHP', null ), 'leading space' )]
+	#[TestWith( array( 'Requires PHP ', null ), 'trailing space' )]
+	#[TestWith( array( 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', null ), '32-hex digest' )]
+	#[TestWith( array( 404, null ), 'non-string' )]
 	public function test_branch_detail_validates_screened_codes_and_drops_unsafe_values( mixed $input, ?string $expected ): void {
 		self::assertSame( $expected, BoosterLogger::screened_branch_detail( $input ) );
-		BoosterLogger::log( 'attempt finished', array( 'branch_detail' => $input ) );
+		$line = $this->log_line( 'attempt finished', array( 'branch_detail' => $input ) );
 		if ( null === $expected ) {
-			self::assertStringNotContainsString( 'branch_detail', $this->last_line() );
+			self::assertStringNotContainsString( 'branch_detail', $line );
 			if ( is_string( $input ) && '' !== trim( $input ) ) {
-				self::assertStringNotContainsString( trim( $input ), $this->last_line() );
+				self::assertStringNotContainsString( trim( $input ), $line );
 			}
 		} else {
-			self::assertSame( '[ran-booster] attempt finished {"branch_detail":"' . $expected . '"}', $this->last_line() );
+			self::assertSame( '[ran-booster] attempt finished {"branch_detail":"' . $expected . '"}', $line );
 		}
 	}
 
 	public function test_branch_reason_accepts_only_closed_failure_reasons_and_drops_unsafe_values(): void {
-		BoosterLogger::log( 'attempt finished', array( 'branch_reason' => 'core_wordpress_failed' ) );
-		self::assertSame( '[ran-booster] attempt finished {"branch_reason":"core_wordpress_failed"}', $this->last_line() );
-
-		foreach ( array( false, true, 1, 0, 1.5, null, '', '   ', ' working_copy ', ' core_wordpress_failed ', "core_wordpress_failed\n", 'not_a_reason', 'secret_canary', 'https://example.test/a?token=1', '<b>bad</b>' ) as $unsafe ) {
-			BoosterLogger::log( 'attempt finished', array( 'branch_reason' => $unsafe ) );
-			self::assertStringNotContainsString( 'branch_reason', $this->last_line() );
-			if ( is_string( $unsafe ) && '' !== trim( $unsafe ) ) {
-				self::assertStringNotContainsString( trim( $unsafe ), $this->last_line() );
-			}
-		}
+		self::assertSame(
+			'[ran-booster] attempt finished {"branch_reason":"core_wordpress_failed"}',
+			$this->log_line( 'attempt finished', array( 'branch_reason' => 'core_wordpress_failed' ) )
+		);
+		$this->assert_key_rejected(
+			'branch_reason',
+			array( false, true, 1, 0, 1.5, null, '', '   ', ' working_copy ', ' core_wordpress_failed ', "core_wordpress_failed\n", 'not_a_reason', 'secret_canary', 'https://example.test/a?token=1', '<b>bad</b>' ),
+			'attempt finished',
+			assert_value_absent: true
+		);
 	}
 
 	public function test_wp_http_error_classification_logs_closed_transport_reasons_without_leaking_messages_or_urls(): void {
 		$secret_url = 'https://cdn.example.test/archive.zip?token=secret-url-canary';
-		$wp_error   = static function ( string $code, string $message ): object {
-			return new class( $code, $message ) {
-				public function __construct( private string $code, private string $message ) {}
-				public function get_error_code(): string {
-					return $this->code;
-				}
-				public function get_error_message(): string {
-					return $this->message;
-				}
-			};
-		};
-
-		$cases = array(
-			'blocked by code'            => array( $wp_error( 'http_request_not_executed', 'User has blocked requests through HTTP. ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_not_executed' ),
-			'blocked by prose'           => array( $wp_error( 'http_request_failed', 'WP_HTTP_BLOCK_EXTERNAL prevented ' . $secret_url ), 'blocked_by_site', 'wp_http.http_request_failed' ),
-			'timeout by non-stock code'  => array( $wp_error( 'http_request_timed_out', 'Timed out fetching ' . $secret_url ), 'http_timeout', null ),
-			'timeout by curl 28'         => array( $wp_error( 'http_request_failed', 'cURL error 28: Operation timed out on ' . $secret_url ), 'http_timeout', 'wp_http.http_request_failed' ),
-			'dns by non-stock code'      => array( $wp_error( 'http_dns_failed', 'DNS error for ' . $secret_url ), 'dns_failed', null ),
-			'dns by curl 6'              => array( $wp_error( 'http_request_failed', 'cURL error 6: Could not resolve host ' . $secret_url ), 'dns_failed', 'wp_http.http_request_failed' ),
-			'tls by non-stock code'      => array( $wp_error( 'http_tls_failed', 'TLS handshake failed for ' . $secret_url ), 'tls_failed', null ),
-			'tls by curl 60'             => array( $wp_error( 'http_request_failed', 'cURL error 60: SSL certificate problem on ' . $secret_url ), 'tls_failed', 'wp_http.http_request_failed' ),
-			'curl 60 beats timeout host' => array( $wp_error( 'http_request_failed', 'cURL error 60: SSL certificate problem for https://timeout.example.test/archive.zip' ), 'tls_failed', 'wp_http.http_request_failed' ),
-			'curl 6 beats timeout host'  => array( $wp_error( 'http_request_failed', 'cURL error 6: Could not resolve host: timeout.example.test' ), 'dns_failed', 'wp_http.http_request_failed' ),
-			'curl 28 beats ssl host'     => array( $wp_error( 'http_request_failed', 'cURL error 28: Operation timed out on https://ssl.example.test/archive.zip' ), 'http_timeout', 'wp_http.http_request_failed' ),
-			'curl 7 beats timeout host'  => array( $wp_error( 'http_request_failed', 'cURL error 7: Failed to connect to timeout.example.test port 443' ), 'transport_other', 'wp_http.http_request_failed' ),
-			'stock http_failure'         => array( $wp_error( 'http_failure', 'No HTTP transports available for ' . $secret_url ), 'transport_other', 'wp_http.http_failure' ),
-			'stock http_no_url'          => array( $wp_error( 'http_no_url', 'No URL provided for ' . $secret_url ), 'transport_other', 'wp_http.http_no_url' ),
-			'stock http_no_file'         => array( $wp_error( 'http_no_file', 'Could not create temp file for ' . $secret_url ), 'transport_other', 'wp_http.http_no_file' ),
-			'stock http_404'             => array( $wp_error( 'http_404', 'Not Found ' . $secret_url ), 'transport_other', 'wp_http.http_404' ),
-			'fallback other'             => array( $wp_error( 'http_request_failed', 'Unexpected socket close on ' . $secret_url ), 'transport_other', 'wp_http.http_request_failed' ),
-			'unsafe code screened'       => array( $wp_error( 'secret_token_code', 'cURL error 28: timed out ' . $secret_url ), 'http_timeout', null ),
-			'synthetic hostname omitted' => array( $wp_error( 'internal.example.test', 'cURL error 28: timed out ' . $secret_url ), 'http_timeout', null ),
-			'private slug omitted'       => array( $wp_error( 'acme_client_portal', 'cURL error 6: Could not resolve host ' . $secret_url ), 'dns_failed', null ),
-			'opaque custom code omitted' => array( $wp_error( 'opaque_proxy_fault', 'Unexpected socket close on ' . $secret_url ), 'transport_other', null ),
-			'padded stock code omitted'  => array( $wp_error( 'http_request_failed ', 'Unexpected socket close on ' . $secret_url ), 'transport_other', null ),
+		$cases      = array(
+			'blocked by code'            => array( 'http_request_not_executed', 'User has blocked requests through HTTP. ' . $secret_url, 'blocked_by_site', 'wp_http.http_request_not_executed' ),
+			'blocked by prose'           => array( 'http_request_failed', 'WP_HTTP_BLOCK_EXTERNAL prevented ' . $secret_url, 'blocked_by_site', 'wp_http.http_request_failed' ),
+			'timeout by non-stock code'  => array( 'http_request_timed_out', 'Timed out fetching ' . $secret_url, 'http_timeout', null ),
+			'timeout by curl 28'         => array( 'http_request_failed', 'cURL error 28: Operation timed out on ' . $secret_url, 'http_timeout', 'wp_http.http_request_failed' ),
+			'dns by non-stock code'      => array( 'http_dns_failed', 'DNS error for ' . $secret_url, 'dns_failed', null ),
+			'dns by curl 6'              => array( 'http_request_failed', 'cURL error 6: Could not resolve host ' . $secret_url, 'dns_failed', 'wp_http.http_request_failed' ),
+			'tls by non-stock code'      => array( 'http_tls_failed', 'TLS handshake failed for ' . $secret_url, 'tls_failed', null ),
+			'tls by curl 60'             => array( 'http_request_failed', 'cURL error 60: SSL certificate problem on ' . $secret_url, 'tls_failed', 'wp_http.http_request_failed' ),
+			'curl 60 beats timeout host' => array( 'http_request_failed', 'cURL error 60: SSL certificate problem for https://timeout.example.test/archive.zip', 'tls_failed', 'wp_http.http_request_failed' ),
+			'curl 6 beats timeout host'  => array( 'http_request_failed', 'cURL error 6: Could not resolve host: timeout.example.test', 'dns_failed', 'wp_http.http_request_failed' ),
+			'curl 28 beats ssl host'     => array( 'http_request_failed', 'cURL error 28: Operation timed out on https://ssl.example.test/archive.zip', 'http_timeout', 'wp_http.http_request_failed' ),
+			'curl 7 beats timeout host'  => array( 'http_request_failed', 'cURL error 7: Failed to connect to timeout.example.test port 443', 'transport_other', 'wp_http.http_request_failed' ),
+			'stock http_failure'         => array( 'http_failure', 'No HTTP transports available for ' . $secret_url, 'transport_other', 'wp_http.http_failure' ),
+			'stock http_no_url'          => array( 'http_no_url', 'No URL provided for ' . $secret_url, 'transport_other', 'wp_http.http_no_url' ),
+			'stock http_no_file'         => array( 'http_no_file', 'Could not create temp file for ' . $secret_url, 'transport_other', 'wp_http.http_no_file' ),
+			'stock http_404'             => array( 'http_404', 'Not Found ' . $secret_url, 'transport_other', 'wp_http.http_404' ),
+			'fallback other'             => array( 'http_request_failed', 'Unexpected socket close on ' . $secret_url, 'transport_other', 'wp_http.http_request_failed' ),
+			'unsafe code screened'       => array( 'secret_token_code', 'cURL error 28: timed out ' . $secret_url, 'http_timeout', null ),
+			'synthetic hostname omitted' => array( 'internal.example.test', 'cURL error 28: timed out ' . $secret_url, 'http_timeout', null ),
+			'private slug omitted'       => array( 'acme_client_portal', 'cURL error 6: Could not resolve host ' . $secret_url, 'dns_failed', null ),
+			'opaque custom code omitted' => array( 'opaque_proxy_fault', 'Unexpected socket close on ' . $secret_url, 'transport_other', null ),
+			'padded stock code omitted'  => array( 'http_request_failed ', 'Unexpected socket close on ' . $secret_url, 'transport_other', null ),
 		);
+		$canaries   = array( 'secret-url-canary', 'cdn.example.test', 'timeout.example.test', 'ssl.example.test', 'internal.example.test', 'acme_client_portal', 'opaque_proxy_fault' );
 
-		foreach ( $cases as $label => [ $error, $expected_reason, $expected_source ] ) {
-			BoosterLogger::log_wp_http_error( 'download failed', $error, array( 'step' => 'download' ) );
+		foreach ( $cases as $label => [ $code, $message, $expected_reason, $expected_source ] ) {
+			BoosterLogger::log_wp_http_error( 'download failed', new \WP_Error( $code, $message ), array( 'step' => 'download' ) );
 			$line = $this->last_line();
 			self::assertStringContainsString( '"reason":"' . $expected_reason . '"', $line, $label );
 			self::assertStringContainsString( '"step":"download"', $line, $label );
@@ -823,7 +717,7 @@ final class BoosterLoggerTest extends TestCase {
 			} else {
 				self::assertStringNotContainsString( 'source_code', $line, $label );
 			}
-			foreach ( array( 'secret-url-canary', 'cdn.example.test', 'timeout.example.test', 'ssl.example.test', 'internal.example.test', 'acme_client_portal', 'opaque_proxy_fault' ) as $canary ) {
+			foreach ( $canaries as $canary ) {
 				self::assertStringNotContainsString( $canary, $line, $label );
 			}
 		}
@@ -899,6 +793,68 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertSame( $baseline, $this->read_file( $log_path ) );
 	}
 
+	/** @param array<string, mixed> $context */
+	private function log_line( string $message, array $context = array() ): string {
+		BoosterLogger::log( $message, $context );
+
+		return $this->last_line();
+	}
+
+	private function last_line(): string {
+		$entries = $this->capture->snapshot()['entries'];
+		$entry   = end( $entries );
+		self::assertIsArray( $entry );
+
+		return $entry['line'];
+	}
+
+	/** @param array<string, mixed> $context */
+	private function assert_dropped_with_step( string $message, array $context ): void {
+		$line = $this->log_line( $message, $context + array( 'step' => 'ok' ) );
+		self::assertStringEndsWith( '{"step":"ok"}', $line, $line );
+	}
+
+	/** @param list<mixed> $values */
+	private function assert_key_rejected( string $key, array $values, string $message, bool $assert_value_absent = false ): void {
+		foreach ( $values as $value ) {
+			$line = $this->log_line( $message, array( $key => $value ) );
+			self::assertStringNotContainsString( $key, $line, is_scalar( $value ) ? (string) $value : get_debug_type( $value ) );
+			if ( $assert_value_absent && is_string( $value ) && '' !== trim( $value ) ) {
+				self::assertStringNotContainsString( trim( $value ), $line );
+			}
+		}
+	}
+
+	/** @return array{string, list<array<string, mixed>>} */
+	private function support_report_logging(): array {
+		$report  = ( new SupportReport( new InstallationFacts( new ProviderRegistry() ), capture: $this->capture ) )->generate( array() )['text'];
+		$entries = json_decode( $report, true, 512, JSON_THROW_ON_ERROR )['sections']['logging']['data']['entries'];
+
+		return array( $report, $entries );
+	}
+
+	/** @return array<string, array{string}> */
+	private static function corpus_group( string $group, bool $one_line_only = false ): array {
+		/** @var array<string, array<string, string>> $corpus */
+		$corpus = require dirname( __DIR__ ) . '/fixtures/failure-text-vectors.php';
+		$rows   = array();
+		foreach ( $corpus[ $group ] as $label => $text ) {
+			if ( $one_line_only && ! self::is_one_line_stable( $text ) ) {
+				continue;
+			}
+			$rows[ $label ] = array( $text );
+		}
+
+		return $rows;
+	}
+
+	/** True when the logger's one-line folding leaves the text exactly as written. */
+	private static function is_one_line_stable( string $text ): bool {
+		$folded = preg_replace( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', ' ', $text );
+
+		return '' !== trim( $text ) && trim( $text ) === $text && $folded === $text;
+	}
+
 	private function redirect_error_log( string $path ): void {
 		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated subprocess owns this direct PHP log destination.
 		self::assertNotFalse( ini_set( 'error_log', $path ) );
@@ -910,23 +866,5 @@ final class BoosterLoggerTest extends TestCase {
 		self::assertIsString( $contents );
 
 		return $contents;
-	}
-
-	private function remove_tree( string $path ): void {
-		if ( '' === $path || ! ( is_link( $path ) || file_exists( $path ) ) ) {
-			return;
-		}
-		if ( is_link( $path ) || ! is_dir( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only disposable native filesystem entries owned by this fixture.
-			self::assertTrue( unlink( $path ) );
-			return;
-		}
-		$entries = scandir( $path );
-		self::assertIsArray( $entries );
-		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-			$this->remove_tree( $path . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only disposable native filesystem entries owned by this fixture.
-		self::assertTrue( rmdir( $path ) );
 	}
 }

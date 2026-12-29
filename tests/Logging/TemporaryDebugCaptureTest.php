@@ -9,21 +9,23 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Logging;
 
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Logging\TemporaryDebugCapture;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsNoPhpWarnings;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 use Throwable;
 
+/** Verifies TemporaryDebugCapture lifecycle, bounded retention, permission handling, symlink refusal, and flock races. */
 #[CoversClass( TemporaryDebugCapture::class )]
 final class TemporaryDebugCaptureTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsNoPhpWarnings;
+	use TempDirectoryTrait;
 
 	private string $directory;
 	private string $secrets_path;
@@ -32,28 +34,10 @@ final class TemporaryDebugCaptureTest extends TestCase {
 
 	#[Before]
 	protected function set_up(): void {
-		$this->directory    = sys_get_temp_dir() . '/ran-booster-debug-' . bin2hex( random_bytes( 8 ) );
+		$this->directory    = $this->make_temp_dir( 'ran-booster-debug-' );
 		$this->secrets_path = $this->directory . '/custom-secrets.php';
 		$this->capture_path = $this->directory . '/ran-booster-debug.php';
 		$this->now          = strtotime( '2026-07-23T12:00:00Z' );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O controls the isolated test fixture without requiring WordPress filesystem bootstrap.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
-	}
-
-	#[After]
-	protected function tear_down(): void {
-		if ( ! is_dir( $this->directory ) ) {
-			return;
-		}
-		self::set_mode( $this->directory, 0700 );
-		foreach ( array( $this->capture_path, $this->capture_path . '.lock', $this->directory . '/link-target' ) as $path ) {
-			if ( is_link( $path ) || is_file( $path ) ) {
-				self::unlink_path( $path );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O cleans up the isolated fixture directory.
-		self::assertTrue( rmdir( $this->directory ) );
 	}
 
 	public function test_sampling_shares_latest_timestamp_with_ordinary_writes_and_survives_eviction_and_rollback(): void {
@@ -147,7 +131,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		$result = $this->run_locked_race(
 			'exit($capture->delete() ? 0 : 1);',
 			function (): void {
-				self::unlink_path( $this->capture_path );
+				self::remove_tree( $this->capture_path );
 			}
 		);
 		self::assert_clean_worker_result( $result, 1 );
@@ -163,7 +147,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 	public function test_vanished_inode_replaced_by_new_capture_or_symlink_behaves_safely(): void {
 		$capture  = $this->capture();
 		$recreate = function () use ( $capture ): void {
-			self::unlink_path( $this->capture_path );
+			self::remove_tree( $this->capture_path );
 			$capture->start();
 		};
 
@@ -193,14 +177,12 @@ final class TemporaryDebugCaptureTest extends TestCase {
 
 		// 4. Symlink replacement while waiting on unlinked inode X is still refused by delete(), start(), and stop().
 		foreach ( array( 'delete', 'start', 'stop' ) as $method ) {
-			if ( is_link( $this->capture_path ) ) {
-				self::unlink_path( $this->capture_path );
-			}
+			self::remove_tree( $this->capture_path );
 			$capture->start();
 			$symlink_race = $this->run_locked_race(
 				sprintf( 'try { $capture->%s(); exit(0); } catch (\RuntimeException $e) { fwrite(STDOUT, $e->getMessage()); exit(2); }', $method ),
 				function (): void {
-					self::unlink_path( $this->capture_path );
+					self::remove_tree( $this->capture_path );
 					$this->seed_symlink( $this->capture_path );
 				}
 			);
@@ -208,7 +190,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			self::assertStringContainsString( 'invalid Booster debug capture', trim( $symlink_race['stdout'] ), $method );
 			self::assertTrue( is_link( $this->capture_path ), $method );
 		}
-		self::unlink_path( $this->capture_path );
+		self::remove_tree( $this->capture_path );
 	}
 
 	public function test_concurrent_start_delete_and_append_stress_never_throws(): void {
@@ -276,19 +258,12 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		);
 	}
 
-	/** @return array<string, array{string}> */
-	public static function provide_crash_truncated_captures(): array {
-		return array(
-			'empty 0-byte file'     => array( '' ),
-			'partial exit guard'    => array( '<?php ex' ),
-			'guard without newline' => array( '<?php exit; ?>' ),
-			'header only'           => array( "<?php exit; ?>\n" ),
-			'truncated metadata'    => array( "<?php exit; ?>\n{\"owner\":\"ran-boost" ),
-			'truncated entry'       => array( "<?php exit; ?>\n{\"owner\":\"ran-booster\",\"format\":1,\"active_until\":\"2026-07-23T13:00:00Z\",\"expires_at\":\"2026-07-24T13:00:00Z\"}\n{\"at\":\"2026-07-23T12:00:00Z\",\"line\":\"trunc" ),
-		);
-	}
-
-	#[DataProvider( 'provide_crash_truncated_captures' )]
+	#[TestWith( array( '' ), 'empty 0-byte file' )]
+	#[TestWith( array( '<?php ex' ), 'partial exit guard' )]
+	#[TestWith( array( '<?php exit; ?>' ), 'guard without newline' )]
+	#[TestWith( array( "<?php exit; ?>\n" ), 'header only' )]
+	#[TestWith( array( "<?php exit; ?>\n{\"owner\":\"ran-boost" ), 'truncated metadata' )]
+	#[TestWith( array( "<?php exit; ?>\n{\"owner\":\"ran-booster\",\"format\":1,\"active_until\":\"2026-07-23T13:00:00Z\",\"expires_at\":\"2026-07-24T13:00:00Z\"}\n{\"at\":\"2026-07-23T12:00:00Z\",\"line\":\"trunc" ), 'truncated entry' )]
 	public function test_crash_truncated_and_empty_capture_can_be_deleted_restarted_and_uninstalled( string $corrupt_bytes ): void {
 		$capture = $this->capture();
 		self::write_bytes( $this->capture_path, $corrupt_bytes );
@@ -317,7 +292,6 @@ final class TemporaryDebugCaptureTest extends TestCase {
 
 	public function test_capture_uses_fixed_sibling_without_lock_file_and_supports_complete_lifecycle(): void {
 		$capture = $this->capture();
-
 		self::assertSame( 'inactive', $capture->snapshot()['state'] );
 
 		$started = $capture->start();
@@ -366,10 +340,16 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertCount( 1, $capture->snapshot()['entries'] );
 	}
 
-	public function test_managed_storage_deletion_removes_owned_capture_and_legacy_lock_idempotently(): void {
+	#[TestWith( array( true ), 'with legacy lock' )]
+	#[TestWith( array( false ), 'without lock file' )]
+	public function test_managed_storage_deletion_removes_owned_capture_idempotently( bool $with_legacy_lock ): void {
 		$capture = $this->capture();
 		$capture->start();
-		self::write_bytes( $this->capture_path . '.lock', '' );
+		if ( $with_legacy_lock ) {
+			self::write_bytes( $this->capture_path . '.lock', '' );
+		} else {
+			self::assertFileDoesNotExist( $this->capture_path . '.lock' );
+		}
 		$contents = self::read_bytes( $this->capture_path );
 
 		$capture->assert_managed_storage_deletable();
@@ -384,24 +364,13 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
 	}
 
-	public function test_managed_storage_deletion_removes_capture_without_any_lock_file(): void {
-		$capture = $this->capture();
-		$capture->start();
-		self::assertFileDoesNotExist( $this->capture_path . '.lock' );
-
-		$capture->assert_managed_storage_deletable();
-		$capture->delete_managed_storage();
-
-		self::assertFileDoesNotExist( $this->capture_path );
-	}
-
 	public function test_managed_storage_deletion_retains_foreign_or_symlinked_material(): void {
 		$capture = $this->capture();
 		self::write_bytes( $this->capture_path, "<?php exit; ?>\n{\"owner\":\"someone-else\"}\n" );
 		self::assert_mutation_refused( static fn() => $capture->delete_managed_storage() );
 		self::assertFileExists( $this->capture_path );
 
-		self::unlink_path( $this->capture_path );
+		self::remove_tree( $this->capture_path );
 		$this->seed_symlink( $this->capture_path . '.lock' );
 		self::assert_mutation_refused( static fn() => $capture->delete_managed_storage() );
 		self::assertTrue( is_link( $this->capture_path . '.lock' ) );
@@ -424,26 +393,11 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		self::assertSame( '2026-07-23T14:00:00Z', $restarted['active_until'] );
 	}
 
-	/** @return array<string, array{?string}> */
-	public static function provide_legacy_metadata_cases(): array {
-		return array(
-			'active'  => array( null ),
-			'stopped' => array( '2026-07-23T11:30:00Z' ),
-		);
-	}
-
-	#[DataProvider( 'provide_legacy_metadata_cases' )]
+	#[TestWith( array( null ), 'active' )]
+	#[TestWith( array( '2026-07-23T11:30:00Z' ), 'stopped' )]
 	public function test_legacy_capture_is_rejected_without_mutation( ?string $stopped_at ): void {
-		$metadata = array(
-			'owner'        => 'ran-booster',
-			'format'       => 1,
-			'started_at'   => '2026-07-23T11:00:00Z',
-			'active_until' => '2026-07-23T13:00:00Z',
-			'stopped_at'   => $stopped_at,
-			'expires_at'   => '2026-07-24T13:00:00Z',
-		);
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Native JSON encodes the isolated fixture without requiring WordPress bootstrap.
-		$contents = "<?php exit; ?>\n" . json_encode( $metadata, JSON_THROW_ON_ERROR ) . "\n";
+		$stopped_json = null === $stopped_at ? 'null' : '"' . $stopped_at . '"';
+		$contents     = "<?php exit; ?>\n{\"owner\":\"ran-booster\",\"format\":1,\"started_at\":\"2026-07-23T11:00:00Z\",\"active_until\":\"2026-07-23T13:00:00Z\",\"stopped_at\":{$stopped_json},\"expires_at\":\"2026-07-24T13:00:00Z\"}\n";
 		self::write_bytes( $this->capture_path, $contents );
 
 		$capture = $this->capture();
@@ -478,7 +432,6 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		for ( $index = 0; $index < 405; ++$index ) {
 			self::assertTrue( $capture->append( '[ran-booster] event-' . $index ) );
 		}
-
 		$snapshot = $capture->snapshot();
 		self::assertCount( 400, $snapshot['entries'] );
 		self::assertSame( '[ran-booster] event-5', $snapshot['entries'][0]['line'] );
@@ -487,7 +440,6 @@ final class TemporaryDebugCaptureTest extends TestCase {
 		for ( $index = 0; $index < 100; ++$index ) {
 			self::assertTrue( $capture->append( '[ran-booster] ' . str_repeat( 'x', 10000 ) . '-' . $index ) );
 		}
-
 		clearstatcache( true, $this->capture_path );
 		self::assertLessThanOrEqual( 262144, filesize( $this->capture_path ) );
 
@@ -503,7 +455,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			self::write_bytes( $this->capture_path, $foreign_bytes );
 			self::assert_malformed_capture_refused( $capture, $foreign_bytes );
 			self::assertFileExists( $this->capture_path, $foreign_bytes );
-			self::unlink_path( $this->capture_path );
+			self::remove_tree( $this->capture_path );
 		}
 
 		$this->seed_symlink( $this->capture_path );
@@ -513,7 +465,6 @@ final class TemporaryDebugCaptureTest extends TestCase {
 
 	public function test_unavailable_location_and_append_failures_are_fail_open(): void {
 		$capture = new TemporaryDebugCapture( $this->directory . '/missing/secrets.json' );
-
 		self::assertSame( 'unavailable', $capture->snapshot()['state'] );
 		self::assertFalse( $capture->append( 'sample unavailable', 5 ) );
 		self::assertFalse( $capture->append( '[ran-booster] ignored' ) );
@@ -542,19 +493,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			. '$capture = new \RAN\Logging\TemporaryDebugCapture($argv[2], static fn(): int => (int) $argv[3]); '
 			. ( $await_ready ? 'fwrite(STDOUT, "ready\n"); fflush(STDOUT); ' : '' )
 			. $body;
-		$command = array(
-			PHP_BINARY,
-			'-d',
-			'display_errors=stderr',
-			'-d',
-			'error_reporting=-1',
-			'-r',
-			$code,
-			dirname( __DIR__, 2 ) . '/vendor/autoload.php',
-			$this->secrets_path,
-			(string) $this->now,
-			...$extra_args,
-		);
+		$command = array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $code, dirname( __DIR__, 2 ) . '/vendor/autoload.php', $this->secrets_path, (string) $this->now, ...$extra_args );
 		$pipes   = array();
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Independent PHP workers exercise cross-process flock serialization and concurrent races.
 		$process = proc_open(
@@ -615,12 +554,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 			$workers[] = $this->spawn_worker( $body, $pass_worker_id ? array( (string) $worker_id ) : array() );
 		}
 
-		$results = array();
-		foreach ( $workers as $worker ) {
-			$results[] = self::finish_worker( $worker );
-		}
-
-		return $results;
+		return array_map( self::finish_worker( ... ), $workers );
 	}
 
 	/**
@@ -656,12 +590,7 @@ final class TemporaryDebugCaptureTest extends TestCase {
 	}
 
 	/** @param array{exit: int, stdout: string, stderr: string} $result */
-	private static function assert_clean_worker_result(
-		array $result,
-		int $expected_exit = 0,
-		?string $expected_stdout = '',
-		string $message = ''
-	): void {
+	private static function assert_clean_worker_result( array $result, int $expected_exit = 0, ?string $expected_stdout = '', string $message = '' ): void {
 		self::assertSame( $expected_exit, $result['exit'], '' !== $message ? $message : $result['stderr'] );
 		self::assertSame( '', $result['stderr'], $message );
 		if ( null !== $expected_stdout ) {
@@ -703,11 +632,6 @@ final class TemporaryDebugCaptureTest extends TestCase {
 	private static function set_mode( string $path, int $mode ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Control isolated fixture permissions without WordPress filesystem bootstrap.
 		self::assertTrue( chmod( $path, $mode ) );
-	}
-
-	private static function unlink_path( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O removes isolated fixture files without requiring WordPress filesystem bootstrap.
-		self::assertTrue( unlink( $path ) );
 	}
 
 	private static function read_bytes( string $path ): string {

@@ -9,7 +9,10 @@ declare(strict_types=1);
 
 namespace RAN\Tests\Portability;
 
+use FilesystemIterator;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\AddOn\Portability\NativePortabilityFacade;
@@ -43,6 +46,7 @@ use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryProvider;
+use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
@@ -55,34 +59,34 @@ use stdClass;
 use Throwable;
 
 final class PortabilityValidationAndLockTest extends TestCase {
-	// phpcs:ignore Generic.Strings.UnnecessaryStringConcat.Found -- Split deliberately fake fixture token for credential scanners.
-	private const CLASSIC_TOKEN = 'ghp_' . 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
+	private string $directory = '';
 
-	private string $directory;
-	private string $secrets_path;
-
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		parent::setUp();
-		$this->directory    = sys_get_temp_dir() . '/ran-booster-portability-val-' . bin2hex( random_bytes( 8 ) );
-		$this->secrets_path = $this->directory . '/secrets.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create disposable temp directory for test secrets storage.
-		self::assertTrue( mkdir( $this->directory, 0700 ) );
+	#[Before]
+	protected function set_up(): void {
+		$directory = sys_get_temp_dir() . '/ran-booster-portability-val-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private fixture storage.
+		self::assertTrue( mkdir( $directory, 0700 ) );
+		$this->directory = $directory;
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
-		foreach ( array( $this->secrets_path, $this->secrets_path . '.lock' ) as $path ) {
-			if ( is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove disposable test fixture file.
-				unlink( $path );
+	#[After]
+	protected function tear_down(): void {
+		if ( '' !== $this->directory ) {
+			$this->remove_tree( $this->directory );
+		}
+	}
+
+	private function remove_tree( string $path ): void {
+		if ( is_link( $path ) || is_file( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture files and links without following them.
+			unlink( $path );
+		} elseif ( is_dir( $path ) ) {
+			foreach ( new FilesystemIterator( $path, FilesystemIterator::SKIP_DOTS ) as $entry ) {
+				$this->remove_tree( $entry instanceof \SplFileInfo ? $entry->getPathname() : $entry );
 			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the empty fixture directory.
+			rmdir( $path );
 		}
-		if ( is_dir( $this->directory ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove disposable test fixture directory.
-			rmdir( $this->directory );
-		}
-		parent::tearDown();
 	}
 
 	/** @return iterable<string, array{string}> */
@@ -101,7 +105,7 @@ final class PortabilityValidationAndLockTest extends TestCase {
 	}
 
 	#[DataProvider( 'credential_bearing_locators' )]
-	public function test_blueprint_package_and_candidate_reject_credential_bearing_userinfo_locators( string $locator ): void {
+	public function test_blueprint_package_and_candidate_reject_credential_bearing_userinfo_locators( #[\SensitiveParameter] string $locator ): void {
 		$package_rejected = false;
 		try {
 			new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repo-1', $locator, 'main', null );
@@ -110,13 +114,8 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		}
 		self::assertTrue( $package_rejected );
 
-		$candidate_rejected = false;
-		try {
-			new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', $locator, 'main' );
-		} catch ( InvalidArgumentException ) {
-			$candidate_rejected = true;
-		}
-		self::assertTrue( $candidate_rejected );
+		$this->expectException( InvalidArgumentException::class );
+		new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', $locator, 'main' );
 	}
 
 	#[DataProvider( 'valid_repository_locators' )]
@@ -139,20 +138,12 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		$failure = new ProviderRequestFailed( new ProviderFailure( $reason, http_status: 403 ) );
 		self::assertSame( 403, $failure->getCode() );
 
-		$provider = $this->failing_provider( $failure );
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$secrets  = SecretsFileTestFactory::create( $this->secrets_path, array(), $catalog );
-		$registry = new ProviderRegistry( array( $provider ), $catalog );
-		$verifier = new BlueprintRepositoryVerifier( $registry, $secrets );
+		list( $verifier, $secrets ) = $this->verifier( $failure );
 
-		// Candidate resolution (public lookup) maps HTTP 403 rate limit to PROVIDER_TEMPORARILY_UNAVAILABLE.
-		$candidate_result = $verifier->resolve_candidate(
-			new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repo', 'main' )
-		);
+		$candidate_result = $verifier->resolve_candidate( $this->candidate() );
 		self::assertNull( $candidate_result['package'] );
 		self::assertSame( TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE, $candidate_result['reason'] );
 
-		// Anonymous Blueprint verification without saved credentials reports PROVIDER_TEMPORARILY_UNAVAILABLE.
 		$item   = $this->install_item();
 		$result = $verifier->verify( $item );
 		self::assertSame( TargetPackageAction::BLOCKED, $result->action );
@@ -168,13 +159,14 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		);
 		self::assertSame( TargetPackageReason::PREVIEW_RATE_LIMITED, $preview->verify( $other )->reason );
 
-		// Verification with an imported credential reports PROVIDER_TEMPORARILY_UNAVAILABLE rather than CREDENTIAL_REQUIRED.
+		// Imported and saved credentials must preserve the same rate-limit diagnosis.
+		$token      = implode( '', array( 'ghp_', 'abcdefghijklmnopqrstuvwxyz0123456789ABCD' ) );
 		$credential = new BlueprintCredential(
 			'gh',
 			'Imported',
 			'classic',
 			array(),
-			self::CLASSIC_TOKEN,
+			$token,
 			array(
 				array(
 					'type'       => 'plugin',
@@ -185,7 +177,6 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		$imported   = $verifier->verify( $item, $credential, BlueprintCredentialAction::IMPORT );
 		self::assertSame( TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE, $imported->reason );
 
-		// Verification with an explicit saved target credential also reports PROVIDER_TEMPORARILY_UNAVAILABLE.
 		$secrets->save_credential(
 			'gh',
 			'target-pat',
@@ -194,7 +185,7 @@ final class PortabilityValidationAndLockTest extends TestCase {
 				'kind'          => 'classic',
 				'configuration' => array(),
 			),
-			self::CLASSIC_TOKEN
+			$token
 		);
 		$targeted = $verifier->verify( $item, null, null, 'target-pat' );
 		self::assertSame( TargetPackageReason::PROVIDER_TEMPORARILY_UNAVAILABLE, $targeted->reason );
@@ -210,15 +201,9 @@ final class PortabilityValidationAndLockTest extends TestCase {
 
 	#[DataProvider( 'genuine_auth_or_permission_failures' )]
 	public function test_verifier_continues_reporting_credential_required_for_genuine_auth_and_permission_denials( Throwable $failure ): void {
-		$provider = $this->failing_provider( $failure );
-		$catalog  = new ProviderSecretPolicyCatalog();
-		$secrets  = SecretsFileTestFactory::create( $this->secrets_path, array(), $catalog );
-		$registry = new ProviderRegistry( array( $provider ), $catalog );
-		$verifier = new BlueprintRepositoryVerifier( $registry, $secrets );
+		list( $verifier ) = $this->verifier( $failure );
 
-		$candidate_result = $verifier->resolve_candidate(
-			new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repo', 'main' )
-		);
+		$candidate_result = $verifier->resolve_candidate( $this->candidate() );
 		self::assertSame( TargetPackageReason::CREDENTIAL_REQUIRED, $candidate_result['reason'] );
 
 		$anonymous = $verifier->verify( $this->install_item() );
@@ -232,10 +217,9 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		$managed_plugin = $this->managed_plugin( 'managed/managed.php', 'repo-managed', 'owner/managed' );
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_plugin );
 
-		$lock = $this->createMock( WordPressUpdaterLock::class );
+		$lock = $this->updater_lock();
 		$lock->expects( self::once() )->method( 'is_occupied' )->with( false )->willReturn( true );
 		$lock->expects( self::never() )->method( 'acquire' );
-		$lock->expects( self::never() )->method( 'release' );
 
 		$reviewer  = new BlueprintReviewer( $plugins, $this->createStub( ThemeRepository::class ), updater_lock: $lock );
 		$blueprint = new PackageBlueprint(
@@ -261,31 +245,27 @@ final class PortabilityValidationAndLockTest extends TestCase {
 
 	public function test_portability_facade_review_and_apply_report_lock_unavailable_distinctly_for_both_review_and_race(): void {
 		$occupied  = true;
-		$candidate = new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repo', 'main' );
-		$lock      = $this->createMock( WordPressUpdaterLock::class );
+		$candidate = $this->candidate();
+		$lock      = $this->updater_lock();
 		$lock->method( 'is_occupied' )->with( false )->willReturnCallback(
 			static function () use ( &$occupied ): bool {
 				return $occupied;
 			}
 		);
-		$lock->expects( self::never() )->method( 'release' );
 		$lock->method( 'acquire' )->willThrowException( new RuntimeException( 'The WordPress updater is already running.' ) );
 
 		$facade = $this->portability_facade( $lock );
 
-		// 1. Review while lock is occupied reports lock_unavailable instead of ADOPT.
 		$blocked_review = $facade->review( $candidate, 'valid-nonce' );
 		self::assertSame( PortabilityReviewResult::BLOCKED, $blocked_review->action );
 		self::assertSame( TargetPackageReason::LOCK_UNAVAILABLE->value, $blocked_review->reason );
 		self::assertStringNotContainsString( 'Blueprint', $blocked_review->message );
 
-		// 2. Review while lock is free succeeds as ADOPT.
 		$occupied     = false;
 		$ready_review = $facade->review( $candidate, 'valid-nonce' );
 		self::assertSame( PortabilityReviewResult::ADOPT, $ready_review->action );
 		self::assertSame( TargetPackageReason::NONE->value, $ready_review->reason );
 
-		// 3. Apply when lock became occupied after review reports lock_unavailable (not review_changed or unexpected_failure).
 		$occupied    = true;
 		$post_review = $facade->apply( $candidate, $ready_review->fingerprint, 'valid-nonce' );
 		self::assertSame( PortabilityApplyResult::BLOCKED, $post_review->status );
@@ -293,7 +273,7 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		self::assertFalse( $post_review->target_verified );
 		self::assertStringNotContainsString( 'Blueprint', $post_review->message );
 
-		// 4. Apply race: lock appears free during candidate check, then acquire() hits contention during execute().
+		// The lock appears free during review but acquisition races another updater.
 		$occupied    = false;
 		$race_result = $facade->apply( $candidate, $ready_review->fingerprint, 'valid-nonce' );
 		self::assertSame( PortabilityApplyResult::FAILED, $race_result->status );
@@ -303,8 +283,8 @@ final class PortabilityValidationAndLockTest extends TestCase {
 	}
 
 	public function test_portability_apply_does_not_misclassify_lock_storage_outage_as_lock_unavailable(): void {
-		$candidate = new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repo', 'main' );
-		$lock      = $this->createStub( WordPressUpdaterLock::class );
+		$candidate = $this->candidate();
+		$lock      = $this->updater_lock();
 		$lock->method( 'is_occupied' )->willReturn( false );
 		$lock->method( 'acquire' )->willThrowException( DeploymentStorageFailure::unavailable() );
 
@@ -351,7 +331,7 @@ final class PortabilityValidationAndLockTest extends TestCase {
 				return array();
 			}
 
-			public function credential_from_constants( array $constants ): ?array {
+			public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array {
 				unset( $constants );
 				return null;
 			}
@@ -362,16 +342,30 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		};
 	}
 
-	private function failing_provider( Throwable $failure ): RepositoryProvider {
+	/** @return array{BlueprintRepositoryVerifier, SecretsFile} */
+	private function verifier( #[\SensitiveParameter] Throwable|RepositoryDescriptor $resolution ): array {
 		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class ) );
 		$provider->method( 'get_metadata' )->willReturn(
 			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' )
 		);
 		$provider->method( 'get_credential_policy' )->willReturn( $this->provider_policy() );
-		$provider->method( 'resolve_repository' )->willThrowException( $failure );
+		$lookup = $provider->method( 'resolve_repository' );
+		if ( $resolution instanceof Throwable ) {
+			$lookup->willThrowException( $resolution );
+		} else {
+			$lookup->willReturn( $resolution );
+		}
 		self::assertInstanceOf( RepositoryProvider::class, $provider );
 
-		return $provider;
+		$catalog  = new ProviderSecretPolicyCatalog();
+		$secrets  = SecretsFileTestFactory::create( $this->directory . '/secrets.json', array(), $catalog );
+		$registry = new ProviderRegistry( array( $provider ), $catalog );
+
+		return array( new BlueprintRepositoryVerifier( $registry, $secrets ), $secrets );
+	}
+
+	private function candidate(): PortabilityCandidate {
+		return new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repo', 'main' );
 	}
 
 	private function install_item(): BlueprintPlanItem {
@@ -386,17 +380,8 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		$plugin = Plugin::from_wp_array(
 			$identifier,
 			array(
-				'Name'        => 'Managed',
-				'PluginURI'   => '',
-				'Version'     => '1.0.0',
-				'Description' => '',
-				'Author'      => '',
-				'AuthorURI'   => '',
-				'TextDomain'  => '',
-				'DomainPath'  => '',
-				'Network'     => false,
-				'Title'       => 'Managed',
-				'AuthorName'  => '',
+				'Name'    => 'Managed',
+				'Version' => '1.0.0',
 			)
 		);
 		$plugin->set_repository( new \RAN\ManagedRepository( 'gh', $locator, $repo_id, 'main', false, null ) );
@@ -405,24 +390,22 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		return $plugin;
 	}
 
+	/** Failed acquisition and read-only review must never release the lock. */
+	private function updater_lock(): WordPressUpdaterLock&\PHPUnit\Framework\MockObject\MockObject {
+		$lock = $this->createMock( WordPressUpdaterLock::class );
+		$lock->expects( self::never() )->method( 'release' );
+		return $lock;
+	}
+
 	private function portability_facade( WordPressUpdaterLock $lock ): NativePortabilityFacade {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( true );
 		$plugins->method( 'has_management_record' )->willReturn( false );
 
-		$provider = $this->createStubForIntersectionOfInterfaces( array( RepositoryProvider::class, ProviderCredentialPolicySupplier::class ) );
-		$provider->method( 'get_metadata' )->willReturn(
-			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' )
-		);
-		$provider->method( 'get_credential_policy' )->willReturn( $this->provider_policy() );
-		$provider->method( 'resolve_repository' )->willReturn(
+		list( $verifier, $secrets ) = $this->verifier(
 			new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/repo', 'example', 'repo-1', false, 'main', null )
 		);
-		self::assertInstanceOf( RepositoryProvider::class, $provider );
 
-		$catalog    = new ProviderSecretPolicyCatalog();
-		$secrets    = SecretsFileTestFactory::create( $this->secrets_path, array(), $catalog );
-		$registry   = new ProviderRegistry( array( $provider ), $catalog );
 		$themes     = $this->createStub( ThemeRepository::class );
 		$operations = new PackageOperationService(
 			$plugins,
@@ -434,15 +417,11 @@ final class PortabilityValidationAndLockTest extends TestCase {
 		);
 		$service    = new PortabilityApplicationService(
 			new BlueprintReviewer( $plugins, $themes, updater_lock: $lock ),
-			new BlueprintRepositoryVerifier( $registry, $secrets ),
+			$verifier,
 			$operations,
 			$secrets
 		);
 
-		return new NativePortabilityFacade(
-			$service,
-			static fn (): bool => true,
-			static fn (): bool => true
-		);
+		return new NativePortabilityFacade( $service, static fn (): bool => true, static fn (): bool => true );
 	}
 }

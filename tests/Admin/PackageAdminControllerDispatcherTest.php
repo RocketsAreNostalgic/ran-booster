@@ -481,6 +481,34 @@ final class PackageAdminControllerDispatcherTest extends TestCase {
 		self::assertTrue( $provider->requests[0]->public_only );
 	}
 
+	#[TestWith( array( false, true ), 'missing secret authority falls back to anonymous' )]
+	#[TestWith( array( true, false ), 'provider without default public profile stays anonymous' )]
+	#[TestWith( array( true, true ), 'authorized user on supporting provider uses stored lookup profile' )]
+	public function test_trusted_public_lookup_profile_requires_secret_authority_and_provider_default_support( bool $authority, bool $supports_default_profile ): void {
+		$GLOBALS['ran_booster_test_capabilities'] = array(
+			'manage_options'   => true,
+			'activate_plugins' => $authority,
+		);
+
+		$store           = new InMemoryPublicRepositoryLookupProfileStore();
+		$store->profiles = array( 'gh' => 'public-profile' );
+		$provider        = new CapturingPublicLookupProvider( $supports_default_profile );
+		$providers       = new ProviderRegistry( array( $provider ) );
+		$package         = self::fixture_package();
+		$controller      = new PackageAdminController(
+			repositories: new PackageRepositoryRequestResolver( $providers ),
+			plugins: new EditBoundaryPluginRepository( $package ),
+			providers: $providers,
+			public_lookup_profiles: $store
+		);
+		$uses_profile    = $authority && $supports_default_profile;
+
+		self::assertSame( 'https://example.test/redirect', $controller->manage( $this->expecting_save_dashboard(), 'edit-plugin', $this->unchanged_edit_request(), true ) );
+		self::assertCount( 1, $provider->requests );
+		self::assertSame( $uses_profile ? 'public-profile' : null, $provider->requests[0]->credential_id );
+		self::assertSame( $uses_profile, $provider->requests[0]->public_only );
+	}
+
 	/** @return array<string, array{string, ?string, array<string, string>, bool}> */
 	public static function package_credential_choices(): array {
 		$own = array(

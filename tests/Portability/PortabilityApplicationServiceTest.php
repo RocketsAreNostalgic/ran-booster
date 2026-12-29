@@ -14,7 +14,7 @@ use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
-use PHPUnit\Framework\MockObject\Stub;
+use PHPUnit\Framework\MockObject\Rule\InvocationOrder;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
 use RAN\AddOn\Portability\PortabilityApplyResult;
@@ -69,6 +69,7 @@ use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\Tests\Support\FakeProtocol13ReleaseSession;
 use RAN\Tests\Support\RepositorySourceGuardDatabase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\Theme;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
 use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
@@ -100,6 +101,7 @@ require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-upd
 final class PortabilityApplicationServiceTest extends TestCase {
 
 	use AssertsExceptions;
+	use TempDirectoryTrait;
 
 	private const FAKE_ARCHIVE_BYTES = 'fake-protocol-13-archive';
 
@@ -124,9 +126,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_each_service_preview_owns_one_observation_lifetime(): void {
-		$provider = $this->provider();
-		$provider->expects( self::exactly( 2 ) )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$service   = $this->service( $this->stub_plugins( false ), provider: $provider );
+		$service   = $this->service( $this->plugins( false ), provider: $this->provider( resolves: 2 ) );
 		$blueprint = $this->blueprint( ...array_map( fn ( int $row ): BlueprintPackage => $this->package( 'example-' . $row . '/example.php' ), range( 0, 127 ) ) );
 
 		foreach ( array( $service->review( $blueprint ), $service->review( $blueprint ) ) as $pass => $review ) {
@@ -138,44 +138,30 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_new_format_fields_cannot_be_ignored_by_branch_application(): void {
-		$plugins  = $this->createMock( PluginRepository::class );
-		$themes   = $this->createMock( ThemeRepository::class );
-		$provider = $this->provider();
-		$plugins->expects( self::exactly( 4 ) )->method( 'is_installed' )->willReturn( true );
-		$plugins->expects( self::exactly( 4 ) )->method( 'has_management_record' )->willReturn( false );
-		$themes->expects( self::never() )->method( 'is_installed' );
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$service   = $this->service( $plugins, $themes, $provider );
+		$service   = $this->service( $this->plugins( true, installed_calls: 4, managed_calls: 4 ), $this->never_probed_themes(), $this->provider( resolves: 1 ) );
 		$blueprint = $this->blueprint( $this->release_package() );
 
 		self::assertSame( 'none', $service->review( $blueprint )[0]->reason->value );
 		foreach ( array( 'install', 'managed', 'blocked' ) as $forged_action ) {
-			self::assertSame( 'skipped', $this->apply_row( $service, $blueprint, $forged_action, adopt: true )['status'], $forged_action );
+			$this->assert_row_result( $this->apply_row( $service, $blueprint, $forged_action, adopt: true ), 'skipped', label: $forged_action );
 		}
 	}
 
 	public function test_selected_initial_target_appearing_after_review_never_becomes_adoption(): void {
-		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::exactly( 2 ) )->method( 'is_installed' )->willReturn( false, true );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$provider = $this->provider();
-		$provider->expects( self::never() )->method( 'resolve_repository' );
-		$service   = $this->service( $plugins, provider: $provider );
+		$service   = $this->service( $this->plugins( array( false, true ), installed_calls: 2 ), provider: $this->provider( resolves: 0 ) );
 		$blueprint = $this->blueprint( $this->package( commit: str_repeat( 'a', 40 ) ) );
 
 		$service->review( $blueprint );
-		self::assertSame( 'skipped', $this->apply_row( $service, $blueprint, adopt: true )['status'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, adopt: true ), 'skipped' );
 	}
 
 	#[DataProvider( 'unsupported_initial_identifiers' )]
 	public function test_selected_initial_identity_refuses_before_provider_work( string $identifier, string $expected_reason ): void {
-		$provider = $this->provider();
-		$provider->expects( self::never() )->method( 'resolve_repository' );
-		$service   = $this->service( provider: $provider );
+		$service   = $this->service( provider: $this->provider( resolves: 0 ) );
 		$blueprint = $this->blueprint( $this->package( $identifier, commit: str_repeat( 'a', 40 ) ) );
 
 		self::assertSame( $expected_reason, $service->review( $blueprint )[0]->reason->value );
-		self::assertSame( 'skipped', $this->apply_row( $service, $blueprint )['status'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint ), 'skipped' );
 	}
 
 	/** @return iterable<string, array{string, string}> */
@@ -188,22 +174,16 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'selected_initial_packages' )]
 	public function test_selected_initial_install_uses_exact_domain_intent_or_refuses_unsupported_runtime( string $type, string $provider_code, int $commit_length ): void {
-		$plugins  = $this->createStub( PluginRepository::class );
-		$themes   = $this->createStub( ThemeRepository::class );
-		$provider = $this->provider( 2, $provider_code );
 		self::assertTrue( class_exists( BranchDeploymentRunner::class ) );
-		$capable = 'gh' !== $provider_code || 40 === $commit_length;
-		$provider->expects( $capable ? self::exactly( 2 ) : self::never() )->method( 'resolve_repository' )->willReturn( $this->descriptor( provider_code: $provider_code ) );
+		$capable     = 'gh' !== $provider_code || 40 === $commit_length;
+		$plugins     = $this->createStub( PluginRepository::class );
+		$themes      = $this->createStub( ThemeRepository::class );
 		$identifier  = 'plugin' === $type ? 'example/example.php' : 'example';
 		$commit      = str_repeat( 'a', $commit_length );
 		$coordinator = $this->createMock( DeploymentCoordinator::class );
-		$coordinator->expects( $capable ? self::once() : self::never() )->method( 'execute_manual' )->willReturnCallback(
+		$coordinator->expects( $this->invocation( $capable ? 1 : 0 ) )->method( 'execute_manual' )->willReturnCallback(
 			static function ( PackageOperation $operation ) use ( $identifier, $commit ): array {
-				self::assertSame( $commit, $operation->selected_commit );
-				self::assertSame( $identifier, $operation->expected_identifier );
-				self::assertSame( 'main', $operation->branch );
-				self::assertSame( 'packages/example', $operation->subdirectory );
-				self::assertSame( DeploymentPolicy::DISABLED, $operation->deployment_policy );
+				self::assertSame( array( $commit, $identifier, 'main', 'packages/example', DeploymentPolicy::DISABLED ), array( $operation->selected_commit, $operation->expected_identifier, $operation->branch, $operation->subdirectory, $operation->deployment_policy ) );
 				return array(
 					'status'         => 'failed',
 					'correlation_id' => str_repeat( 'b', 32 ),
@@ -211,12 +191,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				);
 			}
 		);
-		$service   = $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, $coordinator ) );
+		$service   = $this->service( $plugins, $themes, $this->provider( 2, $provider_code, resolves: $capable ? 2 : 0 ), $this->operations( $plugins, $themes, $coordinator ) );
 		$package   = $this->package( $identifier, $type, $provider_code, subdirectory: 'packages/example', commit: $commit );
 		$blueprint = $this->blueprint( $package );
 
 		self::assertSame( $capable ? 'install' : 'blocked', $service->review( $blueprint )[0]->action->value );
-		self::assertSame( $capable ? 'failed' : 'skipped', $this->apply_row( $service, $blueprint )['status'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint ), $capable ? 'failed' : 'skipped' );
 		self::assertSame( 'unknown', $service->compare_local( $package )['installed_equality'] );
 	}
 
@@ -231,10 +211,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'branch_install_refusals' )]
 	public function test_branch_install_reports_the_deployment_outcome_and_reference( string $code, string $status, string $message ): void {
-		$plugins  = $this->createStub( PluginRepository::class );
-		$themes   = $this->createStub( ThemeRepository::class );
-		$provider = $this->provider();
-		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$plugins     = $this->createStub( PluginRepository::class );
+		$themes      = $this->createStub( ThemeRepository::class );
 		$reference   = str_repeat( 'b', 32 );
 		$coordinator = $this->createMock( DeploymentCoordinator::class );
 		$coordinator->expects( self::once() )->method( 'execute_manual' )->willReturn(
@@ -244,10 +222,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				'correlation_id' => $reference,
 			)
 		);
-		$result = $this->apply_row( $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, $coordinator ) ), $this->blueprint() );
+		$service = $this->service( $plugins, $themes, $this->provider( resolves: true ), $this->operations( $plugins, $themes, $coordinator ) );
 
-		self::assertSame( $status, $result['status'] );
-		self::assertSame( $message . ' Activity ID: ' . $reference . '.', $result['message'] );
+		$this->assert_row_result( $this->apply_row( $service, $this->blueprint() ), $status, message: $message . ' Activity ID: ' . $reference . '.' );
 	}
 
 	/** @return iterable<string, array{string, string, string}> */
@@ -257,46 +234,35 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_a_paused_site_skips_a_branch_blueprint_package_before_installing(): void {
-		$plugins  = $this->createStub( PluginRepository::class );
-		$themes   = $this->createStub( ThemeRepository::class );
-		$provider = $this->provider( 2 );
-		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
+		$plugins     = $this->createStub( PluginRepository::class );
+		$themes      = $this->createStub( ThemeRepository::class );
 		$coordinator = $this->createMock( DeploymentCoordinator::class );
 		$coordinator->expects( self::never() )->method( 'execute_manual' );
-		$service   = $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, $coordinator ) );
+		$service   = $this->service( $plugins, $themes, $this->provider( 2, resolves: true ), $this->operations( $plugins, $themes, $coordinator ) );
 		$blueprint = $this->blueprint( $this->package( commit: str_repeat( 'a', 40 ) ) );
 
 		self::assertSame( 'install', $service->review( $blueprint )[0]->action->value );
 
 		$GLOBALS['ran_booster_test_environment_type'] = 'production';
 		$GLOBALS['ran_booster_test_home_url']         = 'https://example.com';
-		$result                                       = $this->apply_row( $service, $blueprint );
-		self::assertSame( array( 'skipped', 'Updates are paused by a site setting.' ), array( $result['status'], $result['message'] ) );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint ), 'skipped', message: 'Updates are paused by a site setting.' );
 	}
 
 	#[DataProvider( 'branch_release_conflict_cases' )]
 	public function test_selected_repository_conflict_checks_selected_subset_before_probes( bool $conflict_first ): void {
-		$plugins  = $this->createMock( PluginRepository::class );
-		$themes   = $this->createMock( ThemeRepository::class );
-		$provider = $this->provider();
-		$plugins->expects( $conflict_first ? self::never() : self::once() )->method( 'is_installed' )->willReturn( false );
-		$plugins->expects( $conflict_first ? self::never() : self::once() )->method( 'has_management_record' )->willReturn( false );
-		$themes->expects( self::never() )->method( 'is_installed' );
-		$provider->expects( self::never() )->method( 'resolve_repository' );
+		$probes    = $conflict_first ? 0 : 1;
 		$branch    = $this->package();
 		$release   = new BlueprintPackage( 'plugin', 'release/release.php', 'Release', $branch->provider, $branch->provider_repository_id, $branch->repository, '', null, new ManagedReleaseConfiguration( 'release', 'release.php' ) );
 		$blueprint = $this->blueprint( $branch, $release );
-		$service   = $this->service( $plugins, $themes, $provider );
+		$service   = $this->service( $this->plugins( false, installed_calls: $probes, managed_calls: $probes ), $this->never_probed_themes(), $this->provider( resolves: 0 ) );
 
 		if ( $conflict_first ) {
-			$result = $this->apply_row( $service, $blueprint, adopt: true, selected_rows: array( 0, 1 ) );
-			self::assertSame( 'skipped', $result['status'] );
-			self::assertStringContainsString( 'selected packages conflict', $result['message'] );
+			$this->assert_row_result( $this->apply_row( $service, $blueprint, adopt: true, selected_rows: array( 0, 1 ) ), 'skipped', message_contains: 'selected packages conflict' );
 			return;
 		}
 
-		self::assertSame( 'failed', $this->apply_row( $service, $blueprint, can_install: false, selected_rows: array( 0 ) )['status'] );
-		self::assertSame( 'skipped', $this->apply_row( $service, $blueprint, selected_rows: array( 0, 1 ) )['status'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, can_install: false, selected_rows: array( 0 ) ), 'failed' );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, selected_rows: array( 0, 1 ) ), 'skipped' );
 	}
 
 	/** @return iterable<string, array{bool}> */
@@ -306,38 +272,25 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_release_preview_verifies_repository_without_claiming_apply_time_readiness(): void {
-		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::once() )->method( 'is_installed' )->with( 'example/example.php' )->willReturn( true );
-		$plugins->expects( self::once() )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false );
-		$provider = $this->provider();
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$result = $this->service( $plugins, provider: $provider )->review( $this->blueprint( $this->release_package() ) )[0];
+		$plugins = $this->plugins( true, installed_calls: 1, managed_calls: 1, expected_file: 'example/example.php' );
+		$result  = $this->service( $plugins, provider: $this->provider( resolves: 1 ) )->review( $this->blueprint( $this->release_package() ) )[0];
 
-		self::assertSame( TargetPackageAction::ADOPT, $result->action );
-		self::assertSame( TargetPackageReason::NONE, $result->reason );
+		self::assertSame( array( TargetPackageAction::ADOPT, TargetPackageReason::NONE ), array( $result->action, $result->reason ) );
 	}
 
 	#[DataProvider( 'release_preview_candidate_cases' )]
 	public function test_release_install_preview_inspects_only_first_candidate( bool $first_fails ): void {
-		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( self::once() )->method( 'is_installed' )->with( 'example/example.php' )->willReturn( false );
-		$plugins->expects( self::once() )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false );
+		$plugins  = $this->plugins( false, installed_calls: 1, managed_calls: 1, expected_file: 'example/example.php' );
 		$provider = $this->release_provider();
 		$provider->expects( self::exactly( 3 ) )->method( 'resolve_repository' )->willReturn( $this->descriptor() );
 		$provider->expects( self::once() )->method( 'list_releases' )->willReturnCallback(
 			function ( RepositoryReference $reference ) use ( $first_fails ): array {
-				self::assertSame( 'owner/repository', $reference->locator );
-				self::assertSame( 'repository-id', $reference->provider_repository_id );
-				self::assertNull( $reference->credential_id );
-				self::assertFalse( $reference->private );
-				return $first_fails
-					? array(
-						'candidates' => array(
-							$this->raw_candidate( 'first', 'v1.2.3', '1.2.3', '2026-08-17T12:00:00Z' ),
-							$this->raw_candidate( 'second', 'v1.2.2', '1.2.2', '2026-08-16T12:00:00Z' ),
-						),
-					)
-					: $this->raw_candidate_list();
+				self::assertSame( array( 'owner/repository', 'repository-id', null, false ), array( $reference->locator, $reference->provider_repository_id, $reference->credential_id, $reference->private ) );
+				return array(
+					'candidates' => $first_fails
+						? array( $this->raw_candidate( 'first' ), $this->raw_candidate( 'second', 'v1.2.2', '1.2.2', '2026-08-16T12:00:00Z' ) )
+						: array( $this->raw_candidate( '42' ) ),
+				);
 			}
 		);
 		$provider->expects( self::once() )->method( 'resolve_release' )->willReturnCallback(
@@ -347,24 +300,19 @@ final class PortabilityApplicationServiceTest extends TestCase {
 					self::assertSame( 'first', $release_id );
 					throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 				}
-				self::assertSame( '42', $release_id );
-				self::assertSame( 'v1.2.3', $tag );
+				self::assertSame( array( '42', 'v1.2.3' ), array( $release_id, $tag ) );
 				return $this->raw_resolved_release( $release_id, (string) $tag );
 			}
 		);
 		$bridge = $first_fails ? null : $this->release_bridge(
-			on_inspect: static function ( string $type, string $release_id, string $tag, string $channel ): void {
-				self::assertSame( 'plugin', $type );
-				self::assertSame( '42', $release_id );
-				self::assertSame( 'v1.2.3', $tag );
-				self::assertSame( 'stable', $channel );
-			}
+			on_inspect: static fn ( string $type, string $release_id, string $tag, string $channel ) => self::assertSame( array( 'plugin', '42', 'v1.2.3', 'stable' ), array( $type, $release_id, $tag, $channel ) )
 		);
-		$facade = $this->prospective_facade( $provider, $plugins, release_bridge: $bridge );
-		$result = $this->service( $plugins, provider: $provider, prospective: $facade )->review( $this->blueprint( $this->release_package() ) )[0];
+		$result = $this->service( $plugins, provider: $provider, prospective: $this->prospective_facade( $provider, $plugins, release_bridge: $bridge ) )->review( $this->blueprint( $this->release_package() ) )[0];
 
-		self::assertSame( $first_fails ? TargetPackageAction::BLOCKED : TargetPackageAction::INSTALL, $result->action );
-		self::assertSame( $first_fails ? TargetPackageReason::RELEASE_UNAVAILABLE : TargetPackageReason::NONE, $result->reason );
+		self::assertSame(
+			$first_fails ? array( TargetPackageAction::BLOCKED, TargetPackageReason::RELEASE_UNAVAILABLE ) : array( TargetPackageAction::INSTALL, TargetPackageReason::NONE ),
+			array( $result->action, $result->reason )
+		);
 		if ( ! $first_fails ) {
 			self::assertSame( self::release_review(), $result->release_review );
 		}
@@ -379,12 +327,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	/** @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null $review */
 	#[DataProvider( 'invalid_release_reviews' )]
 	public function test_release_install_apply_refuses_missing_or_legacy_review_tuple_before_provider_or_credential_work( ?array $review ): void {
-		$provider = $this->provider();
-		$provider->expects( self::never() )->method( 'resolve_repository' );
-		$result = $this->apply_release_install( $this->service( $this->stub_plugins( false ), provider: $provider ), $review );
+		$result = $this->apply_release_install( $this->service( $this->plugins( false ), provider: $this->provider( resolves: 0 ) ), $review );
 
-		self::assertSame( 'skipped', $result['status'] );
-		self::assertSame( TargetPackageReason::RELEASE_REVIEW_CHANGED->message(), $result['message'] );
+		$this->assert_row_result( $result, 'skipped', message: TargetPackageReason::RELEASE_REVIEW_CHANGED->message() );
 	}
 
 	/** @return iterable<string, array{array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null}> */
@@ -395,19 +340,13 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'release_install_pre_acquire_refusals' )]
 	public function test_release_install_apply_refuses_stale_review_or_late_target_without_acquiring( bool $target_appears ): void {
-		$plugins = $this->createMock( PluginRepository::class );
-		$plugins->expects( $target_appears ? self::exactly( 2 ) : self::once() )->method( 'is_installed' )->with( 'example/example.php' )->willReturn( ...( $target_appears ? array( false, true ) : array( false ) ) );
-		$plugins->expects( $target_appears ? self::exactly( 2 ) : self::once() )->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false );
+		$plugins  = $this->plugins( $target_appears ? array( false, true ) : false, installed_calls: $target_appears ? 2 : 1, managed_calls: $target_appears ? 2 : 1, expected_file: 'example/example.php' );
 		$provider = $this->wired_release_provider( $target_appears ? '42' : 'fresh', $target_appears ? 1 : null, 1 );
 		$acquire  = 0;
 		$facade   = $this->prospective_facade( $provider, $plugins, release_bridge: $this->forbid_acquire_bridge( $acquire, 'Acquire must not run for a refused release install.' ) );
 		$result   = $this->apply_release_install( $this->service( $plugins, provider: $provider, prospective: $facade ), self::release_review( $target_appears ? '42' : 'reviewed' ) );
 
-		self::assertSame( 'skipped', $result['status'] );
-		self::assertSame( 'none', $result['credential_state'] );
-		if ( ! $target_appears ) {
-			self::assertSame( TargetPackageReason::RELEASE_REVIEW_CHANGED->message(), $result['message'] );
-		}
+		$this->assert_row_result( $result, 'skipped', 'none', message: $target_appears ? null : TargetPackageReason::RELEASE_REVIEW_CHANGED->message() );
 		self::assertSame( 0, $acquire );
 	}
 
@@ -419,40 +358,28 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'release_install_plugin_readback_cases' )]
 	public function test_release_install_apply_binds_reviewed_release_and_verifies_authoritative_readback( bool $mismatch ): void {
-		$state      = $this->install_state();
-		$mismatched = $this->release_managed_plugin( '' );
-		$mismatched->set_repository( new ManagedRepository( 'gh', 'owner/other', 'other-id', 'main', false, null ) );
+		$state         = $this->install_state();
 		$plugins       = $this->stateful_release_plugins(
 			$state,
-			$this->release_managed_plugin( '' ),
-			readback: $mismatch ? $mismatched : null,
+			$this->managed_plugin( version: '1.2.3', credential_id: '', source: PackageSource::RELEASE_ASSET ),
+			readback: $mismatch ? $this->managed_plugin( version: '1.2.3', locator: 'owner/other', repo_id: 'other-id', source: PackageSource::RELEASE_ASSET ) : null,
 			expect_adopt_once: ! $mismatch,
 			expect_readback_once: true,
-			on_adopt: static function ( Plugin $adopted ): void {
-				self::assertSame( DeploymentPolicy::DISABLED, $adopted->get_deployment_policy() );
-			}
+			on_adopt: static fn ( Plugin $adopted ) => self::assertSame( DeploymentPolicy::DISABLED, $adopted->get_deployment_policy() )
 		);
-		$provider      = $this->wired_release_provider( expected_resolve_release: 2 );
 		$acquire_calls = 0;
 		$expected_fp   = self::release_fingerprint();
 		$bridge        = $mismatch ? null : $this->release_bridge(
 			on_acquire: static function ( string $type, string $release_id, string $tag, ?string $fingerprint, string $channel ) use ( &$acquire_calls, $expected_fp ): void {
 				++$acquire_calls;
-				self::assertSame( 'plugin', $type );
-				self::assertSame( '42', $release_id );
-				self::assertSame( 'v1.2.3', $tag );
-				self::assertSame( $expected_fp, $fingerprint );
-				self::assertSame( 'stable', $channel );
+				self::assertSame( array( 'plugin', '42', 'v1.2.3', $expected_fp, 'stable' ), array( $type, $release_id, $tag, $fingerprint, $channel ) );
 			}
 		);
+		$provider      = $this->wired_release_provider( expected_resolve_release: 2 );
 		$facade        = $this->prospective_facade( $provider, $plugins, executor: $this->succeeding_executor( 'install_plugin', $state ), release_bridge: $bridge );
-		$result        = $this->apply_release_install(
-			$this->service( $plugins, provider: $provider, prospective: $facade, store: $this->release_store_returning() ),
-			self::release_review()
-		);
+		$result        = $this->apply_release_install( $this->service( $plugins, provider: $provider, prospective: $facade, store: $this->release_store_returning() ), self::release_review() );
 
-		self::assertSame( $mismatch ? 'failed' : 'installed', $result['status'] );
-		self::assertSame( 'none', $result['credential_state'] );
+		$this->assert_row_result( $result, $mismatch ? 'failed' : 'installed', 'none' );
 		if ( ! $mismatch ) {
 			self::assertSame( 1, $acquire_calls );
 		}
@@ -475,16 +402,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		string $expected_status,
 		string $expected_credential_state
 	): void {
-		$state        = $this->install_state();
-		$persisted_id = $target_id ?? 'persisted-id';
-		$plugins      = $reject_fresh ? $this->stub_plugins( false ) : $this->stateful_release_plugins( $state, $this->release_managed_plugin( $persisted_id ) );
-		$blueprint    = new PackageBlueprint( array( $this->release_package() ), array( $this->imported_credential() ) );
-		$persisted    = BlueprintCredentialAction::TARGET === $action;
-		$allowed_ids  = match ( true ) {
-			$persisted    => array( $persisted_id ),
-			$reject_fresh => array( 'temporary-id' ),
-			default       => array( 'temporary-id', 'persisted-id' ),
-		};
+		$state               = $this->install_state();
+		$persisted_id        = $target_id ?? 'persisted-id';
+		$plugins             = $reject_fresh ? $this->plugins( false ) : $this->stateful_release_plugins( $state, $this->managed_plugin( version: '1.2.3', credential_id: $persisted_id, source: PackageSource::RELEASE_ASSET ) );
+		$blueprint           = new PackageBlueprint( array( $this->release_package() ), array( $this->imported_credential() ) );
+		$persisted           = BlueprintCredentialAction::TARGET === $action;
+		$allowed_ids         = $persisted ? array( $persisted_id ) : ( $reject_fresh ? array( 'temporary-id' ) : array( 'temporary-id', 'persisted-id' ) );
 		$secrets             = $this->createMock( SecretsFile::class );
 		$acquire_calls       = 0;
 		$resolve_credentials = array();
@@ -494,21 +417,13 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		} else {
 			$secrets->expects( self::never() )->method( 'with_temporary_credential' );
 		}
-		if ( $persist_import ) {
-			$secrets->expects( self::once() )->method( 'import_credentials_if_absent' )->willReturnCallback(
-				static function () use ( &$persisted ): array {
-					$persisted = true;
-					return array( 'persisted-id' );
-				}
-			);
-		} else {
-			$secrets->expects( self::never() )->method( 'import_credentials_if_absent' );
-		}
-		$secrets->method( 'credential_profiles' )->willReturnCallback(
-			static function () use ( &$persisted, $persisted_id ): array {
-				return $persisted ? array( $persisted_id => array( 'id' => $persisted_id ) ) : array();
+		$secrets->expects( $this->invocation( $persist_import ? 1 : 0 ) )->method( 'import_credentials_if_absent' )->willReturnCallback(
+			static function () use ( &$persisted ): array {
+				$persisted = true;
+				return array( 'persisted-id' );
 			}
 		);
+		$secrets->method( 'credential_profiles' )->willReturnCallback( static fn (): array => $persisted ? array( $persisted_id => array( 'id' => $persisted_id ) ) : array() );
 		$secrets->method( 'credential_material' )->willReturnCallback(
 			fn ( ProviderCode|string $provider, ?string $id ): ?array => ( $reject_fresh || 'gh' === (string) $provider ) && in_array( $id, $allowed_ids, true )
 				? $this->secret_material( $id, source: 'temporary-id' === $id ? 'temporary' : 'file', provider: (string) $provider )
@@ -521,8 +436,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				self::assertSame( $expected_lookup_id, $actual );
 			}
 		};
-		$repo_rule = $reject_fresh ? $provider->expects( self::exactly( 6 ) )->method( 'resolve_repository' ) : $provider->method( 'resolve_repository' );
-		$repo_rule->willReturnCallback(
+		$provider->expects( $this->invocation( $reject_fresh ? 6 : null ) )->method( 'resolve_repository' )->willReturnCallback(
 			function ( RepositoryLookupRequest $request ) use ( $reject_fresh, $assert_id ): RepositoryDescriptor {
 				if ( $reject_fresh ) {
 					$assert_id( $request->credential_id );
@@ -530,16 +444,14 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return $this->descriptor( credential_id: $request->credential_id );
 			}
 		);
-		$list_rule = null !== $expected_lookup_id ? $provider->expects( self::exactly( 2 ) )->method( 'list_releases' ) : $provider->method( 'list_releases' );
-		$list_rule->willReturnCallback(
+		$provider->expects( $this->invocation( null !== $expected_lookup_id ? 2 : null ) )->method( 'list_releases' )->willReturnCallback(
 			function ( RepositoryReference $reference ) use ( $assert_id ): array {
 				$assert_id( $reference->credential_id );
-				return $this->raw_candidate_list();
+				return array( 'candidates' => array( $this->raw_candidate( '42' ) ) );
 			}
 		);
-		$inspections  = 0;
-		$resolve_rule = null !== $resolve_count ? $provider->expects( self::exactly( $resolve_count ) )->method( 'resolve_release' ) : $provider->method( 'resolve_release' );
-		$resolve_rule->willReturnCallback(
+		$inspections = 0;
+		$provider->expects( $this->invocation( $resolve_count ) )->method( 'resolve_release' )->willReturnCallback(
 			function ( RepositoryReference $reference ) use ( $reject_fresh, $assert_id, &$inspections, &$resolve_credentials ): array {
 				$resolve_credentials[] = $reference->credential_id;
 				$assert_id( $reference->credential_id );
@@ -563,13 +475,11 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$decisions = $this->credential_decisions( $action, $target_id );
 
 		$preview = $service->review( $blueprint, $decisions )[0];
-		self::assertSame( TargetPackageReason::NONE, $preview->reason );
-		self::assertSame( TargetPackageAction::INSTALL, $preview->action );
+		self::assertSame( array( TargetPackageReason::NONE, TargetPackageAction::INSTALL ), array( $preview->reason, $preview->action ) );
 		self::assertNotNull( $preview->release_review );
 
 		$result = $this->apply_row( $service, $blueprint, credential_decisions: $decisions, release_review: $preview->release_review );
-		self::assertSame( $expected_status, $result['status'], $result['message'] );
-		self::assertSame( $expected_credential_state, $result['credential_state'] );
+		$this->assert_row_result( $result, $expected_status, $expected_credential_state, label: $result['message'] );
 		if ( $reject_fresh ) {
 			self::assertSame( 0, $acquire_calls );
 		}
@@ -617,7 +527,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			new BlueprintPackage( 'theme', 'example-theme', 'Example Theme', 'gh', 'repository-id', 'owner/repository', '', null, $config )
 		);
 
-		self::assertSame( 'installed', $result['status'] );
+		$this->assert_row_result( $result, 'installed' );
 	}
 
 	#[DataProvider( 'release_install_failure_outcomes' )]
@@ -625,38 +535,23 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$state   = $this->install_state();
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturnCallback(
-			static function () use ( $code, $state ): bool {
-				if ( 'management_state_uncertain' === $code && (bool) $state->installed ) {
-					throw new RuntimeException( 'disk unreadable' );
-				}
-				return (bool) $state->installed;
-			}
+			static fn (): bool => 'management_state_uncertain' === $code && (bool) $state->installed
+				? throw new RuntimeException( 'disk unreadable' )
+				: (bool) $state->installed
 		);
 		$plugins->method( 'has_management_record' )->willReturn( false );
-		$plugins->method( 'installed_plugin_from_file' )->willReturn( $this->release_managed_plugin( '' ) );
+		$plugins->method( 'installed_plugin_from_file' )->willReturn( $this->managed_plugin( version: '1.2.3', credential_id: '', source: PackageSource::RELEASE_ASSET ) );
 		$plugins->method( 'adopt_release' )->willReturn(
 			'installed_but_unmanaged' === $code
 				? PackageMutationResult::failed( PackageStorageOperation::INSERT, 'ran_booster_storage_query_failed', 'Could not adopt release.' )
 				: PackageMutationResult::changed( PackageStorageOperation::INSERT )
 		);
 		$provider = $this->wired_release_provider();
-		$facade   = $this->prospective_facade(
-			$provider,
-			$plugins,
-			executor: $this->succeeding_executor( 'install_plugin', $state, expect_once: false ),
-			lock: $this->updater_lock( 'installation_cleanup_failed' !== $code ),
-			unresolved_attempt: static fn (): bool => 'operation_in_progress' === $code
-		);
-		$result   = $this->apply_release_install(
-			$this->service( $plugins, provider: $provider, prospective: $facade ),
-			self::release_review(),
-			$this->release_package( new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) )
-		);
+		$facade   = $this->prospective_facade( $provider, $plugins, executor: $this->succeeding_executor( 'install_plugin', $state, false ), lock: $this->updater_lock( 'installation_cleanup_failed' !== $code ), unresolved_attempt: static fn (): bool => 'operation_in_progress' === $code );
+		$result   = $this->apply_release_install( $this->service( $plugins, provider: $provider, prospective: $facade ), self::release_review(), $this->release_package( new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' ) ) );
 
-		self::assertSame( $expected_status, $result['status'] );
-		self::assertStringContainsString( $message, $result['message'] );
-		self::assertNotSame( 'installed', $result['status'] );
-		self::assertNotSame( 'adopted', $result['status'] );
+		$this->assert_row_result( $result, $expected_status, message_contains: $message );
+		self::assertNotContains( $result['status'], array( 'installed', 'adopted' ) );
 	}
 
 	/** @return iterable<string, array{string, string, string}> */
@@ -672,7 +567,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$writes  = 0;
 		$revoked = false;
 		$plugin  = $this->wp_plugin();
-		$plugins = $this->stub_plugins( true, false, $plugin );
+		$plugins = $this->plugins( true, plugin: $plugin );
 		$themes  = $this->createStub( ThemeRepository::class );
 		$plugins->method( 'adopt_release' )->willReturnCallback(
 			static function () use ( &$writes ): PackageMutationResult {
@@ -680,10 +575,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
 			}
 		);
-		$null_reread  = 'uncertain_null_reread' === $mode;
-		$is_uncertain = 'uncertain' === $mode || $null_reread;
+		$is_uncertain = 'uncertain' === $mode || 'uncertain_null_reread' === $mode;
 		$config       = new ManagedReleaseConfiguration( 'example', 'example.php' );
-		$store        = $this->release_store_returning( $null_reread ? null : $config );
+		$store        = $this->release_store_returning( 'uncertain_null_reread' === $mode ? null : $config );
 		$provider     = $this->wired_release_provider( '1', tag: 'v2.0.0', version: '2.0.0', published_at: '2026-01-01T00:00:00Z', credential_id: 'profile', homepage: 'https://github.com/', update_uri: 'https://github.com/owner/repository', details_url: 'https://github.com/owner/repository/releases/tag/v2.0.0' );
 		$bridge       = $this->release_bridge(
 			on_inspect: static function () use ( &$revoked, $mode ): void {
@@ -698,44 +592,34 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			}
 		);
 		$secrets->method( 'credential_material' )->willReturn( $this->secret_material( 'profile', 'synthetic-preview-material' ) );
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
-		$connection                              = new ActivityConnection();
-		$activity                                = new ActivityStore( $connection );
-		$lock                                    = $this->updater_lock( ! $is_uncertain );
-		$guard                                   = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
-		$tracking                                = $this->release_tracking_facade( $plugins, $themes, $provider, $store, $lock, $guard, $bridge );
-		$service                                 = $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, lock: $lock, guard: $guard, activity: $activity ), store: $store, secrets: $secrets, activity: $activity, tracking: $tracking );
-		$blueprint                               = $this->blueprint( $this->release_package( $config ) );
+		$connection = new ActivityConnection();
+		$activity   = $this->activity_store( $connection );
+		$lock       = $this->updater_lock( ! $is_uncertain );
+		$guard      = new RepositorySourceGuard( new RepositorySourceGuardDatabase(), $this->createStub( Database::class ) );
+		$tracking   = $this->release_tracking_facade( $plugins, $themes, $provider, $store, $lock, $guard, $bridge );
+		$service    = $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, lock: $lock, guard: $guard, activity: $activity ), store: $store, secrets: $secrets, activity: $activity, tracking: $tracking );
+		$blueprint  = $this->blueprint( $this->release_package( $config ) );
 
 		$item = $service->review( $blueprint, array(), array( 0 => 'profile' ) )[0];
-		self::assertSame( TargetPackageReason::NONE, $item->reason );
-		self::assertSame( TargetPackageAction::ADOPT, $item->action );
+		self::assertSame( array( TargetPackageReason::NONE, TargetPackageAction::ADOPT ), array( $item->reason, $item->action ) );
 
 		if ( 'revoked' === $mode ) {
-			$failure = self::assert_throws(
-				RuntimeException::class,
-				fn () => $this->apply_row( $service, $blueprint, 'adopt', target_credential_id: 'profile', adopt: true ),
-				'The final credential verification must refuse a revoked target profile.'
-			);
+			$failure = self::assert_throws( RuntimeException::class, fn () => $this->apply_row( $service, $blueprint, 'adopt', target_credential_id: 'profile', adopt: true ), 'The final credential verification must refuse a revoked target profile.' );
 			self::assertStringContainsString( 'not ready for published release tracking', $failure->getMessage() );
 			self::assertSame( 0, $writes );
 			return;
 		}
 
 		$result = $this->apply_row( $service, $blueprint, 'adopt', target_credential_id: 'profile', adopt: true );
+		self::assertSame( 1, $writes );
 		if ( $is_uncertain ) {
-			self::assertSame( 'failed', $result['status'] );
-			self::assertStringContainsString( 'could not confirm whether the release was connected', $result['message'] );
-			self::assertNotSame( 'adopted', $result['status'] );
-			self::assertSame( 1, $writes );
+			$this->assert_row_result( $result, 'failed', message_contains: 'could not confirm whether the release was connected' );
 			self::assertCount( 0, $connection->inserted, 'Uncertain lock release must write ZERO Activity rows.' );
 			return;
 		}
 
-		self::assertSame( 'adopted', $result['status'] );
-		self::assertSame( 1, $writes );
-		self::assertSame( PackageSource::RELEASE_ASSET, $plugin->get_source() );
-		self::assertSame( DeploymentPolicy::DISABLED, $plugin->get_deployment_policy() );
+		$this->assert_row_result( $result, 'adopted' );
+		self::assertSame( array( PackageSource::RELEASE_ASSET, DeploymentPolicy::DISABLED ), array( $plugin->get_source(), $plugin->get_deployment_policy() ) );
 	}
 
 	/** @return iterable<string, array{string}> */
@@ -749,16 +633,10 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	/** @param array<int, mixed>|null $selection */
 	#[DataProvider( 'invalid_row_or_selection_cases' )]
 	public function test_invalid_row_or_selection_refuses_before_local_or_provider_probe( int $row, ?array $selection ): void {
-		$plugins  = $this->createMock( PluginRepository::class );
-		$themes   = $this->createMock( ThemeRepository::class );
-		$provider = $this->provider();
-		$plugins->expects( self::never() )->method( 'is_installed' );
-		$plugins->expects( self::never() )->method( 'has_management_record' );
-		$themes->expects( self::never() )->method( 'is_installed' );
-		$provider->expects( self::never() )->method( 'resolve_repository' );
+		$service = $this->service( $this->plugins( false, installed_calls: 0, managed_calls: 0 ), $this->never_probed_themes(), $this->provider( resolves: 0 ) );
 
 		$this->expectException( InvalidArgumentException::class );
-		$this->apply_row( $this->service( $plugins, $themes, $provider ), $this->blueprint(), row: $row, adopt: true, selected_rows: $selection );
+		$this->apply_row( $service, $this->blueprint(), row: $row, adopt: true, selected_rows: $selection );
 	}
 
 	/** @return iterable<string, array{int, array<int, mixed>|null}> */
@@ -777,8 +655,6 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	#[DataProvider( 'package_counts' )]
 	public function test_sequential_apply_classifies_each_selected_package_once( int $count ): void {
 		$plugins     = $this->createMock( PluginRepository::class );
-		$themes      = $this->createMock( ThemeRepository::class );
-		$provider    = $this->provider();
 		$packages    = array_map( fn ( int $index ): BlueprintPackage => $this->package( 'example-' . $index . '/example.php' ), range( 0, $count - 1 ) );
 		$identifiers = array();
 		$plugins->expects( self::exactly( $count ) )->method( 'is_installed' )->willReturnCallback(
@@ -788,14 +664,11 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			}
 		);
 		$plugins->expects( self::exactly( $count ) )->method( 'has_management_record' )->willReturn( false );
-		$themes->expects( self::never() )->method( 'is_installed' );
-		$themes->expects( self::never() )->method( 'has_management_record' );
-		$provider->expects( self::never() )->method( 'resolve_repository' );
-		$service   = $this->service( $plugins, $themes, $provider );
+		$service   = $this->service( $plugins, $this->never_probed_themes( forbid_managed: true ), $this->provider( resolves: 0 ) );
 		$blueprint = $this->blueprint( ...$packages );
 
 		foreach ( $packages as $row => $package ) {
-			self::assertSame( 'failed', $this->apply_row( $service, $blueprint, row: $row, can_install: false )['status'], $package->identifier );
+			$this->assert_row_result( $this->apply_row( $service, $blueprint, row: $row, can_install: false ), 'failed', label: $package->identifier );
 		}
 		self::assertSame( array_map( static fn ( BlueprintPackage $package ): string => $package->identifier, $packages ), $identifiers );
 	}
@@ -808,55 +681,27 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_unrelated_theme_probe_cannot_abort_or_mutate_the_selected_plugin_review(): void {
-		$plugins  = $this->createMock( PluginRepository::class );
-		$themes   = $this->createMock( ThemeRepository::class );
-		$provider = $this->provider();
-		$plugins->expects( self::once() )->method( 'is_installed' )->willReturn( false );
-		$plugins->expects( self::once() )->method( 'has_management_record' )->willReturn( false );
-		$themes->expects( self::never() )->method( 'is_installed' );
-		$themes->method( 'is_installed' )->willReturnCallback(
-			static function (): never {
-				throw PackageStorageFailure::query_failed();
-			}
-		);
-		$provider->expects( self::never() )->method( 'resolve_repository' );
-		$blueprint = $this->blueprint(
-			$this->package( 'other-theme', 'theme', repository_id: 'other-id', repository: 'owner/other', name: 'Other' ),
-			$this->package()
-		);
-		$result    = $this->apply_row( $this->service( $plugins, $themes, $provider ), $blueprint, 'adopt', row: 1, adopt: true );
+		$blueprint = $this->blueprint( $this->package( 'other-theme', 'theme', repository_id: 'other-id', repository: 'owner/other', name: 'Other' ), $this->package() );
+		$service   = $this->service( $this->plugins( false, installed_calls: 1, managed_calls: 1 ), $this->never_probed_themes( throw_on_call: true ), $this->provider( resolves: 0 ) );
 
-		self::assertSame( 'skipped', $result['status'] );
-		self::assertStringContainsString( 'changed since review', $result['message'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'adopt', row: 1, adopt: true ), 'skipped', message_contains: 'changed since review' );
 	}
 
 	public function test_selected_database_failure_still_aborts_before_provider_access(): void {
-		$plugins  = $this->createStub( PluginRepository::class );
-		$provider = $this->provider();
+		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturn( false );
 		$plugins->method( 'has_management_record' )->willThrowException( PackageStorageFailure::unsupported_database() );
-		$provider->expects( self::never() )->method( 'resolve_repository' );
 
 		$this->expectException( PackageStorageFailure::class );
 		$this->expectExceptionMessage( 'database requirements' );
-		$this->apply_row( $this->service( $plugins, provider: $provider ), $this->blueprint(), adopt: true );
+		$this->apply_row( $this->service( $plugins, provider: $this->provider( resolves: 0 ) ), $this->blueprint(), adopt: true );
 	}
 
 	#[DataProvider( 'early_refusals' )]
 	public function test_capability_and_consent_refusals_precede_provider_access( bool $installed, bool $adopt, bool $can_install, string $status, ?bool $can_adopt = null ): void {
-		$provider = $this->provider();
-		$provider->expects( self::never() )->method( 'resolve_repository' );
-		$result = $this->apply_row(
-			$this->service( $this->stub_plugins( $installed ), provider: $provider ),
-			$this->blueprint(),
-			$installed ? 'adopt' : 'install',
-			adopt: $adopt,
-			can_install: $can_install,
-			can_adopt: $can_adopt
-		);
+		$result = $this->apply_row( $this->service( $this->plugins( $installed ), provider: $this->provider( resolves: 0 ) ), $this->blueprint(), $installed ? 'adopt' : 'install', adopt: $adopt, can_install: $can_install, can_adopt: $can_adopt );
 
-		self::assertSame( $status, $result['status'] );
-		self::assertSame( 'none', $result['credential_state'] );
+		$this->assert_row_result( $result, $status, 'none' );
 	}
 
 	/** @return iterable<string, array{bool, bool, bool, string, ?bool}> */
@@ -873,16 +718,11 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'provider_identity_mismatch_cases' )]
 	public function test_provider_identity_mismatch_refuses_without_package_mutation( bool $installed, string $action, bool $adopt, ?bool $can_adopt ): void {
-		$plugins  = $this->createMock( PluginRepository::class );
-		$provider = $this->provider();
-		$plugins->method( 'is_installed' )->willReturn( $installed );
-		$plugins->method( 'has_management_record' )->willReturn( false );
+		$plugins = $this->plugins( $installed );
 		$plugins->expects( self::never() )->method( 'installed_plugin_from_file' );
-		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturn( $this->descriptor( 'different-id' ) );
-		$result = $this->apply_row( $this->service( $plugins, provider: $provider ), $this->blueprint(), $action, adopt: $adopt, can_adopt: $can_adopt );
+		$service = $this->service( $plugins, provider: $this->provider( resolves: 1, descriptor: $this->descriptor( 'different-id' ) ) );
 
-		self::assertSame( 'skipped', $result['status'] );
-		self::assertSame( 'none', $result['credential_state'] );
+		$this->assert_row_result( $this->apply_row( $service, $this->blueprint(), $action, adopt: $adopt, can_adopt: $can_adopt ), 'skipped', 'none' );
 	}
 
 	/** @return iterable<string, array{bool, string, bool, ?bool}> */
@@ -893,12 +733,10 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'apply_entrypoints' )]
 	public function test_provider_callback_cannot_bypass_fresh_installed_target_lookup( bool $candidate ): void {
-		$plugins  = $this->createMock( PluginRepository::class );
+		$plugins  = $this->plugins( true );
 		$themes   = $this->createStub( ThemeRepository::class );
 		$provider = $this->provider();
 		$changed  = (object) array( 'value' => false );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( false );
 		$plugins->expects( self::once() )->method( 'installed_plugin_from_file' )->willReturnCallback(
 			static function () use ( &$changed ): never {
 				self::assertTrue( $changed->value );
@@ -912,7 +750,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return $this->descriptor();
 			}
 		);
-		$service = $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, lock: $this->strict_updater_lock() ) );
+		$service = $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, lock: $this->updater_lock( strict: true ) ) );
 
 		$this->expectException( RuntimeException::class );
 		$this->expectExceptionMessage( 'Selected target changed during provider verification.' );
@@ -934,16 +772,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	#[DataProvider( 'source_failures' )]
 	public function test_post_provider_source_admission_failure_prevents_adoption( bool $unsupported ): void {
-		$plugins   = $this->createMock( PluginRepository::class );
+		$plugins   = $this->plugins( true );
 		$themes    = $this->createStub( ThemeRepository::class );
 		$provider  = $this->provider();
 		$database  = new RepositorySourceGuardDatabase();
 		$lifecycle = $this->createMock( Database::class );
-		$plugins->method( 'is_installed' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->willReturn( false );
-		$installed = $this->wp_plugin();
-		$installed->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', false, null ) );
-		$plugins->expects( self::once() )->method( 'installed_plugin_from_file' )->willReturn( $installed );
+		$plugins->expects( self::once() )->method( 'installed_plugin_from_file' )->willReturn( $this->managed_plugin() );
 		$plugins->expects( self::never() )->method( 'adopt' );
 		$provider->expects( self::once() )->method( 'resolve_repository' )->willReturnCallback(
 			function () use ( $database ): RepositoryDescriptor {
@@ -961,7 +795,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		if ( $unsupported ) {
 			$ready->willThrowException( PackageStorageFailure::unsupported_database() );
 		}
-		$operations = $this->operations( $plugins, $themes, lock: $this->strict_updater_lock(), guard: new RepositorySourceGuard( $database, $lifecycle ) );
+		$operations = $this->operations( $plugins, $themes, lock: $this->updater_lock( strict: true ), guard: new RepositorySourceGuard( $database, $lifecycle ) );
 
 		$this->expectException( PackageStorageFailure::class );
 		$this->expectExceptionMessage( $unsupported ? 'database requirements' : 'already supplies releases' );
@@ -975,20 +809,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_blueprint_preview_writes_nothing_while_explicit_adoption_adopts_without_fake_form_arrays(): void {
-		$installed      = $this->wp_plugin();
 		$adopted_writes = 0;
-		$plugins        = $this->createMock( PluginRepository::class );
-		$plugins->method( 'is_installed' )->with( 'example/example.php' )->willReturn( true );
-		$plugins->method( 'has_management_record' )->with( 'example/example.php' )->willReturn( false );
-		$plugins->method( 'installed_plugin_from_file' )->with( 'example/example.php' )->willReturn( $installed );
-		$plugins->method( 'booster_plugin_from_file' )->with( 'example/example.php' )->willReturn( $installed );
+		$plugins        = $this->plugins( true, expected_file: 'example/example.php', plugin: $this->wp_plugin() );
 		$plugins->expects( self::once() )->method( 'adopt' )->willReturnCallback(
 			static function ( Plugin $plugin ) use ( &$adopted_writes ): PackageMutationResult {
 				++$adopted_writes;
-				self::assertSame( 'example/example.php', $plugin->get_identifier() );
-				self::assertSame( 'persisted-pat', $plugin->get_credential_id() );
-				self::assertTrue( (bool) $plugin->is_private() );
-				self::assertSame( DeploymentPolicy::DISABLED, $plugin->get_deployment_policy() );
+				self::assertSame( array( 'example/example.php', 'persisted-pat', true, DeploymentPolicy::DISABLED ), array( $plugin->get_identifier(), $plugin->get_credential_id(), (bool) $plugin->is_private(), $plugin->get_deployment_policy() ) );
 				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
 			}
 		);
@@ -1006,29 +832,22 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			}
 		);
 		$provider = $this->provider();
-		$provider->method( 'resolve_repository' )->willReturnCallback(
-			fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor( is_private: true, credential_id: $request->credential_id )
-		);
+		$provider->method( 'resolve_repository' )->willReturnCallback( fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor( is_private: true, credential_id: $request->credential_id ) );
 		$service   = $this->service( $plugins, $themes, $provider, $this->operations( $plugins, $themes, $coordinator ), secrets: $secrets );
 		$blueprint = new PackageBlueprint( array( $this->package() ), array( $this->imported_credential() ) );
 		$decisions = $this->credential_decisions();
 
 		// 1. Preview performs zero management, credential, or filesystem writes.
 		self::assertSame( TargetPackageAction::ADOPT, $service->review( $blueprint, $decisions )[0]->action );
-		self::assertSame( 0, $adopted_writes );
-		self::assertSame( 0, $persisted_credentials );
+		self::assertSame( array( 0, 0 ), array( $adopted_writes, $persisted_credentials ) );
 
 		// 2. Apply without explicit adoption consent skips with zero writes.
-		self::assertSame( 'skipped', $this->apply_row( $service, $blueprint, 'adopt', credential_decisions: $decisions )['status'] );
-		self::assertSame( 0, $adopted_writes );
-		self::assertSame( 0, $persisted_credentials );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'adopt', credential_decisions: $decisions ), 'skipped' );
+		self::assertSame( array( 0, 0 ), array( $adopted_writes, $persisted_credentials ) );
 
 		// 3. Explicit adoption imports the credential and persists the disabled management record.
-		$adopted = $this->apply_row( $service, $blueprint, 'adopt', credential_decisions: $decisions, adopt: true );
-		self::assertSame( 'adopted', $adopted['status'] );
-		self::assertSame( 'transferred_available', $adopted['credential_state'] );
-		self::assertSame( 1, $adopted_writes );
-		self::assertSame( 1, $persisted_credentials );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'adopt', credential_decisions: $decisions, adopt: true ), 'adopted', 'transferred_available' );
+		self::assertSame( array( 1, 1 ), array( $adopted_writes, $persisted_credentials ) );
 	}
 
 	public function test_previously_valid_candidate_and_blueprint_reviews_are_refused_when_target_changes(): void {
@@ -1051,74 +870,63 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		// Target repository identity moves after review: apply_candidate refuses with review_changed.
 		$target->repo_id = 'repository-id-changed';
 		$applied         = $service->apply_candidate( $candidate, $review->fingerprint );
-		self::assertSame( PortabilityApplyResult::BLOCKED, $applied->status );
-		self::assertSame( 'review_changed', $applied->reason );
-		self::assertFalse( $applied->target_verified );
+		self::assertSame( array( PortabilityApplyResult::BLOCKED, 'review_changed', false ), array( $applied->status, $applied->reason, $applied->target_verified ) );
 
 		// Blueprint branch review changes from adopt to install when package disappears: apply refuses.
 		$target->repo_id = 'repository-id';
 		$blueprint       = $this->blueprint();
 		self::assertSame( TargetPackageAction::ADOPT, $service->review( $blueprint )[0]->action );
 		$target->installed = false;
-		$result            = $this->apply_row( $service, $blueprint, 'adopt', adopt: true );
-		self::assertSame( 'skipped', $result['status'] );
-		self::assertStringContainsString( 'changed since review', $result['message'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'adopt', adopt: true ), 'skipped', message_contains: 'changed since review' );
 	}
 
 	public function test_blueprint_release_review_and_apply_refuse_unauthorized_actor_on_internal_facade(): void {
-		$plugins  = $this->stub_plugins( false );
+		$plugins  = $this->plugins( false );
 		$provider = $this->release_provider();
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
 		$provider->expects( self::never() )->method( 'list_releases' );
 		$provider->expects( self::never() )->method( 'resolve_release' );
 		$executor = $this->createMock( WordPressCorePackageExecutor::class );
 		$executor->expects( self::never() )->method( 'install_plugin' );
-		$facade    = $this->prospective_facade( $provider, $plugins, executor: $executor, can_manage: false );
-		$service   = $this->service( $plugins, provider: $provider, prospective: $facade );
+		$service   = $this->service( $plugins, provider: $provider, prospective: $this->prospective_facade( $provider, $plugins, executor: $executor, can_manage: false ) );
 		$blueprint = $this->blueprint( $this->release_package() );
 
 		$plan = $service->review( $blueprint );
-		self::assertSame( TargetPackageAction::BLOCKED, $plan[0]->action );
-		self::assertNull( $plan[0]->release_review );
-		self::assertSame( 'skipped', $this->apply_row( $service, $blueprint, release_review: self::release_review() )['status'] );
+		self::assertSame( array( TargetPackageAction::BLOCKED, null ), array( $plan[0]->action, $plan[0]->release_review ) );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, release_review: self::release_review() ), 'skipped' );
 	}
 
 	public function test_transporter_apply_reuses_delegated_owners_records_failures_and_unconfirmed_and_skips_no_change_or_skipped(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
-		$connection                              = new InMemoryActivityConnection();
-		$activity                                = new ActivityStore( $connection );
+		$connection = new InMemoryActivityConnection();
+		$activity   = $this->activity_store( $connection );
 		/** @var list<array<string, mixed>> $heard */
 		$heard = array();
 		$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = static function ( array $record ) use ( &$heard ): void {
 			$heard[] = $record;
 		};
 
-		// 1. Branch adoption through Transporter: exactly ONE package.adopt row (no duplicate).
+		// 1. Branch adoption: review/skipped/unauthorized write ZERO rows; adoption writes ONE package.adopt row.
 		$plugin = $this->wp_plugin();
 		$plugin->set_adoption_token( 'gh:repository-id:11111111-1111-4111-8111-111111111111' );
-		$plugins = $this->stub_plugins( true, false, $plugin );
+		$plugins = $this->plugins( true, plugin: $plugin );
 		$plugins->method( 'adopt' )->willReturn( PackageMutationResult::changed( PackageStorageOperation::INSERT ) );
 		$themes     = $this->createStub( ThemeRepository::class );
 		$operations = $this->operations( $plugins, $themes, activity: $activity );
-		$provider   = $this->provider();
-		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$blueprint = $this->blueprint();
-		$service   = $this->service( $plugins, $themes, $provider, $operations, activity: $activity );
+		$provider   = $this->provider( resolves: true );
+		$blueprint  = $this->blueprint();
+		$service    = $this->service( $plugins, $themes, $provider, $operations, activity: $activity );
 
-		// Review/Preview, skipped (adopt unchecked), and unauthorized ($can_install = false) write ZERO Activity rows.
 		$service->review( $blueprint );
-		self::assertSame( 'skipped', $this->apply_row( $service, $blueprint, 'adopt' )['status'] );
-		self::assertSame( 'failed', $this->apply_row( $service, $blueprint, 'adopt', adopt: true, can_install: false )['status'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'adopt' ), 'skipped' );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'adopt', adopt: true, can_install: false ), 'failed' );
 		self::assertCount( 0, $connection->rows );
 
-		// Selected Branch adoption writes EXACTLY ONE package.adopt row (no duplicate blueprint.apply row).
-		self::assertSame( 'adopted', $this->apply_row( $service, $blueprint, 'adopt', adopt: true )['status'] );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'adopt', adopt: true ), 'adopted' );
 		self::assertCount( 1, $connection->rows );
 		self::assertSame( 'package.adopt', $connection->rows[0]['operation'] );
 
 		// 2. Already-managed no-change row writes ZERO Activity rows.
-		$managed_service = $this->service( $this->stub_plugins( true, true, $plugin ), $themes, $provider, $operations, activity: $activity );
-		self::assertSame( 'unchanged', $this->apply_row( $managed_service, $blueprint, 'managed' )['status'] );
+		$this->assert_row_result( $this->apply_row( $this->service( $this->plugins( true, true, plugin: $plugin ), $themes, $provider, $operations, activity: $activity ), $blueprint, 'managed' ), 'unchanged' );
 		self::assertCount( 1, $connection->rows );
 
 		// 3. Prospective Release install: verified install writes ONE package.install row;
@@ -1128,45 +936,41 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$release_provider = $this->wired_release_provider();
 		$facade           = $this->prospective_facade( $release_provider, $release_plugins, executor: $this->succeeding_executor( 'install_plugin', $state, false ), activity: $activity );
 		$release_store    = $this->release_store_returning();
-		$release_service  = $this->service( $release_plugins, $themes, $release_provider, prospective: $facade, store: $release_store, activity: $activity );
 
-		self::assertSame( 'installed', $this->apply_release_install( $release_service, self::release_review() )['status'] );
+		$this->assert_row_result( $this->apply_release_install( $this->service( $release_plugins, $themes, $release_provider, prospective: $facade, store: $release_store, activity: $activity ), self::release_review() ), 'installed' );
 		self::assertCount( 2, $connection->rows );
 		self::assertSame( 'package.install', $connection->rows[1]['operation'] );
 
-		// Force post-delegation target_verified() mismatch (reread configuration is null).
 		$state->installed = false;
 		$state->managed   = false;
-		$mismatch_service = $this->service( $release_plugins, $themes, $release_provider, prospective: $facade, store: $this->release_store_returning( null ), activity: $activity );
-		self::assertSame( 'failed', $this->apply_release_install( $mismatch_service, self::release_review() )['status'] );
+		$this->assert_row_result( $this->apply_release_install( $this->service( $release_plugins, $themes, $release_provider, prospective: $facade, store: $this->release_store_returning( null ), activity: $activity ), self::release_review() ), 'failed' );
 		self::assertCount( 4, $connection->rows );
 		self::assertSame( 'package.install', $connection->rows[2]['operation'] );
 		self::assertSame( array( 'blueprint.apply', 'incomplete', 'blueprint.verification_unconfirmed' ), array( $connection->rows[3]['operation'], $connection->rows[3]['status'], $connection->rows[3]['stage'] ) );
 		self::assertCount( 4, $heard );
-		self::assertSame( array( 'blueprint.apply', 'needs_attention', 'blueprint.verification_unconfirmed' ), array( $heard[3]['operation'] ?? null, $heard[3]['status'] ?? null, $heard[3]['reason'] ?? null ) );
+		self::assertArrayHasKey( 'operation', $heard[3] );
+		self::assertArrayHasKey( 'status', $heard[3] );
+		self::assertArrayHasKey( 'reason', $heard[3] );
+		self::assertSame( array( 'blueprint.apply', 'needs_attention', 'blueprint.verification_unconfirmed' ), array( $heard[3]['operation'], $heard[3]['status'], $heard[3]['reason'] ) );
 
 		// 4. Non-delegated Apply rejection (stale candidate fingerprint) records ONE blueprint.apply rejected row.
-		$state->installed  = false;
-		$state->managed    = false;
-		$no_facade_service = $this->service( $release_plugins, $themes, $release_provider, store: $release_store, activity: $activity );
-		$failed_apply      = $no_facade_service->apply_candidate(
+		$state->installed = false;
+		$state->managed   = false;
+		$failed_apply     = $this->service( $release_plugins, $themes, $release_provider, store: $release_store, activity: $activity )->apply_candidate(
 			new PortabilityCandidate( 'plugin', 'example/example.php', 'Example', 'gh', 'owner/repository', 'main' ),
 			'stale-fingerprint'
 		);
-		self::assertSame( 'blocked', $failed_apply->status );
-		self::assertSame( 'review_changed', $failed_apply->reason );
+		self::assertSame( array( 'blocked', 'review_changed' ), array( $failed_apply->status, $failed_apply->reason ) );
 		self::assertCount( 5, $connection->rows );
 		self::assertSame( array( 'blueprint.apply', 'rejected', 'review_changed' ), array( $connection->rows[4]['operation'], $connection->rows[4]['status'], $connection->rows[4]['reason'] ) );
 	}
 
 	public function test_transporter_apply_records_post_install_reread_throws_storage_failures_pre_recorder_refusals_and_credential_only_failures(): void {
-		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
-		$connection                              = new ActivityConnection();
-		$activity                                = new ActivityStore( $connection );
-		$themes                                  = $this->createStub( ThemeRepository::class );
-		$provider                                = $this->provider();
-		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor() );
-		$blueprint = $this->blueprint();
+		$connection = new ActivityConnection();
+		$activity   = $this->activity_store( $connection );
+		$themes     = $this->createStub( ThemeRepository::class );
+		$provider   = $this->provider( resolves: true );
+		$blueprint  = $this->blueprint();
 
 		// 1. Initial storage exception: authorized caller records blueprint.apply/apply_failed; unauthorized ($can_install=false) writes ZERO rows.
 		$failing_plugins = $this->createStub( PluginRepository::class );
@@ -1184,19 +988,17 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$state            = $this->install_state();
 		$reread_plugins   = $this->stateful_release_plugins( $state, $this->wp_plugin( version: '1.2.3' ), readback_throw: new RuntimeException( 'post-install reread failed' ) );
 		$release_provider = $this->wired_release_provider();
-		$facade           = $this->prospective_facade( $release_provider, $reread_plugins, executor: $this->succeeding_executor( 'install_plugin', $state, false ), activity: $activity );
-		$reread_service   = $this->service( $reread_plugins, $themes, $release_provider, prospective: $facade, store: $this->release_store_returning(), activity: $activity );
+		$reread_service   = $this->service( $reread_plugins, $themes, $release_provider, prospective: $this->prospective_facade( $release_provider, $reread_plugins, executor: $this->succeeding_executor( 'install_plugin', $state, false ), activity: $activity ), store: $this->release_store_returning(), activity: $activity );
 
 		self::assert_throws( RuntimeException::class, fn () => $this->apply_release_install( $reread_service, self::release_review() ) );
 		self::assertCount( 3, $connection->inserted );
-		self::assertSame( 'package.install', $connection->inserted[1]['operation'] );
-		self::assertSame( 'blueprint.apply', $connection->inserted[2]['operation'] );
+		self::assertSame( array( 'package.install', 'blueprint.apply' ), array( $connection->inserted[1]['operation'], $connection->inserted[2]['operation'] ) );
 		$progress = array_values( array_filter( $connection->prepared, static fn ( array $p ): bool => str_contains( $p['sql'], 'SET stage = %s' ) ) );
 		self::assertCount( 1, $progress );
 		self::assertSame( 'blueprint.verification_unconfirmed', $progress[0]['args'][0] );
 
 		// 3. Pre-recorder adoption refusal (WP Pusher coexistence via real PackageOperationService) records blueprint.apply/apply_rejected.
-		$adopt_plugins                                   = $this->stub_plugins( true, false );
+		$adopt_plugins                                   = $this->plugins( true );
 		$refusal_service                                 = $this->service( $adopt_plugins, $themes, $provider, $this->operations( $adopt_plugins, $themes, activity: $activity ), activity: $activity );
 		$GLOBALS['ran_booster_wp_pusher_active_plugins'] = array( WpPusherCoexistencePolicy::WP_PUSHER_PLUGIN );
 		self::assert_throws( RuntimeException::class, fn () => $this->apply_row( $refusal_service, $blueprint, 'adopt', adopt: true ) );
@@ -1205,14 +1007,9 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		self::assertSame( 'blueprint.apply', $connection->inserted[3]['operation'] );
 
 		// 4. Failed credential-only import with $can_install = false (authorized by separate credential authority) records blueprint.apply/credential_store_unavailable.
-		$managed_plugin = $this->wp_plugin();
-		$managed_plugin->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', true ) );
 		$credential_bp = new PackageBlueprint( array( $this->package() ), array( $this->imported_credential( 'test-secret-value', 'Team Token', 'token' ) ) );
-		$cred_service  = $this->service( $this->stub_plugins( true, true, $managed_plugin ), $themes, $provider, secrets: new SecretsFile( null, array(), new ProviderSecretPolicyCatalog() ), activity: $activity );
-		self::assert_throws(
-			LocalSecretStoreUnavailable::class,
-			fn () => $this->apply_row( $cred_service, $credential_bp, 'managed', credential_decisions: $this->credential_decisions(), can_install: false )
-		);
+		$cred_service  = $this->service( $this->plugins( true, true, plugin: $this->managed_plugin( is_private: true ) ), $themes, $provider, secrets: new SecretsFile( null, array(), new ProviderSecretPolicyCatalog() ), activity: $activity );
+		self::assert_throws( LocalSecretStoreUnavailable::class, fn () => $this->apply_row( $cred_service, $credential_bp, 'managed', credential_decisions: $this->credential_decisions(), can_install: false ) );
 		self::assertCount( 5, $connection->inserted );
 		self::assertSame( 'blueprint.apply', $connection->inserted[4]['operation'] );
 
@@ -1229,30 +1026,22 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	public function test_already_managed_releases_package_supports_credential_only_recovery(): void {
-		$config = new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' );
-		$plugin = $this->wp_plugin();
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', '', true ) );
-		$plugin->set_source( PackageSource::RELEASE_ASSET, 1 );
+		$config   = new ManagedReleaseConfiguration( 'example', 'example.php', 'stable' );
+		$plugin   = $this->managed_plugin( branch: '', is_private: true, source: PackageSource::RELEASE_ASSET );
 		$provider = $this->provider();
-		$provider->method( 'resolve_repository' )->willReturnCallback(
-			fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor( is_private: true, credential_id: $request->credential_id )
-		);
+		$provider->method( 'resolve_repository' )->willReturnCallback( fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor( is_private: true, credential_id: $request->credential_id ) );
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->method( 'assert_managed_storage_ready' );
 		$this->configure_temporary_credential( $secrets, temp_id: 'temp-id' );
 		$secrets->method( 'credential_material' )->willReturn( $this->secret_material( 'temp-id', 'synthetic-secret', 'temporary' ) );
 		$secrets->expects( self::once() )->method( 'import_credentials_if_absent' )->willReturn( array( 'imported-release-profile' ) );
-		$service   = $this->service( $this->stub_plugins( true, true, $plugin ), provider: $provider, store: $this->release_store_returning( $config ), secrets: $secrets );
+		$service   = $this->service( $this->plugins( true, true, plugin: $plugin ), provider: $provider, store: $this->release_store_returning( $config ), secrets: $secrets );
 		$blueprint = new PackageBlueprint( array( $this->release_package( $config ) ), array( $this->imported_credential( 'synthetic-secret', 'Release token' ) ) );
 		$decisions = $this->credential_decisions();
 
 		$reviewed = $service->review( $blueprint, $decisions );
-		self::assertSame( TargetPackageAction::MANAGED, $reviewed[0]->action );
-		self::assertSame( TargetPackageReason::ALREADY_MANAGED, $reviewed[0]->reason );
-
-		$applied = $this->apply_row( $service, $blueprint, 'managed', credential_decisions: $decisions, can_install: false );
-		self::assertSame( 'credential_available', $applied['status'] );
-		self::assertSame( 'transferred_available', $applied['credential_state'] );
+		self::assertSame( array( TargetPackageAction::MANAGED, TargetPackageReason::ALREADY_MANAGED ), array( $reviewed[0]->action, $reviewed[0]->reason ) );
+		$this->assert_row_result( $this->apply_row( $service, $blueprint, 'managed', credential_decisions: $decisions, can_install: false ), 'credential_available', 'transferred_available' );
 	}
 
 	/** @param list<string> $active_plugins */
@@ -1261,11 +1050,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$plugins = $this->createStub( PluginRepository::class );
 		$plugins->method( 'is_installed' )->willReturnCallback( static fn ( string $id ): bool => 'adopt/adopt.php' === $id || 'managed/managed.php' === $id );
 		$plugins->method( 'has_management_record' )->willReturnCallback( static fn ( string $id ): bool => 'managed/managed.php' === $id );
-		$managed_plugin = $this->wp_plugin( 'managed/managed.php', 'Managed' );
-		$managed_plugin->set_repository( new ManagedRepository( 'gh', 'owner/managed', 'repo-managed', 'main', false ) );
-		$plugins->method( 'booster_plugin_from_file' )->willReturn( $managed_plugin );
-		$provider = $this->provider();
-		$provider->method( 'resolve_repository' )->willReturn( new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/adopt', 'adopt', 'repo-adopt', false, 'main', null ) );
+		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_plugin( file: 'managed/managed.php', name: 'Managed', locator: 'owner/managed', repo_id: 'repo-managed' ) );
+		$provider  = $this->provider( resolves: true, descriptor: new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/adopt', 'adopt', 'repo-adopt', false, 'main', null ) );
 		$service   = $this->service( $plugins, provider: $provider );
 		$candidate = new PortabilityCandidate( 'plugin', 'adopt/adopt.php', 'Adopt', 'gh', 'owner/adopt', 'main' );
 		$blueprint = $this->blueprint(
@@ -1283,17 +1069,13 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		}
 
 		$reviewed = $service->review( $blueprint );
-		self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE, $reviewed[0]->reason );
-		self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE, $reviewed[1]->reason );
-		self::assertSame( TargetPackageAction::MANAGED, $reviewed[2]->action );
+		self::assertSame( array( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE, TargetPackageAction::MANAGED ), array( $reviewed[0]->reason, $reviewed[1]->reason, $reviewed[2]->action ) );
 
 		$blocked_review = $service->review_candidate( $candidate );
-		self::assertSame( PortabilityReviewResult::BLOCKED, $blocked_review->action );
-		self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value, $blocked_review->reason );
+		self::assertSame( array( PortabilityReviewResult::BLOCKED, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value ), array( $blocked_review->action, $blocked_review->reason ) );
 
 		$blocked_apply = $service->apply_candidate( $candidate, $ready_review->fingerprint );
-		self::assertSame( PortabilityApplyResult::BLOCKED, $blocked_apply->status );
-		self::assertSame( TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value, $blocked_apply->reason );
+		self::assertSame( array( PortabilityApplyResult::BLOCKED, TargetPackageReason::CONFLICTING_PLUGIN_ACTIVE->value ), array( $blocked_apply->status, $blocked_apply->reason ) );
 	}
 
 	/** @return iterable<string, array{list<string>, bool}> */
@@ -1319,12 +1101,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return $now;
 			}
 		);
-		$blueprint = $this->blueprint(
-			...array_map(
-				fn ( string $slug ): BlueprintPackage => $this->package( $slug . '/' . $slug . '.php', repository_id: 'repo-' . $slug, repository: 'owner/' . $slug, name: ucfirst( $slug ) ),
-				array( 'alpha', 'bravo', 'charlie', 'delta', 'echo' )
-			)
-		);
+		$blueprint = $this->blueprint( ...array_map( fn ( string $slug ): BlueprintPackage => $this->package( $slug . '/' . $slug . '.php', repository_id: 'repo-' . $slug, repository: 'owner/' . $slug, name: ucfirst( $slug ) ), array( 'alpha', 'bravo', 'charlie', 'delta', 'echo' ) ) );
 		$actions   = static fn ( array $items ): array => array_map( static fn ( BlueprintPlanItem $item ): string => $item->action->value, $items );
 		$rounds    = array(
 			'first'  => array( 2, array( 'install', 'install', 'blocked', 'blocked', 'blocked' ), TargetPackageReason::PREVIEW_BUDGET_EXHAUSTED ),
@@ -1333,8 +1110,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 		$start     = 0;
 		$next      = null;
-		foreach ( $rounds as $label => $round ) {
-			[ $expected_next, $expected_actions, $tail_reason ] = $round;
+		foreach ( $rounds as $label => list( $expected_next, $expected_actions, $tail_reason ) ) {
 			$items = $service->review( $blueprint, array(), array(), $start, $next );
 			self::assertSame( $expected_next, $next, $label );
 			self::assertSame( $expected_actions, $actions( $items ), $label );
@@ -1352,14 +1128,10 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	public function test_apply_order_places_parent_themes_before_children_without_changing_blueprint_identity( array $packages, ?array $selected, array $expected_identifiers ): void {
 		$blueprint = new PackageBlueprint( $packages );
 		$reversed  = new PackageBlueprint( array_reverse( $packages ) );
-		self::assertSame( $blueprint->canonical_json(), $reversed->canonical_json() );
-		self::assertSame( $blueprint->artifact_identity(), $reversed->artifact_identity() );
+		self::assertSame( array( $blueprint->canonical_json(), $blueprint->artifact_identity() ), array( $reversed->canonical_json(), $reversed->artifact_identity() ) );
 		self::assertSame(
 			$expected_identifiers,
-			array_map(
-				static fn ( int $row ): string => $blueprint->packages[ $row ]->identifier,
-				PortabilityApplicationService::apply_order( $blueprint, $selected )
-			)
+			array_map( static fn ( int $row ): string => $blueprint->packages[ $row ]->identifier, PortabilityApplicationService::apply_order( $blueprint, $selected ) )
 		);
 	}
 
@@ -1381,53 +1153,18 @@ final class PortabilityApplicationServiceTest extends TestCase {
 			)
 		);
 
-		yield 'child sorting alphabetically before parent' => array(
-			array( $pkg( 'theme', 'acme-child', 'storefront' ), $pkg( 'theme', 'storefront' ) ),
-			null,
-			array( 'storefront', 'acme-child' ),
-		);
-		yield 'three-level chain preserves independent plugins and themes' => array(
-			array( $pkg( 'plugin', 'alpha/alpha.php' ), $pkg( 'theme', 'a-grandchild', 'm-parent' ), $pkg( 'theme', 'b-independent' ), $pkg( 'theme', 'm-parent', 'z-grandparent' ), $pkg( 'theme', 'z-grandparent' ) ),
-			null,
-			array( 'alpha/alpha.php', 'b-independent', 'z-grandparent', 'm-parent', 'a-grandchild' ),
-		);
-		yield 'cycle terminates deterministically without blocking valid parent-child pair' => array(
-			array( $pkg( 'theme', 'a-cycle', 'b-cycle' ), $pkg( 'theme', 'b-cycle', 'a-cycle' ), $pkg( 'theme', 'c-child', 'd-parent' ), $pkg( 'theme', 'd-parent' ) ),
-			null,
-			array( 'd-parent', 'c-child', 'a-cycle', 'b-cycle' ),
-		);
-		yield 'selected subset omitting parent keeps child row in order' => array(
-			array( $pkg( 'theme', 'acme-child', 'storefront' ), $pkg( 'theme', 'storefront' ) ),
-			array( 0 ),
-			array( 'acme-child' ),
-		);
+		yield 'child sorting alphabetically before parent' => array( array( $pkg( 'theme', 'acme-child', 'storefront' ), $pkg( 'theme', 'storefront' ) ), null, array( 'storefront', 'acme-child' ) );
+		yield 'three-level chain preserves independent plugins and themes' => array( array( $pkg( 'plugin', 'alpha/alpha.php' ), $pkg( 'theme', 'a-grandchild', 'm-parent' ), $pkg( 'theme', 'b-independent' ), $pkg( 'theme', 'm-parent', 'z-grandparent' ), $pkg( 'theme', 'z-grandparent' ) ), null, array( 'alpha/alpha.php', 'b-independent', 'z-grandparent', 'm-parent', 'a-grandchild' ) );
+		yield 'cycle terminates deterministically without blocking valid parent-child pair' => array( array( $pkg( 'theme', 'a-cycle', 'b-cycle' ), $pkg( 'theme', 'b-cycle', 'a-cycle' ), $pkg( 'theme', 'c-child', 'd-parent' ), $pkg( 'theme', 'd-parent' ) ), null, array( 'd-parent', 'c-child', 'a-cycle', 'b-cycle' ) );
+		yield 'selected subset omitting parent keeps child row in order' => array( array( $pkg( 'theme', 'acme-child', 'storefront' ), $pkg( 'theme', 'storefront' ) ), array( 0 ), array( 'acme-child' ) );
 	}
 
 	public function test_assert_disabled_result_accepts_exact_readback_and_rejects_any_mismatched_management_field(): void {
 		$package = $this->package();
 		$service = $this->service();
 		$assert  = new ReflectionMethod( PortabilityApplicationService::class, 'assert_disabled_result' );
-		$make    = function (
-			DeploymentPolicy $policy = DeploymentPolicy::DISABLED,
-			string $locator = 'owner/repository',
-			string $repo_id = 'repository-id',
-			string $branch = 'main',
-			bool $is_private = false,
-			?string $credential_id = null,
-			?string $subdirectory = null,
-			string $provider = 'gh',
-			PackageSource $source = PackageSource::BRANCH
-		): Plugin {
-			$plugin = $this->wp_plugin();
-			$plugin->set_repository( new ManagedRepository( $provider, $locator, $repo_id, $branch, $is_private, $credential_id ) );
-			$plugin->set_deployment_policy( $policy );
-			$plugin->set_subdirectory( $subdirectory );
-			$plugin->set_source( $source, 1 );
-			return $plugin;
-		};
-
-		$assert->invoke( $service, array( 'package' => $make() ), $package, null, false );
-		$assert->invoke( $service, array( 'package' => $make( is_private: true, credential_id: 'target-profile' ) ), $package, 'target-profile', true );
+		$assert->invoke( $service, array( 'package' => $this->managed_plugin() ), $package, null, false );
+		$assert->invoke( $service, array( 'package' => $this->managed_plugin( is_private: true, credential_id: 'target-profile' ) ), $package, 'target-profile', true );
 
 		$theme = new class() extends Theme {
 			public function __construct() {
@@ -1439,23 +1176,19 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$theme->set_deployment_policy( DeploymentPolicy::DISABLED );
 
 		$mismatches = array(
-			'manual policy' => array( $make( DeploymentPolicy::MANUAL ), null, false ),
-			'provider'      => array( $make( is_private: true, credential_id: 'target-profile', provider: 'gitlab' ), 'target-profile', true ),
+			'manual policy' => array( $this->managed_plugin( policy: DeploymentPolicy::MANUAL ), null, false ),
+			'provider'      => array( $this->managed_plugin( is_private: true, credential_id: 'target-profile', provider: 'gitlab' ), 'target-profile', true ),
 			'type'          => array( $theme, 'target-profile', true ),
-			'source'        => array( $make( is_private: true, credential_id: 'target-profile', source: PackageSource::RELEASE_ASSET ), 'target-profile', true ),
-			'locator'       => array( $make( locator: 'owner/other', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
-			'stable id'     => array( $make( repo_id: 'other-id', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
-			'branch'        => array( $make( branch: 'develop', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
-			'credential'    => array( $make( is_private: true, credential_id: 'other-profile' ), 'target-profile', true ),
-			'privacy'       => array( $make( credential_id: 'target-profile' ), 'target-profile', true ),
-			'subdirectory'  => array( $make( is_private: true, credential_id: 'target-profile', subdirectory: 'plugin' ), 'target-profile', true ),
+			'source'        => array( $this->managed_plugin( is_private: true, credential_id: 'target-profile', source: PackageSource::RELEASE_ASSET ), 'target-profile', true ),
+			'locator'       => array( $this->managed_plugin( locator: 'owner/other', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
+			'stable id'     => array( $this->managed_plugin( repo_id: 'other-id', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
+			'branch'        => array( $this->managed_plugin( branch: 'develop', is_private: true, credential_id: 'target-profile' ), 'target-profile', true ),
+			'credential'    => array( $this->managed_plugin( is_private: true, credential_id: 'other-profile' ), 'target-profile', true ),
+			'privacy'       => array( $this->managed_plugin( credential_id: 'target-profile' ), 'target-profile', true ),
+			'subdirectory'  => array( $this->managed_plugin( is_private: true, credential_id: 'target-profile', subdirectory: 'plugin' ), 'target-profile', true ),
 		);
 		foreach ( $mismatches as $label => list( $candidate, $credential_id, $is_private ) ) {
-			self::assert_throws(
-				RuntimeException::class,
-				static fn (): mixed => $assert->invoke( $service, array( 'package' => $candidate ), $package, $credential_id, $is_private ),
-				$label . ' mismatch must fail exact target verification.'
-			);
+			self::assert_throws( RuntimeException::class, static fn (): mixed => $assert->invoke( $service, array( 'package' => $candidate ), $package, $credential_id, $is_private ), $label . ' mismatch must fail exact target verification.' );
 		}
 	}
 
@@ -1472,60 +1205,76 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		$secrets->expects( self::never() )->method( 'import_credentials_if_absent' );
 		$package    = $this->package();
 		$credential = $this->imported_credential();
-		$blueprint  = new PackageBlueprint( array( $package ), array( $credential ) );
-		$result     = ( new ReflectionMethod( PortabilityApplicationService::class, 'apply_item' ) )->invoke(
-			$this->service( secrets: $secrets ),
-			$blueprint,
-			new BlueprintPlanItem( $package, $action, $reason ),
-			$credential,
-			'import',
-			null,
-			null
-		);
+		$result     = ( new ReflectionMethod( PortabilityApplicationService::class, 'apply_item' ) )->invoke( $this->service( secrets: $secrets ), new PackageBlueprint( array( $package ), array( $credential ) ), new BlueprintPlanItem( $package, $action, $reason ), $credential, 'import', null, null );
 
 		self::assertIsArray( $result );
-		self::assertSame( 'skipped', $result['status'] );
-		self::assertSame( 'none', $result['credential_state'] );
+		$this->assert_row_result( $result, 'skipped', 'none' );
 	}
 
-	public function test_deployment_result_maps_outcomes_and_redacts_unsafe_evidence(): void {
-		$method  = new ReflectionMethod( PortabilityApplicationService::class, 'deployment_result' );
-		$service = $this->service();
-		$ref     = str_repeat( 'a', 32 );
-		$cases   = array(
-			array( array( 'status' => 'succeeded' ), 'installed', array( 'deployment disabled', 'Re-enable deployment deliberately' ), array() ),
-			array(
-				array(
-					'status'         => 'failed',
-					'outcome_code'   => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
-					'correlation_id' => $ref,
-				),
-				'failed',
-				array( 'configured archive download limit', 'Activity ID: ' . $ref ),
-				array( 'check repository access' ),
-			),
-			array(
-				array(
-					'status'         => 'failed',
-					'outcome_code'   => 'Authorization: Bearer secret-canary',
-					'correlation_id' => 'secret-canary',
-				),
-				'failed',
-				array( 'Booster recorded an unavailable deployment outcome.' ),
-				array( 'secret-canary', 'Authorization: Bearer' ),
-			),
-		);
-		foreach ( $cases as list( $input, $status, $contains, $omits ) ) {
-			$result = $method->invoke( $service, $input );
-			self::assertIsArray( $result );
-			self::assertSame( $status, $result['status'] );
-			foreach ( $contains as $needle ) {
-				self::assertStringContainsString( $needle, (string) $result['message'] );
-			}
-			foreach ( $omits as $forbidden ) {
-				self::assertStringNotContainsString( $forbidden, (string) $result['message'] );
-			}
+	/**
+	 * @param array<string, mixed> $input
+	 * @param list<string>         $contains
+	 * @param list<string>         $omits
+	 */
+	#[DataProvider( 'deployment_result_cases' )]
+	public function test_deployment_result_maps_outcomes_and_redacts_unsafe_evidence( array $input, string $status, array $contains, array $omits ): void {
+		$result = ( new ReflectionMethod( PortabilityApplicationService::class, 'deployment_result' ) )->invoke( $this->service(), $input );
+		self::assertIsArray( $result );
+		$this->assert_row_result( $result, $status );
+		foreach ( $contains as $needle ) {
+			self::assertStringContainsString( $needle, (string) $result['message'] );
 		}
+		foreach ( $omits as $forbidden ) {
+			self::assertStringNotContainsString( $forbidden, (string) $result['message'] );
+		}
+	}
+
+	/** @return iterable<string, array{array<string, mixed>, string, list<string>, list<string>}> */
+	public static function deployment_result_cases(): iterable {
+		$ref = str_repeat( 'a', 32 );
+		yield 'succeeded install leaves deployment disabled' => array( array( 'status' => 'succeeded' ), 'installed', array( 'deployment disabled', 'Re-enable deployment deliberately' ), array() );
+		yield 'archive limit failure surfaces activity id without repo access hint' => array(
+			array(
+				'status'         => 'failed',
+				'outcome_code'   => DeploymentOutcome::CODE_ARCHIVE_COMPRESSED_TOO_LARGE,
+				'correlation_id' => $ref,
+			),
+			'failed',
+			array( 'configured archive download limit', 'Activity ID: ' . $ref ),
+			array( 'check repository access' ),
+		);
+		yield 'unknown outcome redacts unsafe evidence' => array(
+			array(
+				'status'         => 'failed',
+				'outcome_code'   => 'Authorization: Bearer secret-canary',
+				'correlation_id' => 'secret-canary',
+			),
+			'failed',
+			array( 'Booster recorded an unavailable deployment outcome.' ),
+			array( 'secret-canary', 'Authorization: Bearer' ),
+		);
+	}
+
+	/** @param array<string, mixed> $result */
+	private function assert_row_result( array $result, string $status, ?string $credential_state = null, ?string $message = null, ?string $message_contains = null, string $label = '' ): void {
+		self::assertArrayHasKey( 'status', $result, $label );
+		self::assertSame( $status, $result['status'], $label );
+		if ( null !== $credential_state ) {
+			self::assertArrayHasKey( 'credential_state', $result, $label );
+			self::assertSame( $credential_state, $result['credential_state'], $label );
+		}
+		if ( null !== $message ) {
+			self::assertArrayHasKey( 'message', $result, $label );
+			self::assertSame( $message, $result['message'], $label );
+		}
+		if ( null !== $message_contains ) {
+			self::assertArrayHasKey( 'message', $result, $label );
+			self::assertStringContainsString( $message_contains, (string) $result['message'], $label );
+		}
+	}
+
+	private function invocation( ?int $count ): InvocationOrder {
+		return null === $count ? self::any() : self::exactly( $count );
 	}
 
 	/**
@@ -1534,19 +1283,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	 * @param array{release_id:string,tag:string,version:string,channel:string,fingerprint:string,package_root:string,main_file:string}|null $release_review
 	 * @return array{status:string,message:string,credential_state:string}
 	 */
-	private function apply_row(
-		PortabilityApplicationService $service,
-		PackageBlueprint $blueprint,
-		string $expected_action = 'install',
-		int $row = 0,
-		array $credential_decisions = array(),
-		?string $target_credential_id = null,
-		bool $adopt = false,
-		bool $can_install = true,
-		?array $selected_rows = null,
-		?array $release_review = null,
-		?bool $can_adopt = null
-	): array {
+	private function apply_row( PortabilityApplicationService $service, PackageBlueprint $blueprint, string $expected_action = 'install', int $row = 0, array $credential_decisions = array(), ?string $target_credential_id = null, bool $adopt = false, bool $can_install = true, ?array $selected_rows = null, ?array $release_review = null, ?bool $can_adopt = null ): array {
 		return $service->apply( $blueprint, $row, $expected_action, $credential_decisions, $target_credential_id, $adopt, $can_install, $selected_rows, $release_review, $can_adopt );
 	}
 
@@ -1572,24 +1309,56 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 	}
 
-	private function release_managed_plugin( string $credential_id ): Plugin {
-		$plugin = $this->wp_plugin( version: '1.2.3' );
-		$plugin->set_repository( new ManagedRepository( 'gh', 'owner/repository', 'repository-id', 'main', false, $credential_id ) );
-		$plugin->set_source( PackageSource::RELEASE_ASSET, 1 );
-		$plugin->set_deployment_policy( DeploymentPolicy::DISABLED );
+	private function managed_plugin( string $file = 'example/example.php', string $name = 'Example', string $version = '1.0.0', string $provider = 'gh', string $locator = 'owner/repository', string $repo_id = 'repository-id', string $branch = 'main', bool $is_private = false, ?string $credential_id = null, ?string $subdirectory = null, PackageSource $source = PackageSource::BRANCH, DeploymentPolicy $policy = DeploymentPolicy::DISABLED ): Plugin {
+		$plugin = $this->wp_plugin( $file, $name, $version );
+		$plugin->set_repository( new ManagedRepository( $provider, $locator, $repo_id, $branch, $is_private, $credential_id ) );
+		$plugin->set_source( $source, 1 );
+		$plugin->set_deployment_policy( $policy );
+		$plugin->set_subdirectory( $subdirectory );
 		return $plugin;
 	}
 
-	/** @return PluginRepository&Stub */
-	private function stub_plugins( bool $installed, bool $managed = false, ?Plugin $plugin = null ): PluginRepository {
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturn( $installed );
-		$plugins->method( 'has_management_record' )->willReturn( $managed );
+	/**
+	 * @param bool|list<bool> $installed
+	 * @return PluginRepository&MockObject
+	 */
+	private function plugins( bool|array $installed, bool $managed = false, ?int $installed_calls = null, ?int $managed_calls = null, ?string $expected_file = null, ?Plugin $plugin = null ): PluginRepository {
+		$plugins        = $this->createMock( PluginRepository::class );
+		$installed_rule = $plugins->expects( $this->invocation( $installed_calls ) )->method( 'is_installed' );
+		$managed_rule   = $plugins->expects( $this->invocation( $managed_calls ) )->method( 'has_management_record' );
+		if ( null !== $expected_file ) {
+			$installed_rule->with( $expected_file );
+			$managed_rule->with( $expected_file );
+		}
+		if ( 0 !== $installed_calls ) {
+			is_array( $installed ) ? $installed_rule->willReturn( ...$installed ) : $installed_rule->willReturn( $installed );
+		}
+		if ( 0 !== $managed_calls ) {
+			$managed_rule->willReturn( $managed );
+		}
 		if ( null !== $plugin ) {
-			$plugins->method( 'installed_plugin_from_file' )->willReturn( $plugin );
-			$plugins->method( 'booster_plugin_from_file' )->willReturn( $plugin );
+			foreach ( array( 'installed_plugin_from_file', 'booster_plugin_from_file' ) as $method ) {
+				$rule = $plugins->method( $method );
+				if ( null !== $expected_file ) {
+					$rule->with( $expected_file );
+				}
+				$rule->willReturn( $plugin );
+			}
 		}
 		return $plugins;
+	}
+
+	/** @return ThemeRepository&MockObject */
+	private function never_probed_themes( bool $forbid_managed = false, bool $throw_on_call = false ): ThemeRepository {
+		$themes = $this->createMock( ThemeRepository::class );
+		$rule   = $themes->expects( self::never() )->method( 'is_installed' );
+		if ( $throw_on_call ) {
+			$rule->willReturnCallback( static fn (): never => throw PackageStorageFailure::query_failed() );
+		}
+		if ( $forbid_managed ) {
+			$themes->expects( self::never() )->method( 'has_management_record' );
+		}
+		return $themes;
 	}
 
 	private function install_state(): stdClass {
@@ -1600,21 +1369,12 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	/** @param (callable(Plugin): void)|null $on_adopt */
-	private function stateful_release_plugins(
-		stdClass $state,
-		Plugin $installed,
-		?Plugin $readback = null,
-		bool $expect_adopt_once = false,
-		bool $expect_readback_once = false,
-		?callable $on_adopt = null,
-		?Throwable $readback_throw = null
-	): PluginRepository {
+	private function stateful_release_plugins( stdClass $state, Plugin $installed, ?Plugin $readback = null, bool $expect_adopt_once = false, bool $expect_readback_once = false, ?callable $on_adopt = null, ?Throwable $readback_throw = null ): PluginRepository {
 		$plugins = $this->createMock( PluginRepository::class );
 		$plugins->method( 'is_installed' )->with( 'example/example.php' )->willReturnCallback( static fn (): bool => (bool) $state->installed );
 		$plugins->method( 'has_management_record' )->with( 'example/example.php' )->willReturnCallback( static fn (): bool => (bool) $state->managed );
 		$plugins->method( 'installed_plugin_from_file' )->with( 'example/example.php' )->willReturn( $installed );
-		$adopt_rule = $expect_adopt_once ? $plugins->expects( self::once() )->method( 'adopt_release' ) : $plugins->method( 'adopt_release' );
-		$adopt_rule->willReturnCallback(
+		$plugins->expects( $this->invocation( $expect_adopt_once ? 1 : null ) )->method( 'adopt_release' )->willReturnCallback(
 			static function ( Plugin $adopted ) use ( $state, $on_adopt ): PackageMutationResult {
 				if ( null !== $on_adopt ) {
 					$on_adopt( $adopted );
@@ -1623,15 +1383,17 @@ final class PortabilityApplicationServiceTest extends TestCase {
 				return PackageMutationResult::changed( PackageStorageOperation::INSERT );
 			}
 		);
-		$readback_rule = $expect_readback_once
-			? $plugins->expects( self::once() )->method( 'booster_plugin_from_file' )->with( 'example/example.php' )
-			: $plugins->method( 'booster_plugin_from_file' );
-		if ( null !== $readback_throw ) {
-			$readback_rule->willThrowException( $readback_throw );
-		} else {
-			$readback_rule->willReturn( $readback ?? $installed );
+		$readback_rule = $plugins->expects( $this->invocation( $expect_readback_once ? 1 : null ) )->method( 'booster_plugin_from_file' );
+		if ( $expect_readback_once ) {
+			$readback_rule->with( 'example/example.php' );
 		}
+		null !== $readback_throw ? $readback_rule->willThrowException( $readback_throw ) : $readback_rule->willReturn( $readback ?? $installed );
 		return $plugins;
+	}
+
+	private function activity_store( ActivityConnection|InMemoryActivityConnection $connection ): ActivityStore {
+		$GLOBALS['ran_booster_activity_options'] = array( ActivityStore::VERSION_OPTION => ActivityStore::SCHEMA_VERSION );
+		return new ActivityStore( $connection );
 	}
 
 	private function succeeding_executor( string $method, stdClass $state, bool $expect_once = true ): WordPressCorePackageExecutor {
@@ -1646,18 +1408,17 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		return $executor;
 	}
 
-	private function updater_lock( bool $release_succeeds = true ): WordPressUpdaterLock {
+	private function updater_lock( bool $release_succeeds = true, bool $strict = false ): WordPressUpdaterLock {
+		if ( $strict ) {
+			$lock = $this->createMock( WordPressUpdaterLock::class );
+			$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'test-lock' );
+			$lock->expects( self::once() )->method( 'release' )->with( 'test-lock' )->willReturn( true );
+			return $lock;
+		}
 		$lock = $this->createStub( WordPressUpdaterLock::class );
 		$lock->method( 'acquire' )->willReturn( 'lock-token' );
 		$lock->method( 'current_token' )->willReturn( 'lock-token' );
 		$lock->method( 'release' )->willReturn( $release_succeeds );
-		return $lock;
-	}
-
-	private function strict_updater_lock(): WordPressUpdaterLock {
-		$lock = $this->createMock( WordPressUpdaterLock::class );
-		$lock->expects( self::once() )->method( 'acquire' )->willReturn( 'test-lock' );
-		$lock->expects( self::once() )->method( 'release' )->with( 'test-lock' )->willReturn( true );
 		return $lock;
 	}
 
@@ -1669,13 +1430,10 @@ final class PortabilityApplicationServiceTest extends TestCase {
 
 	/** @param SecretsFile&MockObject $secrets */
 	private function configure_temporary_credential( MockObject $secrets, string $temp_id = 'temporary-id', bool $expect_twice = false, ?string $assert_label = null ): void {
-		$rule = $expect_twice ? $secrets->expects( self::exactly( 2 ) )->method( 'with_temporary_credential' ) : $secrets->method( 'with_temporary_credential' );
-		$rule->willReturnCallback(
+		$secrets->expects( $this->invocation( $expect_twice ? 2 : null ) )->method( 'with_temporary_credential' )->willReturnCallback(
 			static function ( ProviderCode|string $provider, array $metadata, string $secret, callable $operation ) use ( $temp_id, $assert_label ): mixed {
 				if ( null !== $assert_label ) {
-					self::assertSame( 'gh', (string) $provider );
-					self::assertSame( $assert_label, $metadata['label'] );
-					self::assertSame( 'temporary-secret', $secret );
+					self::assertSame( array( 'gh', $assert_label, 'temporary-secret' ), array( (string) $provider, $metadata['label'], $secret ) );
 				}
 				return $operation( $temp_id );
 			}
@@ -1683,11 +1441,15 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	/** @return RepositoryProvider&MockObject */
-	private function provider( int $archive_api_version = 1, string $code = 'gh' ): RepositoryProvider {
+	private function provider( int $archive_api_version = 1, string $code = 'gh', int|bool|null $resolves = null, ?RepositoryDescriptor $descriptor = null ): RepositoryProvider {
 		$provider = $this->createMock( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn(
-			new ProviderMetadata( ProviderCode::parse( $code ), 'gh' === $code ? 'GitHub' : 'Provider', 'https://provider.example.test/', 'Owner', archive_api_version: $archive_api_version )
-		);
+		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( $code ), 'gh' === $code ? 'GitHub' : 'Provider', 'https://provider.example.test/', 'Owner', archive_api_version: $archive_api_version ) );
+		if ( null !== $resolves ) {
+			$rule = $provider->expects( $this->invocation( is_int( $resolves ) ? $resolves : null ) )->method( 'resolve_repository' );
+			if ( 0 !== $resolves ) {
+				$rule->willReturn( $descriptor ?? $this->descriptor( provider_code: $code ) );
+			}
+		}
 		return $provider;
 	}
 
@@ -1754,14 +1516,8 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	private function wired_release_provider( string $release_id = '42', ?int $expected_list_releases = null, ?int $expected_resolve_release = null, string $tag = 'v1.2.3', string $version = '1.2.3', string $published_at = '2026-08-17T12:00:00Z', ?string $credential_id = null, string $homepage = 'https://provider.example.test/', string $update_uri = 'https://provider.example.test/owner/repository', ?string $details_url = null ): RepositoryProvider {
 		$provider = $this->release_provider( $homepage, $update_uri, $details_url ?? 'https://provider.example.test/owner/repository/releases/tag/' . rawurlencode( $tag ) );
 		$provider->method( 'resolve_repository' )->willReturn( $this->descriptor( credential_id: $credential_id ) );
-		$list_rule = null !== $expected_list_releases
-			? $provider->expects( self::exactly( $expected_list_releases ) )->method( 'list_releases' )
-			: $provider->method( 'list_releases' );
-		$list_rule->willReturn( array( 'candidates' => array( $this->raw_candidate( $release_id, $tag, $version, $published_at, $details_url ) ) ) );
-		$resolve_rule = null !== $expected_resolve_release
-			? $provider->expects( self::exactly( $expected_resolve_release ) )->method( 'resolve_release' )
-			: $provider->method( 'resolve_release' );
-		$resolve_rule->willReturn( $this->raw_resolved_release( $release_id, $tag ) );
+		$provider->expects( $this->invocation( $expected_list_releases ) )->method( 'list_releases' )->willReturn( array( 'candidates' => array( $this->raw_candidate( $release_id, $tag, $version, $published_at, $details_url ) ) ) );
+		$provider->expects( $this->invocation( $expected_resolve_release ) )->method( 'resolve_release' )->willReturn( $this->raw_resolved_release( $release_id, $tag ) );
 		return $provider;
 	}
 
@@ -1812,11 +1568,6 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 	}
 
-	/** @return array{candidates: list<array<string, mixed>>} */
-	private function raw_candidate_list( string $release_id = '42' ): array {
-		return array( 'candidates' => array( $this->raw_candidate( $release_id ) ) );
-	}
-
 	/** @return array<string, mixed> */
 	private function raw_resolved_release( string $release_id, string $tag ): array {
 		return array(
@@ -1843,17 +1594,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	/** @param (callable(string, string): bool)|null $unresolved_attempt */
-	private function prospective_facade(
-		RepositoryProvider $provider,
-		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null,
-		?WordPressCorePackageExecutor $executor = null,
-		?WordPressUpdaterLock $lock = null,
-		?callable $unresolved_attempt = null,
-		?ActivityStore $activity = null,
-		?ManagedReleaseSourceBridge $release_bridge = null,
-		bool $can_manage = true
-	): NativeProspectiveReleaseFacade {
+	private function prospective_facade( RepositoryProvider $provider, ?PluginRepository $plugins = null, ?ThemeRepository $themes = null, ?WordPressCorePackageExecutor $executor = null, ?WordPressUpdaterLock $lock = null, ?callable $unresolved_attempt = null, ?ActivityStore $activity = null, ?ManagedReleaseSourceBridge $release_bridge = null, bool $can_manage = true ): NativeProspectiveReleaseFacade {
 		$registry = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
 
 		return new NativeProspectiveReleaseFacade(
@@ -1873,23 +1614,13 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 	}
 
-	private function release_tracking_facade(
-		PluginRepository $plugins,
-		ThemeRepository $themes,
-		RepositoryProvider $provider,
-		ManagedReleaseStore $store,
-		WordPressUpdaterLock $lock,
-		RepositorySourceGuard $guard,
-		?ManagedReleaseSourceBridge $bridge = null
-	): NativeReleaseTrackingFacade {
+	private function release_tracking_facade( PluginRepository $plugins, ThemeRepository $themes, RepositoryProvider $provider, ManagedReleaseStore $store, WordPressUpdaterLock $lock, RepositorySourceGuard $guard, ?ManagedReleaseSourceBridge $bridge = null ): NativeReleaseTrackingFacade {
 		require_once dirname( __DIR__ ) . '/WordPress/ManagedReleaseRuntimeWordPressFunctions.php';
 		$plugin_path = rtrim( WP_PLUGIN_DIR, '/\\' ) . '/example/example.php';
-		if ( ! is_dir( dirname( $plugin_path ) ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create per-test temp header fixture directory.
-			mkdir( dirname( $plugin_path ), 0700, true );
-		}
+		self::make_dir( dirname( $plugin_path ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write per-test temp Update URI header fixture.
 		file_put_contents( $plugin_path, "<?php\n/*\nPlugin Name: Example\nUpdate URI: https://github.com/owner/repository\n*/\n" );
+		$this->track_temp_path( $plugin_path );
 		$bridge  ??= $this->release_bridge();
 		$registry  = new ProviderRegistry( array( $provider ), new ProviderSecretPolicyCatalog() );
 		$registrar = new ManagedReleaseTargetRegistrar( $plugins, $themes, $store, $lock, $registry, $guard, release_bridge: $bridge );
@@ -1914,14 +1645,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 		);
 	}
 
-	private function operations(
-		PluginRepository $plugins,
-		ThemeRepository $themes,
-		?DeploymentCoordinator $deployments = null,
-		?WordPressUpdaterLock $lock = null,
-		?RepositorySourceGuard $guard = null,
-		?ActivityStore $activity = null
-	): PackageOperationService {
+	private function operations( PluginRepository $plugins, ThemeRepository $themes, ?DeploymentCoordinator $deployments = null, ?WordPressUpdaterLock $lock = null, ?RepositorySourceGuard $guard = null, ?ActivityStore $activity = null ): PackageOperationService {
 		$lock ??= $this->updater_lock();
 
 		return new PackageOperationService(
@@ -1936,18 +1660,7 @@ final class PortabilityApplicationServiceTest extends TestCase {
 	}
 
 	/** @param (callable(): float)|null $verifier_clock */
-	private function service(
-		?PluginRepository $plugins = null,
-		?ThemeRepository $themes = null,
-		?RepositoryProvider $provider = null,
-		?PackageOperationService $operations = null,
-		?NativeProspectiveReleaseFacade $prospective = null,
-		?ManagedReleaseStore $store = null,
-		?SecretsFile $secrets = null,
-		?ActivityStore $activity = null,
-		?NativeReleaseTrackingFacade $tracking = null,
-		?callable $verifier_clock = null
-	): PortabilityApplicationService {
+	private function service( ?PluginRepository $plugins = null, ?ThemeRepository $themes = null, ?RepositoryProvider $provider = null, ?PackageOperationService $operations = null, ?NativeProspectiveReleaseFacade $prospective = null, ?ManagedReleaseStore $store = null, ?SecretsFile $secrets = null, ?ActivityStore $activity = null, ?NativeReleaseTrackingFacade $tracking = null, ?callable $verifier_clock = null ): PortabilityApplicationService {
 		$plugins  ??= $this->createStub( PluginRepository::class );
 		$themes   ??= $this->createStub( ThemeRepository::class );
 		$provider ??= $this->provider();

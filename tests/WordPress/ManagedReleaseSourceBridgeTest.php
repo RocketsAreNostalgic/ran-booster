@@ -1,6 +1,6 @@
 <?php
 /**
- * Unit tests for ManagedReleaseSourceBridge Protocol 13 closure translation, non-GitHub native targets, and B2 digestless/commitless releases.
+ * Unit tests for ManagedReleaseSourceBridge Protocol 13/16 closure translation, non-GitHub native targets, and B2 digestless/commitless releases.
  *
  * @package RAN\Booster\Tests
  */
@@ -19,106 +19,67 @@ use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\Support\OperationRefused;
+use RAN\Tests\Support\FakeProtocol13ReleaseBridge;
 use RAN\WordPress\ManagedReleaseArtifact;
 use RAN\WordPress\ManagedReleaseNativeTarget;
 use RAN\WordPress\ManagedReleaseSourceBridge;
 use RAN\WordPress\ManagedReleaseUpdaterRegistrar;
+use RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService;
+use RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure;
 use RuntimeException;
+use Throwable;
 
 #[CoversClass( ManagedReleaseSourceBridge::class )]
 #[CoversClass( ManagedReleaseNativeTarget::class )]
 #[CoversClass( ManagedReleaseArtifact::class )]
 final class ManagedReleaseSourceBridgeTest extends TestCase {
 
+	private const string BITBUCKET_URI = 'https://bitbucket.org/acme/plugin';
+	private const string GITHUB_URI    = 'https://github.com/acme/plugin';
+
 	public function test_translate_exception_to_envelope_preserves_rate_limit_credentials_plan_and_multi_rejections(): void {
-		$rate_limited = ManagedReleaseSourceBridge::translate_exception_to_envelope(
-			new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3600 ) ),
-			false
+		$translate = ManagedReleaseSourceBridge::translate_exception_to_envelope( ... );
+		$rejection = static fn ( string $reason ): array => array(
+			'reason' => $reason,
+			'detail' => null,
 		);
-		self::assertSame( false, $rate_limited['ok'] );
+
+		$rate_limited = $translate( new ProviderRequestFailed( new ProviderFailure( 'rate_limited', 429, 3600 ) ), false );
+		self::assertFalse( $rate_limited['ok'] );
 		self::assertSame( 'rate_limited', $rate_limited['code'] );
 		self::assertSame( 3600, $rate_limited['retry_after'] ?? null );
 		self::assertSame( 429, $rate_limited['fault']['http_status'] ?? null );
 
-		$credential_missing = ManagedReleaseSourceBridge::translate_exception_to_envelope(
-			new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) ),
-			false
-		);
+		$credential_missing = $translate( new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) ), false );
 		self::assertSame( 'credential_unavailable', $credential_missing['code'] );
 		self::assertSame( 'credential_missing', $credential_missing['fault']['reason'] ?? null );
 
-		$plan_unavailable = ManagedReleaseSourceBridge::translate_exception_to_envelope(
-			new ProviderRequestFailed( new ProviderFailure( 'plan_feature_unavailable', 402 ) ),
-			true
-		);
+		$plan_unavailable = $translate( new ProviderRequestFailed( new ProviderFailure( 'plan_feature_unavailable', 402 ) ), true );
 		self::assertSame( 'plan_feature_unavailable', $plan_unavailable['code'] );
 		self::assertSame( 402, $plan_unavailable['fault']['http_status'] ?? null );
 
-		$multi_rejection = ManagedReleaseSourceBridge::translate_exception_to_envelope(
+		$multi_rejection = $translate(
 			RepositoryReleaseRejected::from_failures(
-				array(
-					new ProviderFailure( 'package_archive_too_large' ),
-					new ProviderFailure( 'digest_missing' ),
-				)
+				array( new ProviderFailure( 'package_archive_too_large' ), new ProviderFailure( 'digest_missing' ) )
 			),
 			true
 		);
 		self::assertSame( 'package_incompatible', $multi_rejection['code'] );
-		self::assertSame(
-			array(
-				array(
-					'reason' => 'asset_too_large',
-					'detail' => null,
-				),
-				array(
-					'reason' => 'digest_missing',
-					'detail' => null,
-				),
-			),
-			$multi_rejection['rejections'] ?? null
-		);
+		self::assertSame( array( $rejection( 'asset_too_large' ), $rejection( 'digest_missing' ) ), $multi_rejection['rejections'] ?? null );
 
-		$list_rejection = ManagedReleaseSourceBridge::translate_exception_to_envelope(
-			RepositoryReleaseRejected::for_reason( 'release_invalid' ),
-			false
-		);
+		$list_rejection = $translate( RepositoryReleaseRejected::for_reason( 'release_invalid' ), false );
 		self::assertSame( 'release_unavailable', $list_rejection['code'] );
-		self::assertSame(
-			array(
-				array(
-					'reason' => 'asset_metadata_invalid',
-					'detail' => null,
-				),
-			),
-			$list_rejection['rejections'] ?? null
-		);
+		self::assertSame( array( $rejection( 'asset_metadata_invalid' ) ), $list_rejection['rejections'] ?? null );
 
-		$list_cleanup = ManagedReleaseSourceBridge::translate_exception_to_envelope(
-			RepositoryReleaseRejected::for_reason( 'cleanup_failed' ),
-			false
-		);
+		$list_cleanup = $translate( RepositoryReleaseRejected::for_reason( 'cleanup_failed' ), false );
 		self::assertSame( 'operation_failed', $list_cleanup['code'] );
 		self::assertArrayNotHasKey( 'rejections', $list_cleanup );
 
-		$release_changed = ManagedReleaseSourceBridge::translate_exception_to_envelope(
-			RepositoryReleaseRejected::for_reason( 'release_changed' ),
-			true
-		);
+		$release_changed = $translate( RepositoryReleaseRejected::for_reason( 'release_changed' ), true );
 		self::assertSame( 'package_incompatible', $release_changed['code'] );
-		self::assertSame(
-			array(
-				array(
-					'reason' => 'tag_mismatch',
-					'detail' => null,
-				),
-			),
-			$release_changed['rejections'] ?? null
-		);
+		self::assertSame( array( $rejection( 'tag_mismatch' ) ), $release_changed['rejections'] ?? null );
 
-		$cleanup_failed = ManagedReleaseSourceBridge::translate_exception_to_envelope(
-			RepositoryReleaseRejected::for_reason( 'cleanup_failed' ),
-			true
-		);
+		$cleanup_failed = $translate( RepositoryReleaseRejected::for_reason( 'cleanup_failed' ), true );
 		self::assertSame( 'operation_failed', $cleanup_failed['code'] );
 	}
 
@@ -167,7 +128,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 		string $expected_code,
 		string $expected_fault_reason
 	): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
+		$this->load_updater_runtime();
 
 		$envelope = ManagedReleaseSourceBridge::translate_exception_to_envelope(
 			new ProviderRequestFailed( new ProviderFailure( $provider_reason, $http_status ) ),
@@ -176,15 +137,15 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 		self::assertFalse( $envelope['ok'] );
 		self::assertSame( $expected_code, $envelope['code'] );
 		self::assertSame( $expected_fault_reason, $envelope['fault']['reason'] ?? null );
-		self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::valid_fault_reason( $expected_fault_reason ) );
+		self::assertTrue( ReleaseFailure::valid_fault_reason( $expected_fault_reason ) );
 
-		$normalized = \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::normalize_fault( $envelope['fault'] ?? null, $envelope['code'] );
+		$normalized = ReleaseFailure::normalize_fault( $envelope['fault'] ?? null, $envelope['code'] );
 		self::assertSame( $expected_fault_reason, $normalized['reason'] ?? null );
 		self::assertSame( $http_status, $normalized['http_status'] ?? null );
 	}
 
 	public function test_every_request_provider_failure_reason_maps_into_release_failure_fault_reasons(): void {
-		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
+		$this->load_updater_runtime();
 
 		foreach ( ProviderFailure::REQUEST_REASONS as $reason ) {
 			$envelope = ManagedReleaseSourceBridge::translate_exception_to_envelope(
@@ -193,46 +154,42 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			);
 			$mapped   = $envelope['fault']['reason'] ?? null;
 			self::assertIsString( $mapped, $reason );
-			self::assertTrue( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure::valid_fault_reason( $mapped ), $reason . ' -> ' . $mapped );
+			self::assertTrue( ReleaseFailure::valid_fault_reason( $mapped ), $reason . ' -> ' . $mapped );
 		}
 	}
 
 	public function test_bridge_round_trips_release_changed_on_resolve_and_ref_not_found_on_list(): void {
-		$fake_bridge = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge();
-		$reference   = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
+		$fake_bridge = ( new FakeProtocol13ReleaseBridge() )->bridge();
+		$reference   = $this->reference();
 
 		$resolve_provider = $this->release_provider(
-			'https://bitbucket.org/acme/plugin',
+			self::BITBUCKET_URI,
 			null,
-			static function (): never {
-				throw RepositoryReleaseRejected::for_reason( 'release_changed' );
-			}
+			static fn (): never => throw RepositoryReleaseRejected::for_reason( 'release_changed' )
 		);
-		try {
-			$fake_bridge->inspect_release( 'bb', $resolve_provider, 'plugin', $reference, 'tag:v1.0.0', 'v1.0.0', 'stable' );
-			self::fail( 'Expected RepositoryReleaseRejected for release_changed.' );
-		} catch ( RepositoryReleaseRejected $rejected ) {
-			self::assertSame( 'release_changed', $rejected->primary_reason() );
-		}
+		$rejected         = $this->expect_throwable(
+			RepositoryReleaseRejected::class,
+			static fn (): mixed => $fake_bridge->inspect_release( 'bb', $resolve_provider, 'plugin', $reference, 'tag:v1.0.0', 'v1.0.0', 'stable' ),
+			'Expected RepositoryReleaseRejected for release_changed.'
+		);
+		self::assertSame( 'release_changed', $rejected->primary_reason() );
 
 		$list_provider = $this->release_provider(
-			'https://bitbucket.org/acme/plugin',
-			static function (): never {
-				throw new ProviderRequestFailed( new ProviderFailure( 'ref_not_found', 404 ) );
-			}
+			self::BITBUCKET_URI,
+			static fn (): never => throw new ProviderRequestFailed( new ProviderFailure( 'ref_not_found', 404 ) )
 		);
-		try {
-			$fake_bridge->list_release_candidates( 'bb', $list_provider, 'plugin', $reference, 'stable' );
-			self::fail( 'Expected ProviderRequestFailed for ref_not_found.' );
-		} catch ( ProviderRequestFailed $failed ) {
-			self::assertSame( 'ref_not_found', $failed->failure->reason );
-		}
+		$failed        = $this->expect_throwable(
+			ProviderRequestFailed::class,
+			static fn (): mixed => $fake_bridge->list_release_candidates( 'bb', $list_provider, 'plugin', $reference, 'stable' ),
+			'Expected ProviderRequestFailed for ref_not_found.'
+		);
+		self::assertSame( 'ref_not_found', $failed->failure->reason );
 	}
 
 	public function test_list_release_candidates_preserves_closed_rejection_reasons_across_protocol_13(): void {
-		$reference = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
+		$reference = $this->reference();
 		$bridges   = array(
-			'fake'    => ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge() )->bridge(),
+			'fake'    => ( new FakeProtocol13ReleaseBridge() )->bridge(),
 			'custody' => $this->real_custody_bridge(),
 		);
 		$cases     = array(
@@ -249,29 +206,24 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			array( RepositoryReleaseRejected::for_reason( 'cleanup_failed' ), array( 'cleanup_failed' ) ),
 		);
 
-		$previous_fs = $this->install_direct_filesystem();
-		try {
-			foreach ( $bridges as $bridge ) {
-				foreach ( $cases as $case ) {
-					$thrown   = $case[0];
-					$provider = $this->release_provider(
-						'https://bitbucket.org/acme/plugin',
-						static function () use ( $thrown ): never {
-							throw $thrown;
-						}
-					);
-					try {
-						$bridge->list_release_candidates( 'bb', $provider, 'plugin', $reference, 'stable' );
-						self::fail( 'Expected RepositoryReleaseRejected to preserve closed list rejection reasons.' );
-					} catch ( RepositoryReleaseRejected $rejected ) {
-						self::assertSame( $case[1], $rejected->reasons() );
+		$this->with_direct_filesystem(
+			function () use ( $bridges, $cases, $reference ): void {
+				foreach ( $bridges as $bridge ) {
+					foreach ( $cases as [ $thrown, $expected_reasons ] ) {
+						$provider = $this->release_provider(
+							self::BITBUCKET_URI,
+							static fn (): never => throw $thrown
+						);
+						$rejected = $this->expect_throwable(
+							RepositoryReleaseRejected::class,
+							static fn (): mixed => $bridge->list_release_candidates( 'bb', $provider, 'plugin', $reference, 'stable' ),
+							'Expected RepositoryReleaseRejected to preserve closed list rejection reasons.'
+						);
+						self::assertSame( $expected_reasons, $rejected->reasons() );
 					}
 				}
 			}
-		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
-			$GLOBALS['wp_filesystem'] = $previous_fs;
-		}
+		);
 	}
 
 	public function test_list_release_candidates_matches_protocol_13_immutability_and_100_char_version_cap(): void {
@@ -286,12 +238,12 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			'prerelease'            => $prerelease,
 			'publication_immutable' => $immutable,
 			'published_at'          => $published_at,
-			'details_url'           => 'https://bitbucket.org/acme/plugin/releases/tag/v' . $version,
+			'details_url'           => self::BITBUCKET_URI . '/releases/tag/v' . $version,
 			'expected_asset_names'  => array( 'plugin.zip' ),
 		);
-		$reference   = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
+		$reference   = $this->reference();
 		$provider    = $this->release_provider(
-			'https://bitbucket.org/acme/plugin',
+			self::BITBUCKET_URI,
 			static fn (): array => array(
 				'candidates' => array(
 					$candidate( '65', $version_65, true, true, '2026-08-17T12:00:00Z' ),
@@ -302,13 +254,9 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			)
 		);
 
-		$previous_fs = $this->install_direct_filesystem();
-		try {
-			$list = $this->real_custody_bridge()->list_release_candidates( 'bb', $provider, 'plugin', $reference, 'prerelease' );
-		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
-			$GLOBALS['wp_filesystem'] = $previous_fs;
-		}
+		$list = $this->with_direct_filesystem(
+			fn () => $this->real_custody_bridge()->list_release_candidates( 'bb', $provider, 'plugin', $reference, 'prerelease' )
+		);
 
 		self::assertCount( 2, $list->candidates );
 		self::assertSame( '100', $list->candidates[0]->provider_release_id );
@@ -330,7 +278,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 	}
 
 	public function test_non_github_native_target_reuses_closure_identity_and_propagates_mutable_auto_update_opt_in(): void {
-		$recorder = new class() {
+		$recorder      = new class() {
 			/** @var list<array<string, mixed>> */
 			public array $sources = array();
 			/** @var list<bool> */
@@ -379,20 +327,15 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 				};
 			}
 		};
-
 		$provider      = $this->release_provider(
-			'https://bitbucket.org/acme/plugin',
-			static function (): never {
-				throw new OperationRefused( 'Guard revoked.' );
-			},
-			static function (): never {
-				throw new ProviderRequestFailed( new ProviderFailure( 'plan_feature_unavailable', 402 ) );
-			}
+			self::BITBUCKET_URI,
+			static fn (): never => throw new OperationRefused( 'Guard revoked.' ),
+			static fn (): never => throw new ProviderRequestFailed( new ProviderFailure( 'plan_feature_unavailable', 402 ) )
 		);
 		$allow_mutable = true;
 		$bridge        = new ManagedReleaseSourceBridge(
 			new ManagedReleaseUpdaterRegistrar( $recorder ),
-			static fn (): int => 52428800,
+			static fn (): int => FakeProtocol13ReleaseBridge::DEFAULT_MAX_BYTES,
 			static fn (): bool => true,
 			static function () use ( &$allow_mutable ): bool {
 				return $allow_mutable;
@@ -400,49 +343,29 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			static fn ( string $type, string $id ): string => 'token-' . $type . '-' . $id,
 			static function (): void {}
 		);
-		$reference     = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
+		$reference     = $this->reference();
 
-		$first  = $bridge->create_native_target(
-			'bb',
-			$provider,
-			'plugin',
-			$reference,
-			'plugin/plugin.php',
-			'plugin/plugin.php',
-			'stable',
-			'automatic'
-		);
-		$second = $bridge->create_native_target(
-			'bb',
-			$provider,
-			'plugin',
-			$reference,
-			'plugin/plugin.php',
-			'plugin/plugin.php',
-			'stable',
-			'automatic'
-		);
+		$first  = $bridge->create_native_target( 'bb', $provider, 'plugin', $reference, 'plugin/plugin.php', 'plugin/plugin.php', 'stable', 'automatic' );
+		$second = $bridge->create_native_target( 'bb', $provider, 'plugin', $reference, 'plugin/plugin.php', 'plugin/plugin.php', 'stable', 'automatic' );
 
 		self::assertTrue( $first->matches_check_source( 'bb', 'bb-uuid-1', 'stable' ) );
 		self::assertFalse( $first->matches_check_source( 'github', 'bb-uuid-1', 'stable' ) );
 		self::assertCount( 2, $recorder->sources );
 		self::assertSame( 'bb', $recorder->sources[0]['source_identity'] );
 		self::assertSame( 'https://bitbucket.org', $recorder->sources[0]['web_origin'] );
-		self::assertSame( 'https://bitbucket.org/acme/plugin', $recorder->sources[0]['canonical_update_uri'] );
+		self::assertSame( self::BITBUCKET_URI, $recorder->sources[0]['canonical_update_uri'] );
 		self::assertSame( $recorder->sources[0]['list_releases'], $recorder->sources[1]['list_releases'] );
 		self::assertSame( $recorder->sources[0]['resolve_release'], $recorder->sources[1]['resolve_release'] );
 
 		// Closures catch OperationRefused -> runtime_unavailable and ProviderRequestFailed -> plan_feature_unavailable.
-		$list_envelope    = ( $recorder->sources[0]['list_releases'] )( array(), true );
-		$resolve_envelope = ( $recorder->sources[0]['resolve_release'] )( 'rel-1', 'v1.0.0' );
 		self::assertSame(
 			array(
 				'ok'   => false,
 				'code' => 'runtime_unavailable',
 			),
-			$list_envelope
+			( $recorder->sources[0]['list_releases'] )( array(), true )
 		);
-		self::assertSame( 'plan_feature_unavailable', $resolve_envelope['code'] );
+		self::assertSame( 'plan_feature_unavailable', ( $recorder->sources[0]['resolve_release'] )( 'rel-1', 'v1.0.0' )['code'] );
 
 		self::assertTrue( $first->register() );
 		$allow_mutable = false;
@@ -452,7 +375,6 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 	}
 
 	public function test_digestless_and_commitless_inspection_and_acquisition_fall_back_resolved_ref_to_tag(): void {
-		$fingerprint                      = 'v2:' . str_repeat( 'a', 64 );
 		$measured_hash                    = str_repeat( 'b', 64 );
 		$discarded                        = false;
 		$artifact_stub                    = new class( $discarded ) {
@@ -466,14 +388,14 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 
 			public function discard(): bool {
 				$this->discarded     = true;
-				$this->was_discarded = $this->discarded;
+				$this->was_discarded = true;
 				return true;
 			}
 		};
 		$facts                            = array(
 			'target_type'            => 'plugin',
 			'channel'                => 'stable',
-			'canonical_update_uri'   => 'https://bitbucket.org/acme/plugin',
+			'canonical_update_uri'   => self::BITBUCKET_URI,
 			'repository_locator'     => 'acme/plugin',
 			'repository_identity'    => 'bb-uuid-1',
 			'release_identity'       => 'tag:v1.2.0',
@@ -482,11 +404,11 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 			'commit_identity'        => null,
 			'package_root'           => 'plugin',
 			'main_file'              => 'plugin.php',
-			'fingerprint'            => $fingerprint,
+			'fingerprint'            => 'v2:' . str_repeat( 'a', 64 ),
 			'artifact_identity'      => 'plugin-1.2.0.zip',
 			'artifact_sha256'        => '',
 			'artifact_size'          => 1024,
-			'maximum_artifact_bytes' => 52428800,
+			'maximum_artifact_bytes' => FakeProtocol13ReleaseBridge::DEFAULT_MAX_BYTES,
 			'assurance_facts'        => array(
 				'publication_immutable' => false,
 				'provenance_verified'   => false,
@@ -495,126 +417,209 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 		$acquire_facts                    = $facts;
 		$acquire_facts['artifact_sha256'] = $measured_hash;
 
-		$registrar = new class( $facts, $acquire_facts, $artifact_stub ) {
-			/**
-			 * @param array<string, mixed> $inspect_facts
-			 * @param array<string, mixed> $acquire_facts
-			 */
-			public function __construct(
-				private array $inspect_facts,
-				private array $acquire_facts,
-				private object $artifact
-			) {}
+		$bridge    = ( new FakeProtocol13ReleaseBridge(
+			inspect_override: static fn (): array => self::success_envelope( 'release_inspected', $facts, 'complete' ),
+			acquire_override: static fn (): array => self::success_envelope(
+				'release_acquired',
+				array(
+					'inspection' => $acquire_facts,
+					'artifact'   => $artifact_stub,
+				),
+				'retained'
+			)
+		) )->bridge();
+		$provider  = $this->release_provider( self::BITBUCKET_URI );
+		$reference = $this->reference();
 
-			public function with_operation_guard( callable $guard ): self {
-				unset( $guard );
-				return $this;
+		$this->with_direct_filesystem(
+			static function () use ( $bridge, $provider, $reference, $measured_hash, $artifact_stub, &$discarded ): void {
+				$inspection = $bridge->inspect_release( 'bb', $provider, 'plugin', $reference, 'tag:v1.2.0', 'v1.2.0', 'stable' );
+				self::assertNull( $inspection->provider_commit_id );
+				self::assertSame( '', $inspection->artifact_sha256 );
+				self::assertFalse( $inspection->publication_immutable );
+
+				$acquired = $bridge->acquire_release_one_shot( 'bb', $provider, 'plugin', $reference, 'tag:v1.2.0', 'v1.2.0', 'stable' );
+				self::assertNull( $acquired->inspection->provider_commit_id );
+				self::assertInstanceOf( ManagedReleaseArtifact::class, $acquired->artifact );
+				self::assertSame( 'v1.2.0', $acquired->artifact->resolved_ref() );
+				self::assertSame( $measured_hash, $acquired->artifact->sha256() );
+				self::assertTrue( $acquired->artifact->discard() );
+				self::assertTrue( $discarded );
+				self::assertTrue( $artifact_stub->was_discarded );
 			}
+		);
+	}
 
-			public function with_release_source(
-				string $source_identity,
-				string $web_origin,
-				callable $list_releases,
-				callable $resolve_release,
-				?string $canonical_update_uri = null
-			): self {
-				unset( $source_identity, $web_origin, $list_releases, $resolve_release, $canonical_update_uri );
-				return $this;
+	public function test_protocol_closures_filter_eight_key_assurance_facts_to_protocol_16_two_key_set(): void {
+		$captured_raw = null;
+		$bridge       = ( new FakeProtocol13ReleaseBridge(
+			inspect_override: static function ( string $provider, string $type, string $locator, string $release_id, string $tag, string $channel, array $context, mixed $raw ) use ( &$captured_raw ): array {
+				unset( $provider, $type, $locator, $release_id, $tag, $channel, $context );
+				$captured_raw = $raw;
+				return FakeProtocol13ReleaseBridge::failure_envelope( array( 'code' => 'filesystem_unsupported' ), 'not_applicable' );
 			}
+		) )->bridge();
+		$provider     = $this->release_provider(
+			self::GITHUB_URI,
+			null,
+			static fn (): array => array(
+				'repository_identity' => '12345',
+				'release_identity'    => '42',
+				'tag'                 => 'v1.0.0',
+				'draft'               => false,
+				'prerelease'          => false,
+				'details_url'         => self::GITHUB_URI . '/releases/tag/v1.0.0',
+				'commit_identity'     => str_repeat( 'a', 40 ),
+				'artifact_filename'   => 'plugin.zip',
+				'artifact_identity'   => 'asset-42',
+				'artifact_size'       => 1024,
+				'artifact_sha256'     => str_repeat( 'b', 64 ),
+				'assurance_facts'     => array(
+					'exact_artifact_identity'       => true,
+					'exact_commit_identity'         => true,
+					'exact_reacquisition_supported' => true,
+					'exact_release_identity'        => true,
+					'provenance_verified'           => false,
+					'publication_immutable'         => true,
+					'repository_identity_stable'    => true,
+					'trusted_digest_source'         => true,
+				),
+				'download'            => array(
+					'url'             => self::GITHUB_URI . '/releases/download/v1.0.0/plugin.zip',
+					'allowed_origins' => array( 'https://github.com' ),
+				),
+			)
+		);
 
-			public function releases( mixed ...$arguments ): object {
-				unset( $arguments );
-				$inspect_facts = $this->inspect_facts;
-				$acquire_facts = $this->acquire_facts;
-				$artifact      = $this->artifact;
-				return new class( $inspect_facts, $acquire_facts, $artifact ) {
-					/**
-					 * @param array<string, mixed> $inspect_facts
-					 * @param array<string, mixed> $acquire_facts
-					 */
-					public function __construct(
-						private array $inspect_facts,
-						private array $acquire_facts,
-						private object $artifact
-					) {}
+		$failed = $this->with_direct_filesystem(
+			fn () => $this->expect_throwable(
+				ProviderRequestFailed::class,
+				fn (): mixed => $bridge->inspect_release( 'gh', $provider, 'plugin', $this->reference( '12345' ), '42', 'v1.0.0', 'stable' ),
+				'Expected filesystem_unsupported envelope to map to site_filesystem_unsupported.'
+			)
+		);
+		self::assertSame( 'site_filesystem_unsupported', $failed->failure->reason );
+		self::assertIsArray( $captured_raw );
+		self::assertTrue( $captured_raw['ok'] ?? false );
+		self::assertSame(
+			array(
+				'provenance_verified'   => false,
+				'publication_immutable' => true,
+			),
+			$captured_raw['assurance_facts'] ?? null
+		);
+	}
 
-					/** @return array<string, mixed> */
-					public function inspect( string $release_id, string $tag ): array {
-						unset( $release_id, $tag );
-						return array(
-							'ok'             => true,
-							'code'           => 'release_inspected',
-							'value'          => $this->inspect_facts,
-							'retry_after'    => null,
-							'cleanup_status' => 'complete',
-							'rejections'     => null,
-							'fault'          => null,
-						);
-					}
+	public function test_inspect_release_surfaces_dns_failed_and_blocked_by_site_fault_reasons(): void {
+		$provider = $this->release_provider( self::GITHUB_URI );
+		$ref      = $this->reference( '12345' );
 
-					/** @return array<string, mixed> */
-					public function acquire( string $release_id, string $tag, ?string $expected_fingerprint ): array {
-						unset( $release_id, $tag, $expected_fingerprint );
-						return array(
-							'ok'             => true,
-							'code'           => 'release_acquired',
-							'value'          => array(
-								'inspection' => $this->acquire_facts,
-								'artifact'   => $this->artifact,
-							),
-							'retry_after'    => null,
-							'cleanup_status' => 'retained',
-							'rejections'     => null,
-							'fault'          => null,
-						);
-					}
-				};
-			}
-		};
+		foreach ( array( 'dns_failed', 'blocked_by_site' ) as $fault_reason ) {
+			$bridge = ( new FakeProtocol13ReleaseBridge(
+				inspect_override: static fn (): array => FakeProtocol13ReleaseBridge::failure_envelope(
+					array(
+						'code'  => 'operation_failed',
+						'fault' => array(
+							'reason'             => $fault_reason,
+							'detail'             => null,
+							'http_status'        => null,
+							'retry_after'        => null,
+							'reset_at'           => null,
+							'remaining'          => null,
+							'credential_present' => false,
+						),
+					),
+					'not_applicable'
+				)
+			) )->bridge();
 
-		$previous_fs = $this->install_direct_filesystem();
-
-		try {
-			$bridge    = new ManagedReleaseSourceBridge(
-				new ManagedReleaseUpdaterRegistrar( $registrar ),
-				static fn (): int => 52428800,
-				static fn (): bool => true
+			$failed = $this->with_direct_filesystem(
+				fn () => $this->expect_throwable(
+					ProviderRequestFailed::class,
+					static fn (): mixed => $bridge->inspect_release( 'gh', $provider, 'plugin', $ref, '42', 'v1.0.0', 'stable' ),
+					'Expected ProviderRequestFailed for ' . $fault_reason
+				)
 			);
-			$provider  = $this->release_provider( 'https://bitbucket.org/acme/plugin' );
-			$reference = new RepositoryReference( 'acme/plugin', 'bb-uuid-1', false, null );
-
-			$inspection = $bridge->inspect_release( 'bb', $provider, 'plugin', $reference, 'tag:v1.2.0', 'v1.2.0', 'stable' );
-			self::assertNull( $inspection->provider_commit_id );
-			self::assertSame( '', $inspection->artifact_sha256 );
-			self::assertFalse( $inspection->publication_immutable );
-
-			$acquired = $bridge->acquire_release_one_shot( 'bb', $provider, 'plugin', $reference, 'tag:v1.2.0', 'v1.2.0', 'stable' );
-			self::assertNull( $acquired->inspection->provider_commit_id );
-			self::assertInstanceOf( ManagedReleaseArtifact::class, $acquired->artifact );
-			self::assertSame( 'v1.2.0', $acquired->artifact->resolved_ref() );
-			self::assertSame( $measured_hash, $acquired->artifact->sha256() );
-			self::assertTrue( $acquired->artifact->discard() );
-			self::assertTrue( $discarded );
-			self::assertTrue( $artifact_stub->was_discarded );
-		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
-			$GLOBALS['wp_filesystem'] = $previous_fs;
+			self::assertSame( $fault_reason, $failed->failure->reason );
+			self::assertSame( 'release_updater.operation_failed', $failed->failure->source_code );
 		}
 	}
 
-	private function install_direct_filesystem(): mixed {
-		$previous = $GLOBALS['wp_filesystem'] ?? null;
+	private function load_updater_runtime(): void {
+		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
+	}
+
+	/** @return array<string, mixed> */
+	private static function success_envelope( string $code, mixed $value, string $cleanup_status = 'not_applicable' ): array {
+		return array(
+			'ok'             => true,
+			'code'           => $code,
+			'value'          => $value,
+			'retry_after'    => null,
+			'cleanup_status' => $cleanup_status,
+			'rejections'     => null,
+			'fault'          => null,
+		);
+	}
+
+	private function reference( string $repository_id = 'bb-uuid-1' ): RepositoryReference {
+		return new RepositoryReference( 'acme/plugin', $repository_id, false, null );
+	}
+
+	/**
+	 * Execute a callback expecting a specific Throwable type and return the caught instance.
+	 *
+	 * @template T of Throwable
+	 * @param class-string<T>  $expected_class
+	 * @param callable():mixed $operation
+	 * @return T
+	 */
+	private function expect_throwable( string $expected_class, callable $operation, string $message ): Throwable {
+		try {
+			$operation();
+			self::fail( $message );
+		} catch ( Throwable $caught ) {
+			if ( ! $caught instanceof $expected_class ) {
+				throw $caught;
+			}
+
+			return $caught;
+		}
+	}
+
+	/**
+	 * Run a callback with a direct WordPress filesystem double installed and restore prior state.
+	 *
+	 * @template T
+	 * @param callable(): T $operation
+	 * @return T
+	 */
+	private function with_direct_filesystem( callable $operation ): mixed {
 		if ( ! class_exists( 'WP_Filesystem_Direct', false ) ) {
 			require_once dirname( __DIR__ ) . '/RepositoryProvider/GitHubExternalExtensionWordPressFunctions.php';
 		}
-		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test-scoped direct filesystem marker.
-		$GLOBALS['wp_filesystem'] = new \WP_Filesystem_Direct( null );
 
-		return $previous;
+		$had_previous = array_key_exists( 'wp_filesystem', $GLOBALS );
+		$previous     = $GLOBALS['wp_filesystem'] ?? null;
+		$this->set_wp_filesystem( true, new \WP_Filesystem_Direct( null ) );
+		try {
+			return $operation();
+		} finally {
+			$this->set_wp_filesystem( $had_previous, $previous );
+		}
+	}
+
+	private function set_wp_filesystem( bool $present, mixed $filesystem = null ): void {
+		if ( ! $present ) {
+			unset( $GLOBALS['wp_filesystem'] );
+			return;
+		}
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test-scoped direct filesystem marker.
+		$GLOBALS['wp_filesystem'] = $filesystem;
 	}
 
 	private function real_custody_bridge(): ManagedReleaseSourceBridge {
-		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
+		$this->load_updater_runtime();
 
 		$registrar = new class() {
 			/** @var array<string, array{web_origin: string, list: Closure, resolve: Closure, canonical_update_uri: ?string}> */
@@ -639,7 +644,6 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 					'resolve'              => Closure::fromCallable( $resolve_release ),
 					'canonical_update_uri' => $canonical_update_uri,
 				);
-
 				return $clone;
 			}
 
@@ -650,12 +654,12 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 				?string $provider = null,
 				string $channel = 'stable',
 				mixed $conditional = null,
-				int $maximum_artifact_bytes = 52_428_800
+				int $maximum_artifact_bytes = FakeProtocol13ReleaseBridge::DEFAULT_MAX_BYTES
 			): object {
 				unset( $conditional );
 				$provider ??= 'github';
 				$source     = $this->sources[ $provider ];
-				$service    = new \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService(
+				$service    = new ReleaseCustodyService(
 					array(
 						'canonical_repository_locator' => $locator,
 						'canonical_update_uri'         => $source['canonical_update_uri'] ?? ( $source['web_origin'] . '/' . $locator ),
@@ -674,7 +678,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 				);
 
 				return new class( $service ) {
-					public function __construct( private \RAN\WPReleaseUpdater\V1\Provider\ReleaseCustodyService $service ) {}
+					public function __construct( private ReleaseCustodyService $service ) {}
 
 					/**
 					 * @param array{etag?: string, last_modified?: string} $conditional
@@ -691,7 +695,7 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 								'rejections'     => null,
 								'fault'          => null,
 							);
-						} catch ( \RAN\WPReleaseUpdater\V1\Runtime\ReleaseFailure $failure ) {
+						} catch ( ReleaseFailure $failure ) {
 							return array(
 								'ok'             => false,
 								'code'           => $failure->release_code,
@@ -709,121 +713,9 @@ final class ManagedReleaseSourceBridgeTest extends TestCase {
 
 		return new ManagedReleaseSourceBridge(
 			new ManagedReleaseUpdaterRegistrar( $registrar ),
-			static fn (): int => 52_428_800,
+			static fn (): int => FakeProtocol13ReleaseBridge::DEFAULT_MAX_BYTES,
 			static fn (): bool => true
 		);
-	}
-
-	public function test_protocol_closures_filter_eight_key_assurance_facts_to_protocol_16_two_key_set(): void {
-		$captured_raw = null;
-		$bridge       = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
-			inspect_override: static function ( string $provider, string $type, string $locator, string $release_id, string $tag, string $channel, array $context, mixed $raw ) use ( &$captured_raw ): array {
-				unset( $provider, $type, $locator, $release_id, $tag, $channel, $context );
-				$captured_raw = $raw;
-				return array(
-					'ok'             => false,
-					'code'           => 'filesystem_unsupported',
-					'value'          => null,
-					'retry_after'    => null,
-					'cleanup_status' => 'not_applicable',
-					'rejections'     => null,
-					'fault'          => null,
-				);
-			}
-		) )->bridge();
-		$provider     = $this->release_provider(
-			'https://github.com/acme/plugin',
-			null,
-			static fn (): array => array(
-				'repository_identity' => '12345',
-				'release_identity'    => '42',
-				'tag'                 => 'v1.0.0',
-				'draft'               => false,
-				'prerelease'          => false,
-				'details_url'         => 'https://github.com/acme/plugin/releases/tag/v1.0.0',
-				'commit_identity'     => str_repeat( 'a', 40 ),
-				'artifact_filename'   => 'plugin.zip',
-				'artifact_identity'   => 'asset-42',
-				'artifact_size'       => 1024,
-				'artifact_sha256'     => str_repeat( 'b', 64 ),
-				'assurance_facts'     => array(
-					'exact_artifact_identity'       => true,
-					'exact_commit_identity'         => true,
-					'exact_reacquisition_supported' => true,
-					'exact_release_identity'        => true,
-					'provenance_verified'           => false,
-					'publication_immutable'         => true,
-					'repository_identity_stable'    => true,
-					'trusted_digest_source'         => true,
-				),
-				'download'            => array(
-					'url'             => 'https://github.com/acme/plugin/releases/download/v1.0.0/plugin.zip',
-					'allowed_origins' => array( 'https://github.com' ),
-				),
-			)
-		);
-		$previous_fs  = $this->install_direct_filesystem();
-		try {
-			try {
-				$bridge->inspect_release( 'gh', $provider, 'plugin', new RepositoryReference( 'acme/plugin', '12345', false, null ), '42', 'v1.0.0', 'stable' );
-				self::fail( 'Expected filesystem_unsupported envelope to map to site_filesystem_unsupported.' );
-			} catch ( ProviderRequestFailed $failed ) {
-				self::assertSame( 'site_filesystem_unsupported', $failed->failure->reason );
-			}
-		} finally {
-			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
-			$GLOBALS['wp_filesystem'] = $previous_fs;
-		}
-
-		self::assertIsArray( $captured_raw );
-		self::assertTrue( $captured_raw['ok'] ?? false );
-		self::assertSame(
-			array(
-				'provenance_verified'   => false,
-				'publication_immutable' => true,
-			),
-			$captured_raw['assurance_facts'] ?? null
-		);
-	}
-
-	public function test_inspect_release_surfaces_dns_failed_and_blocked_by_site_fault_reasons(): void {
-		$provider = $this->release_provider( 'https://github.com/acme/plugin' );
-		$ref      = new RepositoryReference( 'acme/plugin', '12345', false, null );
-
-		foreach ( array( 'dns_failed', 'blocked_by_site' ) as $fault_reason ) {
-			$bridge      = ( new \RAN\Tests\Support\FakeProtocol13ReleaseBridge(
-				inspect_override: static fn (): array => array(
-					'ok'             => false,
-					'code'           => 'operation_failed',
-					'value'          => null,
-					'retry_after'    => null,
-					'cleanup_status' => 'not_applicable',
-					'rejections'     => null,
-					'fault'          => array(
-						'reason'             => $fault_reason,
-						'detail'             => null,
-						'http_status'        => null,
-						'retry_after'        => null,
-						'reset_at'           => null,
-						'remaining'          => null,
-						'credential_present' => false,
-					),
-				)
-			) )->bridge();
-			$previous_fs = $this->install_direct_filesystem();
-			try {
-				try {
-					$bridge->inspect_release( 'gh', $provider, 'plugin', $ref, '42', 'v1.0.0', 'stable' );
-					self::fail( 'Expected ProviderRequestFailed for ' . $fault_reason );
-				} catch ( ProviderRequestFailed $failed ) {
-					self::assertSame( $fault_reason, $failed->failure->reason );
-					self::assertSame( 'release_updater.operation_failed', $failed->failure->source_code );
-				}
-			} finally {
-				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore filesystem double.
-				$GLOBALS['wp_filesystem'] = $previous_fs;
-			}
-		}
 	}
 
 	private function release_provider(

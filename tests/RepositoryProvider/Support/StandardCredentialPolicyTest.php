@@ -38,13 +38,13 @@ final class StandardCredentialPolicyTest extends TestCase {
 		);
 
 		$normalized = $policy->normalize_credential(
-			array(
-				'label'         => '  CI Token  ',
-				'kind'          => 'workspace',
-				'configuration' => array(
+			self::credential_metadata(
+				'workspace',
+				array(
 					'workspace' => '  AcmeTeam  ',
 					'api_url'   => '',
 				),
+				'  CI Token  '
 			),
 			'  secret-value-123  '
 		);
@@ -62,14 +62,8 @@ final class StandardCredentialPolicyTest extends TestCase {
 	}
 
 	public function test_accepts_sibling_kind_empty_field_and_omits_it_from_selected_kind_record(): void {
-		$policy = $this->policy();
-
-		$normalized = $policy->normalize_credential(
-			array(
-				'label'         => 'Token',
-				'kind'          => 'personal',
-				'configuration' => array( 'workspace' => '' ),
-			),
+		$normalized = $this->policy()->normalize_credential(
+			self::credential_metadata( 'personal', array( 'workspace' => '' ) ),
 			'token-value'
 		);
 
@@ -77,74 +71,30 @@ final class StandardCredentialPolicyTest extends TestCase {
 	}
 
 	public function test_rejects_unknown_kind_and_unsupported_fields(): void {
-		$policy = $this->policy();
-
-		try {
-			$policy->normalize_credential(
-				array(
-					'label' => 'Token',
-					'kind'  => 'unknown',
-				),
-				'token-value'
-			);
-			self::fail( 'Unknown credential kind must be rejected.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertStringContainsString( 'not supported', $exception->getMessage() );
-		}
+		$policy    = $this->policy();
+		$exception = self::capture_runtime_exception(
+			static fn () => $policy->normalize_credential( self::credential_metadata( 'unknown' ), 'token-value' ),
+			'Unknown credential kind must be rejected.'
+		);
+		self::assertStringContainsString( 'not supported', $exception->getMessage() );
 
 		$this->expectException( RuntimeException::class );
-		$policy->normalize_credential(
-			array(
-				'label'         => 'Token',
-				'kind'          => 'personal',
-				'configuration' => array( 'injected' => 'bad' ),
-			),
-			'token-value'
-		);
+		$policy->normalize_credential( self::credential_metadata( 'personal', array( 'injected' => 'bad' ) ), 'token-value' );
 	}
 
 	public function test_rejects_missing_required_field_and_control_characters(): void {
 		$policy = $this->policy();
-
-		try {
-			$policy->normalize_credential(
-				array(
-					'label'         => 'Workspace token',
-					'kind'          => 'workspace',
-					'configuration' => array( 'workspace' => '   ' ),
-				),
-				'token-value'
+		$cases  = array(
+			array( self::credential_metadata( 'workspace', array( 'workspace' => '   ' ), 'Workspace token' ), 'token-value', InvalidCredentialInput::INVALID_CONFIGURATION, 'Missing required field must throw InvalidCredentialInput.' ),
+			array( self::credential_metadata( 'workspace', array( 'workspace' => "acme\r\ninjected" ), 'Workspace token' ), 'token-value', InvalidCredentialInput::INVALID_CONFIGURATION, 'Control characters in configuration must throw InvalidCredentialInput.' ),
+			array( self::credential_metadata( 'personal', array(), 'Personal token' ), "token-with\nnewline", InvalidCredentialInput::INVALID_SECRET_SHAPE, 'Control characters in secret must throw InvalidCredentialInput.' ),
+		);
+		foreach ( $cases as list( $metadata, $secret, $expected_reason, $fail_message ) ) {
+			$exception = self::capture_invalid_input(
+				static fn () => $policy->normalize_credential( $metadata, $secret ),
+				$fail_message
 			);
-			self::fail( 'Missing required field must throw InvalidCredentialInput.' );
-		} catch ( InvalidCredentialInput $exception ) {
-			self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $exception->reason );
-		}
-
-		try {
-			$policy->normalize_credential(
-				array(
-					'label'         => 'Workspace token',
-					'kind'          => 'workspace',
-					'configuration' => array( 'workspace' => "acme\r\ninjected" ),
-				),
-				'token-value'
-			);
-			self::fail( 'Control characters in configuration must throw InvalidCredentialInput.' );
-		} catch ( InvalidCredentialInput $exception ) {
-			self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $exception->reason );
-		}
-
-		try {
-			$policy->normalize_credential(
-				array(
-					'label' => 'Personal token',
-					'kind'  => 'personal',
-				),
-				"token-with\nnewline"
-			);
-			self::fail( 'Control characters in secret must throw InvalidCredentialInput.' );
-		} catch ( InvalidCredentialInput $exception ) {
-			self::assertSame( InvalidCredentialInput::INVALID_SECRET_SHAPE, $exception->reason );
+			self::assertSame( $expected_reason, $exception->reason );
 		}
 	}
 
@@ -193,27 +143,15 @@ final class StandardCredentialPolicyTest extends TestCase {
 	}
 
 	public function test_validates_https_subpath_url_fields_revalidates_host_validator_and_enforces_constant_names(): void {
-		$policy = $this->policy();
-
-		$normalized = $policy->normalize_credential(
-			array(
-				'label'         => 'Self-hosted',
-				'kind'          => 'self-hosted',
-				'configuration' => array( 'api_url' => 'https://GitLab.Example.Test:443/gitlab/' ),
-			),
-			'token-value'
+		$policy      = $this->policy();
+		$valid_cases = array(
+			array( 'Self-hosted', 'https://GitLab.Example.Test:443/gitlab/', 'https://gitlab.example.test/gitlab' ),
+			array( 'Self-hosted root', 'https://Git.Example.Test:8443/', 'https://git.example.test:8443' ),
 		);
-		self::assertSame( 'https://gitlab.example.test/gitlab', $normalized['configuration']['api_url'] );
-
-		$root_normalized = $policy->normalize_credential(
-			array(
-				'label'         => 'Self-hosted root',
-				'kind'          => 'self-hosted',
-				'configuration' => array( 'api_url' => 'https://Git.Example.Test:8443/' ),
-			),
-			'token-value'
-		);
-		self::assertSame( 'https://git.example.test:8443', $root_normalized['configuration']['api_url'] );
+		foreach ( $valid_cases as list( $label, $raw_url, $expected_url ) ) {
+			$normalized = $policy->normalize_credential( self::credential_metadata( 'self-hosted', array( 'api_url' => $raw_url ), $label ), 'token-value' );
+			self::assertSame( $expected_url, $normalized['configuration']['api_url'] );
+		}
 
 		foreach ( array(
 			'http://gitlab.example.test/gitlab',
@@ -224,38 +162,20 @@ final class StandardCredentialPolicyTest extends TestCase {
 			'https://gitlab.example.test/gitlab/%2e%2e/other',
 			'https://gitlab.example.test/gitlab//sub',
 		) as $bad_url ) {
-			try {
-				$policy->normalize_credential(
-					array(
-						'label'         => 'Bad URL',
-						'kind'          => 'self-hosted',
-						'configuration' => array( 'api_url' => $bad_url ),
-					),
-					'token-value'
-				);
-				self::fail( 'Invalid HTTPS base URL must be rejected: ' . $bad_url );
-			} catch ( InvalidCredentialInput $exception ) {
-				self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $exception->reason );
-			}
+			$exception = self::capture_invalid_input(
+				static fn () => $policy->normalize_credential( self::credential_metadata( 'self-hosted', array( 'api_url' => $bad_url ), 'Bad URL' ), 'token-value' ),
+				'Invalid HTTPS base URL must be rejected: ' . $bad_url
+			);
+			self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $exception->reason );
 		}
 
 		// Host validator returning undeclared key or non-string value fails closed.
-		$bad_validator = $this->policy(
-			host_validator: static fn (): array => array( 'injected_key' => 'evil' )
+		$bad_validator = $this->policy( host_validator: static fn (): array => array( 'injected_key' => 'evil' ) );
+		$exception     = self::capture_runtime_exception(
+			static fn () => $bad_validator->normalize_credential( self::credential_metadata( 'workspace', array( 'workspace' => 'acme' ), 'Bad validator' ), 'token-value' ),
+			'Host validator returning undeclared keys must throw RuntimeException.'
 		);
-		try {
-			$bad_validator->normalize_credential(
-				array(
-					'label'         => 'Bad validator',
-					'kind'          => 'workspace',
-					'configuration' => array( 'workspace' => 'acme' ),
-				),
-				'token-value'
-			);
-			self::fail( 'Host validator returning undeclared keys must throw RuntimeException.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertStringContainsString( 'invalid configuration', $exception->getMessage() );
-		}
+		self::assertStringContainsString( 'invalid configuration', $exception->getMessage() );
 
 		// Invalid constant name rejected at construction.
 		$this->expectException( InvalidArgumentException::class );
@@ -341,6 +261,45 @@ final class StandardCredentialPolicyTest extends TestCase {
 	}
 
 	/**
+	 * @param array<string, mixed> $configuration
+	 * @return array<string, mixed>
+	 */
+	private static function credential_metadata( string $kind, array $configuration = array(), string $label = 'Token' ): array {
+		$metadata = array(
+			'label' => $label,
+			'kind'  => $kind,
+		);
+		if ( array() !== $configuration ) {
+			$metadata['configuration'] = $configuration;
+		}
+		return $metadata;
+	}
+
+	/**
+	 * @param callable(): mixed $action
+	 */
+	private static function capture_invalid_input( callable $action, string $fail_message ): InvalidCredentialInput {
+		try {
+			$action();
+		} catch ( InvalidCredentialInput $exception ) {
+			return $exception;
+		}
+		self::fail( $fail_message );
+	}
+
+	/**
+	 * @param callable(): mixed $action
+	 */
+	private static function capture_runtime_exception( callable $action, string $fail_message ): RuntimeException {
+		try {
+			$action();
+		} catch ( RuntimeException $exception ) {
+			return $exception;
+		}
+		self::fail( $fail_message );
+	}
+
+	/**
 	 * @param list<string> $constant_names
 	 */
 	private function policy(
@@ -353,22 +312,8 @@ final class StandardCredentialPolicyTest extends TestCase {
 			ProviderCode::parse( 'example' ),
 			array(
 				new CredentialKindMetadata( 'personal', 'Personal token', 'Token' ),
-				new CredentialKindMetadata(
-					'workspace',
-					'Workspace token',
-					'Token',
-					fields: array(
-						new CredentialFieldMetadata( 'workspace', 'Workspace', 'text', true ),
-					)
-				),
-				new CredentialKindMetadata(
-					'self-hosted',
-					'Self-hosted token',
-					'Token',
-					fields: array(
-						new CredentialFieldMetadata( 'api_url', 'API URL', 'url', true ),
-					)
-				),
+				new CredentialKindMetadata( 'workspace', 'Workspace token', 'Token', fields: array( new CredentialFieldMetadata( 'workspace', 'Workspace', 'text', true ) ) ),
+				new CredentialKindMetadata( 'self-hosted', 'Self-hosted token', 'Token', fields: array( new CredentialFieldMetadata( 'api_url', 'API URL', 'url', true ) ) ),
 			),
 			$host_validator,
 			$submission_validator,

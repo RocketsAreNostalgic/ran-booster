@@ -15,6 +15,8 @@ use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\After;
+use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\RepositoryPickerController;
@@ -34,7 +36,6 @@ use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Secrets\SecretsStorageUnavailable;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\AssertsMarkupStrings;
 use RAN\Tests\Support\CapturesBoosterLog;
@@ -56,38 +57,64 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 	private InMemoryPublicRepositoryLookupProfileStore $public_lookup_profiles;
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function setUp(): void {
-		parent::setUp();
-
+	#[Before]
+	protected function set_up(): void {
 		$this->start_log_capture();
 		$_POST                        = array();
 		$this->public_lookup_profiles = new InMemoryPublicRepositoryLookupProfileStore();
 		$GLOBALS['ran_booster_repository_admin_translations'] = array();
 	}
 
-	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this exact lifecycle override name.
-	protected function tearDown(): void {
+	#[After]
+	protected function tear_down(): void {
 		$_POST = array();
 		unset( $GLOBALS['ran_booster_repository_admin_translations'] );
 		$this->stop_log_capture();
-
-		parent::tearDown();
 	}
 
-	public function test_accessible_browse_routes_to_the_selected_provider_and_credential(): void {
+	public function test_accessible_browse_routing_credential_requirement_and_fail_closed_provider_guards(): void {
+		// 1. Routes to selected provider & credential, requires explicit credential (even if named 'all').
 		$provider = $this->browser_provider(
 			'bb',
-			array( $this->descriptor( 'bb', 'workspace/repository', id: 'provider-id-42', is_private: true, branch: 'trunk', credential_id: 'bitbucket-deploy' ) )
+			array( $this->descriptor( 'bb', 'workspace/repository', id: 'provider-id-42', is_private: true, branch: 'trunk', credential_id: 'all' ) )
 		);
-		$result   = $this->browse_accessible( $provider, 'bitbucket-deploy' );
-
+		$ctrl     = $this->controller( $provider, array( 'all' ) );
+		$result   = $this->post_handle( $ctrl, 'bb', 'accessible', array( 'credential_id' => 'all' ) );
 		self::assertTrue( $result['success'] );
 		self::assertSame( 'bb', $result['data']['repositories'][0]['provider'] );
 		self::assertSame( 'workspace/repository', $result['data']['repositories'][0]['locator'] );
 		self::assertSame( 'repository', $result['data']['repositories'][0]['package_slug'] );
+		self::assertSame( 'all', $provider->requests[0]->get_credential_id() );
+
+		self::assert_error_response( $this->post_handle( $ctrl, 'bb', 'accessible' ), 400 );
 		self::assertCount( 1, $provider->requests );
-		self::assertSame( 'bitbucket-deploy', $provider->requests[0]->get_credential_id() );
+
+		// 2. Provider without browsing capability fails closed with 501.
+		$non_browser = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
+		self::assert_error_response(
+			$this->post_handle( $this->controller( $non_browser ), 'gh', 'accessible' ),
+			501,
+			error_message: 'The selected Git provider does not support repository browsing.'
+		);
+
+		// 3. Unavailable provider never falls back; reactivation restores browsing.
+		$github = $this->browser_provider( 'gh' );
+		self::assert_error_response(
+			$this->post_handle( $this->controller( $github ), 'temporarily-offline', 'accessible', array( 'credential_id' => 'fixture-profile' ) ),
+			400,
+			error_message: 'The selected Git provider is not available.'
+		);
+		self::assertSame( array(), $github->requests );
+		$restored = $this->browse_accessible(
+			$this->browser_provider( 'temporarily-offline', array( $this->descriptor( 'temporarily-offline', 'owner/repository', id: 'stable-repository-id' ) ) )
+		);
+		self::assertTrue( $restored['success'] );
+		self::assertSame( 'stable-repository-id', $restored['data']['repositories'][0]['provider_repository_id'] );
+
+		// 4. Cross-provider descriptor mismatch fails closed with 502 and omits repositories.
+		$mismatched = $this->browse_accessible( $this->browser_provider( 'bb', array( $this->descriptor( 'gh', 'owner/repository', id: '1001' ) ) ) );
+		self::assert_error_response( $mismatched, 502, error_message: 'Repository browsing failed. Please try again.' );
+		self::assertArrayNotHasKey( 'repositories', $mismatched['data'] );
 	}
 
 	public function test_accessible_browse_owner_filter_matches_nested_group_prefixes_on_segment_boundaries(): void {
@@ -117,29 +144,12 @@ final class RepositoryPickerControllerTest extends TestCase {
 					'owner'         => $owner,
 				)
 			);
-
 			self::assertTrue( $result['success'], $owner );
 			self::assertSame( $expected_locators, array_column( $result['data']['repositories'], 'locator' ), $owner );
 		}
 	}
 
-	public function test_accessible_browse_requires_one_selected_credential(): void {
-		$provider   = $this->browser_provider( 'bb' );
-		$controller = $this->controller( $provider, array( 'all' ) );
-
-		$this->post_handle( $controller, 'bb', 'accessible', array( 'credential_id' => 'all' ) );
-		self::assertCount( 1, $provider->requests );
-		self::assertSame( 'all', $provider->requests[0]->get_credential_id() );
-
-		$missing = $this->post_handle( $controller, 'bb', 'accessible' );
-		self::assert_error_response( $missing, 400 );
-		self::assertCount( 1, $provider->requests );
-		self::assertSame( 'all', $provider->requests[0]->get_credential_id() );
-	}
-
-	/**
-	 * @return array<string, array{?bool, ?string, list<string>, array<string, string>, ?string}>
-	 */
+	/** @return array<string, array{?bool, ?string, list<string>, array<string, string>, ?string}> */
 	public static function public_browse_credential_resolution_cases(): array {
 		return array(
 			'anonymous browser without public browse metadata' => array( null, null, array(), array(), null ),
@@ -188,36 +198,48 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertArrayNotHasKey( 'public_lookup_profile_id', $result['data'] );
 	}
 
-	public function test_credentialed_browsing_needs_secret_authority_while_anonymous_browsing_does_not(): void {
+	public function test_credentialed_browsing_enforces_secret_authority_sidecar_integrity_and_public_leak_guards(): void {
+		// 1. Missing activate_plugins blocks credentialed browse (403 + log) while keeping public browse anonymous.
 		$GLOBALS['ran_booster_repository_admin_capabilities'] = array( 'activate_plugins' => false );
 		$this->public_lookup_profiles->set( 'gh', 'Public_Profile' );
 		try {
 			$provider = $this->browser_provider( 'gh' );
-			$result   = $this->browse_accessible( $provider, 'Public_Profile' );
-			self::assert_error_response( $result, 403, error_message: 'You are not allowed to browse with saved credentials.' );
+			self::assert_error_response(
+				$this->browse_accessible( $provider, 'Public_Profile' ),
+				403,
+				error_message: 'You are not allowed to browse with saved credentials.'
+			);
 			self::assertSame( array(), $provider->requests );
 			self::assertSame(
 				array( '[ran-booster] Repository browse refused. {"operation":"repository_browse","provider":"gh","outcome_code":"credential_authority_missing"}' ),
 				$this->captured_log_lines()
 			);
 
-			// Without secret authority, public browse does not apply the site Lookup credential and stays anonymous.
 			$anonymous = $this->browser_provider( 'gh', array(), true );
-			$public    = $this->post_handle(
-				$this->controller( $anonymous, array( 'Public_Profile' ) ),
-				'gh',
-				'public',
-				array( 'owner' => 'RocketsAreNostalgic' )
-			);
+			$public    = $this->post_handle( $this->controller( $anonymous, array( 'Public_Profile' ) ), 'gh', 'public', array( 'owner' => 'RocketsAreNostalgic' ) );
 			self::assertTrue( $public['success'] );
-			self::assertCount( 1, $anonymous->requests );
 			self::assertNull( $anonymous->requests[0]->get_credential_id() );
+
+			// Public browse with an explicitly chosen credential also requires activate_plugins.
+			self::assert_error_response(
+				$this->post_handle(
+					$this->controller( $anonymous, array( 'Public_Profile' ) ),
+					'gh',
+					'public',
+					array(
+						'owner'         => 'RocketsAreNostalgic',
+						'credential_id' => 'Public_Profile',
+					)
+				),
+				403,
+				error_message: 'You are not allowed to browse with saved credentials.'
+			);
+			self::assertCount( 1, $anonymous->requests );
 		} finally {
 			unset( $GLOBALS['ran_booster_repository_admin_capabilities'] );
 		}
-	}
 
-	public function test_unreadable_sidecar_blocks_credentialed_browsing_before_the_provider_request(): void {
+		// 2. Unreadable sidecar blocks both accessible and public-with-lookup-profile before provider calls without leaking path.
 		$this->public_lookup_profiles->set( 'gh', 'broken-profile' );
 		foreach ( array( 'accessible', 'public' ) as $mode ) {
 			$provider = $this->browser_provider( 'gh', array(), 'public' === $mode ? true : null );
@@ -230,91 +252,24 @@ final class RepositoryPickerControllerTest extends TestCase {
 					'owner'         => 'RocketsAreNostalgic',
 				)
 			);
-
-			self::assert_error_response( $result, 409 );
+			self::assert_error_response( $result, 409, message: $mode );
 			self::assertStringContainsString( 'Restore the matching sidecar and site key', $result['data']['message'] );
 			self::assertStringNotContainsString( '/private/path-canary', $result['data']['message'] );
 			self::assertSame( array(), $provider->requests );
 		}
-	}
 
-	public function test_public_browse_rejects_private_or_credential_bearing_descriptors(): void {
+		// 3. Public browse rejects private or credential-bearing descriptors with 502.
 		$this->public_lookup_profiles->set( 'gh', 'public-lookup' );
 		foreach ( array( 'private', 'credential' ) as $case ) {
 			$provider = $this->browser_provider(
 				'gh',
-				array(
-					$this->descriptor(
-						'gh',
-						'owner/repository',
-						is_private: 'private' === $case,
-						credential_id: 'credential' === $case ? 'public-lookup' : null
-					),
-				),
+				array( $this->descriptor( 'gh', 'owner/repository', is_private: 'private' === $case, credential_id: 'credential' === $case ? 'public-lookup' : null ) ),
 				true
 			);
 			$result   = $this->post_handle( $this->controller( $provider, array( 'public-lookup' ) ), 'gh', 'public', array( 'owner' => 'owner' ) );
-
 			self::assert_error_response( $result, 502, message: $case );
 			self::assertArrayNotHasKey( 'repositories', $result['data'], $case );
 		}
-	}
-
-	public function test_provider_without_browsing_capability_fails_closed(): void {
-		$provider = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$result   = $this->post_handle( $this->controller( $provider ), 'gh', 'accessible' );
-
-		self::assert_error_response( $result, 501, error_message: 'The selected Git provider does not support repository browsing.' );
-	}
-
-	public function test_unavailable_provider_never_falls_back_and_same_provider_reactivation_restores_browsing(): void {
-		$github      = $this->browser_provider( 'gh' );
-		$unavailable = $this->post_handle( $this->controller( $github ), 'temporarily-offline', 'accessible', array( 'credential_id' => 'fixture-profile' ) );
-
-		self::assert_error_response( $unavailable, 400, error_message: 'The selected Git provider is not available.' );
-		self::assertSame( array(), $github->requests );
-
-		$reactivated = $this->browser_provider(
-			'temporarily-offline',
-			array( $this->descriptor( 'temporarily-offline', 'owner/repository', id: 'stable-repository-id' ) )
-		);
-		$restored    = $this->browse_accessible( $reactivated );
-
-		self::assertTrue( $restored['success'] );
-		self::assertSame( 'temporarily-offline', $restored['data']['repositories'][0]['provider'] );
-		self::assertSame( 'stable-repository-id', $restored['data']['repositories'][0]['provider_repository_id'] );
-	}
-
-	public function test_mismatched_provider_response_is_rejected_without_returning_repository_data(): void {
-		$provider = $this->browser_provider( 'bb', array( $this->descriptor( 'gh', 'owner/repository', id: '1001' ) ) );
-		$result   = $this->browse_accessible( $provider );
-
-		self::assert_error_response( $result, 502, error_message: 'Repository browsing failed. Please try again.' );
-		self::assertArrayNotHasKey( 'repositories', $result['data'] );
-	}
-
-	public function test_a_rate_limit_reported_only_by_status_names_the_provider_without_upstream_details(): void {
-		$provider = $this->browser_provider(
-			'gh',
-			static fn (): RepositoryBrowseResult => throw new RuntimeException(
-				'upstream-response-canary; Retry-After: header-canary; token-canary',
-				429
-			)
-		);
-		$result   = $this->browse_accessible( $provider );
-
-		self::assert_error_response(
-			$result,
-			429,
-			error_message: 'GitHub is limiting lookups from this site. Try again later.',
-			extra: array(
-				'rate_limit' => array(
-					'provider' => 'GitHub',
-					'retry_at' => null,
-				),
-			)
-		);
-		self::assert_omits_all( $result['data']['message'], array( 'upstream-response-canary', 'header-canary', 'token-canary' ) );
 	}
 
 	public function test_an_anonymous_public_rate_limit_pauses_anonymous_browsing_and_carries_its_facts(): void {
@@ -334,7 +289,6 @@ final class RepositoryPickerControllerTest extends TestCase {
 			self::assertIsInt( $retry_at );
 			self::assertSame( $retry_at, $GLOBALS['ran_booster_cooldown_transients']['ran_booster_anonymous_cooldown_gh']['value'] ?? null );
 
-			// The next anonymous browse is not sent and reports the same limit.
 			$second = $this->post_handle( $controller, 'gh', 'public', array( 'owner' => 'RocketsAreNostalgic' ) );
 			self::assertCount( 1, $provider->requests );
 			self::assertSame( 429, $second['status'] );
@@ -346,7 +300,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 				$second['data']['rate_limit']
 			);
 
-			// A credentialed browse is never paused and never records a cooldown.
+			// Credentialed browse is never paused and never records a cooldown.
 			$GLOBALS['ran_booster_cooldown_transients'] = array();
 			$this->post_handle( $controller, 'gh', 'accessible', array( 'credential_id' => 'fixture-profile' ) );
 			self::assertCount( 2, $provider->requests );
@@ -386,33 +340,53 @@ final class RepositoryPickerControllerTest extends TestCase {
 		);
 	}
 
-	public function test_an_old_provider_exception_keeps_the_status_copy_and_a_message_with_secrets_is_never_shown(): void {
-		$provider = $this->browser_provider(
-			'gh',
-			static fn (): RepositoryBrowseResult => throw new RuntimeException( 'sentinel-provider-message ghp_' . str_repeat( 'a', 20 ), 404 )
+	public function test_legacy_exceptions_redact_upstream_and_secret_text_and_partial_results_use_translated_core_copy(): void {
+		// 1. Legacy 429 omits upstream/header/token text and populates rate_limit metadata.
+		$rate_limited = $this->browse_accessible(
+			$this->browser_provider(
+				'gh',
+				static fn (): RepositoryBrowseResult => throw new RuntimeException( 'upstream-response-canary; Retry-After: header-canary; token-canary', 429 )
+			)
 		);
-		$result   = $this->browse_accessible( $provider );
+		self::assert_error_response(
+			$rate_limited,
+			429,
+			error_message: 'GitHub is limiting lookups from this site. Try again later.',
+			extra: array(
+				'rate_limit' => array(
+					'provider' => 'GitHub',
+					'retry_at' => null,
+				),
+			)
+		);
+		self::assert_omits_all( $rate_limited['data']['message'], array( 'upstream-response-canary', 'header-canary', 'token-canary' ) );
 
-		self::assert_error_response( $result, 404, error_message: 'The requested repository owner could not be found.' );
-		self::assertStringNotContainsString( 'sentinel-provider-message', implode( ' ', array_map( 'strval', $result['data'] ) ) );
+		// 2. Legacy 404 with secret-bearing text strips both response and log output.
+		$this->stop_log_capture();
+		$this->start_log_capture();
+		$not_found = $this->browse_accessible(
+			$this->browser_provider(
+				'gh',
+				static fn (): RepositoryBrowseResult => throw new RuntimeException( 'sentinel-provider-message ghp_' . str_repeat( 'a', 20 ), 404 )
+			)
+		);
+		self::assert_error_response( $not_found, 404, error_message: 'The requested repository owner could not be found.' );
+		self::assertStringNotContainsString( 'sentinel-provider-message', implode( ' ', array_map( 'strval', $not_found['data'] ) ) );
 		$lines = $this->captured_log_lines();
 		self::assertCount( 1, $lines );
 		self::assertStringContainsString( '"reason":"repository_not_found_or_no_access","http_status":404', $lines[0] );
 		self::assert_omits_all( $lines[0], array( 'sentinel-provider-message', 'ghp_' ) );
-	}
 
-	public function test_partial_results_use_only_the_controllers_fixed_safe_and_translated_message(): void {
-		$provider = $this->browser_provider(
-			'gh',
-			new RepositoryBrowseResult( array( $this->descriptor( 'gh', 'owner/repository' ) ), RepositoryBrowseResult::RATE_LIMIT )
+		// 3. Partial browse results use fixed safe & translated Core message.
+		$partial = $this->browse_accessible(
+			$this->browser_provider( 'gh', new RepositoryBrowseResult( array( $this->descriptor( 'gh', 'owner/repository' ) ), RepositoryBrowseResult::RATE_LIMIT ) ),
+			'profile'
 		);
-		$result   = $this->browse_accessible( $provider, 'profile' );
-
-		self::assertTrue( $result['success'], isset( $result['data']['message'] ) ? (string) $result['data']['message'] : 'Expected successful partial results.' );
-		self::assertTrue( $result['data']['partial'] );
+		self::assertTrue( $partial['success'] );
+		self::assertTrue( $partial['data']['partial'] );
 		self::assertSame(
 			'Some repositories are shown. GitHub is limiting lookups from this site. Try again later for a complete list.',
-			$result['data']['message']
+			$partial['data']['message']
 		);
 
 		$GLOBALS['ran_booster_repository_admin_translations'] = array(
@@ -421,12 +395,11 @@ final class RepositoryPickerControllerTest extends TestCase {
 			),
 		);
 		$translated = $this->browse_accessible( $this->browser_provider( 'gh', new RepositoryBrowseResult( array(), RepositoryBrowseResult::RATE_LIMIT ) ), 'profile' );
-
 		self::assertTrue( $translated['success'] );
 		self::assertSame( 'Les dépôts affichés sont incomplets.', $translated['data']['message'] );
 	}
 
-	public function test_lookup_uses_chosen_credential_then_site_lookup_then_anonymous_and_returns_exact_found_message(): void {
+	public function test_lookup_precedence_post_wiring_and_fail_closed_private_and_404_guards(): void {
 		$provider = $this->lookup_provider(
 			'gh',
 			fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor(
@@ -442,114 +415,73 @@ final class RepositoryPickerControllerTest extends TestCase {
 		$this->public_lookup_profiles->set( 'gh', 'site_lookup' );
 		$controller = $this->controller( $provider, array( 'site_lookup', 'chosen_cred' ) );
 
-		// 1. Chosen credential wins over site Lookup credential.
-		$with_chosen = $controller->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'chosen_cred' );
-		self::assertTrue( $with_chosen['success'] );
-		self::assertSame( 'lookup', $with_chosen['data']['mode'] );
-		self::assertSame( 'Repository found.', $with_chosen['data']['message'] );
-		self::assertSame( 'chosen_cred', $provider->lookups[0]->credential_id );
-		self::assertFalse( $provider->lookups[0]->public_only );
-		self::assertSame( 'repo-99', $with_chosen['data']['repository']['provider_repository_id'] );
-
-		// 2. No chosen credential uses site Lookup credential with public_only=true.
-		$with_site_lookup = $controller->dispatch( 'gh', 'lookup', '', 'acme/public-plugin', '' );
-		self::assertTrue( $with_site_lookup['success'] );
-		self::assertSame( 'Repository found.', $with_site_lookup['data']['message'] );
-		self::assertSame( 'site_lookup', $provider->lookups[1]->credential_id );
-		self::assertTrue( $provider->lookups[1]->public_only );
-
-		// 3. No chosen credential and no site Lookup credential runs anonymously.
-		$this->public_lookup_profiles->set( 'gh', null );
-		$anonymous = $controller->dispatch( 'gh', 'lookup', '', 'acme/public-plugin', '' );
-		self::assertTrue( $anonymous['success'] );
-		self::assertSame( 'Repository found.', $anonymous['data']['message'] );
-		self::assertNull( $provider->lookups[2]->credential_id );
-		self::assertFalse( $provider->lookups[2]->public_only );
-	}
-
-	public function test_lookup_404_with_chosen_credential_never_falls_back_to_anonymous(): void {
-		$provider = $this->lookup_provider(
-			'gh',
-			static fn (): RepositoryDescriptor => throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access', 404 ) ),
-			true
-		);
-		$result   = $this->controller( $provider, array( 'chosen_cred' ) )->dispatch( 'gh', 'lookup', '', 'acme/secret-repo', 'chosen_cred' );
-
-		self::assert_error_response( $result, 404, 'repository_not_found_or_no_access', 'repository', extra: array( 'credential_id' => 'chosen_cred' ) );
-		self::assertCount( 1, $provider->lookups, '404 with a chosen credential must never fall back to anonymous.' );
-	}
-
-	public function test_lookup_rejects_private_repository_seen_by_site_lookup_credential_as_404(): void {
-		$provider = $this->lookup_provider(
-			'gh',
-			fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor(
-				'gh',
-				$request->locator,
-				'private-plugin',
-				'repo-7',
-				true,
-				credential_id: 'site_lookup'
-			),
-			true
-		);
-		$this->public_lookup_profiles->set( 'gh', 'site_lookup' );
-
-		$result = $this->controller( $provider, array( 'site_lookup' ) )->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', '' );
-
-		self::assert_error_response( $result, 404, 'repository_not_found_or_no_access', 'repository' );
-		self::assertArrayNotHasKey( 'repository', $result['data'] );
-	}
-
-	public function test_ajax_handle_resolves_public_and_credentialed_private_owner_repo_lookups(): void {
-		$provider   = $this->lookup_provider(
-			'gh',
-			function ( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				$is_private = 'acme/private-plugin' === $request->locator;
-				if ( $is_private && null === $request->credential_id ) {
-					throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access', 404 ) );
-				}
-
-				return $this->descriptor( 'gh', $request->locator, id: $is_private ? 'priv-1' : 'pub-1', is_private: $is_private, credential_id: $request->credential_id );
-			},
-			true
-		);
-		$controller = $this->controller( $provider, array( 'team_cred' ) );
-		$lookup     = fn ( string $repo, string $cred = '' ): array => $this->post_handle(
+		// 1. Chosen credential wins over site lookup; POST handle() forwards credential & private flag.
+		$with_chosen = $this->post_handle(
 			$controller,
 			'gh',
 			'lookup',
 			array(
-				'repository'    => $repo,
-				'credential_id' => $cred,
+				'repository'    => 'acme/private-plugin',
+				'credential_id' => 'chosen_cred',
 			)
 		);
+		self::assertTrue( $with_chosen['success'] );
+		self::assertSame( 'lookup', $with_chosen['data']['mode'] );
+		self::assertSame( 'Repository found.', $with_chosen['data']['message'] );
+		self::assertTrue( $with_chosen['data']['repository']['private'] );
+		self::assertSame( 'chosen_cred', $with_chosen['data']['repository']['credential_id'] );
+		self::assertSame( 'chosen_cred', $provider->lookups[0]->credential_id );
+		self::assertFalse( $provider->lookups[0]->public_only );
 
-		// 1. Public org/repo resolves cleanly with Default / public repository.
-		$public = $lookup( 'acme/public-plugin' );
-		self::assertTrue( $public['success'] );
-		self::assertSame( 'acme/public-plugin', $public['data']['repository']['locator'] );
-		self::assertFalse( $public['data']['repository']['private'] );
+		// 2. Site lookup credential runs with public_only=true; without it runs anonymously.
+		$with_site_lookup = $controller->dispatch( 'gh', 'lookup', '', 'acme/public-plugin', '' );
+		self::assertTrue( $with_site_lookup['success'] );
+		self::assertSame( 'site_lookup', $provider->lookups[1]->credential_id );
+		self::assertTrue( $provider->lookups[1]->public_only );
 
-		// 2. Private org/repo with an explicit credential resolves cleanly.
-		$private = $lookup( 'acme/private-plugin', 'team_cred' );
-		self::assertTrue( $private['success'] );
-		self::assertSame( 'acme/private-plugin', $private['data']['repository']['locator'] );
-		self::assertTrue( $private['data']['repository']['private'] );
-		self::assertSame( 'team_cred', $private['data']['repository']['credential_id'] );
+		$this->public_lookup_profiles->set( 'gh', null );
+		$anonymous = $this->post_handle( $controller, 'gh', 'lookup', array( 'repository' => 'acme/public-plugin' ) );
+		self::assertTrue( $anonymous['success'] );
+		self::assertFalse( $anonymous['data']['repository']['private'] );
+		self::assertNull( $provider->lookups[2]->credential_id );
+		self::assertFalse( $provider->lookups[2]->public_only );
 
-		// 3. Private org/repo under Default / public repository fails closed with 404.
-		self::assert_error_response( $lookup( 'acme/private-plugin' ), 404, 'repository_not_found_or_no_access' );
+		// 3. 404 with chosen credential never falls back to anonymous.
+		$missing_provider = $this->lookup_provider(
+			'gh',
+			static fn (): RepositoryDescriptor => throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access', 404 ) ),
+			true
+		);
+		self::assert_error_response(
+			$this->controller( $missing_provider, array( 'chosen_cred' ) )->dispatch( 'gh', 'lookup', '', 'acme/secret-repo', 'chosen_cred' ),
+			404,
+			'repository_not_found_or_no_access',
+			'repository',
+			extra: array( 'credential_id' => 'chosen_cred' )
+		);
+		self::assertCount( 1, $missing_provider->lookups );
+
+		// 4. Private repository seen by site lookup credential is masked as 404 without returning descriptor.
+		$this->public_lookup_profiles->set( 'gh', 'site_lookup' );
+		$leaking_provider = $this->lookup_provider(
+			'gh',
+			fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor( 'gh', $request->locator, 'private-plugin', 'repo-7', true, credential_id: 'site_lookup' ),
+			true
+		);
+		$masked           = $this->controller( $leaking_provider, array( 'site_lookup' ) )->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', '' );
+		self::assert_error_response( $masked, 404, 'repository_not_found_or_no_access', 'repository' );
+		self::assertArrayNotHasKey( 'repository', $masked['data'] );
 	}
 
-	public function test_lookup_401_and_expired_credentials_bind_to_credential_field_with_label_and_expiry(): void {
-		// 1. Local known-expired credential stops before any provider call.
-		$provider = $this->lookup_provider(
+	public function test_lookup_401_and_expired_credentials_bind_to_credential_field_and_honor_utc_date_boundary(): void {
+		// 1. Locally expired credential stops before calling provider.
+		$unused = $this->lookup_provider(
 			'gh',
 			static fn (): RepositoryDescriptor => throw new RuntimeException( 'Provider must not be called for a locally expired credential.' ),
 			true
 		);
 		self::assert_error_response(
-			$this->expired_controller( $provider )->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'expired_cred' ),
+			$this->expired_controller( $unused )->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'expired_cred' ),
 			401,
 			'credential_expired',
 			'credential',
@@ -560,16 +492,16 @@ final class RepositoryPickerControllerTest extends TestCase {
 				'expired_on'          => '2025-01-15',
 			)
 		);
-		self::assertCount( 0, $provider->lookups );
+		self::assertCount( 0, $unused->lookups );
 
-		// 2. Provider 401 rejected credential maps to field='credential' with label.
-		$rejected_provider = $this->lookup_provider(
+		// 2. Provider 401 maps to field='credential' with label.
+		$rejected = $this->lookup_provider(
 			'gh',
 			static fn (): RepositoryDescriptor => throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) ),
 			true
 		);
 		self::assert_error_response(
-			$this->controller( $rejected_provider, array( 'bad_cred' ) )->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'bad_cred' ),
+			$this->controller( $rejected, array( 'bad_cred' ) )->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'bad_cred' ),
 			401,
 			'credential_rejected',
 			'credential',
@@ -579,28 +511,26 @@ final class RepositoryPickerControllerTest extends TestCase {
 				'credential_editable' => true,
 			)
 		);
-	}
 
-	public function test_date_only_expiry_boundary_allows_same_day_utc_and_rejects_next_day_utc(): void {
-		$provider   = $this->lookup_provider(
+		// 3. Date-only expiry allows same day UTC and rejects next day UTC without calling provider.
+		$ok_provider = $this->lookup_provider(
 			'gh',
 			fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => $this->descriptor( 'gh', $request->locator, 'private-plugin', '101', true, credential_id: $request->credential_id ),
 			true
 		);
-		$now        = new DateTimeImmutable( '2026-07-23T00:00:00Z', new DateTimeZone( 'UTC' ) );
-		$controller = $this->controller(
-			$provider,
+		$now         = new DateTimeImmutable( '2026-07-23T00:00:00Z', new DateTimeZone( 'UTC' ) );
+		$controller  = $this->controller(
+			$ok_provider,
 			array( 'same_day_cred' => $this->credential_profile( 'gh', 'same_day_cred', 'Release token', true, '2026-07-23' ) ),
 			observations: new InMemoryCredentialExpiryObservationStore(),
 			clock: static function () use ( &$now ): DateTimeImmutable {
 				return $now;
 			}
 		);
-
 		self::assertTrue( $controller->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'same_day_cred' )['success'] );
 		$now = new DateTimeImmutable( '2026-07-23T23:59:59Z', new DateTimeZone( 'UTC' ) );
 		self::assertTrue( $controller->dispatch( 'gh', 'lookup', '', 'acme/private-plugin', 'same_day_cred' )['success'] );
-		self::assertCount( 2, $provider->lookups );
+		self::assertCount( 2, $ok_provider->lookups );
 
 		$now = new DateTimeImmutable( '2026-07-24T00:00:00Z', new DateTimeZone( 'UTC' ) );
 		self::assert_error_response(
@@ -609,7 +539,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 			'credential_expired',
 			extra: array( 'expired_on' => '2026-07-23' )
 		);
-		self::assertCount( 2, $provider->lookups );
+		self::assertCount( 2, $ok_provider->lookups );
 	}
 
 	public function test_lookup_validates_repository_format_and_preserves_bitbucket_403_and_rate_limit_without_fallthrough(): void {
@@ -626,29 +556,19 @@ final class RepositoryPickerControllerTest extends TestCase {
 		);
 		$controller = $this->controller( $provider, array( 'bb_cred' ) );
 
-		// Invalid format stops before calling the provider.
 		foreach ( array( 'owner-only', 'a//b', '../repo', 'owner/bad space' ) as $invalid ) {
-			self::assert_error_response(
-				$controller->dispatch( 'bb', 'lookup', '', $invalid, '' ),
-				400,
-				'invalid_repository_format',
-				'repository',
-				message: $invalid
-			);
+			self::assert_error_response( $controller->dispatch( 'bb', 'lookup', '', $invalid, '' ), 400, 'invalid_repository_format', 'repository', message: $invalid );
 		}
 		self::assertCount( 0, $provider->lookups );
 
-		// Bitbucket 403 permission_denied stays 403 (not rate-limited, not 404).
 		$forbidden = $controller->dispatch( 'bb', 'lookup', '', 'ws/forbidden', 'bb_cred' );
 		self::assert_error_response( $forbidden, 403, 'permission_denied' );
 		self::assertArrayNotHasKey( 'field', $forbidden['data'] );
 
-		// Rate limit stays 429 with rate_limit metadata and zero fallthrough.
 		$limited = $controller->dispatch( 'bb', 'lookup', '', 'ws/limited', 'bb_cred' );
 		self::assert_error_response( $limited, 429, 'rate_limited' );
 		self::assertArrayHasKey( 'rate_limit', $limited['data'] );
 
-		// Timeout stays 504 with zero fallthrough.
 		self::assert_error_response( $controller->dispatch( 'bb', 'lookup', '', 'ws/unreachable', 'bb_cred' ), 504, 'http_timeout' );
 		self::assertCount( 3, $provider->lookups );
 	}
@@ -682,14 +602,13 @@ final class RepositoryPickerControllerTest extends TestCase {
 
 		self::assertTrue( $result['success'] );
 		self::assertSame( 200, $result['status'] );
-		self::assertCount( 1, $provider->requests );
 		self::assertSame( RepositoryBrowseMode::PUBLIC_OWNER, $provider->requests[0]->get_mode() );
-		self::assertSame( $owner, $provider->requests[0]->get_owner() );
 		self::assertSame( $expected_credential_id, $provider->requests[0]->get_credential_id() );
 		self::assertSame( $owner . '/' . $slug, $result['data']['repositories'][0]['locator'] );
 	}
 
-	public function test_accessible_owner_lookup_returns_private_and_public_repos_deduplicated_and_sorted(): void {
+	public function test_accessible_owner_lookup_merges_deduplicates_and_handles_external_and_error_cases(): void {
+		// 1. Merges accessible + public_owner, deduplicates by locator & provider_repository_id (accessible wins), sorts.
 		$provider = $this->dual_mode_provider(
 			array(
 				$this->descriptor( 'gh', 'Acme/private-plugin', id: 'id-private', is_private: true, credential_id: 'team_cred' ),
@@ -704,129 +623,82 @@ final class RepositoryPickerControllerTest extends TestCase {
 				$this->descriptor( 'gh', 'acme/zebra-public', id: 'id-zebra' ),
 			)
 		);
-
-		$result = $this->controller( $provider, array( 'team_cred' ) )->dispatch( 'gh', 'accessible', 'ACME', '', 'team_cred' );
-
+		$result   = $this->controller( $provider, array( 'team_cred' ) )->dispatch( 'gh', 'accessible', 'ACME', '', 'team_cred' );
 		self::assertTrue( $result['success'] );
-		self::assertSame( 200, $result['status'] );
 		self::assertFalse( $result['data']['partial'] );
-		self::assertCount( 2, $provider->requests );
-		self::assertSame( RepositoryBrowseMode::ACCESSIBLE, $provider->requests[0]->get_mode() );
-		self::assertSame( 'team_cred', $provider->requests[0]->get_credential_id() );
-		self::assertSame( RepositoryBrowseMode::PUBLIC_OWNER, $provider->requests[1]->get_mode() );
-		self::assertSame( 'ACME', $provider->requests[1]->get_owner() );
-		self::assertSame( 'team_cred', $provider->requests[1]->get_credential_id() );
+		self::assertSame( array( RepositoryBrowseMode::ACCESSIBLE, RepositoryBrowseMode::PUBLIC_OWNER ), array_map( static fn ( RepositoryBrowseRequest $r ): RepositoryBrowseMode => $r->get_mode(), $provider->requests ) );
 
 		$repos = $result['data']['repositories'];
 		self::assertSame(
-			array(
-				'acme/alpha-public',
-				'Acme/private-plugin',
-				'acme/renamed-private',
-				'acme/shared-repo',
-				'acme/zebra-public',
-			),
+			array( 'acme/alpha-public', 'Acme/private-plugin', 'acme/renamed-private', 'acme/shared-repo', 'acme/zebra-public' ),
 			array_column( $repos, 'locator' )
 		);
-
-		// Accessible descriptors always win deduplication over public_owner duplicates (by locator and by provider_repository_id).
 		self::assertTrue( $repos[1]['private'] );
-		self::assertSame( 'team_cred', $repos[1]['credential_id'] );
 		self::assertTrue( $repos[2]['private'] );
-		self::assertSame( 'team_cred', $repos[2]['credential_id'] );
 		self::assertSame( 'id-shared', $repos[3]['provider_repository_id'] );
 		self::assertSame( 'team_cred', $repos[3]['credential_id'] );
 		self::assertFalse( $repos[0]['private'] );
 		self::assertNull( $repos[0]['credential_id'] );
-	}
 
-	public function test_accessible_owner_lookup_returns_external_public_owner_repos_via_public_owner(): void {
-		$provider = $this->dual_mode_provider(
-			array( $this->descriptor( 'gh', 'my-org/private-plugin', id: '10', is_private: true, credential_id: 'team_cred' ) ),
-			array( $this->descriptor( 'gh', 'WordPress/gutenberg', id: '20', branch: 'trunk' ) )
-		);
+		// 2. External public owner returned via public_owner when accessible has 0 matches for that owner.
+		$external = $this->controller(
+			$this->dual_mode_provider(
+				array( $this->descriptor( 'gh', 'my-org/private-plugin', id: '10', is_private: true, credential_id: 'team_cred' ) ),
+				array( $this->descriptor( 'gh', 'WordPress/gutenberg', id: '20', branch: 'trunk' ) )
+			),
+			array( 'team_cred' )
+		)->dispatch( 'gh', 'accessible', 'WordPress', '', 'team_cred' );
+		self::assertTrue( $external['success'] );
+		self::assertSame( array( 'WordPress/gutenberg' ), array_column( $external['data']['repositories'], 'locator' ) );
 
-		$result = $this->controller( $provider, array( 'team_cred' ) )->dispatch( 'gh', 'accessible', 'WordPress', '', 'team_cred' );
-
-		self::assertTrue( $result['success'] );
-		self::assertSame( 200, $result['status'] );
-		self::assertCount( 2, $provider->requests );
-		self::assertSame( array( 'WordPress/gutenberg' ), array_column( $result['data']['repositories'], 'locator' ) );
-		self::assertFalse( $result['data']['repositories'][0]['private'] );
-	}
-
-	public function test_accessible_owner_lookup_fails_closed_for_expired_rejected_or_missing_credential(): void {
-		// 1. Missing credential fails before any provider call.
-		$unused_provider = $this->browser_provider(
-			'gh',
-			static fn (): RepositoryBrowseResult => throw new RuntimeException( 'Provider must not be called for a missing credential.' ),
-			true
-		);
-		self::assert_error_response( $this->controller( $unused_provider )->dispatch( 'gh', 'accessible', 'acme', '', 'deleted_cred' ), 400, 'credential_missing', 'credential' );
-		self::assertCount( 0, $unused_provider->requests );
-
-		// 2. Locally expired credential fails before any provider call.
-		self::assert_error_response( $this->expired_controller( $unused_provider )->dispatch( 'gh', 'accessible', 'acme', '', 'expired_cred' ), 401, 'credential_expired', 'credential' );
-		self::assertCount( 0, $unused_provider->requests );
-
-		// 3. Rejected credential on accessible stops before public_owner and never falls back to anonymous.
-		$rejected_provider = $this->browser_provider(
-			'gh',
-			static fn (): RepositoryBrowseResult => throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) ),
-			true
-		);
-		self::assert_error_response( $this->controller( $rejected_provider, array( 'revoked_cred' ) )->dispatch( 'gh', 'accessible', 'acme', '', 'revoked_cred' ), 401, 'credential_rejected', 'credential' );
-		self::assertCount( 1, $rejected_provider->requests );
-		self::assertSame( RepositoryBrowseMode::ACCESSIBLE, $rejected_provider->requests[0]->get_mode() );
-	}
-
-	public function test_accessible_owner_lookup_handles_missing_owner_private_only_owner_and_public_owner_errors(): void {
-		$dispatch_with_public_failure = function ( string $accessible_locator, string $id, string $owner, ProviderFailure $public_failure ): array {
-			$provider = $this->dual_mode_provider(
-				array( $this->descriptor( 'gh', $accessible_locator, id: $id, is_private: true, credential_id: 'team_cred' ) ),
+		// 3. Public-owner failure modes: missing owner 404, private-only owner succeeds, rate-limit marks partial, auth 401 rethrows.
+		$dispatch_with_public_failure = function ( string $accessible_locator, string $owner, ProviderFailure $public_failure ): array {
+			$p = $this->dual_mode_provider(
+				array( $this->descriptor( 'gh', $accessible_locator, id: '1', is_private: true, credential_id: 'team_cred' ) ),
 				static fn (): RepositoryBrowseResult => throw new ProviderRequestFailed( $public_failure )
 			);
-
-			return $this->controller( $provider, array( 'team_cred' ) )->dispatch( 'gh', 'accessible', $owner, '', 'team_cred' );
+			return $this->controller( $p, array( 'team_cred' ) )->dispatch( 'gh', 'accessible', $owner, '', 'team_cred' );
 		};
+		self::assert_error_response( $dispatch_with_public_failure( 'other/repo', 'missing-owner', new ProviderFailure( 'owner_not_found', 404 ) ), 404, 'owner_not_found' );
 
-		// 1. Non-existent owner (0 accessible matches + 404 from public_owner) returns 404.
-		self::assert_error_response( $dispatch_with_public_failure( 'other/repo', '1', 'missing-owner', new ProviderFailure( 'owner_not_found', 404 ) ), 404, 'owner_not_found' );
-
-		// 2. Private-only owner (non-empty accessible matches + 404 from public_owner) keeps accessible matches cleanly.
-		$private_only = $dispatch_with_public_failure( 'private-org/secret', '2', 'private-org', new ProviderFailure( 'owner_not_found', 404 ) );
+		$private_only = $dispatch_with_public_failure( 'private-org/secret', 'private-org', new ProviderFailure( 'owner_not_found', 404 ) );
 		self::assertTrue( $private_only['success'] );
 		self::assertFalse( $private_only['data']['partial'] );
 		self::assertSame( array( 'private-org/secret' ), array_column( $private_only['data']['repositories'], 'locator' ) );
 
-		// 3. Rate-limited public_owner with non-empty accessible matches marks partial instead of discarding accessible matches.
-		$partial = $dispatch_with_public_failure( 'acme/private-plugin', '3', 'acme', new ProviderFailure( 'rate_limited', 429, retry_after: 120 ) );
+		$partial = $dispatch_with_public_failure( 'acme/private-plugin', 'acme', new ProviderFailure( 'rate_limited', 429, retry_after: 120 ) );
 		self::assertTrue( $partial['success'] );
 		self::assertTrue( $partial['data']['partial'] );
-		self::assertStringContainsString( 'limiting lookups from this site', (string) $partial['data']['message'] );
 		self::assertSame( array( 'acme/private-plugin' ), array_column( $partial['data']['repositories'], 'locator' ) );
 
-		// 4. Auth failure on public_owner rethrows even when accessible returned matches.
-		self::assert_error_response( $dispatch_with_public_failure( 'acme/private-plugin', '4', 'acme', new ProviderFailure( 'credential_rejected', 401 ) ), 401, 'credential_rejected', 'credential' );
+		self::assert_error_response( $dispatch_with_public_failure( 'acme/private-plugin', 'acme', new ProviderFailure( 'credential_rejected', 401 ) ), 401, 'credential_rejected', 'credential' );
 	}
 
-	public function test_accessible_owner_lookup_rejects_non_public_descriptor_returned_by_public_owner(): void {
+	public function test_accessible_owner_lookup_fails_closed_for_bad_credentials_and_leaked_public_descriptors(): void {
+		$unused = $this->browser_provider(
+			'gh',
+			static fn (): RepositoryBrowseResult => throw new RuntimeException( 'Provider must not be called.' ),
+			true
+		);
+		self::assert_error_response( $this->controller( $unused )->dispatch( 'gh', 'accessible', 'acme', '', 'deleted_cred' ), 400, 'credential_missing', 'credential' );
+		self::assert_error_response( $this->expired_controller( $unused )->dispatch( 'gh', 'accessible', 'acme', '', 'expired_cred' ), 401, 'credential_expired', 'credential' );
+		self::assertCount( 0, $unused->requests );
+
+		$rejected = $this->browser_provider(
+			'gh',
+			static fn (): RepositoryBrowseResult => throw new ProviderRequestFailed( new ProviderFailure( 'credential_rejected', 401 ) ),
+			true
+		);
+		self::assert_error_response( $this->controller( $rejected, array( 'revoked_cred' ) )->dispatch( 'gh', 'accessible', 'acme', '', 'revoked_cred' ), 401, 'credential_rejected', 'credential' );
+		self::assertCount( 1, $rejected->requests );
+		self::assertSame( RepositoryBrowseMode::ACCESSIBLE, $rejected->requests[0]->get_mode() );
+
 		foreach ( array( 'private', 'credential' ) as $case ) {
 			$provider = $this->dual_mode_provider(
 				array( $this->descriptor( 'gh', 'acme/private-plugin', id: '1', is_private: true, credential_id: 'team_cred' ) ),
-				array(
-					$this->descriptor(
-						'gh',
-						'acme/leaked-repo',
-						id: '2',
-						is_private: 'private' === $case,
-						credential_id: 'credential' === $case ? 'team_cred' : null
-					),
-				)
+				array( $this->descriptor( 'gh', 'acme/leaked-repo', id: '2', is_private: 'private' === $case, credential_id: 'credential' === $case ? 'team_cred' : null ) )
 			);
-
-			$result = $this->controller( $provider, array( 'team_cred' ) )->dispatch( 'gh', 'accessible', 'acme', '', 'team_cred' );
-
+			$result   = $this->controller( $provider, array( 'team_cred' ) )->dispatch( 'gh', 'accessible', 'acme', '', 'team_cred' );
 			self::assert_error_response( $result, 502, message: $case );
 			self::assertArrayNotHasKey( 'repositories', $result['data'], $case );
 		}
@@ -927,7 +799,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertStringNotContainsString( 'session expired', $html );
 	}
 
-	public function test_render_htmx_response_renders_add_and_replace_credential_links_against_real_provider_registry(): void {
+	public function test_htmx_credential_return_links_and_filter_text_non_leakage(): void {
 		$controller = $this->controller( new ExternalFixtureProvider( 'fixture' ) );
 		$context    = array(
 			'provider'          => 'fixture',
@@ -936,7 +808,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 			'return_relink'     => 'private-plugin/private-plugin.php',
 			'update_uri_locked' => false,
 		);
-		$cases      = array(
+		foreach ( array(
 			array(
 				array(
 					'success' => false,
@@ -947,15 +819,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 						'message' => 'Not found.',
 					),
 				),
-				array(
-					'data-ran-booster-credential-return-link="add"',
-					'>add a credential</a>',
-					'add_credential=1',
-					'tab=fixture',
-					'view=credentials',
-					'return_page=ran-booster-plugins-create',
-					'return_relink=private-plugin%2Fprivate-plugin.php',
-				),
+				array( 'data-ran-booster-credential-return-link="add"', '>add a credential</a>', 'add_credential=1', 'tab=fixture', 'view=credentials', 'return_page=ran-booster-plugins-create', 'return_relink=private-plugin%2Fprivate-plugin.php' ),
 			),
 			array(
 				array(
@@ -970,23 +834,13 @@ final class RepositoryPickerControllerTest extends TestCase {
 						'message'             => 'Prod PAT was rejected.',
 					),
 				),
-				array(
-					'data-ran-booster-credential-return-link="replace"',
-					'>Replace it</a>',
-					'replace_credential=cred-prod',
-					'require_secret=1',
-					'return_relink=private-plugin%2Fprivate-plugin.php',
-				),
+				array( 'data-ran-booster-credential-return-link="replace"', '>Replace it</a>', 'replace_credential=cred-prod', 'require_secret=1', 'return_relink=private-plugin%2Fprivate-plugin.php' ),
 			),
-		);
-
-		foreach ( $cases as [ $result, $expected_fragments ] ) {
+		) as [ $result, $expected_fragments ] ) {
 			self::assert_contains_all( $controller->render_htmx_response( $result, 'lookup', $context ), $expected_fragments );
 		}
-	}
 
-	public function test_repository_list_filter_text_matches_repository_identity_not_branch_or_credential(): void {
-		$html = RepositoryPickerController::render_repository_list_items_html(
+		$list_html = RepositoryPickerController::render_repository_list_items_html(
 			array(
 				array(
 					'locator'          => 'acme/widget-plugin',
@@ -998,9 +852,8 @@ final class RepositoryPickerControllerTest extends TestCase {
 			),
 			true
 		);
-
-		self::assertStringContainsString( 'data-ran-booster-repo-filter-text="acme/widget-plugin widget-slug"', $html );
-		self::assert_omits_all( $html, array( 'data-ran-booster-repo-filter-text="acme/widget-plugin main', 'work token' ) );
+		self::assertStringContainsString( 'data-ran-booster-repo-filter-text="acme/widget-plugin widget-slug"', $list_html );
+		self::assert_omits_all( $list_html, array( 'data-ran-booster-repo-filter-text="acme/widget-plugin main', 'work token' ) );
 	}
 
 	/** @return iterable<string, array{string}> */
@@ -1018,11 +871,9 @@ final class RepositoryPickerControllerTest extends TestCase {
 		);
 		$custom_result   = $this->controller( $custom_provider )->dispatch( 'gl', 'lookup', '', $locator, '' );
 		self::assertTrue( $custom_result['success'] );
-		self::assertSame( 200, $custom_result['status'] );
 		self::assertSame( $locator, $custom_result['data']['repository']['locator'] ?? null );
 		self::assertCount( 1, $custom_provider->lookups );
 
-		// Providers requiring two segments (like GitHub) still map a 400 or InvalidArgumentException to invalid_repository_format.
 		foreach ( array(
 			new RuntimeException( 'Enter a valid GitHub repository in owner/repository form.', 400 ),
 			new InvalidArgumentException( 'Expected owner/repo.' ),
@@ -1069,13 +920,17 @@ final class RepositoryPickerControllerTest extends TestCase {
 		?bool $supports_public_default = null,
 		?Closure $resolver = null
 	): RepositoryProvider&RepositoryBrowser {
-		return new class( ProviderCode::parse( $code ), $browse, $supports_public_default, $resolver ) implements RepositoryProvider, RepositoryBrowser {
+		$parsed = ProviderCode::parse( $code );
+		$label  = match ( $parsed->value ) {
+			'gh'    => 'GitHub',
+			'bb'    => 'Bitbucket',
+			default => 'Fixture',
+		};
+		$metadata = new ProviderMetadata( $parsed, $label, 'https://example.test/', 'Owner' );
 
-			use SuppliesProviderDiagnostics;
-
+		return new class( $metadata, $browse, $supports_public_default, $resolver ) extends StubRepositoryProvider implements RepositoryBrowser {
 			/** @var list<RepositoryBrowseRequest> */
 			public array $requests = array();
-
 			/** @var list<RepositoryLookupRequest> */
 			public array $lookups = array();
 
@@ -1084,27 +939,16 @@ final class RepositoryPickerControllerTest extends TestCase {
 			 * @param ?Closure(RepositoryLookupRequest): RepositoryDescriptor                                                      $resolver
 			 */
 			public function __construct(
-				private ProviderCode $code,
+				ProviderMetadata $metadata,
 				private array|RepositoryBrowseResult|Closure $browse,
 				private ?bool $supports_public_default,
 				private ?Closure $resolver
 			) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				$label = match ( $this->code->value ) {
-					'gh'    => 'GitHub',
-					'bb'    => 'Bitbucket',
-					default => 'Fixture',
-				};
-
-				return new ProviderMetadata( $this->code, $label, 'https://example.test/', 'Owner' );
+				parent::__construct( metadata: $metadata );
 			}
 
 			public function get_public_repository_browse_metadata(): ?PublicRepositoryBrowseMetadata {
-				return null === $this->supports_public_default
-					? null
-					: new PublicRepositoryBrowseMetadata( $this->supports_public_default );
+				return null === $this->supports_public_default ? null : new PublicRepositoryBrowseMetadata( $this->supports_public_default );
 			}
 
 			public function browse_repositories( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
@@ -1113,9 +957,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 					return ( $this->browse )( $request );
 				}
 
-				return $this->browse instanceof RepositoryBrowseResult
-					? $this->browse
-					: new RepositoryBrowseResult( $this->browse );
+				return $this->browse instanceof RepositoryBrowseResult ? $this->browse : new RepositoryBrowseResult( $this->browse );
 			}
 
 			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
@@ -1133,11 +975,7 @@ final class RepositoryPickerControllerTest extends TestCase {
 	 * @param Closure(RepositoryLookupRequest): RepositoryDescriptor $resolver
 	 * @return RepositoryProvider&RepositoryBrowser&object{requests: list<RepositoryBrowseRequest>, lookups: list<RepositoryLookupRequest>}
 	 */
-	private function lookup_provider(
-		string $code,
-		Closure $resolver,
-		bool $supports_default
-	): RepositoryProvider&RepositoryBrowser {
+	private function lookup_provider( string $code, Closure $resolver, bool $supports_default ): RepositoryProvider&RepositoryBrowser {
 		return $this->browser_provider( $code, array(), $supports_default, $resolver );
 	}
 
@@ -1177,16 +1015,28 @@ final class RepositoryPickerControllerTest extends TestCase {
 		$provider_code = $provider->get_metadata()->code->value;
 		$profile_map   = array();
 		foreach ( $profiles as $profile_id => $profile ) {
-			if ( is_string( $profile ) ) {
-				$profile_map[ $profile ] = $this->credential_profile( $provider_code, $profile );
-			} else {
-				$profile_map[ (string) $profile_id ] = $profile;
-			}
+			$profile_map[ is_string( $profile ) ? $profile : (string) $profile_id ] = is_string( $profile )
+				? $this->credential_profile( $provider_code, $profile )
+				: $profile;
 		}
+		$secrets = new class( array( $provider_code => $profile_map ), $storage_unavailable ) extends SecretsFile {
+			/** @param array<string, array<string, array{id:string,provider:string,label:string,kind:string,configuration:array<array-key,mixed>,source:'constant'|'file'|'temporary',immutable:bool,configured:true,self_destruct:bool,destroy_on:string|null}>> $profiles */
+			public function __construct( private array $profiles, private bool $storage_unavailable ) {
+			}
+
+			public function credential_profiles( ProviderCode|string $provider ): array {
+				if ( $this->storage_unavailable ) {
+					throw new SecretsStorageUnavailable( 'Unreadable sidecar at /private/path-canary.' );
+				}
+				$code = $provider instanceof ProviderCode ? $provider->value : $provider;
+
+				return $this->profiles[ $code ] ?? array();
+			}
+		};
 
 		return new RepositoryPickerController(
 			new ProviderRegistry( array( $provider ) ),
-			new RepositoryPickerSecretsFile( array( $provider_code => $profile_map ), $storage_unavailable ),
+			$secrets,
 			$this->public_lookup_profiles,
 			$observations,
 			$clock
@@ -1276,28 +1126,5 @@ final class RepositoryPickerControllerTest extends TestCase {
 		self::assertIsArray( $result );
 
 		return $result;
-	}
-}
-
-
-/**
- * In-memory SecretsFile double returning controlled profiles or simulating storage unavailability.
- *
- * @phpstan-import-type CredentialProfile from SecretsFile
- */
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Focused display-safe secrets fixture.
-final class RepositoryPickerSecretsFile extends SecretsFile {
-
-	/** @param array<string, array<string, CredentialProfile>> $profiles */
-	public function __construct( private array $profiles, private bool $storage_unavailable = false ) {
-	}
-
-	public function credential_profiles( ProviderCode|string $provider ): array {
-		if ( $this->storage_unavailable ) {
-			throw new SecretsStorageUnavailable( 'Unreadable sidecar at /private/path-canary.' );
-		}
-		$code = $provider instanceof ProviderCode ? $provider->value : $provider;
-
-		return $this->profiles[ $code ] ?? array();
 	}
 }

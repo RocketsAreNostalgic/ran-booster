@@ -33,12 +33,11 @@ use RAN\RepositoryProvider\{
 	ProviderMetadata,
 	ProviderRegistry,
 	RepositoryDescriptor,
-	RepositoryLookupRequest,
 	RepositoryProvider
 };
 use RAN\Storage\{Database, PluginNotFound, PluginRepository, RepositorySourceGuard, ThemeRepository};
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog};
+use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
+use RAN\Tests\Support\{AssertsExceptions, CapturesBoosterLog, StubRepositoryProvider};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\{BranchFailure, FailureReason};
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
@@ -724,48 +723,18 @@ final class BranchUpdaterShutdownLockTest extends TestCase {
 		}
 		$GLOBALS['ran_booster_branch_shutdown_archives'] = $archives;
 
-		return new class( $archive_urls ) implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			/** @param array<string, string> $archive_urls */
-			public function __construct( private readonly array $archive_urls ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				unset( $request );
-				throw new RuntimeException( 'Unexpected repository lookup.' );
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): ProviderPreparedArchive {
-				$url = $this->archive_urls[ $request->repository->locator ] ?? '';
+		return new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ),
+			resolve_repository: static fn (): RepositoryDescriptor => throw new RuntimeException( 'Unexpected repository lookup.' ),
+			prepare_archive: static function ( ArchiveRequest $request ) use ( $archive_urls ): ProviderPreparedArchive {
+				$url = $archive_urls[ $request->repository->locator ] ?? '';
 				if ( '' === $url ) {
 					throw new RuntimeException( 'Missing fixture archive URL.' );
 				}
 
-				return new class( $url ) implements ProviderPreparedArchive {
-					public function __construct( private readonly string $url ) {
-					}
-
-					public function get_url(): string {
-						return $this->url;
-					}
-
-					public function get_resolved_ref(): string {
-						return str_repeat( 'a', 40 );
-					}
-
-					public function verify_current_head(): void {
-					}
-
-					public function cleanup(): void {
-					}
-				};
+				return new ExternalFixturePreparedArchive( $url, str_repeat( 'a', 40 ) );
 			}
-		};
+		);
 	}
 
 	/** @param callable(string): mixed $on_plugin */

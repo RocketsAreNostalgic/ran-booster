@@ -43,11 +43,11 @@ use RAN\Tests\RepositoryProvider\Support\ExternalFixtureCredentialPolicy;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\StubRepositoryProvider;
 use ReflectionClass;
 use RuntimeException;
 
@@ -126,25 +126,18 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 
 	public function test_webhook_metadata_without_the_optional_capability_is_rejected(): void {
 		$code     = ProviderCode::parse( 'missing-webhook' );
-		$provider = new class( $code ) implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function __construct( private readonly ProviderCode $code ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata(
-					$this->code,
-					'Missing webhook',
-					'https://example.test/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array(),
-						array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) )
-					)
-				);
-			}
-		};
+		$provider = new StubRepositoryProvider(
+			new ProviderMetadata(
+				$code,
+				'Missing webhook',
+				'https://example.test/',
+				'Owner',
+				new ProviderAdminMetadata(
+					array(),
+					array( new WebhookScopeMetadata( 'repository', 'Repository', true, 'Repository' ) )
+				)
+			)
+		);
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array(), $catalog );
 
@@ -161,25 +154,18 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 
 	public function test_credential_metadata_without_the_optional_policy_is_rejected_atomically(): void {
 		$code     = ProviderCode::parse( 'missing-credential' );
-		$provider = new class( $code ) implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function __construct( private readonly ProviderCode $code ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata(
-					$this->code,
-					'Missing credential policy',
-					'https://example.test/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '' ) ),
-						array()
-					)
-				);
-			}
-		};
+		$provider = new StubRepositoryProvider(
+			new ProviderMetadata(
+				$code,
+				'Missing credential policy',
+				'https://example.test/',
+				'Owner',
+				new ProviderAdminMetadata(
+					array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '' ) ),
+					array()
+				)
+			)
+		);
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array(), $catalog );
 
@@ -452,9 +438,7 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 	public function test_provider_metadata_is_captured_once_before_atomic_registration(): void {
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = $this->create_credential_registry( $catalog );
-		$provider = new class() implements RepositoryProvider, ProviderCredentialPolicySupplier {
-			use SuppliesProviderDiagnostics;
-
+		$provider = new class() extends StubRepositoryProvider implements ProviderCredentialPolicySupplier {
 			public int $metadata_calls = 0;
 
 			public function get_metadata(): ProviderMetadata {
@@ -527,23 +511,21 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 				unset( $metadata, $secret );
 			}
 		};
-		$provider = new class( $policy ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
-			use SuppliesProviderDiagnostics;
-
-			public function __construct( private readonly ProviderCredentialPolicy $policy ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata(
-					ProviderCode::parse( 'fixture' ),
-					'Mutable policy fixture',
-					'https://example.test/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '', array() ) ),
-						array()
-					)
-				);
+		$provider = new class(
+			new ProviderMetadata(
+				ProviderCode::parse( 'fixture' ),
+				'Mutable policy fixture',
+				'https://example.test/',
+				'Owner',
+				new ProviderAdminMetadata(
+					array( new CredentialKindMetadata( 'api-key', 'API key', 'API key', '', array() ) ),
+					array()
+				)
+			),
+			$policy
+		) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier {
+			public function __construct( ProviderMetadata $metadata, private readonly ProviderCredentialPolicy $policy ) {
+				parent::__construct( $metadata );
 			}
 
 			public function get_credential_policy(): ProviderCredentialPolicy {
@@ -730,18 +712,17 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 		ProviderCredentialPolicy $credential_policy,
 		ProviderWebhookPolicy $webhook_policy
 	): RepositoryProvider {
-		return new class( $code, $credential_policy, $webhook_policy ) implements RepositoryProvider, ProviderCredentialPolicySupplier, WebhookNormalizer {
-			use SuppliesProviderDiagnostics;
-
+		return new class(
+			new ProviderMetadata( $code, 'Atomic fixture', 'https://example.test/', 'Owner' ),
+			$credential_policy,
+			$webhook_policy
+		) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier, WebhookNormalizer {
 			public function __construct(
-				private readonly ProviderCode $code,
+				ProviderMetadata $metadata,
 				private readonly ProviderCredentialPolicy $credential_policy,
 				private readonly ProviderWebhookPolicy $webhook_policy
 			) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( $this->code, 'Atomic fixture', 'https://example.test/', 'Owner' );
+				parent::__construct( $metadata );
 			}
 
 			public function get_credential_policy(): ProviderCredentialPolicy {
@@ -770,16 +751,7 @@ final class ProviderSecretPolicyContractTest extends TestCase {
 	}
 
 	private function create_exploding_metadata_provider( string $message ): RepositoryProvider {
-		return new class( $message ) implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function __construct( private readonly string $message ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				throw new RuntimeException( $this->message );
-			}
-		};
+		return new StubRepositoryProvider( static fn (): ProviderMetadata => throw new RuntimeException( $message ) );
 	}
 
 	private function remove_path( string $path ): void {

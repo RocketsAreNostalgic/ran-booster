@@ -35,8 +35,8 @@ use RAN\Logging\{BoosterLogger, TemporaryDebugCapture};
 use RAN\{ManagedRepository, Package, PackageSource, Plugin, Theme};
 use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive as ProviderPreparedArchive, ProviderCode, ProviderMetadata, ProviderRegistry, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider};
 use RAN\Storage\{Database, PluginRepository, RepositorySourceGuard, ThemeRepository};
-use RAN\Tests\RepositoryProvider\Support\{ExternalFixturePreparedArchive, SuppliesProviderDiagnostics};
-use RAN\Tests\Support\{PackageInstalledActionRecorder as Recorder, RepositorySourceGuardDatabase};
+use RAN\Tests\RepositoryProvider\Support\ExternalFixturePreparedArchive;
+use RAN\Tests\Support\{PackageInstalledActionRecorder as Recorder, RepositorySourceGuardDatabase, StubRepositoryProvider};
 use RAN\Tests\WordPress\RuntimeReleaseStore;
 use RAN\Troubleshooting\{InstallationFacts, SupportReport};
 use RAN\WordPress\{ManagedReleaseTargetRegistrar, WordPressUpdaterLock};
@@ -793,28 +793,17 @@ final class ReturnToBranchExecutionTest extends TestCase {
 		string $repository_id = '123456789',
 		?Closure $on_prepare = null
 	): RepositoryProvider {
-		return new class( $default_branch, $resolved_commit, $repository_id, $on_prepare ) implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			/** @param (Closure(ArchiveRequest): void)|null $on_prepare */
-			public function __construct( private string $default_branch, private string $resolved_commit, private string $repository_id, private ?Closure $on_prepare ) {}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 );
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				return new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/example', 'example', $this->repository_id, false, $this->default_branch, $request->credential_id );
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): ProviderPreparedArchive {
-				if ( null !== $this->on_prepare ) {
-					( $this->on_prepare )( $request );
+		return new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 ),
+			resolve_repository: static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor( ProviderCode::parse( 'gh' ), 'owner/example', 'example', $repository_id, false, $default_branch, $request->credential_id ),
+			prepare_archive: static function ( ArchiveRequest $request ) use ( $resolved_commit, $on_prepare ): ProviderPreparedArchive {
+				if ( null !== $on_prepare ) {
+					$on_prepare( $request );
 				}
 
-				return new ExternalFixturePreparedArchive( 'https://api.github.com/repos/owner/example/zipball/' . rawurlencode( $request->ref ), $this->resolved_commit );
+				return new ExternalFixturePreparedArchive( 'https://api.github.com/repos/owner/example/zipball/' . rawurlencode( $request->ref ), $resolved_commit );
 			}
-		};
+		);
 	}
 
 	private function package( string $type = 'plugin', ?string $subdirectory = null ): Package {

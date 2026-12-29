@@ -46,7 +46,7 @@ use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\RepositoryWebUrlResolver;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\StubRepositoryProvider;
 
 final class ProviderContractsTest extends TestCase {
 	public function test_release_support_is_one_consolidated_typed_capability(): void {
@@ -899,13 +899,7 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	public function test_manual_capability_fixture_resolves_readonly_lookup_values(): void {
-		$provider   = new class() implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'fixture' ), 'Fixture', 'https://example.test/', 'Owner' );
-			}
-		};
+		$provider   = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'fixture' ), 'Fixture', 'https://example.test/', 'Owner' ) );
 		$request    = new RepositoryLookupRequest( 'group/subgroup/package', 'credential-one', true );
 		$repository = $provider->resolve_repository( $request );
 
@@ -920,26 +914,17 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	public function test_archive_capability_uses_normalized_requests_and_prepared_archives(): void {
-		$archive  = $this->createStub( PreparedArchive::class );
-		$provider = new class( $archive ) implements RepositoryProvider {
-			use SuppliesProviderDiagnostics;
-
-			public ?ArchiveRequest $request = null;
-
-			public function __construct( private PreparedArchive $archive ) {
+		$archive          = $this->createStub( PreparedArchive::class );
+		$recorded_request = null;
+		$provider         = new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ),
+			prepare_archive: static function ( ArchiveRequest $request ) use ( $archive, &$recorded_request ): PreparedArchive {
+				$recorded_request = $request;
+				return $archive;
 			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				$this->request = $request;
-				return $this->archive;
-			}
-		};
-		$registry = new ProviderRegistry( array( $provider ) );
-		$request  = new ArchiveRequest(
+		);
+		$registry         = new ProviderRegistry( array( $provider ) );
+		$request          = new ArchiveRequest(
 			new RepositoryReference( 'owner/repository', '42', true, 'credential-one' ),
 			'abcdef'
 		);
@@ -948,7 +933,7 @@ final class ProviderContractsTest extends TestCase {
 
 		self::assertSame( $provider, $capability );
 		self::assertSame( $archive, $capability->prepare_archive( $request ) );
-		self::assertSame( $request, $provider->request );
+		self::assertSame( $request, $recorded_request );
 	}
 
 	public function test_credential_field_metadata_supports_url_type_and_optional_host_determining_flag(): void {
@@ -1153,17 +1138,12 @@ final class ProviderContractsTest extends TestCase {
 			array( 'get_provider' => $metadata->code )
 		);
 
-		return new class( $metadata, $policy ) implements RepositoryProvider, ProviderCredentialPolicySupplier {
-			use SuppliesProviderDiagnostics;
-
+		return new class( $metadata, $policy ) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier {
 			public function __construct(
-				private ProviderMetadata $metadata,
+				ProviderMetadata $metadata,
 				private ProviderCredentialPolicy $policy
 			) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return $this->metadata;
+				parent::__construct( $metadata );
 			}
 
 			public function get_credential_policy(): ProviderCredentialPolicy {

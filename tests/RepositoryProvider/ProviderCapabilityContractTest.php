@@ -20,6 +20,7 @@ use ReflectionClass;
 use Stringable;
 use RAN\Tests\RepositoryProvider\Support\ProviderOwnedCapability;
 use RAN\Tests\RepositoryProvider\Support\SecondProviderOwnedCapability;
+use RAN\Tests\Support\StubRepositoryProvider;
 
 final class ProviderCapabilityContractTest extends TestCase {
 
@@ -141,13 +142,7 @@ final class ProviderCapabilityContractTest extends TestCase {
 	}
 
 	private function provider(): RepositoryProvider&ProviderOwnedCapability&SecondProviderOwnedCapability {
-		return new class() implements RepositoryProvider, ProviderOwnedCapability, SecondProviderOwnedCapability {
-			use \RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'facet-fixture' ), 'Facet fixture', 'https://example.test/', 'Owner' );
-			}
-
+		return new class( new ProviderMetadata( ProviderCode::parse( 'facet-fixture' ), 'Facet fixture', 'https://example.test/', 'Owner' ) ) extends StubRepositoryProvider implements ProviderOwnedCapability, SecondProviderOwnedCapability {
 			public function provider_owned_value(): string {
 				return 'first';
 			}

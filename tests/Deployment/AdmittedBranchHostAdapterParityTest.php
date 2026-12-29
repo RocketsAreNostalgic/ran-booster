@@ -33,9 +33,9 @@ use RAN\BoosterGitHubProvider\V1\{GitHubProvider, RepositoryResolverWpError};
 use RAN\Deployment\{AdmittedBranchHostAdapter, BranchArchiveTransfer, DeploymentActivityJournal, DeploymentAttempt, DeploymentAttemptRepository, DeploymentCoordinator, DeploymentFailureNotifier, DeploymentOutcome, DeploymentPolicy, DeploymentRequest, DeploymentState, DeploymentStorageFailure, DeploymentWorker, WordPressWorkerWakeup};
 use RAN\RepositoryProvider\{ArchiveRequest, PreparedArchive as ProviderPreparedArchive, ProviderCode, ProviderFailure, ProviderMetadata, ProviderRegistry, ProviderRequestFailed, RepositoryDescriptor, RepositoryLookupRequest, RepositoryProvider, StaleDeployment};
 use RAN\Storage\{Database, PackageMutationResult, PackageStorageOperation, PluginRepository, RepositorySourceGuard, ThemeRepository};
-use RAN\Tests\RepositoryProvider\Support\{EmptyAuthenticatedWebhookDeliveryEvidenceReader, RepositoryResolverSecretsStub, SuppliesProviderDiagnostics};
+use RAN\Tests\RepositoryProvider\Support\{EmptyAuthenticatedWebhookDeliveryEvidenceReader, RepositoryResolverSecretsStub};
 use RAN\Tests\Storage\StorageTestWpdb;
-use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, CapturesBoosterLog, PackageInstalledActionRecorder as Recorder, PackageStorageTestRepository, RepositorySourceGuardDatabase};
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, CapturesBoosterLog, PackageInstalledActionRecorder as Recorder, PackageStorageTestRepository, RepositorySourceGuardDatabase, StubRepositoryProvider};
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\{BranchDeploymentRunner, BranchFailure, BranchTarget, FailureReason, Outcome};
@@ -1458,21 +1458,17 @@ final class ParityProviderArchive implements ProviderPreparedArchive {
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Concrete test double stays beside the only test that uses it.
-final class ParityRepositoryProvider implements RepositoryProvider {
-	use SuppliesProviderDiagnostics;
-
+final class ParityRepositoryProvider extends StubRepositoryProvider {
 	public int $prepare_calls                 = 0;
 	public ?RuntimeException $prepare_failure = null;
 	/** @var null|callable(): void */
 	public $on_prepare                   = null;
 	public ?ArchiveRequest $last_request = null;
-	public function __construct( private ?ParityProviderArchive $archive, private int $archive_api_version = 1 ) {}
-	public function get_metadata(): ProviderMetadata {
-		return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: $this->archive_api_version );
-	}
-	public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-		unset( $request );
-		throw new RuntimeException( 'Repository resolution is not part of admitted parity coverage.' );
+	public function __construct( private ?ParityProviderArchive $archive, int $archive_api_version = 1 ) {
+		parent::__construct(
+			new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: $archive_api_version ),
+			resolve_repository: static fn (): RepositoryDescriptor => throw new RuntimeException( 'Repository resolution is not part of admitted parity coverage.' )
+		);
 	}
 	public function prepare_archive( ArchiveRequest $request ): ProviderPreparedArchive {
 		$this->last_request = $request;

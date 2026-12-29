@@ -9,18 +9,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\RepositoryProvider\ArchiveRequest;
-use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnosticRequest;
-use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryDescriptor;
-use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Tests\Support\CapturesBoosterLog;
+use RAN\Tests\Support\StubRepositoryProvider;
 use ReflectionClass;
 use ReflectionNamedType;
 
@@ -230,34 +225,6 @@ final class ProviderApiLifecycleTest extends TestCase {
 	}
 
 	private function minimal_provider( string $code, string $label ): RepositoryProvider {
-		$metadata = new ProviderMetadata( ProviderCode::parse( $code ), $label, 'https://example.test/', 'Owner' );
-
-		return new class( $metadata ) implements RepositoryProvider {
-			public function __construct( private ProviderMetadata $metadata ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return $this->metadata;
-			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				return new class() implements ProviderDiagnostics {
-					public function diagnose( ProviderDiagnosticRequest $request ): array {
-						unset( $request );
-						return array();
-					}
-				};
-			}
-
-			public function resolve_repository( RepositoryLookupRequest $request ): RepositoryDescriptor {
-				unset( $request );
-				throw new LogicException( 'Not used in registration isolation test.' );
-			}
-
-			public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
-				unset( $request );
-				throw new LogicException( 'Not used in registration isolation test.' );
-			}
-		};
+		return new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( $code ), $label, 'https://example.test/', 'Owner' ) );
 	}
 }

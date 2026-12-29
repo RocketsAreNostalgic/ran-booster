@@ -31,14 +31,13 @@ use RAN\ManagedRepository;
 use RAN\PackageSource;
 use RAN\Plugin;
 use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderDiagnostics;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
-use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Storage\Database;
 use RAN\Storage\PluginRepository;
 use RAN\Storage\RepositorySourceGuard;
 use RAN\Storage\ThemeRepository;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\WordPress\WordPressUpdaterLock;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
@@ -669,9 +668,7 @@ PHP;
 	}
 
 	private function coordinator( ?PluginRepository $plugins = null, ?DeploymentFailureNotifier $notifier = null ): DeploymentCoordinator {
-		$provider = $this->createStub( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->method( 'get_provider_diagnostics' )->willReturn( $this->createStub( ProviderDiagnostics::class ) );
+		$provider = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 
 		return new DeploymentCoordinator(
 			$this->attempts,

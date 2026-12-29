@@ -25,14 +25,13 @@ use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderMetadata;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
-use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Secrets\SecretsFile;
 use RAN\Storage\Database;
 use RAN\Tests\RepositoryProvider\Support\InertWebhookPolicy;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN\Webhook\SignedWebhookVerifier;
 use RAN\Webhook\WebhookController;
 use RAN\Webhook\WebhookStateStore;
@@ -132,15 +131,10 @@ final class WebhookV1ExecutionBoundaryTest extends TestCase {
 			$this->operations[] = $operation;
 		};
 
-		$provider = new class( $record ) implements RepositoryProvider, WebhookNormalizer {
-			use SuppliesProviderDiagnostics;
-
+		$provider = new class( $record ) extends StubRepositoryProvider implements WebhookNormalizer {
 			/** @param Closure(string): void $record */
 			public function __construct( private Closure $record ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' );
+				parent::__construct( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
 			}
 
 			public function get_webhook_policy(): ProviderWebhookPolicy {

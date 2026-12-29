@@ -43,6 +43,7 @@ use RAN\Secrets\SecretsFile;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\CredentialUsageDatabase;
+use RAN\Tests\Support\StubRepositoryProvider;
 use RAN_Booster_FixtureProvider\Provider;
 
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
@@ -63,24 +64,14 @@ final class ExternalFixturePluginTest extends TestCase {
 			$this->run_registration_hook( $registry );
 			$provider = $registry->get( 'fixture-provider' );
 			self::assertInstanceOf( Provider::class, $provider );
-			$partial = new class( $provider ) implements \RAN\RepositoryProvider\RepositoryProvider, RepositoryWebhookLifecycle {
+			$partial = new class( $provider ) extends StubRepositoryProvider implements RepositoryWebhookLifecycle {
 				public function __construct( private Provider $provider ) {
-				}
-
-				public function get_metadata(): \RAN\RepositoryProvider\ProviderMetadata {
-					return $this->provider->get_metadata();
-				}
-
-				public function get_provider_diagnostics(): \RAN\RepositoryProvider\ProviderDiagnostics {
-					return $this->provider->get_provider_diagnostics();
-				}
-
-				public function resolve_repository( \RAN\RepositoryProvider\RepositoryLookupRequest $request ): \RAN\RepositoryProvider\RepositoryDescriptor {
-					return $this->provider->resolve_repository( $request );
-				}
-
-				public function prepare_archive( ArchiveRequest $request ): \RAN\RepositoryProvider\PreparedArchive {
-					return $this->provider->prepare_archive( $request );
+					parent::__construct(
+						metadata: $provider->get_metadata( ... ),
+						diagnostics: $provider->get_provider_diagnostics( ... ),
+						resolve_repository: $provider->resolve_repository( ... ),
+						prepare_archive: $provider->prepare_archive( ... )
+					);
 				}
 
 				public function upsert( string $repository_id, string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $signing_secret ): RepositoryWebhookOperationResult {

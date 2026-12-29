@@ -50,11 +50,11 @@ use RAN\RepositoryProvider\WebhookRequest;
 use RAN\Storage\CredentialUsageReader;
 use RAN\Tests\RepositoryProvider\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\Tests\RepositoryProvider\Support\ExternalFixtureProvider;
-use RAN\Tests\RepositoryProvider\Support\SuppliesProviderManualCapabilities;
 use RAN\Tests\Secrets\SecretsFileTestFactory;
 use RAN\Tests\Support\CredentialUsageDatabase;
 use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
 use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\StubRepositoryProvider;
 use ReflectionClass;
 use RuntimeException;
 use Throwable;
@@ -184,17 +184,10 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 	}
 
 	public function test_failing_diagnostics_supplier_is_safely_rejected_before_mutation(): void {
-		$provider = new class() implements RepositoryProvider {
-			use SuppliesProviderManualCapabilities;
-
-			public function get_metadata(): ProviderMetadata {
-				return new ProviderMetadata( ProviderCode::parse( 'unsafe' ), 'Unsafe', 'https://example.test/', 'Owner' );
-			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				throw new RuntimeException( 'token-bearing-provider-error' );
-			}
-		};
+		$provider = new StubRepositoryProvider(
+			new ProviderMetadata( ProviderCode::parse( 'unsafe' ), 'Unsafe', 'https://example.test/', 'Owner' ),
+			diagnostics: static fn (): ProviderDiagnostics => throw new RuntimeException( 'token-bearing-provider-error' )
+		);
 		$catalog  = new ProviderSecretPolicyCatalog();
 		$registry = new ProviderRegistry( array(), $catalog );
 
@@ -229,22 +222,14 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 
 	public function test_sealed_registry_rejects_late_registration(): void {
 		$metadata_calls = 0;
-		$provider       = new class( $metadata_calls ) implements RepositoryProvider {
-			use SuppliesProviderManualCapabilities;
-
-			public function __construct( private int &$metadata_calls ) {
-			}
-
-			public function get_metadata(): ProviderMetadata {
-				++$this->metadata_calls;
+		$provider       = new StubRepositoryProvider(
+			metadata: static function () use ( &$metadata_calls ): ProviderMetadata {
+				++$metadata_calls;
 
 				return new ProviderMetadata( ProviderCode::parse( 'another-fixture' ), 'Another fixture', 'https://example.test/', 'Owner' );
-			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				throw new LogicException( 'Diagnostics must not be requested after sealing.' );
-			}
-		};
+			},
+			diagnostics: static fn (): ProviderDiagnostics => throw new LogicException( 'Diagnostics must not be requested after sealing.' )
+		);
 		$registry       = new ProviderRegistry( array( new ExternalFixtureProvider() ) );
 		$registry->seal();
 
@@ -337,37 +322,35 @@ final class ProviderDiagnosticsContractTest extends TestCase {
 				return $outer_code;
 			}
 		);
-		$guard_provider = new class( $outer_code, $callback, $diagnostics, $credential_policy, $webhook_policy ) implements RepositoryProvider, ProviderCredentialPolicySupplier, WebhookNormalizer {
-			use SuppliesProviderManualCapabilities;
-
+		$guard_provider = new class( $outer_code, $callback, $diagnostics, $credential_policy, $webhook_policy ) extends StubRepositoryProvider implements ProviderCredentialPolicySupplier, WebhookNormalizer {
 			public function __construct(
-				private readonly ProviderCode $code,
+				ProviderCode $code,
 				private readonly Closure $callback,
-				private readonly ProviderDiagnostics $diagnostics,
+				ProviderDiagnostics $diagnostics,
 				private readonly ProviderCredentialPolicy $credential_policy,
 				private readonly ProviderWebhookPolicy $webhook_policy
 			) {
-			}
+				parent::__construct(
+					metadata: static function () use ( $code, $callback ): ProviderMetadata {
+						$callback( 'metadata' );
 
-			public function get_metadata(): ProviderMetadata {
-				( $this->callback )( 'metadata' );
+						return new ProviderMetadata(
+							$code,
+							'Registration guard',
+							'https://example.test/',
+							'Owner',
+							new ProviderAdminMetadata(
+								array( new CredentialKindMetadata( 'api-key', 'API key', 'API key' ) ),
+								array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ) )
+							)
+						);
+					},
+					diagnostics: static function () use ( $callback, $diagnostics ): ProviderDiagnostics {
+						$callback( 'diagnostics' );
 
-				return new ProviderMetadata(
-					$this->code,
-					'Registration guard',
-					'https://example.test/',
-					'Owner',
-					new ProviderAdminMetadata(
-						array( new CredentialKindMetadata( 'api-key', 'API key', 'API key' ) ),
-						array( new WebhookScopeMetadata( 'owner', 'Owner', true, 'Owner' ) )
-					)
+						return $diagnostics;
+					}
 				);
-			}
-
-			public function get_provider_diagnostics(): ProviderDiagnostics {
-				( $this->callback )( 'diagnostics' );
-
-				return $this->diagnostics;
 			}
 
 			public function get_credential_policy(): ProviderCredentialPolicy {

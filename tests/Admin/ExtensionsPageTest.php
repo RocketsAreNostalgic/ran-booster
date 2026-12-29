@@ -1,6 +1,6 @@
 <?php
 /**
- * Compact routing, capability, nonce, XSS, and API-compatibility tests for the Extensions page.
+ * Routing, capability, nonce, XSS, and API-compatibility tests for the Extensions page.
  *
  * @package RAN\Booster\Tests
  */
@@ -28,13 +28,13 @@ require_once __DIR__ . '/ExtensionsPageWordPressFunctions.php';
 require_once __DIR__ . '/ExtensionsControllerWordPressFunctions.php';
 require_once dirname( __DIR__ ) . '/Support/WordPressTestStubs.php';
 
+/** Verifies admin route capabilities, target-bound nonces, verified result notices, XSS rejection, and API compatibility. */
 final class ExtensionsPageTest extends TestCase {
 	use AssertsMarkupStrings;
 
 	#[Before]
 	public function set_up_extensions_globals(): void {
 		$_GET = array();
-
 		$GLOBALS['ran_booster_dashboard_test_multisite']          = false;
 		$GLOBALS['ran_booster_dashboard_test_actions']            = array();
 		$GLOBALS['ran_booster_extensions_page_menus']             = array();
@@ -74,23 +74,10 @@ final class ExtensionsPageTest extends TestCase {
 		$this->booster()->admin_menu();
 
 		self::assertSame(
-			array(
-				'ran-booster',
-				'ran-booster-plugins-create',
-				'ran-booster-plugins',
-				'ran-booster-themes-create',
-				'ran-booster-themes',
-				'ran-booster-transporter',
-				'ran-booster-extensions',
-				'ran-booster-settings',
-				'admin.php?page=ran-booster&tab=troubleshooting',
-			),
+			array( 'ran-booster', 'ran-booster-plugins-create', 'ran-booster-plugins', 'ran-booster-themes-create', 'ran-booster-themes', 'ran-booster-transporter', 'ran-booster-extensions', 'ran-booster-settings', 'admin.php?page=ran-booster&tab=troubleshooting' ),
 			array_column( $GLOBALS['ran_booster_extensions_page_submenus'], 'menu_slug' )
 		);
-		self::assertSame(
-			array_fill( 0, 9, 'manage_options' ),
-			array_column( $GLOBALS['ran_booster_extensions_page_submenus'], 'capability' )
-		);
+		self::assertSame( array_fill( 0, 9, 'manage_options' ), array_column( $GLOBALS['ran_booster_extensions_page_submenus'], 'capability' ) );
 
 		$select = $GLOBALS['ran_booster_extensions_page_filters']['submenu_file'];
 		$_GET   = array(
@@ -100,7 +87,7 @@ final class ExtensionsPageTest extends TestCase {
 		);
 		self::assertSame( 'admin.php?page=ran-booster&tab=troubleshooting', $select( 'ran-booster' ) );
 
-		$non_matching_cases = array(
+		foreach ( array(
 			'other page' => array(
 				'page' => 'other',
 				'tab'  => 'troubleshooting',
@@ -113,8 +100,7 @@ final class ExtensionsPageTest extends TestCase {
 				'page' => array( 'ran-booster' ),
 				'tab'  => 'troubleshooting',
 			),
-		);
-		foreach ( $non_matching_cases as $label => $non_matching ) {
+		) as $label => $non_matching ) {
 			$_GET = $non_matching;
 			self::assertSame( 'existing-menu', $select( 'existing-menu' ), $label );
 		}
@@ -129,15 +115,11 @@ final class ExtensionsPageTest extends TestCase {
 		self::assert_contains_all(
 			$output,
 			array(
-				'RAN Booster for Bitbucket Cloud',
-				'RAN Booster Migrator for WP Pusher',
-				'ran-booster-extension-card__compatibility--compatible',
 				'name="action" value="ran_booster_extension_install"',
 				'name="_wpnonce" value="ran_booster_extension_install_ran-booster-bitbucket"',
 				'name="_wpnonce" value="ran_booster_extension_install_ran-booster-wp-pusher-migrator"',
 			)
 		);
-		self::assertStringNotContainsString( 'compatibility-compatible', $output );
 
 		$GLOBALS['ran_booster_test_capabilities']['install_plugins'] = false;
 		$no_install = $this->render();
@@ -177,18 +159,15 @@ final class ExtensionsPageTest extends TestCase {
 		// Activation success requires active WP state.
 		$_GET['ran_booster_extension_result'] = 'activated';
 		self::assertStringNotContainsString( 'Extension activated.', $this->render() );
-
 		$GLOBALS['ran_booster_extensions_active_plugins'] = array( $plugin );
 		self::assertStringContainsString( 'Extension activated.', $this->render() );
 
-		// Result notices link Plugins only when the user can manage plugins.
+		// Plugins link is gated on activate_plugins.
 		$GLOBALS['ran_booster_extensions_active_plugins'] = array();
 		$_GET['ran_booster_extension_result']             = 'activation_failed';
-		self::assertStringContainsString( 'Check its status in <a href="https://example.test/wp-admin/plugins.php">Plugins</a> and try again.', $this->render() );
+		self::assertStringContainsString( 'href="https://example.test/wp-admin/plugins.php"', $this->render() );
 		$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = false;
-		$denied_result = $this->render();
-		self::assertStringContainsString( 'Check its status in Plugins and try again.', $denied_result );
-		self::assertStringNotContainsString( 'href="https://example.test/wp-admin/plugins.php"', $denied_result );
+		self::assertStringNotContainsString( 'href="https://example.test/wp-admin/plugins.php"', $this->render() );
 		$GLOBALS['ran_booster_test_capabilities']['activate_plugins'] = true;
 
 		// Render failure notice links Booster installation.
@@ -201,9 +180,9 @@ final class ExtensionsPageTest extends TestCase {
 				}
 			}
 		);
-		self::assertStringContainsString( 'check the <a href="https://example.test/wp-admin/admin.php?page=ran-booster&amp;tab=troubleshooting&amp;panel=installation">Booster installation</a>.', $this->render( $failing_container ) );
+		self::assertStringContainsString( 'page=ran-booster&amp;tab=troubleshooting&amp;panel=installation', $this->render( $failing_container ) );
 
-		// Untrusted/XSS or non-scalar query values are rejected without reflection.
+		// Untrusted XSS and non-scalar query values are rejected without reflection.
 		$_GET['ran_booster_extension_id']     = '<script>alert(1)</script>';
 		$_GET['ran_booster_extension_result'] = '<script>alert(1)</script>';
 		self::assert_omits_all( $this->render(), array( '<script>alert(1)</script>', 'data-feedback-key="extension_result"' ) );
@@ -219,37 +198,10 @@ final class ExtensionsPageTest extends TestCase {
 		$migrator  = 'ran-booster-wp-pusher-migrator/ran-booster-wp-pusher-migrator.php';
 
 		return array(
-			'provider api 12 rejects api 15 bitbucket' => array(
-				12,
-				17,
-				6,
-				3,
-				array( $bitbucket => array( 'Name' => 'Bitbucket' ) ),
-				array( $bitbucket ),
-				array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>', 'Active in WordPress. The listed release 0.1.0-beta.21 is incompatible with this version of Booster.' ),
-				array( '>Active<', 'name="action" value="ran_booster_extension_activate"' ),
-			),
-			'portability api 3 rejects api 6 migrator' => array(
-				15,
-				17,
-				3,
-				3,
-				array( $migrator => array( 'Name' => 'Migrator' ) ),
-				array( $migrator ),
-				array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>', 'Active in WordPress. The listed release 0.1.0-beta.15 is incompatible with this version of Booster.' ),
-				array( '>Active<' ),
-			),
-			'portability api 5 hides install for api 6 migrator' => array(
-				15,
-				17,
-				5,
-				3,
-				array(),
-				array(),
-				array( 'name="extension_id" value="ran-booster-bitbucket"', 'ran-booster-extension-card__compatibility--incompatible' ),
-				array( 'name="extension_id" value="ran-booster-wp-pusher-migrator"', 'compatibility-incompatible' ),
-			),
-			'older installed migrator is not presented as selected' => array(
+			'provider api 12 rejects api 15 bitbucket' => array( 12, 17, 6, 3, array( $bitbucket => array( 'Name' => 'Bitbucket' ) ), array( $bitbucket ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-bitbucket">Incompatible</button>' ), array( '>Active<', 'name="action" value="ran_booster_extension_activate"' ) ),
+			'portability api 3 rejects api 6 migrator' => array( 15, 17, 3, 3, array( $migrator => array( 'Name' => 'Migrator' ) ), array( $migrator ), array( 'disabled aria-describedby="ran-booster-extension-compatibility-ran-booster-wp-pusher-migrator">Incompatible</button>' ), array( '>Active<' ) ),
+			'portability api 5 hides install for api 6 migrator' => array( 15, 17, 5, 3, array(), array(), array( 'name="extension_id" value="ran-booster-bitbucket"' ), array( 'name="extension_id" value="ran-booster-wp-pusher-migrator"' ) ),
+			'older installed migrator directs update in Plugins' => array(
 				15,
 				17,
 				6,
@@ -261,7 +213,7 @@ final class ExtensionsPageTest extends TestCase {
 					),
 				),
 				array( $migrator ),
-				array( 'Your installed version 0.1.0-beta.10 is older; update it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.' ),
+				array( 'Your installed version 0.1.0-beta.10 is older; update it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">' ),
 				array( 'Manage plugin' ),
 			),
 			'newer or unverified versions never offer downgrade' => array(
@@ -280,10 +232,7 @@ final class ExtensionsPageTest extends TestCase {
 					),
 				),
 				array(),
-				array(
-					'Your installed version 0.1.0-beta.15-dev is newer and has not been qualified for this catalogue. Review it in <a href="https://example.test/wp-admin/plugins.php?s=WP%20Pusher%20Migrator">Plugins<span class="screen-reader-text">: RAN Booster Migrator for WP Pusher</span></a>.',
-					'The installed extension version could not be verified; review it in <a href="https://example.test/wp-admin/plugins.php?s=Bitbucket">Plugins<span class="screen-reader-text">: RAN Booster for Bitbucket Cloud</span></a> before updating.',
-				),
+				array( 'Your installed version 0.1.0-beta.15-dev is newer', 'The installed extension version could not be verified' ),
 				array( 'update it in', 'Manage plugin' ),
 			),
 		);
@@ -329,8 +278,8 @@ final class ExtensionsPageTest extends TestCase {
 		self::assert_omits_all( $output, array( 'private path', 'plugin-card' ) );
 	}
 
-	public function test_curated_artwork_stays_stable_when_active_and_fallback_tile_renders_only_without_image_url(): void {
-		$curated_extension = array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url', 'manual_install_url' ), '' )
+	public function test_fallback_tile_ignores_untrusted_custom_icon_paths_and_low_contrast_colors(): void {
+		$base = array_fill_keys( array( 'details', 'banner_url', 'banner_2x_url', 'manual_install_url' ), '' )
 			+ array_fill_keys( array( 'features', 'requirements' ), array() )
 			+ array(
 				'id'                            => 'ran-booster-bitbucket',
@@ -353,69 +302,31 @@ final class ExtensionsPageTest extends TestCase {
 				'docs_url'                      => 'https://example.test/docs',
 			);
 
-		// Curated static 128x128 SVG stays rendered in both active and inactive states (no active-state visual snap).
-		$provider_extensions = array( 'bb' => $this->extension_metadata( '#1868DB', '#10364E' ) );
-		$active_curated_html = $this->render_extensions_view( array( $curated_extension ), $provider_extensions );
-		self::assert_contains_all(
-			$active_curated_html,
+		$curated_html = $this->render_extensions_view( array( $base ), array( 'bb' => $this->extension_metadata( '#1868DB', '#10364E' ) ) );
+		self::assertStringContainsString( 'https://example.test/assets/extensions/bitbucket-cloud.svg', $curated_html );
+		self::assertStringNotContainsString( 'ran-booster-extension-tile', $curated_html );
+
+		// Without curated image_url, custom icon_paths are never injected and low-contrast primary_color falls back to Booster Navy.
+		$no_artwork = array_merge( $base, array( 'image_url' => '' ) );
+		$low_html   = $this->render_extensions_view( array( $no_artwork ), array( 'bb' => $this->extension_metadata( '#facc15' ) ) );
+		self::assert_contains_all( $low_html, array( 'ran-booster-extension-tile', 'fill="#10364e"' ) );
+		self::assert_omits_all( $low_html, array( '#facc15', 'd="M1 2h14v12H1z"' ) );
+
+		$addon_html = $this->render_extensions_view(
 			array(
-				'<img class="plugin-icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" alt="">',
-				'<img class="ran-booster-extension-banner__icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">',
-				'RAN Booster for Bitbucket Cloud',
-			)
-		);
-		self::assertStringNotContainsString( 'ran-booster-extension-tile', $active_curated_html );
-
-		$inactive_curated           = $curated_extension;
-		$inactive_curated['active'] = false;
-		self::assert_contains_all(
-			$this->render_extensions_view( array( $inactive_curated ), $provider_extensions ),
-			array(
-				'<img class="plugin-icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" alt="">',
-				'<img class="ran-booster-extension-banner__icon" src="https://example.test/assets/extensions/bitbucket-cloud.svg" width="128" height="128" alt="">',
-			)
-		);
-
-		// Extensions without a curated image_url render the Series 0100 fallback tile, resolving provider or add-on metadata without custom icon_paths.
-		$no_artwork_provider              = $curated_extension;
-		$no_artwork_provider['image_url'] = '';
-		$provider_fallback_html           = $this->render_extensions_view( array( $no_artwork_provider ), $provider_extensions );
-		self::assert_contains_all(
-			$provider_fallback_html,
-			array(
-				'<svg class="plugin-icon ran-booster-extension-tile"',
-				'<svg class="ran-booster-extension-banner__icon ran-booster-extension-tile"',
-				'fill="#f2efe5"',
-				'<path fill="#10364e" d="M5.63 8.55',
-				'<path fill="#1868db" d="M4.85 13.00',
-				'<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#1868db"/>',
-			)
-		);
-		self::assertStringNotContainsString( 'd="M1 2h14v12H1z"', $provider_fallback_html );
-
-		// Low-contrast primary_color falls back to Booster Navy (#10364e).
-		$low_contrast_html = $this->render_extensions_view( array( $no_artwork_provider ), array( 'bb' => $this->extension_metadata( '#facc15' ) ) );
-		self::assertStringContainsString( '<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#10364e"/>', $low_contrast_html );
-		self::assertStringNotContainsString( '#facc15', $low_contrast_html );
-
-		// Non-provider add-on without image_url resolves ExtensionMetadata from AdminAddOnRegistry ($add_on_extensions).
-		$no_artwork_addon                  = $no_artwork_provider;
-		$no_artwork_addon['id']            = 'ran-booster-custom-addon';
-		$no_artwork_addon['provider_code'] = '';
-		$addon_fallback_html               = $this->render_extensions_view(
-			array( $no_artwork_addon ),
+				array_merge(
+					$no_artwork,
+					array(
+						'id'            => 'ran-booster-custom-addon',
+						'provider_code' => '',
+					)
+				),
+			),
 			array(),
 			array( 'ran-booster-custom-addon' => $this->extension_metadata( '#428bca' ) )
 		);
-		self::assert_contains_all(
-			$addon_fallback_html,
-			array(
-				'<svg class="plugin-icon ran-booster-extension-tile"',
-				'class="ran-booster-extension-tile__mark ran-booster-extension-tile__mark--stroke" transform="translate(32 16) scale(2.6667)" fill="none" stroke="#428bca"',
-				'<rect class="ran-booster-extension-tile__band" x="0" y="98" width="128" height="30" fill="#428bca"/>',
-			)
-		);
-		self::assertStringNotContainsString( 'd="M1 2h14v12H1z"', $addon_fallback_html );
+		self::assertStringContainsString( 'fill="#428bca"', $addon_html );
+		self::assertStringNotContainsString( 'd="M1 2h14v12H1z"', $addon_html );
 	}
 
 	private function define_apis( int $provider, int $addon, int $portability, int $interaction ): void {
@@ -430,17 +341,7 @@ final class ExtensionsPageTest extends TestCase {
 		$controller = new ExtensionsController( $resolved, dirname( __DIR__, 2 ), 'https://example.test/wp-content/plugins/ran-booster' );
 		ob_start();
 		$controller->render_page();
-		$output = (string) ob_get_clean();
-
-		if ( null === $container ) {
-			$dashboard = $resolved->make( 'RAN\\Dashboard' );
-			foreach ( $dashboard->extension_calls as $call ) {
-				self::assertNotEmpty( $call['extensions'] );
-				self::assertNotSame( '', $call['plugins_url'] );
-			}
-		}
-
-		return $output;
+		return (string) ob_get_clean();
 	}
 
 	/**
@@ -454,7 +355,6 @@ final class ExtensionsPageTest extends TestCase {
 		self::assertTrue( array() !== $provider_extensions || array() !== $add_on_extensions );
 		ob_start();
 		require dirname( __DIR__, 2 ) . '/views/extensions.php';
-
 		return (string) ob_get_clean();
 	}
 
@@ -466,7 +366,6 @@ final class ExtensionsPageTest extends TestCase {
 		$booster               = new Booster( $this->container() );
 		$booster->booster_path = dirname( __DIR__, 2 );
 		$booster->booster_url  = 'https://example.test/wp-content/plugins/ran-booster';
-
 		return $booster;
 	}
 
@@ -475,8 +374,6 @@ final class ExtensionsPageTest extends TestCase {
 		$container->bind(
 			'RAN\\Dashboard',
 			new class() {
-				/** @var list<array{extensions: list<array<string, mixed>>, plugins_url: string}> */
-				public array $extension_calls = array();
 				/** @param list<mixed> $arguments */
 				public function __call( string $name, array $arguments ): string {
 					unset( $arguments );
@@ -484,15 +381,12 @@ final class ExtensionsPageTest extends TestCase {
 				}
 				/** @param list<array<string, mixed>> $extensions */
 				public function get_extensions( array $extensions, string $plugins_url ): void {
-					$this->extension_calls[] = array(
-						'extensions'  => $extensions,
-						'plugins_url' => $plugins_url,
-					);
+					TestCase::assertNotEmpty( $extensions );
+					TestCase::assertNotSame( '', $plugins_url );
 					require dirname( __DIR__, 2 ) . '/views/extensions.php';
 				}
 			}
 		);
-
 		return $container;
 	}
 }

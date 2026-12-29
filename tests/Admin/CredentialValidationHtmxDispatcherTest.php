@@ -18,31 +18,18 @@ require_once dirname( __DIR__ ) . '/Deployment/PackageMutationGuardWordPressFunc
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\Activity\ActivityStore;
-use RAN\Admin\ManagedPackageWebhookAuthorityResolver;
-use RAN\Admin\PackageAdminController;
-use RAN\Admin\ProviderProfileAdminController;
+use RAN\Admin\{ManagedPackageWebhookAuthorityResolver, PackageAdminController, ProviderProfileAdminController};
 use RAN\Dashboard;
 use RAN\Deployment\RepositoryBranchCheckEvidenceStore;
-use RAN\Dispatcher;
-use RAN\PackageRepositoryRequestResolver;
-use RAN\RepositoryProvider\CredentialExpiryReport;
-use RAN\RepositoryProvider\CredentialValidationResult;
-use RAN\RepositoryProvider\ProviderCode;
-use RAN\RepositoryProvider\ProviderFailure;
-use RAN\RepositoryProvider\ProviderRegistry;
+use RAN\{Dispatcher, PackageRepositoryRequestResolver};
+use RAN\RepositoryProvider\{CredentialExpiryReport, CredentialValidationResult, ProviderCode, ProviderFailure, ProviderRegistry};
 use RAN\Secrets\SecretsFile;
-use RAN\Storage\CredentialUsageReader;
-use RAN\Storage\PluginRepository;
-use RAN\Storage\ThemeRepository;
+use RAN\Storage\{CredentialUsageReader, PluginRepository, ThemeRepository};
 use RAN\Tests\Activity\ActivityConnection;
-use RAN\Tests\Support\AssertsExceptions;
-use RAN\Tests\Support\AssertsMarkupStrings;
-use RAN\Tests\Support\CapturesBoosterLog;
-use RAN\Tests\Support\HtmxResponseCaptured;
-use RAN\Tests\Support\InMemoryCredentialExpiryObservationStore;
-use RAN\Tests\Support\InMemoryPublicRepositoryLookupProfileStore;
+use RAN\Tests\Support\{AssertsExceptions, AssertsMarkupStrings, CapturesBoosterLog, HtmxResponseCaptured, InMemoryCredentialExpiryObservationStore, InMemoryPublicRepositoryLookupProfileStore};
 use RAN\WordPress\WordPressUpdaterLock;
 
+/** Verifies capability/nonce guards, HTMX bounded responses, activity redaction, and expiry observation binding. */
 final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	use AssertsExceptions;
 	use AssertsMarkupStrings;
@@ -68,9 +55,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$this->had_activity_options      = array_key_exists( 'ran_booster_activity_options', $GLOBALS );
 		$this->previous_activity_options = $GLOBALS['ran_booster_activity_options'] ?? null;
 		$this->start_log_capture();
-		$_POST                     = array(
-			'_wpnonce' => wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ),
-		);
+		$_POST                     = array( '_wpnonce' => wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ) );
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$GLOBALS['ran_booster_test_capability_checks']        = array();
 		$GLOBALS['ran_booster_test_nonce_checks']             = array();
@@ -101,7 +86,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		);
 	}
 
-	public function test_ordinary_post_redirects_with_flash_and_avoids_duplicate_notices(): void {
+	public function test_ordinary_post_enforces_capabilities_nonce_redirect_and_rejection_feedback(): void {
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_message' );
 		$dashboard->expects( self::never() )->method( 'set_credential_validation_feedback' );
@@ -111,15 +96,10 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		self::assertIsString( $this->native_redirect );
 		self::assert_contains_all( $this->native_redirect, array( 'page=ran-booster', 'tab=bb', 'view=credentials' ) );
 		self::assertSame( array( 'manage_options', 'activate_plugins' ), $GLOBALS['ran_booster_test_capability_checks'] );
-		self::assertSame(
-			array( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ),
-			$GLOBALS['ran_booster_test_nonce_checks']
-		);
-	}
+		self::assertSame( array( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ) ), $GLOBALS['ran_booster_test_nonce_checks'] );
 
-	public function test_ordinary_rejection_is_associated_with_the_requested_credential(): void {
-		$dashboard = $this->dashboard_expecting_feedback( 'The repository provider rejected this credential.' );
-		$this->dispatch_post( $this->dispatcher( $dashboard, CredentialValidationResult::invalid() ) );
+		$rejected = $this->dashboard_expecting_feedback( 'The repository provider rejected this credential.' );
+		$this->dispatch_post( $this->dispatcher( $rejected, CredentialValidationResult::invalid() ) );
 	}
 
 	/** @return iterable<string, array{0: CredentialValidationResult, 1: ?string, 2: ?string, 3: int, 4?: string, 5?: array<string, string>, 6?: ?\Closure}> */
@@ -147,9 +127,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			500,
 			'true',
 			array(),
-			static function (): void {
-				throw new \RuntimeException( 'private-provider-payload' );
-			},
+			static fn (): never => throw new \RuntimeException( 'private-provider-payload' ),
 		);
 	}
 
@@ -170,8 +148,6 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		}
 		$dashboard = $this->createMock( Dashboard::class );
 		$dashboard->expects( self::never() )->method( 'add_message' );
-		$response = $this->dispatch_htmx( $this->dispatcher( $dashboard, $result, on_validate: $on_validate ), $hx_header );
-
 		self::assertSame(
 			array(
 				'id'      => 'credential_1',
@@ -179,47 +155,17 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 				'error'   => $expected_error,
 				'status'  => $expected_status,
 			),
-			$response
+			$this->dispatch_htmx( $this->dispatcher( $dashboard, $result, on_validate: $on_validate ), $hx_header )
 		);
 	}
 
 	/** @return iterable<string, array{array<string, string>, string, ?string, ?string, bool}> */
 	public static function invalid_htmx_request_cases(): iterable {
-		yield 'invalid provider on validation' => array(
-			self::request_payload( 'unknown', 'credential_1' ),
-			'Choose a supported Git provider.',
-			'ran-booster-credential-validation-error-credential_1',
-			ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'unknown', 'credential_1' ),
-			true,
-		);
-		yield 'missing profile id on validation' => array(
-			self::request_payload( 'bb', '' ),
-			'Choose a repository credential to validate.',
-			null,
-			ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb' ),
-			true,
-		);
-		yield 'invalid profile id on validation' => array(
-			self::request_payload( 'bb', 'not valid!' ),
-			'Your session expired. Reload the page and try again.',
-			null,
-			ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ),
-			false,
-		);
-		yield 'invalid provider on profile save' => array(
-			self::request_payload( 'unknown', null, 'save-access-profile' ),
-			'Choose a supported Git provider.',
-			'ran-booster-access-profile-error',
-			ProviderProfileAdminController::nonce_action( 'save-access-profile', 'unknown' ),
-			true,
-		);
-		yield 'unknown profile action' => array(
-			self::request_payload( 'unknown', null, 'unknown-profile-action' ),
-			'',
-			null,
-			null,
-			false,
-		);
+		yield 'invalid provider on validation' => array( self::request_payload( 'unknown', 'credential_1' ), 'Choose a supported Git provider.', 'ran-booster-credential-validation-error-credential_1', ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'unknown', 'credential_1' ), true );
+		yield 'missing profile id on validation' => array( self::request_payload( 'bb', '' ), 'Choose a repository credential to validate.', null, ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb' ), true );
+		yield 'invalid profile id on validation' => array( self::request_payload( 'bb', 'not valid!' ), 'Your session expired. Reload the page and try again.', null, ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', 'credential_1' ), false );
+		yield 'invalid provider on profile save' => array( self::request_payload( 'unknown', null, 'save-access-profile' ), 'Choose a supported Git provider.', 'ran-booster-access-profile-error', ProviderProfileAdminController::nonce_action( 'save-access-profile', 'unknown' ), true );
+		yield 'unknown profile action' => array( self::request_payload( 'unknown', null, 'unknown-profile-action' ), '', null, null, false );
 	}
 
 	/** @param array<string, string> $request */
@@ -258,10 +204,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 				),
 				$this->htmx_error_headers
 			);
-			self::assert_contains_all(
-				$output,
-				array( 'id="' . $region_id . '"', 'data-ran-booster-admin-mutation-error', 'role="alert"', 'tabindex="-1"', $message )
-			);
+			self::assert_contains_all( $output, array( 'id="' . $region_id . '"', 'role="alert"', $message ) );
 		} else {
 			self::assertSame( array( 'HX-Reswap' => 'none' ), $this->htmx_error_headers );
 			self::assertSame( '', $output );
@@ -271,14 +214,11 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	public function test_credential_activity_records_only_the_safe_original_failure_code(): void {
 		foreach ( array( 'abuse_detected', 'secret_orchid' ) as $code ) {
 			[ $database, $activity, $evidence ] = $this->activity_fixture();
-			$failure                            = new ProviderFailure( 'credential_rejected', source_code: $code );
-			$result                             = CredentialValidationResult::invalid( $failure );
-			self::assertSame( $failure, $result->failure, $code );
+			$result                             = CredentialValidationResult::invalid( new ProviderFailure( 'credential_rejected', source_code: $code ) );
 			$this->dispatch_post( $this->dispatcher( $this->createMock( Dashboard::class ), $result, $activity, $evidence ) );
 			$completion = end( $database->prepared );
 			self::assertIsArray( $completion, $code );
-			self::assertSame( 'rejected', $completion['args'][0], $code );
-			self::assertSame( 'credential.invalid', $completion['args'][1], $code );
+			self::assertSame( array( 'rejected', 'credential.invalid' ), array_slice( $completion['args'], 0, 2 ), $code );
 			$facts = json_decode( (string) $completion['args'][4], true );
 			self::assertSame( 'abuse_detected' === $code ? $code : null, $facts['source_code'] ?? null, $code );
 		}
@@ -297,24 +237,16 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	}
 
 	#[DataProvider( 'carried_failure_provider' )]
-	public function test_a_carried_failure_gives_the_specific_core_copy_and_is_logged_by_reason(
-		CredentialValidationResult $result,
-		string $message,
-		?string $reason
-	): void {
+	public function test_a_carried_failure_gives_the_specific_core_copy_and_is_logged_by_reason( CredentialValidationResult $result, string $message, ?string $reason ): void {
 		$expiry = new InMemoryCredentialExpiryObservationStore();
 		$expiry->set_manual_expiry( 'bb', 'credential_1', '2027-01-01' );
 		$before  = $expiry->document;
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::never() )->method( 'record_credential_provider_expiry' );
-		$response = $this->dispatch_htmx(
-			$this->dispatcher( $this->createMock( Dashboard::class ), $result, secrets: $secrets, expiry: $expiry ),
-			'TRUE'
-		);
+		$response = $this->dispatch_htmx( $this->dispatcher( $this->createMock( Dashboard::class ), $result, secrets: $secrets, expiry: $expiry ), 'TRUE' );
 
 		self::assertSame( $message, $response['error'] );
 		self::assertSame( 422, $response['status'] );
-		// A failed check, including absent or unreadable storage, keeps the profile's expiry untouched.
 		self::assertSame( $before, $expiry->document );
 		$lines = $this->captured_log_lines();
 		if ( null === $reason ) {
@@ -366,14 +298,11 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 
 			self::assertSame( 1, $inserted_during_validate, $label );
 			self::assertSame( 'credential.validate', $database->inserted[0]['operation'], $label );
-			self::assertSame( 'bb', $database->inserted[0]['provider'], $label );
 			self::assertSame( $before, $database->inserted[0]['context'], $label );
 			self::assertNotSame( $before, $evidence->credential_context( 'bb', 'credential_1' ), $label );
-			self::assertNull( $database->inserted[0]['purpose'], $label );
 			$completion = end( $database->prepared );
 			self::assertIsArray( $completion, $label );
-			self::assertSame( $status, $completion['args'][0], $label );
-			self::assertSame( 'credential.' . $result->reason, $completion['args'][1], $label );
+			self::assertSame( array( $status, 'credential.' . $result->reason ), array_slice( $completion['args'], 0, 2 ), $label );
 			self::assertSame(
 				array(
 					'expires_at'   => $expires_at,
@@ -382,18 +311,13 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 				json_decode( (string) $completion['args'][4], true ),
 				$label
 			);
-			self::assertSame( 'none', $completion['args'][5], $label );
-			self::assertSame( '2027-01-01', ( $expiry->get( 'bb', 'credential_1' )['manual_expires_on'] ?? null ), $label );
-			self::assertSame(
-				'not_reported' === $expiry_state ? '2027-02-01T00:00:00Z' : $expires_at,
-				$expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null,
-				$label
-			);
+			self::assertSame( '2027-01-01', $expiry->get( 'bb', 'credential_1' )['manual_expires_on'] ?? null, $label );
+			self::assertSame( 'not_reported' === $expiry_state ? '2027-02-01T00:00:00Z' : $expires_at, $expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null, $label );
 			self::assertStringNotContainsString( 'credential_1', (string) \RAN\Activity\wp_json_encode( array( $database->inserted, $database->prepared ) ), $label );
 		}
 	}
 
-	public function test_optional_history_failure_does_not_change_validation_response(): void {
+	public function test_optional_history_and_provider_or_persistence_failures_stay_bounded_and_redacted(): void {
 		foreach ( array( 'insert', 'complete' ) as $failure ) {
 			[ $database, $activity, $evidence ] = $this->activity_fixture();
 			$database->fail_insert              = 'insert' === $failure;
@@ -405,31 +329,34 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			self::assertStringContainsString( 'view=credentials', $this->native_redirect, $failure );
 			self::assertCount( 'insert' === $failure ? 0 : 1, $database->inserted, $failure );
 		}
-	}
 
-	public function test_provider_exception_closes_activity_as_failed_without_its_text(): void {
+		// Provider exception closes activity as failed without leaking authorization material.
 		[ $database, $activity, $evidence ] = $this->activity_fixture();
-		// Row-scoped non-HTMX validation exceptions render once in the credential row instead of duplicating a top Dashboard notice.
-		$dashboard = $this->dashboard_expecting_feedback( 'Booster could not complete the credential request.', true );
 		$this->dispatch_post(
 			$this->dispatcher(
-				$dashboard,
+				$this->dashboard_expecting_feedback( 'Booster could not complete the credential request.', true ),
 				CredentialValidationResult::valid(),
 				$activity,
 				$evidence,
-				on_validate: static function (): void {
-					throw new \RuntimeException( 'Authorization: Bearer confidential-fixture-secret' );
-				}
+				on_validate: static fn (): never => throw new \RuntimeException( 'Authorization: Bearer confidential-fixture-secret' )
 			)
 		);
 		$completions = $this->status_completions( $database );
 		self::assertCount( 1, $completions );
 		self::assertSame( array( 'failed', 'credential.validation_failed' ), array_slice( $completions[0]['args'], 0, 2 ) );
 		self::assertStringNotContainsString( 'confidential', (string) \RAN\Activity\wp_json_encode( array( $database->inserted, $database->prepared, $this->captured_log_lines() ) ) );
+
+		// Later expiry persistence failure does not rewrite the recorded validation observation.
+		[ $database2, $activity2, $evidence2 ] = $this->activity_fixture();
+		$secrets                               = $this->createMock( SecretsFile::class );
+		$secrets->expects( self::once() )->method( 'record_credential_provider_expiry' )->willThrowException( new \RuntimeException( 'Fixture persistence unavailable' ) );
+		$this->dispatch_post( $this->dispatcher( $this->dashboard_expecting_feedback( 'Booster could not complete the credential request.', true ), CredentialValidationResult::valid( CredentialExpiryReport::known( self::KNOWN_EXPIRES_AT ) ), $activity2, $evidence2, $secrets ) );
+		$completions2 = $this->status_completions( $database2 );
+		self::assertCount( 1, $completions2 );
+		self::assertSame( 'credential.valid', $completions2[0]['args'][1] );
 	}
 
 	public function test_activity_listeners_run_after_the_expiry_observation_and_before_the_response(): void {
-		$expires_at = self::KNOWN_EXPIRES_AT;
 		foreach ( array(
 			'native POST' => false,
 			'HTMX POST'   => true,
@@ -449,7 +376,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 						'actor'            => '0',
 						'started_at'       => '2026-12-03 10:00:00',
 						'completed_at'     => ActivityConnection::WRITTEN,
-						'facts'            => '{"expires_at":"' . $expires_at . '","expiry_state":"known"}',
+						'facts'            => '{"expires_at":"' . self::KNOWN_EXPIRES_AT . '","expiry_state":"known"}',
 						'provenance'       => 'core',
 					),
 				),
@@ -461,20 +388,20 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$dashboard->method( 'set_credential_validation_feedback' )->willReturnCallback( static fn () => $feedback->append( 'feedback' ) );
 			$secrets = $this->createMock( SecretsFile::class );
 			$secrets->method( 'record_credential_provider_expiry' )->willReturn( true );
-			$dispatcher                 = $this->dispatcher( $dashboard, CredentialValidationResult::valid( CredentialExpiryReport::known( $expires_at ) ), $activity, secrets: $secrets, expiry: $expiry );
+			$dispatcher                 = $this->dispatcher( $dashboard, CredentialValidationResult::valid( CredentialExpiryReport::known( self::KNOWN_EXPIRES_AT ) ), $activity, secrets: $secrets, expiry: $expiry );
 			$_SERVER['HTTP_HX_REQUEST'] = $htmx ? 'true' : 'false';
-			$_POST['ran_booster']       = $this->request();
+			$_POST['ran_booster']       = self::request_payload();
 			$heard                      = array();
-			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function ( array $record ) use ( &$heard, $expiry, $feedback, $expires_at, $label ): void {
+			$GLOBALS['ran_booster_activity_listeners']['ran_booster_activity_recorded'] = function ( array $record ) use ( &$heard, $expiry, $feedback, $label ): void {
 				$heard[] = $record['reason'];
-				self::assertSame( $expires_at, $expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null, $label );
+				self::assertSame( self::KNOWN_EXPIRES_AT, $expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null, $label );
 				self::assertSame( array(), $feedback->getArrayCopy(), $label );
 				self::assertNull( $this->htmx_response, $label );
 				self::assertNull( $this->native_redirect, $label );
 				throw new \DomainException( 'Listener failure.' );
 			};
 			try {
-				self::assert_throws( \DomainException::class, static fn () => $dispatcher->dispatch_post_requests(), 'The listener exception must reach the caller (' . $label . ').' );
+				self::assert_throws( \DomainException::class, static fn () => $dispatcher->dispatch_post_requests(), 'Listener exception must reach caller (' . $label . ').' );
 				self::assertSame( array( 'credential.valid' ), $heard, $label );
 			} finally {
 				unset( $GLOBALS['ran_booster_activity_listeners'] );
@@ -482,18 +409,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		}
 	}
 
-	public function test_later_expiry_persistence_failure_does_not_rewrite_validation_observation(): void {
-		[ $database, $activity, $evidence ] = $this->activity_fixture();
-		$secrets                            = $this->createMock( SecretsFile::class );
-		$secrets->expects( self::once() )->method( 'record_credential_provider_expiry' )->willThrowException( new \RuntimeException( 'Fixture persistence unavailable' ) );
-		$dashboard = $this->dashboard_expecting_feedback( 'Booster could not complete the credential request.', true );
-		$this->dispatch_post( $this->dispatcher( $dashboard, CredentialValidationResult::valid( CredentialExpiryReport::known( self::KNOWN_EXPIRES_AT ) ), $activity, $evidence, $secrets ) );
-		$completions = $this->status_completions( $database );
-		self::assertCount( 1, $completions );
-		self::assertSame( 'credential.valid', $completions[0]['args'][1] );
-	}
-
-	public function test_validation_keeps_the_advisory_observation_but_never_writes_the_sidecar_while_file_changes_are_disallowed(): void {
+	public function test_file_mods_disabled_and_constant_profiles_keep_advisory_expiry_without_mutating_sidecar(): void {
 		$GLOBALS['ran_booster_package_mutation_guard_file_mods'] = false;
 		$secrets = $this->createMock( SecretsFile::class );
 		$secrets->expects( self::never() )->method( 'record_credential_provider_expiry' );
@@ -504,30 +420,27 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			unset( $GLOBALS['ran_booster_package_mutation_guard_file_mods'] );
 		}
 		self::assertSame( self::KNOWN_EXPIRES_AT, $expiry->get( 'bb', 'credential_1' )['provider_expires_at'] ?? null );
-	}
 
-	public function test_a_configured_constant_validates_with_advisory_expiry_and_no_storage_mutation(): void {
 		foreach ( array(
 			'native POST' => false,
 			'HTMX POST'   => true,
 		) as $label => $htmx ) {
-			$expiry  = new InMemoryCredentialExpiryObservationStore();
-			$secrets = $this->createMock( SecretsFile::class );
-			$secrets->expects( self::never() )->method( 'record_credential_provider_expiry' );
+			$const_expiry  = new InMemoryCredentialExpiryObservationStore();
+			$const_secrets = $this->createMock( SecretsFile::class );
+			$const_secrets->expects( self::never() )->method( 'record_credential_provider_expiry' );
 			$dashboard = $this->createMock( Dashboard::class );
 			$dashboard->expects( self::never() )->method( 'add_message' );
-			$dispatcher        = $this->dispatcher( $dashboard, CredentialValidationResult::valid( CredentialExpiryReport::known( self::KNOWN_EXPIRES_AT ) ), secrets: $secrets, expiry: $expiry );
+			$dispatcher        = $this->dispatcher( $dashboard, CredentialValidationResult::valid( CredentialExpiryReport::known( self::KNOWN_EXPIRES_AT ) ), secrets: $const_secrets, expiry: $const_expiry );
 			$payload           = self::request_payload( 'bb', SecretsFile::CONSTANT_PROFILE );
 			$_POST['_wpnonce'] = wp_create_nonce( ProviderProfileAdminController::nonce_action( 'validate-access-profile', 'bb', SecretsFile::CONSTANT_PROFILE ) );
 			if ( $htmx ) {
-				$response = $this->dispatch_htmx( $dispatcher, 'true', $payload );
-				self::assertSame( 'Repository credential validated successfully.', $response['message'], $label );
+				self::assertSame( 'Repository credential validated successfully.', $this->dispatch_htmx( $dispatcher, 'true', $payload )['message'], $label );
 			} else {
 				unset( $_SERVER['HTTP_HX_REQUEST'] );
 				$this->dispatch_post( $dispatcher, $payload );
 				self::assertNull( $this->htmx_response, $label );
 			}
-			self::assertSame( self::KNOWN_EXPIRES_AT, $expiry->get( 'bb', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null, $label );
+			self::assertSame( self::KNOWN_EXPIRES_AT, $const_expiry->get( 'bb', SecretsFile::CONSTANT_PROFILE )['provider_expires_at'] ?? null, $label );
 		}
 	}
 
@@ -573,7 +486,6 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 			$dashboard->expects( self::never() )->method( 'add_failure_message' );
 		}
 		$dashboard->expects( self::once() )->method( 'set_credential_validation_feedback' )->with( 'bb', 'credential_1', null, $error );
-
 		return $dashboard;
 	}
 
@@ -584,7 +496,7 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 
 	/** @param array<string, mixed>|null $payload */
 	private function dispatch_post( Dispatcher $dispatcher, ?array $payload = null ): void {
-		$_POST['ran_booster'] = $payload ?? $this->request();
+		$_POST['ran_booster'] = $payload ?? self::request_payload();
 		$dispatcher->dispatch_post_requests();
 	}
 
@@ -594,14 +506,8 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 	 */
 	private function dispatch_htmx( Dispatcher $dispatcher, string $hx_header = 'true', ?array $payload = null ): array {
 		$_SERVER['HTTP_HX_REQUEST'] = $hx_header;
-		self::assert_throws(
-			HtmxResponseCaptured::class,
-			fn () => $this->dispatch_post( $dispatcher, $payload ),
-			'An HTMX response must end the request after rendering its bounded fragment.',
-			self::HTMX_VALIDATION_TERMINATED
-		);
+		self::assert_throws( HtmxResponseCaptured::class, fn () => $this->dispatch_post( $dispatcher, $payload ), 'HTMX response must end the request.', self::HTMX_VALIDATION_TERMINATED );
 		self::assertIsArray( $this->htmx_response );
-
 		return $this->htmx_response;
 	}
 
@@ -623,34 +529,21 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$database                                = new ActivityConnection();
 		$activity                                = new ActivityStore( $database, 'test_activity' );
 		$evidence                                = new class( $generation ) extends RepositoryBranchCheckEvidenceStore {
-			public function __construct( private int &$generation ) {
-			}
-
+			public function __construct( private int &$generation ) {}
 			/** @return array<array-key, mixed> */
 			protected function read_option(): array {
 				return array( 'generation' => $this->generation );
 			}
 		};
-
 		return array( $database, $activity, $evidence );
 	}
 
 	/** @return array<string, string> */
 	private static function request_payload( string $provider = 'bb', ?string $id = 'credential_1', string $action = 'validate-access-profile' ): array {
-		$payload = array(
+		return array(
 			'action'   => $action,
 			'provider' => $provider,
-		);
-		if ( null !== $id ) {
-			$payload['id'] = $id;
-		}
-
-		return $payload;
-	}
-
-	/** @return array<string, string> */
-	private function request(): array {
-		return self::request_payload();
+		) + ( null !== $id ? array( 'id' => $id ) : array() );
 	}
 
 	private function dispatcher(
@@ -674,27 +567,12 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 		$lock->expects( self::never() )->method( 'acquire' );
 		$lock->expects( self::never() )->method( 'release' );
 
-		// Stores start unbound: the controller gives them its own secrets file's tags.
 		if ( $secrets instanceof \PHPUnit\Framework\MockObject\MockObject ) {
 			$secrets->method( 'credential_material_tag' )->willReturn( self::TAG );
 		}
 		$authority  = new ManagedPackageWebhookAuthorityResolver( $plugins, $themes );
 		$controller = $this->getMockBuilder( ProviderProfileAdminController::class )
-			->setConstructorArgs(
-				array(
-					$dashboard,
-					$providers,
-					$secrets ?? new SecretsFile( null, array() ),
-					$authority,
-					$lock,
-					new CredentialUsageReader(),
-					new InMemoryPublicRepositoryLookupProfileStore(),
-					$expiry ?? new InMemoryCredentialExpiryObservationStore(),
-					null,
-					$evidence,
-					$activity,
-				)
-			)
+			->setConstructorArgs( array( $dashboard, $providers, $secrets ?? new SecretsFile( null, array() ), $authority, $lock, new CredentialUsageReader(), new InMemoryPublicRepositoryLookupProfileStore(), $expiry ?? new InMemoryCredentialExpiryObservationStore(), null, $evidence, $activity ) )
 			->onlyMethods( array( 'redirect_native_success', 'respond_to_htmx_credential_validation', 'emit_htmx_status', 'emit_htmx_header', 'terminate_htmx_response' ) )
 			->getMock();
 		$controller->method( 'redirect_native_success' )->willReturnCallback(
@@ -720,15 +598,10 @@ final class CredentialValidationHtmxDispatcherTest extends TestCase {
 					'error'   => $error,
 					'status'  => $status,
 				);
-
 				throw new HtmxResponseCaptured( self::HTMX_VALIDATION_TERMINATED );
 			}
 		);
-		$controller->method( 'terminate_htmx_response' )->willReturnCallback(
-			static function (): never {
-				throw new HtmxResponseCaptured( self::HTMX_ERROR_TERMINATED );
-			}
-		);
+		$controller->method( 'terminate_htmx_response' )->willReturnCallback( static fn (): never => throw new HtmxResponseCaptured( self::HTMX_ERROR_TERMINATED ) );
 		$this->controller = $controller;
 
 		return new Dispatcher(

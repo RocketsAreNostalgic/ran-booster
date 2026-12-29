@@ -263,10 +263,14 @@ $ran_booster_phpunit_shard_status = ( static function (): int {
 			return 0;
 		}
 
-		if ( array() !== $arguments ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Report unexpected CLI arguments to STDERR.
-			fwrite( STDERR, "Usage: php scripts/phpunit-unit-shard.php [--verify-shards=M | --list-shard=N/M]\n" );
+		if ( array() !== $arguments && ( str_starts_with( $arguments[0], '--verify-shards=' ) || str_starts_with( $arguments[0], '--list-shard=' ) ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Report unexpected extra arguments on inspection flags to STDERR.
+			fwrite( STDERR, "Usage: php scripts/phpunit-unit-shard.php [--verify-shards=M | --list-shard=N/M | -- <phpunit-args>...]\n" );
 			return 2;
+		}
+
+		if ( array() !== $arguments && '--' === $arguments[0] ) {
+			array_shift( $arguments );
 		}
 
 		$shard = getenv( 'PHPUNIT_UNIT_SHARD' );
@@ -293,6 +297,9 @@ $ran_booster_phpunit_shard_status = ( static function (): int {
 			$command[] = '--testsuite';
 			$command[] = 'Unit Tests';
 			$command[] = '--fail-on-phpunit-deprecation';
+			foreach ( $arguments as $argument ) {
+				$command[] = $argument;
+			}
 		} else {
 			$all_files      = $discover_unit_files( $root, $config_path );
 			$partition      = $partition_files( $all_files, $shard_count );
@@ -305,6 +312,9 @@ $ran_booster_phpunit_shard_status = ( static function (): int {
 			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Plain CLI progress header, not HTML.
 			printf( "PHPUnit Unit Tests shard %s: %d of %d files (weight %d of %d).\n", $shard, count( $selected_files ), count( $all_files ), $selected_weight, $total_weight );
 			$command[] = '--fail-on-phpunit-deprecation';
+			foreach ( $arguments as $argument ) {
+				$command[] = $argument;
+			}
 			foreach ( $selected_files as $file ) {
 				$command[] = $file;
 			}

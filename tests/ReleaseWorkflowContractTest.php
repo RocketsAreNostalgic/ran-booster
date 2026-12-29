@@ -201,8 +201,27 @@ final class ReleaseWorkflowContractTest extends TestCase {
 	}
 
 	public function test_phpunit_unit_shard_runner_covers_unit_suite_disjointly_without_omissions(): void {
-		$root   = dirname( __DIR__ );
-		$script = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $root . '/scripts/phpunit-unit-shard.php' );
+		$root      = dirname( __DIR__ );
+		$real_root = realpath( $root );
+		self::assertIsString( $real_root );
+		$root_prefix = rtrim( str_replace( '\\', '/', $real_root ), '/' ) . '/';
+		$script      = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( $root . '/scripts/phpunit-unit-shard.php' );
+
+		// Forwarded PHPUnit CLI flags must pass through instead of being rejected by the shard wrapper.
+		[ $phpunit_code, $phpunit_out, $phpunit_err ] = $this->run_bash( $script . ' -- --list-test-files', $root );
+		self::assertSame( 0, $phpunit_code, $phpunit_err );
+		$expected_files = array();
+		$lines          = preg_split( '/\r?\n/', $phpunit_out );
+		self::assertIsArray( $lines );
+		foreach ( $lines as $line ) {
+			if ( ! str_starts_with( $line, ' - ' ) ) {
+				continue;
+			}
+			$path             = str_replace( '\\', '/', trim( substr( $line, 3 ) ) );
+			$expected_files[] = str_starts_with( $path, $root_prefix ) ? substr( $path, strlen( $root_prefix ) ) : $path;
+		}
+		sort( $expected_files );
+		self::assertNotEmpty( $expected_files );
 
 		foreach ( array( 2, 3 ) as $shard_count ) {
 			[ $exit_code, $stdout, $stderr ] = $this->run_bash( $script . ' --verify-shards=' . $shard_count, $root );
@@ -212,7 +231,7 @@ final class ReleaseWorkflowContractTest extends TestCase {
 			self::assertSame( $shard_count, $summary['shards'] ?? null );
 			$total = $summary['total'] ?? 0;
 			self::assertIsInt( $total );
-			self::assertGreaterThan( 0, $total );
+			self::assertSame( count( $expected_files ), $total );
 
 			$seen = array();
 			for ( $shard = 1; $shard <= $shard_count; ++$shard ) {
@@ -227,7 +246,9 @@ final class ReleaseWorkflowContractTest extends TestCase {
 					$seen[ $file ] = true;
 				}
 			}
-			self::assertCount( $total, $seen );
+			$seen_files = array_keys( $seen );
+			sort( $seen_files );
+			self::assertSame( $expected_files, $seen_files );
 		}
 
 		foreach ( array( '0/2', '3/2', '1/0', 'invalid' ) as $invalid ) {

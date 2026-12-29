@@ -18,6 +18,7 @@ use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\PushEvent;
 use RAN\RepositoryProvider\RepositoryBrowseMode;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
@@ -28,10 +29,15 @@ use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookRequest;
+use RAN\Tests\Support\AssertsExceptions;
 use ReflectionClass;
+use ReflectionMethod;
+use ReflectionNamedType;
+use TypeError;
 
 /** Checks provider wire values and rejection boundaries independently of provider adapters. */
 final class NormalizedValuesTest extends TestCase {
+	use AssertsExceptions;
 
 	private const GITHUB_HEADERS    = array( 'x-github-event', 'x-github-delivery', 'x-hub-signature-256' );
 	private const BITBUCKET_HEADERS = array( 'x-event-key', 'x-request-uuid', 'x-hub-signature' );
@@ -52,10 +58,6 @@ final class NormalizedValuesTest extends TestCase {
 			),
 			$repository->to_array()
 		);
-		self::assertSame(
-			$repository->to_array(),
-			array_intersect_key( $repository->to_array(), array_flip( array_keys( $repository->to_array() ) ) )
-		);
 	}
 
 	public function test_owned_named_arguments_preserve_positional_defaults_and_wire_values(): void {
@@ -67,14 +69,17 @@ final class NormalizedValuesTest extends TestCase {
 			self::assertSame( $positional->to_array(), $descriptor->to_array() );
 			self::assertSame( $is_private, $descriptor->to_array()['private'] );
 			self::assertSame( $is_private, $descriptor->private );
+
 			$reference = new RepositoryReference( locator: 'owner/package', provider_repository_id: '1234', is_private: $is_private, credential_id: 'credential-one' );
 			self::assertEquals( new RepositoryReference( 'owner/package', '1234', $is_private, 'credential-one' ), $reference );
 			self::assertEquals( RepositoryReference::from_descriptor( $descriptor ), $reference );
 			self::assertSame( $is_private, $reference->with_credential( null )->private );
+
 			$managed = new ManagedRepository( provider: $provider, locator: 'owner/package', provider_repository_id: '1234', branch: 'main', is_private: $is_private, credential_id: 'credential-one' );
 			self::assertEquals( new ManagedRepository( $provider, 'owner/package', '1234', 'main', $is_private, 'credential-one' ), $managed );
 			self::assertEquals( $reference, $managed->reference );
 		}
+
 		$defaults = new ManagedRepository( provider: 'gh', locator: 'owner/package', provider_repository_id: '1234', branch: '' );
 		self::assertEquals( new ManagedRepository( 'gh', 'owner/package', '1234', '' ), $defaults );
 		self::assertFalse( $defaults->reference->private );
@@ -126,34 +131,22 @@ final class NormalizedValuesTest extends TestCase {
 	}
 
 	#[DataProvider( 'invalid_opaque_locators' )]
-	public function test_lookup_rejects_invalid_locators( string $locator ): void {
-		$this->expectException( InvalidArgumentException::class );
-		new RepositoryLookupRequest( $locator );
+	public function test_repository_contracts_reject_invalid_locators( string $locator ): void {
+		self::assert_throws( InvalidArgumentException::class, static fn () => new RepositoryLookupRequest( $locator ) );
+		self::assert_throws( InvalidArgumentException::class, static fn () => new RepositoryReference( $locator, 'fixture-id', false, null ) );
+		self::assert_throws( InvalidArgumentException::class, static fn () => new RepositoryDescriptor( ProviderCode::parse( 'fixture' ), $locator, 'package', 'fixture-id', false, 'main', null ) );
 	}
 
-	#[DataProvider( 'invalid_opaque_locators' )]
-	public function test_reference_rejects_invalid_locators( string $locator ): void {
-		$this->expectException( InvalidArgumentException::class );
-		new RepositoryReference( $locator, 'fixture-id', false, null );
-	}
-
-	/** @return iterable<string, array{string, string}> */
-	public static function invalid_descriptor_fields(): iterable {
-		foreach ( self::invalid_opaque_locators() as $case => list( $locator ) ) {
-			yield $case . ' locator' => array( $locator, 'package' );
-		}
-		foreach ( array( '', 'group/package', '../package', str_repeat( 's', 192 ) ) as $index => $slug ) {
-			yield 'invalid slug ' . $index => array( 'group/subgroup/package', $slug );
+	public function test_descriptor_rejects_invalid_slugs(): void {
+		foreach ( array( '', 'group/package', '../package', str_repeat( 's', 192 ) ) as $slug ) {
+			self::assert_throws(
+				InvalidArgumentException::class,
+				static fn () => new RepositoryDescriptor( ProviderCode::parse( 'fixture' ), 'group/subgroup/package', $slug, 'fixture-id', false, 'main', null )
+			);
 		}
 	}
 
-	#[DataProvider( 'invalid_descriptor_fields' )]
-	public function test_descriptor_rejects_invalid_locators_and_slugs( string $locator, string $slug ): void {
-		$this->expectException( InvalidArgumentException::class );
-		new RepositoryDescriptor( ProviderCode::parse( 'fixture' ), $locator, $slug, 'fixture-id', false, 'main', null );
-	}
-
-	public function test_repository_references_are_derived_without_credential_material(): void {
+	public function test_repository_references_and_archive_requests_enforce_optional_branch_contract(): void {
 		$repository = new RepositoryDescriptor( ProviderCode::parse( 'bb' ), 'workspace/project', 'project', '{repository-uuid}', false, 'main', null );
 		$reference  = RepositoryReference::from_descriptor( $repository );
 		$request    = new ArchiveRequest( $reference, 'd34db33f', 'main' );
@@ -163,44 +156,28 @@ final class NormalizedValuesTest extends TestCase {
 		self::assertSame( 'd34db33f', $request->ref );
 		self::assertSame( 'main', $request->expected_branch );
 		self::assertSame( $reference, $request->repository );
-	}
-
-	public function test_archive_request_leaves_the_expected_branch_optional_and_rejects_ablank_expectation(): void {
-		$reference = new RepositoryReference( 'workspace/project', '{repository-uuid}', false, null );
-
 		self::assertNull( ( new ArchiveRequest( $reference, 'd34db33f' ) )->expected_branch );
 
-		$this->expectException( InvalidArgumentException::class );
-
-		new ArchiveRequest( $reference, 'd34db33f', " \t\n" );
+		self::assert_throws( InvalidArgumentException::class, static fn () => new ArchiveRequest( $reference, 'd34db33f', " \t\n" ) );
 	}
 
-	public function test_repository_browse_request_carries_only_scope_and_credential_identity(): void {
-		$request = RepositoryBrowseRequest::public_owner( 'RocketsAreNostalgic' );
+	public function test_repository_browse_request_carries_scope_and_requires_credential_for_accessible_mode(): void {
+		$public = RepositoryBrowseRequest::public_owner( 'RocketsAreNostalgic' );
+		self::assertSame( RepositoryBrowseMode::PUBLIC_OWNER, $public->get_mode() );
+		self::assertSame( 'RocketsAreNostalgic', $public->get_owner() );
+		self::assertNull( $public->get_credential_id() );
 
-		self::assertSame( RepositoryBrowseMode::PUBLIC_OWNER, $request->get_mode() );
-		self::assertSame( 'RocketsAreNostalgic', $request->get_owner() );
-		self::assertNull( $request->get_credential_id() );
+		$public_with_profile = RepositoryBrowseRequest::public_owner( 'RocketsAreNostalgic', 'public-lookup' );
+		self::assertSame( RepositoryBrowseMode::PUBLIC_OWNER, $public_with_profile->get_mode() );
+		self::assertSame( 'RocketsAreNostalgic', $public_with_profile->get_owner() );
+		self::assertSame( 'public-lookup', $public_with_profile->get_credential_id() );
 
 		$accessible = RepositoryBrowseRequest::accessible( 'credential-one' );
-
 		self::assertSame( RepositoryBrowseMode::ACCESSIBLE, $accessible->get_mode() );
 		self::assertNull( $accessible->get_owner() );
 		self::assertSame( 'credential-one', $accessible->get_credential_id() );
-	}
 
-	public function test_public_repository_browse_request_may_carry_one_profile_identity(): void {
-		$request = RepositoryBrowseRequest::public_owner( 'RocketsAreNostalgic', 'public-lookup' );
-
-		self::assertSame( RepositoryBrowseMode::PUBLIC_OWNER, $request->get_mode() );
-		self::assertSame( 'RocketsAreNostalgic', $request->get_owner() );
-		self::assertSame( 'public-lookup', $request->get_credential_id() );
-	}
-
-	public function test_accessible_browse_requires_one_credential_profile(): void {
-		$this->expectException( InvalidArgumentException::class );
-
-		new RepositoryBrowseRequest( RepositoryBrowseMode::ACCESSIBLE );
+		self::assert_throws( InvalidArgumentException::class, static fn () => new RepositoryBrowseRequest( RepositoryBrowseMode::ACCESSIBLE ) );
 	}
 
 	public function test_push_event_has_the_exact_normalized_edge_shape(): void {
@@ -219,7 +196,7 @@ final class NormalizedValuesTest extends TestCase {
 		);
 	}
 
-	public function test_webhook_envelope_orders_positional_named_and_mixed_push_events(): void {
+	public function test_webhook_envelope_orders_events_distinguishes_probe_and_ignored_and_rejects_empty_events(): void {
 		$first  = new PushEvent( ProviderCode::parse( 'bb' ), 'workspace/project', 'one', 'main', 'aaa', 'request' );
 		$second = new PushEvent( ProviderCode::parse( 'bb' ), 'workspace/project', 'one', 'release', 'bbb', 'request' );
 		foreach ( array(
@@ -232,9 +209,8 @@ final class NormalizedValuesTest extends TestCase {
 			self::assertFalse( $envelope->is_ignored() );
 			self::assertSame( array( $first, $second ), $envelope->get_events() );
 		}
-	}
+		self::assert_throws( InvalidArgumentException::class, static fn () => WebhookEnvelope::events() );
 
-	public function test_webhook_envelope_distinguishes_probe_and_ignored_requests(): void {
 		$empty_probe = WebhookEnvelope::probe();
 		self::assertTrue( $empty_probe->is_probe() );
 		self::assertSame( array(), $empty_probe->get_events() );
@@ -254,19 +230,8 @@ final class NormalizedValuesTest extends TestCase {
 		self::assertSame( array(), WebhookEnvelope::ignored()->get_events() );
 	}
 
-	public function test_event_envelope_rejects_an_empty_event_list(): void {
-		$this->expectException( InvalidArgumentException::class );
-
-		WebhookEnvelope::events();
-	}
-
-	/** @param array<string, string|list<string>> $headers */
-	private static function github_request( #[\SensitiveParameter] array $headers, string $body = '{}' ): WebhookRequest {
-		return new WebhookRequest( ProviderCode::parse( 'gh' ), $body, $headers, self::GITHUB_HEADERS );
-	}
-
-	public function test_webhook_request_accepts_native_word_press_header_shape(): void {
-		$request = self::github_request(
+	public function test_webhook_request_normalizes_aliases_and_drops_unplanned_or_sensitive_headers(): void {
+		$github = self::github_request(
 			array(
 				'X-GitHub-Event'      => array( 'push' ),
 				'X-GitHub-Delivery'   => array( 'delivery-one' ),
@@ -274,29 +239,23 @@ final class NormalizedValuesTest extends TestCase {
 			),
 			'{"ref":"refs/heads/main"}'
 		);
+		self::assertSame( '{"ref":"refs/heads/main"}', $github->get_body() );
+		self::assertSame( 'push', $github->get_header( 'x-github-event' ) );
+		self::assertSame( 'delivery-one', $github->get_header( 'X-GITHUB-DELIVERY' ) );
+		self::assertSame( 'sha256=signature', $github->get_header( 'x-hub-signature-256' ) );
+		self::assertSame( array( 'push' ), $github->get_raw_header_values( 'X_GITHUB_EVENT' ) );
 
-		self::assertSame( '{"ref":"refs/heads/main"}', $request->get_body() );
-		self::assertSame( 'push', $request->get_header( 'x-github-event' ) );
-		self::assertSame( 'delivery-one', $request->get_header( 'X-GITHUB-DELIVERY' ) );
-		self::assertSame( 'sha256=signature', $request->get_header( 'x-hub-signature-256' ) );
-		self::assertSame( array( 'push' ), $request->get_raw_header_values( 'X_GITHUB_EVENT' ) );
-	}
-
-	public function test_webhook_request_retains_equivalent_raw_values_and_aliases(): void {
-		$request = self::github_request(
+		$aliased = self::github_request(
 			array(
 				'X-GitHub-Event' => array( ' push ', 'push' ),
 				'X_GitHub_Event' => 'push',
 			)
 		);
+		self::assertSame( 'push', $aliased->get_header( 'x-github-event' ) );
+		self::assertSame( array( ' push ', 'push', 'push' ), $aliased->get_raw_header_values( 'x-github-event' ) );
+		self::assertSame( array(), $aliased->get_raw_header_values( 'authorization' ) );
 
-		self::assertSame( 'push', $request->get_header( 'x-github-event' ) );
-		self::assertSame( array( ' push ', 'push', 'push' ), $request->get_raw_header_values( 'x-github-event' ) );
-		self::assertSame( array(), $request->get_raw_header_values( 'authorization' ) );
-	}
-
-	public function test_webhook_header_names_are_case_and_separator_insensitive(): void {
-		$request = new WebhookRequest(
+		$bitbucket = new WebhookRequest(
 			ProviderCode::parse( 'bb' ),
 			'{}',
 			array(
@@ -306,14 +265,11 @@ final class NormalizedValuesTest extends TestCase {
 			),
 			self::BITBUCKET_HEADERS
 		);
+		self::assertSame( 'repo:push', $bitbucket->get_header( 'x-event-key' ) );
+		self::assertSame( 'request-one', $bitbucket->get_header( 'X_REQUEST_UUID' ) );
+		self::assertSame( 'signature', $bitbucket->get_header( 'x-hub-signature' ) );
 
-		self::assertSame( 'repo:push', $request->get_header( 'x-event-key' ) );
-		self::assertSame( 'request-one', $request->get_header( 'X_REQUEST_UUID' ) );
-		self::assertSame( 'signature', $request->get_header( 'x-hub-signature' ) );
-	}
-
-	public function test_webhook_request_drops_all_unplanned_and_sensitive_headers(): void {
-		$request = self::github_request(
+		$filtered = self::github_request(
 			array(
 				'Authorization'   => array( 'Bearer omitted' ),
 				'Cookie'          => array( 'session=omitted' ),
@@ -321,12 +277,11 @@ final class NormalizedValuesTest extends TestCase {
 				'X-GitHub-Event'  => array( 'push' ),
 			)
 		);
-
 		foreach ( array( 'authorization', 'cookie', 'x-custom-secret' ) as $name ) {
-			self::assertNull( $request->get_header( $name ) );
-			self::assertSame( array(), $request->get_raw_header_values( $name ) );
+			self::assertNull( $filtered->get_header( $name ) );
+			self::assertSame( array(), $filtered->get_raw_header_values( $name ) );
 		}
-		self::assertSame( 'push', $request->get_header( 'x-github-event' ) );
+		self::assertSame( 'push', $filtered->get_header( 'x-github-event' ) );
 	}
 
 	/** @return iterable<string, array{string|list<string>}> */
@@ -343,29 +298,22 @@ final class NormalizedValuesTest extends TestCase {
 		self::github_request( array( 'X-GitHub-Event' => $value ) );
 	}
 
-	public function test_webhook_request_allows_multi_signature_standard_webhook_header_within_ceiling(): void {
+	public function test_webhook_request_enforces_standard_signature_ceiling_malformed_auth_retention_and_aggregate_cap(): void {
 		$sixteen_signatures = implode( ' ', array_fill( 0, 16, 'v1,' . str_repeat( 'A', 43 ) . '=' ) );
-		$request            = new WebhookRequest(
+		$standard           = new WebhookRequest(
 			ProviderCode::parse( 'gl' ),
 			'{}',
 			array( 'Webhook-Signature' => $sixteen_signatures ),
 			self::STANDARD_HEADERS
 		);
-
-		self::assertSame( $sixteen_signatures, $request->get_header( 'webhook-signature' ) );
-		self::assertSame( array( $sixteen_signatures ), $request->get_raw_header_values( 'webhook-signature' ) );
-
-		$this->expectException( InvalidArgumentException::class );
-		new WebhookRequest(
-			ProviderCode::parse( 'gl' ),
-			'{}',
-			array( 'Webhook-Signature' => str_repeat( 's', 1025 ) ),
-			array( 'webhook-signature' )
+		self::assertSame( $sixteen_signatures, $standard->get_header( 'webhook-signature' ) );
+		self::assertSame( array( $sixteen_signatures ), $standard->get_raw_header_values( 'webhook-signature' ) );
+		self::assert_throws(
+			InvalidArgumentException::class,
+			static fn () => new WebhookRequest( ProviderCode::parse( 'gl' ), '{}', array( 'Webhook-Signature' => str_repeat( 's', 1025 ) ), array( 'webhook-signature' ) )
 		);
-	}
 
-	public function test_webhook_request_retains_malformed_standard_webhooks_auth_headers_for_401_verification(): void {
-		$request = new WebhookRequest(
+		$malformed = new WebhookRequest(
 			ProviderCode::parse( 'gl' ),
 			'{}',
 			array(
@@ -375,16 +323,13 @@ final class NormalizedValuesTest extends TestCase {
 			),
 			self::STANDARD_HEADERS
 		);
+		self::assertNull( $malformed->get_header( 'webhook-id' ) );
+		self::assertNull( $malformed->get_header( 'webhook-timestamp' ) );
+		self::assertNull( $malformed->get_header( 'webhook-signature' ) );
+		self::assertSame( array( 'msg_1', 'msg_2' ), $malformed->get_raw_header_values( 'webhook-id' ) );
+		self::assertSame( array( '   ' ), $malformed->get_raw_header_values( 'webhook-timestamp' ) );
+		self::assertSame( array( '' ), $malformed->get_raw_header_values( 'webhook-signature' ) );
 
-		self::assertNull( $request->get_header( 'webhook-id' ) );
-		self::assertNull( $request->get_header( 'webhook-timestamp' ) );
-		self::assertNull( $request->get_header( 'webhook-signature' ) );
-		self::assertSame( array( 'msg_1', 'msg_2' ), $request->get_raw_header_values( 'webhook-id' ) );
-		self::assertSame( array( '   ' ), $request->get_raw_header_values( 'webhook-timestamp' ) );
-		self::assertSame( array( '' ), $request->get_raw_header_values( 'webhook-signature' ) );
-	}
-
-	public function test_webhook_request_rejects_oversized_aggregate_retained_headers(): void {
 		$headers = array();
 		$policy  = array();
 		foreach ( range( 1, 16 ) as $index ) {
@@ -392,9 +337,10 @@ final class NormalizedValuesTest extends TestCase {
 			$headers[ $name ] = str_repeat( 'v', 128 );
 			$policy[]         = $name;
 		}
-
-		$this->expectException( InvalidArgumentException::class );
-		new WebhookRequest( ProviderCode::parse( 'gh' ), '{}', $headers, $policy );
+		self::assert_throws(
+			InvalidArgumentException::class,
+			static fn () => new WebhookRequest( ProviderCode::parse( 'gh' ), '{}', $headers, $policy )
+		);
 	}
 
 	public function test_valid_credential_validation_result_contains_no_display_message(): void {
@@ -402,35 +348,13 @@ final class NormalizedValuesTest extends TestCase {
 		self::assertNull( CredentialValidationResult::valid()->get_display_message() );
 	}
 
-	/**
-	 * @return array<string, array{string, string, string, string}>
-	 */
+	/** @return array<string, array{string, string, string, string}> */
 	public static function untrusted_credential_validation_messages(): array {
 		return array(
-			'canary'    => array(
-				'invalid',
-				'provider-validation-canary',
-				CredentialValidationResult::INVALID,
-				'The repository provider rejected this credential.',
-			),
-			'header'    => array(
-				'unavailable',
-				'Authorization: Bearer provider-header-canary',
-				CredentialValidationResult::UNAVAILABLE,
-				'The repository provider could not validate this credential. Try again later.',
-			),
-			'multiline' => array(
-				'rate_limited',
-				"Validation failed\r\nSet-Cookie: provider-multiline-canary=1",
-				CredentialValidationResult::RATE_LIMITED,
-				'The repository provider rate-limited credential validation. Try again later.',
-			),
-			'oversize'  => array(
-				'invalid_response',
-				str_repeat( 'provider-oversize-canary-', 256 ),
-				CredentialValidationResult::INVALID_RESPONSE,
-				'The repository provider returned an invalid credential-validation response.',
-			),
+			'canary'    => array( 'invalid', 'provider-validation-canary', CredentialValidationResult::INVALID, 'The repository provider rejected this credential.' ),
+			'header'    => array( 'unavailable', 'Authorization: Bearer provider-header-canary', CredentialValidationResult::UNAVAILABLE, 'The repository provider could not validate this credential. Try again later.' ),
+			'multiline' => array( 'rate_limited', "Validation failed\r\nSet-Cookie: provider-multiline-canary=1", CredentialValidationResult::RATE_LIMITED, 'The repository provider rate-limited credential validation. Try again later.' ),
+			'oversize'  => array( 'invalid_response', str_repeat( 'provider-oversize-canary-', 256 ), CredentialValidationResult::INVALID_RESPONSE, 'The repository provider returned an invalid credential-validation response.' ),
 		);
 	}
 
@@ -441,21 +365,19 @@ final class NormalizedValuesTest extends TestCase {
 		string $reason,
 		string $expected_message
 	): void {
-		$factory_method = new \ReflectionMethod( CredentialValidationResult::class, $factory );
+		$factory_method = new ReflectionMethod( CredentialValidationResult::class, $factory );
 		$result         = $factory_method->invokeArgs( null, array() );
 
 		// The only optional input is the typed carrier; provider text cannot be passed.
 		self::assertSame( 1, $factory_method->getNumberOfParameters() );
 		$parameter_type = $factory_method->getParameters()[0]->getType();
-		self::assertInstanceOf( \ReflectionNamedType::class, $parameter_type );
-		self::assertSame( \RAN\RepositoryProvider\ProviderFailure::class, $parameter_type->getName() );
+		self::assertInstanceOf( ReflectionNamedType::class, $parameter_type );
+		self::assertSame( ProviderFailure::class, $parameter_type->getName() );
 		self::assertTrue( $parameter_type->allowsNull() );
-		try {
-			$factory_method->invokeArgs( null, array( $untrusted_message ) );
-			self::fail( 'A factory must not accept provider text.' );
-		} catch ( \TypeError $error ) {
-			self::assertStringContainsString( 'ProviderFailure', $error->getMessage() );
-		}
+
+		$error = self::assert_throws( TypeError::class, static fn () => $factory_method->invokeArgs( null, array( $untrusted_message ) ), 'A factory must not accept provider text.' );
+		self::assertStringContainsString( 'ProviderFailure', $error->getMessage() );
+
 		self::assertInstanceOf( CredentialValidationResult::class, $result );
 		self::assertFalse( $result->is_valid() );
 		self::assertSame( $reason, $result->reason );
@@ -493,24 +415,9 @@ final class NormalizedValuesTest extends TestCase {
 	}
 
 	#[DataProvider( 'invalid_release_artifact_fields' )]
-	public function test_repository_release_candidate_rejects_unbounded_artifact_fields( string $identity, string $sha256 ): void {
-		$this->expectException( InvalidArgumentException::class );
-
-		self::candidate( $identity, $sha256 );
-	}
-
-	#[DataProvider( 'invalid_release_artifact_fields' )]
-	public function test_repository_release_inspection_rejects_unbounded_artifact_fields( string $identity, string $sha256 ): void {
-		$this->expectException( InvalidArgumentException::class );
-		self::inspection( $identity, $sha256 );
-	}
-
-	private static function candidate( string $identity, string $sha256 ): RepositoryReleaseCandidate {
-		return new RepositoryReleaseCandidate( '42', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example-1.2.3.zip' ), $identity, $sha256 );
-	}
-
-	private static function inspection( string $identity, string $sha256 ): RepositoryReleaseInspection {
-		return new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ), $identity, $sha256 );
+	public function test_release_candidate_and_inspection_reject_unbounded_artifact_fields( string $identity, string $sha256 ): void {
+		self::assert_throws( InvalidArgumentException::class, static fn () => self::candidate( $identity, $sha256 ) );
+		self::assert_throws( InvalidArgumentException::class, static fn () => self::inspection( $identity, $sha256 ) );
 	}
 
 	/** @return iterable<string, array{string, string}> */
@@ -527,24 +434,12 @@ final class NormalizedValuesTest extends TestCase {
 		}
 	}
 
-	public function test_provider_admin_metadata_validates_repository_locator_hint(): void {
-		$trimmed = new ProviderAdminMetadata( array(), array(), null, null, '  owner/repository  ' );
-		self::assertSame( 'owner/repository', $trimmed->repository_locator_hint );
-	}
+	public function test_provider_admin_metadata_validates_and_rejects_locator_hints(): void {
+		self::assertSame( 'owner/repository', ( new ProviderAdminMetadata( array(), array(), null, null, '  owner/repository  ' ) )->repository_locator_hint );
 
-	/** @return iterable<string, array{string}> */
-	public static function invalid_locator_hints(): iterable {
-		yield 'newline' => array( "owner/repo\n" );
-		yield 'NUL' => array( "owner/repo\0" );
-		yield 'oversized' => array( str_repeat( 'a', 501 ) );
-		yield 'padded' => array( str_repeat( ' ', 250 ) . 'a' . str_repeat( ' ', 250 ) );
-		yield 'spaces' => array( str_repeat( ' ', 501 ) );
-	}
-
-	#[DataProvider( 'invalid_locator_hints' )]
-	public function test_provider_admin_metadata_rejects_invalid_locator_hints( string $hint ): void {
-		$this->expectException( InvalidArgumentException::class );
-		new ProviderAdminMetadata( array(), array(), null, null, $hint );
+		foreach ( array( "owner/repo\n", "owner/repo\0", str_repeat( 'a', 501 ), str_repeat( ' ', 250 ) . 'a' . str_repeat( ' ', 250 ), str_repeat( ' ', 501 ) ) as $hint ) {
+			self::assert_throws( InvalidArgumentException::class, static fn () => new ProviderAdminMetadata( array(), array(), null, null, $hint ) );
+		}
 	}
 
 	/** @return iterable<string, array{string, string, string, string, string}> */
@@ -594,5 +489,18 @@ final class NormalizedValuesTest extends TestCase {
 		$this->expectException( InvalidArgumentException::class );
 
 		WebhookEnvelope::probe( $repository_id, $repository );
+	}
+
+	/** @param array<string, string|list<string>> $headers */
+	private static function github_request( #[\SensitiveParameter] array $headers, string $body = '{}' ): WebhookRequest {
+		return new WebhookRequest( ProviderCode::parse( 'gh' ), $body, $headers, self::GITHUB_HEADERS );
+	}
+
+	private static function candidate( string $identity, string $sha256 ): RepositoryReleaseCandidate {
+		return new RepositoryReleaseCandidate( '42', 'v1.2.3', '1.2.3', false, '2026-08-17T12:00:00Z', array( 'example-1.2.3.zip' ), $identity, $sha256 );
+	}
+
+	private static function inspection( string $identity, string $sha256 ): RepositoryReleaseInspection {
+		return new RepositoryReleaseInspection( '42', 'v1.2.3', '1.2.3', str_repeat( 'a', 40 ), 'example', 'example.php', 'v2:' . str_repeat( 'b', 64 ), $identity, $sha256 );
 	}
 }

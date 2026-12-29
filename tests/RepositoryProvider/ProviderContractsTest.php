@@ -49,40 +49,118 @@ use RAN\RepositoryProvider\RepositoryWebUrlResolver;
 use RAN\Tests\Support\StubRepositoryProvider;
 
 final class ProviderContractsTest extends TestCase {
-	public function test_release_support_is_one_consolidated_typed_capability(): void {
-		self::assertTrue( ( new \ReflectionClass( RepositoryReleaseSupport::class ) )->isSubclassOf( ProviderCapability::class ) );
-		$methods = get_class_methods( RepositoryReleaseSupport::class );
+	/**
+	 * @param class-string $interface_name
+	 * @param list<string> $expected_methods
+	 */
+	#[DataProvider( 'provider_interface_surfaces' )]
+	public function test_provider_interface_surfaces_and_capability_boundaries(
+		string $interface_name,
+		array $expected_methods,
+		?bool $is_capability = null
+	): void {
+		self::assertTrue( interface_exists( $interface_name ) );
+		$methods = get_class_methods( $interface_name );
 		sort( $methods );
-		self::assertSame(
-			array( 'expected_update_uri', 'list_releases', 'release_details_url', 'resolve_release' ),
-			$methods
-		);
+		self::assertSame( $expected_methods, $methods );
 
-		self::assertTrue( ( new \ReflectionClass( RepositoryWebUrlResolver::class ) )->isSubclassOf( ProviderCapability::class ) );
-		$url_methods = get_class_methods( RepositoryWebUrlResolver::class );
-		sort( $url_methods );
-		self::assertSame(
-			array( 'repository_web_url', 'repository_webhook_settings_url' ),
-			$url_methods
-		);
+		if ( null !== $is_capability ) {
+			self::assertSame( $is_capability, ( new \ReflectionClass( $interface_name ) )->isSubclassOf( ProviderCapability::class ) );
+		}
+	}
 
-		self::assertSame(
-			array( 'matches_check_source', 'register', 'status', 'refresh' ),
-			get_class_methods( RepositoryReleaseNativeTarget::class )
+	/** @return array<string, array{0: class-string, 1: list<string>, 2?: ?bool}> */
+	public static function provider_interface_surfaces(): array {
+		return array(
+			'release support capability'          => array( RepositoryReleaseSupport::class, array( 'expected_update_uri', 'list_releases', 'release_details_url', 'resolve_release' ), true ),
+			'web url resolver capability'         => array( RepositoryWebUrlResolver::class, array( 'repository_web_url', 'repository_webhook_settings_url' ), true ),
+			'release native target'               => array( RepositoryReleaseNativeTarget::class, array( 'matches_check_source', 'refresh', 'register', 'status' ) ),
+			'one-shot release artifact'           => array( RepositoryReleaseArtifact::class, array( 'discard', 'handoff_to_core', 'identifier', 'main_file', 'package_root', 'version' ) ),
+			'mandatory api 4 repository provider' => array( RepositoryProvider::class, array( 'get_metadata', 'get_provider_diagnostics', 'prepare_archive', 'resolve_repository' ) ),
+			'repository browser'                  => array( RepositoryBrowser::class, array( 'browse_repositories', 'get_public_repository_browse_metadata' ) ),
+			'webhook delivery evidence reader'    => array( AuthenticatedWebhookDeliveryEvidenceReader::class, array( 'has_webhook_profile', 'latest_authenticated_delivery' ) ),
 		);
 	}
 
-	public function test_native_check_source_matcher_preserves_named_scalar_contract(): void {
-		$method = new \ReflectionMethod( RepositoryReleaseNativeTarget::class, 'matches_check_source' );
-		self::assertSame( 'bool', (string) $method->getReturnType() );
-		self::assertSame(
-			array( 'runtime_provider', 'repository_identity', 'channel' ),
-			array_map( static fn ( \ReflectionParameter $p ): string => $p->getName(), $method->getParameters() )
+	/**
+	 * @param class-string $interface_name
+	 * @param list<string> $expected_names
+	 * @param list<string> $expected_types
+	 */
+	#[DataProvider( 'provider_method_signatures' )]
+	public function test_provider_method_signatures(
+		string $interface_name,
+		string $method_name,
+		string $return_type,
+		array $expected_names,
+		array $expected_types,
+		?int $optional_null_index = null
+	): void {
+		$method = new \ReflectionMethod( $interface_name, $method_name );
+		$params = $method->getParameters();
+
+		self::assertSame( $return_type, (string) $method->getReturnType() );
+		self::assertSame( $expected_names, array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $params ) );
+		self::assertSame( $expected_types, array_map( static fn ( \ReflectionParameter $p ): string => (string) $p->getType(), $params ) );
+
+		if ( null !== $optional_null_index ) {
+			self::assertTrue( $params[ $optional_null_index ]->isOptional() );
+			self::assertNull( $params[ $optional_null_index ]->getDefaultValue() );
+		}
+	}
+
+	/** @return array<string, array{0: class-string, 1: string, 2: string, 3: list<string>, 4: list<string>, 5?: ?int}> */
+	public static function provider_method_signatures(): array {
+		return array(
+			'native target matches_check_source' => array( RepositoryReleaseNativeTarget::class, 'matches_check_source', 'bool', array( 'runtime_provider', 'repository_identity', 'channel' ), array( 'string', 'string', 'string' ) ),
+			'release expected_update_uri'        => array( RepositoryReleaseSupport::class, 'expected_update_uri', 'string', array( 'repository' ), array( RepositoryReference::class ) ),
+			'release details_url'                => array( RepositoryReleaseSupport::class, 'release_details_url', 'string', array( 'repository', 'tag' ), array( RepositoryReference::class, 'string' ) ),
+			'release list_releases'              => array( RepositoryReleaseSupport::class, 'list_releases', 'array', array( 'repository', 'conditional', 'asset_binding' ), array( RepositoryReference::class, 'array', 'bool' ) ),
+			'release resolve_release'            => array( RepositoryReleaseSupport::class, 'resolve_release', 'array', array( 'repository', 'provider_release_id', 'expected_tag' ), array( RepositoryReference::class, 'string', '?string' ), 2 ),
+			'artifact handoff_to_core'           => array( RepositoryReleaseArtifact::class, 'handoff_to_core', RepositoryReleaseArtifactCustody::class, array(), array() ),
 		);
-		self::assertSame(
-			array( 'string', 'string', 'string' ),
-			array_map( static fn ( \ReflectionParameter $p ): string => (string) $p->getType(), $method->getParameters() )
+	}
+
+	public function test_folded_api_sixteen_policy_and_browse_metadata_contracts(): void {
+		self::assertTrue( ( new PublicRepositoryBrowseMetadata( true ) )->supports_provider_default_profile );
+		self::assertFalse( ( new PublicRepositoryBrowseMetadata( false ) )->supports_provider_default_profile );
+		self::assertContains( 'validate_submitted_credential', get_class_methods( ProviderCredentialPolicy::class ) );
+		self::assertContains( 'repository_webhook_settings_url', get_class_methods( ProviderWebhookPolicy::class ) );
+	}
+
+	public function test_repository_webhook_lifecycle_has_only_four_callback_matched_actions(): void {
+		$lifecycle = new \ReflectionClass( RepositoryWebhookLifecycle::class );
+		$methods   = get_class_methods( RepositoryWebhookLifecycle::class );
+		sort( $methods );
+
+		self::assertSame( array( 'check', 'delete', 'ping', 'upsert' ), $methods );
+		self::assertSame( array( ProviderCapability::class ), $lifecycle->getInterfaceNames() );
+		self::assertSame( 'repository-webhook-management', RepositoryWebhookLifecycle::OPERATION );
+		self::assertSame( 4, RepositoryWebhookLifecycle::VERSION );
+
+		// No hook ID crosses the contract, and every parameter is required, typed, and passed by value.
+		$lookup = array(
+			'repository_id'         => 'string',
+			'repository'            => 'string',
+			'callback_url'          => 'string',
+			'credential_profile_id' => '?string',
 		);
+		foreach ( $methods as $method_name ) {
+			$method     = $lifecycle->getMethod( $method_name );
+			$parameters = array();
+			foreach ( $method->getParameters() as $parameter ) {
+				self::assertFalse(
+					$parameter->isOptional() || $parameter->isVariadic() || $parameter->isPassedByReference(),
+					$method->name . ' $' . $parameter->name
+				);
+				$parameters[ $parameter->name ] = (string) $parameter->getType();
+			}
+
+			$expected = 'upsert' === $method_name ? $lookup + array( 'signing_secret' => 'string' ) : $lookup;
+			self::assertSame( $expected, $parameters );
+			self::assertSame( RepositoryWebhookOperationResult::class, (string) $method->getReturnType() );
+		}
+		self::assertCount( 1, $lifecycle->getMethod( 'upsert' )->getParameters()[4]->getAttributes( \SensitiveParameter::class ) );
 	}
 
 	public function test_release_native_target_status_is_bounded_and_contains_no_generic_payload(): void {
@@ -90,36 +168,13 @@ final class ProviderContractsTest extends TestCase {
 		self::assertTrue( $status->active );
 		self::assertSame(
 			array( 'active', 'offered_version', 'version_relationship', 'last_check', 'failure_code', 'candidate_code', 'candidate_release_tag', 'candidate_release_version', 'candidate_package_header_version', 'candidate_provider_release_id' ),
-			array_map(
-				static fn ( \ReflectionProperty $property ): string => $property->name,
-				( new \ReflectionClass( RepositoryReleaseNativeTargetStatus::class ) )->getProperties( \ReflectionProperty::IS_PUBLIC )
-			)
+			self::public_property_names( RepositoryReleaseNativeTargetStatus::class )
 		);
 		$this->expectException( \InvalidArgumentException::class );
 		new RepositoryReleaseNativeTargetStatus( false, str_repeat( '1', 65 ) );
 	}
 
-	#[DataProvider( 'invalid_native_target_provider_release_identity' )]
-	public function test_release_native_target_status_rejects_unverified_provider_release_identity(
-		string $candidate_code,
-		string $candidate_release_tag,
-		string $candidate_release_version,
-		string $candidate_package_header_version
-	): void {
-		$this->expectException( \InvalidArgumentException::class );
-		new RepositoryReleaseNativeTargetStatus( true, '2.0.0', 'newer', 1_700_000_000, '', $candidate_code, $candidate_release_tag, $candidate_release_version, $candidate_package_header_version, '42' );
-	}
-
-	/** @return array<string, array{string, string, string, string}> */
-	public static function invalid_native_target_provider_release_identity(): array {
-		return array(
-			'missing candidate evidence'     => array( '', '', '', '' ),
-			'unverified candidate code'      => array( 'release_version_mismatch', 'v2.0.0', '2.0.0', '2.0.0' ),
-			'missing package header version' => array( 'release_identity_verified', 'v2.0.0', '2.0.0', '' ),
-		);
-	}
-
-	public function test_release_candidate_values_are_bounded_and_typed(): void {
+	public function test_release_candidate_values_and_protocol_13_caps_are_bounded_and_typed(): void {
 		$long_asset_name = str_repeat( 'a', 216 ) . '.zip';
 		$candidate       = self::release_candidate(
 			expected_asset_names: array( 'example-1.2.3+build.zip', $long_asset_name )
@@ -131,23 +186,40 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( array( 'example-1.2.3+build.zip', $long_asset_name ), $candidate->expected_asset_names );
 		self::assertNull( $candidate->publication_immutable );
 		self::assertNull( $candidate->provenance_verified );
+
+		foreach ( array( array( 65, 'a' ), array( 100, 'b' ) ) as list( $length, $fill ) ) {
+			$version = '1.0.0-' . str_repeat( $fill, $length - 6 );
+			self::assertSame( $length, strlen( $version ) );
+
+			$capped = self::release_candidate(
+				provider_release_id: (string) $length,
+				tag: 'v' . $version,
+				version: $version,
+				prerelease: true,
+				expected_asset_names: array( 'example.zip' )
+			);
+			self::assertSame( 'v' . $version, $capped->tag );
+			self::assertSame( $version, $capped->version );
+		}
 	}
 
 	public function test_release_candidate_and_inspection_preserve_nullable_immutability_facts(): void {
+		$sha    = str_repeat( 'a', 64 );
 		$states = array( null, false, true );
+
 		foreach ( $states as $publication_immutable ) {
 			foreach ( $states as $provenance_verified ) {
 				$candidate  = self::release_candidate(
 					artifact_identity: 'asset-42',
-					artifact_sha256: str_repeat( 'a', 64 ),
+					artifact_sha256: $sha,
 					publication_immutable: $publication_immutable,
 					provenance_verified: $provenance_verified
 				);
 				$inspection = self::release_inspection(
 					package_root: 'example-plugin',
-					fingerprint: 'v2:' . str_repeat( 'a', 64 ),
+					fingerprint: 'v2:' . $sha,
 					artifact_identity: 'asset-42',
-					artifact_sha256: str_repeat( 'a', 64 ),
+					artifact_sha256: $sha,
 					publication_immutable: $publication_immutable,
 					provenance_verified: $provenance_verified
 				);
@@ -163,65 +235,68 @@ final class ProviderContractsTest extends TestCase {
 	public function test_release_candidate_immutability_facts_agree_with_updater_automatic_eligibility(): void {
 		require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-updater/runtime.php';
 
+		$sha             = str_repeat( 'a', 64 );
+		$base_assurance  = array(
+			'exact_artifact_identity'       => true,
+			'exact_commit_identity'         => true,
+			'exact_reacquisition_supported' => true,
+			'exact_release_identity'        => true,
+			'repository_identity_stable'    => true,
+			'trusted_digest_source'         => true,
+		);
+		$base_descriptor = array(
+			'artifact_filename'          => 'example-1.2.3.zip',
+			'artifact_identity'          => 'asset-42',
+			'artifact_sha256'            => $sha,
+			'artifact_size'              => 1024,
+			'canonical_update_uri'       => 'https://github.com/owner/example',
+			'channel'                    => 'stable',
+			'commit_identity'            => str_repeat( 'b', 40 ),
+			'installed_package_identity' => 'example/example.php',
+			'prerelease'                 => false,
+			'provider_code'              => 'github',
+			'repository_identity'        => '123456',
+			'repository_locator'         => 'owner/example',
+			'target_type'                => 'plugin',
+		);
+		$policy          = array(
+			'allow_mutable_automatic_updates' => false,
+			'canonical_repository_locator'    => 'owner/example',
+			'canonical_update_uri'            => 'https://github.com/owner/example',
+			'installed_package_identity'      => 'example/example.php',
+			'maximum_artifact_bytes'          => 52_428_800,
+			'network_id'                      => 1,
+			'php_runtime_version'             => PHP_VERSION,
+			'provider_code'                   => 'github',
+			'release_channel'                 => 'stable',
+			'stable_repository_identity'      => '123456',
+			'target_type'                     => 'plugin',
+			'theme_template'                  => '',
+			'update_policy'                   => 'automatic',
+			'wordpress_runtime_version'       => '6.8.0',
+		);
+
 		foreach ( array( false, true ) as $publication_immutable ) {
 			foreach ( array( false, true ) as $provenance_verified ) {
 				$candidate  = self::release_candidate(
 					artifact_identity: 'asset-42',
-					artifact_sha256: str_repeat( 'a', 64 ),
+					artifact_sha256: $sha,
 					publication_immutable: $publication_immutable,
 					provenance_verified: $provenance_verified
 				);
 				$descriptor = \RAN\WPReleaseUpdater\V1\Contract\IdentityDescriptor::create(
-					array(
-						'artifact_filename'          => 'example-1.2.3.zip',
-						'artifact_identity'          => 'asset-42',
-						'artifact_sha256'            => str_repeat( 'a', 64 ),
-						'artifact_size'              => 1024,
-						'assurance_facts'            => array(
-							'exact_artifact_identity'    => true,
-							'exact_commit_identity'      => true,
-							'exact_reacquisition_supported' => true,
-							'exact_release_identity'     => true,
-							'provenance_verified'        => (bool) $candidate->provenance_verified,
-							'publication_immutable'      => (bool) $candidate->publication_immutable,
-							'repository_identity_stable' => true,
-							'trusted_digest_source'      => true,
+					$base_descriptor + array(
+						'assurance_facts'  => $base_assurance + array(
+							'provenance_verified'   => (bool) $candidate->provenance_verified,
+							'publication_immutable' => (bool) $candidate->publication_immutable,
 						),
-						'canonical_update_uri'       => 'https://github.com/owner/example',
-						'channel'                    => 'stable',
-						'commit_identity'            => str_repeat( 'b', 40 ),
-						'installed_package_identity' => 'example/example.php',
-						'prerelease'                 => false,
-						'provider_code'              => 'github',
-						'release_identity'           => $candidate->provider_release_id,
-						'repository_identity'        => '123456',
-						'repository_locator'         => 'owner/example',
-						'tag'                        => $candidate->tag,
-						'target_type'                => 'plugin',
-						'version'                    => $candidate->version,
+						'release_identity' => $candidate->provider_release_id,
+						'tag'              => $candidate->tag,
+						'version'          => $candidate->version,
 					)
 				);
 
-				$updater_eligible = \RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator::automatic_eligible(
-					$descriptor,
-					'automatic',
-					array(
-						'allow_mutable_automatic_updates' => false,
-						'canonical_repository_locator'    => 'owner/example',
-						'canonical_update_uri'            => 'https://github.com/owner/example',
-						'installed_package_identity'      => 'example/example.php',
-						'maximum_artifact_bytes'          => 52_428_800,
-						'network_id'                      => 1,
-						'php_runtime_version'             => PHP_VERSION,
-						'provider_code'                   => 'github',
-						'release_channel'                 => 'stable',
-						'stable_repository_identity'      => '123456',
-						'target_type'                     => 'plugin',
-						'theme_template'                  => '',
-						'update_policy'                   => 'automatic',
-						'wordpress_runtime_version'       => '6.8.0',
-					)
-				);
+				$updater_eligible = \RAN\WPReleaseUpdater\V1\WordPress\NativeTargetValidator::automatic_eligible( $descriptor, 'automatic', $policy );
 				self::assertSame( true === $candidate->publication_immutable, $updater_eligible );
 			}
 		}
@@ -240,33 +315,9 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	public function test_release_listing_observations_project_identity_away_and_survive_repeated_boundaries(): void {
-		$report   = array(
-			'scanned_count' => 40,
-			'dropped_count' => 9,
-			'drops'         => array_fill(
-				0,
-				8,
-				array(
-					'release_identity' => '42',
-					'tag'              => 'V1.2+RC.1',
-					'reason'           => 'release_draft',
-				)
-			),
-			'truncated'     => true,
-		);
-		$expected = array(
-			'scanned_count' => 40,
-			'dropped_count' => 9,
-			'drops'         => array_fill(
-				0,
-				8,
-				array(
-					'reason' => 'release_draft',
-					'tag'    => 'V1.2+RC.1',
-				)
-			),
-			'truncated'     => true,
-		);
+		$report   = self::listing_diagnostics( array_fill( 0, 8, self::drop_row( 'release_draft', 'V1.2+RC.1', '42' ) ), 40, 9, true );
+		$expected = self::listing_diagnostics( array_fill( 0, 8, self::projected_drop( 'release_draft', 'V1.2+RC.1' ) ), 40, 9, true );
+
 		foreach ( array( false, true ) as $search ) {
 			$list = new RepositoryReleaseCandidateList( array(), $search, $report );
 			self::assertSame( $search, $list->search_exhausted );
@@ -280,80 +331,48 @@ final class ProviderContractsTest extends TestCase {
 			$expected['truncated']     = $truncated;
 			self::assertSame( $expected, RepositoryReleaseCandidateList::normalize_diagnostics( $report ) );
 		}
-		$empty = array(
-			'scanned_count' => 0,
-			'dropped_count' => 0,
-			'drops'         => array(),
-			'truncated'     => false,
-		);
+
+		$empty = self::listing_diagnostics( array(), 0, 0, false );
 		self::assertSame( $empty, ( new RepositoryReleaseCandidateList( array(), true, $empty ) )->diagnostics );
 	}
 
 	public function test_release_listing_preserves_every_closed_reason_and_omits_unknown_samples(): void {
-		foreach ( array( 'release_metadata_invalid', 'release_immutable_invalid', 'release_publication_invalid', 'release_page_invalid', 'release_draft', 'tag_not_version', 'prerelease_not_allowed' ) as $reason ) {
-			$report = self::listing_report(
-				array(
-					'release_identity' => null,
-					'tag'              => 'v1.2',
-					'reason'           => $reason,
-				)
-			);
-			self::assertSame(
-				array(
-					array(
-						'reason' => $reason,
-						'tag'    => 'v1.2',
-					),
-				),
-				( new RepositoryReleaseCandidateList( array(), null, $report ) )->diagnostics['drops'] ?? null
-			);
+		$closed_reasons = array(
+			'release_metadata_invalid',
+			'release_immutable_invalid',
+			'release_publication_invalid',
+			'release_page_invalid',
+			'release_draft',
+			'tag_not_version',
+			'prerelease_not_allowed',
+		);
+		foreach ( $closed_reasons as $reason ) {
+			$diagnostics = ( new RepositoryReleaseCandidateList( array(), null, self::listing_diagnostics( array( self::drop_row( $reason, 'v1.2', null ) ) ) ) )->diagnostics;
+			self::assertIsArray( $diagnostics );
+			self::assertArrayHasKey( 'drops', $diagnostics );
+			self::assertSame( array( self::projected_drop( $reason, 'v1.2' ) ), $diagnostics['drops'] );
 		}
+
 		foreach ( array( 'future_reason', 'digest_missing', '<script>remote sentence</script>' ) as $unknown ) {
-			$report                  = self::listing_report(
-				array(
-					'release_identity' => '42',
-					'tag'              => 'v1.2',
-					'reason'           => $unknown,
-				)
-			);
-			$report['drops'][]       = array(
-				'release_identity' => null,
-				'tag'              => null,
-				'reason'           => 'release_draft',
-			);
-			$report['scanned_count'] = 3;
-			$report['dropped_count'] = 2;
-			$expected                = array(
-				'scanned_count' => 3,
-				'dropped_count' => 2,
-				'drops'         => array(
-					array(
-						'reason' => 'release_draft',
-						'tag'    => null,
-					),
-				),
-				'truncated'     => true,
-			);
+			$unknown_row = self::drop_row( $unknown, 'v1.2', '42' );
+			$report      = self::listing_diagnostics( array( $unknown_row, self::drop_row( 'release_draft', null, null ) ), 3, 2, false );
+			$expected    = self::listing_diagnostics( array( self::projected_drop( 'release_draft', null ) ), 3, 2, true );
+
 			self::assertSame( $expected, RepositoryReleaseCandidateList::normalize_diagnostics( $report ) );
 			self::assertSame( $expected, RepositoryReleaseCandidateList::normalize_diagnostics( $expected, projected: true ) );
-			$report['drops']           = array( $report['drops'][0] );
-			$report['dropped_count']   = 1;
-			$expected['dropped_count'] = 1;
-			$expected['drops']         = array();
-			self::assertSame( $expected, RepositoryReleaseCandidateList::normalize_diagnostics( $report ) );
-			self::assertSame( $expected, RepositoryReleaseCandidateList::normalize_diagnostics( $expected, projected: true ) );
+
+			$only_unknown   = self::listing_diagnostics( array( $unknown_row ), 3, 1, false );
+			$expected_empty = self::listing_diagnostics( array(), 3, 1, true );
+			self::assertSame( $expected_empty, RepositoryReleaseCandidateList::normalize_diagnostics( $only_unknown ) );
+			self::assertSame( $expected_empty, RepositoryReleaseCandidateList::normalize_diagnostics( $expected_empty, projected: true ) );
 		}
 	}
 
 	public function test_display_projection_validation_requires_consistent_incomplete_samples(): void {
-		$projection = array(
-			'scanned_count' => 3,
-			'dropped_count' => 2,
-			'drops'         => array(),
-			'truncated'     => true,
-		);
+		$projection = self::listing_diagnostics( array(), 3, 2, true );
 		self::assertSame( $projection, RepositoryReleaseCandidateList::normalize_diagnostics( $projection, projected: true ) );
 		self::assertNull( RepositoryReleaseCandidateList::normalize_diagnostics( $projection ) );
+
 		foreach ( array( array( 'truncated' => false ), array( 'scanned_count' => 0 ), array( 'dropped_count' => 0 ), array( 'message' => 'remote prose' ) ) as $invalid ) {
 			self::assertNull( RepositoryReleaseCandidateList::normalize_diagnostics( array_replace( $projection, $invalid ), projected: true ) );
 		}
@@ -364,23 +383,10 @@ final class ProviderContractsTest extends TestCase {
 
 	#[DataProvider( 'listing_tags' )]
 	public function test_release_listing_screens_the_original_whole_tag_without_changing_its_reason( mixed $tag, ?string $expected ): void {
-		$report = self::listing_report(
-			array(
-				'release_identity' => '42',
-				'tag'              => $tag,
-				'reason'           => 'tag_not_version',
-			)
-		);
-		$list   = new RepositoryReleaseCandidateList( array(), null, $report );
-		self::assertSame(
-			array(
-				array(
-					'reason' => 'tag_not_version',
-					'tag'    => $expected,
-				),
-			),
-			$list->diagnostics['drops'] ?? null
-		);
+		$list = new RepositoryReleaseCandidateList( array(), null, self::listing_diagnostics( array( self::drop_row( 'tag_not_version', $tag, '42' ) ) ) );
+		self::assertIsArray( $list->diagnostics );
+		self::assertArrayHasKey( 'drops', $list->diagnostics );
+		self::assertSame( array( self::projected_drop( 'tag_not_version', $expected ) ), $list->diagnostics['drops'] );
 	}
 
 	/** @return iterable<string, array{mixed, ?string}> */
@@ -411,12 +417,10 @@ final class ProviderContractsTest extends TestCase {
 
 	/** @return iterable<string, array{mixed}> */
 	public static function malformed_listing_reports(): iterable {
-		$drop   = array(
-			'release_identity' => '42',
-			'tag'              => 'v1.2',
-			'reason'           => 'release_draft',
-		);
-		$report = self::listing_report( $drop );
+		$drop           = self::drop_row( 'release_draft', 'v1.2', '42' );
+		$projected_drop = self::projected_drop( 'release_draft', null );
+		$report         = self::listing_diagnostics( array( $drop ) );
+
 		foreach ( array( null, false, 1, 'remote prose', new \stdClass(), array() ) as $index => $value ) {
 			yield 'report type ' . $index => array( $value );
 		}
@@ -435,193 +439,71 @@ final class ProviderContractsTest extends TestCase {
 		}
 		yield 'extra report field' => array( $report + array( 'message' => 'remote prose' ) );
 		foreach ( array( 42, '', "bad\nid", str_repeat( 'a', 192 ) ) as $identity ) {
-			yield 'identity ' . ( is_int( $identity ) ? (string) $identity : strlen( $identity ) ) => array( self::listing_report( array_replace( $drop, array( 'release_identity' => $identity ) ) ) );
+			yield 'identity ' . ( is_int( $identity ) ? (string) $identity : strlen( $identity ) ) => array(
+				self::listing_diagnostics( array( self::drop_row( 'release_draft', 'v1.2', $identity ) ) ),
+			);
 		}
 		foreach ( array( 'tag', 'reason' ) as $key ) {
 			$missing = $drop;
 			unset( $missing[ $key ] );
-			yield 'missing row ' . $key => array( self::listing_report( $missing ) );
+			yield 'missing row ' . $key => array( self::listing_diagnostics( array( $missing ) ) );
 		}
-		yield 'nonstring reason' => array( self::listing_report( array_replace( $drop, array( 'reason' => array() ) ) ) );
-		yield 'extra row field' => array( self::listing_report( $drop + array( 'message' => 'remote prose' ) ) );
-		yield 'undersampled wire' => array(
-			array_replace(
-				$report,
-				array(
-					'scanned_count' => 3,
-					'dropped_count' => 2,
-					'truncated'     => true,
-				)
-			),
-		);
-		yield 'empty undersampled wire' => array(
-			array_replace(
-				$report,
-				array(
-					'drops'     => array(),
-					'truncated' => true,
-				)
-			),
-		);
-		$projected_drop = array(
-			'reason' => 'release_draft',
-			'tag'    => null,
-		);
-		yield 'projection supplied as wire' => array( self::listing_report( $projected_drop ) );
-		yield 'contradictory projection' => array(
-			array_replace(
-				$report,
-				array(
-					'drops'         => array( $projected_drop ),
-					'scanned_count' => 3,
-					'dropped_count' => 2,
-				)
-			),
-		);
-		yield 'mixed wire and projection' => array(
-			array_replace(
-				$report,
-				array(
-					'scanned_count' => 3,
-					'dropped_count' => 2,
-					'drops'         => array( $drop, $projected_drop ),
-				)
-			),
-		);
+		yield 'nonstring reason' => array( self::listing_diagnostics( array( self::drop_row( array(), 'v1.2', '42' ) ) ) );
+		yield 'extra row field' => array( self::listing_diagnostics( array( $drop + array( 'message' => 'remote prose' ) ) ) );
+		yield 'undersampled wire' => array( self::listing_diagnostics( array( $drop ), 3, 2, true ) );
+		yield 'empty undersampled wire' => array( self::listing_diagnostics( array(), 1, 1, true ) );
+		yield 'projection supplied as wire' => array( self::listing_diagnostics( array( $projected_drop ) ) );
+		yield 'contradictory projection' => array( self::listing_diagnostics( array( $projected_drop ), 3, 2, false ) );
+		yield 'mixed wire and projection' => array( self::listing_diagnostics( array( $drop, $projected_drop ), 3, 2, false ) );
 	}
 
 	/**
-	 * @param list<RepositoryReleaseCandidate> $candidates
+	 * @param callable(): object $factory
 	 */
-	#[DataProvider( 'invalid_release_candidate_lists' )]
-	public function test_release_candidate_list_rejects_unbounded_or_duplicate_lists( array $candidates ): void {
+	#[DataProvider( 'invalid_release_contract_inputs' )]
+	public function test_release_contracts_reject_invalid_inputs( callable $factory ): void {
 		$this->expectException( \InvalidArgumentException::class );
-		new RepositoryReleaseCandidateList( $candidates );
+		$factory();
 	}
 
-	/** @return array<string, array{list<RepositoryReleaseCandidate>}> */
-	public static function invalid_release_candidate_lists(): array {
-		$candidate = self::release_candidate();
-
-		return array(
-			'unbounded list'     => array(
-				array_map(
-					static fn ( int $id ): RepositoryReleaseCandidate => self::release_candidate( provider_release_id: (string) $id ),
-					range( 1, 9 )
-				),
-			),
-			'duplicate identity' => array(
-				array(
-					$candidate,
-					self::release_candidate(
-						tag: 'v1.2.4',
-						version: '1.2.4',
-						published_at: '2026-08-18T12:00:00Z',
-						expected_asset_names: array( 'example-1.2.4.zip' )
-					),
-				),
-			),
-		);
-	}
-
-	#[DataProvider( 'invalid_release_candidates' )]
-	public function test_release_candidate_rejects_invalid_values(
-		string $tag,
-		string $version,
-		bool $prerelease,
-		string $published_at
-	): void {
-		$this->expectException( \InvalidArgumentException::class );
-		self::release_candidate(
-			tag: $tag,
-			version: $version,
-			prerelease: $prerelease,
-			published_at: $published_at
-		);
-	}
-
-	/** @return array<string, array{string, string, bool, string}> */
-	public static function invalid_release_candidates(): array {
+	/** @return array<string, array{callable(): object}> */
+	public static function invalid_release_contract_inputs(): array {
 		$version_100 = '1.0.0-' . str_repeat( 'b', 94 );
 		$version_101 = '1.0.0-' . str_repeat( 'c', 95 );
 
 		return array(
-			'newline in tag'        => array( "invalid\ntag", '1.2.3', false, '2026-08-17T12:00:00Z' ),
-			'invalid utc timestamp' => array( 'v1.2.3', '1.2.3', false, '2026-99-99T99:99:99Z' ),
-			'oversized version 101' => array( $version_101, $version_101, true, '2026-08-17T12:00:00Z' ),
-			'oversized tag 102'     => array( 'v' . $version_101, $version_100, true, '2026-08-17T12:00:00Z' ),
+			'native status: missing candidate evidence' => array( static fn (): object => new RepositoryReleaseNativeTargetStatus( true, '2.0.0', 'newer', 1_700_000_000, '', '', '', '', '', '42' ) ),
+			'native status: unverified candidate code'  => array( static fn (): object => new RepositoryReleaseNativeTargetStatus( true, '2.0.0', 'newer', 1_700_000_000, '', 'release_version_mismatch', 'v2.0.0', '2.0.0', '2.0.0', '42' ) ),
+			'native status: missing package header version' => array( static fn (): object => new RepositoryReleaseNativeTargetStatus( true, '2.0.0', 'newer', 1_700_000_000, '', 'release_identity_verified', 'v2.0.0', '2.0.0', '', '42' ) ),
+			'candidate list: unbounded list'            => array( static fn (): object => new RepositoryReleaseCandidateList( array_map( static fn ( int $id ): RepositoryReleaseCandidate => self::release_candidate( provider_release_id: (string) $id ), range( 1, 9 ) ) ) ),
+			'candidate list: duplicate identity'        => array( static fn (): object => new RepositoryReleaseCandidateList( array( self::release_candidate(), self::release_candidate( tag: 'v1.2.4', version: '1.2.4', published_at: '2026-08-18T12:00:00Z', expected_asset_names: array( 'example-1.2.4.zip' ) ) ) ) ),
+			'candidate: newline in tag'                 => array( static fn (): object => self::release_candidate( tag: "invalid\ntag" ) ),
+			'candidate: invalid utc timestamp'          => array( static fn (): object => self::release_candidate( published_at: '2026-99-99T99:99:99Z' ) ),
+			'candidate: oversized version 101'          => array( static fn (): object => self::release_candidate( tag: $version_101, version: $version_101, prerelease: true ) ),
+			'candidate: oversized tag 102'              => array( static fn (): object => self::release_candidate( tag: 'v' . $version_101, version: $version_100, prerelease: true ) ),
+			'inspection: empty release id'              => array( static fn (): object => self::release_inspection( provider_release_id: '' ) ),
+			'inspection: newline tag'                   => array( static fn (): object => self::release_inspection( tag: "invalid\ntag" ) ),
+			'inspection: leading hyphen version'        => array( static fn (): object => self::release_inspection( version: '-1.2.3' ) ),
+			'inspection: nul commit id'                 => array( static fn (): object => self::release_inspection( provider_commit_id: "commit\0identity" ) ),
+			'inspection: traversal package root'        => array( static fn (): object => self::release_inspection( package_root: '../example' ) ),
+			'inspection: oversized package root'        => array( static fn (): object => self::release_inspection( package_root: str_repeat( 'a', 192 ) ) ),
+			'inspection: nested main file'              => array( static fn (): object => self::release_inspection( main_file: 'subdirectory/example.php' ) ),
+			'inspection: oversized fingerprint'         => array( static fn (): object => self::release_inspection( fingerprint: str_repeat( 'f', 192 ) ) ),
+			'inspection: v1 fingerprint'                => array( static fn (): object => self::release_inspection( fingerprint: 'v1:' . str_repeat( 'a', 64 ) ) ),
+			'inspection: uppercase fingerprint'         => array( static fn (): object => self::release_inspection( fingerprint: 'v2:' . str_repeat( 'A', 64 ) ) ),
+			'inspection: short fingerprint'             => array( static fn (): object => self::release_inspection( fingerprint: 'v2:' . str_repeat( 'a', 63 ) ) ),
+			'inspection: long fingerprint'              => array( static fn (): object => self::release_inspection( fingerprint: 'v2:' . str_repeat( 'a', 65 ) ) ),
+			'inspection: prefixed fingerprint'          => array( static fn (): object => self::release_inspection( fingerprint: 'provider:v2:0123456789abcdef' ) ),
+			'inspection: newline fingerprint'           => array( static fn (): object => self::release_inspection( fingerprint: 'v2:' . str_repeat( 'a', 64 ) . "\n" ) ),
+			'inspection: empty fingerprint'             => array( static fn (): object => self::release_inspection( fingerprint: '' ) ),
 		);
-	}
-
-	public function test_release_candidate_aligns_version_and_tag_length_caps_with_protocol_13(): void {
-		$version_65  = '1.0.0-' . str_repeat( 'a', 59 );
-		$version_100 = '1.0.0-' . str_repeat( 'b', 94 );
-
-		self::assertSame( 65, strlen( $version_65 ) );
-		self::assertSame( 100, strlen( $version_100 ) );
-
-		$candidate_65  = self::release_candidate(
-			provider_release_id: '65',
-			tag: 'v' . $version_65,
-			version: $version_65,
-			prerelease: true,
-			expected_asset_names: array( 'example.zip' )
-		);
-		$candidate_100 = self::release_candidate(
-			provider_release_id: '100',
-			tag: 'v' . $version_100,
-			version: $version_100,
-			prerelease: true,
-			expected_asset_names: array( 'example.zip' )
-		);
-
-		self::assertSame( $version_65, $candidate_65->version );
-		self::assertSame( 'v' . $version_100, $candidate_100->tag );
-		self::assertSame( $version_100, $candidate_100->version );
-	}
-
-	public function test_release_list_and_resolve_method_contracts(): void {
-		$expected = new \ReflectionMethod( RepositoryReleaseSupport::class, 'expected_update_uri' );
-		self::assertSame( 'string', (string) $expected->getReturnType() );
-		self::assertSame( array( 'repository' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $expected->getParameters() ) );
-
-		$details = new \ReflectionMethod( RepositoryReleaseSupport::class, 'release_details_url' );
-		self::assertSame( 'string', (string) $details->getReturnType() );
-		self::assertSame( array( 'repository', 'tag' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $details->getParameters() ) );
-
-		$list        = new \ReflectionMethod( RepositoryReleaseSupport::class, 'list_releases' );
-		$list_params = $list->getParameters();
-		self::assertSame( 'array', (string) $list->getReturnType() );
-		self::assertSame( array( 'repository', 'conditional', 'asset_binding' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $list_params ) );
-		self::assertSame( array( RepositoryReference::class, 'array', 'bool' ), array_map( static fn ( \ReflectionParameter $p ): string => (string) $p->getType(), $list_params ) );
-
-		$resolve        = new \ReflectionMethod( RepositoryReleaseSupport::class, 'resolve_release' );
-		$resolve_params = $resolve->getParameters();
-		self::assertSame( 'array', (string) $resolve->getReturnType() );
-		self::assertSame( array( 'repository', 'provider_release_id', 'expected_tag' ), array_map( static fn ( \ReflectionParameter $p ): string => $p->name, $resolve_params ) );
-		self::assertSame( array( RepositoryReference::class, 'string', '?string' ), array_map( static fn ( \ReflectionParameter $p ): string => (string) $p->getType(), $resolve_params ) );
-		self::assertTrue( $resolve_params[2]->isOptional() );
-		self::assertNull( $resolve_params[2]->getDefaultValue() );
-
-		$methods = array_map(
-			static fn ( \ReflectionMethod $method ): string => $method->name,
-			( new \ReflectionClass( RepositoryReleaseSupport::class ) )->getMethods()
-		);
-		sort( $methods );
-		self::assertSame( array( 'expected_update_uri', 'list_releases', 'release_details_url', 'resolve_release' ), $methods );
 	}
 
 	public function test_release_one_shot_acquisition_readonly_value(): void {
 		$value_class = new \ReflectionClass( RepositoryReleaseOneShotAcquisition::class );
 		self::assertTrue( $value_class->isFinal() );
 		self::assertTrue( $value_class->isReadOnly() );
-		self::assertSame(
-			array( 'inspection', 'artifact' ),
-			array_map(
-				static fn ( \ReflectionProperty $property ): string => $property->name,
-				$value_class->getProperties( \ReflectionProperty::IS_PUBLIC )
-			)
-		);
+		self::assertSame( array( 'inspection', 'artifact' ), self::public_property_names( RepositoryReleaseOneShotAcquisition::class ) );
 		self::assertSame( RepositoryReleaseInspection::class, (string) $value_class->getProperty( 'inspection' )->getType() );
 		self::assertSame( RepositoryReleaseArtifact::class, (string) $value_class->getProperty( 'artifact' )->getType() );
 
@@ -635,20 +517,6 @@ final class ProviderContractsTest extends TestCase {
 		$acquired   = new RepositoryReleaseOneShotAcquisition( $inspection, $artifact );
 		self::assertSame( $inspection, $acquired->inspection );
 		self::assertSame( $artifact, $acquired->artifact );
-	}
-
-	public function test_release_artifact_is_one_shot_and_path_free(): void {
-		self::assertTrue( interface_exists( RepositoryReleaseArtifact::class ) );
-		$methods = get_class_methods( RepositoryReleaseArtifact::class );
-		sort( $methods );
-		self::assertSame(
-			array( 'discard', 'handoff_to_core', 'identifier', 'main_file', 'package_root', 'version' ),
-			$methods
-		);
-		self::assertSame(
-			RepositoryReleaseArtifactCustody::class,
-			(string) ( new \ReflectionMethod( RepositoryReleaseArtifact::class, 'handoff_to_core' ) )->getReturnType()
-		);
 	}
 
 	public function test_release_rejection_carries_bounded_release_failures(): void {
@@ -682,47 +550,8 @@ final class ProviderContractsTest extends TestCase {
 		self::assertNull( $inspection->provenance_verified );
 		self::assertSame(
 			array( 'provider_release_id', 'tag', 'version', 'provider_commit_id', 'package_root', 'main_file', 'fingerprint', 'artifact_identity', 'artifact_sha256', 'publication_immutable', 'provenance_verified' ),
-			array_map(
-				static fn ( \ReflectionProperty $property ): string => $property->name,
-				( new \ReflectionClass( RepositoryReleaseInspection::class ) )->getProperties( \ReflectionProperty::IS_PUBLIC )
-			)
+			self::public_property_names( RepositoryReleaseInspection::class )
 		);
-	}
-
-	#[DataProvider( 'invalid_release_inspection_values' )]
-	public function test_release_inspection_rejects_unsafe_or_unbounded_evidence( int $index, string $invalid ): void {
-		$values           = array(
-			'42',
-			'v1.2.3',
-			'1.2.3',
-			str_repeat( 'a', 40 ),
-			'example',
-			'example.php',
-			'v2:' . str_repeat( 'b', 64 ),
-		);
-		$values[ $index ] = $invalid;
-
-		$this->expectException( \InvalidArgumentException::class );
-		new RepositoryReleaseInspection( ...$values );
-	}
-
-	/** @return iterable<string, array{int, string}> */
-	public static function invalid_release_inspection_values(): iterable {
-		yield 'empty release id' => array( 0, '' );
-		yield 'newline tag' => array( 1, "invalid\ntag" );
-		yield 'leading hyphen version' => array( 2, '-1.2.3' );
-		yield 'nul commit id' => array( 3, "commit\0identity" );
-		yield 'traversal package root' => array( 4, '../example' );
-		yield 'oversized package root' => array( 4, str_repeat( 'a', 192 ) );
-		yield 'nested main file' => array( 5, 'subdirectory/example.php' );
-		yield 'oversized fingerprint' => array( 6, str_repeat( 'f', 192 ) );
-		yield 'v1 fingerprint' => array( 6, 'v1:' . str_repeat( 'a', 64 ) );
-		yield 'uppercase fingerprint' => array( 6, 'v2:' . str_repeat( 'A', 64 ) );
-		yield 'short fingerprint' => array( 6, 'v2:' . str_repeat( 'a', 63 ) );
-		yield 'long fingerprint' => array( 6, 'v2:' . str_repeat( 'a', 65 ) );
-		yield 'prefixed fingerprint' => array( 6, 'provider:v2:0123456789abcdef' );
-		yield 'newline fingerprint' => array( 6, 'v2:' . str_repeat( 'a', 64 ) . "\n" );
-		yield 'empty fingerprint' => array( 6, '' );
 	}
 
 	public function test_provider_setup_metadata_supports_optional_bounded_credential_hints(): void {
@@ -837,67 +666,6 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( array( 'code', 'label', 'repository_url_base', 'owner_label' ), array_keys( $extended->to_array() ) );
 	}
 
-	public function test_repository_provider_has_the_exact_mandatory_api_four_surface(): void {
-		$methods = get_class_methods( RepositoryProvider::class );
-		sort( $methods );
-
-		self::assertSame(
-			array( 'get_metadata', 'get_provider_diagnostics', 'prepare_archive', 'resolve_repository' ),
-			$methods
-		);
-	}
-
-	public function test_folded_api_sixteen_interfaces_carry_their_methods(): void {
-		$browser_methods = get_class_methods( RepositoryBrowser::class );
-		sort( $browser_methods );
-		self::assertSame( array( 'browse_repositories', 'get_public_repository_browse_metadata' ), $browser_methods );
-		self::assertTrue( ( new PublicRepositoryBrowseMetadata( true ) )->supports_provider_default_profile );
-		self::assertFalse( ( new PublicRepositoryBrowseMetadata( false ) )->supports_provider_default_profile );
-
-		self::assertContains( 'validate_submitted_credential', get_class_methods( ProviderCredentialPolicy::class ) );
-		self::assertContains( 'repository_webhook_settings_url', get_class_methods( ProviderWebhookPolicy::class ) );
-
-		$evidence_methods = get_class_methods( AuthenticatedWebhookDeliveryEvidenceReader::class );
-		sort( $evidence_methods );
-		self::assertSame( array( 'has_webhook_profile', 'latest_authenticated_delivery' ), $evidence_methods );
-	}
-
-	public function test_repository_webhook_lifecycle_has_only_four_callback_matched_actions(): void {
-		$lifecycle = new \ReflectionClass( RepositoryWebhookLifecycle::class );
-		$methods   = get_class_methods( RepositoryWebhookLifecycle::class );
-		sort( $methods );
-
-		self::assertSame( array( 'check', 'delete', 'ping', 'upsert' ), $methods );
-		self::assertSame( array( ProviderCapability::class ), $lifecycle->getInterfaceNames() );
-		self::assertSame( 'repository-webhook-management', RepositoryWebhookLifecycle::OPERATION );
-		self::assertSame( 4, RepositoryWebhookLifecycle::VERSION );
-
-		// No hook ID crosses the contract, and every parameter is required, typed and passed by value.
-		$lookup    = array(
-			'repository_id'         => 'string',
-			'repository'            => 'string',
-			'callback_url'          => 'string',
-			'credential_profile_id' => '?string',
-		);
-		$signature = static function ( \ReflectionMethod $method ): array {
-			$parameters = array();
-			foreach ( $method->getParameters() as $parameter ) {
-				self::assertFalse( $parameter->isOptional() || $parameter->isVariadic() || $parameter->isPassedByReference(), $method->name . ' $' . $parameter->name );
-				$parameters[ $parameter->name ] = (string) $parameter->getType();
-			}
-
-			return $parameters;
-		};
-		self::assertSame( $lookup + array( 'signing_secret' => 'string' ), $signature( $lifecycle->getMethod( 'upsert' ) ) );
-		foreach ( array( 'check', 'ping', 'delete' ) as $method ) {
-			self::assertSame( $lookup, $signature( $lifecycle->getMethod( $method ) ) );
-		}
-		foreach ( $methods as $method ) {
-			self::assertSame( RepositoryWebhookOperationResult::class, (string) $lifecycle->getMethod( $method )->getReturnType() );
-		}
-		self::assertCount( 1, $lifecycle->getMethod( 'upsert' )->getParameters()[4]->getAttributes( \SensitiveParameter::class ) );
-	}
-
 	public function test_manual_capability_fixture_resolves_readonly_lookup_values(): void {
 		$provider   = new StubRepositoryProvider( new ProviderMetadata( ProviderCode::parse( 'fixture' ), 'Fixture', 'https://example.test/', 'Owner' ) );
 		$request    = new RepositoryLookupRequest( 'group/subgroup/package', 'credential-one', true );
@@ -936,31 +704,30 @@ final class ProviderContractsTest extends TestCase {
 		self::assertSame( $request, $recorded_request );
 	}
 
-	public function test_credential_field_metadata_supports_url_type_and_optional_host_determining_flag(): void {
-		$default_text = new CredentialFieldMetadata( 'owner', 'Resource owner' );
-		self::assertSame( 'text', $default_text->type );
-		self::assertFalse( $default_text->required );
-		self::assertFalse( $default_text->host_determining );
+	#[DataProvider( 'valid_credential_field_metadata' )]
+	public function test_credential_field_metadata_supports_url_type_and_optional_host_determining_flag(
+		CredentialFieldMetadata $field,
+		string $expected_key,
+		string $expected_type,
+		bool $expected_required,
+		bool $expected_host_determining
+	): void {
+		self::assertSame( $expected_key, $field->key );
+		self::assertSame( $expected_type, $field->type );
+		self::assertSame( $expected_required, $field->required );
+		self::assertSame( $expected_host_determining, $field->host_determining );
+	}
 
-		$email = new CredentialFieldMetadata( 'account_email', 'Account email', 'email', true );
-		self::assertSame( 'email', $email->type );
-		self::assertFalse( $email->host_determining );
-
-		$url_default = new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://git.example.com', 'Self-hosted instance base URL.' );
-		self::assertSame( 'instance_url', $url_default->key );
-		self::assertSame( 'url', $url_default->type );
-		self::assertTrue( $url_default->required );
-		self::assertTrue( $url_default->host_determining );
-
-		$url_non_host = new CredentialFieldMetadata( 'docs_url', 'Documentation URL', 'url', false, 'https://docs.example.com', 'Informational link that does not determine the API host.', false );
-		self::assertSame( 'url', $url_non_host->type );
-		self::assertFalse( $url_non_host->host_determining );
-
-		$url_host = new CredentialFieldMetadata( 'api_url', 'API URL', 'url', true, 'https://api.example.com', 'Explicitly host-determining API base URL.', true );
-		self::assertTrue( $url_host->host_determining );
-
-		$text_host = new CredentialFieldMetadata( 'api_host', 'API host', 'text', true, '', '', true );
-		self::assertTrue( $text_host->host_determining );
+	/** @return array<string, array{CredentialFieldMetadata, string, string, bool, bool}> */
+	public static function valid_credential_field_metadata(): array {
+		return array(
+			'default text'       => array( new CredentialFieldMetadata( 'owner', 'Resource owner' ), 'owner', 'text', false, false ),
+			'required email'     => array( new CredentialFieldMetadata( 'account_email', 'Account email', 'email', true ), 'account_email', 'email', true, false ),
+			'default url host'   => array( new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://git.example.com', 'Self-hosted instance base URL.' ), 'instance_url', 'url', true, true ),
+			'non-host url'       => array( new CredentialFieldMetadata( 'docs_url', 'Documentation URL', 'url', false, 'https://docs.example.com', 'Informational link that does not determine the API host.', false ), 'docs_url', 'url', false, false ),
+			'explicit host url'  => array( new CredentialFieldMetadata( 'api_url', 'API URL', 'url', true, 'https://api.example.com', 'Explicitly host-determining API base URL.', true ), 'api_url', 'url', true, true ),
+			'explicit host text' => array( new CredentialFieldMetadata( 'api_host', 'API host', 'text', true, '', '', true ), 'api_host', 'text', true, true ),
+		);
 	}
 
 	#[DataProvider( 'invalid_credential_field_types' )]
@@ -989,10 +756,6 @@ final class ProviderContractsTest extends TestCase {
 		$registry->register(
 			$this->provider_with_credential_fields(
 				'fixed',
-				'Fixed Host',
-				'https://fixed.example/',
-				'Owner',
-				'tok_...',
 				array( new CredentialFieldMetadata( 'owner', 'Owner', 'text', true ) )
 			)
 		);
@@ -1004,10 +767,6 @@ final class ProviderContractsTest extends TestCase {
 		$registry->register(
 			$this->provider_with_credential_fields(
 				'gitlab',
-				'GitLab',
-				'https://gitlab.example/',
-				'Group',
-				'glpat-...',
 				array(
 					new CredentialFieldMetadata( 'instance_url', 'Instance URL', 'url', true, 'https://gitlab.example', '', true ),
 					new CredentialFieldMetadata( 'namespace', 'Namespace', 'text', false ),
@@ -1018,15 +777,52 @@ final class ProviderContractsTest extends TestCase {
 	}
 
 	/**
-	 * @param array<string, mixed> $drop
+	 * @param class-string $class_name
+	 * @return list<string>
+	 */
+	private static function public_property_names( string $class_name ): array {
+		return array_map(
+			static fn ( \ReflectionProperty $property ): string => $property->name,
+			( new \ReflectionClass( $class_name ) )->getProperties( \ReflectionProperty::IS_PUBLIC )
+		);
+	}
+
+	/**
+	 * @return array{release_identity: mixed, tag: mixed, reason: mixed}
+	 */
+	private static function drop_row( mixed $reason, mixed $tag = 'v1.2', mixed $release_identity = '42' ): array {
+		return array(
+			'release_identity' => $release_identity,
+			'tag'              => $tag,
+			'reason'           => $reason,
+		);
+	}
+
+	/**
+	 * @return array{reason: string, tag: ?string}
+	 */
+	private static function projected_drop( string $reason, ?string $tag ): array {
+		return array(
+			'reason' => $reason,
+			'tag'    => $tag,
+		);
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $drops
 	 * @return array{scanned_count: int, dropped_count: int, drops: list<array<string, mixed>>, truncated: bool}
 	 */
-	private static function listing_report( array $drop ): array {
+	private static function listing_diagnostics(
+		array $drops,
+		int $scanned_count = 1,
+		int $dropped_count = 1,
+		bool $truncated = false
+	): array {
 		return array(
-			'scanned_count' => 1,
-			'dropped_count' => 1,
-			'drops'         => array( $drop ),
-			'truncated'     => false,
+			'scanned_count' => $scanned_count,
+			'dropped_count' => $dropped_count,
+			'drops'         => $drops,
+			'truncated'     => $truncated,
 		);
 	}
 
@@ -1115,21 +911,14 @@ final class ProviderContractsTest extends TestCase {
 	/**
 	 * @param list<CredentialFieldMetadata> $fields
 	 */
-	private function provider_with_credential_fields(
-		string $code,
-		string $label,
-		string $url_base,
-		string $owner_label,
-		string $token_placeholder,
-		array $fields
-	): RepositoryProvider {
+	private function provider_with_credential_fields( string $code, array $fields ): RepositoryProvider {
 		$metadata = new ProviderMetadata(
 			ProviderCode::parse( $code ),
-			$label,
-			$url_base,
-			$owner_label,
+			ucfirst( $code ),
+			'https://' . $code . '.example/',
+			'Owner',
 			new ProviderAdminMetadata(
-				array( new CredentialKindMetadata( 'pat', 'Personal access token', 'Token', $token_placeholder, $fields ) ),
+				array( new CredentialKindMetadata( 'pat', 'Personal access token', 'Token', 'tok_...', $fields ) ),
 				array()
 			)
 		);

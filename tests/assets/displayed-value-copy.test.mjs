@@ -1,7 +1,8 @@
+// Non-E2E clipboard, fallback-selection, stale-async, and MutationObserver
+// tests for assets/ran-booster-secure-inputs.js displayed-value copy controls.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
-import { createWpStub, makeEl, readAsset } from './helpers.mjs';
+import { makeEl, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-secure-inputs.js');
 
@@ -16,23 +17,20 @@ function fixture(clipboard, text = '/private/proposed path') {
 		},
 	});
 	const root = {
-		querySelector: (selector) =>
-			selector === '[data-copy-value]' ? value : status,
+		querySelector: (sel) => (sel === '[data-copy-value]' ? value : status),
 	};
 	const button = makeEl({ closest: () => root }, { 'aria-label': 'Copy' });
-	const document = makeEl({
+	const doc = makeEl({
 		readyState: 'loading',
 		createRange: () => ({
 			selectNodeContents: (node) => selected.push(node),
 		}),
 	});
 	let changed;
-	const wp = createWpStub({ doc: document });
-	const window = {
-		wp,
+	const win = {
 		MutationObserver: class {
-			constructor(callback) {
-				changed = callback;
+			constructor(cb) {
+				changed = cb;
 			}
 			observe() {}
 			disconnect() {}
@@ -46,19 +44,16 @@ function fixture(clipboard, text = '/private/proposed path') {
 			return id;
 		},
 	};
-	value.ownerDocument = {
-		createRange: document.createRange,
-		defaultView: window,
-	};
-	vm.runInNewContext(source, { document, window, wp });
+	value.ownerDocument = { createRange: doc.createRange, defaultView: win };
+	runAsset(source, { doc, win });
 	return {
 		click: () =>
 			Promise.all(
-				(document._listeners.get('click') ?? []).map((entry) =>
+				(doc._listeners.get('click') ?? []).map((entry) =>
 					entry.fn({
 						target: {
-							closest: (selector) =>
-								selector === '[data-copy-value-button]'
+							closest: (sel) =>
+								sel === '[data-copy-value-button]'
 									? button
 									: null,
 						},
@@ -67,7 +62,7 @@ function fixture(clipboard, text = '/private/proposed path') {
 			),
 		value,
 		status,
-		window,
+		window: win,
 		button,
 		selected,
 		timers,
@@ -77,7 +72,7 @@ function fixture(clipboard, text = '/private/proposed path') {
 
 test('copies the current displayed value and resets confirmed feedback', async () => {
 	const copied = [];
-	const f = fixture({ writeText: async (value) => copied.push(value) });
+	const f = fixture({ writeText: async (v) => copied.push(v) });
 	f.value.textContent = '/actual & current';
 	await f.click();
 	assert.deepEqual(copied, ['/actual & current']);
@@ -109,10 +104,7 @@ test('denied and unavailable clipboard select the displayed value and report fai
 test('does not announce stale success after a refreshed value or copy empty text', async () => {
 	let resolve;
 	const f = fixture({
-		writeText: () =>
-			new Promise((done) => {
-				resolve = done;
-			}),
+		writeText: () => new Promise((done) => (resolve = done)),
 	});
 	const pending = f.click();
 	f.value.textContent = '/new';

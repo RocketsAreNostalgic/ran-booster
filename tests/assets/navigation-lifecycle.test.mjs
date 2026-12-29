@@ -1,9 +1,9 @@
-// Non-E2E lifecycle & fallback tests for assets/ran-booster-cards.js section navigation
-// (normal mounting and provider/troubleshooting aria-current swaps are covered by J03 and J10).
+// Non-E2E lifecycle, fallback, and Admin Shell div-mount (#2542) tests for
+// assets/ran-booster-cards.js section navigation (provider/troubleshooting
+// aria-current swaps are covered by J03 and J10).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
-import { createWpStub, FakeElement, readAsset } from './helpers.mjs';
+import { FakeElement, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-cards.js').replace(
 	'function initialize(scope, restoredDisclosure = null) {',
@@ -14,53 +14,13 @@ function fixture({ fail = false } = {}) {
 	const created = [];
 	const microtasks = [];
 	let destroyed = 0;
-
 	class NavNode extends FakeElement {
 		get isConnected() {
 			return (
 				this === doc.body || Boolean(this.parentElement?.isConnected)
 			);
 		}
-		get previousElementSibling() {
-			const siblings = this.parentElement?.children;
-			const index = siblings ? siblings.indexOf(this) : -1;
-			return index > 0 ? siblings[index - 1] : null;
-		}
-		matches(selector) {
-			return (
-				selector.startsWith('.') &&
-				this.classList.contains(selector.slice(1))
-			);
-		}
-		querySelector(selector) {
-			if (
-				selector ===
-				':scope > nav.ran-admin-shell__navigation:not(.ran-admin-shell__navigation--breadcrumbs)'
-			) {
-				return (
-					this.children.find(
-						(c) =>
-							c.tagName === 'NAV' &&
-							c.matches('.ran-admin-shell__navigation') &&
-							!c.matches(
-								'.ran-admin-shell__navigation--breadcrumbs'
-							)
-					) || null
-				);
-			}
-			return null;
-		}
 		querySelectorAll(selector) {
-			if (
-				selector ===
-				'.ran-booster-admin[data-ran-booster-shell-navigation]'
-			) {
-				return this.children.filter(
-					(c) =>
-						c.matches('.ran-booster-admin') &&
-						c.hasAttribute('data-ran-booster-shell-navigation')
-				);
-			}
 			if (selector === ':scope > a') {
 				return this.children.filter((c) => c.tagName === 'A');
 			}
@@ -69,7 +29,7 @@ function fixture({ fail = false } = {}) {
 					li.children.filter((c) => c.tagName === 'A')
 				);
 			}
-			return [];
+			return super.querySelectorAll(selector);
 		}
 	}
 
@@ -98,8 +58,7 @@ function fixture({ fail = false } = {}) {
 		);
 	}
 	const original = [...host.children];
-	const window = {
-		wp: createWpStub({ doc }),
+	const win = {
 		ranBoosterUI: {
 			createSectionNavigation(track) {
 				created.push(track);
@@ -109,17 +68,19 @@ function fixture({ fail = false } = {}) {
 			},
 		},
 	};
-	vm.runInNewContext(source, {
-		window,
-		document: doc,
-		queueMicrotask: (fn) => microtasks.push(fn),
-		setTimeout() {},
+	runAsset(source, {
+		doc,
+		win,
+		globals: {
+			queueMicrotask: (fn) => microtasks.push(fn),
+			setTimeout() {},
+		},
 	});
 	return {
-		api: window.navigationTest,
+		api: win.navigationTest,
 		NavNode,
-		window,
 		doc,
+		window: win,
 		region,
 		host,
 		original,
@@ -176,17 +137,38 @@ test('panel cleanup preserves mounted navigation, restoreAll destroys behavior o
 
 test('initialize mounts Admin Shell section navigation when the outer shell is a div', () => {
 	const f = fixture();
-	const shell = f.doc.body.appendChild(
-		new f.NavNode('div', {}, { class: 'ran-admin-shell' })
-	);
-	const nav = shell.appendChild(
-		new f.NavNode('nav', {}, { class: 'ran-admin-shell__navigation' })
+	const nav = new f.NavNode(
+		'nav',
+		{},
+		{ class: 'ran-admin-shell__navigation' }
 	);
 	nav.appendChild(new f.NavNode('a', {}, { 'aria-current': 'page' }));
+	const shell = f.doc.body.appendChild(
+		new f.NavNode(
+			'div',
+			{
+				selectors: {
+					':scope > nav.ran-admin-shell__navigation:not(.ran-admin-shell__navigation--breadcrumbs)':
+						nav,
+				},
+				matchers: {
+					'.ran-admin-shell': (el) =>
+						el.classList.contains('ran-admin-shell'),
+				},
+			},
+			{ class: 'ran-admin-shell' }
+		)
+	);
+	shell.appendChild(nav);
+	f.doc.body._matchers = {
+		'.ran-booster-admin[data-ran-booster-shell-navigation]': (el) =>
+			el.classList.contains('ran-booster-admin') &&
+			el.hasAttribute('data-ran-booster-shell-navigation'),
+	};
 	f.doc.body.appendChild(
 		new f.NavNode(
 			'div',
-			{},
+			{ previousElementSibling: shell },
 			{
 				class: 'wrap ran-booster-admin',
 				'data-ran-booster-shell-navigation': '',

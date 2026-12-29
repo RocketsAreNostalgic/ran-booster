@@ -1,3 +1,5 @@
+// Non-E2E unit tests for assets/ran-booster-enhanced-mutations.js:
+// window.confirm reinstall fallback and double-submit busy cancellation.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -5,6 +7,7 @@ import {
 	extractFunctionSource,
 	loadFunction,
 	makeEl,
+	makeEvent,
 	readAsset,
 	TestCustomEvent,
 } from './helpers.mjs';
@@ -18,12 +21,7 @@ test('confirmPackageReinstall falls back to window.confirm when AlertDialog is u
 		source,
 		'confirmPackageReinstall',
 		{
-			window: {
-				confirm(message) {
-					prompts.push(message);
-					return answer;
-				},
-			},
+			window: { confirm: (msg) => (prompts.push(msg), answer) },
 			wp: createWpStub(),
 		}
 	);
@@ -65,10 +63,7 @@ test('initSubmitBusy cancels a second native submit while the form is already bu
 		},
 		{ 'data-ran-booster-submit-busy': '' }
 	);
-	const doc = makeEl({
-		createElement: () => makeEl(),
-		dispatchEvent: () => true,
-	});
+	const doc = makeEl({ createElement: () => makeEl() });
 	const win = { addEventListener() {}, CustomEvent: TestCustomEvent };
 	const fns = [
 		'showBusyLabel',
@@ -88,15 +83,7 @@ test('initSubmitBusy cancels a second native submit while the form is already bu
 	)(win, doc);
 
 	const submit = () =>
-		doc.fire('submit', {
-			target: form,
-			submitter,
-			defaultPrevented: false,
-			preventDefault() {
-				this.defaultPrevented = true;
-			},
-		});
-
+		doc.fire('submit', makeEvent({ target: form, submitter }));
 	assert.equal(submit().defaultPrevented, false);
 	assert.equal(form.getAttribute('aria-busy'), 'true');
 	assert.equal(submit().defaultPrevented, true);

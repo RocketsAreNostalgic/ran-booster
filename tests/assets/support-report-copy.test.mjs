@@ -1,7 +1,8 @@
+// Non-E2E unit & filename-sanitization tests for assets/ran-booster-secure-inputs.js
+// support report JSON download (UTF-8 Blob, path-traversal allowlist, blob revocation).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
-import { createWpStub, makeEl, readAsset } from './helpers.mjs';
+import { makeEl, readAsset, runAsset } from './helpers.mjs';
 
 const source = readAsset('ran-booster-secure-inputs.js');
 
@@ -23,13 +24,13 @@ test('support report download uses UTF-8 JSON, rejects traversal or non-JSON fil
 		const button = {
 			dataset: { supportReportFilename: filename },
 			closest: () => ({
-				querySelector: (selector) =>
-					selector === '[data-copy-value]' || selector === 'textarea'
+				querySelector: (sel) =>
+					sel === '[data-copy-value]' || sel === 'textarea'
 						? input
 						: status,
 			}),
 		};
-		const document = makeEl({
+		const doc = makeEl({
 			readyState: 'loading',
 			body: { appendChild: (link) => links.push(link) },
 			createElement: () => ({
@@ -41,28 +42,23 @@ test('support report download uses UTF-8 JSON, rejects traversal or non-JSON fil
 				},
 			}),
 		});
-		const wp = createWpStub({ doc: document });
-		vm.runInNewContext(source, {
-			wp,
-			Blob,
-			document,
-			window: {
-				wp,
+		runAsset(source, {
+			doc,
+			win: {
 				URL: {
-					createObjectURL: (blob) => {
-						blobs.push(blob);
-						return 'blob:report';
-					},
+					createObjectURL: (blob) => (
+						blobs.push(blob),
+						'blob:report'
+					),
 					revokeObjectURL: (url) => revoked.push(url),
 				},
 			},
+			globals: { Blob },
 		});
-		await document.fire('click', {
+		await doc.fire('click', {
 			target: {
-				closest: (selector) =>
-					selector === '[data-support-report-download]'
-						? button
-						: null,
+				closest: (sel) =>
+					sel === '[data-support-report-download]' ? button : null,
 			},
 		});
 		assert.equal(await blobs[0].text(), input.value);

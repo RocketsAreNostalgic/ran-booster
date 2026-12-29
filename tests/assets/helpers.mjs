@@ -1,6 +1,7 @@
 // Shared one-way helpers for lightweight asset tests in tests/assets/.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 
 export const readAsset = (relativePath) =>
 	fs.readFileSync(
@@ -89,6 +90,34 @@ export function createWpStub({ doc = null, i18n = {} } = {}) {
 	};
 }
 
+export const makeEvent = (fields = {}) => ({
+	defaultPrevented: false,
+	preventDefault() {
+		this.defaultPrevented = true;
+	},
+	...fields,
+});
+
+export function runAsset(
+	source,
+	{
+		doc = makeEl({ readyState: 'loading' }),
+		win = {},
+		globals = {},
+		i18n,
+	} = {}
+) {
+	const wp = win.wp ?? createWpStub({ doc, i18n });
+	win.wp = wp;
+	vm.runInNewContext(source, {
+		document: doc,
+		window: win,
+		wp,
+		...globals,
+	});
+	return { doc, win, wp };
+}
+
 export class TestCustomEvent {
 	constructor(type, init = {}) {
 		this.type = type;
@@ -113,6 +142,7 @@ export class FakeElement {
 		this.focusCount = 0;
 		this.focusOptions = null;
 		this.style = {};
+		this.events = [];
 		this._listeners = new Map();
 		const { selectors, closestMap, matchers, ...rest } = props;
 		this._selectors = selectors ?? null;
@@ -164,6 +194,16 @@ export class FakeElement {
 	set className(value) {
 		this.attributes.set('class', String(value));
 	}
+	get open() {
+		return this.attributes.has('open');
+	}
+	set open(value) {
+		if (value) {
+			this.attributes.set('open', '');
+		} else {
+			this.attributes.delete('open');
+		}
+	}
 	hasAttribute(name) {
 		return this.attributes.has(name);
 	}
@@ -202,14 +242,12 @@ export class FakeElement {
 		list.forEach((entry) => entry.fn(event));
 		return event;
 	}
+	dispatchEvent(event) {
+		this.events.push(event);
+		return true;
+	}
 	click() {
-		return this.fire('click', {
-			button: 0,
-			defaultPrevented: false,
-			preventDefault() {
-				this.defaultPrevented = true;
-			},
-		});
+		return this.fire('click', makeEvent({ button: 0 }));
 	}
 	focus(options = null) {
 		this.focusCount += 1;

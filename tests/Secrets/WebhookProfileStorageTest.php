@@ -1,4 +1,9 @@
 <?php
+/**
+ * Encrypted webhook profile lifecycle, immutability, capacity, and verification-scheme tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -9,6 +14,7 @@ namespace RAN\Tests\Secrets;
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
@@ -18,6 +24,7 @@ use RAN\RepositoryProvider\SignedWebhookVerification;
 use RAN\RepositoryProvider\WebhookVerificationSchemePolicy;
 use RAN\Secrets\SecretsFile;
 use RAN\Tests\RepositoryProvider\Support\ShippedSecretPolicyCatalog;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
@@ -25,6 +32,7 @@ use RuntimeException;
  * Verifies encrypted webhook profile lifecycle, immutability, capacity bounds, and scheme validation.
  */
 final class WebhookProfileStorageTest extends TestCase {
+	use AssertsExceptions;
 	use TempDirectoryTrait;
 
 	private string $directory = '';
@@ -94,24 +102,23 @@ final class WebhookProfileStorageTest extends TestCase {
 			$this->repository( 'Repository', 'owner/example', '102', 'assisted' ),
 			$this->repository( 'Repository', 'owner/example', '101', 'manual' ),
 		) as $metadata ) {
-			try {
-				$this->secrets->save_webhook( 'gh', $id, $metadata, null );
-				self::fail( 'Immutable webhook authority metadata must reject edits.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertStringContainsString( 'immutable', $exception->getMessage() );
-			}
+			$exception = self::assert_throws(
+				RuntimeException::class,
+				fn () => $this->secrets->save_webhook( 'gh', $id, $metadata, null ),
+				'Immutable webhook authority metadata must reject edits.'
+			);
+			self::assertStringContainsString( 'immutable', $exception->getMessage() );
 		}
 	}
 
 	public function test_writable_ids_refuse_a_trailing_newline(): void {
 		foreach ( array( 'delete_credential', 'delete_webhook' ) as $method ) {
-			$refusal = '';
-			try {
-				$this->secrets->{$method}( 'gh', "credential_1\n" );
-			} catch ( RuntimeException $exception ) {
-				$refusal = $exception->getMessage();
-			}
-			self::assertSame( 'Credential ID is invalid or immutable.', $refusal, $method );
+			self::assert_throws(
+				RuntimeException::class,
+				fn () => $this->secrets->{$method}( 'gh', "credential_1\n" ),
+				$method,
+				'Credential ID is invalid or immutable.'
+			);
 		}
 	}
 
@@ -123,13 +130,13 @@ final class WebhookProfileStorageTest extends TestCase {
 			$this->owner( 'Duplicate owner', 'exampleowner' ),
 			$this->repository( 'Duplicate repository', 'renamed/example', '101' ),
 		) as $metadata ) {
-			try {
-				$this->secrets->save_webhook( 'gh', null, $metadata, str_repeat( 'c', 32 ) );
-				self::fail( 'Duplicate webhook authority must be rejected.' );
-			} catch ( InvalidWebhookInput $exception ) {
-				self::assertSame( InvalidWebhookInput::DUPLICATE_TARGET, $exception->reason );
-				self::assertStringContainsString( 'already exists', $exception->getMessage() );
-			}
+			$exception = self::assert_throws(
+				InvalidWebhookInput::class,
+				fn () => $this->secrets->save_webhook( 'gh', null, $metadata, str_repeat( 'c', 32 ) ),
+				'Duplicate webhook authority must be rejected.'
+			);
+			self::assertSame( InvalidWebhookInput::DUPLICATE_TARGET, $exception->reason );
+			self::assertStringContainsString( 'already exists', $exception->getMessage() );
 		}
 	}
 
@@ -137,28 +144,23 @@ final class WebhookProfileStorageTest extends TestCase {
 		$this->fill( $this->secrets, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
 		self::assertCount( SecretsFile::DEFAULT_WEBHOOK_PROFILES, $this->secrets->webhook_profiles( 'gh' ) );
 
-		try {
-			$this->secrets->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner17' ), str_repeat( 'z', 32 ) );
-			self::fail( 'A seventeenth default-limit secret must be refused.' );
-		} catch ( InvalidWebhookInput $failure ) {
-			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
-			self::assertStringContainsString( 'limit of 16', $failure->getMessage() );
-			self::assertStringContainsString( 'shared owner secret', $failure->getMessage() );
-		}
+		$failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			fn () => $this->secrets->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner17' ), str_repeat( 'z', 32 ) ),
+			'A seventeenth default-limit secret must be refused.'
+		);
+		self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
+		self::assertStringContainsString( 'limit of 16', $failure->getMessage() );
+		self::assertStringContainsString( 'shared owner secret', $failure->getMessage() );
 	}
 
-	/** @return iterable<string, array{mixed, int}> */
-	public static function configured_limits(): iterable {
-		yield 'raised' => array( 20, 20 );
-		yield 'ceiling' => array( SecretsFile::MAXIMUM_WEBHOOK_PROFILES, SecretsFile::MAXIMUM_WEBHOOK_PROFILES );
-		yield 'below floor' => array( 8, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
-		yield 'above ceiling' => array( SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
-		yield 'numeric string' => array( '32', SecretsFile::DEFAULT_WEBHOOK_PROFILES );
-		yield 'float' => array( 32.0, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
-		yield 'boolean' => array( true, SecretsFile::DEFAULT_WEBHOOK_PROFILES );
-	}
-
-	#[DataProvider( 'configured_limits' )]
+	#[TestWith( array( 20, 20 ), 'raised' )]
+	#[TestWith( array( SecretsFile::MAXIMUM_WEBHOOK_PROFILES, SecretsFile::MAXIMUM_WEBHOOK_PROFILES ), 'ceiling' )]
+	#[TestWith( array( 8, SecretsFile::DEFAULT_WEBHOOK_PROFILES ), 'below floor' )]
+	#[TestWith( array( SecretsFile::MAXIMUM_WEBHOOK_PROFILES + 1, SecretsFile::DEFAULT_WEBHOOK_PROFILES ), 'above ceiling' )]
+	#[TestWith( array( '32', SecretsFile::DEFAULT_WEBHOOK_PROFILES ), 'numeric string' )]
+	#[TestWith( array( 32.0, SecretsFile::DEFAULT_WEBHOOK_PROFILES ), 'float' )]
+	#[TestWith( array( true, SecretsFile::DEFAULT_WEBHOOK_PROFILES ), 'boolean' )]
 	public function test_configured_limit_is_bounded_and_fails_closed_to_the_default( mixed $configured, int $expected ): void {
 		self::assertSame( SecretsFile::DEFAULT_WEBHOOK_PROFILES, SecretsFile::webhook_profile_limit( array() ) );
 		self::assertSame( $expected, SecretsFile::webhook_profile_limit( array( 'RAN_BOOSTER_MAX_WEBHOOK_SECRETS' => $configured ) ) );
@@ -179,9 +181,13 @@ final class WebhookProfileStorageTest extends TestCase {
 		$this->fill( $raised, 20 );
 		self::assertCount( 20, $raised->webhook_profiles( 'gh' ) );
 
-		$this->expectException( InvalidWebhookInput::class );
-		$this->expectExceptionMessage( 'limit of 20' );
-		$raised->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner21' ), str_repeat( 'z', 32 ) );
+		$failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			fn () => $raised->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner21' ), str_repeat( 'z', 32 ) ),
+			'A twenty-first raised-limit secret must be refused.'
+		);
+		self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
+		self::assertStringContainsString( 'limit of 20', $failure->getMessage() );
 	}
 
 	public function test_lowered_limit_keeps_saved_secrets_readable_and_editable_but_refuses_additions(): void {
@@ -191,44 +197,46 @@ final class WebhookProfileStorageTest extends TestCase {
 		// The default-limit instance reads the same sidecar after the constant is removed.
 		self::assertCount( 20, $this->secrets->webhook_profiles( 'gh' ) );
 		self::assertCount( 20, $this->secrets->webhook_materials( 'gh' ), 'Management readers still resolve saved profiles above the limit.' );
-		try {
-			$this->secrets->webhook_materials( 'gh', intake: true );
-			self::fail( 'Delivery intake above the limit must be refused.' );
-		} catch ( InvalidWebhookInput $failure ) {
-			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
-		}
+		$intake_failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			fn () => $this->secrets->webhook_materials( 'gh', intake: true ),
+			'Delivery intake above the limit must be refused.'
+		);
+		self::assertSame( InvalidWebhookInput::CAPACITY, $intake_failure->reason );
+
 		$this->secrets->save_webhook( 'gh', $ids[0], $this->owner( 'Renamed', 'owner1' ), str_repeat( 'y', 32 ) );
 		self::assertSame( 'Renamed', $this->secrets->webhook_profiles( 'gh' )[ $ids[0] ]['label'] );
-		try {
-			$this->secrets->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner21' ), str_repeat( 'z', 32 ) );
-			self::fail( 'An addition above a lowered limit must be refused.' );
-		} catch ( InvalidWebhookInput $failure ) {
-			self::assertSame( InvalidWebhookInput::CAPACITY, $failure->reason );
-			self::assertStringContainsString( 'limit of 16', $failure->getMessage() );
-		}
+
+		$add_failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			fn () => $this->secrets->save_webhook( 'gh', null, $this->owner( 'Overflow', 'owner21' ), str_repeat( 'z', 32 ) ),
+			'An addition above a lowered limit must be refused.'
+		);
+		self::assertSame( InvalidWebhookInput::CAPACITY, $add_failure->reason );
+		self::assertStringContainsString( 'limit of 16', $add_failure->getMessage() );
 		self::assertTrue( $this->secrets->delete_webhook( 'gh', $ids[1] ) );
 		self::assertCount( 19, $this->secrets->webhook_profiles( 'gh' ) );
 	}
 
 	public function test_submitted_secret_and_target_failures_are_closed_and_do_not_expose_the_secret(): void {
-		$secret = "short-secret\ncanary";
-		try {
-			$this->secrets->save_webhook( 'gh', null, $this->owner( 'Invalid', 'not an owner!' ), str_repeat( 'v', 32 ) );
-			self::fail( 'Malformed submitted webhook material must be rejected.' );
-		} catch ( InvalidWebhookInput $failure ) {
-			self::assertSame( InvalidWebhookInput::INVALID_TARGET, $failure->reason );
-			self::assertStringNotContainsString( 'not an owner', $failure->getMessage() );
-		}
+		$secret         = "short-secret\ncanary";
+		$target_failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			fn () => $this->secrets->save_webhook( 'gh', null, $this->owner( 'Invalid', 'not an owner!' ), str_repeat( 'v', 32 ) ),
+			'Malformed submitted webhook material must be rejected.'
+		);
+		self::assertSame( InvalidWebhookInput::INVALID_TARGET, $target_failure->reason );
+		self::assertStringNotContainsString( 'not an owner', $target_failure->getMessage() );
 
-		try {
-			$this->secrets->save_webhook( 'gh', null, $this->owner( 'Invalid secret', 'valid-owner' ), $secret );
-			self::fail( 'Malformed submitted webhook secret must be rejected.' );
-		} catch ( InvalidWebhookInput $failure ) {
-			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
-			self::assertStringContainsString( '32 to 512 bytes', $failure->getMessage() );
-			self::assertStringNotContainsString( $secret, $failure->getMessage() );
-			self::assertFalse( str_contains( (string) wp_json_encode( $failure->getTrace() ), $secret ) );
-		}
+		$secret_failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			fn () => $this->secrets->save_webhook( 'gh', null, $this->owner( 'Invalid secret', 'valid-owner' ), $secret ),
+			'Malformed submitted webhook secret must be rejected.'
+		);
+		self::assertSame( InvalidWebhookInput::INVALID_SECRET, $secret_failure->reason );
+		self::assertStringContainsString( '32 to 512 bytes', $secret_failure->getMessage() );
+		self::assertStringNotContainsString( $secret, $secret_failure->getMessage() );
+		self::assertFalse( str_contains( (string) wp_json_encode( $secret_failure->getTrace() ), $secret ) );
 	}
 
 	public function test_save_webhook_reports_secret_value_changes_atomically_from_the_write(): void {
@@ -250,39 +258,44 @@ final class WebhookProfileStorageTest extends TestCase {
 		self::assertSame( 2, $this->secrets->webhook_profiles( 'gh' )[ $id ]['revision'] );
 
 		$changed = true;
-		try {
-			$this->secrets->save_webhook( 'gh', $id, $this->owner( 'Acme bad', 'acme' ), 'too-short', $changed );
-			self::fail( 'An invalid replacement secret must be rejected.' );
-		} catch ( InvalidWebhookInput $failure ) {
-			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
-			self::assertFalse( $changed, 'A failed write resets the out-parameter to false.' );
-		}
+		$failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			function () use ( $id, &$changed ): string {
+				return $this->secrets->save_webhook( 'gh', $id, $this->owner( 'Acme bad', 'acme' ), 'too-short', $changed );
+			},
+			'An invalid replacement secret must be rejected.'
+		);
+		self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
+		self::assertFalse( $changed, 'A failed write resets the out-parameter to false.' );
 	}
 
 	public function test_removed_global_scope_and_constant_are_unavailable(): void {
 		self::assertFalse( method_exists( ProviderWebhookPolicy::class, 'get_constant_names' ) );
 		self::assertFalse( method_exists( ProviderWebhookPolicy::class, 'webhook_from_constants' ) );
 
-		$this->expectException( RuntimeException::class );
-		$this->secrets->save_webhook(
-			'gh',
-			null,
-			array(
-				'label'        => 'Global',
-				'scope'        => 'global',
-				'target'       => '',
-				'authority_id' => '',
-			),
-			str_repeat( 'a', 32 )
+		self::assert_throws(
+			RuntimeException::class,
+			fn () => $this->secrets->save_webhook(
+				'gh',
+				null,
+				array(
+					'label'        => 'Global',
+					'scope'        => 'global',
+					'target'       => '',
+					'authority_id' => '',
+				),
+				str_repeat( 'a', 32 )
+			)
 		);
 	}
 
 	public function test_storage_rejects_unknown_scopes_returned_by_apermissive_provider_policy(): void {
-		$secrets = $this->secrets_for( 'gh', null );
+		$secrets = $this->secrets_for( 'gh', WebhookVerificationSchemePolicy::HUB_HMAC_SHA256 );
 
 		foreach ( array( 'global', 'workspace' ) as $scope ) {
-			try {
-				$secrets->save_webhook(
+			self::assert_throws(
+				RuntimeException::class,
+				static fn () => $secrets->save_webhook(
 					'gh',
 					null,
 					array(
@@ -292,11 +305,10 @@ final class WebhookProfileStorageTest extends TestCase {
 						'authority_id' => '',
 					),
 					str_repeat( 'a', 32 )
-				);
-				self::fail( 'Core storage must reject provider-defined webhook scope codes.' );
-			} catch ( RuntimeException $exception ) {
-				self::assertSame( 'Webhook secret scope must be owner or repository.', $exception->getMessage() );
-			}
+				),
+				'Core storage must reject provider-defined webhook scope codes.',
+				'Webhook secret scope must be owner or repository.'
+			);
 		}
 	}
 
@@ -349,12 +361,12 @@ final class WebhookProfileStorageTest extends TestCase {
 		);
 
 		foreach ( $invalid_secrets as $label => $bad_secret ) {
-			try {
-				$secrets->save_webhook( 'gl', null, $this->repository( 'Repo ' . $label, 'group/repo', '100' ), $bad_secret );
-				self::fail( 'Expected invalid standard-webhooks secret to be rejected: ' . $label );
-			} catch ( InvalidWebhookInput $failure ) {
-				self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason, $label );
-			}
+			$failure = self::assert_throws(
+				InvalidWebhookInput::class,
+				fn () => $secrets->save_webhook( 'gl', null, $this->repository( 'Repo ' . $label, 'group/repo', '100' ), $bad_secret ),
+				'Expected invalid standard-webhooks secret to be rejected: ' . $label
+			);
+			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason, $label );
 			self::assertFileDoesNotExist( $this->path, 'Rejected save must not write the sidecar: ' . $label );
 		}
 
@@ -390,27 +402,26 @@ final class WebhookProfileStorageTest extends TestCase {
 	#[DataProvider( 'invalid_shared_token_secrets' )]
 	public function test_save_webhook_rejects_invalid_shared_token_secrets_before_writing( string $secret ): void {
 		$secrets = $this->secrets_for( 'gl', WebhookVerificationSchemePolicy::SHARED_TOKEN );
+		$failure = self::assert_throws(
+			InvalidWebhookInput::class,
+			fn () => $secrets->save_webhook( 'gl', null, $this->repository( 'Shared token', 'group/repo', '100' ), $secret ),
+			'Invalid shared-token secret must be rejected before writing.'
+		);
 
-		try {
-			$secrets->save_webhook( 'gl', null, $this->repository( 'Shared token', 'group/repo', '100' ), $secret );
-			self::fail( 'Invalid shared-token secret must be rejected before writing.' );
-		} catch ( InvalidWebhookInput $failure ) {
-			$production_frames = array_values(
-				array_filter(
-					$failure->getTrace(),
-					static fn ( array $frame ): bool => str_starts_with( (string) ( $frame['class'] ?? '' ), 'RAN\\' )
-						&& ! str_starts_with( (string) ( $frame['class'] ?? '' ), 'RAN\\Tests\\' )
-				)
-			);
-			$encoded_trace     = (string) wp_json_encode( $production_frames );
-			$encoded_secret    = substr( (string) wp_json_encode( $secret ), 1, -1 );
-			self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
-			self::assertStringNotContainsString( $secret, $failure->getMessage() );
-			self::assertNotEmpty( $production_frames );
-			self::assertFalse( str_contains( $encoded_trace, $secret ) );
-			self::assertFalse( str_contains( $encoded_trace, $encoded_secret ) );
-		}
-
+		$production_frames = array_values(
+			array_filter(
+				$failure->getTrace(),
+				static fn ( array $frame ): bool => str_starts_with( (string) ( $frame['class'] ?? '' ), 'RAN\\' )
+					&& ! str_starts_with( (string) ( $frame['class'] ?? '' ), 'RAN\\Tests\\' )
+			)
+		);
+		$encoded_trace     = (string) wp_json_encode( $production_frames );
+		$encoded_secret    = substr( (string) wp_json_encode( $secret ), 1, -1 );
+		self::assertSame( InvalidWebhookInput::INVALID_SECRET, $failure->reason );
+		self::assertStringNotContainsString( $secret, $failure->getMessage() );
+		self::assertNotEmpty( $production_frames );
+		self::assertFalse( str_contains( $encoded_trace, $secret ) );
+		self::assertFalse( str_contains( $encoded_trace, $encoded_secret ) );
 		self::assertFileDoesNotExist( $this->path );
 	}
 
@@ -442,112 +453,58 @@ final class WebhookProfileStorageTest extends TestCase {
 		return base64_encode( $value );
 	}
 
-	private function secrets_for( string $provider, ?string $scheme ): SecretsFile {
-		return SecretsFileTestFactory::create( $this->path, array(), $this->webhook_policy_catalog_for( $provider, $scheme ) );
-	}
-
-	private function webhook_policy_catalog_for( string $provider, ?string $scheme ): ProviderSecretPolicyCatalog {
+	private function secrets_for( string $provider, string $scheme ): SecretsFile {
 		$catalog = new ProviderSecretPolicyCatalog();
-		$policy  = null === $scheme
-			? new class( $provider ) implements ProviderWebhookPolicy {
-				public function __construct( private string $provider ) {
-				}
-
-				public function get_provider(): ProviderCode {
-					return ProviderCode::parse( $this->provider );
-				}
-
-				public function get_retained_headers(): array {
-					return array();
-				}
-
-				public function get_signature_header(): string {
-					return 'x-fixture-signature';
-				}
-
-				public function normalize_webhook( array $metadata, mixed $secret ): array {
-					return array(
-						'label'        => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : '',
-						'scope'        => is_string( $metadata['scope'] ?? null ) ? $metadata['scope'] : '',
-						'target'       => is_string( $metadata['target'] ?? null ) ? $metadata['target'] : '',
-						'authority_id' => is_string( $metadata['authority_id'] ?? null ) ? $metadata['authority_id'] : '',
-						'secret'       => is_string( $secret ) ? $secret : '',
-					);
-				}
-
-				public function repository_webhook_settings_url( string $locator ): ?string {
-					unset( $locator );
-					return null;
-				}
-
-				public function authorize_webhook(
-					SignedWebhookVerification $verification,
-					string $repository_authority_id,
-					string $repository
-				): bool {
-					unset( $verification, $repository_authority_id, $repository );
-					return false;
-				}
-
-				public function repository_target_matches( string $target, string $repository_locator ): bool {
-					unset( $target, $repository_locator );
-					return false;
-				}
+		$policy  = new class( $provider, $scheme ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
+			public function __construct(
+				private readonly string $provider,
+				private readonly string $scheme
+			) {
 			}
-			: new class( $provider, $scheme ) implements ProviderWebhookPolicy, WebhookVerificationSchemePolicy {
-				public function __construct(
-					private string $provider,
-					private string $scheme
-				) {
-				}
 
-				public function get_provider(): ProviderCode {
-					return ProviderCode::parse( $this->provider );
-				}
+			public function get_provider(): ProviderCode {
+				return ProviderCode::parse( $this->provider );
+			}
 
-				public function get_retained_headers(): array {
-					return array();
-				}
+			public function get_retained_headers(): array {
+				return array();
+			}
 
-				public function get_signature_header(): string {
-					return 'webhook-signature';
-				}
+			public function get_signature_header(): string {
+				return 'webhook-signature';
+			}
 
-				public function get_verification_scheme(): string {
-					return $this->scheme;
-				}
+			public function get_verification_scheme(): string {
+				return $this->scheme;
+			}
 
-				public function normalize_webhook( array $metadata, mixed $secret ): array {
-					return array(
-						'label'        => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : '',
-						'scope'        => is_string( $metadata['scope'] ?? null ) ? $metadata['scope'] : 'repository',
-						'target'       => is_string( $metadata['target'] ?? null ) ? $metadata['target'] : '',
-						'authority_id' => is_string( $metadata['authority_id'] ?? null ) ? $metadata['authority_id'] : '',
-						'secret'       => is_string( $secret ) ? $secret : '',
-					);
-				}
+			public function normalize_webhook( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+				return array(
+					'label'        => is_string( $metadata['label'] ?? null ) ? $metadata['label'] : '',
+					'scope'        => is_string( $metadata['scope'] ?? null ) ? $metadata['scope'] : 'repository',
+					'target'       => is_string( $metadata['target'] ?? null ) ? $metadata['target'] : '',
+					'authority_id' => is_string( $metadata['authority_id'] ?? null ) ? $metadata['authority_id'] : '',
+					'secret'       => is_string( $secret ) ? $secret : '',
+				);
+			}
 
-				public function repository_webhook_settings_url( string $locator ): ?string {
-					unset( $locator );
-					return null;
-				}
+			public function repository_webhook_settings_url( string $locator ): ?string {
+				unset( $locator );
+				return null;
+			}
 
-				public function authorize_webhook(
-					SignedWebhookVerification $verification,
-					string $repository_authority_id,
-					string $repository
-				): bool {
-					unset( $verification, $repository_authority_id, $repository );
-					return false;
-				}
+			public function authorize_webhook( SignedWebhookVerification $verification, string $repository_authority_id, string $repository ): bool {
+				unset( $verification, $repository_authority_id, $repository );
+				return false;
+			}
 
-				public function repository_target_matches( string $target, string $repository_locator ): bool {
-					unset( $target, $repository_locator );
-					return false;
-				}
-			};
+			public function repository_target_matches( string $target, string $repository_locator ): bool {
+				unset( $target, $repository_locator );
+				return false;
+			}
+		};
 		$catalog->register( ProviderCode::parse( $provider ), null, $policy );
 
-		return $catalog;
+		return SecretsFileTestFactory::create( $this->path, array(), $catalog );
 	}
 }

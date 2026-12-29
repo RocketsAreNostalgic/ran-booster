@@ -25,6 +25,7 @@ use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\Secrets\SecretsFile;
 use RAN\Tests\RepositoryProvider\Support\SuppliesProviderDiagnostics;
+use RAN\Tests\Support\AssertsExceptions;
 use RAN\Tests\Support\TempDirectoryTrait;
 use RuntimeException;
 
@@ -33,6 +34,7 @@ use RuntimeException;
  * host-determining configuration field changes, at the storage boundary shared by all callers.
  */
 final class HostDeterminingCredentialRetentionTest extends TestCase {
+	use AssertsExceptions;
 	use TempDirectoryTrait;
 
 	private string $directory = '';
@@ -53,33 +55,18 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 
 	/** Owner edits retain the material tag, while moving hosts requires a fresh secret. */
 	public function test_blank_secret_allows_non_host_edits_and_refuses_host_determining_changes(): void {
-		$secrets = $this->self_hosted_secrets();
-
-		$id           = $secrets->save_credential(
-			'selfhosted',
-			'cred_selfhosted',
-			self::metadata( 'Initial instance', 'self-hosted', self::configuration() ),
-			'initial-secret-canary'
-		);
+		$secrets      = $this->self_hosted_secrets();
+		$id           = $secrets->save_credential( 'selfhosted', 'cred_selfhosted', self::metadata( 'Initial instance', 'self-hosted', self::configuration() ), 'initial-secret-canary' );
 		$original_tag = $secrets->credential_material_tag( 'selfhosted', $id );
 		self::assertIsString( $original_tag );
 
 		// 1. Editing label and non-host-determining fields with blank or omitted secret retains secret and tag.
-		foreach ( array( '', null ) as $index => $blank_secret ) {
-			$owner = 0 === $index ? 'beta' : 'gamma';
-			$secrets->save_credential(
-				'selfhosted',
-				$id,
-				self::metadata( 'Updated label ' . $owner, 'self-hosted', self::configuration( owner: $owner ) ),
-				$blank_secret
-			);
-
-			$material = $secrets->credential_material( 'selfhosted', $id );
-			self::assertIsArray( $material );
-			self::assertSame( 'initial-secret-canary', $material['secret'] );
-			self::assertSame( $owner, $material['configuration']['owner'] );
-			self::assertSame( 'https://git.one.example', $material['configuration']['instance_url'] );
-			self::assertSame( $original_tag, $secrets->credential_material_tag( 'selfhosted', $id ) );
+		foreach ( array(
+			'beta'  => '',
+			'gamma' => null,
+		) as $owner => $blank_secret ) {
+			$secrets->save_credential( 'selfhosted', $id, self::metadata( 'Updated label ' . $owner, 'self-hosted', self::configuration( owner: $owner ) ), $blank_secret );
+			self::assert_material( $secrets, $id, 'initial-secret-canary', 'https://git.one.example', $original_tag, $owner );
 		}
 
 		// 2. Changing, removing, or switching kind away from a host-determining field refuses blank/null secret retention.
@@ -89,26 +76,15 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 			self::metadata( 'Removed host', 'self-hosted', array( 'owner' => 'gamma' ) ),
 			self::metadata( 'Switched kind', 'cloud', array( 'owner' => 'gamma' ) ),
 		);
-
 		foreach ( $refused_mutations as $metadata ) {
 			foreach ( array( '', null ) as $blank_secret ) {
 				self::assert_retention_refused( $secrets, 'selfhosted', $id, $metadata, $blank_secret );
-
-				$material = $secrets->credential_material( 'selfhosted', $id );
-				self::assertIsArray( $material );
-				self::assertSame( 'initial-secret-canary', $material['secret'] );
-				self::assertSame( 'https://git.one.example', $material['configuration']['instance_url'] );
-				self::assertSame( $original_tag, $secrets->credential_material_tag( 'selfhosted', $id ) );
+				self::assert_material( $secrets, $id, 'initial-secret-canary', 'https://git.one.example', $original_tag );
 			}
 		}
 
 		// 3. Adding a host-determining field where none existed also refuses secret retention.
-		$secrets->save_credential(
-			'selfhosted',
-			'cred_optional_host',
-			self::metadata( 'No host yet', 'self-hosted', array( 'owner' => 'acme' ) ),
-			'optional-secret-canary'
-		);
+		$secrets->save_credential( 'selfhosted', 'cred_optional_host', self::metadata( 'No host yet', 'self-hosted', array( 'owner' => 'acme' ) ), 'optional-secret-canary' );
 		$added = self::metadata( 'Added host', 'self-hosted', self::configuration( 'https://git.added.example' ) );
 		foreach ( array( '', null ) as $blank_secret ) {
 			self::assert_retention_refused( $secrets, 'selfhosted', 'cred_optional_host', $added, $blank_secret );
@@ -116,47 +92,25 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 		self::assertArrayNotHasKey( 'instance_url', $secrets->credential_material( 'selfhosted', 'cred_optional_host' )['configuration'] ?? array() );
 
 		// 4. Supplying a fresh secret allows changing the host-determining field and rotates the material tag.
-		$secrets->save_credential(
-			'selfhosted',
-			$id,
-			self::metadata( 'Migrated instance', 'self-hosted', $migrated ),
-			'fresh-secret-canary'
-		);
-
-		$updated = $secrets->credential_material( 'selfhosted', $id );
-		self::assertIsArray( $updated );
-		self::assertSame( 'fresh-secret-canary', $updated['secret'] );
-		self::assertSame( 'https://git.two.example', $updated['configuration']['instance_url'] );
+		$secrets->save_credential( 'selfhosted', $id, self::metadata( 'Migrated instance', 'self-hosted', $migrated ), 'fresh-secret-canary' );
+		self::assert_material( $secrets, $id, 'fresh-secret-canary', 'https://git.two.example' );
 		self::assertNotSame( $original_tag, $secrets->credential_material_tag( 'selfhosted', $id ) );
 	}
 
 	/** Without a known policy, only a label change may retain the secret. */
 	public function test_unknown_provider_or_kind_policy_fails_closed_on_configuration_or_kind_changes(): void {
 		// 1. Unregistered provider: label-only edit preserves secret, but any config or kind edit refuses secret retention.
-		$empty_catalog = new ProviderSecretPolicyCatalog();
-		$unregistered  = SecretsFileTestFactory::create( $this->path, array(), $empty_catalog );
-		$unregistered->save_credential(
-			'offline',
-			'cred_offline',
-			self::metadata( 'Offline initial', 'pat', self::configuration() ),
-			'offline-secret-canary'
-		);
-
-		$unregistered->save_credential(
-			'offline',
-			'cred_offline',
-			self::metadata( 'Offline renamed only', 'pat', self::configuration() ),
-			''
-		);
+		$unregistered = SecretsFileTestFactory::create( $this->path, array(), new ProviderSecretPolicyCatalog() );
+		$unregistered->save_credential( 'offline', 'cred_offline', self::metadata( 'Offline initial', 'pat', self::configuration() ), 'offline-secret-canary' );
+		$unregistered->save_credential( 'offline', 'cred_offline', self::metadata( 'Offline renamed only', 'pat', self::configuration() ), '' );
 		self::assertSame( 'Offline renamed only', $unregistered->credential_material( 'offline', 'cred_offline' )['label'] ?? null );
 		self::assertSame( 'offline-secret-canary', $unregistered->credential_material( 'offline', 'cred_offline' )['secret'] ?? null );
 
-		$refused_unregistered = array(
+		foreach ( array(
 			self::metadata( 'Offline config mutated', 'pat', self::configuration( 'https://git.two.example' ) ),
 			self::metadata( 'Offline owner mutated', 'pat', self::configuration( owner: 'beta' ) ),
 			self::metadata( 'Offline kind mutated', 'oauth', self::configuration() ),
-		);
-		foreach ( $refused_unregistered as $metadata ) {
+		) as $metadata ) {
 			foreach ( array( '', null ) as $blank_secret ) {
 				self::assert_retention_refused( $unregistered, 'offline', 'cred_offline', $metadata, $blank_secret );
 			}
@@ -164,13 +118,7 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 
 		// 2. Registered provider with an unregistered/legacy kind also fails closed on config or kind change.
 		$secrets = $this->self_hosted_secrets();
-		$secrets->save_credential(
-			'selfhosted',
-			'cred_legacy_kind',
-			self::metadata( 'Legacy kind record', 'legacy-unregistered', array( 'endpoint' => 'https://legacy.one.example' ) ),
-			'legacy-secret-canary'
-		);
-
+		$secrets->save_credential( 'selfhosted', 'cred_legacy_kind', self::metadata( 'Legacy kind record', 'legacy-unregistered', array( 'endpoint' => 'https://legacy.one.example' ) ), 'legacy-secret-canary' );
 		foreach ( array(
 			self::metadata( 'Legacy mutated', 'legacy-unregistered', array( 'endpoint' => 'https://legacy.two.example' ) ),
 			self::metadata( 'Legacy switched to cloud', 'cloud', array( 'endpoint' => 'https://legacy.one.example' ) ),
@@ -182,12 +130,7 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 	/** Identical host keys do not permit reuse across hosted kinds. */
 	public function test_switching_between_host_determining_kinds_with_identical_field_keys_refuses_secret_retention(): void {
 		$secrets = $this->self_hosted_secrets();
-		$secrets->save_credential(
-			'selfhosted',
-			'cred_same_keys',
-			self::metadata( 'Self-hosted PAT', 'self-hosted', self::configuration() ),
-			'same-keys-secret-canary'
-		);
+		$secrets->save_credential( 'selfhosted', 'cred_same_keys', self::metadata( 'Self-hosted PAT', 'self-hosted', self::configuration() ), 'same-keys-secret-canary' );
 
 		$oauth = self::metadata( 'Self-hosted OAuth', 'self-hosted-oauth', self::configuration() );
 		foreach ( array( '', null ) as $blank_secret ) {
@@ -195,12 +138,7 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 		}
 
 		// Supplying a fresh secret permits switching between the two host-determining kinds.
-		$secrets->save_credential(
-			'selfhosted',
-			'cred_same_keys',
-			$oauth,
-			'fresh-oauth-secret-canary'
-		);
+		$secrets->save_credential( 'selfhosted', 'cred_same_keys', $oauth, 'fresh-oauth-secret-canary' );
 		$saved = $secrets->credential_material( 'selfhosted', 'cred_same_keys' );
 		self::assertSame( 'self-hosted-oauth', $saved['kind'] ?? null );
 		self::assertSame( 'fresh-oauth-secret-canary', $saved['secret'] ?? null );
@@ -215,26 +153,19 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 			array(
 				'label'         => 'Expired self-hosted',
 				'kind'          => 'self-hosted',
-				'configuration' => array(
-					'instance_url' => 'https://git.one.example',
-				),
+				'configuration' => array( 'instance_url' => 'https://git.one.example' ),
 				'self_destruct' => true,
 				'destroy_on'    => '2020-01-01',
 			),
 			'expired-secret-canary'
 		);
 
-		try {
-			$secrets->save_credential(
-				'selfhosted',
-				'cred_expired',
-				self::metadata( 'Resurrection attempt', 'self-hosted', array( 'instance_url' => 'https://git.two.example' ) ),
-				''
-			);
-			self::fail( 'Destroyed credential secret retention must fail closed.' );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'A destroyed repository credential secret cannot be retained.', $failure->getMessage() );
-		}
+		self::assert_throws(
+			RuntimeException::class,
+			static fn () => $secrets->save_credential( 'selfhosted', 'cred_expired', self::metadata( 'Resurrection attempt', 'self-hosted', array( 'instance_url' => 'https://git.two.example' ) ), '' ),
+			'Destroyed credential secret retention must fail closed.',
+			'A destroyed repository credential secret cannot be retained.'
+		);
 	}
 
 	/** Fixed-host changes still require a compatible token format. */
@@ -254,28 +185,36 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 				)
 			)
 		);
-		$id      = $secrets->save_credential(
-			'patcheck',
-			'cred_pat',
-			self::metadata( 'Classic token', 'classic', array() ),
-			'classic_token_value',
-			true
-		);
+		$id      = $secrets->save_credential( 'patcheck', 'cred_pat', self::metadata( 'Classic token', 'classic', array() ), 'classic_token_value', true );
 
 		// Neither kind selects a host, so the retained token must pass the new format check.
-		try {
-			$secrets->save_credential(
-				'patcheck',
-				$id,
-				self::metadata( 'Fine-grained token', 'fine-grained', array() ),
-				'',
-				true
-			);
-			self::fail( 'Changing credential kind with a retained mismatched secret must be rejected.' );
-		} catch ( InvalidCredentialInput $failure ) {
-			self::assertSame( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $failure->reason );
-		}
+		$failure = self::assert_throws(
+			InvalidCredentialInput::class,
+			static fn () => $secrets->save_credential( 'patcheck', $id, self::metadata( 'Fine-grained token', 'fine-grained', array() ), '', true ),
+			'Changing credential kind with a retained mismatched secret must be rejected.'
+		);
+		self::assertSame( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $failure->reason );
 		self::assertSame( 'classic', $secrets->credential_profiles( 'patcheck' )[ $id ]['kind'] ?? null );
+	}
+
+	private static function assert_material(
+		#[\SensitiveParameter] SecretsFile $secrets,
+		string $id,
+		#[\SensitiveParameter] string $expected_secret,
+		string $expected_url,
+		?string $expected_tag = null,
+		?string $expected_owner = null
+	): void {
+		$material = $secrets->credential_material( 'selfhosted', $id );
+		self::assertIsArray( $material );
+		self::assertSame( $expected_secret, $material['secret'] );
+		self::assertSame( $expected_url, $material['configuration']['instance_url'] );
+		if ( null !== $expected_owner ) {
+			self::assertSame( $expected_owner, $material['configuration']['owner'] );
+		}
+		if ( null !== $expected_tag ) {
+			self::assertSame( $expected_tag, $secrets->credential_material_tag( 'selfhosted', $id ) );
+		}
 	}
 
 	/** @return array{instance_url: string, owner: string} */
@@ -306,13 +245,13 @@ final class HostDeterminingCredentialRetentionTest extends TestCase {
 		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] ?string $blank_secret
 	): void {
-		try {
-			$secrets->save_credential( $provider, $id, $metadata, $blank_secret );
-			self::fail( 'Expected secret retention to be refused for ' . $metadata['label'] );
-		} catch ( InvalidCredentialInput $failure ) {
-			self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $failure->reason );
-			self::assertSame( 'Enter the credential secret again when changing a host setting.', $failure->getMessage() );
-		}
+		$failure = self::assert_throws(
+			InvalidCredentialInput::class,
+			static fn () => $secrets->save_credential( $provider, $id, $metadata, $blank_secret ),
+			'Expected secret retention to be refused for ' . $metadata['label'],
+			'Enter the credential secret again when changing a host setting.'
+		);
+		self::assertSame( InvalidCredentialInput::INVALID_CONFIGURATION, $failure->reason );
 	}
 
 	/** Both hosted kinds share a host key, while cloud has only an owner. */

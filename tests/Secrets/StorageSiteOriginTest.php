@@ -233,12 +233,11 @@ final class StorageSiteOriginTest extends TestCase {
 		$booster = new Booster( $container );
 
 		// Same site, unrecorded, and unavailable storage: Site Health registers nothing.
-		$same_site_tests = $booster->register_site_health_tests( array( 'direct' => array() ) );
-		self::assertIsArray( $same_site_tests );
-		self::assertArrayNotHasKey( 'ran_booster_storage_site_origin', $same_site_tests['direct'] );
-		$unavailable_tests = ( new Booster( new CoreContainer() ) )->register_site_health_tests( array( 'direct' => array() ) );
-		self::assertIsArray( $unavailable_tests );
-		self::assertArrayNotHasKey( 'ran_booster_storage_site_origin', $unavailable_tests['direct'] );
+		foreach ( array( $booster, new Booster( new CoreContainer() ) ) as $instance ) {
+			$registered = $instance->register_site_health_tests( array( 'direct' => array() ) );
+			self::assertIsArray( $registered );
+			self::assertArrayNotHasKey( 'ran_booster_storage_site_origin', $registered['direct'] );
+		}
 
 		// Hook registration runs even on non-admin WP-Cron requests without eagerly resolving storage.
 		$GLOBALS['ran_booster_runtime_actions'] = array();
@@ -347,8 +346,8 @@ final class StorageSiteOriginTest extends TestCase {
 				return $this->configured_file;
 			}
 
-			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInExtendedClassAfterLastUsed -- Disposable temp-dir fixture bypasses host-boundary validation.
 			protected function validate_configured_candidate( string $candidate, bool $operator_configured = false, bool $verified_automatic = false ): bool {
+				unset( $candidate, $operator_configured, $verified_automatic );
 				return true;
 			}
 		};

@@ -351,6 +351,17 @@ $managed_package_url        = '' === $managed_package_identifier
 		) + array_map( 'rawurlencode', $package_return_args ?? array() ),
 		$admin_url
 	);
+// Explicit canonical action excludes transient ran_booster_release_* PRG query params on POST.
+$create_form_action_args = array(
+	'page' => $package_view->get_create_page_slug(),
+);
+if ( '' !== $selected_connect ) {
+	$create_form_action_args['connect'] = rawurlencode( $selected_connect );
+}
+$create_form_action_url = add_query_arg(
+	$create_form_action_args + array_map( 'rawurlencode', is_array( $package_return_args ?? null ) ? $package_return_args : array() ),
+	$admin_url
+);
 
 ?>
 <header class="ran-booster-package-settings__heading ran-booster-identity-header">
@@ -383,7 +394,7 @@ $managed_package_url        = '' === $managed_package_identifier
 		<?php } ?>
 		<form
 			id="ran-booster-package-create-form"
-			action=""
+			action="<?php echo esc_url( $create_form_action_url ); ?>"
 			method="POST"
 			novalidate
 			data-ran-booster-package-mutation

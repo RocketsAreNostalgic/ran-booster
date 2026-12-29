@@ -6163,7 +6163,9 @@ function initializeCreateReleaseWorkflow() {
 			branchInput.disabled = releaseSelected;
 		}
 	};
-	let userSelectedSource = false;
+	let userSelectedSource = Boolean(
+		form.hasAttribute?.('data-ran-booster-attempted')
+	);
 	let programmaticSourceSwitch = false;
 	let installInFlight = false;
 	let activeInspectBusy = null;
@@ -8501,7 +8503,7 @@ function initializeCreateReleaseWorkflow() {
 	});
 
 	if (isRepositoryFound()) {
-		scheduleDiscovery({ autoSelect: true });
+		scheduleDiscovery({ autoSelect: !userSelectedSource });
 	} else {
 		showWaitingForRepository();
 	}

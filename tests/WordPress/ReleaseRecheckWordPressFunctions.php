@@ -1,4 +1,9 @@
 <?php
+/**
+ * Namespaced WordPress site-option and site-transient doubles for ReleaseRecheck tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -9,38 +14,13 @@ if ( ! function_exists( __NAMESPACE__ . '\\get_site_option' ) ) {
 		if ( true === ( $GLOBALS['ran_booster_recheck_read_failure'] ?? false ) ) {
 			throw new \RuntimeException( 'Transient read failed.' );
 		}
-		if ( str_starts_with( $option, '_site_transient_' ) ) {
-			$name = substr( $option, strlen( '_site_transient_' ) );
-
-			return $GLOBALS['ran_booster_recheck_transients'][ $name ] ?? $default_value;
-		}
-
-		return $default_value;
+		return str_starts_with( $option, '_site_transient_' ) ? ( $GLOBALS['ran_booster_recheck_transients'][ substr( $option, 16 ) ] ?? $default_value ) : $default_value;
 	}
 }
 
 if ( ! function_exists( __NAMESPACE__ . '\\update_site_option' ) ) {
 	function update_site_option( string $option, mixed $value ): bool {
-		if ( true === ( $GLOBALS['ran_booster_recheck_write_failure'] ?? false ) ) {
-			throw new \RuntimeException( 'Transient write failed.' );
-		}
-		$name                                 = str_starts_with( $option, '_site_transient_' )
-			? substr( $option, strlen( '_site_transient_' ) )
-			: $option;
-		$GLOBALS['ran_booster_recheck_set'][] = array(
-			'name'  => $name,
-			'value' => $value,
-		);
-		$write_result                         = $GLOBALS['ran_booster_recheck_write_result'] ?? true;
-		if ( is_callable( $write_result ) ) {
-			$write_result = (bool) $write_result( $name, $value );
-		}
-		if ( false === $write_result ) {
-			return false;
-		}
-		$GLOBALS['ran_booster_recheck_transients'][ $name ] = $value;
-
-		return true;
+		return set_site_transient( str_starts_with( $option, '_site_transient_' ) ? substr( $option, 16 ) : $option, $value );
 	}
 }
 
@@ -50,11 +30,7 @@ if ( ! function_exists( __NAMESPACE__ . '\\get_site_transient' ) ) {
 			throw new \RuntimeException( 'Transient read failed.' );
 		}
 		$value = $GLOBALS['ran_booster_recheck_transients'][ $name ] ?? false;
-		if ( is_callable( $GLOBALS['ran_booster_recheck_read_filter'] ?? null ) ) {
-			return ( $GLOBALS['ran_booster_recheck_read_filter'] )( $value, $name );
-		}
-
-		return $value;
+		return is_callable( $GLOBALS['ran_booster_recheck_read_filter'] ?? null ) ? ( $GLOBALS['ran_booster_recheck_read_filter'] )( $value, $name ) : $value;
 	}
 }
 
@@ -76,7 +52,6 @@ if ( ! function_exists( __NAMESPACE__ . '\\set_site_transient' ) ) {
 			return false;
 		}
 		$GLOBALS['ran_booster_recheck_transients'][ $name ] = $value;
-
 		return true;
 	}
 }
@@ -88,7 +63,6 @@ if ( ! function_exists( __NAMESPACE__ . '\\delete_site_transient' ) ) {
 		}
 		unset( $GLOBALS['ran_booster_recheck_transients'][ $name ] );
 		$GLOBALS['ran_booster_recheck_deleted'][] = $name;
-
 		return true;
 	}
 }

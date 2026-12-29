@@ -14,16 +14,18 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\Deployment\WordPressWorkerWakeup;
 use RAN\Runtime\UnsupportedMultisiteBootstrap;
+use RAN\Tests\Support\AssertsExceptions;
 
 /** Verifies that converted Multisite boots only the recovery allowlist, lifecycle guards, and capability-gated notice. */
 final class BootstrapRuntimeQuarantineTest extends TestCase {
+	use AssertsExceptions;
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function test_converted_multisite_quarantine_allowlist_lifecycle_and_notice(): void {
-		self::assertFalse( defined( 'WPINC' ) );
-		self::assertFalse( defined( 'ABSPATH' ) );
-		self::assertFalse( defined( 'RAN_BOOSTER_RUNTIME_MODE' ) );
+		foreach ( array( 'WPINC', 'ABSPATH', 'RAN_BOOSTER_RUNTIME_MODE' ) as $constant ) {
+			self::assertFalse( defined( $constant ) );
+		}
 
 		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise the WordPress-owned constant without changing its runtime identity.
@@ -48,19 +50,15 @@ final class BootstrapRuntimeQuarantineTest extends TestCase {
 	}
 
 	private static function assert_recovery_allowlist_and_textdomain( string $plugin_file ): void {
-		self::assertSame( 'multisite_unsupported', constant( 'RAN_BOOSTER_RUNTIME_MODE' ) );
+		self::assertSame( array( 'multisite_unsupported', false ), array( constant( 'RAN_BOOSTER_RUNTIME_MODE' ), function_exists( 'ran_booster' ) ) );
 		self::assertArrayHasKey( $plugin_file, $GLOBALS['ran_booster_activation_callbacks'] );
 		self::assertArrayHasKey( $plugin_file, $GLOBALS['ran_booster_deactivation_callbacks'] );
-		self::assertFalse( function_exists( 'ran_booster' ) );
 		self::assertArrayNotHasKey( 'ran_booster_instance', $GLOBALS );
 
 		$actions = $GLOBALS['ran_booster_bootstrap_actions'];
-		self::assertCount( 2, $actions );
 		self::assertSame( array( 'init', 'network_admin_notices' ), array_column( $actions, 'hook' ) );
 		self::assertInstanceOf( UnsupportedMultisiteBootstrap::class, $actions[1]['callback'][0] );
-		self::assertSame( 'render_notice', $actions[1]['callback'][1] );
-		self::assertSame( array(), $GLOBALS['ran_booster_bootstrap_filters'] );
-		self::assertSame( array(), $GLOBALS['ran_booster_fired_actions'] );
+		self::assertSame( array( 'render_notice', array(), array() ), array( $actions[1]['callback'][1], $GLOBALS['ran_booster_bootstrap_filters'], $GLOBALS['ran_booster_fired_actions'] ) );
 
 		$actions[0]['callback']();
 		self::assertSame(
@@ -79,21 +77,14 @@ final class BootstrapRuntimeQuarantineTest extends TestCase {
 		foreach ( array( 'admin_init', 'admin_menu', 'network_admin_menu', 'rest_api_init', WordPressWorkerWakeup::HOOK ) as $prohibited_hook ) {
 			self::assertNotContains( $prohibited_hook, $action_hooks );
 		}
-		self::assertSame(
-			array(),
-			array_values( array_filter( $action_hooks, static fn ( string $hook ): bool => str_starts_with( $hook, 'wp_ajax_' ) ) )
-		);
+		self::assertSame( array(), array_values( array_filter( $action_hooks, static fn ( string $hook ): bool => str_starts_with( $hook, 'wp_ajax_' ) ) ) );
 		self::assertNotContains( 'http_request_args', $filter_hooks );
 		self::assertSame( array(), $GLOBALS['ran_booster_fired_actions'] );
 	}
 
 	private static function assert_unsupported_lifecycle( string $plugin_file ): void {
-		try {
-			$GLOBALS['ran_booster_activation_callbacks'][ $plugin_file ]();
-			self::fail( 'Unsupported Multisite activation must stop through wp_die().' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertStringContainsString( 'does not support WordPress Multisite', $failure->getMessage() );
-		}
+		$failure = self::assert_throws( \RuntimeException::class, $GLOBALS['ran_booster_activation_callbacks'][ $plugin_file ], 'Unsupported Multisite activation must stop through wp_die().' );
+		self::assertStringContainsString( 'does not support WordPress Multisite', $failure->getMessage() );
 
 		$GLOBALS['ran_booster_deactivation_callbacks'][ $plugin_file ]();
 		self::assertSame(
@@ -121,18 +112,8 @@ final class BootstrapRuntimeQuarantineTest extends TestCase {
 				$notice();
 			}
 		);
-
-		foreach (
-			array(
-				'does not support WordPress Multisite',
-				'does not intentionally change shared plugin or theme files',
-				'Do not delete Booster tables',
-				'may still be updated manually through WordPress Updates',
-				'is-dismissible',
-				plugin_dir_url( $plugin_file ) . 'views/multisite-recovery.html',
-			) as $expected_fragment
-		) {
-			self::assertStringContainsString( $expected_fragment, $output );
+		foreach ( array( 'does not support WordPress Multisite', 'does not intentionally change shared plugin or theme files', 'Do not delete Booster tables', 'may still be updated manually through WordPress Updates', 'is-dismissible', plugin_dir_url( $plugin_file ) . 'views/multisite-recovery.html' ) as $expected ) {
+			self::assertStringContainsString( $expected, $output );
 		}
 		self::assertSame( 1, substr_count( $output, 'data-ran-booster-unsupported-multisite-notice' ) );
 		self::assertStringNotContainsString( 'ran-booster-plugins', $output );
@@ -142,14 +123,9 @@ final class BootstrapRuntimeQuarantineTest extends TestCase {
 		self::assertTrue( ob_start() );
 		try {
 			$callback();
-		} catch ( \Throwable $failure ) {
+			return (string) ob_get_contents();
+		} finally {
 			ob_end_clean();
-			throw $failure;
 		}
-
-		$output = ob_get_clean();
-		self::assertIsString( $output );
-
-		return $output;
 	}
 }

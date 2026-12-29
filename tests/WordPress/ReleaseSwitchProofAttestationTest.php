@@ -1,4 +1,9 @@
 <?php
+/**
+ * Attestation and AST signature-contract tests for installed-runtime release proofs.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -15,10 +20,13 @@ use PhpParser\ParserFactory;
 use RAN\AddOn\ReleaseTracking\NativeProspectiveReleaseFacade;
 use RAN\AddOn\ReleaseTracking\NativeReleaseTrackingFacade;
 use RAN\Internal\ReleaseManagement\ProspectiveReleaseCandidateReader;
+use RAN\Tests\Support\TempDirectoryTrait;
 use ReflectionMethod;
 use ZipArchive;
 
+/** Verifies ReleaseSwitchProof byte attestation and installed-runtime proof facade call signatures. */
 final class ReleaseSwitchProofAttestationTest extends TestCase {
+	use TempDirectoryTrait;
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
@@ -26,97 +34,63 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 		define( 'RAN_BOOSTER_RELEASE_SWITCH_PROOF_LIBRARY_ONLY', true );
 		require_once __DIR__ . '/native-release-install-proof/ReleaseSwitchProof.php';
 
-		$directory = sys_get_temp_dir() . '/ran-release-attest-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated temporary directory owned by this test.
-		self::assertTrue( mkdir( $directory, 0700 ) );
+		$directory = $this->make_temp_dir( 'ran-release-attest-' );
 		$zip_path  = $directory . '/core.zip';
 		$file_path = $directory . '/present.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write fixture bytes owned by this test.
+		self::assertNotFalse( file_put_contents( $file_path, "<?php\nreturn 1;\n" ) );
 
+		$zip = new ZipArchive();
+		self::assertTrue( $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
+		self::assertTrue( $zip->addFromString( 'ran-booster/present.php', "<?php\nreturn 1;\n" ) );
+		self::assertTrue( $zip->addFromString( 'ran-booster/other.php', "<?php\nreturn 2;\n" ) );
+		self::assertTrue( $zip->close() );
+
+		$reader = new ZipArchive();
+		self::assertTrue( $reader->open( $zip_path, ZipArchive::RDONLY ) );
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write fixture bytes owned by this test.
-			self::assertNotFalse( file_put_contents( $file_path, "<?php\nreturn 1;\n" ) );
-			$zip = new ZipArchive();
-			self::assertTrue( $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
-			self::assertTrue( $zip->addFromString( 'ran-booster/present.php', "<?php\nreturn 1;\n" ) );
-			self::assertTrue( $zip->addFromString( 'ran-booster/other.php', "<?php\nreturn 2;\n" ) );
-			self::assertTrue( $zip->close() );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local fixture file bytes for attestation comparison.
+			$present = file_get_contents( $file_path );
+			$entry   = $reader->getFromName( 'ran-booster/present.php' );
+			$other   = $reader->getFromName( 'ran-booster/other.php' );
+			$missing = $reader->getFromName( 'ran-booster/missing.php' );
 
-			$reader = new ZipArchive();
-			self::assertTrue( $reader->open( $zip_path, ZipArchive::RDONLY ) );
-			try {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local fixture file bytes for attestation comparison.
-				$present_bytes = file_get_contents( $file_path );
-				$entry_bytes   = $reader->getFromName( 'ran-booster/present.php' );
-				$other_bytes   = $reader->getFromName( 'ran-booster/other.php' );
-				$missing_entry = $reader->getFromName( 'ran-booster/missing.php' );
-
-				self::assertTrue( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $entry_bytes, $present_bytes ) );
-				self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $other_bytes, $present_bytes ) );
-				self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $missing_entry, $present_bytes ) );
-				self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $entry_bytes, false ) );
-				self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $missing_entry, false ) );
-			} finally {
-				$reader->close();
-			}
+			self::assertTrue( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $entry, $present ) );
+			self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $other, $present ) );
+			self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $missing, $present ) );
+			self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $entry, false ) );
+			self::assertFalse( \RAN_Booster_ReleaseSwitchProof::archive_bytes_match( $missing, false ) );
 		} finally {
-			foreach ( array( $file_path, $zip_path ) as $path ) {
-				if ( is_file( $path ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove fixture files owned by this test.
-					unlink( $path );
-				}
-			}
-			if ( is_dir( $directory ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove temporary directory owned by this test.
-				rmdir( $directory );
-			}
+			$reader->close();
 		}
 	}
 
-	/**
-	 * Verify installed-runtime proof scripts call the current internal release facade
-	 * signatures and never shift a removed wp_create_nonce() argument into optional
-	 * target-identifier parameters.
-	 */
+	/** Verify installed-runtime proof scripts match current facade signatures without shifted nonces. */
 	public function test_installed_release_proofs_match_current_facade_signatures_without_shifted_nonces(): void {
-		$root    = dirname( __DIR__, 2 );
-		$parser  = ( new ParserFactory() )->createForNewestSupportedVersion();
-		$finder  = new NodeFinder();
-		$facades = array(
+		$root        = dirname( __DIR__, 2 );
+		$parser      = ( new ParserFactory() )->createForNewestSupportedVersion();
+		$finder      = new NodeFinder();
+		$facades     = array(
 			NativeProspectiveReleaseFacade::class    => NativeProspectiveReleaseFacade::class,
 			NativeReleaseTrackingFacade::class       => NativeReleaseTrackingFacade::class,
 			ProspectiveReleaseCandidateReader::class => ProspectiveReleaseCandidateReader::class,
 		);
-		$files   = array(
+		$prospective = array(
+			ProspectiveReleaseCandidateReader::class . '::read' => 3,
+			NativeProspectiveReleaseFacade::class . '::inspect' => 5,
+			NativeProspectiveReleaseFacade::class . '::install' => 6,
+		);
+		$files       = array(
 			'tests/WordPress/native-release-install-proof/ReleaseSwitchProof.php' => array(
 				'fresh_start' => array(
 					NativeProspectiveReleaseFacade::class . '::inspect' => 5,
 					NativeProspectiveReleaseFacade::class . '::install' => 6,
 				),
-				'readback'    => array(
-					NativeReleaseTrackingFacade::class . '::refresh' => 3,
-				),
+				'readback'    => array( NativeReleaseTrackingFacade::class . '::refresh' => 3 ),
 			),
-			'tests/WordPress/public-release-installed-smoke.php'                  => array(
-				'<top>' => array(
-					ProspectiveReleaseCandidateReader::class . '::read' => 3,
-					NativeProspectiveReleaseFacade::class . '::inspect' => 5,
-					NativeProspectiveReleaseFacade::class . '::install' => 6,
-				),
-			),
-			'tests/WordPress/release-capability-installed-smoke.php'              => array(
-				'<top>' => array(
-					ProspectiveReleaseCandidateReader::class . '::read' => 3,
-					NativeProspectiveReleaseFacade::class . '::inspect' => 5,
-					NativeProspectiveReleaseFacade::class . '::install' => 6,
-				),
-			),
-			'tests/Integration/phase-4.4-core-disposable-harness.php'             => array(
-				'ran_booster_phase44_prospective' => array(
-					ProspectiveReleaseCandidateReader::class . '::read' => 3,
-					NativeProspectiveReleaseFacade::class . '::inspect' => 5,
-					NativeProspectiveReleaseFacade::class . '::install' => 6,
-				),
-			),
+			'tests/WordPress/public-release-installed-smoke.php'                  => array( '<top>' => $prospective ),
+			'tests/WordPress/release-capability-installed-smoke.php'              => array( '<top>' => $prospective ),
+			'tests/Integration/phase-4.4-core-disposable-harness.php'             => array( 'ran_booster_phase44_prospective' => $prospective ),
 			'tests/WordPress/core-published-adoption-proof.php'                   => array(
 				'<top>' => array(
 					NativeProspectiveReleaseFacade::class . '::nonce_action' => 2,
@@ -132,17 +106,9 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 			$ast = $parser->parse( $source );
 			self::assertIsArray( $ast, $relative );
 
-			$traverser = new NodeTraverser();
-			$traverser->addVisitor( new NameResolver() );
-			$ast = $traverser->traverse( $ast );
-
-			$top_stmts = array_values(
-				array_filter(
-					$ast,
-					static fn ( Node $stmt ): bool => ! $stmt instanceof Node\Stmt\ClassLike && ! $stmt instanceof Node\Stmt\Function_
-				)
-			);
-			$scopes    = array( '<top>' => $top_stmts );
+			$traverser = new NodeTraverser( new NameResolver() );
+			$ast       = $traverser->traverse( $ast );
+			$scopes    = array( '<top>' => array_values( array_filter( $ast, static fn ( Node $stmt ): bool => ! $stmt instanceof Node\Stmt\ClassLike && ! $stmt instanceof Node\Stmt\Function_ ) ) );
 			foreach ( $finder->findInstanceOf( $ast, Node\Stmt\ClassMethod::class ) as $method ) {
 				$scopes[ $method->name->toString() ] = $method->stmts ?? array();
 			}
@@ -154,22 +120,18 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 			foreach ( $scopes as $scope_name => $stmts ) {
 				$bindings = array();
 				foreach ( $finder->findInstanceOf( $stmts, Node\Expr\Assign::class ) as $assign ) {
-					if ( ! $assign->var instanceof Node\Expr\Variable || ! is_string( $assign->var->name ) ) {
-						continue;
-					}
-					$resolved = self::resolved_facade_class( $assign->expr, $facades );
-					if ( null !== $resolved ) {
-						$bindings[ $assign->var->name ] = $resolved;
+					if ( $assign->var instanceof Node\Expr\Variable && is_string( $assign->var->name ) ) {
+						$resolved = self::resolved_facade_class( $assign->expr, $facades );
+						if ( null !== $resolved ) {
+							$bindings[ $assign->var->name ] = $resolved;
+						}
 					}
 				}
 				if ( array() === $bindings ) {
 					continue;
 				}
 				foreach ( $finder->findInstanceOf( $stmts, Node\Expr\MethodCall::class ) as $call ) {
-					if ( ! $call->var instanceof Node\Expr\Variable
-						|| ! is_string( $call->var->name )
-						|| ! isset( $bindings[ $call->var->name ] )
-						|| ! $call->name instanceof Node\Identifier ) {
+					if ( ! $call->var instanceof Node\Expr\Variable || ! is_string( $call->var->name ) || ! isset( $bindings[ $call->var->name ] ) || ! $call->name instanceof Node\Identifier ) {
 						continue;
 					}
 					$class      = $bindings[ $call->var->name ];
@@ -177,30 +139,22 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 					$reflection = new ReflectionMethod( $class, $method );
 					$arg_count  = count( $call->args );
 					$label      = sprintf( '%s (%s): %s::%s()', $relative, $scope_name, $class, $method );
-
 					self::assertGreaterThanOrEqual( $reflection->getNumberOfRequiredParameters(), $arg_count, $label );
 					self::assertLessThanOrEqual( $reflection->getNumberOfParameters(), $arg_count, $label );
-
 					if ( 'nonce_action' !== $method ) {
 						foreach ( $call->args as $argument ) {
-							if ( ! $argument instanceof Node\Arg ) {
-								continue;
+							if ( $argument instanceof Node\Arg ) {
+								self::assertFalse( self::contains_nonce_argument( $finder, $argument->value ), 'Stale nonce passed to ' . $label );
 							}
-							self::assertFalse( self::contains_nonce_argument( $finder, $argument->value ), 'Stale nonce passed to ' . $label );
 						}
 					}
-
 					$observed[ $scope_name ][ $class . '::' . $method ] = $arg_count;
 				}
 			}
 
 			foreach ( $expected_scopes as $scope_name => $expected_calls ) {
 				foreach ( $expected_calls as $signature => $expected_args ) {
-					self::assertSame(
-						$expected_args,
-						$observed[ $scope_name ][ $signature ] ?? null,
-						sprintf( '%s (%s) must call %s with %d arguments.', $relative, $scope_name, $signature, $expected_args )
-					);
+					self::assertSame( $expected_args, $observed[ $scope_name ][ $signature ] ?? null, sprintf( '%s (%s) must call %s with %d arguments.', $relative, $scope_name, $signature, $expected_args ) );
 				}
 			}
 		}
@@ -211,16 +165,9 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 	 * @return class-string|null
 	 */
 	private static function resolved_facade_class( Node\Expr $expr, array $facades ): ?string {
-		if ( ! $expr instanceof Node\Expr\MethodCall
-			|| ! $expr->name instanceof Node\Identifier
-			|| ! in_array( $expr->name->toString(), array( 'make', 'service' ), true )
-			|| 1 !== count( $expr->args )
-			|| ! $expr->args[0] instanceof Node\Arg
-			|| ! $expr->args[0]->value instanceof Node\Expr\ClassConstFetch
-			|| ! $expr->args[0]->value->class instanceof Node\Name ) {
+		if ( ! $expr instanceof Node\Expr\MethodCall || ! $expr->name instanceof Node\Identifier || ! in_array( $expr->name->toString(), array( 'make', 'service' ), true ) || 1 !== count( $expr->args ) || ! $expr->args[0] instanceof Node\Arg || ! $expr->args[0]->value instanceof Node\Expr\ClassConstFetch || ! $expr->args[0]->value->class instanceof Node\Name ) {
 			return null;
 		}
-
 		return $facades[ $expr->args[0]->value->class->toString() ] ?? null;
 	}
 
@@ -233,7 +180,6 @@ final class ReleaseSwitchProofAttestationTest extends TestCase {
 				return true;
 			}
 		}
-
 		return false;
 	}
 }

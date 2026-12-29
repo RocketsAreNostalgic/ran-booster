@@ -39,12 +39,7 @@ final class BoosterServiceCallbackTest extends TestCase {
 		) as $scenario => $service ) {
 			$resolutions = 0;
 			$registered  = self::boot_with_purger( $service, $resolutions );
-			self::assert_throws(
-				LogicException::class,
-				static fn (): mixed => ( $registered['callback'] )(),
-				"An invalid service callback was invoked ({$scenario}).",
-				'Core service does not provide a callable hook.'
-			);
+			self::assert_throws( LogicException::class, static fn (): mixed => ( $registered['callback'] )(), "An invalid service callback was invoked ({$scenario}).", 'Core service does not provide a callable hook.' );
 			self::assertSame( 1, $resolutions, $scenario );
 		}
 
@@ -59,8 +54,7 @@ final class BoosterServiceCallbackTest extends TestCase {
 				public int $calls = 0;
 				/** @param array<array-key, mixed> $arguments */
 				public function __call( string $method, array $arguments ): void {
-					TestCase::assertSame( 'purge', $method );
-					TestCase::assertSame( array(), $arguments );
+					TestCase::assertSame( array( 'purge', array() ), array( $method, $arguments ) );
 					++$this->calls;
 				}
 			},
@@ -76,14 +70,11 @@ final class BoosterServiceCallbackTest extends TestCase {
 				}
 			);
 			$registered = self::boot_with_purger( $service, $resolutions, $container );
-			self::assertSame( 0, $dispatcher_resolutions, $label );
-			self::assertSame( 1, $registered['acceptedArgs'], $label );
+			self::assertSame( array( 0, 1 ), array( $dispatcher_resolutions, $registered['acceptedArgs'] ), $label );
 			self::assertIsCallable( $registered['callback'], $label );
 			( $registered['callback'] )();
 			( $registered['callback'] )();
-			self::assertSame( 1, $resolutions, $label );
-			self::assertSame( 2, $service->calls, $label );
-			self::assertSame( 0, $dispatcher_resolutions, $label );
+			self::assertSame( array( 1, 2, 0 ), array( $resolutions, $service->calls, $dispatcher_resolutions ), $label );
 		}
 
 		self::assert_default_bootstrap_predicates();
@@ -95,21 +86,12 @@ final class BoosterServiceCallbackTest extends TestCase {
 		require dirname( __DIR__ ) . '/Support/BootstrapRuntimeWordPressFunctions.php';
 		// phpcs:ignore Squiz.PHP.Eval.Discouraged -- Isolated process supplies exact non-admin front-end and WP-CLI predicates.
 		eval( 'function is_admin(): bool { return false; } function wp_doing_ajax(): bool { return false; }' );
-		self::assertFalse( is_admin() );
-		self::assertFalse( wp_doing_ajax() );
-		self::assertFalse( defined( 'WP_CLI' ) );
+		self::assertSame( array( false, false, false ), array( is_admin(), wp_doing_ajax(), defined( 'WP_CLI' ) ) );
 
 		$forbid_admin = static function ( string $message ): CoreContainer {
 			$container = new CoreContainer();
 			$forbidden = static fn (): never => throw new RuntimeException( $message );
-			foreach ( array(
-				\RAN\Dashboard::class,
-				\RAN\Dispatcher::class,
-				CredentialSelfDestructPurger::class,
-				\RAN\Admin\PackageAdminController::class,
-				\RAN\Admin\DeploymentAdminPresenter::class,
-				\RAN\Admin\ManagedPluginFailureRows::class,
-			) as $service ) {
+			foreach ( array( \RAN\Dashboard::class, \RAN\Dispatcher::class, CredentialSelfDestructPurger::class, \RAN\Admin\PackageAdminController::class, \RAN\Admin\DeploymentAdminPresenter::class, \RAN\Admin\ManagedPluginFailureRows::class ) as $service ) {
 				$container->bind( $service, $forbidden );
 			}
 			return $container;
@@ -117,16 +99,12 @@ final class BoosterServiceCallbackTest extends TestCase {
 
 		self::reset_bootstrap_globals();
 		( new Booster( $forbid_admin( 'Admin service must not resolve on a front-end request.' ) ) )->init();
-		self::assertSame(
-			array( 'wp_scheduled_delete', 'wp_update_plugins', 'activate_plugin', 'rest_api_init', \RAN\Deployment\WordPressWorkerWakeup::HOOK ),
-			array_column( $GLOBALS['ran_booster_bootstrap_actions'], 'hook' )
-		);
+		self::assertSame( array( 'wp_scheduled_delete', 'wp_update_plugins', 'activate_plugin', 'rest_api_init', \RAN\Deployment\WordPressWorkerWakeup::HOOK ), array_column( $GLOBALS['ran_booster_bootstrap_actions'], 'hook' ) );
 
 		self::reset_bootstrap_globals();
 		$GLOBALS['ran_booster_bootstrap_multisite'] = false;
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Exercise WP-CLI's own runtime constant.
 		define( 'WP_CLI', true );
-
 		( new Booster( $forbid_admin( 'WP-CLI init() must not eagerly resolve Dashboard or hooked controllers.' ) ) )->init();
 		$wp_cli_hooks = array_column( $GLOBALS['ran_booster_bootstrap_actions'], 'hook' );
 		foreach ( array( 'admin_menu', 'admin_enqueue_scripts', 'admin_init', 'rest_api_init' ) as $hook ) {
@@ -146,17 +124,13 @@ final class BoosterServiceCallbackTest extends TestCase {
 			}
 		);
 		( new Booster( $container ) )->init();
-		self::assertSame( 0, $resolutions, 'init() must not eagerly resolve hooked services.' );
 		$registered = $GLOBALS['ran_booster_bootstrap_actions'][0];
-		self::assertSame( 'admin_init', $registered['hook'] );
-		self::assertSame( 1, $registered['priority'] );
+		self::assertSame( array( 0, 'admin_init', 1 ), array( $resolutions, $registered['hook'], $registered['priority'] ) );
 		return $registered;
 	}
 
 	private static function assert_default_bootstrap_predicates(): void {
-		self::assertFalse( function_exists( 'is_admin' ) );
-		self::assertFalse( function_exists( 'wp_doing_ajax' ) );
-		self::assertFalse( defined( 'WP_CLI' ) );
+		self::assertSame( array( false, false, false ), array( function_exists( 'is_admin' ), function_exists( 'wp_doing_ajax' ), defined( 'WP_CLI' ) ) );
 	}
 
 	private static function reset_bootstrap_globals(): void {

@@ -1,4 +1,9 @@
 <?php
+/**
+ * WordPress runtime function doubles for ManagedReleaseRuntimeTestCase suites.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -35,31 +40,20 @@ if ( ! function_exists( 'doing_action' ) ) {
 
 if ( ! function_exists( 'add_action' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function add_action(
-		string $hook,
-		callable $callback,
-		int $priority = 10,
-		int $accepted_args = 1
-	): bool {
+	function add_action( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 		$GLOBALS['ran_booster_runtime_actions'][] = array(
 			'hook'         => $hook,
 			'callback'     => $callback,
 			'priority'     => $priority,
 			'acceptedArgs' => $accepted_args,
 		);
-
 		return true;
 	}
 }
 
 if ( ! function_exists( 'add_filter' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function double must retain the host-owned name.
-	function add_filter(
-		string $hook,
-		callable $callback,
-		int $priority = 10,
-		int $accepted_args = 1
-	): bool {
+	function add_filter( string $hook, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 		return add_action( $hook, $callback, $priority, $accepted_args );
 	}
 }

@@ -9,18 +9,19 @@ declare(strict_types=1);
 
 namespace RAN\Tests\WordPress;
 
-use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use RAN\Tests\Support\TempDirectoryTrait;
 use RAN\WordPress\CoreSelfUpdatePolicy;
 
 /** Verifies fail-closed Core self-update admission across release markers, VCS indicators, constants, and bootstrap hooks. */
 #[CoversClass( CoreSelfUpdatePolicy::class )]
 final class CoreSelfUpdatePolicyTest extends TestCase {
+	use TempDirectoryTrait;
 
 	private string $directory   = '';
 	private string $plugin_file = '';
@@ -29,28 +30,13 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 	#[Before]
 	protected function set_up(): void {
 		self::assertFalse( defined( CoreSelfUpdatePolicy::CONFIGURATION ) );
-		$this->directory   = sys_get_temp_dir() . '/ran-booster-self-update-' . bin2hex( random_bytes( 6 ) );
+		$this->directory   = $this->make_temp_dir( 'ran-booster-self-update-' );
 		$this->plugin_file = $this->directory . '/ran-booster.php';
 		$this->marker_file = $this->directory . '/ran-booster-release.json';
-		self::make_directory( $this->directory );
-	}
-
-	#[After]
-	protected function tear_down(): void {
-		if ( '' === $this->directory || ! is_dir( $this->directory ) ) {
-			return;
-		}
-		$entries = scandir( $this->directory );
-		self::assertIsArray( $entries );
-		foreach ( array_diff( $entries, array( '.', '..' ) ) as $entry ) {
-			self::remove_path( $this->directory . '/' . $entry );
-		}
-		self::remove_path( $this->directory );
 	}
 
 	public function test_auto_mode_requires_a_valid_official_release_marker(): void {
-		$missing = $this->assert_rejected( 'release_marker_missing_or_invalid' );
-		self::assertSame( 'auto', $missing->diagnostics()['requested_mode'] );
+		self::assertSame( 'auto', $this->assert_rejected( 'release_marker_missing_or_invalid' )->diagnostics()['requested_mode'] );
 
 		$commit = str_repeat( 'a', 40 );
 		$this->write_marker( '1.2.3', $commit );
@@ -72,25 +58,24 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		$this->write_marker( '1.2.3', str_repeat( 'b', 40 ) );
 		foreach ( array( '.git', '.svn', '.hg', '.bzr' ) as $indicator ) {
 			$path = $this->directory . '/' . $indicator;
-			self::make_directory( $path );
+			self::make_dir( $path );
 			$this->assert_rejected( 'source_checkout', $indicator );
-			self::remove_path( $path );
+			self::remove_tree( $path );
 		}
 
 		self::write_bytes( $this->directory . '/composer.json', "{}\n" );
 		$this->assert_rejected( 'source_checkout', 'composer.json with valid marker' );
-		self::remove_path( $this->marker_file );
+		self::remove_tree( $this->marker_file );
 		$this->assert_rejected( 'source_checkout', 'composer.json without marker' );
 	}
 
 	public function test_rejects_mismatched_malformed_oversized_and_symlinked_markers(): void {
 		$commit = str_repeat( 'a', 40 );
-		$cases  = array(
+		foreach ( array(
 			'version mismatch' => array( '9.9.9', $commit, array() ),
 			'malformed commit' => array( '1.2.3', 'not-a-commit', array() ),
 			'unexpected field' => array( '1.2.3', $commit, array( 'extra' => true ) ),
-		);
-		foreach ( $cases as $label => list( $version, $marker_commit, $extra ) ) {
+		) as $label => [ $version, $marker_commit, $extra ] ) {
 			$this->write_marker( $version, $marker_commit, $extra );
 			$this->assert_rejected( 'release_marker_missing_or_invalid', $label );
 		}
@@ -98,23 +83,18 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		self::write_bytes( $this->marker_file, str_repeat( 'x', 4097 ) );
 		$this->assert_rejected( 'release_marker_missing_or_invalid', 'oversized marker' );
 
-		self::remove_path( $this->marker_file );
+		self::remove_tree( $this->marker_file );
 		$target = $this->directory . '/marker-target.json';
 		$this->write_marker( '1.2.3', $commit, path: $target );
 		self::assertTrue( symlink( $target, $this->marker_file ) );
 		$this->assert_rejected( 'release_marker_missing_or_invalid', 'symlinked marker' );
 	}
 
-	/** @return iterable<string, array{0: string, 1: bool, 2: bool, 3: string, 4: string}> */
-	public static function configuration_overrides(): iterable {
-		yield 'enabled without marker' => array( 'enabled', false, true, 'enabled', 'configuration_enabled' );
-		yield 'disabled overrides valid marker' => array( 'disabled', true, false, 'disabled', 'configuration_disabled' );
-		yield 'invalid fails closed' => array( 'development', false, false, 'invalid', 'configuration_invalid' );
-	}
-
-	#[DataProvider( 'configuration_overrides' )]
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	#[TestWith( array( 'enabled', false, true, 'enabled', 'configuration_enabled' ), 'enabled without marker' )]
+	#[TestWith( array( 'disabled', true, false, 'disabled', 'configuration_disabled' ), 'disabled overrides valid marker' )]
+	#[TestWith( array( 'development', false, false, 'invalid', 'configuration_invalid' ), 'invalid fails closed' )]
 	public function test_configuration_constant_overrides( string $mode, bool $seed_marker, bool $allows, string $requested, string $reason ): void {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.VariableConstantNameFound -- Exercise the exact runtime configuration constant selected by this dataset.
 		define( CoreSelfUpdatePolicy::CONFIGURATION, $mode );
@@ -124,27 +104,20 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 
 		$policy      = CoreSelfUpdatePolicy::detect( $this->plugin_file, '1.2.3' );
 		$diagnostics = $policy->diagnostics();
-		self::assertSame( $allows, $policy->allows_native_discovery() );
-		self::assertSame( $requested, $diagnostics['requested_mode'] );
-		self::assertSame( $allows ? 'enabled' : 'disabled', $diagnostics['effective_mode'] );
-		self::assertSame( $reason, $diagnostics['reason'] );
+		self::assertSame( array( $allows, $requested, $allows ? 'enabled' : 'disabled', $reason ), array( $policy->allows_native_discovery(), $diagnostics['requested_mode'], $diagnostics['effective_mode'], $diagnostics['reason'] ) );
 	}
 
 	public function test_bootstrap_policy_follows_the_installed_version_through_a_native_self_update(): void {
-		$snapshot      = $GLOBALS;
-		$had_wpdb      = array_key_exists( 'wpdb', $snapshot );
-		$previous_wpdb = $snapshot['wpdb'] ?? null;
-		// The fresh preference read sees no saved General Settings row.
+		$had_wpdb      = array_key_exists( 'wpdb', $GLOBALS );
+		$previous_wpdb = $GLOBALS['wpdb'] ?? null;
 		self::set_wpdb(
 			new class() {
 				public string $options    = 'wp_options';
 				public string $last_error = '';
-
 				public function prepare( string $query, mixed ...$arguments ): string {
 					unset( $arguments );
 					return $query;
 				}
-
 				public function get_var( string $query ): null {
 					unset( $query );
 					return null;
@@ -161,21 +134,18 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 			// WordPress copies the new release into place while the updating request is still running.
 			self::write_bytes( $this->plugin_file, "<?php\n/*\nPlugin Name: RAN Booster\nVersion: 1.2.4\n*/\n" );
 			$this->write_marker( '1.2.4', str_repeat( 'b', 40 ) );
-			self::assertTrue( $core_policy()->allows_native_discovery() );
-			self::assertSame( '1.2.4', $core_policy()->diagnostics()['marker_version'] );
+			self::assertSame( array( true, '1.2.4' ), array( $core_policy()->allows_native_discovery(), $core_policy()->diagnostics()['marker_version'] ) );
 
-			// The installed header and marker must still name the same release.
+			// The installed header and marker must still name the same release; a source checkout is always refused.
 			$this->write_marker( '1.2.3', str_repeat( 'a', 40 ) );
 			self::assertSame( 'release_marker_missing_or_invalid', $core_policy()->diagnostics()['reason'] );
-
-			// A source checkout is still refused whatever its header and marker say.
 			$this->write_marker( '1.2.4', str_repeat( 'b', 40 ) );
-			self::make_directory( $this->directory . '/.git' );
+			self::make_dir( $this->directory . '/.git' );
 			self::assertSame( 'source_checkout', $core_policy()->diagnostics()['reason'] );
 		} finally {
 			if ( $had_wpdb ) {
 				self::set_wpdb( $previous_wpdb );
-			} else {
+			} elseif ( array_key_exists( 'wpdb', $GLOBALS ) ) {
 				unset( $GLOBALS['wpdb'] );
 			}
 		}
@@ -192,11 +162,11 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		self::assertLessThan( $policy_detect, $header_read );
 		self::assertLessThan( $plugins_loaded, $policy_detect );
 
-		$plugins_loaded_body = substr( $bootstrap, $plugins_loaded );
-		self::assertMatchesRegularExpression( '/\$core_channel\s*=\s*str_contains\(\s*\$ran_booster_version,\s*\'-\'\s*\)/', $plugins_loaded_body );
-		self::assertMatchesRegularExpression( '/\$update_policy\s*=\s*\$ran_booster_self_update_policy->allows_native_discovery\(\)/', $plugins_loaded_body );
-		self::assertDoesNotMatchRegularExpression( '/\$current_policy\s*=\s*\$core_policy\(\);/', $plugins_loaded_body );
-		self::assertDoesNotMatchRegularExpression( '/str_contains\(\s*\$core_version\(\)/', $plugins_loaded_body );
+		$body = substr( $bootstrap, $plugins_loaded );
+		self::assertMatchesRegularExpression( '/\$core_channel\s*=\s*str_contains\(\s*\$ran_booster_version,\s*\'-\'\s*\)/', $body );
+		self::assertMatchesRegularExpression( '/\$update_policy\s*=\s*\$ran_booster_self_update_policy->allows_native_discovery\(\)/', $body );
+		self::assertDoesNotMatchRegularExpression( '/\$current_policy\s*=\s*\$core_policy\(\);/', $body );
+		self::assertDoesNotMatchRegularExpression( '/str_contains\(\s*\$core_version\(\)/', $body );
 	}
 
 	private function assert_rejected( string $reason, string $message = '' ): CoreSelfUpdatePolicy {
@@ -213,11 +183,7 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		return $matches[0][1];
 	}
 
-	/**
-	 * Builds the policy callback from the exact production bootstrap statements.
-	 *
-	 * @return callable():CoreSelfUpdatePolicy
-	 */
+	/** @return callable():CoreSelfUpdatePolicy */
 	private function bootstrap_policy(): callable {
 		$bootstrap = self::bootstrap_source();
 		$start     = strpos( $bootstrap, '$core_version        = ' );
@@ -227,8 +193,7 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 		$end = strpos( $bootstrap, "\n", $policy );
 		self::assertIsInt( $end );
 		$statements = substr( $bootstrap, $start, $end - $start );
-		self::assertSame( 2, substr_count( $statements, '__FILE__' ) );
-		self::assertSame( 2, substr_count( $statements, ";\n" ) + 1 );
+		self::assertSame( array( 2, 2 ), array( substr_count( $statements, '__FILE__' ), substr_count( $statements, ";\n" ) + 1 ) );
 
 		$plugin_file = $this->plugin_file;
 		self::assertStringEndsWith( '/ran-booster.php', $plugin_file );
@@ -266,20 +231,5 @@ final class CoreSelfUpdatePolicyTest extends TestCase {
 	private static function write_bytes( string $path, string $bytes ): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Native I/O writes isolated policy fixtures without WordPress filesystem bootstrap.
 		self::assertIsInt( file_put_contents( $path, $bytes ) );
-	}
-
-	private static function make_directory( string $path ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Native I/O creates isolated policy fixture directories without WordPress filesystem bootstrap.
-		self::assertTrue( mkdir( $path, 0700 ) );
-	}
-
-	private static function remove_path( string $path ): void {
-		if ( is_dir( $path ) && ! is_link( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Native I/O removes isolated policy fixture directories during cleanup.
-			self::assertTrue( rmdir( $path ) );
-			return;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Native I/O removes isolated policy fixture files and symlinks during cleanup.
-		self::assertTrue( unlink( $path ) );
 	}
 }

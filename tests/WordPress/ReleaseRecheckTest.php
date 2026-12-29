@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ReleaseRecheck update-transient eviction, conditional ETag invalidation, and past release observations.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -10,6 +15,7 @@ require_once dirname( __DIR__, 2 ) . '/vendor/rocketsarenostalgic/wp-release-upd
 use PHPUnit\Framework\Attributes\After;
 use PHPUnit\Framework\Attributes\Before;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\CredentialExpiryObservationStore;
 use RAN\Admin\CredentialSelfDestructPurger;
@@ -30,13 +36,7 @@ final class ReleaseRecheckTest extends TestCase {
 		$GLOBALS['ran_booster_recheck_deleted']    = array();
 		$GLOBALS['ran_booster_recheck_set']        = array();
 		$GLOBALS['ran_booster_recheck_transients'] = array();
-		unset(
-			$GLOBALS['ran_booster_recheck_failure'],
-			$GLOBALS['ran_booster_recheck_read_failure'],
-			$GLOBALS['ran_booster_recheck_read_filter'],
-			$GLOBALS['ran_booster_recheck_write_failure'],
-			$GLOBALS['ran_booster_recheck_write_result']
-		);
+		unset( $GLOBALS['ran_booster_recheck_failure'], $GLOBALS['ran_booster_recheck_read_failure'], $GLOBALS['ran_booster_recheck_read_filter'], $GLOBALS['ran_booster_recheck_write_failure'], $GLOBALS['ran_booster_recheck_write_result'] );
 	}
 
 	/** @param array<string, mixed> $overrides */
@@ -77,8 +77,7 @@ final class ReleaseRecheckTest extends TestCase {
 
 	/** @param list<array{type: string, slug: string}> $translations */
 	private static function assert_target_evicted_others_preserved( \stdClass $updated, string $target, string $other, array $translations ): void {
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
-		self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'] );
+		self::assertSame( array( array(), 1, $translations ), array( $GLOBALS['ran_booster_recheck_deleted'], count( $GLOBALS['ran_booster_recheck_set'] ), $updated->translations ) );
 		self::assertSame(
 			array(
 				$target => '1.0.0',
@@ -91,7 +90,6 @@ final class ReleaseRecheckTest extends TestCase {
 			self::assertArrayHasKey( $other, $updated->{$map} );
 		}
 		self::assertArrayHasKey( $other, $updated->no_update );
-		self::assertSame( $translations, $updated->translations );
 	}
 
 	/** @return iterable<string, array{PackageSource, DeploymentPolicy, DeploymentPolicy, bool}> */
@@ -111,47 +109,32 @@ final class ReleaseRecheckTest extends TestCase {
 		self::assertSame( $expected, ReleaseRecheck::would_reset( $source, $before, $after ) );
 	}
 
-	public function test_request_clears_only_the_package_type_update_cache(): void {
+	public function test_request_clears_only_the_package_type_update_cache_and_swallows_failures(): void {
 		ReleaseRecheck::request( 'plugin' );
 		ReleaseRecheck::request( 'theme' );
-
 		self::assertSame( array( 'update_plugins', 'update_themes' ), $GLOBALS['ran_booster_recheck_deleted'] );
-	}
 
-	public function test_a_cache_failure_never_escapes_the_policy_change(): void {
+		$GLOBALS['ran_booster_recheck_deleted'] = array();
 		$GLOBALS['ran_booster_recheck_failure'] = true;
-
 		ReleaseRecheck::request( 'plugin' );
-
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
 	}
 
-	/** @return iterable<string, array{string, string, string, string}> */
-	public static function single_target_types(): iterable {
-		yield 'plugin' => array( 'plugin', 'update_plugins', 'target/target.php', 'other/other.php' );
-		yield 'theme' => array( 'theme', 'update_themes', 'target-theme', 'other-theme' );
-	}
-
-	#[DataProvider( 'single_target_types' )]
-	public function test_single_target_removal_removes_only_target_offers_and_preserves_checked_and_unrelated_offers( string $type, string $transient_name, string $target, string $other ): void {
+	#[TestWith( array( 'plugin', 'update_plugins', 'target/target.php', 'other/other.php' ), 'plugin' )]
+	#[TestWith( array( 'theme', 'update_themes', 'target-theme', 'other-theme' ), 'theme' )]
+	public function test_single_target_evict_and_request_preserve_checked_and_unrelated_offers( string $type, string $transient_name, string $target, string $other ): void {
 		$transient = self::update_transient( $type, $target, $other );
 		$GLOBALS['ran_booster_recheck_transients'][ $transient_name ] = $transient;
-
 		ReleaseRecheck::evict( $type, $target );
-
 		$updated = $GLOBALS['ran_booster_recheck_transients'][ $transient_name ];
 		self::assertSame( 1700000000, $updated->last_checked );
 		self::assertArrayNotHasKey( $target, $updated->no_update );
 		self::assert_target_evicted_others_preserved( $updated, $target, $other, $transient->translations );
-	}
 
-	#[DataProvider( 'single_target_types' )]
-	public function test_request_marks_transient_stale_for_fresh_check_while_preserving_checked_and_unrelated_offers( string $type, string $transient_name, string $target, string $other ): void {
+		$this->reset_recheck_globals();
 		$transient = self::update_transient( $type, $target, $other, array( 'no_update' => array( $other => (object) array( 'new_version' => '2.0.0' ) ) ) );
 		$GLOBALS['ran_booster_recheck_transients'][ $transient_name ] = $transient;
-
 		ReleaseRecheck::request( $type, $target );
-
 		$updated = $GLOBALS['ran_booster_recheck_transients'][ $transient_name ];
 		self::assertFalse( isset( $updated->last_checked ) );
 		self::assert_target_evicted_others_preserved( $updated, $target, $other, $transient->translations );
@@ -163,14 +146,10 @@ final class ReleaseRecheckTest extends TestCase {
 			'checked'      => array( 'target/target.php' => '1.0.0' ),
 			'response'     => array( 'other/other.php' => (object) array( 'new_version' => '2.1.0' ) ),
 		);
-
 		ReleaseRecheck::evict( 'plugin', 'target/target.php' );
-
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_set'] );
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertSame( array( array(), array() ), array( $GLOBALS['ran_booster_recheck_set'], $GLOBALS['ran_booster_recheck_deleted'] ) );
 
 		ReleaseRecheck::request( 'plugin', 'target/target.php' );
-
 		self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'] );
 		self::assertFalse( isset( $GLOBALS['ran_booster_recheck_transients']['update_plugins']->last_checked ) );
 		self::assertArrayHasKey( 'other/other.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->response );
@@ -190,44 +169,34 @@ final class ReleaseRecheckTest extends TestCase {
 				'other-release/release.php' => (object) array( 'new_version' => '2.1.0' ),
 			),
 		);
-		// Simulate ManagedReleaseTargetRegistrar::suppress_unauthorized_plugin_offers() stripping Branch targets on read.
-		$GLOBALS['ran_booster_recheck_read_filter'] = static function ( mixed $value ): mixed {
+		$GLOBALS['ran_booster_recheck_read_filter']                  = static function ( mixed $value ): mixed {
 			if ( ! $value instanceof \stdClass || ! is_array( $value->response ?? null ) ) {
 				return $value;
 			}
 			$filtered = clone $value;
 			unset( $filtered->response['target/target.php'], $filtered->response['other-branch/branch.php'] );
-
 			return $filtered;
 		};
 
 		ReleaseRecheck::evict( 'plugin', 'target/target.php' );
-
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
-		self::assertCount( 1, $GLOBALS['ran_booster_recheck_set'] );
 		$stored = $GLOBALS['ran_booster_recheck_transients']['update_plugins'];
+		self::assertSame( array( array(), 1, 1700000000 ), array( $GLOBALS['ran_booster_recheck_deleted'], count( $GLOBALS['ran_booster_recheck_set'] ), $stored->last_checked ) );
 		self::assertArrayNotHasKey( 'target/target.php', $stored->response );
 		self::assertArrayHasKey( 'other-branch/branch.php', $stored->response );
 		self::assertArrayHasKey( 'other-release/release.php', $stored->response );
-		self::assertSame( 1700000000, $stored->last_checked );
 	}
 
 	public function test_single_target_removal_falls_back_to_delete_when_write_fails_and_never_escapes(): void {
 		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = self::update_transient( 'plugin', 'target/target.php', 'other/other.php' );
 		$GLOBALS['ran_booster_recheck_write_result']                 = false;
-
 		ReleaseRecheck::request( 'plugin', 'target/target.php' );
-
 		self::assertSame( array( 'update_plugins' ), $GLOBALS['ran_booster_recheck_deleted'] );
 
-		// Even when both write and fallback delete throw, nothing escapes.
 		$GLOBALS['ran_booster_recheck_deleted']                      = array();
 		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array( 'response' => array( 'target/target.php' => (object) array( 'new_version' => '1.1.0' ) ) );
 		$GLOBALS['ran_booster_recheck_write_failure']                = true;
 		$GLOBALS['ran_booster_recheck_failure']                      = true;
-
 		ReleaseRecheck::request( 'plugin', 'target/target.php' );
-
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
 	}
 
@@ -248,20 +217,16 @@ final class ReleaseRecheckTest extends TestCase {
 
 		$GLOBALS['ran_booster_recheck_set'] = array();
 		ReleaseRecheck::clear_conditional_etags();
-
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
-		self::assertCount( 2, $GLOBALS['ran_booster_recheck_set'] );
 		$plugins = $GLOBALS['ran_booster_recheck_transients']['update_plugins'];
+		self::assertSame( array( array(), 2, 1700000000, $plugins_fixture->translations ), array( $GLOBALS['ran_booster_recheck_deleted'], count( $GLOBALS['ran_booster_recheck_set'] ), $plugins->last_checked, $plugins->translations ) );
 		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $plugins );
-		self::assertSame( 1700000000, $plugins->last_checked );
+		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_themes'] );
 		self::assertArrayHasKey( 'target/target.php', $plugins->response );
 		self::assertArrayHasKey( 'other/other.php', $plugins->no_update );
 		self::assertArrayHasKey( 'target/target.php', $plugins->ran_wp_release_updater_metadata_offers );
-		self::assertSame( $plugins_fixture->translations, $plugins->translations );
-		self::assertObjectNotHasProperty( 'ran_wp_release_updater_conditional', $GLOBALS['ran_booster_recheck_transients']['update_themes'] );
 		self::assertArrayHasKey( 'target-theme', $GLOBALS['ran_booster_recheck_transients']['update_themes']->response );
 
-		// A second call when conditional maps are already absent performs no writes, and failures never escape.
+		// No-op when already absent; read failures never escape; write failure retries once without deleting.
 		$GLOBALS['ran_booster_recheck_set'] = array();
 		ReleaseRecheck::clear_conditional_etags();
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_set'] );
@@ -271,26 +236,21 @@ final class ReleaseRecheckTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
 		unset( $GLOBALS['ran_booster_recheck_read_failure'] );
 
-		// A failed first write triggers one bounded re-read/retry without ever deleting the transient.
 		$GLOBALS['ran_booster_recheck_set']                          = array();
 		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = self::update_transient( 'plugin', 'target/target.php', 'other/other.php' );
 		$attempts                                    = 0;
 		$GLOBALS['ran_booster_recheck_write_result'] = static function () use ( &$attempts ): bool {
-			++$attempts;
-			return 2 === $attempts;
+			return 2 === ++$attempts;
 		};
 		ReleaseRecheck::clear_conditional_etags( 'plugin', 'target/target.php' );
-		self::assertSame( 2, $attempts );
-		self::assertSame( array(), $GLOBALS['ran_booster_recheck_deleted'] );
+		self::assertSame( array( 2, array() ), array( $attempts, $GLOBALS['ran_booster_recheck_deleted'] ) );
 		self::assertArrayNotHasKey( 'target/target.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->ran_wp_release_updater_conditional );
 		self::assertArrayHasKey( 'other/other.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->ran_wp_release_updater_conditional );
 		self::assertArrayHasKey( 'target/target.php', $GLOBALS['ran_booster_recheck_transients']['update_plugins']->response );
 	}
 
 	public function test_purging_an_expired_credential_clears_conditional_etags(): void {
-		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array(
-			'ran_wp_release_updater_conditional' => array( 'target/target.php' => array( 'etag' => '"p-etag"' ) ),
-		);
+		$GLOBALS['ran_booster_recheck_transients']['update_plugins'] = (object) array( 'ran_wp_release_updater_conditional' => array( 'target/target.php' => array( 'etag' => '"p-etag"' ) ) );
 		$secrets = $this->createStub( SecretsFile::class );
 		$secrets->method( 'purge_expired_credentials' )->willReturn( array( 'gh' => array( 'expired-id' ) ) );
 		$observations = $this->createStub( CredentialExpiryObservationStore::class );
@@ -308,8 +268,8 @@ final class ReleaseRecheckTest extends TestCase {
 
 	/** @return iterable<string, array{array<string, mixed>, array{version: string, at: string}|null, 2?: string}> */
 	public static function observations(): iterable {
-		$at    = '2026-11-13 10:00:00';
-		$cases = array(
+		$at = '2026-11-13 10:00:00';
+		foreach ( array(
 			'newer release'                           => array( '{"relationship":"newer","candidate_version":"1.2.0"}', '1.2.0' ),
 			'updater newer prerelease than installed' => array( '{"relationship":"newer","candidate_version":"1.2.0-dev"}', '1.2.0-dev', '1.2.0-alpha' ),
 			'updater older prerelease than installed' => array( '{"relationship":"newer","candidate_version":"1.2.0-alpha"}', null, '1.2.0-dev' ),
@@ -321,8 +281,7 @@ final class ReleaseRecheckTest extends TestCase {
 			'no version'                              => array( '{"relationship":"newer"}', null ),
 			'unsafe version'                          => array( '{"relationship":"newer","candidate_version":"<b>1</b>"}', null ),
 			'malformed facts'                         => array( 'not json', null ),
-		);
-		foreach ( $cases as $label => $case ) {
+		) as $label => $case ) {
 			$expected = null !== $case[1] ? array(
 				'version' => $case[1],
 				'at'      => $at,
@@ -342,14 +301,11 @@ final class ReleaseRecheckTest extends TestCase {
 	}
 
 	/**
-	 * @param array<string, mixed> $record
-	 * @param array{version: string, at: string}|null $expected
+	 * @param array<string, mixed>                     $record
+	 * @param array{version: string, at: string}|null  $expected
 	 */
 	#[DataProvider( 'observations' )]
 	public function test_past_observation_reads_only_a_newer_release_from_activity_facts( array $record, ?array $expected, ?string $installed_version = null ): void {
-		$actual = null === $installed_version
-			? PastReleaseObservation::from_record( $record )
-			: PastReleaseObservation::from_record( $record, $installed_version );
-		self::assertSame( $expected, $actual );
+		self::assertSame( $expected, null === $installed_version ? PastReleaseObservation::from_record( $record ) : PastReleaseObservation::from_record( $record, $installed_version ) );
 	}
 }

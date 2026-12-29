@@ -1,4 +1,9 @@
 <?php
+/**
+ * In-memory RepositoryReleaseNativeTarget test double for managed release runtime tests.
+ *
+ * @package RAN\Booster\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,11 +12,8 @@ namespace RAN\Tests\WordPress;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTargetStatus;
 
+/** Simulates a native release updater target with configurable registration, refresh, and diagnostics outcomes. */
 final class RuntimeUpdaterFacade implements RepositoryReleaseNativeTarget {
-	public function matches_check_source( string $runtime_provider, string $repository_identity, string $channel ): bool {
-		return 'github' === $runtime_provider && '123456789' === $repository_identity && 'stable' === $channel;
-	}
-
 
 	private bool $registered            = false;
 	private bool $diagnostics_fail      = false;
@@ -22,17 +24,16 @@ final class RuntimeUpdaterFacade implements RepositoryReleaseNativeTarget {
 
 	/**
 	 * @param array<array-key, mixed> $target
-	 * @param array<string, mixed> $diagnostics
+	 * @param array<string, mixed>    $diagnostics
 	 */
-	public function __construct(
-		private array $target = array(),
-		private array $diagnostics = array()
-	) {
+	public function __construct( private array $target = array(), private array $diagnostics = array() ) {}
+
+	public function matches_check_source( string $runtime_provider, string $repository_identity, string $channel ): bool {
+		return 'github' === $runtime_provider && '123456789' === $repository_identity && 'stable' === $channel;
 	}
 
 	public function register(): bool {
 		$this->registered = true;
-
 		return $this->registration_succeeds;
 	}
 
@@ -41,7 +42,6 @@ final class RuntimeUpdaterFacade implements RepositoryReleaseNativeTarget {
 			throw new \RuntimeException( 'refresh failed' );
 		}
 		++$this->refreshes;
-
 		return $this->refresh_succeeds;
 	}
 
@@ -75,7 +75,6 @@ final class RuntimeUpdaterFacade implements RepositoryReleaseNativeTarget {
 		if ( $this->diagnostics_fail ) {
 			throw new \RuntimeException( 'diagnostics failed' );
 		}
-
 		return array( 'registered' => $this->registered )
 			+ $this->diagnostics
 			+ array(
@@ -87,28 +86,19 @@ final class RuntimeUpdaterFacade implements RepositoryReleaseNativeTarget {
 	}
 
 	public function status(): RepositoryReleaseNativeTargetStatus {
-		$diagnostics = $this->diagnostics();
-		$validation  = is_array( $diagnostics['candidate_validation'] ?? null )
-			? $diagnostics['candidate_validation']
-			: array();
-		$state       = $diagnostics['state'] ?? null;
-
+		$d = $this->diagnostics();
+		$v = is_array( $d['candidate_validation'] ?? null ) ? $d['candidate_validation'] : array();
+		$s = $d['state'] ?? null;
 		return new RepositoryReleaseNativeTargetStatus(
-			true === ( $diagnostics['registered'] ?? null )
-				&& true === ( $diagnostics['selection_fixed'] ?? null )
-				&& is_string( $diagnostics['selected_version'] ?? null )
-				&& '' !== $diagnostics['selected_version']
-				&& is_string( $state )
-				&& '' !== $state
-				&& 'inactive' !== $state,
-			is_string( $diagnostics['offered_version'] ?? null ) ? $diagnostics['offered_version'] : '',
-			is_string( $diagnostics['version_relationship'] ?? null ) ? $diagnostics['version_relationship'] : '',
-			is_int( $diagnostics['last_check'] ?? null ) ? $diagnostics['last_check'] : null,
-			in_array( $state, array( 'error', 'failed' ), true ) && is_string( $diagnostics['code'] ?? null ) ? $diagnostics['code'] : '',
-			is_string( $validation['code'] ?? null ) ? $validation['code'] : '',
-			is_string( $validation['release_tag'] ?? null ) ? $validation['release_tag'] : '',
-			is_string( $validation['release_version'] ?? null ) ? $validation['release_version'] : '',
-			is_string( $validation['package_header_version'] ?? null ) ? $validation['package_header_version'] : ''
+			true === ( $d['registered'] ?? null ) && true === ( $d['selection_fixed'] ?? null ) && is_string( $d['selected_version'] ?? null ) && '' !== $d['selected_version'] && is_string( $s ) && '' !== $s && 'inactive' !== $s,
+			is_string( $d['offered_version'] ?? null ) ? $d['offered_version'] : '',
+			is_string( $d['version_relationship'] ?? null ) ? $d['version_relationship'] : '',
+			is_int( $d['last_check'] ?? null ) ? $d['last_check'] : null,
+			in_array( $s, array( 'error', 'failed' ), true ) && is_string( $d['code'] ?? null ) ? $d['code'] : '',
+			is_string( $v['code'] ?? null ) ? $v['code'] : '',
+			is_string( $v['release_tag'] ?? null ) ? $v['release_tag'] : '',
+			is_string( $v['release_version'] ?? null ) ? $v['release_version'] : '',
+			is_string( $v['package_header_version'] ?? null ) ? $v['package_header_version'] : ''
 		);
 	}
 }

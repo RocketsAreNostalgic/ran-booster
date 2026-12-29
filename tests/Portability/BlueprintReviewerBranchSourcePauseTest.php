@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use RAN\Admin\PortabilityController;
 use RAN\Admin\ProviderSettingsPresenter;
@@ -81,24 +82,14 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 
 	#[DataProvider( 'paused_environments' )]
 	public function test_paused_site_blocks_actionable_branch_rows_before_provider_verification( string $environment ): void {
-		$this->configure_site( $environment, 'https://example.com', false );
+		$this->configure_site( $environment, false );
 
-		$install_plugin = new BlueprintPackage( 'plugin', 'install-me/install-me.php', 'Install Plugin', 'gh', 'repo-install', 'owner/install-me', 'main', null );
-		$adopt_plugin   = new BlueprintPackage( 'plugin', 'adopt-me/adopt-me.php', 'Adopt Plugin', 'gh', 'repo-adopt', 'owner/adopt-me', 'main', null );
+		$install_plugin = $this->branch_plugin( 'install-me', 'Install Plugin' );
+		$adopt_plugin   = $this->branch_plugin( 'adopt-me', 'Adopt Plugin' );
 		$pinned_theme   = new BlueprintPackage( 'theme', 'pinned-theme', 'Pinned Theme', 'gh', 'repo-theme', 'owner/pinned-theme', 'main', null, null, array( 'commit' => str_repeat( 'a', 40 ) ) );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturnMap(
-			array(
-				array( $install_plugin->identifier, false ),
-				array( $adopt_plugin->identifier, true ),
-			)
-		);
-		$plugins->method( 'has_management_record' )->willReturn( false );
-
-		$themes = $this->createStub( ThemeRepository::class );
-		$themes->method( 'is_installed' )->willReturn( false );
-		$themes->method( 'has_management_record' )->willReturn( false );
+		$plugins = $this->plugin_repository( array( $adopt_plugin->identifier ) );
+		$themes  = $this->createStub( ThemeRepository::class );
 
 		$provider = $this->createMock( RepositoryProvider::class );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner', archive_api_version: 2 ) );
@@ -108,25 +99,11 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		$secrets->expects( self::never() )->method( 'assert_managed_storage_ready' );
 		$secrets->expects( self::never() )->method( 'with_temporary_credential' );
 
-		$credential = new BlueprintCredential(
-			'gh',
-			'Blueprint token',
-			'classic',
-			array(),
-			'secret-value',
-			array(
-				array(
-					'type'       => $install_plugin->type,
-					'identifier' => $install_plugin->identifier,
-				),
-				array(
-					'type'       => $adopt_plugin->type,
-					'identifier' => $adopt_plugin->identifier,
-				),
-			)
+		$blueprint = new PackageBlueprint(
+			array( $install_plugin, $adopt_plugin, $pinned_theme ),
+			array( $this->blueprint_credential( 'Blueprint token', $install_plugin, $adopt_plugin ) )
 		);
-		$blueprint  = new PackageBlueprint( array( $install_plugin, $adopt_plugin, $pinned_theme ), array( $credential ) );
-		$service    = $this->application_service( $plugins, $themes, $provider, $secrets );
+		$service   = $this->application_service( $plugins, $themes, $provider, $secrets );
 
 		$items = $service->review(
 			$blueprint,
@@ -140,40 +117,24 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 
 		self::assertCount( 3, $items );
 		foreach ( $items as $item ) {
-			self::assertSame( TargetPackageAction::BLOCKED, $item->action );
-			self::assertSame( TargetPackageReason::BRANCH_SOURCES_PAUSED, $item->reason );
+			self::assert_plan_outcome( $item, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED );
 			self::assertStringContainsString( 'Settings → General', $item->reason->message() );
 			self::assertStringContainsString( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', $item->reason->message() );
 		}
 	}
 
 	public function test_paused_site_keeps_published_releases_and_managed_branch_recovery_unblocked(): void {
-		$this->configure_site( 'production', 'https://example.com', false );
+		$this->configure_site( 'production', false );
 
-		$branch_install  = new BlueprintPackage( 'plugin', 'branch-install/branch-install.php', 'Branch Install', 'gh', 'repo-branch-install', 'owner/branch-install', 'main', null );
-		$branch_managed  = new BlueprintPackage( 'plugin', 'branch-managed/branch-managed.php', 'Branch Managed', 'gh', 'repo-branch-managed', 'owner/branch-managed', 'main', null );
-		$release_install = new BlueprintPackage( 'plugin', 'release-install/release-install.php', 'Release Install', 'gh', 'repo-release-install', 'owner/release-install', '', null, new ManagedReleaseConfiguration( 'release-install', 'release-install.php' ) );
-		$release_adopt   = new BlueprintPackage( 'plugin', 'release-adopt/release-adopt.php', 'Release Adopt', 'gh', 'repo-release-adopt', 'owner/release-adopt', '', null, new ManagedReleaseConfiguration( 'release-adopt', 'release-adopt.php' ) );
-		$folder_mismatch = new BlueprintPackage( 'plugin', 'forms/forms.php', 'Folder Mismatch', 'gh', 'repo-mismatch', 'owner/forms', 'main', 'plugins/forms-v2' );
+		$branch_install  = $this->branch_plugin( 'branch-install', 'Branch Install' );
+		$branch_managed  = $this->branch_plugin( 'branch-managed', 'Branch Managed' );
+		$release_install = $this->release_plugin( 'release-install', 'Release Install' );
+		$release_adopt   = $this->release_plugin( 'release-adopt', 'Release Adopt' );
+		$folder_mismatch = $this->branch_plugin( 'forms', 'Folder Mismatch', 'plugins/forms-v2' );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturnMap(
-			array(
-				array( $branch_install->identifier, false ),
-				array( $branch_managed->identifier, true ),
-				array( $release_install->identifier, false ),
-				array( $release_adopt->identifier, true ),
-				array( $folder_mismatch->identifier, false ),
-			)
-		);
-		$plugins->method( 'has_management_record' )->willReturnMap(
-			array(
-				array( $branch_install->identifier, false ),
-				array( $branch_managed->identifier, true ),
-				array( $release_install->identifier, false ),
-				array( $release_adopt->identifier, false ),
-				array( $folder_mismatch->identifier, false ),
-			)
+		$plugins = $this->plugin_repository(
+			array( $branch_managed->identifier, $release_adopt->identifier ),
+			array( $branch_managed->identifier )
 		);
 		$plugins->method( 'booster_plugin_from_file' )->willReturn( $this->managed_branch_package( $branch_managed ) );
 
@@ -183,15 +144,11 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		$local_plan = ( new BlueprintReviewer( $plugins, $themes ) )->review(
 			new PackageBlueprint( array( $branch_install, $branch_managed, $release_install, $release_adopt, $folder_mismatch ) )
 		);
-		self::assertSame( TargetPackageAction::BLOCKED, $local_plan[0]->action );
-		self::assertSame( TargetPackageReason::BRANCH_SOURCES_PAUSED, $local_plan[0]->reason );
+		self::assert_plan_outcome( $local_plan[0], TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED );
 		self::assertSame( TargetPackageAction::MANAGED, $local_plan[1]->action );
-		self::assertSame( TargetPackageAction::INSTALL, $local_plan[2]->action );
-		self::assertSame( TargetPackageReason::NONE, $local_plan[2]->reason );
-		self::assertSame( TargetPackageAction::ADOPT, $local_plan[3]->action );
-		self::assertSame( TargetPackageReason::NONE, $local_plan[3]->reason );
-		self::assertSame( TargetPackageAction::BLOCKED, $local_plan[4]->action );
-		self::assertSame( TargetPackageReason::PACKAGE_FOLDER_MISMATCH, $local_plan[4]->reason );
+		self::assert_plan_outcome( $local_plan[2], TargetPackageAction::INSTALL, TargetPackageReason::NONE );
+		self::assert_plan_outcome( $local_plan[3], TargetPackageAction::ADOPT, TargetPackageReason::NONE );
+		self::assert_plan_outcome( $local_plan[4], TargetPackageAction::BLOCKED, TargetPackageReason::PACKAGE_FOLDER_MISMATCH );
 
 		$resolved_repositories = array();
 		$provider              = $this->createMock( RepositoryProvider::class );
@@ -227,21 +184,11 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 			)
 		);
 
-		$credential = new BlueprintCredential(
-			'gh',
-			'Managed recovery token',
-			'classic',
-			array(),
-			'secret-value',
-			array(
-				array(
-					'type'       => $branch_managed->type,
-					'identifier' => $branch_managed->identifier,
-				),
-			)
+		$blueprint = new PackageBlueprint(
+			array( $branch_install, $branch_managed, $release_adopt, $folder_mismatch ),
+			array( $this->blueprint_credential( 'Managed recovery token', $branch_managed ) )
 		);
-		$blueprint  = new PackageBlueprint( array( $branch_install, $branch_managed, $release_adopt, $folder_mismatch ), array( $credential ) );
-		$service    = $this->application_service( $plugins, $themes, $provider, $secrets );
+		$service   = $this->application_service( $plugins, $themes, $provider, $secrets );
 
 		$items = $service->review(
 			$blueprint,
@@ -253,179 +200,76 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 			)
 		);
 
-		self::assertSame( TargetPackageAction::BLOCKED, $items[0]->action );
-		self::assertSame( TargetPackageReason::BRANCH_SOURCES_PAUSED, $items[0]->reason );
-		self::assertSame( TargetPackageAction::MANAGED, $items[1]->action );
-		self::assertSame( TargetPackageReason::ALREADY_MANAGED, $items[1]->reason );
-		self::assertSame( TargetPackageAction::ADOPT, $items[2]->action );
-		self::assertSame( TargetPackageReason::NONE, $items[2]->reason );
-		self::assertSame( TargetPackageAction::BLOCKED, $items[3]->action );
-		self::assertSame( TargetPackageReason::PACKAGE_FOLDER_MISMATCH, $items[3]->reason );
+		self::assert_plan_outcome( $items[0], TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED );
+		self::assert_plan_outcome( $items[1], TargetPackageAction::MANAGED, TargetPackageReason::ALREADY_MANAGED );
+		self::assert_plan_outcome( $items[2], TargetPackageAction::ADOPT, TargetPackageReason::NONE );
+		self::assert_plan_outcome( $items[3], TargetPackageAction::BLOCKED, TargetPackageReason::PACKAGE_FOLDER_MISMATCH );
 		self::assertSame( array( 'owner/branch-managed', 'owner/release-adopt' ), $resolved_repositories );
 	}
 
 	public function test_credential_card_proposed_count_excludes_branch_sources_paused_rows(): void {
-		$paused_branch  = new BlueprintPackage( 'plugin', 'paused-branch/paused-branch.php', 'Paused Branch', 'gh', 'repo-paused', 'owner/paused', 'main', null );
-		$managed_branch = new BlueprintPackage( 'plugin', 'managed-branch/managed-branch.php', 'Managed Branch', 'gh', 'repo-managed', 'owner/managed', 'main', null );
-		$release_pkg    = new BlueprintPackage( 'plugin', 'release-pkg/release-pkg.php', 'Release Pkg', 'gh', 'repo-release', 'owner/release', '', null, new ManagedReleaseConfiguration( 'release-pkg', 'release-pkg.php' ) );
-
-		$controller = $this->controller();
-		$reflection = new ReflectionClass( PortabilityController::class );
-		$cred_rows  = $reflection->getMethod( 'credential_rows' );
-		$render     = $reflection->getMethod( 'render_review' );
+		$paused_branch  = $this->branch_plugin( 'paused-branch', 'Paused Branch' );
+		$managed_branch = $this->branch_plugin( 'managed-branch', 'Managed Branch' );
+		$release_pkg    = $this->release_plugin( 'release-pkg', 'Release Pkg' );
+		$controller     = $this->controller();
 
 		// Case 1: Credential only covers a paused Branch row -> 0 proposed, no decision required.
-		$paused_only_blueprint = new PackageBlueprint(
-			array( $paused_branch ),
-			array(
-				new BlueprintCredential(
-					'gh',
-					'Paused Branch Token',
-					'classic',
-					array(),
-					'secret-value',
-					array(
-						array(
-							'type'       => $paused_branch->type,
-							'identifier' => $paused_branch->identifier,
-						),
-					)
-				),
-			)
+		$paused_only = $this->render_credential_card(
+			$controller,
+			'Paused Branch Token',
+			array( new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ) )
 		);
-		$paused_only_items     = array(
-			new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ),
-		);
-		$rows                  = $cred_rows->invoke( $controller, $paused_only_blueprint, array(), $paused_only_items, array() );
-		self::assertIsArray( $rows );
-		self::assertCount( 1, $rows );
-		self::assertSame( 0, $rows[0]['proposed_count'] );
-		self::assertSame( 0, $rows[0]['recovery_count'] );
-		self::assertFalse( $rows[0]['decision_required'] );
-		$html = $render->invoke( $controller, array(), $rows );
-		self::assertIsString( $html );
-		self::assertStringContainsString( 'Used by 1 package; all unchanged', $html );
-		self::assertStringNotContainsString( 'may change', $html );
-		self::assertStringNotContainsString( 'name="credential_decisions[0][action]"', $html );
+		self::assertSame( 0, $paused_only['row']['proposed_count'] );
+		self::assertSame( 0, $paused_only['row']['recovery_count'] );
+		self::assertFalse( $paused_only['row']['decision_required'] );
+		self::assertStringContainsString( 'Used by 1 package; all unchanged', $paused_only['html'] );
+		self::assertStringNotContainsString( 'may change', $paused_only['html'] );
+		self::assertStringNotContainsString( 'name="credential_decisions[0][action]"', $paused_only['html'] );
 
 		// Case 2: Credential covers a paused Branch row + an already-managed Branch row -> recovery only, 0 proposed.
-		$recovery_blueprint = new PackageBlueprint(
-			array( $paused_branch, $managed_branch ),
+		$recovery = $this->render_credential_card(
+			$controller,
+			'Mixed Recovery Token',
 			array(
-				new BlueprintCredential(
-					'gh',
-					'Mixed Recovery Token',
-					'classic',
-					array(),
-					'secret-value',
-					array(
-						array(
-							'type'       => $paused_branch->type,
-							'identifier' => $paused_branch->identifier,
-						),
-						array(
-							'type'       => $managed_branch->type,
-							'identifier' => $managed_branch->identifier,
-						),
-					)
-				),
+				new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ),
+				new BlueprintPlanItem( $managed_branch, TargetPackageAction::MANAGED, TargetPackageReason::ALREADY_MANAGED ),
 			)
 		);
-		$recovery_items     = array(
-			new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ),
-			new BlueprintPlanItem( $managed_branch, TargetPackageAction::MANAGED, TargetPackageReason::ALREADY_MANAGED ),
-		);
-		$rows               = $cred_rows->invoke( $controller, $recovery_blueprint, array(), $recovery_items, array() );
-		self::assertIsArray( $rows );
-		self::assertSame( 0, $rows[0]['proposed_count'] );
-		self::assertSame( 1, $rows[0]['recovery_count'] );
-		self::assertTrue( $rows[0]['decision_required'] );
-		$html = $render->invoke( $controller, array(), $rows );
-		self::assertIsString( $html );
-		self::assertStringContainsString( 'Used by 2 packages; credential recovery is available for 1 managed package', $html );
-		self::assertStringNotContainsString( 'may change', $html );
+		self::assertSame( 0, $recovery['row']['proposed_count'] );
+		self::assertSame( 1, $recovery['row']['recovery_count'] );
+		self::assertTrue( $recovery['row']['decision_required'] );
+		self::assertStringContainsString( 'Used by 2 packages; credential recovery is available for 1 managed package', $recovery['html'] );
+		self::assertStringNotContainsString( 'may change', $recovery['html'] );
 
 		// Case 3: Credential covers a paused Branch row + an actionable Published Release row -> only the Release counts.
-		$mixed_blueprint = new PackageBlueprint(
-			array( $paused_branch, $release_pkg ),
+		$mixed = $this->render_credential_card(
+			$controller,
+			'Mixed Source Token',
 			array(
-				new BlueprintCredential(
-					'gh',
-					'Mixed Source Token',
-					'classic',
-					array(),
-					'secret-value',
-					array(
-						array(
-							'type'       => $paused_branch->type,
-							'identifier' => $paused_branch->identifier,
-						),
-						array(
-							'type'       => $release_pkg->type,
-							'identifier' => $release_pkg->identifier,
-						),
-					)
-				),
+				new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ),
+				new BlueprintPlanItem( $release_pkg, TargetPackageAction::BLOCKED, TargetPackageReason::CREDENTIAL_REQUIRED ),
 			)
 		);
-		$mixed_items     = array(
-			new BlueprintPlanItem( $paused_branch, TargetPackageAction::BLOCKED, TargetPackageReason::BRANCH_SOURCES_PAUSED ),
-			new BlueprintPlanItem( $release_pkg, TargetPackageAction::BLOCKED, TargetPackageReason::CREDENTIAL_REQUIRED ),
-		);
-		$rows            = $cred_rows->invoke( $controller, $mixed_blueprint, array(), $mixed_items, array() );
-		self::assertIsArray( $rows );
-		self::assertSame( 1, $rows[0]['proposed_count'] );
-		self::assertSame( 0, $rows[0]['recovery_count'] );
-		self::assertTrue( $rows[0]['decision_required'] );
+		self::assertSame( 1, $mixed['row']['proposed_count'] );
+		self::assertSame( 0, $mixed['row']['recovery_count'] );
+		self::assertTrue( $mixed['row']['decision_required'] );
 	}
 
 	public function test_enabling_branch_sources_via_option_allows_review_and_pausing_before_apply_still_blocks(): void {
-		$this->configure_site( 'production', 'https://example.com', true );
-
-		$install_pkg = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repo-example', 'owner/example', 'main', null );
-		$adopt_pkg   = new BlueprintPackage( 'plugin', 'existing/existing.php', 'Existing', 'gh', 'repo-existing', 'owner/existing', 'main', null );
-
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturnMap(
-			array(
-				array( $install_pkg->identifier, false ),
-				array( $adopt_pkg->identifier, true ),
-			)
-		);
-		$plugins->method( 'has_management_record' )->willReturn( false );
-
-		$themes   = $this->createStub( ThemeRepository::class );
-		$provider = $this->createStub( RepositoryProvider::class );
-		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
-		$provider->method( 'resolve_repository' )->willReturnCallback(
-			static fn ( RepositoryLookupRequest $request ): RepositoryDescriptor => new RepositoryDescriptor(
-				ProviderCode::parse( 'gh' ),
-				$request->locator,
-				'example',
-				'owner/example' === $request->locator ? 'repo-example' : 'repo-existing',
-				false,
-				'main',
-				null
-			)
-		);
+		$this->configure_site( 'production', true );
 
 		$coordinator = $this->createMock( DeploymentCoordinator::class );
 		$coordinator->expects( self::never() )->method( 'execute_manual' );
-		$operations = $this->operations_service( $plugins, $themes, $coordinator );
+		$fixture = $this->branch_review_fixture( $coordinator );
 
-		$service   = $this->application_service( $plugins, $themes, $provider, $this->createStub( SecretsFile::class ), $operations );
-		$blueprint = new PackageBlueprint( array( $install_pkg, $adopt_pkg ) );
-
-		$reviewed = $service->review( $blueprint );
-		self::assertSame( TargetPackageAction::INSTALL, $reviewed[0]->action );
-		self::assertSame( TargetPackageReason::NONE, $reviewed[0]->reason );
-		self::assertSame( TargetPackageAction::ADOPT, $reviewed[1]->action );
-		self::assertSame( TargetPackageReason::NONE, $reviewed[1]->reason );
+		$reviewed = $fixture['service']->review( $fixture['blueprint'] );
+		self::assert_plan_outcome( $reviewed[0], TargetPackageAction::INSTALL, TargetPackageReason::NONE );
+		self::assert_plan_outcome( $reviewed[1], TargetPackageAction::ADOPT, TargetPackageReason::NONE );
 
 		// Pause Branch sources between Review and Apply: defense-in-depth Apply check still skips with the site-setting message.
-		$this->configure_site( 'production', 'https://example.com', false );
-		$apply_install = $service->apply( $blueprint, 0, 'install', array(), null, false, true, null );
-		$apply_adopt   = $service->apply( $blueprint, 1, 'adopt', array(), null, true, true, null );
+		$this->configure_site( 'production', false );
+		$apply_install = $fixture['service']->apply( $fixture['blueprint'], 0, 'install', array(), null, false, true, null );
+		$apply_adopt   = $fixture['service']->apply( $fixture['blueprint'], 1, 'adopt', array(), null, true, true, null );
 
 		self::assertSame( array( 'skipped', 'Updates are paused by a site setting.' ), array( $apply_install['status'], $apply_install['message'] ) );
 		self::assertSame( array( 'skipped', 'Updates are paused by a site setting.' ), array( $apply_adopt['status'], $apply_adopt['message'] ) );
@@ -435,20 +279,91 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 	#[PreserveGlobalState( false )]
 	public function test_enabling_branch_sources_via_constant_allows_branch_review_on_production(): void {
 		define( 'RAN_BOOSTER_ALLOW_BRANCH_SOURCES', true );
-		$this->configure_site( 'production', 'https://example.com', false );
+		$this->configure_site( 'production', false );
 
-		$install_pkg = new BlueprintPackage( 'plugin', 'example/example.php', 'Example', 'gh', 'repo-example', 'owner/example', 'main', null );
-		$adopt_pkg   = new BlueprintPackage( 'plugin', 'existing/existing.php', 'Existing', 'gh', 'repo-existing', 'owner/existing', 'main', null );
+		$fixture  = $this->branch_review_fixture();
+		$reviewed = $fixture['service']->review( $fixture['blueprint'] );
 
-		$plugins = $this->createStub( PluginRepository::class );
-		$plugins->method( 'is_installed' )->willReturnMap(
-			array(
-				array( $install_pkg->identifier, false ),
-				array( $adopt_pkg->identifier, true ),
+		self::assert_plan_outcome( $reviewed[0], TargetPackageAction::INSTALL, TargetPackageReason::NONE );
+		self::assert_plan_outcome( $reviewed[1], TargetPackageAction::ADOPT, TargetPackageReason::NONE );
+	}
+
+	private function branch_plugin( string $slug, string $display_name, ?string $subdirectory = null ): BlueprintPackage {
+		return new BlueprintPackage( 'plugin', "{$slug}/{$slug}.php", $display_name, 'gh', "repo-{$slug}", "owner/{$slug}", 'main', $subdirectory );
+	}
+
+	private function release_plugin( string $slug, string $display_name ): BlueprintPackage {
+		return new BlueprintPackage( 'plugin', "{$slug}/{$slug}.php", $display_name, 'gh', "repo-{$slug}", "owner/{$slug}", '', null, new ManagedReleaseConfiguration( $slug, "{$slug}.php" ) );
+	}
+
+	private function blueprint_credential( string $label, BlueprintPackage ...$packages ): BlueprintCredential {
+		return new BlueprintCredential(
+			'gh',
+			$label,
+			'classic',
+			array(),
+			'secret-value',
+			array_values(
+				array_map(
+					static fn ( BlueprintPackage $package ): array => array(
+						'type'       => $package->type,
+						'identifier' => $package->identifier,
+					),
+					$packages
+				)
 			)
 		);
-		$plugins->method( 'has_management_record' )->willReturn( false );
+	}
 
+	private static function assert_plan_outcome( BlueprintPlanItem $item, TargetPackageAction $action, TargetPackageReason $reason ): void {
+		self::assertSame( $action, $item->action );
+		self::assertSame( $reason, $item->reason );
+	}
+
+	/**
+	 * @param list<string> $installed_identifiers Installed plugin identifiers.
+	 * @param list<string> $managed_identifiers   Managed plugin identifiers.
+	 * @return PluginRepository&Stub
+	 */
+	private function plugin_repository( array $installed_identifiers, array $managed_identifiers = array() ): PluginRepository {
+		$plugins = $this->createStub( PluginRepository::class );
+		$plugins->method( 'is_installed' )->willReturnCallback(
+			static fn ( string $identifier ): bool => in_array( $identifier, $installed_identifiers, true )
+		);
+		$plugins->method( 'has_management_record' )->willReturnCallback(
+			static fn ( string $identifier ): bool => in_array( $identifier, $managed_identifiers, true )
+		);
+
+		return $plugins;
+	}
+
+	/**
+	 * @param list<BlueprintPlanItem> $items Plan items covered by the credential.
+	 * @return array{row: array<string, mixed>, html: string}
+	 */
+	private function render_credential_card( PortabilityController $controller, string $label, array $items ): array {
+		$packages   = array_map( static fn ( BlueprintPlanItem $item ): BlueprintPackage => $item->package, $items );
+		$blueprint  = new PackageBlueprint( $packages, array( $this->blueprint_credential( $label, ...$packages ) ) );
+		$reflection = new ReflectionClass( PortabilityController::class );
+		$rows       = $reflection->getMethod( 'credential_rows' )->invoke( $controller, $blueprint, array(), $items, array() );
+		self::assertIsArray( $rows );
+		self::assertCount( 1, $rows );
+		self::assertIsArray( $rows[0] );
+		$html = $reflection->getMethod( 'render_review' )->invoke( $controller, array(), $rows );
+		self::assertIsString( $html );
+
+		return array(
+			'row'  => $rows[0],
+			'html' => $html,
+		);
+	}
+
+	/** @return array{service: PortabilityApplicationService, blueprint: PackageBlueprint} */
+	private function branch_review_fixture( ?DeploymentCoordinator $coordinator = null ): array {
+		$install_plugin = $this->branch_plugin( 'example', 'Example' );
+		$adopt_plugin   = $this->branch_plugin( 'existing', 'Existing' );
+
+		$plugins  = $this->plugin_repository( array( $adopt_plugin->identifier ) );
 		$themes   = $this->createStub( ThemeRepository::class );
 		$provider = $this->createStub( RepositoryProvider::class );
 		$provider->method( 'get_metadata' )->willReturn( new ProviderMetadata( ProviderCode::parse( 'gh' ), 'GitHub', 'https://github.com/', 'Owner' ) );
@@ -464,13 +379,12 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 			)
 		);
 
-		$service  = $this->application_service( $plugins, $themes, $provider, $this->createStub( SecretsFile::class ) );
-		$reviewed = $service->review( new PackageBlueprint( array( $install_pkg, $adopt_pkg ) ) );
+		$operations = null !== $coordinator ? $this->operations_service( $plugins, $themes, $coordinator ) : null;
 
-		self::assertSame( TargetPackageAction::INSTALL, $reviewed[0]->action );
-		self::assertSame( TargetPackageReason::NONE, $reviewed[0]->reason );
-		self::assertSame( TargetPackageAction::ADOPT, $reviewed[1]->action );
-		self::assertSame( TargetPackageReason::NONE, $reviewed[1]->reason );
+		return array(
+			'service'   => $this->application_service( $plugins, $themes, $provider, $this->createStub( SecretsFile::class ), $operations ),
+			'blueprint' => new PackageBlueprint( array( $install_plugin, $adopt_plugin ) ),
+		);
 	}
 
 	private function application_service(
@@ -549,11 +463,10 @@ final class BlueprintReviewerBranchSourcePauseTest extends TestCase {
 		return $package;
 	}
 
-	private function configure_site( string $environment, string $home_url, bool $branch_sources_allowed ): void {
+	private function configure_site( string $environment, bool $branch_sources_allowed, string $host = 'example.com' ): void {
 		$GLOBALS['ran_booster_test_environment_type'] = $environment;
-		$GLOBALS['ran_booster_test_home_url']         = $home_url;
+		$GLOBALS['ran_booster_test_home_url']         = 'https://' . $host;
 		unset( $GLOBALS['ran_booster_general_preference_cached_option'], $GLOBALS['ran_booster_general_preference_reads'] );
-		$host     = (string) parse_url( $home_url, PHP_URL_HOST ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Controlled test fixture URL.
 		$document = $branch_sources_allowed
 			? array(
 				'branch_sources'         => true,
